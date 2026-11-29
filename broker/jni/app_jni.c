@@ -193,6 +193,11 @@ static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig,
     (*env)->DeleteLocalRef(env, c);
 }
 
+JNIEXPORT void JNICALL Java_android_os_Process_readProcLines(JNIEnv* env, jclass c, jstring fileStr, jobjectArray reqFields, jlongArray outFields);
+JNIEXPORT jboolean JNICALL Java_android_os_Process_parseProcLine(JNIEnv* env, jclass c, jbyteArray buffer, jint startIndex,
+        jint endIndex, jintArray format, jobjectArray outStrings, jlongArray outLongs, jfloatArray outFloats);
+JNIEXPORT jboolean JNICALL Java_android_os_Process_readProcFile(JNIEnv* env, jclass c, jstring file, jintArray format,
+        jobjectArray outStrings, jlongArray outLongs, jfloatArray outFloats);
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     JNIEnv* env;
     if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
@@ -204,6 +209,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, P, "setThreadGroup", "(II)V", Java_android_os_Process_setThreadGroup);
     reg(env, P, "setThreadGroupAndCpuset", "(II)V", Java_android_os_Process_setThreadGroupAndCpuset);
     reg(env, P, "getElapsedCpuTime", "()J", Java_android_os_Process_getElapsedCpuTime);
+    reg(env, P, "readProcLines", "(Ljava/lang/String;[Ljava/lang/String;[J)V", Java_android_os_Process_readProcLines);
+    reg(env, P, "parseProcLine", "([BII[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_parseProcLine);
+    reg(env, P, "readProcFile", "(Ljava/lang/String;[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_readProcFile);
     reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
         "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);
@@ -266,3 +274,131 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     return JNI_VERSION_1_6;
 }
 
+
+// android_util_Process.cpp android_os_Process_readProcLines: the numbers after the given line prefixes of a /proc file
+// (ActivityThread's post-GC memory snapshot reads /proc/self/status this way)
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+JNIEXPORT void JNICALL Java_android_os_Process_readProcLines(JNIEnv* env, jclass c, jstring fileStr, jobjectArray reqFields, jlongArray outFields) {
+    (void)c;
+    if (!fileStr || !reqFields || !outFields) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/NullPointerException"), NULL); return; }
+    jsize count = (*env)->GetArrayLength(env, reqFields);
+    if (count > (*env)->GetArrayLength(env, outFields)) {
+        (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalArgumentException"), "Array lengths differ");
+        return;
+    }
+    char **fields = calloc(count ? count : 1, sizeof *fields);
+    for (jsize i = 0; i < count; i++) {
+        jstring o = (*env)->GetObjectArrayElement(env, reqFields, i);
+        if (!o) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/NullPointerException"), "Element in reqFields"); goto out; }
+        const char *s = (*env)->GetStringUTFChars(env, o, NULL); fields[i] = strdup(s); (*env)->ReleaseStringUTFChars(env, o, s);
+    }
+    const char *file = (*env)->GetStringUTFChars(env, fileStr, NULL);
+    int fd = open(file, O_RDONLY | O_CLOEXEC);
+    (*env)->ReleaseStringUTFChars(env, fileStr, file);
+    jlong *sizes = (*env)->GetLongArrayElements(env, outFields, NULL);
+    if (fd >= 0) {
+        for (jsize i = 0; i < count; i++) sizes[i] = 0;
+        char buf[4096]; int len = read(fd, buf, sizeof buf - 1); close(fd);
+        buf[len < 0 ? 0 : len] = 0;
+        int found = 0; char *p = buf;
+        while (*p && found < count) {
+            int skipToEol = 1;
+            for (jsize i = 0; i < count; i++) {
+                size_t l = strlen(fields[i]);
+                if (strncmp(p, fields[i], l) == 0) {
+                    p += l;
+                    while (*p == ' ' || *p == '\t') p++;
+                    char *num = p;
+                    while (*p >= '0' && *p <= '9') p++;
+                    skipToEol = *p != '\n';
+                    if (*p) { *p = 0; p++; }
+                    sizes[i] = strtoll(num, NULL, 10);
+                    found++;
+                    break;
+                }
+            }
+            if (skipToEol) { while (*p && *p != '\n') p++; if (*p == '\n') p++; }
+        }
+    }
+    (*env)->ReleaseLongArrayElements(env, outFields, sizes, 0);
+out:
+    for (jsize i = 0; i < count; i++) free(fields[i]);
+    free(fields);
+}
+
+// android_util_Process.cpp parseProcLineArray/parseProcLine/readProcFile (ProcfsMemoryUtil, ProcessCpuTracker ...)
+#include <ctype.h>
+enum { PROC_TERM_MASK = 0xff, PROC_COMBINE = 0x100, PROC_PARENS = 0x200, PROC_QUOTES = 0x400, PROC_CHAR = 0x800,
+       PROC_OUT_STRING = 0x1000, PROC_OUT_LONG = 0x2000, PROC_OUT_FLOAT = 0x4000 };
+static jboolean parseProcLineArray(JNIEnv* env, char* buffer, jint startIndex, jint endIndex, jintArray format,
+                                   jobjectArray outStrings, jlongArray outLongs, jfloatArray outFloats) {
+    const jsize NF = (*env)->GetArrayLength(env, format);
+    const jsize NS = outStrings ? (*env)->GetArrayLength(env, outStrings) : 0;
+    const jsize NL = outLongs ? (*env)->GetArrayLength(env, outLongs) : 0;
+    const jsize NR = outFloats ? (*env)->GetArrayLength(env, outFloats) : 0;
+    jint* formatData = (*env)->GetIntArrayElements(env, format, 0);
+    jlong* longsData = outLongs ? (*env)->GetLongArrayElements(env, outLongs, 0) : NULL;
+    jfloat* floatsData = outFloats ? (*env)->GetFloatArrayElements(env, outFloats, 0) : NULL;
+    jsize i = startIndex, di = 0;
+    jboolean res = JNI_TRUE;
+    for (jsize fi = 0; fi < NF; fi++) {
+        jint mode = formatData[fi];
+        if (mode & PROC_PARENS) i++;
+        else if (mode & PROC_QUOTES) { if (buffer[i] == '"') i++; else mode &= ~PROC_QUOTES; }
+        const char term = (char)(mode & PROC_TERM_MASK);
+        const jsize start = i;
+        if (i >= endIndex) { res = JNI_FALSE; break; }
+        jsize end = -1;
+        if (mode & PROC_PARENS) { while (i < endIndex && buffer[i] != ')') i++; end = i; i++; }
+        else if (mode & PROC_QUOTES) { while (i < endIndex && buffer[i] != '"') i++; end = i; i++; }
+        while (i < endIndex && buffer[i] != term) i++;
+        if (end < 0) end = i;
+        if (i < endIndex) { i++; if (mode & PROC_COMBINE) while (i < endIndex && buffer[i] == term) i++; }
+        if (mode & (PROC_OUT_FLOAT | PROC_OUT_LONG | PROC_OUT_STRING)) {
+            char c = buffer[end];
+            buffer[end] = 0;
+            if ((mode & PROC_OUT_FLOAT) && di < NR) floatsData[di] = strtof(buffer + start, NULL);
+            if ((mode & PROC_OUT_LONG) && di < NL)
+                longsData[di] = (mode & PROC_CHAR) ? buffer[start] : strtoll(buffer + start, NULL, 10);
+            if ((mode & PROC_OUT_STRING) && di < NS) {
+                for (char* q = buffer + start; q < buffer + end; q++) if (!isprint((unsigned char)*q)) *q = '?';
+                (*env)->SetObjectArrayElement(env, outStrings, di, (*env)->NewStringUTF(env, buffer + start));
+            }
+            buffer[end] = c;
+            di++;
+        }
+    }
+    (*env)->ReleaseIntArrayElements(env, format, formatData, 0);
+    if (longsData) (*env)->ReleaseLongArrayElements(env, outLongs, longsData, 0);
+    if (floatsData) (*env)->ReleaseFloatArrayElements(env, outFloats, floatsData, 0);
+    return res;
+}
+JNIEXPORT jboolean JNICALL Java_android_os_Process_parseProcLine(JNIEnv* env, jclass c, jbyteArray buffer, jint startIndex,
+        jint endIndex, jintArray format, jobjectArray outStrings, jlongArray outLongs, jfloatArray outFloats) {
+    (void)c;
+    jbyte* b = (*env)->GetByteArrayElements(env, buffer, NULL);
+    jboolean r = parseProcLineArray(env, (char*)b, startIndex, endIndex, format, outStrings, outLongs, outFloats);
+    (*env)->ReleaseByteArrayElements(env, buffer, b, 0);
+    return r;
+}
+JNIEXPORT jboolean JNICALL Java_android_os_Process_readProcFile(JNIEnv* env, jclass c, jstring file, jintArray format,
+        jobjectArray outStrings, jlongArray outLongs, jfloatArray outFloats) {
+    (void)c;
+    if (!file || !format) { (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/NullPointerException"), NULL); return JNI_FALSE; }
+    const char* f = (*env)->GetStringUTFChars(env, file, NULL);
+    int fd = open(f, O_RDONLY | O_CLOEXEC);
+    (*env)->ReleaseStringUTFChars(env, file, f);
+    if (fd < 0) return JNI_FALSE;
+    size_t cap = 4096, off = 0; char* buf = malloc(cap); ssize_t n;
+    while ((n = pread(fd, buf + off, cap - off, off)) > 0) {
+        off += n;
+        if (off == cap) { if (cap >= (64u << 20)) { close(fd); free(buf); return JNI_FALSE; } cap *= 2; buf = realloc(buf, cap); }
+    }
+    close(fd);
+    if (n < 0) { free(buf); return JNI_FALSE; }
+    jboolean r = parseProcLineArray(env, buf, 0, off, format, outStrings, outLongs, outFloats);
+    free(buf);
+    return r;
+}
