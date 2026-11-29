@@ -1,0 +1,36 @@
+project('weg-c-native', 'c', default_options: ['buildtype=release', 'warning_level=1'])
+# Own C code of the runtime: window layer (libwlwin), stand-ins, native bridge shim, test tools.
+# JNI headers come from a JDK (option jdk_include); nothing here links against the JVM.
+
+cc = meson.get_compiler('c')
+jni = include_directories(get_option('jdk_include'), get_option('jdk_include') / 'linux')
+wl = dependency('wayland-client')
+xkb = dependency('xkbcommon')
+scanner = find_program('wayland-scanner', native: true)
+wlp = dependency('wayland-protocols', native: true).get_variable('pkgdatadir')
+
+proto = {}
+foreach p : [['xdg-shell', wlp / 'stable/xdg-shell/xdg-shell.xml'],
+             ['text-input-unstable-v3', wlp / 'unstable/text-input/text-input-unstable-v3.xml'],
+             ['input-method-unstable-v1', wlp / 'unstable/input-method/input-method-unstable-v1.xml'],
+             ['fake-input', files('fake-input.xml')]]
+  proto += {p[0]: [
+    custom_target(p[0] + '-h', input: p[1], output: p[0] + '-client-protocol.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
+    custom_target(p[0] + '-c', input: p[1], output: p[0] + '-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])]}
+endforeach
+
+shared_library('wlwin', 'wlwin.c', proto['xdg-shell'], proto['text-input-unstable-v3'],
+  include_directories: jni, dependencies: [wl, xkb], install: true)
+shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
+# ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
+shared_library('media_jni', 'empty.c', install: true)
+
+# test tools: input driver (org_kde_kwin_fake_input) and test input method (KWin --inputmethod)
+executable('fakein', 'fakein.c', proto['fake-input'], dependencies: wl, install: true)
+executable('testim', 'testim.c', proto['input-method-unstable-v1'], dependencies: wl, install: true)
+
+# native bridge shim: needs libdl_bio (bionic_translation); only built where that library is given
+dlbio = cc.find_library('dl_bio', dirs: get_option('biolib'), required: false)
+if dlbio.found()
+  shared_library('nbshim', 'nbshim.c', dependencies: dlbio, install: true)
+endif
