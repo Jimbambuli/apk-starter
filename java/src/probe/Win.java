@@ -2,26 +2,40 @@ package probe;
 
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
-import android.view.ProbeRoot;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
-/** Java side of native/wlwin.c (one Wayland window, vsync from frame callbacks, input, keymap, text-input-v3, selection). */
+/**
+ * Java side of native/wlwin.c: one Wayland connection, one surface per Android window (roles chosen by WindowLayer),
+ * vsync from frame callbacks, input with the window id, keymap, text-input-v3, clipboard and primary selection.
+ */
 public final class Win {
-    static native int nOpen(int w, int h);       // returns an epoll fd for the main Looper
+    static native int nOpen();                   // returns an epoll fd for the main Looper
+    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale
     static native void nDispatch();
-    static native long nPresent(ByteBuffer rgba, int stride);
+    static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
+    static native void nSetTitle(int id, String title);
+    static native int nPopup(int id, int parentId, int x, int y, int lw, int lh, boolean grab);
+    static native void nPopupMove(int id, int x, int y, int lw, int lh);
+    static native int nSub(int id, int parentId, int x, int y);
+    static native void nSubPos(int id, int parentId, int x, int y);
+    static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
+    static native long nPresent(int id, ByteBuffer pixels, int stride, int w, int h, int lw, int lh);
+    static native void nDestroy(int id);
     static native int[] nStats();               // vsyncs, by frame callback, by fallback timer, refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
     static native int nSetSelection(String text);
     static native int nHasSelection();          // 0 none, 1 other client's text, 2 our own
     static native String nGetSelection();
+    static native int nSetPrimary(String text);
+    static native String nGetPrimary();
+    static native int nRegisterDefaults(Class<?> c, String[] names, String[] sigs, int[] kinds);
+    static native int nRegisterSpecial();
 
-    static ProbeRoot root;
     static long lastFrameDone;
     static final long[] doneTimes = new long[4096]; static int nDone;
     static final int[] KL = new int[1024];      // evdev code -> Android keycode, from /system/usr/keylayout/Generic.kl
@@ -106,25 +120,46 @@ public final class Win {
                 + " EQUALS=0x" + Integer.toHexString(kcm.get(KeyEvent.KEYCODE_EQUALS, 0)));
     }
 
-    // called from wlwin.c on the main thread
-    static void onPointer(int type, float x, float y, int arg, long tNs) {
-        boolean h = root.pointer(type, x, y, arg, tNs);
-        if (type >= 3) A3.log(String.format("INPUT pointer %s at %.0f,%.0f arg=%d handled=%b%s", type == 3 ? "down" : type == 4 ? "up" : "scroll", x, y, arg, h,
-                type == 5 ? " listFirstVisible=" + DemoViews.list.getFirstVisiblePosition() : ""));
-    }
-    static long keyNs; // arrival of the last key press (latency: key -> text changed -> next frame)
+    // ---- called from wlwin.c on the main thread ----
+    static void onPointer(int id, int type, float x, float y, int arg, long tNs) { WindowLayer.pointer(id, type, x, y, arg, tNs); }
+    static long keyNs; // arrival of the last key press
     static void onKey(int evdev, int state, long tNs) {
         int kc = evdev < MAP.length ? MAP[evdev] : 0;
         if (kc == 0) { A3.log("INPUT key evdev " + evdev + ": no keycode"); return; }
         if (state == 1) keyNs = tNs;
-        boolean h = root.key(kc, evdev, state == 1, tNs, keyboard != null ? KEYBOARD_ID : KeyCharacterMap.VIRTUAL_KEYBOARD);
-        A3.log("INPUT key evdev " + evdev + " -> " + KeyEvent.keyCodeToString(kc) + (state == 1 ? " down" : " up") + " handled=" + h);
+        WindowLayer.key(kc, evdev, state == 1, tNs, keyboard != null ? KEYBOARD_ID : KeyCharacterMap.VIRTUAL_KEYBOARD);
         WlIme.sync();
     }
+    static void onFocus(int id, boolean has) { WindowLayer.focus(id, has); }
+    static void onConfigure(int id, int w, int h, int states, int deco) { WindowLayer.configure(id, w, h, states, deco); }
+    static void onClose(int id) { WindowLayer.close(id); }
+    static void onScale(int id, int scale120) { WindowLayer.scale(id, scale120); }
+    static void onPopupConfigure(int id, int w, int h, int x, int y) { A3.log("WIN " + id + " popup configured " + w + "x" + h + " at " + x + "," + y); }
+    static void onPopupDone(int id) { WindowLayer.popupDone(id); }
     static void onTextInput(String preedit, int pb, int pe, String commit, int delBefore, int delAfter, int serial, int commits, long tNs) {
         keyNs = tNs;
         WlIme.done(preedit, pb, pe, commit, delBefore, delAfter, serial, commits);
     }
     static void onSelection(boolean hasText, boolean own) { WlClipboard.selectionChanged(hasText, own); }
+    static void onPrimary(boolean hasText, boolean own) { WindowLayer.primaryChanged(hasText, own); }
     static void onFrameDone(long tNs) { if (nDone < doneTimes.length) doneTimes[nDone++] = tNs; }
+
+    // ---- BLASTBufferQueue natives (wlwin.c nRegisterSpecial) ----
+    static android.view.Surface bbqSurface(long bbq) { return WindowLayer.bbqSurface(bbq); }
+    static void bbqUpdate(long bbq, long sc, int w, int h) { WindowLayer.bbqUpdate(bbq, sc, w, h); }
+    static boolean bbqSync(long bbq, java.util.function.Consumer<android.view.SurfaceControl.Transaction> cb) { return WindowLayer.bbqSync(bbq, cb); }
+    static boolean bbqSame(long bbq, long sc) { return WindowLayer.bbqSame(bbq, sc); }
+    static android.view.SurfaceControl.Transaction newTransaction() { return new android.view.SurfaceControl.Transaction(); }
+    static final java.util.ArrayList<Object> observers = new java.util.ArrayList<>();   // kept: hwui holds their native side
+    /** A real frame metrics observer for InputEventReceiver (InputFlinger's input latency report: nobody listens here). */
+    static long frameMetricsObserver() {
+        try {
+            android.graphics.HardwareRendererObserver o = new android.graphics.HardwareRendererObserver(fi -> {}, new long[32],
+                    new android.os.Handler(android.os.Looper.getMainLooper()), false);
+            observers.add(o);
+            java.lang.reflect.Method m = android.graphics.HardwareRendererObserver.class.getDeclaredMethod("getNativeInstance");
+            m.setAccessible(true);
+            return (Long) m.invoke(o);
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    }
 }

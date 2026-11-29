@@ -2,7 +2,7 @@
 DEPS=""
 MESON_ARGS="-Djdk_include=$JDK/include"
 if [ $ARCH = x86_64 ]; then MESON_ARGS="$MESON_ARGS -Dbiolib=$C/nb/biolib"
-else MESON_ARGS="$MESON_ARGS --cross-file $C/build/sysroot-$ARCH.ini --cross-file $R/cross/$ARCH.ini"; fi
+else MESON_ARGS="$MESON_ARGS --cross-file $BUILD/sysroot-$ARCH.ini --cross-file $R/cross/$ARCH.ini"; fi
 keytext() {
   hashfiles native; [ $ARCH = x86_64 ] || { hashfiles cross; echo "sysroot $SYSROOT_ID"; }
   echo "args $MESON_ARGS" | sed "s|$C|C|g"
@@ -11,9 +11,9 @@ keytext() {
   if [ $ARCH = x86_64 ]; then sha256sum < $C/nb/biolib/libdl_bio.so; fi
 }
 build() {
-  local B=$C/build/native-$ARCH
+  local B=$BUILD/native-$ARCH
   take_slots 1
-  [ $ARCH = x86_64 ] || printf "[constants]\nsysroot = '%s'\n" $SYSROOT > $C/build/sysroot-$ARCH.ini
+  [ $ARCH = x86_64 ] || printf "[constants]\nsysroot = '%s'\n" $SYSROOT > $BUILD/sysroot-$ARCH.ini
   if [ -d $B ]; then meson setup --reconfigure $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup
   else meson setup $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup; fi
   nice -n 19 ionice -c3 meson compile -C $B -j 4
