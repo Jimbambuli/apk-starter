@@ -13,13 +13,18 @@ proto = {}
 foreach p : [['xdg-shell', wlp / 'stable/xdg-shell/xdg-shell.xml'],
              ['text-input-unstable-v3', wlp / 'unstable/text-input/text-input-unstable-v3.xml'],
              ['input-method-unstable-v1', wlp / 'unstable/input-method/input-method-unstable-v1.xml'],
+             ['xdg-decoration-unstable-v1', wlp / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml'],
+             ['fractional-scale-v1', wlp / 'staging/fractional-scale/fractional-scale-v1.xml'],
+             ['viewporter', wlp / 'stable/viewporter/viewporter.xml'],
+             ['primary-selection-unstable-v1', wlp / 'unstable/primary-selection/primary-selection-unstable-v1.xml'],
              ['fake-input', files('fake-input.xml')]]
   proto += {p[0]: [
     custom_target(p[0] + '-h', input: p[1], output: p[0] + '-client-protocol.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
     custom_target(p[0] + '-c', input: p[1], output: p[0] + '-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])]}
 endforeach
 
-shared_library('wlwin', 'wlwin.c', proto['xdg-shell'], proto['text-input-unstable-v3'],
+shared_library('wlwin', 'wlwin.c', proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
+  proto['fractional-scale-v1'], proto['viewporter'], proto['primary-selection-unstable-v1'],
   include_directories: jni, dependencies: [wl, xkb], install: true)
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library

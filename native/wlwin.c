@@ -1,11 +1,16 @@
-// Probe a3 window layer: a minimal Wayland client inside the app process (no GTK/Qt; libwayland-client + xdg-shell).
-// - one xdg_toplevel (fullscreen), two wl_shm buffers (memfd), hwui output copied in natively (nPresent)
-// - android.view.DisplayEventReceiver natives: Choreographer's vsync = wl_surface.frame callbacks
-//   (fallback timer of one refresh interval when no callback comes, e.g. before the first buffer is mapped)
-// - wl_pointer / wl_keyboard events -> static Java callbacks in probe.Win (Java builds MotionEvent/KeyEvent)
+// Weg C window layer, native side: a Wayland client inside the app process (libwayland-client, no GTK/Qt).
+// One connection, many surfaces: every Android window gets a Wayland role chosen by the Java side (probe.WindowLayer):
+//   xdg_toplevel (activity/task), xdg_popup (panels, menus: sub-windows), wl_subsurface (in-window layers: activity
+//   dialogs and their dim/modal layer). Buffers: wl_shm (CPU copy of the hwui frame, nPresent); the interface is
+//   "present(window, pixels, size, logical size)" so a dmabuf path can replace the copy later.
+// - toplevel: title, app-id, xdg-decoration (server-side requested), wp_fractional_scale_v1 + wp_viewporter
+// - android.view.DisplayEventReceiver natives: Choreographer's vsync = wl_surface.frame callbacks of the window that
+//   presented last (fallback timer when no callback comes, e.g. nothing mapped)
+// - input: wl_pointer / wl_keyboard with the window id; desktop keymap (xkbcommon) as table for an Android
+//   KeyCharacterMap; zwp_text_input_v3; wl_data_device (clipboard); zwp_primary_selection_v1 (middle click)
+// - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register (no SurfaceFlinger,
+//   no InputFlinger): SurfaceControl, BLASTBufferQueue, InputChannel, ... answer 0/null; a few call into Java.
 // Everything runs on the main thread: the epoll fd returned by nOpen is watched by the main Looper.
-// Probe c adds: the desktop keymap (wl_keyboard.keymap, xkbcommon) as a table for an Android KeyCharacterMap,
-// zwp_text_input_v3 (desktop input method -> Android InputConnection), wl_data_device (clipboard).
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -24,28 +29,47 @@
 #include <xkbcommon/xkbcommon.h>
 #include "xdg-shell-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "primary-selection-unstable-v1-client-protocol.h"
 
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
+static struct wl_subcompositor *subcomp;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct wl_seat *seat;
 static struct wl_output *output;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
-static struct wl_surface *surf;
-static uint8_t configured;
-static int32_t win_w, win_h, refresh_mhz = 60000;
+static struct zxdg_decoration_manager_v1 *decoman;
+static struct wp_fractional_scale_manager_v1 *fsman;
+static struct wp_viewporter *vpman;
+static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1;
 static int32_t ep = -1, tfd = -1;
 
-struct buf { struct wl_buffer *b; uint8_t *px; uint8_t busy; };
-static struct buf bufs[2];
+struct buf { struct wl_buffer *b; uint8_t *px; int32_t w, h, size; uint8_t busy, dead; };
+enum { ROLE_TOPLEVEL = 1, ROLE_POPUP = 2, ROLE_SUB = 3 };
+struct win {
+    int32_t id; uint8_t role, mapped, configured;
+    struct wl_surface *s; struct xdg_surface *xs; struct xdg_toplevel *tl; struct xdg_popup *pp; struct wl_subsurface *sub;
+    struct zxdg_toplevel_decoration_v1 *deco; struct wp_fractional_scale_v1 *fs; struct wp_viewport *vp;
+    struct buf bufs[2];
+    int32_t cfg_w, cfg_h, cfg_states, deco_mode;
+    struct win *next;
+};
+static struct win *wins, *tick_win, *ptr_win;
 
-static JNIEnv *cur_env; // valid during nDispatch (main thread)
+static JNIEnv *cur_env; // valid during nDispatch / calls from Java (main thread)
 static jclass winClass;
-static jmethodID midPointer, midKey, midFrameDone, midKeymap, midTextInput, midSelection;
-static uint32_t last_serial; // newest input serial (wl_data_device.set_selection needs one)
+static jmethodID midPointer, midKey, midFocus, midFrameDone, midKeymap, midTextInput, midSelection, midPrimary;
+static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone;
+static uint32_t last_serial; // newest input serial (selections and popup grabs need one)
 
+static struct win *find_win(int32_t id) { for (struct win *w = wins; w; w = w->next) if (w->id == id) return w; return NULL; }
+static int32_t surf_id(struct wl_surface *s) { struct win *w = s ? wl_surface_get_user_data(s) : NULL; return w ? w->id : -1; }
+static void jcheck(void) { if ((*cur_env)->ExceptionCheck(cur_env)) { (*cur_env)->ExceptionDescribe(cur_env); (*cur_env)->ExceptionClear(cur_env); } }
 static int64_t now_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -108,13 +132,16 @@ static void frame_done(void *d, struct wl_callback *cb, uint32_t t) {
 static const struct wl_callback_listener frame_l = {frame_done};
 
 // request the next compositor tick: a frame callback on the next commit (empty commit if nothing is drawn)
+// the frame callback goes on the window that presented last (tick_win); without one only the timer runs
 static void request_tick(uint8_t commit) {
     if (cb_outstanding) return;
     cb_outstanding = 1;
-    wl_callback_add_listener(wl_surface_frame(surf), &frame_l, NULL);
-    if (commit) wl_surface_commit(surf);
+    if (tick_win && tick_win->mapped) {
+        wl_callback_add_listener(wl_surface_frame(tick_win->s), &frame_l, NULL);
+        if (commit) wl_surface_commit(tick_win->s);
+    }
     arm_timer();
-    wl_display_flush(dpy);
+    if (dpy) wl_display_flush(dpy);
 }
 
 static jlong dInit(JNIEnv *env, jclass c, jobject recvWeak, jobject dataWeak, jobject mq, jint src, jint reg, jlong layer) {
@@ -132,12 +159,9 @@ static void dSchedule(JNIEnv *env, jclass c, jlong ptr) {
     (void)env; (void)c;
     struct receiver *r = (struct receiver *)(intptr_t)ptr;
     r->pending = 1;
-    if (surf) request_tick(1);
+    if (tfd >= 0) request_tick(1);
 }
-// android.view.SurfaceControl: not in the host libandroid_runtime (no SurfaceFlinger). ViewRootImpl's field initializers
-// create a SurfaceControl.Transaction; stand-ins without a compositor behind them (the window is the Wayland surface).
 static jlong scFinalizer(JNIEnv *env, jclass c) { (void)env; (void)c; return (jlong)(intptr_t)&dFree; }
-static jlong scCreateTransaction(JNIEnv *env, jclass c) { (void)env; (void)c; return 1; }
 // android.os.PerfettoTrace (MessageQueue touches it on every enqueue): perfetto SDK natives are not in the host
 // libandroid_runtime; stand-ins = tracing off (as the Trace stand-ins in libprobe_a3_rt), categories never enabled.
 static jlong ptCatInit(JNIEnv *e, jclass c, jstring n, jstring t, jstring s) { (void)e; (void)c; (void)n; (void)t; (void)s; return 1; }
@@ -161,7 +185,7 @@ static jint tpCrZero(jlong p) { (void)p; return 0; }               // @CriticalN
 static void tpWrite(JNIEnv *e, jclass c, jlong p, jobjectArray a) { (void)e; (void)c; (void)p; (void)a; }
 static jobject dLatest(JNIEnv *env, jclass c, jlong ptr) { (void)env; (void)c; (void)ptr; return NULL; }
 
-// ---- registry, xdg ----
+// ---- registry, xdg, output ----
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t s) { (void)d; xdg_wm_base_pong(b, s); }
 static const struct xdg_wm_base_listener wm_l = {wm_ping};
 static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; (void)f; }
@@ -170,26 +194,28 @@ static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t
     (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; (void)tr;
 }
 static void out_mode(void *d, struct wl_output *o, uint32_t fl, int32_t w, int32_t h, int32_t r) {
-    (void)d; (void)o; (void)w; (void)h;
-    if ((fl & WL_OUTPUT_MODE_CURRENT) && r > 0) refresh_mhz = r;
+    (void)d; (void)o;
+    if (fl & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; if (r > 0) refresh_mhz = r; }
 }
 static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
-static void out_scale(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; (void)s; }
-static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scale};
+static void out_scalef(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; out_scale = s; }
+static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scalef};
 
-// ---- input ----
+// ---- pointer: events carry the id of the window under the pointer (surface-local logical coordinates) ----
 static void call_pointer(int32_t type, wl_fixed_t x, wl_fixed_t y, int32_t arg) {
-    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPointer, type, (jfloat)wl_fixed_to_double(x),
-                                     (jfloat)wl_fixed_to_double(y), arg, (jlong)now_ns());
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPointer, (jint)(ptr_win ? ptr_win->id : -1), type,
+                                     (jfloat)wl_fixed_to_double(x), (jfloat)wl_fixed_to_double(y), arg, (jlong)now_ns());
+    jcheck();
 }
 static wl_fixed_t px_, py_;
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
-    (void)d; (void)s; px_ = x; py_ = y;
+    (void)d; px_ = x; py_ = y;
+    ptr_win = s ? wl_surface_get_user_data(s) : NULL;
     wl_pointer_set_cursor(p, serial, NULL, 0, 0);
     call_pointer(0, x, y, 0);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
-    (void)d; (void)p; (void)serial; (void)s; call_pointer(1, px_, py_, 0);
+    (void)d; (void)p; (void)serial; (void)s; call_pointer(1, px_, py_, 0); ptr_win = NULL;
 }
 static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     (void)d; (void)p; (void)t; px_ = x; py_ = y; call_pointer(2, x, y, 0);
@@ -222,7 +248,7 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uin
                 if (xkbmap) xkb_keymap_unref(xkbmap);
                 xkbmap = km;
                 fprintf(stderr, "wlwin: xkb keymap %u bytes, layout 0 \"%s\"\n", sz, xkb_keymap_layout_get_name(km, 0));
-                (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKeymap);
+                (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKeymap); jcheck();
             }
         }
     }
@@ -271,13 +297,19 @@ static jintArray nKeymapTable(JNIEnv *env, jclass c) {
     (*env)->SetIntArrayRegion(env, a, 0, 256 * 7, t);
     return a;
 }
-static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) { (void)d; (void)k; (void)sf; (void)keys; last_serial = s; }
-static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) { (void)d; (void)k; (void)s; (void)sf; }
+static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) {
+    (void)d; (void)k; (void)keys; last_serial = s;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midFocus, (jint)surf_id(sf), JNI_TRUE); jcheck();
+}
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {
+    (void)d; (void)k; (void)s;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midFocus, (jint)surf_id(sf), JNI_FALSE); jcheck();
+}
 static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st) {
     (void)d; (void)k; (void)t;
     last_serial = s;
     // evdev key code; Java maps it with Generic.kl + the keymap-derived KeyCharacterMap
-    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKey, (jint)key, (jint)st, (jlong)now_ns());
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKey, (jint)key, (jint)st, (jlong)now_ns()); jcheck();
 }
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
     (void)d; (void)k; (void)s; (void)a; (void)b; (void)c; (void)g;
@@ -376,7 +408,7 @@ static void dd_selection(void *d, struct wl_data_device *dev, struct wl_data_off
     sel_offer = o;
     sel_mime = o ? wl_data_offer_get_user_data(o) : NULL;
     fprintf(stderr, "wlwin: selection offer %s, text mime %s, own source %s\n", o ? "yes" : "none", sel_mime ? sel_mime : "-", own_src ? "yes" : "no");
-    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midSelection, (jboolean)(sel_mime != NULL), (jboolean)(own_src != NULL));
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midSelection, (jboolean)(sel_mime != NULL), (jboolean)(own_src != NULL)); jcheck();
 }
 static const struct wl_data_device_listener dd_l = {dd_data_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection};
 
@@ -440,6 +472,90 @@ static jstring nGetSelection(JNIEnv *env, jclass c) {
     return s;
 }
 
+// ---- zwp_primary_selection_v1: desktop "select = copy, middle click = paste" (Java offers selected text) ----
+static struct zwp_primary_selection_device_manager_v1 *psm;
+static struct zwp_primary_selection_device_v1 *psd;
+static struct zwp_primary_selection_offer_v1 *ps_offer;
+static const char *ps_mime;
+static struct zwp_primary_selection_source_v1 *ps_src;
+static char *ps_text;
+
+static void ps_off_offer(void *d, struct zwp_primary_selection_offer_v1 *o, const char *mime) {
+    (void)d;
+    for (int32_t i = 0; i < 5; i++) {
+        if (strcmp(mime, TEXT_MIMES[i])) continue;
+        const char *cur = zwp_primary_selection_offer_v1_get_user_data(o);
+        int32_t ci = 5;
+        for (int32_t j = 0; cur && j < 5; j++) if (cur == TEXT_MIMES[j]) ci = j;
+        if (i < ci) zwp_primary_selection_offer_v1_set_user_data(o, (void *)TEXT_MIMES[i]);
+    }
+}
+static const struct zwp_primary_selection_offer_v1_listener ps_off_l = {ps_off_offer};
+static void psd_offer(void *d, struct zwp_primary_selection_device_v1 *dev, struct zwp_primary_selection_offer_v1 *o) {
+    (void)d; (void)dev; zwp_primary_selection_offer_v1_set_user_data(o, NULL); zwp_primary_selection_offer_v1_add_listener(o, &ps_off_l, NULL);
+}
+static void psd_selection(void *d, struct zwp_primary_selection_device_v1 *dev, struct zwp_primary_selection_offer_v1 *o) {
+    (void)d; (void)dev;
+    if (ps_offer) zwp_primary_selection_offer_v1_destroy(ps_offer);
+    ps_offer = o;
+    ps_mime = o ? zwp_primary_selection_offer_v1_get_user_data(o) : NULL;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPrimary, (jboolean)(ps_mime != NULL), (jboolean)(ps_src != NULL)); jcheck();
+}
+static const struct zwp_primary_selection_device_v1_listener psd_l = {psd_offer, psd_selection};
+static void ps_send(void *d, struct zwp_primary_selection_source_v1 *s, const char *mime, int32_t fd) {
+    (void)d; (void)s; (void)mime;
+    size_t n = ps_text ? strlen(ps_text) : 0, off = 0;
+    while (off < n) { ssize_t w = write(fd, ps_text + off, n - off); if (w <= 0) break; off += (size_t)w; }
+    close(fd);
+}
+static void ps_cancelled(void *d, struct zwp_primary_selection_source_v1 *s) {
+    (void)d; zwp_primary_selection_source_v1_destroy(s);
+    if (s == ps_src) { ps_src = NULL; free(ps_text); ps_text = NULL; }
+}
+static const struct zwp_primary_selection_source_v1_listener ps_src_l = {ps_send, ps_cancelled};
+
+static jint nSetPrimary(JNIEnv *env, jclass c, jstring text) {
+    (void)c;
+    if (!psm || !psd) return -1;
+    if (ps_src) { zwp_primary_selection_source_v1_destroy(ps_src); ps_src = NULL; free(ps_text); }
+    const char *u = (*env)->GetStringUTFChars(env, text, NULL);
+    ps_text = strdup(u);
+    (*env)->ReleaseStringUTFChars(env, text, u);
+    ps_src = zwp_primary_selection_device_manager_v1_create_source(psm);
+    zwp_primary_selection_source_v1_add_listener(ps_src, &ps_src_l, NULL);
+    for (int32_t i = 0; i < 5; i++) zwp_primary_selection_source_v1_offer(ps_src, TEXT_MIMES[i]);
+    zwp_primary_selection_device_v1_set_selection(psd, ps_src, last_serial);
+    wl_display_flush(dpy);
+    return (jint)last_serial;
+}
+static jstring read_pipe(JNIEnv *env, int32_t fd) {
+    wl_display_flush(dpy);
+    size_t cap = 4096, n = 0;
+    char *b = malloc(cap);
+    struct pollfd pf = {fd, POLLIN, 0};
+    while (poll(&pf, 1, 1000) > 0) {
+        if (n + 1024 > cap) b = realloc(b, cap *= 2);
+        ssize_t r = read(fd, b + n, cap - n - 1);
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    close(fd);
+    b[n] = 0;
+    jstring s = (*env)->NewStringUTF(env, b); // assumes valid UTF-8 without NUL (modified UTF-8 differs for those)
+    free(b);
+    return s;
+}
+static jstring nGetPrimary(JNIEnv *env, jclass c) {
+    (void)c;
+    if (ps_src) return (*env)->NewStringUTF(env, ps_text);
+    if (!ps_offer || !ps_mime) return NULL;
+    int32_t p[2];
+    if (pipe2(p, O_CLOEXEC)) return NULL;
+    zwp_primary_selection_offer_v1_receive(ps_offer, ps_mime, p[1]);
+    close(p[1]);
+    return read_pipe(env, p[0]);
+}
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     (void)d;
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) { pointer = wl_seat_get_pointer(s); wl_pointer_add_listener(pointer, &ptr_l, NULL); }
@@ -448,29 +564,265 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
 static const struct wl_seat_listener seat_l = {seat_caps, seat_name};
 
+static uint32_t umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v) {
-    (void)d; (void)v;
+    (void)d;
     if (!strcmp(ifc, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+    else if (!strcmp(ifc, "wl_subcompositor")) subcomp = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
     else if (!strcmp(ifc, "wl_shm")) { shm = wl_registry_bind(r, name, &wl_shm_interface, 1); wl_shm_add_listener(shm, &shm_l, NULL); }
-    else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 1); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
+    else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, umin(v, 3)); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
     else if (!strcmp(ifc, "wl_seat") && !seat) { seat = wl_registry_bind(r, name, &wl_seat_interface, 5); wl_seat_add_listener(seat, &seat_l, NULL); }
     else if (!strcmp(ifc, "zwp_text_input_manager_v3")) tim = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
     else if (!strcmp(ifc, "wl_data_device_manager")) ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, 3);
+    else if (!strcmp(ifc, "zwp_primary_selection_device_manager_v1")) psm = wl_registry_bind(r, name, &zwp_primary_selection_device_manager_v1_interface, 1);
+    else if (!strcmp(ifc, "zxdg_decoration_manager_v1")) decoman = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+    else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_l = {reg_global, reg_remove};
-static void xs_configure(void *d, struct xdg_surface *s, uint32_t serial) { (void)d; xdg_surface_ack_configure(s, serial); configured = 1; }
-static const struct xdg_surface_listener xs_l = {xs_configure};
-static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *s) {
-    (void)d; (void)t; (void)s; if (w > 0 && h > 0) { win_w = w; win_h = h; }
+
+// ---- windows ----
+static void fs_preferred(void *d, struct wp_fractional_scale_v1 *f, uint32_t scale) {
+    (void)f; struct win *w = d;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midScale, (jint)w->id, (jint)scale); jcheck();
 }
-static void tl_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; }
-static const struct xdg_toplevel_listener tl_l = {tl_configure, tl_close};
+static const struct wp_fractional_scale_v1_listener fs_l = {fs_preferred};
+static void xs_configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    struct win *w = d;
+    xdg_surface_ack_configure(s, serial);
+    w->configured = 1;
+    if (w->role == ROLE_TOPLEVEL)
+        (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midConfigure, (jint)w->id, (jint)w->cfg_w, (jint)w->cfg_h, (jint)w->cfg_states, (jint)w->deco_mode);
+    else
+        (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPopupConf, (jint)w->id, (jint)w->cfg_w, (jint)w->cfg_h, (jint)w->cfg_states, (jint)w->deco_mode);
+    jcheck();
+}
+static const struct xdg_surface_listener xs_l = {xs_configure};
+// states as bits: 1 maximized, 2 fullscreen, 4 resizing, 8 activated
+static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *st) {
+    (void)t; struct win *x = d;
+    x->cfg_w = w; x->cfg_h = h; x->cfg_states = 0;
+    uint32_t *s;
+    wl_array_for_each(s, st) {
+        if (*s == XDG_TOPLEVEL_STATE_MAXIMIZED) x->cfg_states |= 1;
+        else if (*s == XDG_TOPLEVEL_STATE_FULLSCREEN) x->cfg_states |= 2;
+        else if (*s == XDG_TOPLEVEL_STATE_RESIZING) x->cfg_states |= 4;
+        else if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) x->cfg_states |= 8;
+    }
+}
+static void tl_close(void *d, struct xdg_toplevel *t) {
+    (void)t; (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midClose, (jint)((struct win *)d)->id); jcheck();
+}
+static void tl_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
+static void tl_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) { (void)d; (void)t; (void)c; }
+static const struct xdg_toplevel_listener tl_l = {tl_configure, tl_close, tl_bounds, tl_caps};
+static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *z, uint32_t mode) { (void)z; ((struct win *)d)->deco_mode = (int32_t)mode; }
+static const struct zxdg_toplevel_decoration_v1_listener deco_l = {deco_configure};
+// popup: configure carries the position the compositor chose (relative to the parent) -> cfg_states/deco_mode = x/y
+static void pp_configure(void *d, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)p; struct win *v = d; v->cfg_states = x; v->deco_mode = y; v->cfg_w = w; v->cfg_h = h;
+}
+static void pp_done(void *d, struct xdg_popup *p) {
+    (void)p; (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPopupDone, (jint)((struct win *)d)->id); jcheck();
+}
+static void pp_repositioned(void *d, struct xdg_popup *p, uint32_t token) { (void)d; (void)p; (void)token; }
+static const struct xdg_popup_listener pp_l = {pp_configure, pp_done, pp_repositioned};
+
 static void buf_release(void *d, struct wl_buffer *b) { (void)b; ((struct buf *)d)->busy = 0; }
 static const struct wl_buffer_listener buf_l = {buf_release};
+static void buf_free(struct buf *b) {
+    if (b->b) { wl_buffer_destroy(b->b); munmap(b->px, b->size); }
+    memset(b, 0, sizeof *b);
+}
+static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
+    int32_t stride = w * 4, size = stride * h;
+    int32_t fd = memfd_create("wegc-shm", MFD_CLOEXEC);
+    if (fd < 0 || ftruncate(fd, size)) { if (fd >= 0) close(fd); return 0; }
+    uint8_t *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) { close(fd); return 0; }
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    b->b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_buffer_add_listener(b->b, &buf_l, b);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    b->px = mem; b->w = w; b->h = h; b->size = size; b->busy = 0;
+    return 1;
+}
 
-static jint nOpen(JNIEnv *env, jclass c, jint w, jint h) {
+static struct win *new_win(int32_t id, uint8_t role) {
+    struct win *w = calloc(1, sizeof *w);
+    w->id = id; w->role = role;
+    w->s = wl_compositor_create_surface(comp);
+    wl_surface_set_user_data(w->s, w);
+    if (fsman) { w->fs = wp_fractional_scale_manager_v1_get_fractional_scale(fsman, w->s); wp_fractional_scale_v1_add_listener(w->fs, &fs_l, w); }
+    if (vpman) w->vp = wp_viewporter_get_viewport(vpman, w->s);
+    w->next = wins; wins = w;
+    return w;
+}
+static void wait_configured(struct win *w) { while (!w->configured && wl_display_dispatch(dpy) >= 0) {} }
+static char *jdup(JNIEnv *env, jstring s) {
+    if (!s) return NULL;
+    const char *u = (*env)->GetStringUTFChars(env, s, NULL); char *r = strdup(u); (*env)->ReleaseStringUTFChars(env, s, u); return r;
+}
+
+// xdg_toplevel with title/app-id, server-side decoration requested; returns after the first configure (onConfigure)
+static jint nToplevel(JNIEnv *env, jclass c, jint id, jstring title, jstring appId, jint minW, jint minH) {
+    (void)c; cur_env = env;
+    struct win *w = new_win(id, ROLE_TOPLEVEL);
+    w->xs = xdg_wm_base_get_xdg_surface(wm, w->s);
+    xdg_surface_add_listener(w->xs, &xs_l, w);
+    w->tl = xdg_surface_get_toplevel(w->xs);
+    xdg_toplevel_add_listener(w->tl, &tl_l, w);
+    char *t = jdup(env, title), *a = jdup(env, appId);
+    if (t) xdg_toplevel_set_title(w->tl, t);
+    if (a) xdg_toplevel_set_app_id(w->tl, a);
+    free(t); free(a);
+    if (minW > 0 && minH > 0) xdg_toplevel_set_min_size(w->tl, minW, minH);
+    if (decoman) {
+        w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(decoman, w->tl);
+        zxdg_toplevel_decoration_v1_add_listener(w->deco, &deco_l, w);
+        zxdg_toplevel_decoration_v1_set_mode(w->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+    wl_surface_commit(w->s);
+    wait_configured(w);
+    return 0;
+}
+static void nSetTitle(JNIEnv *env, jclass c, jint id, jstring title) {
+    (void)c; struct win *w = find_win(id);
+    if (!w || !w->tl) return;
+    char *t = jdup(env, title); if (t) xdg_toplevel_set_title(w->tl, t); free(t);
+    wl_display_flush(dpy);
+}
+static struct xdg_positioner *positioner(int32_t x, int32_t y, int32_t lw, int32_t lh) {
+    struct xdg_positioner *p = xdg_wm_base_create_positioner(wm);
+    xdg_positioner_set_size(p, lw > 0 ? lw : 1, lh > 0 ? lh : 1);
+    xdg_positioner_set_anchor_rect(p, x, y, 1, 1);
+    xdg_positioner_set_anchor(p, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(p, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(p, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y
+                                               | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+    return p;
+}
+// xdg_popup at (x,y) of the parent's window geometry (logical), lw x lh; grab = explicit grab with the last input serial
+static jint nPopup(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint y, jint lw, jint lh, jboolean grab) {
+    (void)c; cur_env = env;
+    struct win *p = find_win(parentId);
+    if (!p || !p->xs) return -1;
+    struct win *w = new_win(id, ROLE_POPUP);
+    w->xs = xdg_wm_base_get_xdg_surface(wm, w->s);
+    xdg_surface_add_listener(w->xs, &xs_l, w);
+    struct xdg_positioner *pos = positioner(x, y, lw, lh);
+    w->pp = xdg_surface_get_popup(w->xs, p->xs, pos);
+    xdg_positioner_destroy(pos);
+    xdg_popup_add_listener(w->pp, &pp_l, w);
+    if (grab && seat) xdg_popup_grab(w->pp, seat, last_serial);
+    wl_surface_commit(w->s);
+    wait_configured(w);
+    return 0;
+}
+static void nPopupMove(JNIEnv *env, jclass c, jint id, jint x, jint y, jint lw, jint lh) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w || !w->pp || xdg_popup_get_version(w->pp) < 3) return;
+    struct xdg_positioner *pos = positioner(x, y, lw, lh);
+    xdg_popup_reposition(w->pp, pos, 0);
+    xdg_positioner_destroy(pos);
+    wl_display_flush(dpy);
+}
+// wl_subsurface above its siblings (desync: updates on its own commits); position applies with the parent's commit
+static jint nSub(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint y) {
+    (void)c; cur_env = env;
+    struct win *p = find_win(parentId);
+    if (!p || !subcomp) return -1;
+    struct win *w = new_win(id, ROLE_SUB);
+    w->sub = wl_subcompositor_get_subsurface(subcomp, w->s, p->s);
+    wl_subsurface_set_desync(w->sub);
+    wl_subsurface_set_position(w->sub, x, y);
+    w->configured = 1;
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+    return 0;
+}
+static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint y) {
+    (void)env; (void)c; struct win *w = find_win(id), *p = find_win(parentId);
+    if (!w || !w->sub || !p) return;
+    wl_subsurface_set_position(w->sub, x, y);
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+}
+// a one-colour layer (dim behind a dialog / modal input catcher): 1x1 ARGB buffer scaled to lw x lh by the viewport
+static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jint x, jint y, jint lw, jint lh) {
+    struct win *w = find_win(id);
+    if (!w) { if (nSub(env, c, id, parentId, x, y)) return -1; w = find_win(id); }
+    else nSubPos(env, c, id, parentId, x, y);
+    if (!w->vp) return -1;
+    if (!w->bufs[0].b && !buf_alloc(&w->bufs[0], 1, 1)) return -1;
+    uint32_t a = (uint32_t)argb >> 24, px = (a << 24) | (((((uint32_t)argb >> 16) & 255) * a / 255) << 16)
+                 | (((((uint32_t)argb >> 8) & 255) * a / 255) << 8) | ((((uint32_t)argb) & 255) * a / 255); // premultiplied
+    memcpy(w->bufs[0].px, &px, 4);
+    wl_surface_attach(w->s, w->bufs[0].b, 0, 0);
+    wl_surface_damage_buffer(w->s, 0, 0, 1, 1);
+    wp_viewport_set_destination(w->vp, lw, lh);
+    wl_surface_commit(w->s);
+    w->mapped = 1;
+    wl_display_flush(dpy);
+    return 0;
+}
+
+// one frame of a window: rows of the hwui image (w x h, stride) into a free shm buffer, shown at lw x lh logical
+// (wp_viewport; device pixels = logical * fractional scale). Returns copy ns, -1 = both buffers busy, -2 = no window
+static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStride, jint w, jint h, jint lw, jint lh) {
+    (void)c;
+    struct win *x = find_win(id);
+    if (!x || !x->configured) return -2;
+    if (x->bufs[0].w != w || x->bufs[0].h != h) {
+        buf_free(&x->bufs[0]); buf_free(&x->bufs[1]);
+        if (!buf_alloc(&x->bufs[0], w, h) || !buf_alloc(&x->bufs[1], w, h)) return -2;
+    }
+    struct buf *b = !x->bufs[0].busy ? &x->bufs[0] : !x->bufs[1].busy ? &x->bufs[1] : NULL;
+    if (!b) return -1;
+    const uint8_t *s = (*env)->GetDirectBufferAddress(env, src);
+    int64_t t0 = now_ns();
+    // The host hwui (Skia N32 = BGRA on x86 Linux) fills the "RGBA_8888" ImageReader buffer in B,G,R,A byte order
+    // (probe a3: Material teal #009688 read back as (119,133,0)), which is wl_shm ARGB8888 (premultiplied): row copy.
+    int32_t rowBytes = w * 4;
+    if (srcStride == rowBytes) memcpy(b->px, s, (size_t)rowBytes * h);
+    else for (int32_t y = 0; y < h; y++) memcpy(b->px + y * rowBytes, s + (size_t)y * srcStride, rowBytes);
+    int64_t dt = now_ns() - t0;
+    b->busy = 1;
+    wl_surface_attach(x->s, b->b, 0, 0);
+    wl_surface_damage_buffer(x->s, 0, 0, w, h);
+    if (x->vp && lw > 0 && lh > 0) wp_viewport_set_destination(x->vp, lw, lh);
+    wl_surface_commit(x->s); // carries the frame callback requested by a pending vsync, if this is tick_win
+    x->mapped = 1;
+    if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
+    wl_display_flush(dpy);
+    return dt;
+}
+
+static void nDestroy(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    struct win *w = find_win(id), **pp = &wins;
+    if (!w) return;
+    while (*pp != w) pp = &(*pp)->next;
+    *pp = w->next;
+    if (tick_win == w) tick_win = NULL;
+    if (ptr_win == w) ptr_win = NULL;
+    if (w->vp) wp_viewport_destroy(w->vp);
+    if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
+    if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
+    if (w->pp) xdg_popup_destroy(w->pp);
+    if (w->tl) xdg_toplevel_destroy(w->tl);
+    if (w->sub) wl_subsurface_destroy(w->sub);
+    if (w->xs) xdg_surface_destroy(w->xs);
+    wl_surface_destroy(w->s);
+    buf_free(&w->bufs[0]); buf_free(&w->bufs[1]);
+    free(w);
+    wl_display_flush(dpy);
+}
+
+static jint nOpen(JNIEnv *env, jclass c) {
     (void)c;
     cur_env = env;
     dpy = wl_display_connect(NULL);
@@ -480,39 +832,25 @@ static jint nOpen(JNIEnv *env, jclass c, jint w, jint h) {
     wl_display_roundtrip(dpy); // seat capabilities, shm formats, output mode
     if (tim && seat) { ti = zwp_text_input_manager_v3_get_text_input(tim, seat); zwp_text_input_v3_add_listener(ti, &ti_l, NULL); }
     if (ddm && seat) { dd = wl_data_device_manager_get_data_device(ddm, seat); wl_data_device_add_listener(dd, &dd_l, NULL); }
-    win_w = w; win_h = h;
-    surf = wl_compositor_create_surface(comp);
-    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm, surf);
-    xdg_surface_add_listener(xs, &xs_l, NULL);
-    struct xdg_toplevel *tl = xdg_surface_get_toplevel(xs);
-    xdg_toplevel_add_listener(tl, &tl_l, NULL);
-    xdg_toplevel_set_title(tl, "probe-c");
-    xdg_toplevel_set_fullscreen(tl, NULL);
-    wl_surface_commit(surf);
-    while (!configured) wl_display_dispatch(dpy);
-    fprintf(stderr, "wlwin: configured %dx%d (asked %dx%d), refresh %d mHz, pointer %s, keyboard %s, text-input-v3 %s, data device %s\n",
-            win_w, win_h, w, h, refresh_mhz, pointer ? "yes" : "no", keyboard ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no");
-    int32_t stride = w * 4, size = stride * h;
-    int32_t fd = memfd_create("probe-c-shm", MFD_CLOEXEC);
-    ftruncate(fd, 2 * size);
-    uint8_t *mem = mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, 2 * size);
-    for (int32_t i = 0; i < 2; i++) {
-        bufs[i].px = mem + i * size;
-        bufs[i].b = wl_shm_pool_create_buffer(pool, i * size, w, h, stride, WL_SHM_FORMAT_XRGB8888);
-        wl_buffer_add_listener(bufs[i].b, &buf_l, &bufs[i]);
-    }
-    wl_shm_pool_destroy(pool);
-    close(fd);
+    if (psm && seat) { psd = zwp_primary_selection_device_manager_v1_get_device(psm, seat); zwp_primary_selection_device_v1_add_listener(psd, &psd_l, NULL); }
+    fprintf(stderr, "wlwin: output %dx%d scale %d refresh %d mHz; xdg_wm_base v%u, subcompositor %s, xdg-decoration %s, fractional-scale %s, "
+            "viewporter %s, text-input-v3 %s, data device %s, primary selection %s\n", out_w, out_h, out_scale, refresh_mhz,
+            wm ? xdg_wm_base_get_version(wm) : 0, subcomp ? "yes" : "no", decoman ? "yes" : "no", fsman ? "yes" : "no",
+            vpman ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no", psd ? "yes" : "no");
+    if (!comp || !wm || !shm) return -1;
     if (getenv("WLWIN_TIMER_INTERVALS")) timer_intervals = atoi(getenv("WLWIN_TIMER_INTERVALS"));
     tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     ep = epoll_create1(EPOLL_CLOEXEC);
     struct epoll_event e1 = {.events = EPOLLIN, .data.u32 = 1}, e2 = {.events = EPOLLIN, .data.u32 = 2};
     epoll_ctl(ep, EPOLL_CTL_ADD, wl_display_get_fd(dpy), &e1);
     epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &e2);
-    for (int32_t i = 0; i < nreceivers; i++) if (receivers[i]->pending) request_tick(1); // vsync asked before the window existed
+    for (int32_t i = 0; i < nreceivers; i++) if (receivers[i]->pending) request_tick(1); // vsync asked before the display existed
     wl_display_flush(dpy);
     return ep;
+}
+static jintArray nOutput(JNIEnv *env, jclass c) {
+    (void)c; jint v[4] = {out_w, out_h, refresh_mhz, out_scale};
+    jintArray a = (*env)->NewIntArray(env, 4); (*env)->SetIntArrayRegion(env, a, 0, 4, v); return a;
 }
 
 static void nDispatch(JNIEnv *env, jclass c) {
@@ -534,28 +872,6 @@ static void nDispatch(JNIEnv *env, jclass c) {
     wl_display_flush(dpy);
 }
 
-// copy one hwui frame (rows from the ImageReader plane) into a free shm buffer and commit it.
-// returns the copy time in ns, -1 if both buffers are still held by the compositor (frame dropped)
-static jlong nPresent(JNIEnv *env, jclass c, jobject src, jint srcStride) {
-    (void)c;
-    struct buf *b = !bufs[0].busy ? &bufs[0] : !bufs[1].busy ? &bufs[1] : NULL;
-    if (!b) return -1;
-    const uint8_t *s = (*env)->GetDirectBufferAddress(env, src);
-    int64_t t0 = now_ns();
-    // The host hwui (Skia N32 = BGRA on x86 Linux) fills the "RGBA_8888" ImageReader buffer in B,G,R,A byte order
-    // (measured: Material teal #009688 came out as (119,133,0) when read as RGBA), which is wl_shm XRGB8888: plain row copy.
-    int32_t rowBytes = win_w * 4;
-    if (srcStride == rowBytes) memcpy(b->px, s, (size_t)rowBytes * win_h);
-    else for (int32_t y = 0; y < win_h; y++) memcpy(b->px + y * rowBytes, s + (size_t)y * srcStride, rowBytes);
-    int64_t dt = now_ns() - t0;
-    b->busy = 1;
-    wl_surface_attach(surf, b->b, 0, 0);
-    wl_surface_damage_buffer(surf, 0, 0, win_w, win_h);
-    wl_surface_commit(surf); // carries the frame callback requested by a pending vsync, if any
-    wl_display_flush(dpy);
-    return dt;
-}
-
 static jintArray nStats(JNIEnv *env, jclass c) {
     (void)c;
     jint v[4] = {vsync_count, vsync_by_cb, vsync_by_timer, refresh_mhz};
@@ -564,27 +880,106 @@ static jintArray nStats(JNIEnv *env, jclass c) {
     return a;
 }
 
+// ---- default natives for classes the host libandroid_runtime does not register (no SurfaceFlinger/InputFlinger) ----
+// The stubs take no parameters: with the SysV x86-64 and AAPCS64 calling conventions a callee may ignore its arguments,
+// so one stub serves every signature with the same return class.
+static jlong st_zero(void) { return 0; }              // void, boolean false, int/long 0, null object
+static jfloat st_zerof(void) { return 0; }
+static jdouble st_zerod(void) { return 0; }
+static jlong st_counter(void) { static jlong n = 0x100000; return n += 16; } // fresh non-zero native handle
+static void st_free(void *p) { (void)p; }
+static jlong st_finalizer(void) { return (jlong)(intptr_t)&st_free; }    // NativeAllocationRegistry free function
+static jlong st_true(void) { return 1; }
+static void *const STUBS[] = {(void *)st_zero, (void *)st_zerof, (void *)st_zerod, (void *)st_counter, (void *)st_finalizer, (void *)st_true};
+static jint nRegisterDefaults(JNIEnv *env, jclass c, jclass target, jobjectArray names, jobjectArray sigs, jintArray kinds) {
+    (void)c;
+    jint n = (*env)->GetArrayLength(env, names), ok = 0;
+    jint *k = (*env)->GetIntArrayElements(env, kinds, NULL);
+    for (jint i = 0; i < n; i++) {
+        jstring jn = (*env)->GetObjectArrayElement(env, names, i), js = (*env)->GetObjectArrayElement(env, sigs, i);
+        const char *nm = (*env)->GetStringUTFChars(env, jn, NULL), *sg = (*env)->GetStringUTFChars(env, js, NULL);
+        JNINativeMethod m = {(char *)nm, (char *)sg, STUBS[k[i] < 6 ? k[i] : 0]};
+        if ((*env)->RegisterNatives(env, target, &m, 1) == 0) ok++;
+        else { (*env)->ExceptionClear(env); fprintf(stderr, "wlwin: default native %s%s not registered\n", nm, sg); }
+        (*env)->ReleaseStringUTFChars(env, jn, nm); (*env)->ReleaseStringUTFChars(env, js, sg);
+        (*env)->DeleteLocalRef(env, jn); (*env)->DeleteLocalRef(env, js);
+    }
+    (*env)->ReleaseIntArrayElements(env, kinds, k, JNI_ABORT);
+    return ok;
+}
+// BLASTBufferQueue: the buffer queue of a window surface. Java (probe.WindowLayer) keeps one ImageReader per window.
+static jmethodID midBbqSurface, midBbqUpdate, midBbqSync, midBbqSame, midNewTransaction;
+static jobject bbqGetSurface(JNIEnv *env, jclass c, jlong p, jboolean h) { (void)c; (void)h; return (*env)->CallStaticObjectMethod(env, winClass, midBbqSurface, p); }
+static void bbqUpdate(JNIEnv *env, jclass c, jlong p, jlong sc, jlong w, jlong h, jint f) { (void)c; (void)f; (*env)->CallStaticVoidMethod(env, winClass, midBbqUpdate, p, sc, (jint)w, (jint)h); }
+static jboolean bbqSync(JNIEnv *env, jclass c, jlong p, jobject cb, jboolean single) { (void)c; (void)single; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSync, p, cb); }
+static jboolean bbqSame(JNIEnv *env, jclass c, jlong p, jlong sc) { (void)c; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSame, p, sc); }
+static jobject bbqGather(JNIEnv *env, jclass c, jlong p, jlong f) { (void)c; (void)p; (void)f; return (*env)->CallStaticObjectMethod(env, winClass, midNewTransaction); }
+// InputEventReceiver.nativeGetFrameMetricsObserver: hwui dereferences it (CanvasContext::addFrameMetricsObserver),
+// so it must be a real observer: Java creates a HardwareRendererObserver and hands out its native instance
+static jmethodID midFmObserver;
+static jlong ierObserver(JNIEnv *env, jclass c, jlong p) { (void)c; (void)p; return (*env)->CallStaticLongMethod(env, winClass, midFmObserver); }
+static jint nRegisterSpecial(JNIEnv *env, jclass c) {
+    (void)c;
+    midFmObserver = (*env)->GetStaticMethodID(env, winClass, "frameMetricsObserver", "()J");
+    const JNINativeMethod ier[] = {{"nativeGetFrameMetricsObserver", "(J)J", (void *)ierObserver}};
+    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/InputEventReceiver"), ier, 1)) return -1;
+    midBbqSurface = (*env)->GetStaticMethodID(env, winClass, "bbqSurface", "(J)Landroid/view/Surface;");
+    midBbqUpdate = (*env)->GetStaticMethodID(env, winClass, "bbqUpdate", "(JJII)V");
+    midBbqSync = (*env)->GetStaticMethodID(env, winClass, "bbqSync", "(JLjava/util/function/Consumer;)Z");
+    midBbqSame = (*env)->GetStaticMethodID(env, winClass, "bbqSame", "(JJ)Z");
+    midNewTransaction = (*env)->GetStaticMethodID(env, winClass, "newTransaction", "()Landroid/view/SurfaceControl$Transaction;");
+    const JNINativeMethod bq[] = {
+        {"nativeGetSurface", "(JZ)Landroid/view/Surface;", (void *)bbqGetSurface},
+        {"nativeUpdate", "(JJJJI)V", (void *)bbqUpdate},
+        {"nativeSyncNextTransaction", "(JLjava/util/function/Consumer;Z)Z", (void *)bbqSync},
+        {"nativeIsSameSurfaceControl", "(JJ)Z", (void *)bbqSame},
+        {"nativeGatherPendingTransactions", "(JJ)Landroid/view/SurfaceControl$Transaction;", (void *)bbqGather},
+    };
+    return (*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq, 5);
+}
+
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r;
     JNIEnv *env;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/Win"));
-    midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IFFIJ)V");
+    midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
     midKey = (*env)->GetStaticMethodID(env, winClass, "onKey", "(IIJ)V");
+    midFocus = (*env)->GetStaticMethodID(env, winClass, "onFocus", "(IZ)V");
     midFrameDone = (*env)->GetStaticMethodID(env, winClass, "onFrameDone", "(J)V");
     midKeymap = (*env)->GetStaticMethodID(env, winClass, "onKeymap", "()V");
     midTextInput = (*env)->GetStaticMethodID(env, winClass, "onTextInput", "(Ljava/lang/String;IILjava/lang/String;IIIIJ)V");
     midSelection = (*env)->GetStaticMethodID(env, winClass, "onSelection", "(ZZ)V");
+    midPrimary = (*env)->GetStaticMethodID(env, winClass, "onPrimary", "(ZZ)V");
+    midConfigure = (*env)->GetStaticMethodID(env, winClass, "onConfigure", "(IIIII)V");
+    midClose = (*env)->GetStaticMethodID(env, winClass, "onClose", "(I)V");
+    midScale = (*env)->GetStaticMethodID(env, winClass, "onScale", "(II)V");
+    midPopupConf = (*env)->GetStaticMethodID(env, winClass, "onPopupConfigure", "(IIIII)V");
+    midPopupDone = (*env)->GetStaticMethodID(env, winClass, "onPopupDone", "(I)V");
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); return JNI_ERR; }
     const JNINativeMethod wm_[] = {
-        {"nOpen", "(II)I", (void *)nOpen},
+        {"nOpen", "()I", (void *)nOpen},
+        {"nOutput", "()[I", (void *)nOutput},
         {"nDispatch", "()V", (void *)nDispatch},
-        {"nPresent", "(Ljava/nio/ByteBuffer;I)J", (void *)nPresent},
+        {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
+        {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
+        {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
+        {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
+        {"nSub", "(IIII)I", (void *)nSub},
+        {"nSubPos", "(IIII)V", (void *)nSubPos},
+        {"nSolid", "(IIIIIII)I", (void *)nSolid},
+        {"nPresent", "(ILjava/nio/ByteBuffer;IIIII)J", (void *)nPresent},
+        {"nDestroy", "(I)V", (void *)nDestroy},
         {"nStats", "()[I", (void *)nStats},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},
         {"nSetSelection", "(Ljava/lang/String;)I", (void *)nSetSelection},
         {"nHasSelection", "()I", (void *)nHasSelection},
         {"nGetSelection", "()Ljava/lang/String;", (void *)nGetSelection},
+        {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
+        {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
+        {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},
+        {"nRegisterSpecial", "()I", (void *)nRegisterSpecial},
     };
     if ((*env)->RegisterNatives(env, winClass, wm_, sizeof wm_ / sizeof wm_[0])) return JNI_ERR;
     jclass der = (*env)->FindClass(env, "android/view/DisplayEventReceiver");
@@ -596,12 +991,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void *)dLatest},
     };
     if ((*env)->RegisterNatives(env, der, dm, 4)) return JNI_ERR;
-    const JNINativeMethod scm[] = {
-        {"nativeGetNativeSurfaceControlFinalizer", "()J", (void *)scFinalizer},
-        {"nativeCreateTransaction", "()J", (void *)scCreateTransaction},
-        {"nativeGetNativeTransactionFinalizer", "()J", (void *)scFinalizer},
-    };
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/SurfaceControl"), scm, 3)) return JNI_ERR;
     const JNINativeMethod ptc[] = {
         {"native_init", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J", (void *)ptCatInit},
         {"native_delete", "()J", (void *)scFinalizer},

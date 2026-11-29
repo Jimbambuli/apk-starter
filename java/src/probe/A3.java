@@ -4,18 +4,18 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.os.Build;
 import android.os.Looper;
-import android.view.ContextThemeWrapper;
+import android.content.Intent;
 import android.view.View;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Probe c (from a3): desktop keymap -> KeyCharacterMap, text-input-v3 -> InputConnection, Wayland selection <-> ClipboardManager.
- * Probe a3: unchanged AOSP 16 framework.jar on the AOSP 16 host ART with the host libandroid_runtime (hwui + Skia CPU),
- * in an own Wayland window (native/wlwin.c): Choreographer vsync from wl_surface.frame callbacks, ThreadedRenderer
- * drawing on vsync (ProbeRoot), Wayland pointer/keyboard as MotionEvent/KeyEvent.
- * args: outdir w h animFrames   (mode "nb": native bridge test instead, args: outdir nb libpath)
+ * Process start of the Weg C runtime (the class name is fixed by libprobe_a3_rt): unchanged AOSP 16 framework.jar on
+ * the AOSP 16 host ART with the host libandroid_runtime (hwui + Skia CPU); system services as in-process stand-ins
+ * (until the Vermittler, step 4); windows through the window layer (WindowLayer, native/wlwin.c); the app's
+ * activities through the unchanged ActivityThread (Apps).
+ * args: outdir apk package activity   (mode "nb": native bridge test instead, args: outdir nb libpath)
  */
 public final class A3 {
     static final long T0 = System.nanoTime();
@@ -31,7 +31,7 @@ public final class A3 {
                 if (!l.startsWith("#") && e > 0) set.invoke(null, l.substring(0, e), l.substring(e + 1));
             }
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
-        set.invoke(null, "ro.sf.lcd_density", "320");
+        set.invoke(null, "ro.sf.lcd_density", "160"); // baseline; the real density follows the desktop scale (WindowLayer)
     }
 
     /**
@@ -39,7 +39,12 @@ public final class A3 {
      * with a local Binder; Stub.asInterface() asks it for its AIDL descriptor, and it hands out a java.lang.reflect.Proxy
      * of exactly that unchanged interface. Every method is logged once and answers the Java default (0/false/null).
      */
+    static final Object NONE = new Object();   // hook result: no special answer
+    static android.os.ParcelFileDescriptor epPfd;
+
     static Object defaults(Class<?> r) {
+        if (r == java.util.List.class) return new java.util.ArrayList<>(); // probe b: services answer empty lists, not null
+        if (r == com.android.internal.inputmethod.InputMethodInfoSafeList.class) return com.android.internal.inputmethod.InputMethodInfoSafeList.empty(); // probe b
         if (r == boolean.class) return false;
         if (r == int.class) return 0;
         if (r == long.class) return 0L;
@@ -60,6 +65,9 @@ public final class A3 {
                 itf = (android.os.IInterface) java.lang.reflect.Proxy.newProxyInstance(c.getClassLoader(), new Class<?>[] {c}, (o, m, args) -> {
                     if (m.getName().equals("asBinder")) return this;
                     if (SEEN.add(name + "." + m.getName())) log("IPC " + name + "." + m.getName());
+                    // result receivers (e.g. AutofillManager's SyncResultReceiver waits 5 s): answered at once, empty
+                    if (args != null) for (Object x : args)
+                        if (x instanceof com.android.internal.os.IResultReceiver) ((com.android.internal.os.IResultReceiver) x).send(0, null);
                     if (m.getName().equals("getDisplayInfo")) return displayInfo();
                     if (m.getName().equals("getDisplayIds")) return new int[] {0};
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
@@ -71,6 +79,16 @@ public final class A3 {
                     // probe c: clipboard = Wayland selection
                     if (!Win.OFF && name.equals("clipboard")) { Object r = WlClipboard.call(m.getName(), args); return r != null ? r : defaults(m.getReturnType()); }
                     if (m.getName().equals("getInputDevice")) return inputDevice((Integer) args[0]);
+                    // window layer: the IWindowSession of this process
+                    if (name.equals("window") && m.getName().equals("openSession")) return WindowLayer.session();
+                    Object h = Apps.answer(name, m, args);
+                    if (h != NONE) return h;
+                    // AIDL sub-interfaces (e.g. getActivityClientController): a stand-in of that interface, not null
+                    Class<?> rt = m.getReturnType();
+                    if (android.os.IInterface.class.isAssignableFrom(rt) && rt.isInterface()) {
+                        String sub = m.getName().equals("getActivityClientController") ? "activity_client" : name + "/" + m.getName();
+                        return SUBS.computeIfAbsent(sub, StandIn::new).queryLocalInterface(rt.getName());
+                    }
                     return defaults(m.getReturnType());
                 });
             } catch (ClassNotFoundException e) { log("IPC " + name + ": no interface " + descriptor); return null; }
@@ -78,12 +96,11 @@ public final class A3 {
         }
     }
 
-    static int W, H;
     static String OUT;
 
     /** Cursor rectangle of the focused TextView in window coordinates (text-input-v3 set_cursor_rectangle). */
     static int[] cursorRect() {
-        View f = Win.root == null ? null : Win.root.focused();
+        View f = WindowLayer.focusedView();
         if (!(f instanceof android.widget.TextView) || ((android.widget.TextView) f).getLayout() == null) return new int[] {0, 0, 0, 0};
         android.widget.TextView tv = (android.widget.TextView) f;
         android.text.Layout l = tv.getLayout();
@@ -102,14 +119,15 @@ public final class A3 {
         return (up - Long.parseLong(f[19]) / 100.0) * 1000;
     }
 
-    /** The one display, as the display stand-in reports it (window size, 320 dpi, 60 Hz). */
+    /** The one display, as the display stand-in reports it: the Wayland output, density 160 * output scale, 60 Hz. */
     static android.view.DisplayInfo displayInfo() {
         android.view.DisplayInfo d = new android.view.DisplayInfo();
-        d.displayId = 0; d.type = android.view.Display.TYPE_INTERNAL; d.name = "probe-a3"; d.uniqueId = "probe-a3";
+        int W = WindowLayer.outW, H = WindowLayer.outH, dens = WindowLayer.globalDensity();
+        d.displayId = 0; d.type = android.view.Display.TYPE_INTERNAL; d.name = "wayland"; d.uniqueId = "wayland";
         d.state = android.view.Display.STATE_ON;
         d.logicalWidth = d.appWidth = d.largestNominalAppWidth = d.smallestNominalAppWidth = W;
         d.logicalHeight = d.appHeight = d.largestNominalAppHeight = d.smallestNominalAppHeight = H;
-        d.logicalDensityDpi = 320; d.physicalXDpi = d.physicalYDpi = 320f;
+        d.logicalDensityDpi = dens; d.physicalXDpi = d.physicalYDpi = dens;
         d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, 60f)};
         d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = 60f;
         return d;
@@ -133,6 +151,7 @@ public final class A3 {
         f.setAccessible(true); f.set(null, sm);
     }
 
+    static final java.util.Map<String, StandIn> SUBS = new java.util.concurrent.ConcurrentHashMap<>();
     static final java.util.Set<String> SEEN = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
     static android.content.IContentProvider provider(String auth) {
@@ -186,113 +205,106 @@ public final class A3 {
 
     public static void main(String[] a) throws Throwable {
         String out = a[0]; OUT = out;
-        boolean nb = "nb".equals(a[1]);
-        if (nb) { Nb.run(a[2]); Runtime.getRuntime().halt(0); }
-        int w = Integer.parseInt(a[1]), h = Integer.parseInt(a[2]); W = w; H = h;
-        int animFrames = Integer.parseInt(a[3]);
+        if ("nb".equals(a[1])) { Nb.run(a[2]); Runtime.getRuntime().halt(0); }
+        String apk = a[1], pkg = a[2], activity = a[3];
         String[] jni = (System.getProperty("core_native_classes") + "," + System.getProperty("graphics_native_classes")).split(",");
         for (String n : jni) try { Class.forName(n, false, A3.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
         System.loadLibrary("android_runtime");   // with -Duse_base_native_hostruntime=false: registers nothing yet
         System.loadLibrary("probe_a3_rt");       // AndroidRuntime start: JNI registration, setSystemProperties(), ICU
         System.loadLibrary("wlwin");             // window layer + DisplayEventReceiver natives (before any Choreographer)
+        Natives.install();                       // SurfaceControl, BLASTBufferQueue, InputChannel, ... (before their <clinit>)
         for (String n : jni) try { Class.forName(n, true, A3.class.getClassLoader()); }
             catch (Throwable e) { log("INIT " + n + ": " + e + (e.getCause() != null ? " / cause " + e.getCause() : "")); }
         log("libandroid_runtime loaded, sdk=" + Build.VERSION.SDK_INT + " " + Build.ID);
         Looper.prepareMainLooper();
+        WindowLayer.open();                      // Wayland connection: output size/scale (display), keymap
         services();
         inputDevices();
         Win.loadKeyLayout("/system/usr/keylayout/Generic.kl");
-        Resources sys = Resources.getSystem();
-        java.lang.reflect.Constructor<?> k = Class.forName("android.app.ActivityThread").getDeclaredConstructor(); k.setAccessible(true);
-        java.lang.reflect.Method csc = Class.forName("android.app.ContextImpl").getDeclaredMethod("createSystemContext", Class.forName("android.app.ActivityThread"));
-        csc.setAccessible(true);
-        Context base = (Context) csc.invoke(null, k.newInstance());
-        Context c = new ContextThemeWrapper(base, android.R.style.Theme_Material_Light_NoActionBar);
         java.lang.reflect.Constructor<?> atk = android.app.ActivityThread.class.getDeclaredConstructor(); atk.setAccessible(true);
-        Object at = atk.newInstance();
+        android.app.ActivityThread at = (android.app.ActivityThread) atk.newInstance();
         java.lang.reflect.Field cur = android.app.ActivityThread.class.getDeclaredField("sCurrentActivityThread"); cur.setAccessible(true); cur.set(null, at);
-        android.app.Application app = new android.app.Application();
-        java.lang.reflect.Method att = android.app.Application.class.getDeclaredMethod("attach", Context.class); att.setAccessible(true); att.invoke(app, base);
-        java.lang.reflect.Field ia = android.app.ActivityThread.class.getDeclaredField("mInitialApplication"); ia.setAccessible(true); ia.set(at, app);
+        java.lang.reflect.Method csc = Class.forName("android.app.ContextImpl").getDeclaredMethod("createSystemContext", android.app.ActivityThread.class);
+        csc.setAccessible(true);
+        Context sys = (Context) csc.invoke(null, at);
+        java.lang.reflect.Field sc = android.app.ActivityThread.class.getDeclaredField("mSystemContext"); sc.setAccessible(true); sc.set(at, sys);
         java.lang.reflect.Method lf = android.graphics.Typeface.class.getDeclaredMethod("loadPreinstalledSystemFontMap");
         lf.setAccessible(true); lf.invoke(null);
         android.content.pm.SystemFeaturesCache.setInstance(new android.content.pm.SystemFeaturesCache(new android.util.ArrayMap<>()));
-
-        View content = DemoViews.build(c);
-        int ep = Win.nOpen(w, h);
-        if (ep < 0) throw new IllegalStateException("no wayland window");
-        java.io.FileDescriptor fd = android.os.ParcelFileDescriptor.adoptFd(ep).getFileDescriptor();
-        Looper.myQueue().addOnFileDescriptorEventListener(fd, android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT,
-                (f, ev) -> { Win.nDispatch(); return android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT; });
-        android.view.ProbeRoot root = new android.view.ProbeRoot(c, content, w, h, Win::nPresent);
-        Win.root = root;
-        log("window open, ProbeRoot attached");
-
-        // per presented frame: vsync interval, traversal (measure/layout/record/sync), vsync->image available, native copy
-        final int N = 4096; long[] vs = new long[N], trv = new long[N], lat = new long[N], cpy = new long[N], prs = new long[N];
-        final int[] n = {0}; final long[] lastAvail = {0};
-        android.os.Handler hd = new android.os.Handler(Looper.getMainLooper());
-        android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 360f);
-        anim.setDuration(2000); anim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-        anim.setInterpolator(new android.view.animation.LinearInterpolator());
-        anim.addUpdateListener(va -> { DemoViews.icon.setRotation((Float) va.getAnimatedValue()); DemoViews.list.scrollListBy(3); });
-        final boolean[] animOn = {false};
-        final long[] keyFrame = new long[1024]; final int[] nk = {0};
-        root.frameListener = (vsync, traversal, avail, copy) -> {
-            int i = n[0];
-            if (Win.keyNs != 0 && nk[0] < keyFrame.length) { keyFrame[nk[0]++] = avail - Win.keyNs; Win.keyNs = 0; }
-            if (root.frames == 1) {
-                log(String.format("TIME first_frame_ms=%.0f process_age_ms=%.0f", (System.nanoTime() - T0) / 1e6, processAgeMsSafe()));
-                targets(out, content); touch(out, "ready");
-                // the click changes the title (layout moves): keep the targets current for the test driver
-                content.getViewTreeObserver().addOnGlobalLayoutListener(() -> targets(out, content));
-                if (animFrames > 0) { anim.start(); animOn[0] = true; }
-                return;
-            }
-            if (animOn[0] && i < N) {
-                trv[i] = traversal; lat[i] = avail - vsync; cpy[i] = copy;
-                prs[i] = lastAvail[0] == 0 ? 0 : avail - lastAvail[0];
-                n[0]++;
-                if (n[0] == animFrames) {
-                    anim.end(); animOn[0] = false;
-                    int[] st = Win.nStats();
-                    log(String.format("FRAMES anim=%d dropped=%d vsyncs=%d by_frame_callback=%d by_timer=%d refresh_mHz=%d", n[0], root.dropped, st[0], st[1], st[2], st[3]));
-                    long[] gap = java.util.Arrays.copyOfRange(prs, 1, n[0]);
-                    log(stats("FRAMEGAP image-to-image", gap, gap.length));
-                    log(stats("TRAVERSAL measure+layout+draw(sync)", trv, n[0]));
-                    log(stats("LATENCY vsync->image available", lat, n[0]));
-                    log(stats("COPY native memcpy->shm", cpy, n[0]));
-                    long[] dn = new long[Win.nDone]; for (int j = 1; j < Win.nDone; j++) dn[j - 1] = Win.doneTimes[j] - Win.doneTimes[j - 1];
-                    log(stats("FRAMEDONE interval (all frame callbacks)", dn, Math.max(0, Win.nDone - 1)));
-                    touch(out, "animdone");
-                }
-            }
-            lastAvail[0] = avail;
-        };
-        final long[] keyText = new long[1024]; final int[] nt = {0};
-        for (android.widget.EditText et : new android.widget.EditText[] {DemoViews.edit, DemoViews.edit2}) {
-            final String nm = et == DemoViews.edit ? "EDIT" : "EDIT2";
-            et.addTextChangedListener(new android.text.TextWatcher() {
-                public void beforeTextChanged(CharSequence s, int st, int co, int af) {}
-                public void onTextChanged(CharSequence s, int st, int be, int co) {}
-                public void afterTextChanged(android.text.Editable s) {
-                    long d = Win.keyNs != 0 ? System.nanoTime() - Win.keyNs : -1;
-                    if (d >= 0 && nt[0] < keyText.length) keyText[nt[0]++] = d;
-                    int cs = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(s), ce = android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(s);
-                    log(nm + " text=\"" + s + "\"" + (cs >= 0 ? " composing=" + cs + "-" + ce : "") + String.format(" key->text %.2f ms", d / 1e6));
-                }
-            });
+        // global configuration: density of the output scale (tasks override it with their fractional scale)
+        android.content.res.Configuration g = new android.content.res.Configuration(sys.getResources().getConfiguration());
+        g.densityDpi = WindowLayer.globalDensity();
+        android.app.ResourcesManager.getInstance().applyConfigurationToResources(g, null);
+        // as ActivityThread.attach: the ConfigurationController holding the process-global configuration
+        java.lang.reflect.Field fcc = android.app.ActivityThread.class.getDeclaredField("mConfigurationController"); fcc.setAccessible(true);
+        Object ccl = fcc.get(at);
+        if (ccl == null) {
+            Class<?> ccc = Class.forName("android.app.ConfigurationController");
+            java.lang.reflect.Constructor<?> cck = ccc.getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal")); cck.setAccessible(true);
+            ccl = cck.newInstance(at); fcc.set(at, ccl);
         }
+        java.lang.reflect.Method sgc = ccl.getClass().getDeclaredMethod("setConfiguration", android.content.res.Configuration.class);
+        sgc.setAccessible(true); sgc.invoke(ccl, g);
+        java.lang.reflect.Method scc = ccl.getClass().getDeclaredMethod("setCompatConfiguration", android.content.res.Configuration.class);
+        scc.setAccessible(true); scc.invoke(ccl, g);   // as handleBindApplication (compat = global without compat scaling)
+        // as handleBindApplication: the profiler record (ActivityThread.Idler reads it)
+        Class<?> prc = Class.forName("android.app.ActivityThread$Profiler");
+        java.lang.reflect.Constructor<?> prk = prc.getDeclaredConstructor(); prk.setAccessible(true);
+        java.lang.reflect.Field mpr = android.app.ActivityThread.class.getDeclaredField("mProfiler"); mpr.setAccessible(true);
+        mpr.set(at, prk.newInstance());
+        android.app.Application app = Apps.init(at, apk, pkg);
+        java.lang.reflect.Field ia = android.app.ActivityThread.class.getDeclaredField("mInitialApplication"); ia.setAccessible(true); ia.set(at, app);
+        // probe b: the bound application (Application.getProcessName())
+        Class<?> abd = Class.forName("android.app.ActivityThread$AppBindData");
+        java.lang.reflect.Constructor<?> abk = abd.getDeclaredConstructor(); abk.setAccessible(true);
+        Object bd = abk.newInstance();
+        java.lang.reflect.Field pn = abd.getDeclaredField("processName"); pn.setAccessible(true); pn.set(bd, pkg);
+        java.lang.reflect.Field bai = abd.getDeclaredField("appInfo"); bai.setAccessible(true); bai.set(bd, Apps.app);
+        java.lang.reflect.Field mb = android.app.ActivityThread.class.getDeclaredField("mBoundApplication"); mb.setAccessible(true); mb.set(at, bd);
+        log(String.format("TIME runtime_ready_ms=%.0f", (System.nanoTime() - T0) / 1e6));
+
+        // frame statistics of the first window (smoke test): interval between presented frames once N frames are in
+        final int N = 4096; final long[] gap = new long[N]; final int[] n = {0}; final long[] last = {0};
+        WindowLayer.frameListener = (w, avail, copy) -> {
+            if (w.id != 1) return;
+            if (w.frames == 1) {
+                log(String.format("TIME first_frame_ms=%.0f process_age_ms=%.0f", (System.nanoTime() - T0) / 1e6, processAgeMsSafe()));
+                touch(out, "ready");
+            }
+            if (last[0] != 0 && n[0] < N) gap[n[0]++] = avail - last[0];
+            last[0] = avail;
+        };
+        // debug hook: OUTDIR/stack -> Java stack of the main thread into the log (also when the main thread is busy)
+        final Thread mainThread = Thread.currentThread();
+        Thread wd = new Thread(() -> {
+            while (true) {
+                try { Thread.sleep(200); } catch (InterruptedException e) { return; }
+                if (!Files.exists(Paths.get(out, "stack"))) continue;
+                try { Files.delete(Paths.get(out, "stack")); } catch (java.io.IOException e) { }
+                StringBuilder sb = new StringBuilder("STACK main\n");
+                for (StackTraceElement e : mainThread.getStackTrace()) sb.append("    at ").append(e).append('\n');
+                System.err.print(sb);
+            }
+        }, "wegc-watchdog");
+        wd.setDaemon(true); wd.start();
+        Apps.start(new Intent().setComponent(new android.content.ComponentName(pkg, activity)));
+        android.os.Handler hd = new android.os.Handler(Looper.getMainLooper());
         Runnable poll = new Runnable() { public void run() {
+            if (Files.exists(Paths.get(out, "dump"))) {
+                try { Files.delete(Paths.get(out, "dump")); Files.write(Paths.get(out, "views.tmp"), WindowLayer.dump().getBytes());
+                      Files.move(Paths.get(out, "views.tmp"), Paths.get(out, "views.txt"), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+                catch (java.io.IOException e) { log("DUMP " + e); }
+            }
             if (Files.exists(Paths.get(out, "quit"))) {
-                log(stats("KEYLATENCY key event -> afterTextChanged", keyText, nt[0]));
-                log(stats("KEYLATENCY key event -> next frame image", keyFrame, nk[0]));
-                log("END title=\"" + DemoViews.title.getText() + "\" edit=\"" + DemoViews.edit.getText() + "\" edit2=\"" + DemoViews.edit2.getText() + "\" editFocused=" + DemoViews.edit.isFocused()
-                        + " listFirstVisible=" + DemoViews.list.getFirstVisiblePosition() + " frames=" + root.frames);
+                int[] st = Win.nStats();
+                log(String.format("FRAMES window1 presented=%d vsyncs=%d by_frame_callback=%d by_timer=%d refresh_mHz=%d",
+                        n[0] + 1, st[0], st[1], st[2], st[3]));
+                log(stats("FRAMEGAP window1 present-to-present", gap, n[0]));
+                log("END windows=" + WindowLayer.byId.size() + " activities=" + Apps.records.size());
                 try { rss(); } catch (java.io.IOException e) { }
                 System.out.flush(); Runtime.getRuntime().halt(0);
             }
-            hd.postDelayed(this, 100);
+            hd.postDelayed(this, 50);
         }};
         hd.post(poll);
         Looper.loop();
@@ -302,18 +314,5 @@ public final class A3 {
 
     static void touch(String out, String name) {
         try { Files.write(Paths.get(out, name), new byte[0]); } catch (java.io.IOException e) { throw new RuntimeException(e); }
-    }
-
-    /** Centers of the views the input test clicks, in window coordinates (= compositor coordinates, fullscreen). */
-    static void targets(String out, View root) {
-        StringBuilder sb = new StringBuilder();
-        View[] v = {DemoViews.button, DemoViews.edit, DemoViews.edit2, DemoViews.list};
-        String[] nm = {"button", "edit", "edit2", "list"};
-        for (int i = 0; i < v.length; i++) {
-            int[] l = new int[2]; v[i].getLocationInWindow(l);
-            sb.append(nm[i]).append(' ').append(l[0] + v[i].getWidth() / 2).append(' ').append(l[1] + v[i].getHeight() / 2).append('\n');
-        }
-        try { Files.write(Paths.get(out, "targets.txt"), sb.toString().getBytes()); } catch (java.io.IOException e) { throw new RuntimeException(e); }
-        log("TARGETS " + sb.toString().replace('\n', ';'));
     }
 }
