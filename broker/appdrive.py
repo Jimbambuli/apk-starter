@@ -60,6 +60,9 @@ def target(text):
     for (wid, x, y, cls, t) in reversed(views):
         if t == text and wid in wins and geo:
             w = wins[wid]; gx, gy = geo[-1][:2]   # newest toplevel of the app (popups/layers hang on it)
+            # views laid out off screen (e.g. the next page of a ViewPager) are in the dump too: only views inside the window
+            fw, fh = (w["frame"][2] - w["frame"][0]) / w["scale"], (w["frame"][3] - w["frame"][1]) / w["scale"]
+            if fw > 0 and fh > 0 and not (0 <= x < fw and 0 <= y < fh): continue
             if w["role"] == "layer": gx += w["frame"][0] / w["scale"]; gy += w["frame"][1] / w["scale"]
             if w["role"] == "popup": px, py = popup_pos(wid); gx += px; gy += py
             return gx + x, gy + y
