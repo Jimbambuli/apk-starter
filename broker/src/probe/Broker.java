@@ -68,6 +68,14 @@ final class Broker {
         }
         /** SystemConfig split permissions (permission added for old targetSdk): none configured. */
         public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() { return new ArrayList<>(); }
+        public android.content.pm.PermissionInfo getPermissionInfo(String name, String opPkg, int flags) {
+            who("permissionmgr.getPermissionInfo");
+            return pm.permissionInfo(name, flags);
+        }
+        public android.content.pm.PermissionGroupInfo getPermissionGroupInfo(String name, int flags) {
+            who("permissionmgr.getPermissionGroupInfo");
+            return pm.permissionGroupInfo(name, flags);
+        }
         public int checkPermission(String pkg, String p, String dev, int userId) {
             who("permissionmgr.checkPermission");
             Pm.Pkg k = pm.byName.get(pkg);

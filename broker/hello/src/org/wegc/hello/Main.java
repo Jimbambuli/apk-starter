@@ -115,12 +115,32 @@ public class Main extends Activity {
         probe("netstats", () -> getSystemService(NETWORK_STATS_SERVICE));
     }
 
+    /** SHA-256 of the package's certificate as apps see it: GET_SIGNATURES and GET_SIGNING_CERTIFICATES. */
+    String signer(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            android.content.pm.Signature[] a = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures;
+            android.content.pm.Signature[] b = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo.getApkContentsSigners();
+            return "signatures " + sha256(a) + " signingInfo " + sha256(b);
+        } catch (PackageManager.NameNotFoundException e) { return "not installed"; }
+    }
+    static String sha256(android.content.pm.Signature[] s) {
+        if (s == null || s.length == 0) return "none";
+        try {
+            StringBuilder h = new StringBuilder();
+            for (byte x : java.security.MessageDigest.getInstance("SHA-256").digest(s[0].toByteArray())) h.append(String.format("%02x", x));
+            return h.substring(0, 16) + (s.length > 1 ? "+" + (s.length - 1) : "");
+        } catch (java.security.NoSuchAlgorithmException e) { throw new RuntimeException(e); }
+    }
+
     @Override protected void onStart() { super.onStart(); log("onStart"); }
 
     @Override protected void onResume() {
         super.onResume();
-        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET"})
+        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET",
+                "android.permission.FAKE_PACKAGE_SIGNATURE"})
             log("checkSelfPermission(" + p + ") = " + (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
+        for (String p : new String[] {getPackageName(), "com.google.android.gms", "com.android.vending"}) log("signature " + p + " " + signer(p));
         android.content.ContentResolver cr = getContentResolver();
         String w;
         try { android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_OFF_TIMEOUT, 1); w = "allowed"; }

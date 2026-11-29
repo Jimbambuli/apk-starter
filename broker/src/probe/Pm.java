@@ -10,8 +10,15 @@ import android.content.pm.PackageParser;
 import android.content.pm.ParceledListSlice;
 import android.content.pm.PermissionInfo;
 import android.content.pm.ResolveInfo;
+import android.content.pm.Signature;
+import android.content.pm.SigningDetails;
+import android.content.pm.SigningInfo;
 import android.content.pm.pkg.FrameworkPackageUserState;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.UserHandle;
+import android.text.TextUtils;
+import android.util.PackageUtils;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -32,6 +39,16 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Map<Integer, Pkg> byUid = new HashMap<>();
     final Map<String, Integer> platform = new HashMap<>(); // permission -> protection level (framework-res)
     final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
+    final Map<String, PermissionInfo> platformInfo = new HashMap<>();
+    final Map<String, com.android.internal.pm.pkg.component.ParsedPermissionGroup> platformGroups = new HashMap<>();
+
+    /** Signature spoofing for microG, as microG-enabled ROMs have it (lineageos4microg signature_spoofing_patches; LineageOS
+     *  ComputerEngine.generateFakeSignature): the permission is a runtime (dangerous) permission of the platform there. */
+    static final String FAKE_PACKAGE_SIGNATURE = "android.permission.FAKE_PACKAGE_SIGNATURE";
+    /** SHA-256 of microG's signing certificate (NOGAPPS Project; LineageOS MICROG_REAL_SIGNATURE, the starter's MICROG_SIGNER) */
+    static final String MICROG_SIGNER = "9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165";
+    /** SHA-256 of Google's certificate, the only one that may be faked (LineageOS MICROG_FAKE_SIGNATURE) */
+    static final String GOOGLE_SIGNER = "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83";
 
     Pm() { super(Broker.ENF); }
 
@@ -50,6 +67,18 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (com.android.internal.pm.pkg.component.ParsedPermission p : fw.getResult().getPermissions())
             platform.put(p.getName(), p.getProtectionLevel());
         protectedBroadcasts.addAll(fw.getResult().getProtectedBroadcasts());
+        platform.put(FAKE_PACKAGE_SIGNATURE, PermissionInfo.PROTECTION_DANGEROUS); // as in the framework-res of microG ROMs
+        PackageInfo fwi = com.android.internal.pm.parsing.PackageInfoCommonUtils.generate(fw.getResult(), PackageManager.GET_PERMISSIONS, 0);
+        for (PermissionInfo i : fwi.permissions) platformInfo.put(i.name, i);
+        PermissionInfo fake = new PermissionInfo();   // lineageos4microg core/res: label and description, no group of its own
+        fake.name = FAKE_PACKAGE_SIGNATURE; fake.packageName = "android"; fake.protectionLevel = PermissionInfo.PROTECTION_DANGEROUS;
+        fake.group = "android.permission-group.UNDEFINED"; fake.nonLocalizedLabel = "Spoof package signature";
+        fake.nonLocalizedDescription = "Allows the app to pretend to be a different app. Malicious applications might be able to use this"
+                + " to access private application data. Legitimate uses include an emulator pretending to be what it emulates. Grant this"
+                + " permission with caution only!";
+        platformInfo.put(fake.name, fake);
+        for (com.android.internal.pm.pkg.component.ParsedPermissionGroup g : fw.getResult().getPermissionGroups())
+            platformGroups.put(g.getName(), g);
         D.log("broker: " + platform.size() + " platform permissions from framework-res.apk in " + D.ms(t) + " ms");
         for (String l : Files.readAllLines(Paths.get(reg, "packages.conf"))) {
             String[] f = l.trim().split("\\s+");
@@ -61,6 +90,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             String dir = "/data/app/" + k.name, apk = dir + "/base.apk";
             k.p = new PackageParser().parsePackage(new File(apk), 0);
             if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
+            PackageParser.collectCertificates(k.p, false); // verified as at install (unsigned APK: PackageParserException)
             // what PackageManagerService sets at install (scan): paths, uid, data dir
             k.p.setApplicationInfoCodePath(dir); k.p.setApplicationInfoBaseCodePath(apk);
             k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
@@ -85,7 +115,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (level == null) return false;
         switch (level & PermissionInfo.PROTECTION_MASK_BASE) {
             case PermissionInfo.PROTECTION_NORMAL: return true;
-            case PermissionInfo.PROTECTION_DANGEROUS: return Boolean.TRUE.equals(runtime.get(perm));
+            case PermissionInfo.PROTECTION_DANGEROUS:
+                // no decision in the registry: FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs)
+                if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
+                return Boolean.TRUE.equals(runtime.get(perm));
             default: return false;
         }
     }
@@ -110,12 +143,68 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     Pkg forUid(int uid) { return byUid.get(UserHandle.getAppId(uid)); }
 
+    /** LineageOS isMicrogSigned: microG Services or Companion, signed with exactly microG's certificate. */
+    static boolean isMicrogSigned(Pkg k) {
+        Signature[] s = k.p.mSigningDetails.signatures;
+        return (k.name.equals("com.google.android.gms") || k.name.equals("com.android.vending"))
+                && s != null && s.length == 1 && MICROG_SIGNER.equalsIgnoreCase(PackageUtils.computeSha256Digest(s[0].toByteArray()));
+    }
+
+    /**
+     * lineageos4microg mayFakeSignature with LineageOS' restriction: a package holding FAKE_PACKAGE_SIGNATURE, targeting
+     * API 23+, with the "fake-signature" meta-data, is seen with that signature (signatures and signingInfo), and only
+     * Google's certificate may be faked. Nothing else is spoofed.
+     */
+    static PackageInfo mayFakeSignature(Pkg k, PackageInfo pi) {
+        Bundle md = k.p.mAppMetaData;
+        if (pi == null || md == null || !k.granted.contains(FAKE_PACKAGE_SIGNATURE)
+                || k.p.applicationInfo.targetSdkVersion <= Build.VERSION_CODES.LOLLIPOP_MR1) return pi;
+        String fake = md.getString("fake-signature");
+        if (TextUtils.isEmpty(fake)) return pi;
+        try {
+            Signature sig = new Signature(fake);
+            if (!GOOGLE_SIGNER.equalsIgnoreCase(PackageUtils.computeSha256Digest(sig.toByteArray()))) return pi;
+            pi.signatures = new Signature[] {sig};
+            pi.signingInfo = new SigningInfo(new SigningDetails(pi.signatures, SigningDetails.SignatureSchemeVersion.SIGNING_BLOCK_V3,
+                    SigningDetails.toSigningKeys(pi.signatures), null));
+        } catch (Exception e) {
+            D.log("broker: " + k.name + ": fake-signature not used: " + e);
+        }
+        return pi;
+    }
+
     public PackageInfo getPackageInfo(String pkg, long flags, int userId) {
         flags = updateFlags(flags);
         Broker.who("package.getPackageInfo");
         Pkg k = byName.get(pkg);
         if (k == null) return null; // ApplicationPackageManager -> NameNotFoundException
-        return PackageParser.generatePackageInfo(k.p, null, (int) flags, 0, 0, k.granted, FrameworkPackageUserState.DEFAULT, userId);
+        return mayFakeSignature(k, PackageParser.generatePackageInfo(k.p, null, (int) flags, 0, 0, k.granted, FrameworkPackageUserState.DEFAULT, userId));
+    }
+    /** PermissionManagerService.getPermissionInfo: a permission of the platform or of an installed app, else null. */
+    PermissionInfo permissionInfo(String name, int flags) {
+        PermissionInfo i = platformInfo.get(name);
+        if (i != null) return new PermissionInfo(i);
+        for (Pkg k : byName.values())
+            for (PackageParser.Permission own : k.p.permissions)
+                if (own.info.name.equals(name)) return PackageParser.generatePermissionInfo(own, flags);
+        return null;
+    }
+    /** PermissionManagerService.getPermissionGroupInfo (PackageInfoUtils.generatePermissionGroupInfo) for the platform's groups
+     *  and those of installed apps; else null. */
+    android.content.pm.PermissionGroupInfo permissionGroupInfo(String name, int flags) {
+        com.android.internal.pm.pkg.component.ParsedPermissionGroup g = platformGroups.get(name);
+        if (g != null) {
+            android.content.pm.PermissionGroupInfo i = new android.content.pm.PermissionGroupInfo(g.getRequestDetailRes(),
+                    g.getBackgroundRequestRes(), g.getBackgroundRequestDetailRes());
+            i.name = g.getName(); i.packageName = g.getPackageName(); i.labelRes = g.getLabelRes();
+            i.nonLocalizedLabel = g.getNonLocalizedLabel(); i.icon = g.getIcon(); i.banner = g.getBanner(); i.logo = g.getLogo();
+            i.descriptionRes = g.getDescriptionRes(); i.priority = g.getPriority(); i.requestRes = g.getRequestRes(); i.flags = g.getFlags();
+            return i;
+        }
+        for (Pkg k : byName.values())
+            for (PackageParser.PermissionGroup own : k.p.permissionGroups)
+                if (own.info.name.equals(name)) return PackageParser.generatePermissionGroupInfo(own, flags);
+        return null;
     }
     public int getPackageUid(String pkg, long flags, int userId) {
         Pkg k = byName.get(pkg);

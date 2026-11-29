@@ -3,7 +3,8 @@
 # latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume. Checks
 # include a provider of a second app (org.wegc.prov: query/call forwarded by the broker with the caller's uid and pid) and
 # the apps' own pid namespaces (pids 4000, 4001 from the broker; only their own processes visible), broadcasts
-# (registered, PendingIntent, ordered to a manifest receiver of org.wegc.prov with result) and a started+bound service.
+# (registered, PendingIntent, ordered to a manifest receiver of org.wegc.prov with result) and a started+bound service;
+# signatures as apps see them (signed test APKs) and no signature spoofing for org.wegc.hello, which asks for it (not microG).
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
@@ -45,4 +46,6 @@ grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid
   && grep -q 'ordered result from org.wegc.prov' $O/app.log \
   && grep -q 'service connected org.wegc.hello.Svc answers uid 10123 pid 4000 (service pid 4001)' $O/app.log \
   && grep -q 'service org.wegc.prov/org.wegc.hello.Svc stopped' $O/broker.log \
-  && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log
+  && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log \
+  && grep -q 'checkSelfPermission(android.permission.FAKE_PACKAGE_SIGNATURE) = DENIED' $O/app.log \
+  && grep -q 'signature org.wegc.hello signatures a40da80a59d170ca signingInfo a40da80a59d170ca' $O/app.log
