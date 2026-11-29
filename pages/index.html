@@ -36,10 +36,12 @@
   "image": "https://jimbambuli.github.io/apk-starter/icon.svg",
   "screenshot": [
     "https://jimbambuli.github.io/apk-starter/screenshot.png",
-    "https://jimbambuli.github.io/apk-starter/img/mastodon.png",
-    "https://jimbambuli.github.io/apk-starter/img/oeffi.png",
-    "https://jimbambuli.github.io/apk-starter/img/tasks.png",
-    "https://jimbambuli.github.io/apk-starter/img/calendar.png"
+    "https://jimbambuli.github.io/apk-starter/img/angrybirds2.png",
+    "https://jimbambuli.github.io/apk-starter/img/firefox.png",
+    "https://jimbambuli.github.io/apk-starter/img/vlc.png",
+    "https://jimbambuli.github.io/apk-starter/img/organicmaps.png",
+    "https://jimbambuli.github.io/apk-starter/img/wikipedia.png",
+    "https://jimbambuli.github.io/apk-starter/img/translate.png"
   ],
   "author": {"@type": "Person", "name": "Jimbambuli", "url": "https://github.com/Jimbambuli"},
   "sameAs": ["https://github.com/Jimbambuli/apk-starter"],
@@ -61,7 +63,7 @@
     {"@type": "Question", "name": "Does it include Google Play Services?",
      "acceptedAnswer": {"@type": "Answer", "text": "No. Apps that need Google Play Services can use microG, which APK Starter downloads from its official source when asked. Apps can be installed with Aurora Store in the same way."}},
     {"@type": "Question", "name": "What does not work?",
-     "acceptedAnswer": {"@type": "Answer", "text": "Apps that are ARM-only run on x86_64 through Digitalis (Berberis); apps with x86_64-only code do not run on ARM. Without microG, apps see no Google Play services. Some apps and demanding games fail."}},
+     "acceptedAnswer": {"@type": "Answer", "text": "Apps with x86_64-only code do not run on ARM. Without microG, apps see no Google Play services. Some apps and demanding games fail."}},
     {"@type": "Question", "name": "How was APK Starter made?",
      "acceptedAnswer": {"@type": "Answer", "text": "APK Starter is vibe coded: the starter and its fixes in ATL, ART and bionic_translation were written by an AI coding assistant (Claude by Anthropic) under the direction of the maintainer, and checked with test runs on real apps."}}
   ]
@@ -75,10 +77,10 @@ main{max-width:52rem;margin:0 auto;padding:2rem 16px 4rem}
 h1{display:flex;align-items:center;gap:.6rem;margin-bottom:.2rem}h1 img{width:48px;height:48px}
 .lead{font-size:1.25rem;margin:.4rem 0 1rem}
 h2{margin-top:2.4rem}h3{margin-bottom:.3rem}
-a{color:var(--ac)}pre{background:var(--code);padding:.8rem 1rem;overflow-x:auto;border-radius:6px}
+a{color:var(--ac)}pre{background:var(--code);padding:.8rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px}
 code{background:var(--code);padding:0 .25em;border-radius:4px;overflow-wrap:anywhere}pre code{padding:0;background:none}
 img.shot{max-width:100%;height:auto;border-radius:6px;display:block;box-shadow:0 1px 4px rgba(0,0,0,.18)}.mut{color:var(--mut)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:1.1rem;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(18rem,1fr));gap:1.1rem;margin:1rem 0}
 img.win{max-width:100%;height:auto;display:block;margin:0 auto}
 figure{margin:0}figcaption{font-size:.875rem;color:var(--mut);margin-top:.35rem}
 table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left;padding:.3rem .55rem;border-bottom:1px solid var(--line);vertical-align:top}
@@ -94,7 +96,8 @@ details{margin:.6rem 0}summary{cursor:pointer;font-weight:600}
 <p>Open an APK file and the app runs in its own window on your Linux desktop, with an entry in the application menu
 and its own data folder. APK Starter packages
 <a href="https://gitlab.com/android_translation_layer/android_translation_layer">Android Translation Layer (ATL)</a>
-as a Flatpak. For x86_64 PCs and aarch64 devices such as phones with postmarketOS and Phosh.</p>
+as a Flatpak. For x86_64 PCs and aarch64 devices such as phones with postmarketOS and Phosh. Apps that are ARM-only
+also run on x86_64: they are translated on the fly through Digitalis (Berberis), as the Angry Birds 2 screenshot below shows.</p>
 <p class="mut">Version 0.9.4 · free software, GPL-3.0-or-later · own Flatpak repository, not on Flathub ·
 <a href="https://github.com/Jimbambuli/apk-starter">source code on GitHub</a></p>
 
@@ -117,21 +120,26 @@ need them) are downloaded from their official sources when you ask for them; the
 </ol>
 
 <h2>Screenshots</h2>
-<p class="mut">Free apps only, English locale, no personal data.</p>
+<p class="mut">English locale, no personal data.</p>
 <div class="grid">
-<figure><img class="shot" src="img/mastodon.png" width="420" height="760" alt="The start screen of the Mastodon app, running in its own window on Linux" loading="lazy">
-<figcaption>Mastodon</figcaption></figure>
-<figure><img class="shot" src="img/oeffi.png" width="420" height="760" alt="Öffi listing departures at stops found by a search for Bern" loading="lazy">
-<figcaption>Öffi</figcaption></figure>
-<figure><img class="shot" src="img/tasks.png" width="420" height="760" alt="Tasks with a list of eight tasks" loading="lazy">
-<figcaption>Tasks</figcaption></figure>
-<figure><img class="shot" src="img/calendar.png" width="420" height="760" alt="Fossify Calendar showing the month view of November" loading="lazy">
-<figcaption>Fossify Calendar</figcaption></figure>
+<figure><img class="shot" src="img/angrybirds2.png" width="960" height="565" alt="The start screen of Angry Birds 2, an ARM-only game, running in its own window on x86_64 through Digitalis" loading="lazy">
+<figcaption>Angry Birds 2, an ARM-only game, running on x86_64 through Digitalis</figcaption></figure>
+<figure><img class="shot" src="img/firefox.png" width="960" height="600" alt="Firefox showing the English Wikipedia article about Bern" loading="lazy">
+<figcaption>Firefox</figcaption></figure>
+<figure><img class="shot" src="img/vlc.png" width="960" height="600" alt="The main screen of VLC" loading="lazy">
+<figcaption>VLC</figcaption></figure>
+<figure><img class="shot" src="img/organicmaps.png" width="960" height="600" alt="Organic Maps showing a map of Bern and its surroundings" loading="lazy">
+<figcaption>Organic Maps</figcaption></figure>
+<figure><img class="shot" src="img/wikipedia.png" width="960" height="600" alt="The Wikipedia app showing the article about Bern" loading="lazy">
+<figcaption>Wikipedia</figcaption></figure>
+<figure><img class="shot" src="img/translate.png" width="960" height="600" alt="Google Translate translating Good morning from English to Spanish" loading="lazy">
+<figcaption>Google Translate</figcaption></figure>
 </div>
+<p class="mut">Screenshots of third-party apps for illustration; APK Starter is not affiliated with their developers.</p>
 
 <h2 id="limits">Limits</h2>
 <ul>
-<li>Apps that are ARM-only run on x86_64 through Digitalis (Berberis); apps with x86_64-only code do not run on ARM.</li>
+<li>Apps with x86_64-only code do not run on ARM.</li>
 <li>Without microG, apps see no Google Play services, like Android without Google.</li>
 <li>Per-app isolation is off by default. Not every app or game runs. The <a href="tested.html">test with 151 free apps</a>
 (0.9.3) shows which started without a crash; that does not mean every function of an app works.</li>
@@ -140,7 +148,8 @@ need them) are downloaded from their official sources when you ask for them; the
 <h2>Help</h2>
 <p>Questions and bugs: <a href="https://github.com/Jimbambuli/apk-starter/issues">GitHub issues</a>. Options, command line
 and permissions: <a href="https://github.com/Jimbambuli/apk-starter/blob/main/docs/USAGE.md">usage details</a>. Building
-from source: <a href="https://github.com/Jimbambuli/apk-starter/blob/main/docs/BUILDING.md">BUILDING.md</a>.</p>
+from source: <a href="https://github.com/Jimbambuli/apk-starter/blob/main/docs/BUILDING.md">BUILDING.md</a>.
+Ideas, bug reports and contributors are always welcome: open an issue or a pull request.</p>
 <p>APK Starter is vibe coded: the starter and its fixes in ATL, ART and bionic_translation were written by an AI
 coding assistant (Claude by Anthropic) under the direction of the maintainer, and checked with test runs on real apps.</p>
 
