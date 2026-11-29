@@ -12,6 +12,8 @@ public interface IActivityClientController extends IInterface {
     boolean willActivityBeVisible(IBinder token) throws RemoteException;
     boolean isTopOfTask(IBinder token) throws RemoteException;
     int getDisplayId(IBinder token) throws RemoteException;
+    void setRequestedOrientation(IBinder token, int requestedOrientation) throws RemoteException;
+    int getRequestedOrientation(IBinder token) throws RemoteException;
     int getTaskForActivity(IBinder token, boolean onlyRoot) throws RemoteException;
     String getCallingPackage(IBinder token) throws RemoteException;
     int getLaunchedFromUid(IBinder token) throws RemoteException;
