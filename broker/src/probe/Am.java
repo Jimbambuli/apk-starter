@@ -43,6 +43,7 @@ final class Am {
     static final Map<String, IApplicationThread> PROCS = new ConcurrentHashMap<>();
     static Pm pm;
     static boolean useAms = true;
+    static SettingsStore settings;
     static final Acc ACC = new Acc();
     static java.io.FileDescriptor sharedMemoryFd;
 
@@ -115,8 +116,10 @@ final class Am {
                 Binder.restoreCallingIdentity(id);
             }
         }
-        /** No content providers yet (settings, media ...): null, as AMS answers for an unknown authority. */
+        /** System providers: settings (SettingsStore). Others (media ...): null, as AMS answers for an unknown authority. */
         public android.app.ContentProviderHolder getContentProvider(IApplicationThread caller, String pkg, String name, int userId, boolean stable) {
+            String auth = name.substring(name.indexOf('@') + 1);   // "USER@authority" form
+            if (auth.equals(SettingsStore.AUTH) && settings != null) { Broker.who("activity.getContentProvider settings"); return settings.holder(); }
             if (Broker.SEEN.add("provider/" + name)) D.log("broker: no content provider " + name + " (uid " + Binder.getCallingUid() + ")");
             return null;
         }
