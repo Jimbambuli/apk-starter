@@ -50,9 +50,11 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/sdex $(find $W/scls -name '*.class')
   $AAPT2 link --manifest $R/broker/systest/AndroidManifest.xml -I $S/android.jar -A $R/broker/systest/assets -0 ogg -0 mp3 -o $W/systest.apk
   (cd $W/sdex && $JDK/bin/jar -u -M -f $W/systest.apk classes.dex)
+  # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
+  bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
   for a in hello prov systest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/work.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
   cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/nmfake.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
