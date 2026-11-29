@@ -16,8 +16,9 @@ build() {
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/hcls $(find $R/broker/hello/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/hdex $(find $W/hcls -name '*.class')
   $AAPT2 link --manifest $R/broker/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
-  (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex)
-  mv $W/hello.apk $OUT/
+  $AAPT2 link --manifest $R/broker/prov/AndroidManifest.xml -I $S/android.jar -o $W/prov.apk   # same dex
+  (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex && $JDK/bin/jar -u -M -f $W/prov.apk classes.dex)
+  mv $W/hello.apk $W/prov.apk $OUT/
   cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }

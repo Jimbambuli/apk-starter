@@ -3,7 +3,8 @@
 # by the broker itself (app: one new process per app start, no zygote).
 #   box.sh broker            registry ro at /data/app, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
-#   box.sh app PACKAGE UID SEQ   app process: own user namespace (uid/gid UID), own pid/ipc namespace, only its socket,
+#   box.sh app PACKAGE UID SEQ   app process: own user namespace (uid/gid UID), own ipc namespace, the broker's pid namespace
+#                            (global pids as on Android: AttributionSource compares Process.myPid() with the caller pid), only its socket,
 #                            its APK dir ro at /data/app/PACKAGE, its data dirs at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE
 # env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir)
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
@@ -24,9 +25,10 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
   [ "$role" = app ] && CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
-  # SQLite (compiled into the host libandroid_runtime; registered only for listed classes)
-  [ "$role" = app ] && CORE=$CORE,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 fi
+# SQLite and CursorWindow (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
+# broker for cursors of its providers (settings)
+[ "$role" = app ] || [ "$role" = broker ] && CORE=$CORE,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps
     ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app)
@@ -34,10 +36,10 @@ case $role in
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     GCP=;;
   am) gui=(); GCP=; mkdir -p $R/shell
-    ex=(--unshare-user --uid 2000 --gid 2000 --unshare-pid --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
+    ex=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
     args=(am "$@");;
   app) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
-    ex=(--unshare-user --uid $uid --gid $uid --unshare-pid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
+    ex=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --bind $R/sock/$uid.sock /run/wegc/broker.sock)
     args=(app $3)
     # only the compositor socket of the desktop
