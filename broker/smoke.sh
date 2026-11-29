@@ -32,4 +32,5 @@ grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid
   && grep -q 'activity_task.startActivity from uid 2000' $O/broker.log \
   && grep -q 'published provider org.wegc.prov (org.wegc.hello.Prov) from uid 10124' $O/broker.log \
   && grep -q 'provider private: SecurityException' $O/app.log \
+  && grep -q 'service provider getType = vnd.android.cursor.item/vnd.wegc.answer' $O/app.log \
   && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log

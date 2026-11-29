@@ -8,6 +8,10 @@ public interface IActivityManager extends IInterface {
     void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo crashInfo) throws RemoteException;
     boolean handleApplicationWtf(IBinder app, String tag, boolean system, ApplicationErrorReport.ParcelableCrashInfo crashInfo,
             int immediateCallerPid) throws RemoteException;
+    void getMimeTypeFilterAsync(android.net.Uri uri, int userId, android.os.RemoteCallback resultCallback) throws android.os.RemoteException;
+    void publishContentProviders(IApplicationThread caller, java.util.List<ContentProviderHolder> providers) throws android.os.RemoteException;
+    boolean refContentProvider(android.os.IBinder connection, int stableDelta, int unstableDelta) throws android.os.RemoteException;
+    void removeContentProvider(android.os.IBinder connection, boolean stable) throws android.os.RemoteException;
     ContentProviderHolder getContentProvider(IApplicationThread caller, String callingPackage, String name, int userId,
             boolean stable) throws RemoteException;
     abstract class Stub extends Binder implements IActivityManager {

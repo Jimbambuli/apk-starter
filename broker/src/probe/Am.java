@@ -39,6 +39,7 @@ final class Am {
     }
     /** Published content providers by authority (ActivityManagerService: ProviderMap of ContentProviderRecords). */
     static final Map<String, android.app.ContentProviderHolder> PUBLISHED = new ConcurrentHashMap<>();
+    static final java.util.Set<String> STARTING = ConcurrentHashMap.newKeySet();   // processes started, not yet attached
     static final AtomicLong SEQ = new AtomicLong(1);
     static final Map<Long, Start> PENDING = new ConcurrentHashMap<>();
     static final Map<IBinder, Start> TOKENS = new ConcurrentHashMap<>();
@@ -115,7 +116,7 @@ final class Am {
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
-                PROCS.put(s.proc, thread);
+                PROCS.put(s.proc, thread); STARTING.remove(s.proc);
                 if (s.ai != null) launch(thread, s);
             } finally {
                 Binder.restoreCallingIdentity(id);
@@ -144,29 +145,58 @@ final class Am {
                     throw new SecurityException("Permission Denial: opening provider " + pi.name + who
                             + (pi.exported ? " requires " + pi.readPermission + " or " + pi.writePermission : " that is not exported from UID " + owner));
                 }
-                android.app.ContentProviderHolder h = PUBLISHED.get(auth);
-                if (h == null) {
-                    String proc = pi.processName != null ? pi.processName : pi.packageName;
-                    if (!PROCS.containsKey(proc)) {
-                        Start s = new Start();
-                        s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pm.byName.get(pi.packageName); s.proc = proc;
-                        PENDING.put(s.seq, s);
-                        startProcess(s);
-                        D.log("broker: provider " + auth + " for uid " + uid + " -> process " + proc + " seq " + s.seq);
-                    }
-                    long end = SystemClock.uptimeMillis() + 20000;
-                    synchronized (PUBLISHED) {
-                        while ((h = PUBLISHED.get(auth)) == null && SystemClock.uptimeMillis() < end)
-                            try { PUBLISHED.wait(end - SystemClock.uptimeMillis()); } catch (InterruptedException e) { break; }
-                    }
-                    if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
-                }
+                android.app.ContentProviderHolder h = published(pi);
+                if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
                 android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
                 r.provider = h.provider; r.connection = new Binder();
                 D.log("broker: getContentProvider " + auth + " for uid " + uid + " -> " + pi.packageName);
                 return r;
             } catch (java.io.IOException e) {
                 throw new IllegalStateException(e);
+            } finally {
+                Binder.restoreCallingIdentity(id);
+            }
+        }
+        /** The published holder of a provider: its process is started if needed, waiting up to CONTENT_PROVIDER_WAIT_TIMEOUT. */
+        static android.app.ContentProviderHolder published(android.content.pm.ProviderInfo pi) throws java.io.IOException {
+            String auth = pi.authority.split(";")[0];
+            android.app.ContentProviderHolder h = PUBLISHED.get(auth);
+            if (h != null) return h;
+            String proc = pi.processName != null ? pi.processName : pi.packageName;
+            synchronized (PROCS) {
+                if (!PROCS.containsKey(proc) && !STARTING.contains(proc)) {
+                    Start s = new Start();
+                    s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pm.byName.get(pi.packageName); s.proc = proc;
+                    PENDING.put(s.seq, s); STARTING.add(proc);
+                    startProcess(s);
+                    D.log("broker: provider " + auth + " -> process " + proc + " seq " + s.seq);
+                }
+            }
+            long end = SystemClock.uptimeMillis() + 20000;
+            synchronized (PUBLISHED) {
+                while ((h = PUBLISHED.get(auth)) == null && SystemClock.uptimeMillis() < end)
+                    try { PUBLISHED.wait(end - SystemClock.uptimeMillis()); } catch (InterruptedException e) { break; }
+            }
+            return h;
+        }
+        /** As ContentProviderHelper.getMimeTypeFilterAsync for callers without GET_ANY_PROVIDER_TYPE: getTypeAnonymous of the
+         *  provider (the broker can call it); unknown authority or provider gone: empty result. */
+        public void getMimeTypeFilterAsync(android.net.Uri uri, int userId, android.os.RemoteCallback cb) {
+            Broker.who("activity.getMimeTypeFilterAsync");
+            long id = Binder.clearCallingIdentity();
+            try {
+                String auth = uri.getAuthority();
+                android.app.ContentProviderHolder h = null;
+                if (SettingsStore.AUTH.equals(auth) && settings != null) h = settings.holder();
+                else {
+                    android.content.pm.ProviderInfo pi = auth == null ? null : pm.resolveContentProvider(auth, 0, userId);
+                    if (pi != null) h = published(pi);
+                }
+                if (h == null) { cb.sendResult(Bundle.EMPTY); return; }
+                h.provider.getTypeAnonymousAsync(uri, new android.os.RemoteCallback(cb::sendResult));   // the broker's own callback, as AOSP
+            } catch (java.io.IOException | RemoteException e) {
+                D.log("broker: getMimeTypeFilterAsync " + uri + ": " + e);
+                cb.sendResult(Bundle.EMPTY);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
