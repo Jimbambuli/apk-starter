@@ -60,6 +60,24 @@ final class Broker {
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
         Perm() { super(ENF); }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
+        }
+        /** PermissionService.getPermissionRequestState: granted; else requestable if it is a runtime permission the calling
+         *  package requested (no permission flags here: nothing is user- or policy-fixed). */
+        public int getPermissionRequestState(String pkg, String p, int deviceId) {
+            who("permissionmgr.getPermissionRequestState");
+            Objects.requireNonNull(p); Objects.requireNonNull(pkg);
+            int uid = Binder.getCallingUid();
+            if (checkUidPermission(uid, p, deviceId) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return android.content.Context.PERMISSION_REQUEST_STATE_GRANTED;
+            Pm.Pkg k = pm.byName.get(pkg);
+            android.content.pm.PermissionInfo i = pm.permissionInfo(p, 0);
+            if (k == null || k.uid != uid || i == null || i.getProtection() != android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                    || !k.p.requestedPermissions.contains(p))
+                return android.content.Context.PERMISSION_REQUEST_STATE_UNREQUESTABLE;
+            return android.content.Context.PERMISSION_REQUEST_STATE_REQUESTABLE;
+        }
         public int checkUidPermission(int uid, String p, int deviceId) {
             who("permissionmgr.checkUidPermission");
             Pm.Pkg k = pm.forUid(uid);

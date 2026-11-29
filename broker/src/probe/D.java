@@ -116,6 +116,10 @@ public final class D {
                 Local.uiLocal = ui.getMethod("local", String.class);
             }
             connect(1);
+            // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
+            // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
+            java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
+            ci.setAccessible(true); ci.invoke(null);
             log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
             Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
             return;

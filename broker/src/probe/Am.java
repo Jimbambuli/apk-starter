@@ -502,7 +502,8 @@ final class Am {
         s.pid = nextPid();
         ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
                 String.valueOf(s.pkg.uid), String.valueOf(s.seq), String.valueOf(s.pid));
-        pb.redirectErrorStream(true).redirectOutput(new File(run + "/apps/" + s.pkg.name + ".log"));
+        // appended: a package's second process (e.g. a crash reporter) must not overwrite the first one's log
+        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + s.pkg.name + ".log")));
         try { LAUNCHER.submit(() -> pb.start()).get(); }
         catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
         catch (java.util.concurrent.ExecutionException e) { throw new java.io.IOException(e.getCause()); }

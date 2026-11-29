@@ -313,6 +313,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public String[] getPackagesForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : new String[] {k.name}; }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
+    /** PMS: the package holding the permission controller role; AOSP's PermissionController (Weg C plan) by its AOSP name */
+    public String getPermissionControllerPackageName() { return "com.android.permissioncontroller"; }
     public boolean hasSystemFeature(String name, int version) { return false; }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
