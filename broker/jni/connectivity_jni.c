@@ -4,15 +4,17 @@
 JNIEXPORT jint JNICALL Java_android_net_TrafficStats_native_1tagSocketFd(JNIEnv* env, jclass c, jobject fd, jint tag, jint uid) { return 0; }
 JNIEXPORT jint JNICALL Java_android_net_TrafficStats_native_1untagSocketFd(JNIEnv* env, jclass c, jobject fd) { return 0; }
 
-// Stand-in for libframework-connectivity-jni (android.net.NetworkUtils): no network is bound to the process (handle 0,
-// NETID_UNSET), binding to a network that does not exist fails, as netd answers on a device without networks.
+// Stand-in for libframework-connectivity-jni (android.net.NetworkUtils). The broker's only network is the host's
+// default network (ConnectivityService "connectivity"), so binding a socket or the process to it needs no socket mark:
+// the host routes as for any desktop program. The bound handle is remembered as netd would.
 #include <errno.h>
 #include <sys/utsname.h>
 #include <string.h>
-JNIEXPORT jlong JNICALL Java_android_net_NetworkUtils_getBoundNetworkHandleForProcess(JNIEnv* env, jclass c) { return 0; }
-JNIEXPORT jboolean JNICALL Java_android_net_NetworkUtils_bindProcessToNetworkHandle(JNIEnv* env, jclass c, jlong h) { return h == 0; }
-JNIEXPORT jboolean JNICALL Java_android_net_NetworkUtils_bindProcessToNetworkForHostResolution(JNIEnv* env, jclass c, jint netId) { return netId == 0; }
-JNIEXPORT jint JNICALL Java_android_net_NetworkUtils_bindSocketToNetworkHandle(JNIEnv* env, jclass c, jobject fd, jlong h) { return h == 0 ? 0 : -ENONET; }
+static jlong bound;
+JNIEXPORT jlong JNICALL Java_android_net_NetworkUtils_getBoundNetworkHandleForProcess(JNIEnv* env, jclass c) { return bound; }
+JNIEXPORT jboolean JNICALL Java_android_net_NetworkUtils_bindProcessToNetworkHandle(JNIEnv* env, jclass c, jlong h) { bound = h; return JNI_TRUE; }
+JNIEXPORT jboolean JNICALL Java_android_net_NetworkUtils_bindProcessToNetworkForHostResolution(JNIEnv* env, jclass c, jint netId) { return JNI_TRUE; }
+JNIEXPORT jint JNICALL Java_android_net_NetworkUtils_bindSocketToNetworkHandle(JNIEnv* env, jclass c, jobject fd, jlong h) { return 0; }
 JNIEXPORT jboolean JNICALL Java_android_net_NetworkUtils_isKernel64Bit(JNIEnv* env, jclass c) {
     struct utsname u; return uname(&u) == 0 && (strstr(u.machine, "64") != NULL);
 }
