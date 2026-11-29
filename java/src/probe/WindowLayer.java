@@ -83,7 +83,7 @@ final class WindowLayer {
         long sc, bbq; ImageReader ir, oldIr; boolean surfaceHanded;
         long egl; Surface gs; int bw, bh;   // GPU path: native EGL window, its Java Surface, buffer size
         final ArrayList<Consumer<SurfaceControl.Transaction>> sync = new ArrayList<>();
-        int frames, dropped; long firstFrameNs;
+        int frames, dropped, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         long pollUntil;
         String title = "";
         Wnd(int id, IWindow c, ViewRootImpl v) { this.id = id; client = c; vri = v; }
@@ -418,6 +418,7 @@ final class WindowLayer {
             Field tob = ai.getClass().getDeclaredField("mTreeObserver"); tob.setAccessible(true);
             final Field trf = ai.getClass().getDeclaredField("mThreadedRenderer"); trf.setAccessible(true);
             ((android.view.ViewTreeObserver) tob.get(ai)).addOnDrawListener(() -> {
+                w.uiDraws++;
                 try {
                     android.graphics.HardwareRenderer tr = (android.graphics.HardwareRenderer) trf.get(ai);
                     if (tr != null) tr.setFrameCompleteCallback(() -> main.post(() -> collect(w)));
