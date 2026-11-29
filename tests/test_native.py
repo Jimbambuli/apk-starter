@@ -1,4 +1,6 @@
 """A native build (native/, no Flatpak): menu entries written by the starter itself, the one-time sandbox notice."""
+import os
+from pathlib import Path
 from apk_starter.cli import native_notice
 from apk_starter.paths import Paths
 from apk_starter.portal import install_launcher, launcher_entry, uninstall_launcher
@@ -58,3 +60,20 @@ def test_appimage_program(monkeypatch, tmp_path):
     assert 'Exec="/home/u/Apps/APK Starter.AppImage" org.x.y\n' in launcher_entry("org.x.y")
     assert Paths.from_env({"APK_STARTER_PROGRAM": "/a/b.AppImage"}).program().as_posix() == "/a/b.AppImage"
     assert Paths.from_env({"APK_STARTER_PREFIX": "/p"}).program().as_posix() == "/p/bin/apk-starter"
+
+
+def test_appimage_entry_names_differ_from_the_flatpak(tmp_path):
+    """APK_STARTER_ENTRY_SUFFIX (set by the AppImage) gives its own entry, icon and window ids; without it the ids are the Flatpak's."""
+    import subprocess, sys
+    code = ("import os; from apk_starter.portal import desktop_file_id, desktop_entry; from apk_starter.cli import _desktop_id;"
+            "print(desktop_file_id('org.x.y'), _desktop_id('org.x.y')); print(desktop_entry('org.x.y', 'D'))")
+    def run(**extra):
+        env = {**os.environ, **extra, "PYTHONPATH": str(Path(__file__).parent.parent / "src")}
+        if not extra:
+            env.pop("APK_STARTER_ENTRY_SUFFIX", None)
+        return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True).stdout
+    own = run(APK_STARTER_ENTRY_SUFFIX="AppImage")
+    assert own.startswith("io.github.Jimbambuli.ApkStarter.AppImage.org.x.y.desktop io.github.Jimbambuli.ApkStarter.AppImage.org.x.y.desktop")
+    assert "StartupWMClass=io.github.Jimbambuli.ApkStarter.AppImage.org.x.y\n" in own
+    assert run().startswith("io.github.Jimbambuli.ApkStarter.org.x.y.desktop ")
+    assert run(APK_STARTER_ENTRY_SUFFIX="../x").startswith("io.github.Jimbambuli.ApkStarter.org.x.y.desktop ")
