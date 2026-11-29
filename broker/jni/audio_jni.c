@@ -132,9 +132,11 @@ static jint at_capacity(JNIEnv *e, jobject t) {
 }
 static jint at_set_rate(JNIEnv *e, jobject t, jint hz) {
     Track *k = TRACK(e, t); if (!k || hz <= 0) return -2;
-    pa_threaded_mainloop_lock(ml);
-    pa_operation *o = pa_stream_update_sample_rate(k->st->s, hz, NULL, NULL); if (o) pa_operation_unref(o);
-    pa_threaded_mainloop_unlock(ml);
+    if (!k->st->nul) {
+        pa_threaded_mainloop_lock(ml);
+        pa_operation *o = pa_stream_update_sample_rate(k->st->s, hz, NULL, NULL); if (o) pa_operation_unref(o);
+        pa_threaded_mainloop_unlock(ml);
+    } else { k->st->nul_base = nul_consumed(k->st); k->st->nul_t0 = st_now_us(); }
     k->st->rate = hz; return 0;
 }
 static jint at_get_rate(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return k ? k->st->rate : 0; }
