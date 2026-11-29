@@ -9,6 +9,7 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
 W=${WEGC_W:-1280} H=${WEGC_H:-800}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
 export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
 for d in $RUN $WEGC_OUT; do [ -d $d ] && weg $d > /dev/null; done

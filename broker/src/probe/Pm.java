@@ -85,8 +85,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (f.length < 2 || f[0].startsWith("#")) continue;
             t = System.nanoTime();
             Pkg k = new Pkg(); k.name = f[0]; k.uid = Integer.parseInt(f[1]);
-            Map<String, Boolean> runtime = new HashMap<>();
-            for (int i = 2; i < f.length; i++) { String[] p = f[i].split("="); runtime.put(p[0], p[1].equals("granted")); }
+            Map<String, Boolean> runtime = new HashMap<>(); String abi = null;
+            for (int i = 2; i < f.length; i++) {
+                String[] p = f[i].split("=");
+                if (p[0].equals("abi")) abi = p[1]; else runtime.put(p[0], p[1].equals("granted")); // abi: as `pm install --abi`
+            }
             String dir = "/data/app/" + k.name, apk = dir + "/base.apk";
             k.p = new PackageParser().parsePackage(new File(apk), 0);
             if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
@@ -97,10 +100,48 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             ApplicationInfo ai = k.p.applicationInfo;
             ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
             ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
+            installNativeLibraries(k, apk, abi);
             for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, runtime)) k.granted.add(r);
             byName.put(k.name, k); byUid.put(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
                     + k.p.activities.size() + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
+        }
+    }
+
+    /**
+     * Native libraries as PackageManagerService installs them (PackageAbiHelperImpl.derivePackageAbi, NativeLibraryHelper):
+     * the first ABI of Build.SUPPORTED_64_BIT_ABIS (x86_64, then arm64-v8a through the native bridge) the APK has libraries
+     * for, or the one given at install (`pm install --abi`); its lib/ABI/*.so copied into the package's native library dir.
+     * That is /data/app-lib/PACKAGE/ISA (the registry is read-only); box.sh shows it to the app at the same path.
+     * Libraries are always extracted: the bionic linkers here cannot map them from inside the APK (extractNativeLibs=false).
+     */
+    void installNativeLibraries(Pkg k, String apk, String abiOverride) throws java.io.IOException {
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(apk)) {
+            Map<String, List<java.util.zip.ZipEntry>> libs = new HashMap<>();
+            for (Enumeration<? extends java.util.zip.ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
+                java.util.zip.ZipEntry en = e.nextElement(); String[] n = en.getName().split("/");
+                if (n.length == 3 && n[0].equals("lib") && n[2].endsWith(".so") && !en.isDirectory())
+                    libs.computeIfAbsent(n[1], x -> new ArrayList<>()).add(en);
+            }
+            if (libs.isEmpty()) return;
+            String abi = null;
+            for (String a : abiOverride != null ? new String[] {abiOverride} : Build.SUPPORTED_64_BIT_ABIS)
+                if (libs.containsKey(a)) { abi = a; break; }
+            if (abi == null) { D.log("broker: " + k.name + " has native code only for " + libs.keySet() + " (supported " + Arrays.toString(Build.SUPPORTED_64_BIT_ABIS) + ")"); return; }
+            String isa, root = "/data/app-lib/" + k.name;
+            try { isa = (String) Class.forName("dalvik.system.VMRuntime").getMethod("getInstructionSet", String.class).invoke(null, abi); } // not in the SDK jars
+            catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            File d = new File(root, isa); d.mkdirs();
+            long t = System.nanoTime(); int copied = 0;
+            for (java.util.zip.ZipEntry en : libs.get(abi)) {
+                File o = new File(d, en.getName().substring(en.getName().lastIndexOf('/') + 1));
+                if (o.length() == en.getSize() && o.lastModified() >= new File(apk).lastModified()) continue;
+                try (java.io.InputStream in = z.getInputStream(en)) { Files.copy(in, o.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                copied++;
+            }
+            ApplicationInfo ai = k.p.applicationInfo;
+            ai.primaryCpuAbi = abi; ai.nativeLibraryRootDir = root; ai.nativeLibraryRootRequiresIsa = true; ai.nativeLibraryDir = d.getPath();
+            D.log("broker: " + k.name + " native libraries " + abi + " -> " + d + " (" + libs.get(abi).size() + ", copied " + copied + " in " + D.ms(t) + " ms)");
         }
     }
 

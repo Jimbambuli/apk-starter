@@ -29,6 +29,8 @@ shared_library('wlwin', 'wlwin.c', proto['xdg-shell'], proto['text-input-unstabl
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
 shared_library('media_jni', 'empty.c', install: true)
+# NDK libraries of apps without a Weg C implementation yet (data/bionic-wegc.cfg maps their names here)
+shared_library('wegc_ndk_stub', 'empty.c', install: true)
 
 # test tools: input driver (org_kde_kwin_fake_input) and test input method (KWin --inputmethod)
 executable('fakein', 'fakein.c', proto['fake-input'], dependencies: wl, install: true)

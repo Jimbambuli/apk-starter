@@ -8,6 +8,7 @@
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
 export WEGC_RUN=$O/run WEGC_REG=$O/reg HOME=$O/run LANG=C.UTF-8
 mkdir -p $WEGC_RUN $WEGC_REG/org.wegc.hello $WEGC_REG/org.wegc.prov
 [ -d $WEGC_RUN/apps ] && weg $WEGC_RUN/apps $WEGC_RUN/sock > /dev/null

@@ -10,6 +10,7 @@ frameworks/native frameworks-native-0003-rpc-binder-forward-foreign-binders.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff
 art art-0002-thread-niceness-within-rlimit.diff
+art art-0003-host-native-bridge-registernatives.diff
 system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
 build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0001-thread-priority-within-rlimit.diff
