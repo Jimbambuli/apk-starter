@@ -12,6 +12,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   scroll:N[=>LOGPATTERN]   N mouse wheel steps down (negative: up) at the window centre
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
   rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
+  tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]
@@ -86,12 +87,17 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "scroll") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "tapxy", "scroll") else (arg, "", "")
         since = log_len()
         if kind == "click":
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
+        elif kind == "tapxy":   # X,Y[,MS]: window-relative point (GL surfaces have no views), button held MS (default 50)
+            v = [float(x) for x in arg.split(",")]; geo = geometry()
+            if geo: subprocess.run([FAKEIN, "abs", str(geo[-1][0] + v[0]), str(geo[-1][1] + v[1]), "sleep", "80", "btn", "272", "1",
+                                    "sleep", str(int(v[2]) if len(v) > 2 else 50), "btn", "272", "0", "sleep", "80"])
+            step(a, bool(geo) and (not pat or wait_log(pat, since)))
         elif kind == "type":
             cmd = [FAKEIN]
             for ch in arg:
