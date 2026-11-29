@@ -1,0 +1,789 @@
+package probe;
+
+import android.graphics.Rect;
+import android.hardware.CameraStatus;
+import android.hardware.ICameraService;
+import android.hardware.ICameraServiceListener;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraMetadata;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.ICameraDeviceCallbacks;
+import android.hardware.camera2.ICameraDeviceUser;
+import android.hardware.camera2.impl.CameraMetadataNative;
+import android.hardware.camera2.impl.CaptureResultExtras;
+import android.hardware.camera2.impl.PhysicalCaptureResultInfo;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.StreamConfiguration;
+import android.hardware.camera2.params.StreamConfigurationDuration;
+import android.hardware.camera2.utils.SubmitInfo;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
+import android.os.RemoteException;
+import android.os.ServiceSpecificException;
+import android.util.Range;
+import android.util.Rational;
+import android.util.Size;
+import android.view.Surface;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Camera of Weg C. The boundary is Android's: CameraService in the broker ("media.camera", ICameraService) decides
+ * CAMERA and owns the device access (PipeWire); the HAL's place is a provider in the app process (Device, an
+ * ICameraDeviceUser the unchanged CameraDeviceImpl talks to in-process). connectDevice hands the provider a PipeWire
+ * connection that sees only the camera node (portal model, as Flatpak's camera portal); the provider streams from it and
+ * fills the app's Surfaces. Static metadata, request templates and results as AOSP's external camera HAL
+ * (hardware/interfaces/camera/device/default ExternalCameraDevice/ExternalCameraDeviceSession, android16-release):
+ * level EXTERNAL, LENS_FACING_EXTERNAL, ids from 100, every camera size in BLOB/YCbCr_420_888/IMPLEMENTATION_DEFINED.
+ * Ported from the ATL fork (camera2/impl/ExternalCameraDevice.java, which was checked against that HAL).
+ */
+final class Camera {
+    static native long nOpen(int fd);
+    static native String[] nNodes(long h);
+    static native int nRemote(long h, int nodeId);
+    static native boolean nStart(long h, int node, int w, int hh, int num, int den, int subtype, int format, Object listener);
+    static native void nStop(long h);
+    static native void nClose(long h);
+    static native int nDeliver(long h, Surface s, int jpegQuality, int jpegBufferSize, long ts);
+    static native int nRegisterCamera2();
+    static native int nFrameRgba(long h, java.nio.ByteBuffer dst, int w, int hh);
+    static native boolean nIsEglWindow(Surface s);
+
+    static final int CAMERA_ID_OFFSET = 100, MAX_JPEG_BUF_SIZE = 5 << 20, MIN_JPEG_BUF_SIZE = 256 * 1024;
+    static final int MAX_PROCESSED_STREAM = 2, MAX_STALL_STREAM = 1;
+    static final int HAL_BLOB = 0x21, HAL_IMPL = 0x22, HAL_YCBCR_420_888 = 0x23;
+    static final int[] HAL_FORMATS = {HAL_BLOB, HAL_YCBCR_420_888, HAL_IMPL};
+    /** onTransact code of ICameraService (outside its AIDL range): an app process registers its provider. */
+    static final int REGISTER_PROVIDER = IBinder.LAST_CALL_TRANSACTION - 7;
+    /** Provider transaction: open (callbacks, camera id, PipeWire fd, node serial) -> ICameraDeviceUser. */
+    static final int OPEN = IBinder.FIRST_CALL_TRANSACTION;
+
+    private static boolean loaded;
+    static synchronized void load() {
+        if (loaded) return;
+        System.loadLibrary("wegc_camera");
+        int r = nRegisterCamera2();
+        if (r != 0) throw new IllegalStateException("camera2 natives: " + r);
+        loaded = true;
+    }
+
+    // ------------------------------------------------------------------------------------- a camera node
+    /** A PipeWire camera node with its modes {w, h, num, den, subtype, format}. */
+    static final class Node {
+        int id; String serial, name; final List<int[]> modes = new ArrayList<>();
+        static Node parse(String s) {
+            String[] f = s.split("\t", -1);
+            Node n = new Node(); n.id = Integer.parseInt(f[0]); n.serial = f[1]; n.name = f[2];
+            for (String m : f[3].split(";")) {
+                if (m.isEmpty()) continue;
+                String[] v = m.split(" ");
+                int[] a = new int[6];
+                for (int i = 0; i < 6; i++) a[i] = (int) Long.parseLong(v[i]);
+                n.modes.add(a);
+            }
+            return n;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------- HAL metadata
+    /** A size with its frame rates (ExternalCameraUtils SupportedV4L2Format). */
+    static final class Fmt {
+        final int w, h; final List<int[]> rates = new ArrayList<>();
+        Fmt(int w, int h) { this.w = w; this.h = h; }
+        float ar() { return (float) w / h; }
+    }
+
+    /** initSupportedFormatsLocked/getCandidateSupportedFormatsLocked/trimSupportedFormats. */
+    static List<Fmt> formats(Node n) {
+        Map<Long, Fmt> by = new HashMap<>();
+        for (int[] m : n.modes) {
+            if (m[1] > m[0] || m[2] <= 0 || m[3] <= 0) continue;
+            Fmt f = by.computeIfAbsent(((long) m[0] << 32) | m[1], k -> new Fmt(m[0], m[1]));
+            boolean known = false;
+            for (int[] r : f.rates) known |= (long) r[0] * m[3] == (long) m[2] * r[1];
+            if (!known) f.rates.add(new int[] {m[2], m[3]});
+        }
+        List<Fmt> hor = trim(false, by.values()), ver = trim(true, by.values());
+        if (hor.isEmpty()) return ver;
+        if (ver.isEmpty()) return hor;
+        Fmt mh = hor.get(hor.size() - 1), mv = ver.get(ver.size() - 1);
+        if (mh.w == mv.w && mh.h == mv.h) return hor.size() > ver.size() ? hor : ver;
+        if (mh.w >= mv.w && mh.h >= mv.h) return hor;
+        if (mh.w <= mv.w && mh.h <= mv.h) return ver;
+        return hor.size() > ver.size() ? hor : ver;
+    }
+    static List<Fmt> trim(boolean vertical, java.util.Collection<Fmt> in) {
+        List<Fmt> s = new ArrayList<>(in);
+        if (vertical) s.sort((a, b) -> a.w == b.w ? Integer.compare(a.h, b.h) : Integer.compare(a.w, b.w));
+        else s.sort((a, b) -> a.h == b.h ? Integer.compare(a.w, b.w) : Integer.compare(a.h, b.h));
+        List<Fmt> out = new ArrayList<>();
+        if (s.isEmpty()) return out;
+        float max = s.get(s.size() - 1).ar();
+        for (Fmt f : s) if (Math.abs(f.ar() - max) < 0.01f || (!vertical && f.ar() < max) || (vertical && f.ar() > max)) out.add(f);
+        return out;
+    }
+
+    static int[] tags(String... names) {
+        int[] t = new int[names.length];
+        for (int i = 0; i < names.length; i++) t[i] = CameraMetadataNative.getTag(names[i]);
+        return t;
+    }
+
+    /** The static metadata (ExternalCameraDevice::initCameraCharacteristics) plus what CameraProviderManager derives
+     *  for every camera (zoom ratio range 1x, rotate-and-crop NONE). */
+    static final class Hal {
+        final List<Fmt> fmts; final CameraMetadataNative chars = new CameraMetadataNative();
+        final ArrayList<String> charKeys = new ArrayList<>();
+        Fmt max;
+        <T> void put(CameraCharacteristics.Key<T> k, T v) { chars.set(k, v); charKeys.add(k.getName()); }
+
+        Hal(Node n) {
+            fmts = formats(n);
+            if (fmts.isEmpty()) throw new IllegalArgumentException("camera " + n.name + ": no supported formats");
+            put(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL, CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL);
+            put(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, new int[] {CameraMetadata.COLOR_CORRECTION_ABERRATION_MODE_OFF});
+            put(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES, new int[] {CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO});
+            put(CameraCharacteristics.CONTROL_MAX_REGIONS, new int[] {0, 0, 0});
+            put(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, new int[] {CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF});
+            put(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES, new int[] {CameraMetadata.CONTROL_AWB_MODE_AUTO});
+            put(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, new int[] {CameraMetadata.CONTROL_AE_MODE_ON});
+            put(CameraCharacteristics.CONTROL_AVAILABLE_EFFECTS, new int[] {CameraMetadata.CONTROL_EFFECT_MODE_OFF});
+            put(CameraCharacteristics.CONTROL_AVAILABLE_MODES, new int[] {CameraMetadata.CONTROL_MODE_OFF, CameraMetadata.CONTROL_MODE_AUTO});
+            put(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, new int[] {CameraMetadata.EDGE_MODE_OFF});
+            put(CameraCharacteristics.FLASH_INFO_AVAILABLE, false);
+            put(CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES, new int[] {CameraMetadata.HOT_PIXEL_MODE_OFF});
+            put(CameraCharacteristics.JPEG_AVAILABLE_THUMBNAIL_SIZES, new Size[] {new Size(0, 0), new Size(176, 144), new Size(240, 144), new Size(256, 144), new Size(240, 160), new Size(256, 154), new Size(240, 180)});
+            put(new CameraCharacteristics.Key<Integer>("android.jpeg.maxSize", int.class), MAX_JPEG_BUF_SIZE);
+            put(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION, CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED);
+            put(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, new int[] {CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF});
+            put(CameraCharacteristics.LENS_FACING, CameraMetadata.LENS_FACING_EXTERNAL);
+            put(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, new int[] {CameraMetadata.NOISE_REDUCTION_MODE_OFF});
+            put(CameraCharacteristics.REQUEST_PARTIAL_RESULT_COUNT, 1);
+            put(CameraCharacteristics.REQUEST_PIPELINE_MAX_DEPTH, (byte) 4);
+            put(CameraCharacteristics.REQUEST_MAX_NUM_OUTPUT_STREAMS, new int[] {0, MAX_PROCESSED_STREAM, MAX_STALL_STREAM});
+            put(CameraCharacteristics.REQUEST_MAX_NUM_INPUT_STREAMS, 0);
+            put(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, 1f);
+            put(CameraCharacteristics.SCALER_CROPPING_TYPE, CameraMetadata.SCALER_CROPPING_TYPE_CENTER_ONLY);
+            put(CameraCharacteristics.SENSOR_AVAILABLE_TEST_PATTERN_MODES, new int[] {CameraMetadata.SENSOR_TEST_PATTERN_MODE_OFF, CameraMetadata.SENSOR_TEST_PATTERN_MODE_SOLID_COLOR});
+            put(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE, CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN);
+            put(CameraCharacteristics.SENSOR_ORIENTATION, 0);
+            put(CameraCharacteristics.SHADING_AVAILABLE_MODES, new int[] {CameraMetadata.SHADING_MODE_OFF});
+            put(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES, new int[] {CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF});
+            put(CameraCharacteristics.STATISTICS_INFO_MAX_FACE_COUNT, 0);
+            put(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES, new boolean[] {false});
+            put(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_LENS_SHADING_MAP_MODES, new int[] {CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_OFF});
+            put(CameraCharacteristics.SYNC_MAX_LATENCY, CameraMetadata.SYNC_MAX_LATENCY_UNKNOWN);
+            put(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE, new Range<>(0, 0));
+            put(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP, new Rational(0, 1));
+            put(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, new int[] {CameraMetadata.CONTROL_AF_MODE_AUTO, CameraMetadata.CONTROL_AF_MODE_OFF});
+            put(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES, new int[] {CameraMetadata.CONTROL_SCENE_MODE_DISABLED});
+            put(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE, false);
+            put(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE, false);
+            // CameraProviderManager: deriveZoomRatioTags (no zoom: 1x), addRotateCropTags
+            put(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, new Range<>(1f, 1f));
+            put(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES, new int[] {CameraMetadata.SCALER_ROTATE_AND_CROP_NONE});
+            // initOutputCharsKeys: every size in the three formats; stall only for BLOB
+            ArrayList<StreamConfiguration> sc = new ArrayList<>();
+            ArrayList<StreamConfigurationDuration> fd = new ArrayList<>(), sd = new ArrayList<>();
+            for (Fmt f : fmts) {
+                long min = Long.MAX_VALUE;
+                for (int[] r : f.rates) min = Math.min(min, 1000000000L * r[1] / r[0]);
+                for (int hf : HAL_FORMATS) {
+                    sc.add(new StreamConfiguration(hf, f.w, f.h, false));
+                    fd.add(new StreamConfigurationDuration(hf, f.w, f.h, min));
+                    sd.add(new StreamConfigurationDuration(hf, f.w, f.h, hf == HAL_BLOB ? 1000000000L : 0));
+                }
+            }
+            put(CameraCharacteristics.SCALER_AVAILABLE_STREAM_CONFIGURATIONS, sc.toArray(new StreamConfiguration[0]));
+            put(CameraCharacteristics.SCALER_AVAILABLE_MIN_FRAME_DURATIONS, fd.toArray(new StreamConfigurationDuration[0]));
+            put(CameraCharacteristics.SCALER_AVAILABLE_STALL_DURATIONS, sd.toArray(new StreamConfigurationDuration[0]));
+            // calculateMinFps: {fps / 2, fps} for every whole rate
+            TreeSet<Integer> rates = new TreeSet<>();
+            int minFps = Integer.MAX_VALUE;
+            for (Fmt f : fmts) for (int[] r : f.rates) { int i = r[0] / r[1]; minFps = Math.min(minFps, i); rates.add(i); }
+            @SuppressWarnings("unchecked") Range<Integer>[] fr = new Range[rates.size()];
+            int i = 0;
+            for (int r : rates) fr[i++] = new Range<>(r / 2, r);
+            put(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, fr);
+            minFps /= 2;
+            put(CameraCharacteristics.SENSOR_INFO_MAX_FRAME_DURATION, minFps > 0 ? 1000000000L / minFps : Long.MAX_VALUE);
+            for (Fmt f : fmts) if (max == null || (f.w >= max.w && f.h >= max.h)) max = f;
+            put(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE, new Rect(0, 0, max.w, max.h));
+            put(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, new Rect(0, 0, max.w, max.h));
+            put(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new Size(max.w, max.h));
+            put(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, new int[] {CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE});
+            String[] req = {"android.colorCorrection.aberrationMode", "android.control.aeAntibandingMode", "android.control.aeExposureCompensation",
+                "android.control.aeLock", "android.control.aeMode", "android.control.aePrecaptureTrigger", "android.control.aeTargetFpsRange",
+                "android.control.afMode", "android.control.afTrigger", "android.control.awbLock", "android.control.awbMode",
+                "android.control.captureIntent", "android.control.effectMode", "android.control.mode", "android.control.sceneMode",
+                "android.control.videoStabilizationMode", "android.flash.mode", "android.jpeg.orientation", "android.jpeg.quality",
+                "android.jpeg.thumbnailQuality", "android.jpeg.thumbnailSize", "android.lens.opticalStabilizationMode",
+                "android.noiseReduction.mode", "android.scaler.cropRegion", "android.sensor.testPatternMode",
+                "android.statistics.faceDetectMode", "android.statistics.hotPixelMapMode", "android.control.zoomRatio",
+                "android.scaler.rotateAndCrop"};
+            String[] res = {"android.colorCorrection.aberrationMode", "android.control.aeAntibandingMode", "android.control.aeExposureCompensation",
+                "android.control.aeLock", "android.control.aeMode", "android.control.aePrecaptureTrigger", "android.control.aeState",
+                "android.control.aeTargetFpsRange", "android.control.afMode", "android.control.afState", "android.control.afTrigger",
+                "android.control.awbLock", "android.control.awbMode", "android.control.awbState", "android.control.captureIntent",
+                "android.control.effectMode", "android.control.mode", "android.control.sceneMode", "android.control.videoStabilizationMode",
+                "android.flash.mode", "android.flash.state", "android.jpeg.orientation", "android.jpeg.quality", "android.jpeg.thumbnailQuality",
+                "android.jpeg.thumbnailSize", "android.lens.opticalStabilizationMode", "android.noiseReduction.mode",
+                "android.request.pipelineDepth", "android.scaler.cropRegion", "android.sensor.timestamp", "android.statistics.faceDetectMode",
+                "android.statistics.hotPixelMapMode", "android.statistics.lensShadingMapMode", "android.statistics.sceneFlicker",
+                "android.control.zoomRatio", "android.scaler.rotateAndCrop"};
+            put(CameraCharacteristics.REQUEST_AVAILABLE_REQUEST_KEYS, tags(req));
+            put(CameraCharacteristics.REQUEST_AVAILABLE_RESULT_KEYS, tags(res));
+            put(CameraCharacteristics.REQUEST_AVAILABLE_SESSION_KEYS, new int[0]);
+            charKeys.add("android.request.availableCharacteristicsKeys");
+            chars.set(CameraCharacteristics.REQUEST_AVAILABLE_CHARACTERISTICS_KEYS, tags(charKeys.toArray(new String[0])));
+        }
+
+        int defaultFps() {
+            boolean has30 = false; int maxFps = Integer.MIN_VALUE;
+            for (Fmt f : fmts) for (int[] r : f.rates) { int i = r[0] / r[1]; maxFps = Math.max(maxFps, i); has30 |= i == 30; }
+            return has30 ? 30 : maxFps;
+        }
+
+        /** ExternalCameraDeviceSession::initDefaultRequests (+ Camera3Device's zoom ratio / rotate-and-crop defaults);
+         *  MANUAL and ZERO_SHUTTER_LAG: the HAL's ILLEGAL_ARGUMENT. */
+        CameraMetadataNative defaults(int template) {
+            int intent;
+            switch (template) {
+                case ICameraDeviceUser.TEMPLATE_PREVIEW: intent = CameraMetadata.CONTROL_CAPTURE_INTENT_PREVIEW; break;
+                case ICameraDeviceUser.TEMPLATE_STILL_CAPTURE: intent = CameraMetadata.CONTROL_CAPTURE_INTENT_STILL_CAPTURE; break;
+                case ICameraDeviceUser.TEMPLATE_RECORD: intent = CameraMetadata.CONTROL_CAPTURE_INTENT_VIDEO_RECORD; break;
+                case ICameraDeviceUser.TEMPLATE_VIDEO_SNAPSHOT: intent = CameraMetadata.CONTROL_CAPTURE_INTENT_VIDEO_SNAPSHOT; break;
+                default: throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Template ID " + template + " is invalid or not supported");
+            }
+            CameraMetadataNative m = new CameraMetadataNative();
+            m.set(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CameraMetadata.COLOR_CORRECTION_ABERRATION_MODE_OFF);
+            m.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0);
+            m.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF);
+            m.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO);
+            m.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
+            m.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CameraMetadata.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
+            m.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO);
+            m.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
+            m.set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_DISABLED);
+            m.set(CaptureRequest.CONTROL_EFFECT_MODE, CameraMetadata.CONTROL_EFFECT_MODE_OFF);
+            m.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF);
+            m.set(CaptureRequest.JPEG_THUMBNAIL_SIZE, new Size(240, 180));
+            m.set(CaptureRequest.JPEG_QUALITY, (byte) 90);
+            m.set(CaptureRequest.JPEG_THUMBNAIL_QUALITY, (byte) 90);
+            m.set(CaptureRequest.JPEG_ORIENTATION, 0);
+            m.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF);
+            m.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_OFF);
+            m.set(CaptureRequest.SENSOR_TEST_PATTERN_MODE, CameraMetadata.SENSOR_TEST_PATTERN_MODE_OFF);
+            m.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF);
+            m.set(CaptureRequest.STATISTICS_HOT_PIXEL_MAP_MODE, false);
+            int fps = defaultFps();
+            m.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(fps / 2, fps));
+            m.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO);
+            m.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
+            m.set(CaptureRequest.CONTROL_CAPTURE_INTENT, intent);
+            m.set(CaptureRequest.SCALER_CROP_REGION, new Rect(0, 0, max.w, max.h));
+            m.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1f);
+            m.set(CaptureRequest.SCALER_ROTATE_AND_CROP, CameraMetadata.SCALER_ROTATE_AND_CROP_NONE);
+            return m;
+        }
+
+        /** The camera mode a stream of w x h is taken from: that size if the camera has it (all listed sizes are
+         *  camera sizes), else the largest; the default frame rate if the size has it, else its highest. */
+        int[] mode(Node n, int w, int h) {
+            int[] best = null;
+            int fps = defaultFps();
+            for (int[] m : n.modes) {
+                boolean size = m[0] == w && m[1] == h, bestSize = best != null && best[0] == w && best[1] == h;
+                if (best == null || (size && !bestSize) || (size == bestSize && (m[0] * m[1] > best[0] * best[1]
+                        || (m[0] * m[1] == best[0] * best[1] && rateScore(m, fps) > rateScore(best, fps))))) best = m;
+            }
+            return best;
+        }
+        static double rateScore(int[] m, int fps) { double r = m[3] > 0 ? (double) m[2] / m[3] : 0; return Math.abs(r - fps) < 0.5 ? 1000 : r; }
+    }
+
+    // ------------------------------------------------------------------------------------- broker: CameraService
+    static final class Service extends ICameraService.Stub {
+        final long pw;
+        final Map<Integer, IBinder> providers = new HashMap<>();   // by app pid
+        final ArrayList<ICameraServiceListener> listeners = new ArrayList<>();
+
+        Service() {
+            load();
+            pw = System.getenv("PIPEWIRE_REMOTE") != null ? nOpen(-1) : 0;   // PIPEWIRE_REMOTE: the desktop's PipeWire, bound into the broker only (box.sh WEGC_PIPEWIRE)
+            D.log("broker: camera: " + (pw == 0 ? "no PipeWire" : nodes().size() + " camera(s)"));
+        }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            if (code == REGISTER_PROVIDER) {
+                d.enforceInterface("android.hardware.ICameraService");
+                IBinder p = d.readStrongBinder();
+                synchronized (this) { providers.put(Binder.getCallingPid(), p); }
+                r.writeNoException();
+                return true;
+            }
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+
+        List<Node> nodes() {
+            ArrayList<Node> l = new ArrayList<>();
+            if (pw != 0) for (String s : nNodes(pw)) l.add(Node.parse(s));
+            return l;
+        }
+        /** The cameras with supported formats, ids from 100 in PipeWire's order (ExternalCameraProvider). */
+        Map<String, Node> cameras() {
+            Map<String, Node> m = new java.util.LinkedHashMap<>();
+            int i = 0;
+            for (Node n : nodes()) if (!formats(n).isEmpty()) m.put(String.valueOf(CAMERA_ID_OFFSET + i++), n);
+            return m;
+        }
+        Node camera(String id) {
+            Node n = cameras().get(id);
+            if (n == null) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No camera device with ID \"" + id + "\" currently available");
+            return n;
+        }
+
+        public int getNumberOfCameras(int type, android.content.AttributionSourceState a, int policy) { return cameras().size(); }
+        public android.hardware.CameraInfo getCameraInfo(int id, android.content.res.CameraCompatibilityInfo c, android.content.AttributionSourceState a, int policy) {
+            if (id < 0 || id >= cameras().size()) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "CameraInfo is invalid");
+            android.hardware.CameraInfo i = new android.hardware.CameraInfo();
+            i.info.facing = android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT;   // CameraProviderManager: EXTERNAL -> FRONT
+            i.info.orientation = 0;
+            return i;
+        }
+        /** camera1 (android.hardware.Camera natives) is not built: the HAL1-on-HAL3 path is unreachable without them. */
+        public android.hardware.ICamera connect(android.hardware.ICameraClient c, int id, int t, android.content.res.CameraCompatibilityInfo ci,
+                boolean slow, android.content.AttributionSourceState a, int p) {
+            throw new ServiceSpecificException(ERROR_INVALID_OPERATION, "camera1 is not built");
+        }
+        public android.hardware.camera2.ICameraDeviceUser connectDevice(ICameraDeviceCallbacks cb, String id, int oom, int targetSdk,
+                android.content.res.CameraCompatibilityInfo compat, android.content.AttributionSourceState attr, int policy, boolean shared) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            String pkg = k != null ? k.name : String.valueOf(uid);
+            // CameraService::validateClientPermissionsLocked
+            if (Am.checkComponentPermission(android.Manifest.permission.CAMERA, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                D.log("broker: camera: " + pkg + " denied (no CAMERA)");
+                throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, String.format("Caller \"%s\" (PID %d, UID %d) cannot open camera \"%s\" without camera permission", pkg, pid, uid, id));
+            }
+            Node n = camera(id);
+            if (shared) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "Camera \"" + id + "\" does not support shared mode");
+            IBinder p;
+            synchronized (this) { p = providers.get(pid); }
+            if (p == null) throw new ServiceSpecificException(ERROR_DISCONNECTED, "No camera provider in process " + pid);
+            int fd = nRemote(pw, n.id);
+            if (fd < 0) throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera \"" + id + "\" disconnected");
+            Parcel d = Parcel.obtain(p), r = Parcel.obtain();   // crafted for the provider's RPC session
+            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.adoptFd(fd)) {
+                d.writeStrongBinder(cb.asBinder()); d.writeString(id); d.writeFileDescriptor(pfd.getFileDescriptor()); d.writeString(n.serial);
+                p.transact(OPEN, d, r, 0);
+                r.readException();
+                IBinder dev = r.readStrongBinder();
+                D.log("broker: camera " + id + " (" + n.name + ") opened by " + pkg + " pid " + pid);
+                return ICameraDeviceUser.Stub.asInterface(dev);
+            } catch (RemoteException | java.io.IOException e) {
+                throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera provider of " + pkg + ": " + e);
+            } finally { d.recycle(); r.recycle(); }
+        }
+        public synchronized CameraStatus[] addListener(ICameraServiceListener l) {
+            listeners.add(l);
+            ArrayList<CameraStatus> s = new ArrayList<>();
+            for (String id : cameras().keySet()) {
+                CameraStatus c = new CameraStatus();
+                c.cameraId = id; c.status = ICameraServiceListener.STATUS_PRESENT; c.unavailablePhysicalCameras = new String[0]; c.clientPackage = ""; c.deviceId = 0;
+                s.add(c);
+            }
+            return s.toArray(new CameraStatus[0]);
+        }
+        public synchronized void removeListener(ICameraServiceListener l) { listeners.remove(l); }
+        public android.hardware.camera2.utils.ConcurrentCameraIdCombination[] getConcurrentCameraIds() { return new android.hardware.camera2.utils.ConcurrentCameraIdCombination[0]; }
+        public boolean isConcurrentSessionConfigurationSupported(android.hardware.camera2.utils.CameraIdAndSessionConfiguration[] s, int t, android.content.AttributionSourceState a, int p) { return false; }
+        public void injectSessionParams(String id, CameraMetadataNative m) { throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, "injectSessionParams needs CAMERA_INJECT_EXTERNAL_CAMERA"); }
+        /** No keys need the permission here (an external camera has none of REQUEST_CHARACTERISTIC_KEYS_NEEDING_PERMISSION). */
+        public CameraMetadataNative getCameraCharacteristics(String id, int t, android.content.res.CameraCompatibilityInfo c, android.content.AttributionSourceState a, int p) {
+            return new Hal(camera(id)).chars;
+        }
+        public android.hardware.camera2.params.VendorTagDescriptor getCameraVendorTagDescriptor() { return null; }
+        public android.hardware.camera2.params.VendorTagDescriptorCache getCameraVendorTagCache() { return null; }
+        public String getLegacyParameters(int id) { throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No legacy parameters (camera1 is not built)"); }
+        public boolean isHiddenPhysicalCamera(String id) { return false; }
+        public android.hardware.camera2.ICameraInjectionSession injectCamera(String pkg, String internal, String external, android.hardware.camera2.ICameraInjectionCallback cb) {
+            throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, "injectCamera needs CAMERA_INJECT_EXTERNAL_CAMERA");
+        }
+        public void setTorchMode(String id, boolean on, IBinder b, android.content.AttributionSourceState a, int p) { noFlash(id); }
+        public void turnOnTorchWithStrengthLevel(String id, int l, IBinder b, android.content.AttributionSourceState a, int p) { noFlash(id); }
+        public int getTorchStrengthLevel(String id, android.content.AttributionSourceState a, int p) { noFlash(id); return 0; }
+        void noFlash(String id) { camera(id); throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "Camera \"" + id + "\" does not have a flash unit"); }
+        public void notifySystemEvent(int e, int[] a) {}
+        public void notifyDisplayConfigurationChange() {}
+        public void notifyDeviceStateChange(long s) {}
+        public String reportExtensionSessionStats(android.hardware.CameraExtensionSessionStats s) { return ""; }
+        public CameraMetadataNative createDefaultRequest(String id, int t, android.content.AttributionSourceState a, int p) { return new Hal(camera(id)).defaults(t); }
+        public boolean isSessionConfigurationWithParametersSupported(String id, int t, android.hardware.camera2.params.SessionConfiguration s, android.content.AttributionSourceState a, int p) {
+            camera(id); return s.getSessionType() == android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR;
+        }
+        public CameraMetadataNative getSessionCharacteristics(String id, int t, android.content.res.CameraCompatibilityInfo c, android.hardware.camera2.params.SessionConfiguration s, android.content.AttributionSourceState a, int p) {
+            return new Hal(camera(id)).chars;
+        }
+    }
+
+    /** System features, fixed for the broker's lifetime as a device's feature XMLs: with the desktop's PipeWire the
+     *  device supports external cameras (android.hardware.camera.external.xml) and declares camera.any. */
+    static android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
+        android.util.ArrayMap<String, android.content.pm.FeatureInfo> m = new android.util.ArrayMap<>();
+        if (System.getenv("PIPEWIRE_REMOTE") != null)
+            for (String n : new String[] {android.content.pm.PackageManager.FEATURE_CAMERA_ANY, android.content.pm.PackageManager.FEATURE_CAMERA_EXTERNAL}) {
+                android.content.pm.FeatureInfo f = new android.content.pm.FeatureInfo(); f.name = n; m.put(n, f);
+            }
+        return m;
+    }
+
+    // ------------------------------------------------------------------------------------- app: provider (HAL's place)
+    private static Provider provider;
+    /** App process, first lookup of "media.camera" (Local): natives, and this process's provider with the broker. */
+    static synchronized void registerProvider(IBinder service) {
+        if (provider != null) return;
+        load();
+        provider = new Provider();
+        Parcel d = Parcel.obtain(service), r = Parcel.obtain();   // crafted for the broker's RPC session
+        try {
+            d.writeInterfaceToken("android.hardware.ICameraService");
+            d.writeStrongBinder(provider);
+            service.transact(REGISTER_PROVIDER, d, r, 0);
+            r.readException();
+        } catch (RemoteException e) { D.log("app: camera provider not registered: " + e); }
+        finally { d.recycle(); r.recycle(); }
+    }
+
+    static final class Provider extends Binder {
+        @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            if (code != OPEN) return super.onTransact(code, d, r, f);   // only the broker has this binder
+            ICameraDeviceCallbacks cb = ICameraDeviceCallbacks.Stub.asInterface(d.readStrongBinder());
+            String id = d.readString();
+            ParcelFileDescriptor fd = d.readFileDescriptor();
+            String serial = d.readString();
+            try {
+                Device dev = new Device(cb, id, fd.detachFd(), serial);
+                r.writeNoException();
+                r.writeStrongBinder(dev);
+            } catch (RuntimeException e) { r.writeException(e); }
+            return true;
+        }
+    }
+
+    /** One open camera: ICameraDeviceUser as CameraDeviceClient/Camera3Device answer it, frames from PipeWire. */
+    static final class Device extends ICameraDeviceUser.Stub {
+        static final class Req { final int id; final CaptureRequest[] list; int next; Req(int id, CaptureRequest[] l) { this.id = id; list = l; } }
+        final ICameraDeviceCallbacks cb; final String id; final long pw; final Node node; final Hal hal; int nodeIndex;
+        final ExecutorService cbx = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "camera-callbacks"); t.setDaemon(true); return t; });
+        final android.util.SparseArray<OutputConfiguration> streams = new android.util.SparseArray<>();
+        final ArrayDeque<Object[]> queue = new ArrayDeque<>();   // {Req, CaptureRequest, subsequence}
+        Req repeating; int nextStream, nextRequest; long nextFrame, repeatingLast = NO_IN_FLIGHT_REPEATING_FRAMES;
+        boolean busy, closed, streaming; int[] streamMode; int audioRestriction; long frames;
+        boolean afLocked;
+        final Gl gl = new Gl();
+
+        Device(ICameraDeviceCallbacks cb, String id, int fd, String serial) {
+            this.cb = cb; this.id = id;
+            pw = nOpen(fd);
+            if (pw == 0) throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "camera remote: no connection");
+            Node n = null; int i = 0;
+            for (String s : nNodes(pw)) { Node x = Node.parse(s); if (x.serial.equals(serial) || n == null) { n = x; nodeIndex = i; } i++; }
+            if (n == null) { nClose(pw); throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "camera node not visible"); }
+            node = n; hal = new Hal(n);
+            D.log("app: camera " + id + " provider: node " + n.name + " (" + nNodes(pw).length + " node(s) visible), " + n.modes.size() + " modes");
+        }
+
+        void check() { if (closed) throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "Camera " + id + " has been disconnected"); }
+
+        public void disconnect() {
+            synchronized (this) { if (closed) return; closed = true; queue.clear(); repeating = null; }
+            nClose(pw);
+            gl.release();
+            cbx.shutdown();
+            D.log("app: camera " + id + " closed after " + frames + " frames");
+        }
+        public SubmitInfo submitRequest(CaptureRequest r, boolean streaming) { return submitRequestList(new CaptureRequest[] {r}, streaming); }
+        public SubmitInfo submitRequestList(CaptureRequest[] list, boolean streaming) {
+            long last;
+            int rid;
+            synchronized (this) {
+                check();
+                if (list == null || list.length == 0) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Empty request list");
+                for (CaptureRequest r : list) {
+                    if (r.getTargets().isEmpty()) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Request has no output targets");
+                    for (Surface s : r.getTargets()) if (streamOf(s) < 0)
+                        throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Request targets Surface that is not part of current capture session");
+                }
+                rid = nextRequest++;
+                Req q = new Req(rid, list);
+                if (streaming) { last = repeatingLast; repeating = q; repeatingLast = NO_IN_FLIGHT_REPEATING_FRAMES; }
+                else { for (int i = 0; i < list.length; i++) queue.add(new Object[] {q, list[i], i}); last = nextFrame + queue.size() - 1; }
+                busy = true;
+            }
+            startStream();
+            return new SubmitInfo(rid, last);
+        }
+        public SubmitInfo startStreaming(int[] s, int[] i) { throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, "startStreaming: shared mode only"); }
+        public long cancelRequest(int rid) {
+            synchronized (this) {
+                check();
+                if (repeating == null || repeating.id != rid) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Request ID " + rid + " is not the active repeating request");
+                repeating = null;
+                long l = repeatingLast; repeatingLast = NO_IN_FLIGHT_REPEATING_FRAMES;
+                idleIfDone();
+                return l;
+            }
+        }
+        public void beginConfigure() { check(); }
+        public int[] endConfigure(int mode, CameraMetadataNative params, long start) {
+            check();
+            if (mode != NORMAL_MODE) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Unsupported operating mode " + mode);
+            int[] m = pickMode();
+            if (streaming && (m == null || !java.util.Arrays.equals(m, streamMode))) { nStop(pw); streaming = false; }
+            return new int[0];
+        }
+        public boolean isSessionConfigurationSupported(android.hardware.camera2.params.SessionConfiguration s) {
+            return s.getSessionType() == android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR;
+        }
+        public synchronized void deleteStream(int sid) { check(); streams.remove(sid); }
+        public synchronized int createStream(OutputConfiguration oc) {
+            check();
+            // SessionConfigurationUtils::createSurfaceFromGbp: a format of the stream configurations, or a flexible
+            // consumer whose format the HAL picks (IMPLEMENTATION_DEFINED): a native EGL window (SurfaceView) or an RGBA
+            // consumer (texture, video encoder; the host BufferQueue reports no consumer usage, so RGBA counts as one)
+            for (Surface s : oc.getSurfaces()) {
+                int f = android.hardware.camera2.utils.SurfaceUtils.getSurfaceFormat(s);
+                boolean flexible = f == 1 || f == 2 || f == 5 || nIsEglWindow(s);   // HAL RGBA_8888, RGBX_8888, BGRA_8888
+                if (f != HAL_BLOB && f != HAL_YCBCR_420_888 && f != HAL_IMPL && !flexible)
+                    throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, String.format("Camera %s: Format %#x is not supported", id, f));
+            }
+            int sid = nextStream++;
+            streams.put(sid, oc);
+            return sid;
+        }
+        public int createInputStream(int w, int h, int f, boolean multi) { throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "No input streams (REQUEST_MAX_NUM_INPUT_STREAMS 0)"); }
+        public Surface getInputSurface() { throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, "No input stream"); }
+        public CameraMetadataNative createDefaultRequest(int t) { check(); return hal.defaults(t); }
+        public CameraMetadataNative getCameraInfo() { check(); return new CameraMetadataNative(hal.chars); }
+        public void waitUntilIdle() {
+            synchronized (this) {
+                check();
+                if (repeating != null) throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, "Camera " + id + ": Cannot wait for idle while streaming");
+                long until = System.currentTimeMillis() + 3000;
+                while (!queue.isEmpty() && System.currentTimeMillis() < until) try { wait(50); } catch (InterruptedException e) { break; }
+            }
+        }
+        public long flush() {
+            ArrayList<Object[]> dropped;
+            long last;
+            synchronized (this) {
+                check();
+                dropped = new ArrayList<>(queue); queue.clear();
+                repeating = null; last = repeatingLast; repeatingLast = NO_IN_FLIGHT_REPEATING_FRAMES;
+                for (Object[] q : dropped) { long fn = nextFrame++; post(() -> cb.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_REQUEST, extras(q, fn, fn - 1))); }
+                idleIfDone();
+            }
+            return last;
+        }
+        public void prepare(int sid) { check(); post(() -> cb.onPrepared(sid)); }
+        public void tearDown(int sid) { check(); }
+        public void prepare2(int max, int sid) { prepare(sid); }
+        public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) { check(); streams.put(sid, oc); }
+        public synchronized void finalizeOutputConfigurations(int sid, OutputConfiguration oc) { check(); streams.put(sid, oc); }
+        public android.hardware.common.fmq.MQDescriptor<Byte, Byte> getCaptureResultMetadataQueue() { return new android.hardware.common.fmq.MQDescriptor<>(); }
+        public void setCameraAudioRestriction(int m) { audioRestriction = m; }
+        public int getGlobalAudioRestriction() { return audioRestriction; }
+        public android.hardware.camera2.ICameraOfflineSession switchToOffline(ICameraDeviceCallbacks c, int[] ids) {
+            throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, "Camera " + id + ": no offline processing");
+        }
+        public boolean isPrimaryClient() { return true; }
+
+        int streamOf(Surface s) {
+            for (int i = 0; i < streams.size(); i++) for (Surface x : streams.valueAt(i).getSurfaces()) if (x == s || x.equals(s)) return streams.keyAt(i);
+            return -1;
+        }
+        /** The camera mode for the largest configured output. */
+        synchronized int[] pickMode() {
+            int w = 0, h = 0;
+            for (int i = 0; i < streams.size(); i++) {
+                OutputConfiguration oc = streams.valueAt(i);
+                for (Surface s : oc.getSurfaces()) {
+                    Size z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s);
+                    if (z.getWidth() * z.getHeight() > w * h) { w = z.getWidth(); h = z.getHeight(); }
+                }
+            }
+            return w > 0 ? hal.mode(node, w, h) : null;
+        }
+        void startStream() {
+            if (streaming) return;
+            int[] m = pickMode();
+            if (m == null) return;
+            streamMode = m;
+            streaming = nStart(pw, nodeIndex, m[0], m[1], m[2], m[3], m[4], m[5], this);
+            D.log("app: camera " + id + " stream " + m[0] + "x" + m[1] + "@" + m[2] + "/" + m[3] + (streaming ? "" : " FAILED"));
+        }
+
+        void post(Callback c) {
+            if (cbx.isShutdown()) return;
+            cbx.execute(() -> { try { c.run(); } catch (RemoteException | RuntimeException e) { D.log("app: camera callback: " + e); } });
+        }
+        interface Callback { void run() throws RemoteException; }
+        static CaptureResultExtras extras(Object[] q, long fn, long lastCompleted) {
+            return new CaptureResultExtras(((Req) q[0]).id, (Integer) q[2], 0, 0, fn, 1, -1, null, lastCompleted, -1, -1, false, 0);
+        }
+        void idleIfDone() {   // holds this
+            if (busy && queue.isEmpty() && repeating == null) { busy = false; post(cb::onDeviceIdle); notifyAll(); }
+        }
+
+        /** PipeWire stream thread, one camera frame (readable by nDeliver during this call): the next request as
+         *  Camera3Device's RequestThread takes it (single requests before the repeating one), its buffers, its result. */
+        void onFrame(long ts) {
+            Object[] q;
+            long fn;
+            synchronized (this) {
+                if (closed) return;
+                q = queue.poll();
+                if (q == null && repeating != null) {
+                    Req r = repeating; int i = r.next; r.next = (r.next + 1) % r.list.length;
+                    q = new Object[] {r, r.list[i], i};
+                }
+                if (q == null) { idleIfDone(); return; }
+                fn = nextFrame++;
+                if (q[0] == repeating) repeatingLast = fn;
+                frames++;
+            }
+            final Object[] fq = q; final long ffn = fn;
+            post(() -> cb.onCaptureStarted(extras(fq, ffn, ffn - 1), ts));
+            CaptureRequest cr = (CaptureRequest) q[1];
+            Byte jq = cr.get(CaptureRequest.JPEG_QUALITY);
+            for (Surface s : cr.getTargets()) {
+                int sid;
+                synchronized (this) { sid = streamOf(s); }
+                if (sid < 0) continue;
+                Size z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s);
+                // Camera3Device::getJpegBufferSize: scaled by the resolution between 256 KiB and JPEG_MAX_SIZE
+                float scale = (float) z.getWidth() * z.getHeight() / ((float) hal.max.w * hal.max.h);
+                int jpegSize = Math.max(MIN_JPEG_BUF_SIZE, (int) (scale * (MAX_JPEG_BUF_SIZE - MIN_JPEG_BUF_SIZE) + MIN_JPEG_BUF_SIZE));
+                boolean ok = nIsEglWindow(s) ? gl.draw(pw, s, ts) : nDeliver(pw, s, jq != null ? jq & 0xff : 90, jpegSize, ts) == 0;
+                if (!ok) {
+                    final int fsid = sid;
+                    post(() -> cb.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_BUFFER, new CaptureResultExtras(((Req) fq[0]).id, (Integer) fq[2], 0, 0, ffn, 1, fsid, null, ffn - 1, -1, -1, false, 0)));
+                }
+            }
+            CameraMetadataNative res = result(cr, ts);
+            post(() -> cb.onResultReceived(android.hardware.camera2.CameraMetadataInfo.metadata(res), extras(fq, ffn, ffn), new PhysicalCaptureResultInfo[0]));
+            synchronized (this) { idleIfDone(); }
+        }
+
+        /** ExternalCameraDeviceSession::fillCaptureResult: the request's settings plus the 3A state of a USB camera
+         *  (AF locked after a trigger until a cancel, AE/AWB converged). */
+        CameraMetadataNative result(CaptureRequest cr, long ts) {
+            CameraMetadataNative m = cr.getNativeCopy();
+            Integer trig = cr.get(CaptureRequest.CONTROL_AF_TRIGGER);
+            if (trig != null && trig == CameraMetadata.CONTROL_AF_TRIGGER_START) afLocked = true;
+            else if (trig != null && trig == CameraMetadata.CONTROL_AF_TRIGGER_CANCEL) afLocked = false;
+            m.set(CaptureResult.CONTROL_AF_STATE, afLocked ? CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED : CameraMetadata.CONTROL_AF_STATE_INACTIVE);
+            m.set(CaptureResult.CONTROL_AE_STATE, CameraMetadata.CONTROL_AE_STATE_CONVERGED);
+            m.set(CaptureResult.CONTROL_AWB_STATE, CameraMetadata.CONTROL_AWB_STATE_CONVERGED);
+            m.set(CaptureResult.FLASH_STATE, CameraMetadata.FLASH_STATE_UNAVAILABLE);
+            m.set(CaptureResult.REQUEST_PIPELINE_DEPTH, (byte) 4);
+            m.set(CaptureResult.STATISTICS_SCENE_FLICKER, CameraMetadata.STATISTICS_SCENE_FLICKER_NONE);
+            m.set(CaptureResult.STATISTICS_LENS_SHADING_MAP_MODE, CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_OFF);
+            if (m.get(CaptureResult.SCALER_CROP_REGION) == null) m.set(CaptureResult.SCALER_CROP_REGION, new Rect(0, 0, hal.max.w, hal.max.h));
+            m.set(CaptureResult.SENSOR_TIMESTAMP, ts);
+            return m;
+        }
+    }
+
+    /** Preview into a Surface with a native EGL window (SurfaceView: a wl_subsurface with a Mesa EGL window): the frame
+     *  as a GLES texture drawn over the whole window, on the stream thread (as a HAL's GPU path into the consumer). */
+    static final class Gl {
+        android.opengl.EGLDisplay dpy; android.opengl.EGLContext ctx; android.opengl.EGLConfig cfg;
+        int prog, tex; java.nio.ByteBuffer px; java.nio.FloatBuffer quad;
+        final Map<Surface, android.opengl.EGLSurface> wins = new HashMap<>();
+        int frames;
+
+        void init() {
+            dpy = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] v = new int[2];
+            android.opengl.EGL14.eglInitialize(dpy, v, 0, v, 1);
+            android.opengl.EGLConfig[] c = new android.opengl.EGLConfig[1]; int[] n = new int[1];
+            android.opengl.EGL14.eglChooseConfig(dpy, new int[] {android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+                    android.opengl.EGL14.EGL_RED_SIZE, 8, android.opengl.EGL14.EGL_GREEN_SIZE, 8, android.opengl.EGL14.EGL_BLUE_SIZE, 8,
+                    android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_WINDOW_BIT, android.opengl.EGL14.EGL_NONE}, 0, c, 0, 1, n, 0);
+            cfg = c[0];
+            ctx = android.opengl.EGL14.eglCreateContext(dpy, cfg, android.opengl.EGL14.EGL_NO_CONTEXT, new int[] {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE}, 0);
+            quad = java.nio.ByteBuffer.allocateDirect(32).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            quad.put(new float[] {-1, -1, 1, -1, -1, 1, 1, 1}).position(0);
+        }
+        int shader(int type, String src) {
+            int sh = android.opengl.GLES20.glCreateShader(type);
+            android.opengl.GLES20.glShaderSource(sh, src);
+            android.opengl.GLES20.glCompileShader(sh);
+            return sh;
+        }
+        boolean draw(long pw, Surface s, long ts) {
+            if (dpy == null) init();
+            if (cfg == null || ctx == android.opengl.EGL14.EGL_NO_CONTEXT) return false;
+            android.opengl.EGLSurface es = wins.get(s);
+            if (es == null) {
+                es = android.opengl.EGL14.eglCreateWindowSurface(dpy, cfg, s, new int[] {android.opengl.EGL14.EGL_NONE}, 0);
+                if (es == null || es == android.opengl.EGL14.EGL_NO_SURFACE) return false;
+                wins.put(s, es);
+            }
+            if (!android.opengl.EGL14.eglMakeCurrent(dpy, es, es, ctx)) return false;
+            if (prog == 0) {
+                android.opengl.EGL14.eglSwapInterval(dpy, 0);   // the camera's rate, not the display's
+                prog = android.opengl.GLES20.glCreateProgram();
+                android.opengl.GLES20.glAttachShader(prog, shader(android.opengl.GLES20.GL_VERTEX_SHADER,
+                        "attribute vec2 p; varying vec2 t; void main() { t = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }"));
+                android.opengl.GLES20.glAttachShader(prog, shader(android.opengl.GLES20.GL_FRAGMENT_SHADER,
+                        "precision mediump float; varying vec2 t; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, t); }"));
+                android.opengl.GLES20.glLinkProgram(prog);
+                int[] t = new int[1];
+                android.opengl.GLES20.glGenTextures(1, t, 0);
+                tex = t[0];
+                android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, tex);
+                android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_MIN_FILTER, android.opengl.GLES20.GL_LINEAR);
+                android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_MAG_FILTER, android.opengl.GLES20.GL_LINEAR);
+                android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_WRAP_S, android.opengl.GLES20.GL_CLAMP_TO_EDGE);
+                android.opengl.GLES20.glTexParameteri(android.opengl.GLES20.GL_TEXTURE_2D, android.opengl.GLES20.GL_TEXTURE_WRAP_T, android.opengl.GLES20.GL_CLAMP_TO_EDGE);
+            }
+            int[] w = new int[1], h = new int[1];
+            android.opengl.EGL14.eglQuerySurface(dpy, es, android.opengl.EGL14.EGL_WIDTH, w, 0);
+            android.opengl.EGL14.eglQuerySurface(dpy, es, android.opengl.EGL14.EGL_HEIGHT, h, 0);
+            if (w[0] <= 0 || h[0] <= 0) return false;
+            if (px == null || px.capacity() < w[0] * h[0] * 4) px = java.nio.ByteBuffer.allocateDirect(w[0] * h[0] * 4);
+            if (nFrameRgba(pw, px, w[0], h[0]) != 0) return false;
+            px.position(0);
+            android.opengl.GLES20.glViewport(0, 0, w[0], h[0]);
+            android.opengl.GLES20.glUseProgram(prog);
+            android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, tex);
+            android.opengl.GLES20.glTexImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES20.GL_RGBA, w[0], h[0], 0,
+                    android.opengl.GLES20.GL_RGBA, android.opengl.GLES20.GL_UNSIGNED_BYTE, px);
+            int loc = android.opengl.GLES20.glGetAttribLocation(prog, "p");
+            android.opengl.GLES20.glEnableVertexAttribArray(loc);
+            android.opengl.GLES20.glVertexAttribPointer(loc, 2, android.opengl.GLES20.GL_FLOAT, false, 0, quad);
+            android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            boolean ok = android.opengl.EGL14.eglSwapBuffers(dpy, es);
+            if (frames++ == 0) D.log("app: camera preview into a SurfaceView by GL: " + w[0] + "x" + h[0] + " swap " + ok);
+            return ok;
+        }
+        void release() {
+            if (dpy == null) return;
+            android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
+            for (android.opengl.EGLSurface es : wins.values()) android.opengl.EGL14.eglDestroySurface(dpy, es);
+            wins.clear();
+            android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+        }
+    }
+}

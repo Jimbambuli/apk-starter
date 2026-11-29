@@ -114,6 +114,8 @@ public final class D {
             try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
             // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
             try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
+            // camera provider and MediaRecorder (libwegc_camera; camera2 natives when "media.camera" is first looked up)
+            try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
             if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
                 Class<?> ui = Class.forName("probe.AppUi");
                 ui.getMethod("setup").invoke(null);

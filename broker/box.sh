@@ -7,7 +7,7 @@
 #                            which the app is process PID (chosen by the broker, unique as on Android; pidexec; the broker maps
 #                            SO_PEERCRED pids to it, so Binder.getCallingPid() == the app's Process.myPid()), only its socket,
 #                            its APK dir ro at /data/app/PACKAGE, its data dirs at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE
-# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir)
+# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera)
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
@@ -63,6 +63,9 @@ case $role in
     # what box.sh app binds into apps has to exist in here too (apps are started from inside this sandbox)
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)
+    # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it
+    # (WEGC_PIPEWIRE); apps get a connection restricted to the camera node from the broker (probe.Camera), not this socket
+    [ -n "$WEGC_PIPEWIRE" ] && ex+=(--bind $WEGC_PIPEWIRE /run/wegc/pipewire-0 --setenv PIPEWIRE_REMOTE /run/wegc/pipewire-0)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
@@ -77,6 +80,7 @@ case $role in
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
     [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
     args=(app $3)
+    ex+=(--unsetenv PIPEWIRE_REMOTE)
     # own pid namespace: bwrap without devpts (--dev would need a nested user namespace, which does not own the pid
     # namespace, and clone3 set_tid needs CAP_SYS_ADMIN there); pidexec drops the capability before the app starts
     DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom tty; do DEV+=(--dev-bind /dev/$n /dev/$n); done

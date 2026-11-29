@@ -172,6 +172,7 @@ final class Broker {
         SERVICES.put("jobscheduler", new Jobs());
         SERVICES.put("appwidget", new Scheduling.Widgets());
         SERVICES.put("search", new Services.Search());
+        try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
