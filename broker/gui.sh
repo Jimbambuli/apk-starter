@@ -4,7 +4,7 @@
 # with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
-#   env WEGC_HWUI_RENDERER=skiagl: GPU path. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
 W=${WEGC_W:-1280} H=${WEGC_H:-800}
@@ -33,6 +33,7 @@ bash $WEGC_B/box.sh am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
 [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
+[ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O $WEGC_RUN/apps/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
 touch $WEGC_OUT/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP; wait
 IN
