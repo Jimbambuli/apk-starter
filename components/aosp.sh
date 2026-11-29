@@ -14,10 +14,10 @@ keytext() {
 # Projects another branch's series patched ($C/aosp-patched-projects, kept on the build machine) go back to HEAD.
 apply_series() {
   local p
-  awk '{print $1}' $R/aosp/patches/series | sort -u | cat - $C/aosp-patched-projects 2>/dev/null | sort -u > $C/.pp.$$
+  { awk '{print $1}' $R/aosp/patches/series; cat $C/aosp-patched-projects 2>/dev/null || true; } | sort -u > $C/.pp.$$
   mv $C/.pp.$$ $C/aosp-patched-projects
   for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u | comm -13 - $C/aosp-patched-projects); do
-    [ -n "$(git -C $X/$p status --porcelain --untracked-files=no)" ] && { echo "patch: reset $p"; git -C $X/$p checkout -- .; }
+    if [ -n "$(git -C $X/$p status --porcelain --untracked-files=no)" ]; then echo "patch: reset $p"; git -C $X/$p checkout -- .; fi
   done
   for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u); do
     local idx=$(mktemp) g="git -C $X/$p"
