@@ -21,6 +21,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -114,23 +118,37 @@ final class Apps {
         };
     }
 
-    /** The runtime («dangerous») permissions the app asks for: label -> granted (several permissions with the same
-     *  label, such as fine and coarse location, count as one, granted if any is). */
+    /** The runtime («dangerous») permissions the app asks for, by permission group as Android's settings show them
+     *  (Location, Camera …): group label -> granted if any permission of the group is. Blocks; not on the UI thread. */
     static Map<String, Boolean> permissions(Context c, PackageInfo p) {
         PackageManager pm = c.getPackageManager();
         Map<String, Boolean> out = new LinkedHashMap<>();
         if (p.requestedPermissions == null) return out;
         for (int i = 0; i < p.requestedPermissions.length; i++) {
+            String name = p.requestedPermissions[i];
             PermissionInfo pi;
             try {
-                pi = pm.getPermissionInfo(p.requestedPermissions[i], 0);
+                pi = pm.getPermissionInfo(name, 0);
             } catch (PackageManager.NameNotFoundException e) {
                 continue;
             }
             if (pi.getProtection() != PermissionInfo.PROTECTION_DANGEROUS) continue;
             boolean granted = (p.requestedPermissionsFlags[i] & PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0;
-            out.merge(pi.loadLabel(pm).toString(), granted, Boolean::logicalOr);
+            out.merge(groupLabel(pm, pi), granted, Boolean::logicalOr);
         }
         return out;
+    }
+
+    private static String groupLabel(PackageManager pm, PermissionInfo pi) {
+        CompletableFuture<String> group = new CompletableFuture<>();
+        pm.getGroupOfPlatformPermission(pi.name, Runnable::run, group::complete);
+        try {
+            String g = group.get(5, TimeUnit.SECONDS);
+            if (g != null) return pm.getPermissionGroupInfo(g, 0).loadLabel(pm).toString();
+        } catch (InterruptedException | ExecutionException | TimeoutException
+                 | PackageManager.NameNotFoundException ignored) {
+            // not a platform permission: its own label
+        }
+        return pi.loadLabel(pm).toString();
     }
 }

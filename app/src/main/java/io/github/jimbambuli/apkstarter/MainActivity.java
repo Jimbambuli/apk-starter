@@ -22,6 +22,7 @@ import android.widget.ImageView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -59,10 +60,13 @@ public class MainActivity extends AppCompatActivity {
     private final Adapter adapter = new Adapter();
     private TextView empty;
     private List<Apps.App> all = List.of();
+    private boolean loaded;     // the list was read at least once (before that, the selection is left alone)
     private String query = "";
     private int sort = SORT_NAME;
     private String selected;
     private OnBackPressedCallback closeDetail;
+    private final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
+    private File setupDir;      // the downloaded setup APKs while they are installed
 
     private final ActivityResultLauncher<String[]> pick =
             registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), this::install);
@@ -86,7 +90,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        EdgeToEdge.enable(this);   // status and navigation bar icons follow light/dark
         super.onCreate(state);
+        if (state != null) selected = state.getString("selected");
         settings = new AppSettingsStore.Local(this);
         setContentView(R.layout.activity_main);
         panes = findViewById(R.id.panes);
@@ -148,6 +154,7 @@ public class MainActivity extends AppCompatActivity {
         pf.addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED);
         pf.addDataScheme("package");
         registerReceiver(packages, pf, RECEIVER_EXPORTED);
+        if (selected != null) panes.openPane();    // recreated (e.g. light/dark switch): details stay open
         handleView(getIntent());
     }
 
@@ -173,6 +180,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("selected", selected);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         reload();       // usage access or permissions may have been changed in the system settings
@@ -191,6 +204,7 @@ public class MainActivity extends AppCompatActivity {
             List<Apps.App> apps = Apps.load(this);
             ui.post(() -> {
                 all = apps;
+                loaded = true;
                 show();
             });
         });
@@ -214,6 +228,7 @@ public class MainActivity extends AppCompatActivity {
         empty.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(all.isEmpty() ? getString(R.string.empty) + "\n\n" + getString(R.string.empty_drop)
                 : getString(R.string.no_match));
+        if (!loaded) return;
         Apps.App sel = null;
         for (Apps.App a : all) if (a.pkg().equals(selected)) sel = a;
         if (sel == null && !all.isEmpty() && !panes.isSlideable()) sel = shown.isEmpty() ? null : shown.get(0);
@@ -262,28 +277,63 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.set_up, (d, w) -> setup(name, microg)).show();
     }
 
-    /** Downloads, checks and installs Aurora Store or the three microG packages (one confirmation each). */
+    /** Downloads and checks Aurora Store or the missing microG packages, then installs them one after the other:
+     *  the next session is committed only when the previous one has its result (two open confirmations at once
+     *  leave one of them unanswered, seen on the emulator 29.11.2026). */
     private void setup(String name, boolean microg) {
+        if (setupDir != null) return;           // a setup is still running
         message(getString(R.string.setting_up));
+        File dir = new File(getCacheDir(), "setup-" + System.nanoTime());
+        setupDir = dir;
         work.execute(() -> {
-            File dir = new File(getCacheDir(), "setup-" + System.nanoTime());
             try {
                 if (!dir.mkdirs()) throw new java.io.IOException("cannot create " + dir);
+                List<File> apks = new ArrayList<>();
                 if (microg) {
                     byte[] index = Setup.microgIndex();
-                    for (String pkg : Setup.MICROG) {
-                        if (installed(pkg)) continue;
-                        Installer.commit(this, List.of(Setup.microg(this, pkg, index, dir)), pkg);
-                    }
+                    for (String pkg : Setup.MICROG) if (!installed(pkg)) apks.add(Setup.microg(this, pkg, index, dir));
                 } else {
-                    Installer.commit(this, List.of(Setup.aurora(this, dir)), name);
+                    apks.add(Setup.aurora(this, dir));
                 }
+                ui.post(() -> {
+                    setupQueue.addAll(apks);
+                    commitNextSetup();
+                });
             } catch (java.io.IOException | RuntimeException e) {
-                ui.post(() -> message(getString(R.string.cannot_setup, name, e.getMessage())));
-            } finally {
-                Installer.deleteTree(dir);
+                ui.post(() -> {
+                    message(getString(R.string.cannot_setup, name, e.getMessage()));
+                    endSetup();
+                });
             }
         });
+    }
+
+    private void commitNextSetup() {
+        File apk = setupQueue.poll();
+        if (apk == null) {
+            endSetup();
+            return;
+        }
+        String pkg = apk.getName().replaceFirst("\\.apk$", "");
+        work.execute(() -> {
+            try {
+                Installer.commit(this, List.of(apk), pkg, true);
+            } catch (java.io.IOException | RuntimeException e) {
+                ui.post(() -> {
+                    message(getString(R.string.cannot_install, pkg, e.getMessage()));
+                    commitNextSetup();
+                });
+            }
+        });
+    }
+
+    private void endSetup() {
+        setupQueue.clear();
+        if (setupDir != null) {
+            File dir = setupDir;
+            work.execute(() -> Installer.deleteTree(dir));
+        }
+        setupDir = null;
     }
 
     private boolean installed(String pkg) {
@@ -321,7 +371,7 @@ public class MainActivity extends AppCompatActivity {
         work.execute(() -> {
             File dir = new File(getCacheDir(), "install-" + System.nanoTime());
             try {
-                Installer.commit(this, Installer.prepare(this, uris, dir), name);
+                Installer.commit(this, Installer.prepare(this, uris, dir), name, false);
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
             } finally {
@@ -338,6 +388,7 @@ public class MainActivity extends AppCompatActivity {
             if (confirm != null) startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
         }
+        if (i.getBooleanExtra(Installer.EXTRA_SETUP, false)) ui.post(this::commitNextSetup);
         if (status == PackageInstaller.STATUS_SUCCESS) {
             String pkg = i.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME);
             selected = pkg;

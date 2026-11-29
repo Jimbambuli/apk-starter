@@ -30,6 +30,7 @@ import java.util.zip.ZipFile;
 final class Installer {
     static final String ACTION_STATUS = "io.github.jimbambuli.apkstarter.INSTALL_STATUS";
     static final String EXTRA_NAME = "name";
+    static final String EXTRA_SETUP = "setup";     // part of «Get apps» / «Set up microG»
     private static final int MAX_PARTS = 200;
 
     private Installer() {
@@ -119,7 +120,7 @@ final class Installer {
     }
 
     /** Writes the parts into a new session and commits it; the result arrives as ACTION_STATUS broadcast. */
-    static void commit(Context c, List<File> apks, String name) throws IOException {
+    static void commit(Context c, List<File> apks, String name, boolean setup) throws IOException {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -132,7 +133,8 @@ final class Installer {
                     s.fsync(o);
                 }
             }
-            Intent status = new Intent(ACTION_STATUS).setPackage(c.getPackageName()).putExtra(EXTRA_NAME, name);
+            Intent status = new Intent(ACTION_STATUS).setPackage(c.getPackageName()).putExtra(EXTRA_NAME, name)
+                    .putExtra(EXTRA_SETUP, setup);
             PendingIntent p = PendingIntent.getBroadcast(c, id, status,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             s.commit(p.getIntentSender());
