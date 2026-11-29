@@ -9,7 +9,7 @@ normal Linux processes, there is no Android system, image or virtual machine. Fo
 (for example phones with postmarketOS and Phosh). Apps that are ARM-only also run on x86_64: they are translated
 on the fly through Digitalis (Berberis), for example Angry Birds 2.
 
-![The APK Starter window listing Angry Birds 2, Aurora Store, Firefox, microG settings, Organic Maps, Translate, VLC and Wikipedia; Angry Birds 2 is selected and its Architecture row reads ARM64 (translated)](pages/screenshot.png)
+![The APK Starter window listing Angry Birds 2, Aurora Store, Firefox, microG settings, Organic Maps, Translate, VLC, WhatsApp and Wikipedia; Angry Birds 2 is selected and its Architecture row reads ARM64 (translated)](pages/screenshot.png)
 
 The window above shows Angry Birds 2, an ARM-only game, running on x86_64 through Digitalis. Screenshots of third-party apps for
 illustration; APK Starter is not affiliated with their developers.
