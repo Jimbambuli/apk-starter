@@ -11,6 +11,7 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $W/cls/probe/*.class
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c
+  cc -O2 -Wall -o $OUT/pidexec $R/broker/jni/pidexec.c   # app processes: own pid namespace with a chosen pid (box.sh)
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only

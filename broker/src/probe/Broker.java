@@ -75,6 +75,27 @@ final class Broker {
         }
     }
 
+    /**
+     * PermissionChecker ("permission_checker", PermissionManagerService.PermissionCheckerService): every attribution of
+     * the chain must hold the permission (checkComponentPermission: root/system uids have all). No app ops service: every
+     * op is in its default mode (allowed), so a held runtime permission is GRANTED, never SOFT_DENIED.
+     */
+    static final class PermChecker extends android.permission.IPermissionChecker.Stub {
+        public int checkPermission(String p, android.content.AttributionSourceState s, String msg, boolean forDataDelivery,
+                boolean startDataDelivery, boolean fromDatasource, int attributedOp) {
+            who("permission_checker.checkPermission");
+            Objects.requireNonNull(p); Objects.requireNonNull(s);
+            for (android.content.AttributionSource a = new android.content.AttributionSource(s); a != null; a = a.getNext())
+                if (Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    return PERMISSION_HARD_DENIED;
+            return PERMISSION_GRANTED;
+        }
+        public int checkOp(int op, android.content.AttributionSourceState s, String msg, boolean forDataDelivery, boolean startDataDelivery) {
+            return PERMISSION_GRANTED;
+        }
+        public void finishDataDelivery(int op, android.content.AttributionSourceState s, boolean fromDatasource) {}
+    }
+
     /** UserManager ("user"): one user (0), the desktop user, always running and unlocked, no restrictions. */
     static final class Users extends android.os.IUserManager.Stub {
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
@@ -108,6 +129,7 @@ final class Broker {
         SERVICES.put("activity", new Am.Ams());
         SERVICES.put("activity_task", new Am.Atm());
         SERVICES.put("permissionmgr", new Perm());
+        SERVICES.put("permission_checker", new PermChecker());
         SERVICES.put("package", pm);
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());

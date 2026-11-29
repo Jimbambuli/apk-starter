@@ -5,14 +5,18 @@
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
 //   void serve(String socketPath, IBinder root, int maxThreads, int uid)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; blocks (join). Every session of this socket gets the
-//       caller identity (SO_PEERCRED pid, uid): the socket is bound into one app sandbox only, whose user namespace
-//       uid the kernel reports as our own uid. RPC threads are attached to the VM by libbinder (patch frameworks/native).
+//       caller identity (SO_PEERCRED pid mapped to the app's own pid namespace, uid): the socket is bound into one app
+//       sandbox only, whose user namespace uid the kernel reports as our own uid. Binders of one session handed to
+//       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
 #include <binder/RpcServer.h>
 #include <binder/RpcSession.h>
 #include <jni.h>
 #include <log/log.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 namespace android {
 // android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the probe patch
@@ -83,10 +87,31 @@ jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomin
     env->ReleaseStringUTFChars(path, p);
     if (st != OK) { LOG(ERROR) << "setupUnixDomainClient: " << statusToString(st); return nullptr; }
     session->setCallerIdentity(0, peerUid); // peer pid is outside our pid namespace
+    session->setTrustForwardedCaller(true);  // the broker forwards other apps' calls with their identity
     return javaObjectForIBinder(env, session->getRootObject());
 }
 
+// The pid a process has in its own (innermost) pid namespace, from /proc/PID/status "NSpid:" (pid as seen here first):
+// apps run in their own pid namespace, and Binder.getCallingPid() must be the app's Process.myPid() (AttributionSource).
+pid_t innermostPid(pid_t pid) {
+    char name[64];
+    snprintf(name, sizeof name, "/proc/%d/status", pid);
+    FILE* f = fopen(name, "re");
+    if (f == nullptr) return pid;
+    char line[256];
+    pid_t r = pid;
+    while (fgets(line, sizeof line, f) != nullptr) {
+        if (strncmp(line, "NSpid:", 6) != 0) continue;
+        char* save = nullptr;
+        for (char* t = strtok_r(line + 6, " \t\n", &save); t != nullptr; t = strtok_r(nullptr, " \t\n", &save)) r = atoi(t);
+        break;
+    }
+    fclose(f);
+    return r;
+}
+
 void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
+    RpcSession::setForwardForeignBinders(true);   // binders of one app handed to another go through us (broker)
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcServer> server = RpcServer::make();
     status_t st = server->setupUnixDomainServer(p);
@@ -100,7 +125,7 @@ void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jin
         pid_t pid = 0;
         uid_t peerUid = 0;
         if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
-        session->setCallerIdentity(pid, uid);
+        session->setCallerIdentity(innermostPid(pid), uid);
         return rootBinder;
     });
     server->join();
