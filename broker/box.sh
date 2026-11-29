@@ -11,6 +11,8 @@
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
+#   WEGC_BIO (bionic_translation), WEGC_DGT (Digitalis) and WEGC_N: app native libraries (bionic, x86_64 or arm64) through
+#   ART's native bridge (native/nbshim.c); Digitalis at its fixed paths /system/lib64, /system/bin, /system/etc/ld.config.arm64.txt
 set -e
 A=$WEGC_A S=$WEGC_S B=$WEGC_B R=$WEGC_RUN; role=$1; shift
 CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder
@@ -26,6 +28,20 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
   [ "$role" = app ] && CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+fi
+# native bridge: bundle at its fixed paths in every role (the abilist follows it, D.setSystemProperties); bridge in apps
+NB=(); NBO=(); BLD=
+if [ -n "$WEGC_BIO" ]; then
+  NB=(--ro-bind $WEGC_BIO $WEGC_BIO)
+  if [ -n "$WEGC_DGT" ]; then
+    NB+=(--ro-bind $WEGC_DGT $WEGC_DGT --ro-bind $WEGC_DGT/system/lib64 /system/lib64 --ro-bind $WEGC_DGT/system/bin /system/bin
+         --ro-bind $WEGC_DGT/system/etc/ld.config.arm64.txt /system/etc/ld.config.arm64.txt
+         --setenv NB_LIB /system/lib64/libberberis_arm64.so --setenv BERBERIS_FLAGS glibc-host-thread-id-handoff)
+  fi
+  if [ "$role" = app ] && [ -n "$WEGC_N" ]; then
+    NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share --setenv BIONIC_LD_LIBRARY_PATH /system/lib64)
+    NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
+  fi
 fi
 # SQLite and CursorWindow (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
@@ -46,6 +62,8 @@ case $role in
     ex=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --bind $R/sock/$uid.sock /run/wegc/broker.sock
         --bind $R/storage /storage/emulated/0)   # shared storage (StorageManager "mount"), all apps
+    # native libraries the broker extracted at install (Pm.installNativeLibraries)
+    [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
     args=(app $3)
     # own pid namespace: bwrap without devpts (--dev would need a nested user namespace, which does not own the pid
     # namespace, and clone3 set_tid needs CAP_SYS_ADMIN there); pidexec drops the capability before the app starts
@@ -60,8 +78,8 @@ case $role in
 esac
 exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $A $A --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
-  "${ex[@]}" "${gui[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
+  "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
-  "${PX[@]}" $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
+  "${PX[@]}" $A/bin/dalvikvm64 -Xmx512m "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
   -Dcore_native_classes=$CORE -Dgraphics_native_classes=$(cat $B/graphics_classes.txt) -Duse_base_native_hostruntime=false \
   -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US probe.D "${args[@]}"

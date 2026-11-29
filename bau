@@ -19,7 +19,7 @@ TREE=${WEGC_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
 export PATH=$HOME/claude-arbeit/bin:$PATH        # weg
 case $ARCH in
-  x86_64) COMPONENTS="aosp webview native java broker";;
+  x86_64) COMPONENTS="aosp webview bionic digitalis native java broker";;
   aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
     SYSROOT=${WEGC_SYSROOT_AARCH64:-$C/sysroot-aarch64}; SYSROOT_ID=$(cat $SYSROOT/.id);;
   *) echo "arch?"; exit 2;;
@@ -75,6 +75,7 @@ if [ $ARCH = x86_64 ]; then
   A=$STORE/aosp-$ARCH/${KEY[aosp]}
   link $A/art art; link $A/system system
   link $STORE/webview-$ARCH/${KEY[webview]} webview
+  link $STORE/bionic-$ARCH/${KEY[bionic]} bionic; link $STORE/digitalis-$ARCH/${KEY[digitalis]} digitalis
   link $STORE/java-$ARCH/${KEY[java]} java
   link $STORE/broker-$ARCH/${KEY[broker]} broker
   cp $R/run.sh $TREE/; cp $R/data/{graphics_classes.txt,bus.conf,drive.py} $TREE/data/
@@ -93,7 +94,12 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-app      # broker-started app with its window (window layer in the app, GPU path)
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
       "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
-      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1
+      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1 \
+      && grep -q 'HELLO native x86_64 via snprintf add 42 dir /data/app-lib/org.wegc.hello/x86_64' $O/app.log   # its JNI library (bionic x86_64, nbshim)
   then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-arm64    # the same app installed with --abi arm64-v8a: its arm64 library through Digitalis
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" > $O.txt 2>&1 \
+      && grep -q 'HELLO native arm64 via snprintf add 42 dir /data/app-lib/org.wegc.hello/arm64' $O/app.log
+  then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; exit 1; fi
   release_slots
 fi

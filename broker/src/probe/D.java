@@ -28,12 +28,21 @@ public final class D {
     /** Called from libprobe_d_rt before AndroidRuntime::onStarted (as probe a2): build.prop into system properties. */
     static void setSystemProperties() throws ReflectiveOperationException {
         java.lang.reflect.Method set = Class.forName("android.os.SystemProperties").getMethod("set", String.class, String.class);
+        // as the product config of an x86_64 device with Digitalis (digitalis-prebuilts.mk, TARGET_NATIVE_BRIDGE_ABI); 64-bit
+        // only: there is no 32-bit runtime here
+        boolean nb = new java.io.File("/system/lib64/libberberis_arm64.so").exists();
+        java.util.Map<String, String> own = new java.util.LinkedHashMap<>();
+        for (String p : new String[] {"ro.product.cpu.abilist", "ro.product.cpu.abilist64", "ro.system.product.cpu.abilist", "ro.system.product.cpu.abilist64"})
+            own.put(p, nb ? "x86_64,arm64-v8a" : "x86_64");
+        own.put("ro.product.cpu.abilist32", ""); own.put("ro.system.product.cpu.abilist32", "");
+        if (nb) { own.put("ro.dalvik.vm.native.bridge", "libberberis_arm64.so"); own.put("ro.dalvik.vm.isa.arm64", "x86_64"); }
         try {
             for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {
                 int e = l.indexOf('=');
-                if (!l.startsWith("#") && e > 0) set.invoke(null, l.substring(0, e), l.substring(e + 1));
+                if (!l.startsWith("#") && e > 0 && !own.containsKey(l.substring(0, e))) set.invoke(null, l.substring(0, e), l.substring(e + 1));
             }
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
     }
 
     static void setServiceManager(Object sm) throws ReflectiveOperationException {

@@ -22,6 +22,16 @@ build() {
   $AAPT2 link --manifest $R/broker/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
   $AAPT2 link --manifest $R/broker/prov/AndroidManifest.xml -I $S/android.jar -o $W/prov.apk   # same dex
   (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex && $JDK/bin/jar -u -M -f $W/prov.apk classes.dex)
+  # hello's JNI test library for x86_64 and arm64-v8a, against bionic (AOSP clang, stub libc.so as the NDK's)
+  local CL=$(ls -d $X/prebuilts/clang/host/linux-x86/clang-r574158)/bin/clang BI=$X/bionic/libc a t k
+  for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/lib/$t $W/apk/lib/$a
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libc.so -Wl,--version-script=$R/broker/hello/jni/libc.map \
+      -o $W/lib/$t/libc.so $R/broker/hello/jni/libc_stub.c
+    $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi \
+      -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni \
+      -o $W/apk/lib/$a/libhellojni.so $R/broker/hello/jni/hello_jni.c -L$W/lib/$t -lc
+  done
+  (cd $W/apk && $JDK/bin/jar -u -M -f $W/hello.apk lib)
   for a in hello prov; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   mv $W/hello.apk $W/prov.apk $OUT/

@@ -19,6 +19,8 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         log("onCreate " + getPackageName() + " uid " + Process.myUid() + " pid " + Process.myPid() + " app " + getApplication());
+        try { System.loadLibrary("hellojni"); log("native " + Native.abi() + " add " + Native.add(40, 2) + " dir " + getApplicationInfo().nativeLibraryDir); }
+        catch (Throwable t) { log("native failed " + t); }
         if (getIntent().getBooleanExtra("org.wegc.headless", false)) return;   // broker smoke test without a desktop
         setTitle("Hello Weg C");
         LinearLayout l = new LinearLayout(this);
