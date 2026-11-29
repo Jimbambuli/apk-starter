@@ -1,0 +1,338 @@
+Hand-written framework proxies: obtain the request Parcel for the remote binder
+
+AIDL-generated proxies call Parcel.obtain(asBinder()) so that the Parcel is
+marked for the binder's transport (kernel or RPC binder). These hand-written
+proxies used Parcel.obtain(), which is only valid for kernel binder; over an
+RPC binder libbinder refuses the transaction ("Parcel not crafted for RPC
+call", BAD_TYPE). Use Parcel.obtain(IBinder) like the AIDL stubs. Reply
+Parcels stay as they are (AIDL proxies use Parcel.obtain() for them too).
+
+Touched: ContentProviderProxy, BulkCursorProxy, BaseParceledListSlice,
+ParcelableUsageEventList, AssistStructure.ParcelTransferReader,
+ActivityManager.notifySystemPropertiesChanged, ParcelableListBinder.send.
+
+diff --git a/core/java/android/app/ActivityManager.java b/core/java/android/app/ActivityManager.java
+index 501394b..eb25496 100644
+--- a/core/java/android/app/ActivityManager.java
++++ b/core/java/android/app/ActivityManager.java
+@@ -6830,7 +6830,7 @@ public class ActivityManager {
+         // as that is not available from tests.
+         final var binder = ActivityManager.getService().asBinder();
+         if (binder != null) {
+-            var data = Parcel.obtain();
++            var data = Parcel.obtain(binder);
+             try {
+                 binder.transact(IBinder.SYSPROPS_TRANSACTION, data, null /* reply */,
+                         0 /* flags */);
+diff --git a/core/java/android/app/assist/AssistStructure.java b/core/java/android/app/assist/AssistStructure.java
+index 1af2437..aca7c60 100644
+--- a/core/java/android/app/assist/AssistStructure.java
++++ b/core/java/android/app/assist/AssistStructure.java
+@@ -436,7 +436,7 @@ public class AssistStructure implements Parcelable {
+         }
+ 
+         private void fetchData() {
+-            Parcel data = Parcel.obtain();
++            Parcel data = Parcel.obtain(mChannel);
+             try {
+                 data.writeInterfaceToken(DESCRIPTOR);
+                 data.writeStrongBinder(mTransferToken);
+diff --git a/core/java/android/app/usage/ParcelableUsageEventList.java b/core/java/android/app/usage/ParcelableUsageEventList.java
+index 7bc6cb9..5e0208a 100644
+--- a/core/java/android/app/usage/ParcelableUsageEventList.java
++++ b/core/java/android/app/usage/ParcelableUsageEventList.java
+@@ -82,7 +82,7 @@ public final class ParcelableUsageEventList implements Parcelable {
+         final IBinder retriever = in.readStrongBinder();
+         while (i < N) {
+             if (DEBUG) Log.d(TAG, "Reading more @" + i + " of " + N + ": retriever=" + retriever);
+-            Parcel data = Parcel.obtain();
++            Parcel data = Parcel.obtain(retriever);
+             Parcel reply = Parcel.obtain();
+             data.writeInt(i);
+             try {
+diff --git a/core/java/android/content/ContentProviderNative.java b/core/java/android/content/ContentProviderNative.java
+index 87a17ca..900be23 100644
+--- a/core/java/android/content/ContentProviderNative.java
++++ b/core/java/android/content/ContentProviderNative.java
+@@ -470,7 +470,7 @@ final class ContentProviderProxy implements IContentProvider
+             @Nullable ICancellationSignal cancellationSignal)
+             throws RemoteException {
+         BulkCursorToCursorAdaptor adaptor = new BulkCursorToCursorAdaptor();
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -518,7 +518,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public String getType(AttributionSource attributionSource, Uri url) throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -539,7 +539,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     /* oneway */ public void getTypeAsync(AttributionSource attributionSource,
+             Uri uri, RemoteCallback callback) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+             attributionSource.writeToParcel(data, 0);
+@@ -556,7 +556,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     /* oneway */ public void getTypeAnonymousAsync(Uri uri, RemoteCallback callback)
+             throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+ 
+@@ -574,7 +574,7 @@ final class ContentProviderProxy implements IContentProvider
+     public Uri insert(@NonNull AttributionSource attributionSource, Uri url,
+             ContentValues values, Bundle extras) throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -598,7 +598,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public int bulkInsert(@NonNull AttributionSource attributionSource, Uri url,
+             ContentValues[] values) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -622,7 +622,7 @@ final class ContentProviderProxy implements IContentProvider
+     public ContentProviderResult[] applyBatch(@NonNull AttributionSource attributionSource,
+             String authority, ArrayList<ContentProviderOperation> operations)
+             throws RemoteException, OperationApplicationException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -647,7 +647,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public int delete(@NonNull AttributionSource attributionSource, Uri url, Bundle extras)
+             throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -670,7 +670,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public int update(@NonNull AttributionSource attributionSource, Uri url,
+             ContentValues values, Bundle extras) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -695,7 +695,7 @@ final class ContentProviderProxy implements IContentProvider
+     public ParcelFileDescriptor openFile(@NonNull AttributionSource attributionSource, Uri url,
+             String mode, ICancellationSignal signal)
+             throws RemoteException, FileNotFoundException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -722,7 +722,7 @@ final class ContentProviderProxy implements IContentProvider
+     public AssetFileDescriptor openAssetFile(@NonNull AttributionSource attributionSource,
+             Uri url, String mode, ICancellationSignal signal)
+             throws RemoteException, FileNotFoundException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -748,7 +748,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public Bundle call(@NonNull AttributionSource attributionSource, String authority,
+             String method, String request, Bundle extras) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -774,7 +774,7 @@ final class ContentProviderProxy implements IContentProvider
+     public String[] getStreamTypes(AttributionSource attributionSource,
+             Uri url, String mimeTypeFilter) throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -798,7 +798,7 @@ final class ContentProviderProxy implements IContentProvider
+     public AssetFileDescriptor openTypedAssetFile(@NonNull AttributionSource attributionSource,
+             Uri url, String mimeType, Bundle opts, ICancellationSignal signal)
+             throws RemoteException, FileNotFoundException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -824,7 +824,7 @@ final class ContentProviderProxy implements IContentProvider
+ 
+     @Override
+     public ICancellationSignal createCancellationSignal() throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -845,7 +845,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public Uri canonicalize(@NonNull AttributionSource attributionSource, Uri url)
+             throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -867,7 +867,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     /* oneway */ public void canonicalizeAsync(@NonNull AttributionSource attributionSource,
+             Uri uri, RemoteCallback callback) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+ 
+@@ -885,7 +885,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public Uri uncanonicalize(@NonNull AttributionSource attributionSource, Uri url)
+             throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -907,7 +907,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     /* oneway */ public void uncanonicalizeAsync(@NonNull AttributionSource attributionSource,
+             Uri uri, RemoteCallback callback) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+ 
+@@ -925,7 +925,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public boolean refresh(@NonNull AttributionSource attributionSource, Uri url, Bundle extras,
+             ICancellationSignal signal) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+@@ -949,7 +949,7 @@ final class ContentProviderProxy implements IContentProvider
+     @Override
+     public int checkUriPermission(@NonNull AttributionSource attributionSource, Uri url, int uid,
+             int modeFlags) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IContentProvider.descriptor);
+diff --git a/core/java/android/content/pm/BaseParceledListSlice.java b/core/java/android/content/pm/BaseParceledListSlice.java
+index c309129..778fc18 100644
+--- a/core/java/android/content/pm/BaseParceledListSlice.java
++++ b/core/java/android/content/pm/BaseParceledListSlice.java
+@@ -95,7 +95,7 @@ abstract class BaseParceledListSlice<T> implements Parcelable {
+         final IBinder retriever = p.readStrongBinder();
+         while (i < N) {
+             if (DEBUG) Log.d(TAG, "Reading more @" + i + " of " + N + ": retriever=" + retriever);
+-            Parcel data = Parcel.obtain();
++            Parcel data = Parcel.obtain(retriever);
+             Parcel reply = Parcel.obtain();
+             data.writeInt(i);
+             try {
+diff --git a/core/java/android/database/BulkCursorNative.java b/core/java/android/database/BulkCursorNative.java
+index d93793a..7094bff 100644
+--- a/core/java/android/database/BulkCursorNative.java
++++ b/core/java/android/database/BulkCursorNative.java
+@@ -156,7 +156,7 @@ final class BulkCursorProxy implements IBulkCursor {
+ 
+     public CursorWindow getWindow(int position) throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -177,7 +177,7 @@ final class BulkCursorProxy implements IBulkCursor {
+     }
+ 
+     public void onMove(int position) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -193,7 +193,7 @@ final class BulkCursorProxy implements IBulkCursor {
+ 
+     public void deactivate() throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -208,7 +208,7 @@ final class BulkCursorProxy implements IBulkCursor {
+ 
+     public void close() throws RemoteException
+     {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -228,7 +228,7 @@ final class BulkCursorProxy implements IBulkCursor {
+     }
+ 
+     public int requery(IContentObserver observer) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -253,7 +253,7 @@ final class BulkCursorProxy implements IBulkCursor {
+ 
+     public Bundle getExtras() throws RemoteException {
+         if (mExtras == null) {
+-            Parcel data = Parcel.obtain();
++            Parcel data = Parcel.obtain(mRemote);
+             Parcel reply = Parcel.obtain();
+             try {
+                 data.writeInterfaceToken(IBulkCursor.descriptor);
+@@ -271,7 +271,7 @@ final class BulkCursorProxy implements IBulkCursor {
+     }
+ 
+     public Bundle respond(Bundle extras) throws RemoteException {
+-        Parcel data = Parcel.obtain();
++        Parcel data = Parcel.obtain(mRemote);
+         Parcel reply = Parcel.obtain();
+         try {
+             data.writeInterfaceToken(IBulkCursor.descriptor);
+diff --git a/media/java/android/media/session/ParcelableListBinder.java b/media/java/android/media/session/ParcelableListBinder.java
+index d788284..751f946 100644
+--- a/media/java/android/media/session/ParcelableListBinder.java
++++ b/media/java/android/media/session/ParcelableListBinder.java
+@@ -119,7 +119,7 @@ public class ParcelableListBinder<T extends Parcelable> extends Binder {
+         int count = list.size();
+         int i = 0;
+         do {
+-            Parcel data = Parcel.obtain();
++            Parcel data = Parcel.obtain(binder);
+             Parcel reply = Parcel.obtain();
+             if (i == 0) {
+                 data.writeInt(count);
