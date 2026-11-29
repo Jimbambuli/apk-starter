@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <pulse/pulseaudio.h>
 
 #define LOG(...) do { fprintf(stderr, "wegc-audio: " __VA_ARGS__); fputc('\n', stderr); } while (0)
@@ -51,7 +53,15 @@ typedef struct {
     uint32_t buffer_frames; int64_t written, base;   /* frames written since start/flush; position base */
     const uint8_t *peek; size_t peek_len, peek_off;  /* record: current fragment */
     float vol_l, vol_r;
+    /* playback without a sound server (none on the desktop, or the launcher gave none): the samples are consumed at
+     * the stream's rate and dropped, like a device whose output is muted; apps see a working stream as on Android */
+    int nul, corked; int64_t nul_base, nul_t0;
 } Stream;
+static int64_t st_now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
+static int64_t nul_consumed(Stream *st) {
+    int64_t c = st->nul_base + (st->corked ? 0 : (st_now_us() - st->nul_t0) * st->rate / 1000000);
+    return c > st->written ? st->written : c;
+}
 
 static void st_notify(pa_stream *s, void *u) { (void)s; (void)u; pa_threaded_mainloop_signal(ml, 0); }
 static void st_req(pa_stream *s, size_t n, void *u) { (void)s; (void)n; (void)u; pa_threaded_mainloop_signal(ml, 0); }
@@ -76,11 +86,14 @@ static int pa_fmt(int enc, pa_sample_format_t *f) {
 
 static Stream *st_open(int record, int rate, int channels, int enc, uint32_t buffer_bytes, const char *name) {
     pa_sample_format_t f; int bps = pa_fmt(enc, &f);
-    if (!bps || channels < 1 || channels > 8 || rate < 4000 || rate > 192000 || !pulse()) return NULL;
+    if (!bps || channels < 1 || channels > 8 || rate < 4000 || rate > 192000) return NULL;
+    int server = pulse();
+    if (!server && record) return NULL;
     Stream *st = calloc(1, sizeof *st);
     st->record = record; st->rate = rate; st->channels = channels; st->fmt = f; st->frame = bps * channels;
     st->buffer_frames = buffer_bytes / st->frame; if (st->buffer_frames < (uint32_t)rate / 50) st->buffer_frames = rate / 50;
     st->vol_l = st->vol_r = 1;
+    if (!server) { st->nul = 1; st->corked = 1; st->nul_t0 = st_now_us(); LOG("stream %s: no sound server, output dropped", name); return st; }
     pa_sample_spec ss = { f, rate, channels };
     pa_channel_map map; pa_channel_map_init_auto(&map, channels, PA_CHANNEL_MAP_DEFAULT);
     pa_buffer_attr ba = { (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1 };
@@ -107,12 +120,14 @@ static Stream *st_open(int record, int rate, int channels, int enc, uint32_t buf
     return st;
 }
 static void st_cork(Stream *st, int cork) {
+    if (st->nul) { if (cork == st->corked) return; st->nul_base = nul_consumed(st); st->corked = cork; st->nul_t0 = st_now_us(); return; }
     int done = 0;
     pa_threaded_mainloop_lock(ml);
     wait_op(pa_stream_cork(st->s, cork, op_done, &done), &done);
     pa_threaded_mainloop_unlock(ml);
 }
 static void st_flush(Stream *st) {
+    if (st->nul) { st->base += st->written; st->written = 0; st->nul_base = 0; st->nul_t0 = st_now_us(); return; }
     int done = 0;
     pa_threaded_mainloop_lock(ml);
     if (st->record) { if (st->peek) pa_stream_drop(st->s); st->peek = NULL; }
@@ -121,6 +136,7 @@ static void st_flush(Stream *st) {
     pa_threaded_mainloop_unlock(ml);
 }
 static void st_drain(Stream *st) {
+    if (st->nul) { while (!st->corked && nul_consumed(st) < st->written) usleep(5000); return; }
     int done = 0;
     pa_threaded_mainloop_lock(ml);
     wait_op(pa_stream_drain(st->s, op_done, &done), &done);
@@ -128,6 +144,7 @@ static void st_drain(Stream *st) {
 }
 static void st_close(Stream *st) {
     if (!st) return;
+    if (st->nul) { free(st); return; }
     pa_threaded_mainloop_lock(ml);
     if (st->record && st->peek) pa_stream_drop(st->s);
     pa_stream_disconnect(st->s); pa_stream_unref(st->s);
@@ -137,6 +154,15 @@ static void st_close(Stream *st) {
 /* bytes written (whole frames); blocking waits for room */
 static long st_write(Stream *st, const uint8_t *p, size_t len, int blocking) {
     size_t done = 0; len -= len % st->frame;
+    if (st->nul) {   /* room = buffer minus what is not consumed yet */
+        while (done < len) {
+            int64_t room = (int64_t)st->buffer_frames - (st->written - nul_consumed(st));
+            if (room <= 0) { if (!blocking) break; usleep(5000); continue; }
+            size_t w = (size_t)room * st->frame; if (w > len - done) w = len - done;
+            done += w; st->written += w / st->frame;
+        }
+        return done;
+    }
     pa_threaded_mainloop_lock(ml);
     while (done < len) {
         if (!PA_STREAM_IS_GOOD(pa_stream_get_state(st->s))) break;
@@ -174,6 +200,7 @@ static long st_read(Stream *st, uint8_t *p, size_t len, int blocking) {
 }
 /* frames played (playback) since start/flush: written minus what is still queued */
 static int64_t st_position(Stream *st) {
+    if (st->nul) return nul_consumed(st);
     pa_usec_t lat = 0; int neg = 0;
     pa_threaded_mainloop_lock(ml);
     int64_t w = st->written;
@@ -183,6 +210,7 @@ static int64_t st_position(Stream *st) {
 }
 static void st_volume(Stream *st, float l, float r) {
     st->vol_l = l; st->vol_r = r;
+    if (st->nul) return;
     pa_cvolume v; pa_cvolume_init(&v); v.channels = st->channels;
     for (int i = 0; i < st->channels; i++) v.values[i] = pa_sw_volume_from_linear(st->channels == 1 ? (l > r ? l : r) : (i & 1 ? r : l));
     pa_threaded_mainloop_lock(ml);
@@ -191,6 +219,7 @@ static void st_volume(Stream *st, float l, float r) {
     pa_threaded_mainloop_unlock(ml);
 }
 static int st_latency_ms(Stream *st) {
+    if (st->nul) return (int)((st->written - nul_consumed(st)) * 1000 / st->rate);
     pa_usec_t lat = 0; int neg = 0;
     pa_threaded_mainloop_lock(ml);
     int r = pa_stream_get_latency(st->s, &lat, &neg) == 0 && !neg ? (int)(lat / 1000) : 0;

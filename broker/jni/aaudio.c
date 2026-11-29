@@ -676,7 +676,7 @@ static aaudio_result_t pcm_transfer(AAudioStream *stream, void *buffer, int32_t 
 	bool output = stream->direction == AAUDIO_DIRECTION_OUTPUT;
 	size_t bytes = (size_t)num_frames * stream->bytes_per_frame;
 	long n = output ? st_write(stream->pcm, buffer, bytes, blocking) : st_read(stream->pcm, buffer, bytes, blocking);
-	if (n < (long)bytes && blocking && !PA_STREAM_IS_GOOD(pa_stream_get_state(stream->pcm->s)))
+	if (n < (long)bytes && blocking && !stream->pcm->nul && !PA_STREAM_IS_GOOD(pa_stream_get_state(stream->pcm->s)))
 		return AAUDIO_ERROR_DISCONNECTED;
 	int32_t done = n / stream->bytes_per_frame;
 	if (output)
