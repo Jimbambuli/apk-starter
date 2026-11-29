@@ -35,7 +35,10 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Am {
     static final class Start {
         long seq, t0; int callingUid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
     }
+    /** Published content providers by authority (ActivityManagerService: ProviderMap of ContentProviderRecords). */
+    static final Map<String, android.app.ContentProviderHolder> PUBLISHED = new ConcurrentHashMap<>();
     static final AtomicLong SEQ = new AtomicLong(1);
     static final Map<Long, Start> PENDING = new ConcurrentHashMap<>();
     static final Map<IBinder, Start> TOKENS = new ConcurrentHashMap<>();
@@ -105,24 +108,85 @@ final class Am {
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
                 Configuration cfg = config();
-                thread.bindApplication(s.pkg.name, pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
-                        null, null, false, ProviderInfoList.fromList(new ArrayList<>()), null, null, null, null, null,
+                // as AMS.attachApplicationLocked: the providers of this process are installed by bindApplication
+                java.util.List<android.content.pm.ProviderInfo> providers = pm.providersFor(s.pkg, s.proc);
+                thread.bindApplication(s.proc, pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
+                        null, null, false, ProviderInfoList.fromList(providers), null, null, null, null, null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
-                PROCS.put(procName(s.ai), thread);
-                launch(thread, s);
+                PROCS.put(s.proc, thread);
+                if (s.ai != null) launch(thread, s);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
         }
-        /** System providers: settings (SettingsStore). Others (media ...): null, as AMS answers for an unknown authority. */
+        /**
+         * As ContentProviderHelper.getContentProviderImpl: settings (SettingsStore, in the broker); providers of installed
+         * apps: permission check (checkContentProviderPermission), the published provider, or its process is started and
+         * the caller waits for publishContentProviders (CONTENT_PROVIDER_WAIT_TIMEOUT 20 s). Unknown authority: null.
+         */
         public android.app.ContentProviderHolder getContentProvider(IApplicationThread caller, String pkg, String name, int userId, boolean stable) {
             String auth = name.substring(name.indexOf('@') + 1);   // "USER@authority" form
             if (auth.equals(SettingsStore.AUTH) && settings != null) { Broker.who("activity.getContentProvider settings"); return settings.holder(); }
-            if (Broker.SEEN.add("provider/" + name)) D.log("broker: no content provider " + name + " (uid " + Binder.getCallingUid() + ")");
-            return null;
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ProviderInfo pi = pm.resolveContentProvider(auth, PackageManager.GET_URI_PERMISSION_PATTERNS, userId);
+                if (pi == null) {
+                    if (Broker.SEEN.add("provider/" + name)) D.log("broker: no content provider " + name + " (uid " + uid + ")");
+                    return null;
+                }
+                int owner = pi.applicationInfo.uid;
+                if (checkComponentPermission(pi.readPermission, pid, uid, 0, owner, pi.exported) != PackageManager.PERMISSION_GRANTED
+                        && checkComponentPermission(pi.writePermission, pid, uid, 0, owner, pi.exported) != PackageManager.PERMISSION_GRANTED) {
+                    String who = " from " + pkg + " (pid=" + pid + ", uid=" + uid + ")";
+                    throw new SecurityException("Permission Denial: opening provider " + pi.name + who
+                            + (pi.exported ? " requires " + pi.readPermission + " or " + pi.writePermission : " that is not exported from UID " + owner));
+                }
+                android.app.ContentProviderHolder h = PUBLISHED.get(auth);
+                if (h == null) {
+                    String proc = pi.processName != null ? pi.processName : pi.packageName;
+                    if (!PROCS.containsKey(proc)) {
+                        Start s = new Start();
+                        s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pm.byName.get(pi.packageName); s.proc = proc;
+                        PENDING.put(s.seq, s);
+                        startProcess(s);
+                        D.log("broker: provider " + auth + " for uid " + uid + " -> process " + proc + " seq " + s.seq);
+                    }
+                    long end = SystemClock.uptimeMillis() + 20000;
+                    synchronized (PUBLISHED) {
+                        while ((h = PUBLISHED.get(auth)) == null && SystemClock.uptimeMillis() < end)
+                            try { PUBLISHED.wait(end - SystemClock.uptimeMillis()); } catch (InterruptedException e) { break; }
+                    }
+                    if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
+                }
+                android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
+                r.provider = h.provider; r.connection = new Binder();
+                D.log("broker: getContentProvider " + auth + " for uid " + uid + " -> " + pi.packageName);
+                return r;
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            } finally {
+                Binder.restoreCallingIdentity(id);
+            }
         }
+        /** As ContentProviderHelper.publishContentProviders: providers installed by an app process (bindApplication). */
+        public void publishContentProviders(IApplicationThread caller, java.util.List<android.app.ContentProviderHolder> providers) {
+            Broker.who("activity.publishContentProviders");
+            if (providers == null) return;
+            synchronized (PUBLISHED) {
+                for (android.app.ContentProviderHolder h : providers) {
+                    if (h == null || h.info == null || h.provider == null) continue;
+                    for (String a : h.info.authority.split(";")) PUBLISHED.put(a, h);
+                    D.log("broker: published provider " + h.info.authority + " (" + h.info.name + ") from uid " + Binder.getCallingUid());
+                }
+                PUBLISHED.notifyAll();
+            }
+        }
+        // provider reference counts (process lifetime): the broker does not stop provider processes
+        public boolean refContentProvider(IBinder connection, int stable, int unstable) { return true; }
+        public void removeContentProvider(IBinder connection, boolean stable) {}
         public void finishAttachApplication(long seq, long ts) { Broker.who("activity.finishAttachApplication"); }
         /** Crash/WTF reports of app processes (AMS: dropbox + dialog): logged with the caller identity. */
         public void handleApplicationCrash(IBinder app, android.app.ApplicationErrorReport.ParcelableCrashInfo c) {
@@ -176,8 +240,8 @@ final class Am {
                 Start s = new Start();
                 s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai;
                 s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
-                s.callingPackage = callingPackage; s.callingUid = uid;
-                IApplicationThread running = PROCS.get(procName(ai));
+                s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
+                IApplicationThread running = PROCS.get(s.proc);
                 if (running != null) {
                     try {
                         launch(running, s);

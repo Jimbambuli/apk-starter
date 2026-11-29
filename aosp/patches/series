@@ -5,5 +5,6 @@ frameworks/base frameworks-base-0004-nativehelper-jvm-art-filedescriptor.diff
 frameworks/base frameworks-base-0005-hwui-host-rt-frame-callbacks.diff
 frameworks/base frameworks-base-0006-proxies-parcel-obtain-binder.diff
 frameworks/native frameworks-native-0001-rpc-binder-caller-identity-jvm.diff
+frameworks/native frameworks-native-0002-rpc-binder-serving-call.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff

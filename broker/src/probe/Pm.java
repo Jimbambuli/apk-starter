@@ -158,6 +158,26 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (x.className.equals(cn.getClassName())) return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
+    /** As ComponentResolver.queryProvider: the provider whose android:authorities list contains the authority. */
+    public android.content.pm.ProviderInfo resolveContentProvider(String auth, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.resolveContentProvider");
+        for (Pkg k : byName.values()) for (PackageParser.Provider x : k.p.providers)
+            if (x.info.authority != null && java.util.Arrays.asList(x.info.authority.split(";")).contains(auth))
+                return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        return null;
+    }
+    /** As ActivityManagerService.generateApplicationProvidersLocked: the package's providers that run in process proc. */
+    java.util.List<android.content.pm.ProviderInfo> providersFor(Pkg k, String proc) {
+        java.util.List<android.content.pm.ProviderInfo> l = new java.util.ArrayList<>();
+        for (PackageParser.Provider x : k.p.providers) {
+            android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x,
+                    (int) updateFlags(PackageManager.GET_SHARED_LIBRARY_FILES | PackageManager.GET_URI_PERMISSION_PATTERNS),
+                    FrameworkPackageUserState.DEFAULT, 0);
+            if (pi != null && proc.equals(pi.processName != null ? pi.processName : pi.packageName)) l.add(pi);
+        }
+        return l;
+    }
     public String[] getPackagesForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : new String[] {k.name}; }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
