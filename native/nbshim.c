@@ -104,12 +104,16 @@ static bool initialize(const void *cbs, const char *dir, const char *isa)
 static void *load(const char *path, int flag)
 {
 	if (machine(path) == EM_X86_64) return own_load(path, flag);
-	return guest ? G(LOAD, void *(*)(const char *, int))(path, flag) : NULL;
+	void *h = guest ? G(LOAD, void *(*)(const char *, int))(path, flag) : NULL;
+	fprintf(stderr, "nbshim: arm64 library %s through Berberis: %s\n", path, h ? "loaded" : "failed");
+	return h;
 }
 static void *load_ext(const char *path, int flag, void *ns)
 {
 	if (machine(path) == EM_X86_64) return own_load(path, flag);
-	return guest ? G(LOADEXT, void *(*)(const char *, int, void *))(path, flag, ns) : NULL;
+	void *h = guest ? G(LOADEXT, void *(*)(const char *, int, void *))(path, flag, ns) : NULL;
+	fprintf(stderr, "nbshim: arm64 library %s through Berberis: %s\n", path, h ? "loaded" : "failed");
+	return h;
 }
 static void *tramp(void *h, const char *name, const char *shorty, uint32_t len)
 {
