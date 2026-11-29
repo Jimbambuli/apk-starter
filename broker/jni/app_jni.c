@@ -1,0 +1,252 @@
+#define _GNU_SOURCE
+// Natives the unchanged ActivityThread/LoadedApk path calls in an app process that the host libandroid_runtime does
+// not register (android_util_Process.cpp and the class loader namespace code are device-only). Found by JNI name
+// (System.loadLibrary from probe.D, same class loader as framework.jar). Linux behaviour, no cgroups/SELinux.
+#include <jni.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <time.h>
+#include <errno.h>
+#include <string.h>
+
+JNIEXPORT void JNICALL Java_android_os_Process_setArgV0Native(JNIEnv* env, jclass c, jstring name) {
+    const char* s = (*env)->GetStringUTFChars(env, name, NULL);
+    prctl(PR_SET_NAME, s); // what the kernel shows as comm; Android also rewrites argv[0]
+    (*env)->ReleaseStringUTFChars(env, name, s);
+}
+
+JNIEXPORT void JNICALL Java_android_os_Process_setThreadPriorityNative(JNIEnv* env, jclass c, jint tid, jint prio) {
+    if (setpriority(PRIO_PROCESS, tid, prio) != 0 && errno != EACCES && errno != EPERM) {
+        jclass e = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
+        (*env)->ThrowNew(env, e, strerror(errno));
+    }
+}
+
+JNIEXPORT jint JNICALL Java_android_os_Process_getThreadPriority(JNIEnv* env, jclass c, jint tid) {
+    errno = 0;
+    return getpriority(PRIO_PROCESS, tid);
+}
+
+// cgroups are the desktop's business (no Android process groups): accepted, no effect
+JNIEXPORT void JNICALL Java_android_os_Process_setProcessGroup(JNIEnv* env, jclass c, jint pid, jint g) {}
+JNIEXPORT void JNICALL Java_android_os_Process_setThreadGroup(JNIEnv* env, jclass c, jint tid, jint g) {}
+JNIEXPORT void JNICALL Java_android_os_Process_setThreadGroupAndCpuset(JNIEnv* env, jclass c, jint tid, jint g) {}
+
+JNIEXPORT jlong JNICALL Java_android_os_Process_getElapsedCpuTime(JNIEnv* env, jclass c) {
+    struct timespec ts;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return (jlong)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// No linker namespaces on the host: success (null = no error message)
+JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace(
+        JNIEnv* env, jclass c, jobject loader, jint target, jstring lib, jstring libPermitted, jboolean shared,
+        jstring dexPath, jstring sonames) {
+    return NULL;
+}
+
+// com.android.internal.os.ApplicationSharedMemory (device-only native in AOSP: ashmem region created by system_server,
+// mapped read-only by every app in bindApplication). Same role here with a memfd; layout private to this file, used
+// by broker (create/write) and app (map/read) alike.
+#include <sys/mman.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdint.h>
+enum { kMaxSystemFeatures = 512, kNonceBytes = 4096 };
+struct WegcShm {
+    int64_t networkTimeOffset;
+    float animatorScale;
+    int32_t featureCount;
+    int32_t features[kMaxSystemFeatures];
+    uint8_t nonces[kNonceBytes];
+};
+
+static void throwIse(JNIEnv* env, const char* what) {
+    char m[160];
+    snprintf(m, sizeof m, "%s: %s", what, strerror(errno));
+    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/IllegalStateException"), m);
+}
+
+#define ASM(name) Java_com_android_internal_os_ApplicationSharedMemory_##name
+JNIEXPORT jint JNICALL ASM(nativeCreate)(JNIEnv* env, jclass c) {
+    int fd = memfd_create("ApplicationSharedMemory", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0 || ftruncate(fd, sizeof(struct WegcShm)) != 0) { throwIse(env, "memfd"); return -1; }
+    fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW);
+    return fd;
+}
+JNIEXPORT jlong JNICALL ASM(nativeMap)(JNIEnv* env, jclass c, jint fd, jboolean mutable) {
+    void* p = mmap(NULL, sizeof(struct WegcShm), PROT_READ | (mutable ? PROT_WRITE : 0), MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { throwIse(env, "mmap"); return 0; }
+    return (jlong)(intptr_t)p;
+}
+JNIEXPORT void JNICALL ASM(nativeInit)(JNIEnv* env, jclass c, jlong ptr) {
+    struct WegcShm* s = (struct WegcShm*)(intptr_t)ptr;
+    memset(s, 0, sizeof *s);
+    s->animatorScale = 1.0f;
+}
+JNIEXPORT void JNICALL ASM(nativeUnmap)(JNIEnv* env, jclass c, jlong ptr) { munmap((void*)(intptr_t)ptr, sizeof(struct WegcShm)); }
+JNIEXPORT jint JNICALL ASM(nativeDupAsReadOnly)(JNIEnv* env, jclass c, jint fd) {
+    char p[64];
+    snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
+    int ro = open(p, O_RDONLY | O_CLOEXEC);
+    if (ro < 0) throwIse(env, "reopen read-only");
+    return ro;
+}
+// @CriticalNative: no JNIEnv/jclass
+JNIEXPORT void JNICALL ASM(nativeSetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis)(jlong ptr, jlong v) {
+    ((struct WegcShm*)(intptr_t)ptr)->networkTimeOffset = v;
+}
+JNIEXPORT jlong JNICALL ASM(nativeGetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis)(jlong ptr) {
+    return ((struct WegcShm*)(intptr_t)ptr)->networkTimeOffset;
+}
+JNIEXPORT jlong JNICALL ASM(nativeGetSystemNonceBlock)(JNIEnv* env, jclass c, jlong ptr) {
+    return (jlong)(intptr_t)((struct WegcShm*)(intptr_t)ptr)->nonces;
+}
+JNIEXPORT void JNICALL ASM(nativeWriteSystemFeaturesCache)(JNIEnv* env, jclass c, jlong ptr, jintArray a) {
+    struct WegcShm* s = (struct WegcShm*)(intptr_t)ptr;
+    jsize n = (*env)->GetArrayLength(env, a);
+    if (n > kMaxSystemFeatures) n = kMaxSystemFeatures;
+    (*env)->GetIntArrayRegion(env, a, 0, n, s->features);
+    s->featureCount = n;
+}
+JNIEXPORT jintArray JNICALL ASM(nativeReadSystemFeaturesCache)(JNIEnv* env, jclass c, jlong ptr) {
+    struct WegcShm* s = (struct WegcShm*)(intptr_t)ptr;
+    jintArray a = (*env)->NewIntArray(env, s->featureCount);
+    (*env)->SetIntArrayRegion(env, a, 0, s->featureCount, s->features);
+    return a;
+}
+JNIEXPORT void JNICALL ASM(nativeSetCurrentAnimatorScale)(JNIEnv* env, jclass c, jlong ptr, jfloat v) {
+    ((struct WegcShm*)(intptr_t)ptr)->animatorScale = v;
+}
+JNIEXPORT jfloat JNICALL ASM(nativeGetCurrentAnimatorScale)(JNIEnv* env, jclass c, jlong ptr) {
+    return ((struct WegcShm*)(intptr_t)ptr)->animatorScale;
+}
+
+// com.android.internal.os.DebugStore (device-only native ring buffer for ANR reports): not kept
+JNIEXPORT jlong JNICALL Java_com_android_internal_os_DebugStore_beginEventNative(JNIEnv* env, jclass c, jstring n, jobject l) { return 0; }
+JNIEXPORT void JNICALL Java_com_android_internal_os_DebugStore_endEventNative(JNIEnv* env, jclass c, jlong id, jobject l) {}
+JNIEXPORT void JNICALL Java_com_android_internal_os_DebugStore_recordEventNative(JNIEnv* env, jclass c, jstring n, jobject l) {}
+
+// android.os.PerfettoTrace (device-only Perfetto SDK): categories exist but are never enabled, no tracing backend
+#include <stdlib.h>
+static void perfettoNoFree(void* p) {}
+#define PT(name) Java_android_os_PerfettoTrace_00024Category_##name
+JNIEXPORT jlong JNICALL PT(native_1init)(JNIEnv* env, jclass c, jstring n, jstring t, jstring s) { return (jlong)(intptr_t)calloc(1, 8); }
+JNIEXPORT jlong JNICALL PT(native_1delete)(JNIEnv* env, jclass c) { return (jlong)(intptr_t)&perfettoNoFree; }
+JNIEXPORT void JNICALL PT(native_1register)(JNIEnv* env, jclass c, jlong p) {}
+JNIEXPORT void JNICALL PT(native_1unregister)(JNIEnv* env, jclass c, jlong p) {}
+JNIEXPORT jboolean JNICALL PT(native_1is_1enabled)(JNIEnv* env, jclass c, jlong p) { return JNI_FALSE; }
+JNIEXPORT jlong JNICALL PT(native_1get_1extra_1ptr)(JNIEnv* env, jclass c, jlong p) { return 0; }
+JNIEXPORT void JNICALL Java_android_os_PerfettoTrace_native_1register(JNIEnv* env, jclass c, jboolean inProcess) {}
+
+// android.app.PropertyInvalidatedCache nonce store in ApplicationSharedMemory (device-only native): an empty store,
+// i.e. no nonce is ever published, so every cache answers "unset" and queries go to the service (correct, uncached).
+#define PIC(name) Java_android_app_PropertyInvalidatedCache_##name
+JNIEXPORT jint JNICALL PIC(nativeGetMaxNonce)(JNIEnv* env, jclass c, jlong p) { return 0; }
+JNIEXPORT jint JNICALL PIC(nativeGetMaxByte)(JNIEnv* env, jclass c, jlong p) { return 0; }
+JNIEXPORT void JNICALL PIC(nativeSetByteBlock)(JNIEnv* env, jclass c, jlong p, jint hash, jbyteArray b) {}
+JNIEXPORT jint JNICALL PIC(nativeGetByteBlock)(JNIEnv* env, jclass c, jlong p, jint hash, jbyteArray b) { return 0; }
+JNIEXPORT jint JNICALL PIC(nativeGetByteBlockHash)(jlong p) { return 0; }
+JNIEXPORT jboolean JNICALL PIC(nativeSetNonce)(jlong p, jint i, jlong v) { return JNI_FALSE; }
+JNIEXPORT jlong JNICALL PIC(nativeGetNonce)(jlong p, jint i) { return 0; }
+
+// android.app.ActivityThread / Activity (android_app_ActivityThread.cpp, android_app_Activity.cpp: device-only)
+JNIEXPORT void JNICALL Java_android_app_ActivityThread_nPurgePendingResources(JNIEnv* env, jobject o) {}
+JNIEXPORT void JNICALL Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling(JNIEnv* env, jobject o) {} // no zygote
+JNIEXPORT jstring JNICALL Java_android_app_Activity_getDlWarning(JNIEnv* env, jclass c) { return NULL; }
+
+// android.os.GraphicsEnvironment (android_os_GraphicsEnvironment.cpp, device-only: driver/layer selection for the
+// Android EGL loader). Our GL comes from the desktop (Mesa); nothing to select. Rendering itself: step 3.
+#define GE(name) Java_android_os_GraphicsEnvironment_##name
+JNIEXPORT jboolean JNICALL GE(isDebuggable)(JNIEnv* env, jclass c) { return JNI_FALSE; }
+JNIEXPORT void JNICALL GE(setLayerPaths)(JNIEnv* env, jclass c, jobject cl, jstring p) {}
+JNIEXPORT void JNICALL GE(setDebugLayers)(JNIEnv* env, jclass c, jstring l) {}
+JNIEXPORT void JNICALL GE(setDebugLayersGLES)(JNIEnv* env, jclass c, jstring l) {}
+JNIEXPORT void JNICALL GE(setDriverPathAndSphalLibraries)(JNIEnv* env, jclass c, jstring p, jstring s) {}
+JNIEXPORT jboolean JNICALL GE(setInjectLayersPrSetDumpable)(JNIEnv* env, jclass c) { return JNI_FALSE; }
+JNIEXPORT void JNICALL GE(nativeToggleAngleAsSystemDriver)(JNIEnv* env, jclass c, jboolean e) {}
+JNIEXPORT jstring JNICALL GE(nativeGetPersistGraphicsEgl)(JNIEnv* env, jclass c) { return NULL; }
+JNIEXPORT void JNICALL GE(hintActivityLaunch)(JNIEnv* env, jclass c) {}
+JNIEXPORT void JNICALL GE(setGpuStats)(JNIEnv* env, jclass c, jstring a, jstring b, jlong v, jlong t, jstring p, jint vk) {}
+JNIEXPORT void JNICALL GE(nativeSetAngleInfo)(JNIEnv* env, jclass c, jstring p, jboolean n, jstring pkg, jobjectArray f) {}
+
+// framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
+// libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
+static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
+    jclass c = (*env)->FindClass(env, cls);
+    if (c == NULL) { (*env)->ExceptionClear(env); fprintf(stderr, "wegc_app: no class %s\n", cls); return; }
+    JNINativeMethod m = {(char*)name, (char*)sig, fn};
+    if ((*env)->RegisterNatives(env, c, &m, 1) != 0) {
+        (*env)->ExceptionClear(env);
+        fprintf(stderr, "wegc_app: cannot register %s.%s%s\n", cls, name, sig);
+    }
+    (*env)->DeleteLocalRef(env, c);
+}
+
+JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
+    JNIEnv* env;
+    if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    const char* P = "android/os/Process";
+    reg(env, P, "setArgV0Native", "(Ljava/lang/String;)V", Java_android_os_Process_setArgV0Native);
+    reg(env, P, "setThreadPriorityNative", "(II)V", Java_android_os_Process_setThreadPriorityNative);
+    reg(env, P, "getThreadPriority", "(I)I", Java_android_os_Process_getThreadPriority);
+    reg(env, P, "setProcessGroup", "(II)V", Java_android_os_Process_setProcessGroup);
+    reg(env, P, "setThreadGroup", "(II)V", Java_android_os_Process_setThreadGroup);
+    reg(env, P, "setThreadGroupAndCpuset", "(II)V", Java_android_os_Process_setThreadGroupAndCpuset);
+    reg(env, P, "getElapsedCpuTime", "()J", Java_android_os_Process_getElapsedCpuTime);
+    reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
+        "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);
+    const char* A = "com/android/internal/os/ApplicationSharedMemory";
+    reg(env, A, "nativeCreate", "()I", ASM(nativeCreate));
+    reg(env, A, "nativeMap", "(IZ)J", ASM(nativeMap));
+    reg(env, A, "nativeInit", "(J)V", ASM(nativeInit));
+    reg(env, A, "nativeUnmap", "(J)V", ASM(nativeUnmap));
+    reg(env, A, "nativeDupAsReadOnly", "(I)I", ASM(nativeDupAsReadOnly));
+    reg(env, A, "nativeSetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis", "(JJ)V",
+        ASM(nativeSetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis));
+    reg(env, A, "nativeGetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis", "(J)J",
+        ASM(nativeGetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis));
+    reg(env, A, "nativeGetSystemNonceBlock", "(J)J", ASM(nativeGetSystemNonceBlock));
+    reg(env, A, "nativeWriteSystemFeaturesCache", "(J[I)V", ASM(nativeWriteSystemFeaturesCache));
+    reg(env, A, "nativeReadSystemFeaturesCache", "(J)[I", ASM(nativeReadSystemFeaturesCache));
+    reg(env, A, "nativeSetCurrentAnimatorScale", "(JF)V", ASM(nativeSetCurrentAnimatorScale));
+    reg(env, A, "nativeGetCurrentAnimatorScale", "(J)F", ASM(nativeGetCurrentAnimatorScale));
+    const char* DS = "com/android/internal/os/DebugStore";
+    reg(env, DS, "beginEventNative", "(Ljava/lang/String;Ljava/util/List;)J", Java_com_android_internal_os_DebugStore_beginEventNative);
+    reg(env, DS, "endEventNative", "(JLjava/util/List;)V", Java_com_android_internal_os_DebugStore_endEventNative);
+    reg(env, DS, "recordEventNative", "(Ljava/lang/String;Ljava/util/List;)V", Java_com_android_internal_os_DebugStore_recordEventNative);
+    const char* PC = "android/os/PerfettoTrace$Category";
+    reg(env, PC, "native_init", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J", PT(native_1init));
+    reg(env, PC, "native_delete", "()J", PT(native_1delete));
+    reg(env, PC, "native_register", "(J)V", PT(native_1register));
+    reg(env, PC, "native_unregister", "(J)V", PT(native_1unregister));
+    reg(env, PC, "native_is_enabled", "(J)Z", PT(native_1is_1enabled));
+    reg(env, PC, "native_get_extra_ptr", "(J)J", PT(native_1get_1extra_1ptr));
+    reg(env, "android/os/PerfettoTrace", "native_register", "(Z)V", Java_android_os_PerfettoTrace_native_1register);
+    const char* PI = "android/app/PropertyInvalidatedCache";
+    reg(env, PI, "nativeGetMaxNonce", "(J)I", PIC(nativeGetMaxNonce));
+    reg(env, PI, "nativeGetMaxByte", "(J)I", PIC(nativeGetMaxByte));
+    reg(env, PI, "nativeSetByteBlock", "(JI[B)V", PIC(nativeSetByteBlock));
+    reg(env, PI, "nativeGetByteBlock", "(JI[B)I", PIC(nativeGetByteBlock));
+    reg(env, PI, "nativeGetByteBlockHash", "(J)I", PIC(nativeGetByteBlockHash));
+    reg(env, PI, "nativeSetNonce", "(JIJ)Z", PIC(nativeSetNonce));
+    reg(env, PI, "nativeGetNonce", "(JI)J", PIC(nativeGetNonce));
+    reg(env, "android/app/ActivityThread", "nPurgePendingResources", "()V", Java_android_app_ActivityThread_nPurgePendingResources);
+    reg(env, "android/app/ActivityThread", "nInitZygoteChildHeapProfiling", "()V", Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling);
+    reg(env, "android/app/Activity", "getDlWarning", "()Ljava/lang/String;", Java_android_app_Activity_getDlWarning);
+    const char* G = "android/os/GraphicsEnvironment";
+    reg(env, G, "isDebuggable", "()Z", GE(isDebuggable));
+    reg(env, G, "setLayerPaths", "(Ljava/lang/ClassLoader;Ljava/lang/String;)V", GE(setLayerPaths));
+    reg(env, G, "setDebugLayers", "(Ljava/lang/String;)V", GE(setDebugLayers));
+    reg(env, G, "setDebugLayersGLES", "(Ljava/lang/String;)V", GE(setDebugLayersGLES));
+    reg(env, G, "setDriverPathAndSphalLibraries", "(Ljava/lang/String;Ljava/lang/String;)V", GE(setDriverPathAndSphalLibraries));
+    reg(env, G, "setGpuStats", "(Ljava/lang/String;Ljava/lang/String;JJLjava/lang/String;I)V", GE(setGpuStats));
+    reg(env, G, "nativeSetAngleInfo", "(Ljava/lang/String;ZLjava/lang/String;[Ljava/lang/String;)V", GE(nativeSetAngleInfo));
+    reg(env, G, "setInjectLayersPrSetDumpable", "()Z", GE(setInjectLayersPrSetDumpable));
+    reg(env, G, "nativeToggleAngleAsSystemDriver", "(Z)V", GE(nativeToggleAngleAsSystemDriver));
+    reg(env, G, "nativeGetPersistGraphicsEgl", "()Ljava/lang/String;", GE(nativeGetPersistGraphicsEgl));
+    reg(env, G, "hintActivityLaunch", "()V", GE(hintActivityLaunch));
+    return JNI_VERSION_1_6;
+}

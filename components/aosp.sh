@@ -29,9 +29,11 @@ apply_series() {
   done
 }
 build() {
-  exec {TL}>$C/aosp-tree.lock; flock $TL   # one branch at a time on the shared tree: patches + vendor + m + copy
+  # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
+  local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
   apply_series
-  mkdir -p $X/vendor/weg-c && rsync -rc --delete $R/aosp/vendor/weg-c/ $X/vendor/weg-c/
+  # only our own vendor/weg-c subdirs; others' subdirs stay
+  local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rc --delete $d $X/vendor/weg-c/$(basename $d)/; done
   take_slots 3
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
     && nice -n 19 ionice -c3 m -j12 $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }

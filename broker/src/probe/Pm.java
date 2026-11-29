@@ -1,0 +1,194 @@
+package probe;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.PackageParser;
+import android.content.pm.ParceledListSlice;
+import android.content.pm.PermissionInfo;
+import android.content.pm.ResolveInfo;
+import android.content.pm.pkg.FrameworkPackageUserState;
+import android.os.UserHandle;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.*;
+
+/**
+ * PackageManager ("package") over an on-disk registry: REG/packages.conf ("PACKAGE UID [PERMISSION=granted|denied]...")
+ * and REG/PACKAGE/base.apk, seen by broker and apps as /data/app. APKs and framework-res.apk are parsed with the
+ * unchanged PackageParser of framework.jar; PackageInfo/ApplicationInfo/ActivityInfo come from its generate* methods,
+ * intent matching from IntentFilter.match.
+ */
+final class Pm extends android.content.pm.IPackageManager.Stub {
+    static final class Pkg {
+        String name; int uid; PackageParser.Package p;
+        final Set<String> granted = new HashSet<>();
+    }
+    final Map<String, Pkg> byName = new LinkedHashMap<>();
+    final Map<Integer, Pkg> byUid = new HashMap<>();
+    final Map<String, Integer> platform = new HashMap<>(); // permission -> protection level (framework-res)
+
+    Pm() { super(Broker.ENF); }
+
+    @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+        try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+    }
+
+    void load(String reg) throws Exception {
+        long t = System.nanoTime();
+        // framework-res: the current parser (PackageParser rejects its protection levels); permissions only
+        android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> fw =
+                com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(
+                        android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(), new File("/system/framework/framework-res.apk"),
+                        0, Collections.emptyList(), false, new ParseCallback());
+        if (fw.isError()) throw new IllegalStateException("framework-res: " + fw.getErrorMessage());
+        for (com.android.internal.pm.pkg.component.ParsedPermission p : fw.getResult().getPermissions())
+            platform.put(p.getName(), p.getProtectionLevel());
+        D.log("broker: " + platform.size() + " platform permissions from framework-res.apk in " + D.ms(t) + " ms");
+        for (String l : Files.readAllLines(Paths.get(reg, "packages.conf"))) {
+            String[] f = l.trim().split("\\s+");
+            if (f.length < 2 || f[0].startsWith("#")) continue;
+            t = System.nanoTime();
+            Pkg k = new Pkg(); k.name = f[0]; k.uid = Integer.parseInt(f[1]);
+            Map<String, Boolean> runtime = new HashMap<>();
+            for (int i = 2; i < f.length; i++) { String[] p = f[i].split("="); runtime.put(p[0], p[1].equals("granted")); }
+            String dir = "/data/app/" + k.name, apk = dir + "/base.apk";
+            k.p = new PackageParser().parsePackage(new File(apk), 0);
+            if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
+            // what PackageManagerService sets at install (scan): paths, uid, data dir
+            k.p.setApplicationInfoCodePath(dir); k.p.setApplicationInfoBaseCodePath(apk);
+            k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
+            ApplicationInfo ai = k.p.applicationInfo;
+            ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
+            ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
+            for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, runtime)) k.granted.add(r);
+            byName.put(k.name, k); byUid.put(k.uid, k);
+            D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
+                    + k.p.activities.size() + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
+        }
+    }
+
+    /**
+     * Install-time state as PermissionManagerService derives it from the protection level (framework-res manifest):
+     * normal -> granted; dangerous (runtime) -> the user's decision (registry); signature/internal -> only if the app
+     * defines the permission itself (we hold no platform signature); unknown permission -> not granted.
+     */
+    boolean grantedAtInstall(Pkg k, String perm, Map<String, Boolean> runtime) {
+        Integer level = platform.get(perm);
+        if (level == null) for (PackageParser.Permission own : k.p.permissions) if (own.info.name.equals(perm)) return true;
+        if (level == null) return false;
+        switch (level & PermissionInfo.PROTECTION_MASK_BASE) {
+            case PermissionInfo.PROTECTION_NORMAL: return true;
+            case PermissionInfo.PROTECTION_DANGEROUS: return Boolean.TRUE.equals(runtime.get(perm));
+            default: return false;
+        }
+    }
+
+    /** As PackageParser2's callback in system_server: PackageImpl for every parsed package, no features. */
+    static final class ParseCallback implements com.android.internal.pm.pkg.parsing.ParsingPackageUtils.Callback {
+        public boolean hasFeature(String f) { return false; }
+        public com.android.internal.pm.pkg.parsing.ParsingPackage startParsingPackage(String name, String base, String code,
+                android.content.res.TypedArray manifest, boolean isCoreApp) {
+            return com.android.internal.pm.parsing.pkg.PackageImpl.forParsing(name, base, code, manifest, isCoreApp, this);
+        }
+        public Set<String> getHiddenApiWhitelistedApps() { return Collections.emptySet(); }
+        public Set<String> getInstallConstraintsAllowlist() { return Collections.emptySet(); }
+    }
+
+    /** As PackageManagerService.updateFlags: the user is always unlocked, so match direct-boot aware and unaware. */
+    static long updateFlags(long flags) {
+        if ((flags & (PackageManager.MATCH_DIRECT_BOOT_UNAWARE | PackageManager.MATCH_DIRECT_BOOT_AWARE)) == 0)
+            flags |= PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
+        return flags;
+    }
+
+    Pkg forUid(int uid) { return byUid.get(UserHandle.getAppId(uid)); }
+
+    public PackageInfo getPackageInfo(String pkg, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getPackageInfo");
+        Pkg k = byName.get(pkg);
+        if (k == null) return null; // ApplicationPackageManager -> NameNotFoundException
+        return PackageParser.generatePackageInfo(k.p, null, (int) flags, 0, 0, k.granted, FrameworkPackageUserState.DEFAULT, userId);
+    }
+    public int getPackageUid(String pkg, long flags, int userId) {
+        Pkg k = byName.get(pkg);
+        return k == null ? -1 : UserHandle.getUid(userId, k.uid);
+    }
+    public ApplicationInfo getApplicationInfo(String pkg, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getApplicationInfo");
+        Pkg k = byName.get(pkg);
+        return k == null ? null : PackageParser.generateApplicationInfo(k.p, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+    }
+    public ActivityInfo getActivityInfo(ComponentName cn, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getActivityInfo");
+        Pkg k = byName.get(cn.getPackageName());
+        if (k != null) for (PackageParser.Activity a : k.p.activities)
+            if (a.className.equals(cn.getClassName())) return PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        return null;
+    }
+    public String[] getPackagesForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : new String[] {k.name}; }
+    public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
+    public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
+    public boolean hasSystemFeature(String name, int version) { return false; }
+    public void notifyPackageUse(String pkg, int reason) {}
+    public int checkPermission(String perm, String pkg, int userId) {
+        Broker.who("package.checkPermission");
+        Pkg k = byName.get(pkg);
+        return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+    }
+
+    public ResolveInfo resolveIntent(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.resolveIntent");
+        List<ResolveInfo> l = query(intent, type, flags, userId);
+        return l.isEmpty() ? null : l.get(0); // several matches: AOSP returns its ResolverActivity (chooser), not built
+    }
+    public ParceledListSlice queryIntentActivities(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.queryIntentActivities");
+        return new ParceledListSlice<>(query(intent, type, flags, userId));
+    }
+
+    /** Activities matching the intent: explicit component, else every IntentFilter that matches (IntentFilter.match). */
+    List<ResolveInfo> query(Intent intent, String type, long flags, int userId) {
+        flags = updateFlags(flags);
+        List<ResolveInfo> out = new ArrayList<>();
+        ComponentName cn = intent.getComponent();
+        for (Pkg k : byName.values()) {
+            if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
+            for (PackageParser.Activity a : k.p.activities) {
+                if (cn != null) {
+                    if (a.className.equals(cn.getClassName())) out.add(resolveInfo(a, null, flags, userId));
+                    continue;
+                }
+                for (PackageParser.ActivityIntentInfo f : a.intents) {
+                    if ((flags & PackageManager.MATCH_DEFAULT_ONLY) != 0 && !f.hasCategory(Intent.CATEGORY_DEFAULT)) continue;
+                    int m = f.match(intent.getAction(), type, intent.getScheme(), intent.getData(), intent.getCategories(), "wegc");
+                    if (m < 0) continue;
+                    ResolveInfo ri = resolveInfo(a, f, flags, userId);
+                    ri.match = m;
+                    out.add(ri);
+                    break;
+                }
+            }
+        }
+        out.sort((x, y) -> y.priority - x.priority);
+        return out;
+    }
+
+    ResolveInfo resolveInfo(PackageParser.Activity a, PackageParser.ActivityIntentInfo f, long flags, int userId) {
+        ResolveInfo ri = new ResolveInfo();
+        ri.activityInfo = PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        if (f != null) {
+            if ((flags & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = f;
+            ri.priority = f.getPriority(); ri.isDefault = f.hasCategory(Intent.CATEGORY_DEFAULT);
+            ri.labelRes = f.labelRes; ri.nonLocalizedLabel = f.nonLocalizedLabel; ri.icon = f.icon;
+        }
+        return ri;
+    }
+}
