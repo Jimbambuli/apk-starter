@@ -182,3 +182,44 @@ def test_architecture_line(monkeypatch):
     monkeypatch.setattr(splits, "NATIVE_BRIDGE", type("B", (), {"is_file": lambda self: False})())
     assert a({"arm64-v8a"}) == "ARM64"
     assert a({"arm64-v8a", "x86_64"}) == "ARM64 (also contains x86_64)"
+
+
+def needy(tmp, name, **kw):
+    return make_apk(tmp / name, manifest=axml_manifest(package=PKG, **kw))
+
+
+def typed_part(tmp, name, split, types):
+    return make_apk(tmp / name, manifest=axml_manifest(package=PKG, split=split, split_types=types))
+
+
+def test_base_needing_parts_is_refused_alone(tmp_path):
+    base = needy(tmp_path, "b.apk", required_split_types="base__abi,base__density")
+    with pytest.raises(splits.IncompatibleError, match="additional parts"):
+        splits.select(splits.SplitSet(PKG, base, ()), "Demo")
+
+
+def test_base_needing_parts_is_refused_with_too_few(tmp_path):
+    base = needy(tmp_path, "b.apk", required_split_types="base__abi,base__density")
+    s = splits.SplitSet(PKG, base, (("config.mdpi", typed_part(tmp_path, "m.apk", "config.mdpi", "base__density")),))
+    with pytest.raises(splits.IncompatibleError, match="additional parts"):
+        splits.select(s, "Demo")
+
+
+def test_base_needing_parts_is_accepted_with_all(tmp_path):
+    base = needy(tmp_path, "b.apk", required_split_types="base__abi,base__density")
+    parts = (("config.mdpi", typed_part(tmp_path, "m.apk", "config.mdpi", "base__density")),
+             ("config.x86_64", typed_part(tmp_path, "a.apk", "config.x86_64", "base__abi")))
+    assert splits.select(splits.SplitSet(PKG, base, parts), "Demo").splits == parts
+
+
+def test_legacy_split_required_needs_parts(tmp_path):
+    base = needy(tmp_path, "b.apk", split_required=True)
+    with pytest.raises(splits.IncompatibleError):
+        splits.select(splits.SplitSet(PKG, base, ()), "Demo")
+    parts = (("config.de", part(tmp_path, "d.apk", "config.de")),)
+    assert splits.select(splits.SplitSet(PKG, base, parts), "Demo").splits == parts
+
+
+def test_app_without_requirement_needs_no_parts(tmp_path):
+    base = part(tmp_path, "b.apk")
+    assert splits.select(splits.SplitSet(PKG, base, ()), "Demo").splits == ()

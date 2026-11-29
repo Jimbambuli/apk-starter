@@ -50,16 +50,20 @@ def axml_manifest(*, package="org.example.demo", version_code=7, version_name="1
                   target_sdk=34, label: str | int = "Demo", icon: int | None = None,
                   utf8=True, strip_names=False, split: str | None = None,
                   activities: list | None = None, permissions: list | None = None,
-                  meta_data: list | None = None, services: list | None = None) -> bytes:
+                  meta_data: list | None = None, services: list | None = None,
+                  required_split_types: str | None = None, split_types: str | None = None,
+                  split_required: bool = False) -> bytes:
     """activities: one list of intent filters per <activity>; a filter is a dict with "actions", "categories",
     "data" (list of {attribute: value}) and optionally "autoVerify": True. Their attribute names are plain
     strings (with strip_names=True empty, found by resource ID like in shrunk APKs). meta_data: android:name of
     <meta-data> elements in <application>; services: android:name of <service> elements."""
     ids = {"label": 0x01010001, "icon": 0x01010002, "versionCode": 0x0101021B,
-           "versionName": 0x0101021C, "minSdkVersion": 0x0101020C, "targetSdkVersion": 0x01010270}
+           "versionName": 0x0101021C, "minSdkVersion": 0x0101020C, "targetSdkVersion": 0x01010270,
+           "requiredSplitTypes": 0x0101064E, "splitTypes": 0x0101064F, "isSplitRequired": 0x01010591}
     attr_names = ["versionCode", "versionName", "minSdkVersion", "targetSdkVersion", "label"]
     if icon is not None:
         attr_names.append("icon")
+    attr_names += ["requiredSplitTypes", "splitTypes", "isSplitRequired"]
     if activities is not None or permissions or meta_data or services:
         ids.update({"name": 0x01010003, "scheme": 0x01010027, "host": 0x01010028, "pathPrefix": 0x0101002b,
                     "autoVerify": 0x010104ee, "mimeType": 0x01010026})
@@ -85,12 +89,18 @@ def axml_manifest(*, package="org.example.demo", version_code=7, version_name="1
     ]
     if split:
         manifest_attrs.append((0xFFFFFFFF, n_split, v_split, 0x03, v_split))
+    for key, val in (("requiredSplitTypes", required_split_types), ("splitTypes", split_types)):
+        if val is not None:
+            v = add(val)
+            manifest_attrs.append((A, idx[key], v, 0x03, v))
     sdk_attrs = [(A, idx["minSdkVersion"], 0xFFFFFFFF, 0x10, min_sdk),
                  (A, idx["targetSdkVersion"], 0xFFFFFFFF, 0x10, target_sdk)]
     app_attrs = [(A, idx["label"], v_label, 0x03, v_label) if v_label is not None
                  else (A, idx["label"], 0xFFFFFFFF, 0x01, label)]
     if icon is not None:
         app_attrs.append((A, idx["icon"], 0xFFFFFFFF, 0x01, icon))
+    if split_required:
+        app_attrs.append((A, idx["isSplitRequired"], 0xFFFFFFFF, 0x12, 0xFFFFFFFF))
     inner = b""
     perms = b""
     for perm in permissions or []:
