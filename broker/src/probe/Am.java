@@ -806,8 +806,10 @@ final class Am {
     }
 
     /** Pids of app processes: each app has its own pid namespace (it does not see the host's processes) in which it is
-     *  this process (unique, as Android pids are). Never the broker's own pid (checkComponentPermission: MY_PID). */
-    static final java.util.concurrent.atomic.AtomicInteger NEXT_PID = new java.util.concurrent.atomic.AtomicInteger(4000);
+     *  this process (unique, as Android pids are). Never the broker's own pid (checkComponentPermission: MY_PID).
+     *  In a Flatpak small pids: there an app reaches its pid by using up the ones below it (box-flatpak.sh, pidburn). */
+    static final java.util.concurrent.atomic.AtomicInteger NEXT_PID = new java.util.concurrent.atomic.AtomicInteger(
+            new File("/.flatpak-info").exists() ? 100 : 4000);
     static int nextPid() {
         int p;
         while ((p = NEXT_PID.getAndIncrement()) == android.os.Process.myPid()) {}
@@ -833,6 +835,9 @@ final class Am {
                         String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid))
                 : new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
                         String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid));
+        // network only with INTERNET (as the inet group on Android); used by the Flatpak sub-sandbox (box-flatpak.sh)
+        if (s.codePkg == null && s.pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
+        else pb.environment().remove("WEGC_APP_NET");
         String logName = s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name;   // isolated: own log next to the app's
         // appended: a package's second process (e.g. a crash reporter) must not overwrite the first one's log
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + logName + ".log")));
