@@ -1,12 +1,23 @@
-# Our own broker (probe d): Android system services over RPC binder with the unchanged AIDL stubs of framework.jar.
+# Our own broker (Vermittler): Android system services over RPC binder with the unchanged AIDL stubs of framework.jar,
+# plus its sandbox launcher (box.sh), smoke test and the test app org.wegc.hello (hello.apk).
 # broker/stubs only shadow AIDL interfaces for javac and are not put into the dex.
 DEPS="aosp"
-keytext() { hashfiles broker; $JDK/bin/javac -version 2>&1; }
+AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
+keytext() { hashfiles broker data/graphics_classes.txt; $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1; }
 build() {
-  local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls
+  local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar -d $W/cls \
     $(find $R/broker/stubs -name '*.java') $R/broker/src/probe/*.java
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $W/cls/probe/*.class
   mv $W/classes.dex $OUT/broker.dex
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
+  # test app: public SDK only
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/hcls $(find $R/broker/hello/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/hdex $(find $W/hcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
+  (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex)
+  mv $W/hello.apk $OUT/
+  cp $R/broker/box.sh $R/broker/smoke.sh $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }
