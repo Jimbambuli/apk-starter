@@ -513,6 +513,9 @@ final class Am {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** ActivityClientController.overridePendingTransition: the app's custom activity animation for the next transition;
+         *  activities here are desktop windows without transition animations, so there is nothing to apply */
+        public void overridePendingTransition(IBinder token, String pkg, int enterAnim, int exitAnim, int backgroundColor) {}
         void report(String what, IBinder token) {
             Start s = TOKENS.get(token);
             D.log("broker: " + what + " " + (s == null ? "?" : s.ai.name + " " + D.ms(s.t0) + " ms after startActivity")
