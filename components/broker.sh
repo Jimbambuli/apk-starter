@@ -52,9 +52,12 @@ build() {
   for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/lib/$t $W/apk/lib/$a
     $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libc.so -Wl,--version-script=$R/broker/hello/jni/libc.map \
       -o $W/lib/$t/libc.so $R/broker/hello/jni/libc_stub.c
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libvulkan.so -o $W/lib/$t/libvulkan.so $R/broker/hello/jni/vk_stub.c
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libandroid.so -DSTUB_ANDROID -o $W/lib/$t/libandroid.so $R/broker/hello/jni/vk_stub.c
     $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi \
       -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni \
-      -o $W/apk/lib/$a/libhellojni.so $R/broker/hello/jni/hello_jni.c -L$W/lib/$t -lc
+      -isystem $X/external/vulkan-headers/include -isystem $X/frameworks/native/include -isystem $X/frameworks/native/libs/nativewindow/include -isystem $X/frameworks/native/libs/arect/include \
+      -o $W/apk/lib/$a/libhellojni.so $R/broker/hello/jni/hello_jni.c $R/broker/hello/jni/hello_vk.c -L$W/lib/$t -lc -lvulkan -landroid
   done
   (cd $W/apk && $JDK/bin/jar -u -M -f $W/hello.apk lib)
   # system test app (network, audio, background work): public SDK only, assets for MediaPlayer

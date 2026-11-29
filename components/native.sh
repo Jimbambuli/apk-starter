@@ -6,12 +6,15 @@ keytext() {
   hashfiles native; [ $ARCH = x86_64 ] || { hashfiles cross; echo "sysroot $SYSROOT_ID"; }
   echo "args $MESON_ARGS" | sed "s|$C|C|g"
   cc --version | head -1; clang --version | head -1; meson --version; ninja --version; wayland-scanner --version 2>&1
-  pkg-config --modversion wayland-client xkbcommon wayland-protocols; head -2 $JDK/release
+  pkg-config --modversion wayland-client xkbcommon wayland-protocols vulkan; head -2 $JDK/release
+  # ANativeWindow headers of the AOSP tree (Vulkan layer)
+  [ $ARCH = x86_64 ] && (cd $X && find frameworks/native/libs/nativewindow/include frameworks/native/libs/nativebase/include \
+    frameworks/native/libs/arect/include system/core/libcutils/include system/core/libsystem/include -name '*.h' | LC_ALL=C sort | xargs sha256sum) || true
 }
 build() {
   local B=$BUILD/native-$ARCH
   take_slots 1
-  [ $ARCH = x86_64 ] && MESON_ARGS="$MESON_ARGS -Dbiolib=$D_bionic/lib"
+  [ $ARCH = x86_64 ] && MESON_ARGS="$MESON_ARGS -Dbiolib=$D_bionic/lib -Daosp=$X"
   [ $ARCH = x86_64 ] || printf "[constants]\nsysroot = '%s'\n" $SYSROOT > $BUILD/sysroot-$ARCH.ini
   if [ -d $B ]; then meson setup --reconfigure $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup
   else meson setup $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup; fi

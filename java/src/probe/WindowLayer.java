@@ -359,7 +359,7 @@ final class WindowLayer {
 
     static void bbqUpdate(long bbq, long sc, int width, int height) {
         Wnd w = bySc.get(sc);
-        if (w == null) return;
+        if (w == null) { SurfaceLayer.bbqUpdate(bbq, sc, width, height); return; }
         w.bbq = bbq; byBbq.put(bbq, w);
         if (Gpu.ON) {
             if (w.bw == width && w.bh == height) return;
@@ -387,6 +387,7 @@ final class WindowLayer {
     }
 
     static Surface bbqSurface(long bbq) {
+        if (SurfaceLayer.owns(bbq)) return SurfaceLayer.bbqSurface(bbq);
         Wnd w = byBbq.get(bbq);
         if (Gpu.ON && w != null) {
             if (w.gs == null) {

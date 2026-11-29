@@ -17,6 +17,7 @@
 #include <jni.h>
 #include <poll.h>
 #include <stdint.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -949,6 +950,37 @@ static void bbqUpdate(JNIEnv *env, jclass c, jlong p, jlong sc, jlong w, jlong h
 static jboolean bbqSync(JNIEnv *env, jclass c, jlong p, jobject cb, jboolean single) { (void)c; (void)single; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSync, p, cb); }
 static jboolean bbqSame(JNIEnv *env, jclass c, jlong p, jlong sc) { (void)c; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSame, p, sc); }
 static jobject bbqGather(JNIEnv *env, jclass c, jlong p, jlong f) { (void)c; (void)p; (void)f; return (*env)->CallStaticObjectMethod(env, winClass, midNewTransaction); }
+// SurfaceControls that are not windows (SurfaceView: container + BLAST layer) and their transactions: Java
+// (probe.SurfaceLayer via Win.scOp) records geometry per handle and maps BLAST layers onto wl_subsurfaces.
+enum { SC_CREATE, SC_POS, SC_LAYER, SC_RELLAYER, SC_FLAGS, SC_REPARENT, SC_APPLY, SC_MERGE, SC_CLEAR };
+static jmethodID midScOp;
+static jlong scOp(JNIEnv *env, jint op, jlong tx, jlong sc, jlong a, jfloat x, jfloat y) { return (*env)->CallStaticLongMethod(env, winClass, midScOp, op, tx, sc, a, x, y); }
+static jlong scCreate(JNIEnv *env, jclass c, jobject session, jstring name, jint w, jint h, jint fmt, jint flags, jlong parent, jobject md) {
+    (void)c; (void)session; (void)name; (void)w; (void)h; (void)fmt; (void)md; return scOp(env, SC_CREATE, 0, parent, flags, 0, 0);
+}
+static void scPos(JNIEnv *env, jclass c, jlong tx, jlong sc, jfloat x, jfloat y) { (void)c; scOp(env, SC_POS, tx, sc, 0, x, y); }
+static void scLayer(JNIEnv *env, jclass c, jlong tx, jlong sc, jint z) { (void)c; scOp(env, SC_LAYER, tx, sc, z, 0, 0); }
+static void scRelLayer(JNIEnv *env, jclass c, jlong tx, jlong sc, jlong rel, jint z) { (void)c; scOp(env, SC_RELLAYER, tx, sc, z, (jfloat)0, 0); (void)rel; }
+static void scFlags(JNIEnv *env, jclass c, jlong tx, jlong sc, jint flags, jint mask) { (void)c; scOp(env, SC_FLAGS, tx, sc, ((jlong)mask << 32) | (uint32_t)flags, 0, 0); }
+static void scReparent(JNIEnv *env, jclass c, jlong tx, jlong sc, jlong parent) { (void)c; scOp(env, SC_REPARENT, tx, sc, parent, 0, 0); }
+static void scApply(JNIEnv *env, jclass c, jlong tx, jboolean sync, jboolean oneWay) { (void)c; (void)sync; (void)oneWay; scOp(env, SC_APPLY, tx, 0, 0, 0, 0); }
+static void scMerge(JNIEnv *env, jclass c, jlong tx, jlong other) { (void)c; scOp(env, SC_MERGE, tx, 0, other, 0, 0); }
+static void scClear(JNIEnv *env, jclass c, jlong tx) { (void)c; scOp(env, SC_CLEAR, tx, 0, 0, 0, 0); }
+// Surface.copyFrom(BLASTBufferQueue) (SurfaceView): the native object of the queue's Surface, with one more strong
+// reference for the Java Surface that takes it (ANativeWindow_fromSurface of the host libandroid_runtime acquires one).
+static jfieldID fidSurfaceNative;
+static jlong surfaceFromBbq(JNIEnv *env, jclass c, jlong old, jlong bbq) {
+    (void)c; (void)old;
+    jobject s = (*env)->CallStaticObjectMethod(env, winClass, midBbqSurface, bbq);
+    if (!s) return 0;
+    static void *(*from)(JNIEnv *, jobject);
+    if (!from) { void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD); from = rt ? dlsym(rt, "ANativeWindow_fromSurface") : NULL; }
+    if (!from || !from(env, s)) return 0;
+    return (*env)->GetLongField(env, s, fidSurfaceNative);
+}
+// BLASTBufferQueue.mergeWithNextTransaction: no frame to wait for here, the transaction applies now (SurfaceView moves)
+static void bbqMergeNext(JNIEnv *env, jclass c, jlong p, jlong tx, jlong frame) { (void)c; (void)p; (void)frame; scOp(env, SC_APPLY, tx, 0, 0, 0, 0); }
+
 // InputEventReceiver.nativeGetFrameMetricsObserver: hwui dereferences it (CanvasContext::addFrameMetricsObserver),
 // so it must be a real observer: Java creates a HardwareRendererObserver and hands out its native instance
 static jmethodID midFmObserver;
@@ -970,7 +1002,57 @@ static jint nRegisterSpecial(JNIEnv *env, jclass c) {
         {"nativeIsSameSurfaceControl", "(JJ)Z", (void *)bbqSame},
         {"nativeGatherPendingTransactions", "(JJ)Landroid/view/SurfaceControl$Transaction;", (void *)bbqGather},
     };
-    return (*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq, 5);
+    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq, 5)) return -1;
+    midScOp = (*env)->GetStaticMethodID(env, winClass, "scOp", "(IJJJFF)J");
+    const JNINativeMethod bq2[] = {{"nativeMergeWithNextTransaction", "(JJJ)V", (void *)bbqMergeNext}};
+    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq2, 1)) return -1;
+    const JNINativeMethod sc[] = {
+        {"nativeCreate", "(Landroid/view/SurfaceSession;Ljava/lang/String;IIIIJLandroid/os/Parcel;)J", (void *)scCreate},
+        {"nativeSetPosition", "(JJFF)V", (void *)scPos},
+        {"nativeSetLayer", "(JJI)V", (void *)scLayer},
+        {"nativeSetRelativeLayer", "(JJJI)V", (void *)scRelLayer},
+        {"nativeSetFlags", "(JJII)V", (void *)scFlags},
+        {"nativeReparent", "(JJJ)V", (void *)scReparent},
+        {"nativeApplyTransaction", "(JZZ)V", (void *)scApply},
+        {"nativeMergeTransaction", "(JJ)V", (void *)scMerge},
+        {"nativeClearTransaction", "(J)V", (void *)scClear},
+    };
+    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/SurfaceControl"), sc, sizeof sc / sizeof sc[0])) return -1;
+    fidSurfaceNative = (*env)->GetFieldID(env, (*env)->FindClass(env, "android/view/Surface"), "mNativeObject", "J");
+    const JNINativeMethod sf[] = {{"nativeGetFromBlastBufferQueue", "(JJ)J", (void *)surfaceFromBbq}};
+    return (*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/Surface"), sf, 1);
+}
+
+// SurfaceView content (GPU path): a wl_subsurface of the window's surface, below it (z < 0: the window shows it through
+// the hole SurfaceView clears) or above, with no input region (input goes to the window, as SurfaceView is a View there)
+static jint nSurfaceChild(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint y, jboolean below) {
+    (void)c; cur_env = env;
+    struct win *p = find_win(parentId);
+    if (!p || !subcomp) return -1;
+    struct win *w = find_win(id);
+    if (!w || !w->sub) {
+        w = new_win(id, ROLE_SUB);
+        w->sub = wl_subcompositor_get_subsurface(subcomp, w->s, p->s);
+        wl_subsurface_set_desync(w->sub);
+        struct wl_region *r = wl_compositor_create_region(comp);
+        wl_surface_set_input_region(w->s, r);
+        wl_region_destroy(r);
+        w->configured = 1;
+    }
+    if (below) wl_subsurface_place_below(w->sub, p->s); else wl_subsurface_place_above(w->sub, p->s);
+    wl_subsurface_set_position(w->sub, x, y);
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+    return 0;
+}
+// its logical size (viewport destination), applied with the next commit of its content
+static void nSurfaceChildSize(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
+    (void)env; (void)c;
+    struct win *x = find_win(id);
+    if (!x) return;
+    if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
+    x->mapped = 1;
+    wl_display_flush(dpy);
 }
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
@@ -1007,6 +1089,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nDestroy", "(I)V", (void *)nDestroy},
         {"nUnmap", "(I)V", (void *)nUnmap},
         {"nGpuWindow", "(III)V", (void *)nGpuWindow},
+        {"nSurfaceChild", "(IIIIZ)I", (void *)nSurfaceChild},
+        {"nSurfaceChildSize", "(III)V", (void *)nSurfaceChildSize},
         {"nStats", "()[I", (void *)nStats},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},

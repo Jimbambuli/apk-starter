@@ -28,6 +28,9 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
   [ "$role" = app ] && CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+  # GL/EGL of apps (GLSurfaceView, EGL14, GLES*; host libandroid_runtime, frameworks-base-0007); not EGL15: its
+  # _nativeClassInit sets static final fields, which this ART refuses (LOG FATAL "Can't overwrite value")
+  [ "$role" = app ] && CORE=$CORE,com.google.android.gles_jni.EGLImpl,com.google.android.gles_jni.GLImpl,android.opengl.EGL14,android.opengl.EGLExt,android.opengl.GLES10,android.opengl.GLES10Ext,android.opengl.GLES11,android.opengl.GLES11Ext,android.opengl.GLES20,android.opengl.GLES30,android.opengl.GLES31,android.opengl.GLES31Ext,android.opengl.GLES32
 fi
 # native bridge: bundle at its fixed paths in every role (the abilist follows it, D.setSystemProperties); bridge in apps
 NB=(); NBO=(); BLD=
@@ -39,7 +42,10 @@ if [ -n "$WEGC_BIO" ]; then
          --setenv NB_LIB /system/lib64/libberberis_arm64.so --setenv BERBERIS_FLAGS glibc-host-thread-id-handoff)
   fi
   if [ "$role" = app ] && [ -n "$WEGC_N" ]; then
-    NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share --setenv BIONIC_LD_LIBRARY_PATH /system/lib64)
+    # XDG_DATA_DIRS: our bionic map first, then the default (the Vulkan loader finds the ICDs there)
+    # LINKER_DIE_AT_RUNTIME: an NDK function we lack fails when called (with its name), not the whole library at load
+    NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share --setenv BIONIC_LD_LIBRARY_PATH /system/lib64
+         --setenv LINKER_DIE_AT_RUNTIME 1)
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
   fi
 fi

@@ -8,9 +8,11 @@
 void* wegc_gl_sym(const char* name) {
     static void* egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
     static void* gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
+    static void* gles1 = dlopen("libGLESv1_CM.so.1", RTLD_NOW | RTLD_GLOBAL);
     static auto gpa = egl ? reinterpret_cast<void* (*)(const char*)>(dlsym(egl, "eglGetProcAddress")) : nullptr;
     void* p = egl ? dlsym(egl, name) : nullptr;
     if (!p && gles) p = dlsym(gles, name);
+    if (!p && gles1) p = dlsym(gles1, name);
     if (!p && gpa) p = gpa(name);
     if (!p) {
         fprintf(stderr, "wegc_gl: %s not found (libEGL.so.1 %s, libGLESv2.so.2 %s)\n", name, egl ? "ok" : dlerror(),

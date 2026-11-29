@@ -27,6 +27,8 @@ public final class Win {
     static native void nDestroy(int id);
     static native void nUnmap(int id);          // GPU path: hide popup/subsurface, keep its wl_surface (EGL window)
     static native void nGpuWindow(int id, int lw, int lh); // GPU path: logical size (viewport), vsync source
+    static native int nSurfaceChild(int id, int parentId, int x, int y, boolean below); // SurfaceView content (SurfaceLayer)
+    static native void nSurfaceChildSize(int id, int lw, int lh);
     static native int[] nStats();               // vsyncs, by frame callback, by fallback timer, refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
@@ -151,6 +153,7 @@ public final class Win {
     static void bbqUpdate(long bbq, long sc, int w, int h) { WindowLayer.bbqUpdate(bbq, sc, w, h); }
     static boolean bbqSync(long bbq, java.util.function.Consumer<android.view.SurfaceControl.Transaction> cb) { return WindowLayer.bbqSync(bbq, cb); }
     static boolean bbqSame(long bbq, long sc) { return WindowLayer.bbqSame(bbq, sc); }
+    static long scOp(int op, long tx, long sc, long a, float x, float y) { return SurfaceLayer.op(op, tx, sc, a, x, y); }
     static android.view.SurfaceControl.Transaction newTransaction() { return new android.view.SurfaceControl.Transaction(); }
     static final java.util.ArrayList<Object> observers = new java.util.ArrayList<>();   // kept: hwui holds their native side
     /** A real frame metrics observer for InputEventReceiver (InputFlinger's input latency report: nobody listens here). */
