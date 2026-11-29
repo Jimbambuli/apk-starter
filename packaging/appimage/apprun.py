@@ -251,6 +251,8 @@ def main() -> None:
         env["XDG_DATA_HOME"] = os.path.join(data, APP_ID)
         env["XDG_CACHE_HOME"] = os.path.join(cache, APP_ID)
     env["APK_STARTER_PREFIX"] = prefix
+    # own menu entry names (io.github.Jimbambuli.ApkStarter.AppImage.<pkg>.desktop), not those of the Flatpak
+    env["APK_STARTER_ENTRY_SUFFIX"] = "AppImage"
     # menu entries and ATL's call-backs start the AppImage file again (or AppRun of an extracted tree)
     env["APK_STARTER_PROGRAM"] = env.get("APPIMAGE") or os.path.join(here, "AppRun")
     lib = os.path.join(root, "usr/lib")
