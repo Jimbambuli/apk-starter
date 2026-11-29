@@ -315,6 +315,7 @@ final class Am {
         public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); }
+        public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }
@@ -325,5 +326,19 @@ final class Am {
         public String getCallingPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
+        /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
+         *  Results to the caller (startActivityForResult) and the task stack are not built. */
+        public boolean finishActivity(IBinder token, int code, Intent data, int finishTask) {
+            Start s = TOKENS.get(token);
+            if (s == null) return false;
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null) return false;
+            report("finishActivity", token);
+            TOKENS.remove(token);
+            ClientTransaction ct = new ClientTransaction(t);
+            ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, true));
+            try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
+            return true;
+        }
     }
 }
