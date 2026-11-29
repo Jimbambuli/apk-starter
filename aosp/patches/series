@@ -1,2 +1,5 @@
 frameworks/base frameworks-base-0001-host-art-critical-native.diff
 frameworks/base frameworks-base-0002-export-rpc-binder.diff
+frameworks/base frameworks-base-0003-hwui-host-gpu.diff
+external/skia external-skia-0001-host-ganesh-gl.diff
+art art-0001-host-i18n-data-unchanged.diff
