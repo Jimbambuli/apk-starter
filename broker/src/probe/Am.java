@@ -579,8 +579,17 @@ final class Am {
         String logName = s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name;   // isolated: own log next to the app's
         // appended: a package's second process (e.g. a crash reporter) must not overwrite the first one's log
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + logName + ".log")));
+        // the app's Wayland connection through the broker's proxy, so the broker sees the keyboard focus itself (WlFocus)
+        long[] wl = new long[1];
+        String wd = s.codePkg == null ? WlFocus.start(s.uid, s.pid, wl) : null;
+        if (wd != null) pb.environment().put("WAYLAND_DISPLAY", wd);
         try {
             s.process = LAUNCHER.submit(() -> pb.start()).get();
+            if (wl[0] != 0) {   // no new Wayland connections once the process is gone (libcore's Process has no onExit)
+                Process pr = s.process;
+                Thread t = new Thread(() -> { try { pr.waitFor(); } catch (InterruptedException e) { return; } WlFocus.stop(wl[0]); }, "wlfocus-" + s.pid);
+                t.setDaemon(true); t.start();
+            }
             if (s.codePkg != null) STARTED.put(s.seq, s);
         }
         catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }

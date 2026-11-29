@@ -15,20 +15,23 @@ import android.view.MotionEvent;
  * access to /dev/input, as system_server), so device classification, .kl/.kcm/.idc files and the mappers
  * (KeyboardInputMapper, JoystickInputMapper: axes, flat, fuzz, HAT) are AOSP's own. Here: the device list for
  * getInputDeviceIds/getInputDevice and IInputDevicesChangedListener (pairs of id and generation, as
- * deliverInputDevicesChanged), and InputDispatcher's delivery to the focused window: the app whose window layer has
- * the desktop's keyboard focus says so (FOCUS, below) and gets each KeyEvent/MotionEvent; no other app gets any.
+ * deliverInputDevicesChanged), and InputDispatcher's delivery to the focused window: the broker itself sees which app
+ * has the desktop's keyboard focus (WlFocus: the compositor's wl_keyboard events on the app's Wayland connection, read
+ * along in the broker), and only that app gets each KeyEvent/MotionEvent; an app's own FOCUS transaction only names
+ * its event receiver.
  * Keyboards and pointers of the desktop reach apps through the compositor (Wayland), not through this reader.
  * Not built: key repeat by the dispatcher, interceptKeyBeforeQueueing policy, vibrators, lights, batteries, sensors.
  */
 final class Input extends android.hardware.input.IInputManager.Stub {
-    /** Window layer of an app (java/src/probe/BrokerInput): strong binder (event receiver), int 1 = focused / 0 = lost. */
+    /** Window layer of an app (java/src/probe/BrokerInput): strong binder (event receiver), int 1 = focused / 0 = lost
+     *  (the app's view; the broker decides by WlFocus, the receiver is kept per uid). */
     static final int FOCUS = IBinder.LAST_CALL_TRANSACTION;
     /** To the receiver, oneway: an InputEvent parcel (writeToParcel). */
     static final int EVENT = IBinder.FIRST_CALL_TRANSACTION;
     static final Input I = new Input();
     static volatile InputDevice[] devices = new InputDevice[0];
     static final java.util.List<IInputDevicesChangedListener> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
-    static volatile IBinder focused;
+    static final java.util.Map<Integer, IBinder> receivers = new java.util.concurrent.ConcurrentHashMap<>();
 
     Input() { super(Broker.ENF); }
 
@@ -45,10 +48,9 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         if (code == FOCUS) {
             IBinder b = d.readStrongBinder(); boolean has = d.readInt() != 0;
-            synchronized (Input.class) {
-                if (has) focused = b; else if (b.equals(focused)) focused = null;
-            }
-            D.log("broker: input: focus " + (has ? "to" : "lost by") + " uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
+            if (b != null) receivers.put(Binder.getCallingUid(), b);
+            D.log("broker: input: receiver of uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + " (says focus " + has
+                    + ", broker sees focused uid " + WlFocus.focusedUid + ")");
             return true;
         }
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -120,11 +122,12 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     /** InputDispatcher: to the focused window only (none: dropped, as without a focused window). */
     static void deliver(InputEvent e) {
-        IBinder b = focused;
-        if (b == null) { D.log("broker: input: no focused app, dropped " + e); return; }
+        int uid = WlFocus.focusedUid;
+        IBinder b = uid < 0 ? null : receivers.get(uid);
+        if (b == null) { D.log("broker: input: no focused app (uid " + uid + "), dropped " + e); return; }
         Parcel p = Parcel.obtain(b);   // RPC binder: a parcel made for that binder
         try { e.writeToParcel(p, 0); b.transact(EVENT, p, null, IBinder.FLAG_ONEWAY); }
-        catch (RemoteException x) { synchronized (Input.class) { if (b.equals(focused)) focused = null; } D.log("broker: input: receiver gone: " + x); }
+        catch (RemoteException x) { receivers.remove(uid, b); D.log("broker: input: receiver gone: " + x); }
         finally { p.recycle(); }
     }
 }
