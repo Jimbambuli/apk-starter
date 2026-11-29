@@ -105,4 +105,157 @@ final class Services {
         public boolean isSpellCheckerEnabled(int u) { return true; }
         public android.view.textservice.SpellCheckerInfo[] getEnabledSpellCheckers(int u) { return new android.view.textservice.SpellCheckerInfo[0]; }
     }
+
+    /** StorageManagerService: the primary emulated shared storage of user 0 (/storage/emulated/0, mounted), app
+     *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). Scoped storage (FUSE) is not
+     *  built: every app sees the whole shared storage. No other volumes. */
+    static final class Storage extends android.os.storage.IStorageManager.Stub {
+        static final java.util.regex.Pattern KNOWN_APP_DIR_PATHS = java.util.regex.Pattern.compile(
+                "(?i)(^/storage/[^/]+/(?:([0-9]+)/)?Android/(?:data|media|obb|sandbox)/)([^/]+)(/.*)?");
+        Storage() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.os.storage.StorageVolume[] getVolumeList(int userId, String pkg, int flags) {
+            return new android.os.storage.StorageVolume[] { new android.os.storage.StorageVolume("emulated;" + userId,
+                    new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
+                    true, false, true, false, false, 0, android.os.UserHandle.of(userId), null, null, android.os.Environment.MEDIA_MOUNTED) };
+        }
+        public void mkdirs(String pkg, String appPath) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+            String p = new java.io.File(appPath).getAbsolutePath();   // as AOSP getCanonicalFile (no symlinks here)
+            if (!p.endsWith("/")) p += "/";
+            java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(p);
+            if (!m.matches()) throw new SecurityException("Invalid mkdirs path: " + appPath + " is not a known app path.");
+            if (!m.group(3).equals(pkg)) throw new SecurityException("Invalid mkdirs path: " + appPath + " does not contain calling package " + pkg);
+            if (m.group(2) != null && !m.group(2).equals(Integer.toString(android.os.UserHandle.getUserId(uid))))
+                throw new SecurityException("Invalid mkdirs path: " + appPath + " does not match calling user id");
+            if (!new java.io.File(p).isDirectory() && !new java.io.File(p).mkdirs()) throw new IllegalStateException("Failed to prepare " + appPath);
+        }
+    }
+
+    /** ShortcutService without a launcher that supports pinning: dynamic shortcuts kept per package (memory only),
+     *  AOSP default limits (15 per activity, 10 updates per 24 h interval, icons 96 dp). */
+    static final class Shortcuts extends android.content.pm.IShortcutService.Stub {
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo>> dyn = new java.util.HashMap<>();
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Calling package name mismatch");
+            return dyn.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+        }
+        @SuppressWarnings("unchecked")
+        static java.util.List<android.content.pm.ShortcutInfo> list(android.content.pm.ParceledListSlice l) { return l == null ? new java.util.ArrayList<>() : l.getList(); }
+        public boolean setDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { m.clear(); for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
+            return true;
+        }
+        public boolean addDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
+            return true;
+        }
+        public void pushDynamicShortcut(String pkg, android.content.pm.ShortcutInfo si, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.put(si.getId(), si); } }
+        public void removeDynamicShortcuts(String pkg, java.util.List<String> ids, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.keySet().removeAll(ids); } }
+        public void removeLongLivedShortcuts(String pkg, java.util.List<String> ids, int u) { removeDynamicShortcuts(pkg, ids, u); }
+        public void removeAllDynamicShortcuts(String pkg, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.clear(); } }
+        public boolean updateShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) if (m.containsKey(si.getId())) m.put(si.getId(), si); }
+            return true;
+        }
+        public android.content.pm.ParceledListSlice getShortcuts(String pkg, int matchFlags, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) {
+                return new android.content.pm.ParceledListSlice<>((matchFlags & android.content.pm.ShortcutManager.FLAG_MATCH_DYNAMIC) != 0
+                        ? new java.util.ArrayList<>(m.values()) : new java.util.ArrayList<android.content.pm.ShortcutInfo>());
+            }
+        }
+        public boolean requestPinShortcut(String pkg, android.content.pm.ShortcutInfo si, android.content.IntentSender r, int u) { return false; }
+        public boolean isRequestPinItemSupported(int user, int type) { return false; }
+        public int getMaxShortcutCountPerActivity(String pkg, int u) { return 15; }
+        public int getRemainingCallCount(String pkg, int u) { return 10; }
+        public long getRateLimitResetTime(String pkg, int u) { return System.currentTimeMillis() + 24L * 3600 * 1000; }
+        public int getIconMaxDimensions(String pkg, int u) { return 96 * 320 / 160; }   // 96 dp at the broker's 320 dpi
+        public void reportShortcutUsed(String pkg, String id, int u) {}
+    }
+
+    /** NotificationManagerService without a notification shade: channels and groups per package (memory only), posted
+     *  notifications are kept as active (getAppActiveNotifications) and logged, not shown (desktop bridge not built).
+     *  Posting needs POST_NOTIFICATIONS for targetSdk 33+ (otherwise dropped, as AOSP). No zen mode, no bubbles. */
+    static final class Notifications extends android.app.INotificationManager.Stub {
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannel>> channels = new java.util.HashMap<>();
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannelGroup>> groups = new java.util.HashMap<>();
+        final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
+        Notifications() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static Pm.Pkg own(String pkg) {   // NotificationManagerService.checkCallerIsSystemOrSameApp
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (k == null || !k.name.equals(pkg)))
+                throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());
+            return k != null && k.name.equals(pkg) ? k : Broker.pm.byName.get(pkg);
+        }
+        static int UserHandleAppId() { return android.os.UserHandle.getAppId(Binder.getCallingUid()); }
+        static <T extends android.os.Parcelable> android.content.pm.ParceledListSlice<T> slice(java.util.Collection<T> c) { return new android.content.pm.ParceledListSlice<>(new java.util.ArrayList<>(c)); }
+        @SuppressWarnings("unchecked") static <T> java.util.List<T> list(android.content.pm.ParceledListSlice l) { return l == null ? new java.util.ArrayList<>() : l.getList(); }
+        public synchronized void createNotificationChannels(String pkg, android.content.pm.ParceledListSlice l) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+            for (Object o : list(l)) { android.app.NotificationChannel c = (android.app.NotificationChannel) o; m.putIfAbsent(c.getId(), c); }
+        }
+        public synchronized void createNotificationChannelGroups(String pkg, android.content.pm.ParceledListSlice l) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannelGroup> m = groups.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+            for (Object o : list(l)) { android.app.NotificationChannelGroup g = (android.app.NotificationChannelGroup) o; m.put(g.getId(), g); }
+        }
+        public synchronized android.app.NotificationChannel getNotificationChannel(String callingPkg, int u, String pkg, String id) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg); return m == null ? null : m.get(id);
+        }
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannels(String callingPkg, String pkg, int u) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg);
+            return slice(m == null ? new java.util.ArrayList<android.app.NotificationChannel>() : m.values());
+        }
+        public synchronized void deleteNotificationChannel(String pkg, String id) { own(pkg); if (channels.containsKey(pkg)) channels.get(pkg).remove(id); }
+        public synchronized void deleteNotificationChannelGroup(String pkg, String id) { own(pkg); if (groups.containsKey(pkg)) groups.get(pkg).remove(id); }
+        public synchronized android.app.NotificationChannelGroup getNotificationChannelGroup(String pkg, String id) {
+            own(pkg); return groups.containsKey(pkg) ? groups.get(pkg).get(id) : null;
+        }
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannelGroups(String pkg) {
+            own(pkg); return slice(groups.containsKey(pkg) ? groups.get(pkg).values() : new java.util.ArrayList<android.app.NotificationChannelGroup>());
+        }
+        public boolean areNotificationsEnabledForPackage(String pkg, int uid) {
+            Pm.Pkg k = Broker.pm.byName.get(pkg);
+            if (k == null) return false;
+            return k.p.applicationInfo.targetSdkVersion < 33 || k.granted.contains(android.Manifest.permission.POST_NOTIFICATIONS);
+        }
+        public boolean areNotificationsEnabled(String pkg) { own(pkg); return areNotificationsEnabledForPackage(pkg, Binder.getCallingUid()); }
+        public void enqueueNotificationWithTag(String pkg, String opPkg, String tag, int id, android.app.Notification n, int u) {
+            Pm.Pkg k = own(pkg);
+            if (!areNotificationsEnabledForPackage(pkg, Binder.getCallingUid())) { D.log("broker: notification of " + pkg + " id " + id + " dropped (notifications disabled)"); return; }
+            CharSequence title = n.extras != null ? n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) : null;
+            synchronized (this) {
+                active.put(pkg + "|" + tag + "|" + id, new android.service.notification.StatusBarNotification(pkg, opPkg, id, tag,
+                        Binder.getCallingUid(), Binder.getCallingPid(), n, android.os.UserHandle.of(u), null, System.currentTimeMillis()));
+            }
+            D.log("broker: notification of " + pkg + " id " + id + " \"" + title + "\" (not shown: desktop bridge not built)");
+        }
+        public synchronized void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int u) { own(pkg); active.remove(pkg + "|" + tag + "|" + id); }
+        public synchronized void cancelAllNotifications(String pkg, int u) { own(pkg); active.keySet().removeIf(k -> k.startsWith(pkg + "|")); }
+        public synchronized android.content.pm.ParceledListSlice getAppActiveNotifications(String pkg, int u) {
+            own(pkg); java.util.List<android.service.notification.StatusBarNotification> l = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<String, android.service.notification.StatusBarNotification> e : active.entrySet()) if (e.getKey().startsWith(pkg + "|")) l.add(e.getValue());
+            return slice(l);
+        }
+        public boolean areBubblesAllowed(String pkg) { return false; }
+        public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
+        public void silenceNotificationSound() {}
+        public int getZenMode() { return android.provider.Settings.Global.ZEN_MODE_OFF; }
+        public boolean isNotificationPolicyAccessGranted(String pkg) { return false; }
+        public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int u) { return false; }
+    }
 }

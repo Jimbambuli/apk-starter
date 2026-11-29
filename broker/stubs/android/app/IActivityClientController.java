@@ -16,6 +16,8 @@ public interface IActivityClientController extends IInterface {
     String getCallingPackage(IBinder token) throws RemoteException;
     int getLaunchedFromUid(IBinder token) throws RemoteException;
     void setTaskDescription(IBinder token, ActivityManager.TaskDescription td) throws RemoteException;
+    void activityDestroyed(IBinder token) throws RemoteException;
+    boolean finishActivity(IBinder token, int code, android.content.Intent data, int finishTask) throws RemoteException;
     abstract class Stub extends Binder implements IActivityClientController {
         public Stub() {}
         public IBinder asBinder() { return this; }
