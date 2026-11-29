@@ -66,12 +66,14 @@ public final class D {
     /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
     static final String SOCK = "/run/wegc/broker.sock";
 
+    static android.os.IServiceManager brokerSm;
     static void connect(int incomingThreads) throws Throwable {
         long tc = System.nanoTime();
         IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID, incomingThreads);
         log("connected in " + (System.nanoTime() - tc) / 1000 + " us, root " + root.getInterfaceDescriptor()
                 + ", Process.myUid " + Process.myUid() + " myPid " + Process.myPid());
-        setServiceManager(Local.wrap(android.os.IServiceManager.Stub.asInterface(root)));
+        brokerSm = android.os.IServiceManager.Stub.asInterface(root);
+        setServiceManager(Local.wrap(brokerSm));
     }
 
     static Context systemContext() throws Throwable {
@@ -122,6 +124,10 @@ public final class D {
                 Local.uiLocal = ui.getMethod("local", String.class);
             }
             connect(1);
+            if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
+                java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
+                bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
+            }
             // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
             // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
             java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");

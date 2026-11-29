@@ -557,6 +557,7 @@ final class WindowLayer {
             for (Wnd w : s.task.stack)
                 if (w.visible && w.role != POPUP && (w.attrs.flags & LayoutParams.FLAG_NOT_FOCUSABLE) == 0) n = w;
         }
+        BrokerInput.focus(n != null);
         if (n == focused) return;
         Wnd o = focused; focused = n;
         if (o != null && byClient.containsKey(o.client.asBinder())) o.vri.windowFocusChanged(false);
@@ -623,7 +624,7 @@ final class WindowLayer {
         pc[0].x = x; pc[0].y = y;
         pc[0].pressure = btns != 0 || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_BUTTON_RELEASE ? 1f : 0f;
         pc[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
-        MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, 1, 0, InputDevice.SOURCE_MOUSE, 0);
+        MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, A3.MOUSE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0) ev.setActionButton(actionButton);
         w.vri.dispatchInputEvent(ev);
     }
