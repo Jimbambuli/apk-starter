@@ -32,7 +32,10 @@ public final class ProbeRoot implements ViewParent, ThreadedRenderer.DrawCallbac
     long mLastVsync, mLastTraversal;
     public int frames, dropped;
 
-    public ProbeRoot(Context c, View v, int w, int h, Presenter p) {
+    public ProbeRoot(Context c, View v, int w, int h, Presenter p) { this(c, v, w, h, p, null); }
+
+    /** gpu != null: hwui draws into that Surface (GPU pipeline, Mesa EGL on the window); no ImageReader, no copy. */
+    public ProbeRoot(Context c, View v, int w, int h, Presenter p, Surface gpu) {
         mView = v; mW = w; mH = h; mPresenter = p;
         Display d = DisplayManagerGlobal.getInstance().getRealDisplay(Display.DEFAULT_DISPLAY);
         // probe only: ProtoLog.init needs the perfetto producer natives (not in the host libandroid_runtime, no traced)
@@ -43,9 +46,9 @@ public final class ProbeRoot implements ViewParent, ThreadedRenderer.DrawCallbac
         mVri = new ViewRootImpl(c, d);          // never setView(): only for AttachInfo, FrameInfo, ThreadedRenderer.draw
         mAi = mVri.mAttachInfo;
         mTr = ThreadedRenderer.create(c, false, "probe-a3");
-        mIr = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3,
+        mIr = gpu != null ? null : ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3,
                 HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
-        mTr.initialize(mIr.getSurface());
+        mTr.initialize(gpu != null ? gpu : mIr.getSurface());
         mTr.setup(w, h, mAi, new Rect());
         mAi.mThreadedRenderer = mTr;
         mAi.mHardwareAccelerated = mAi.mHardwareAccelerationRequested = true;
@@ -69,6 +72,11 @@ public final class ProbeRoot implements ViewParent, ThreadedRenderer.DrawCallbac
     }
 
     void onImage(long avail) {
+        if (mIr == null) { // GPU path: hwui has swapped, Mesa committed the buffer on the wl_surface
+            frames++;
+            if (frameListener != null) frameListener.onFrame(mLastVsync, mLastTraversal, avail, 0);
+            return;
+        }
         Image img = mIr.acquireNextImage();
         if (img == null) return;
         Image.Plane pl = img.getPlanes()[0];

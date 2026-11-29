@@ -1,0 +1,19 @@
+diff --git a/art.mk b/art.mk
+index 53013fd..57b4950 100644
+--- a/art.mk
++++ b/art.mk
+@@ -254,9 +254,11 @@ build-art: build-art-host
+ # For host, we extract the ICU data from the apex and install it to HOST_OUT/I18N_APEX.
+ $(HOST_I18N_DATA): $(TARGET_OUT)/apex/$(I18N_APEX).apex $(HOST_OUT)/bin/deapexer $(HOST_OUT)/bin/debugfs_static
+ 	$(call extract-from-apex,$(I18N_APEX))
+-	rm -rf $(HOST_OUT)/$(I18N_APEX)
+-	mkdir -p $(HOST_OUT)/$(I18N_APEX)/
+-	cp -R $(TARGET_OUT)/apex/$(I18N_APEX)/etc/ $(HOST_OUT)/$(I18N_APEX)/
++	# Weg C: rewrite only files that differ. Soong also installs etc/icu/icudt*.dat here (an input of the installed
++	# libicuuc-host.so); a fresh copy on every run made it newer than the library, so each build relinked ~3400 steps.
++	(cd $(TARGET_OUT)/apex/$(I18N_APEX) && find etc -type f) | while read f; do \
++	  cmp -s $(TARGET_OUT)/apex/$(I18N_APEX)/$$f $(HOST_OUT)/$(I18N_APEX)/$$f || \
++	  { mkdir -p $$(dirname $(HOST_OUT)/$(I18N_APEX)/$$f) && cp -f $(TARGET_OUT)/apex/$(I18N_APEX)/$$f $(HOST_OUT)/$(I18N_APEX)/$$f; } || exit 1; done
+ 	touch $@
+ 
+ $(HOST_TZDATA_DATA): $(TARGET_OUT)/apex/$(TZDATA_APEX).apex $(HOST_OUT)/bin/deapexer $(HOST_OUT)/bin/debugfs_static

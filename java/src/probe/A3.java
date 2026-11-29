@@ -179,6 +179,23 @@ public final class A3 {
         return String.format("%s n=%d median=%.2f p5=%.2f p95=%.2f max=%.2f ms", name, n, pct(v, n, .5), pct(v, n, .05), pct(v, n, .95), pct(v, n, 1));
     }
 
+    /** step 2: CPU time in ms (utime+stime, clock ticks of 10 ms) of the process and of its RenderThread. */
+    static long[] cpuMs() {
+        long[] r = new long[2];
+        try {
+            r[0] = ticks(Paths.get("/proc/self/stat")) * 10;
+            java.io.File[] ts = new java.io.File("/proc/self/task").listFiles();
+            if (ts != null) for (java.io.File t : ts)
+                if (new String(Files.readAllBytes(t.toPath().resolve("comm"))).trim().equals("RenderThread")) r[1] = ticks(t.toPath().resolve("stat")) * 10;
+        } catch (java.io.IOException e) { r[0] = r[1] = -1; }
+        return r;
+    }
+    static long ticks(java.nio.file.Path stat) throws java.io.IOException {
+        String st = new String(Files.readAllBytes(stat));
+        String[] f = st.substring(st.lastIndexOf(')') + 2).split(" ");
+        return Long.parseLong(f[11]) + Long.parseLong(f[12]);
+    }
+
     static void rss() throws java.io.IOException {
         for (String l : Files.readAllLines(Paths.get("/proc/self/status")))
             if (l.startsWith("VmRSS") || l.startsWith("VmHWM") || l.startsWith("Threads")) log("RSS " + l.replaceAll("\\s+", " "));
@@ -224,7 +241,9 @@ public final class A3 {
         java.io.FileDescriptor fd = android.os.ParcelFileDescriptor.adoptFd(ep).getFileDescriptor();
         Looper.myQueue().addOnFileDescriptorEventListener(fd, android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT,
                 (f, ev) -> { Win.nDispatch(); return android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT; });
-        android.view.ProbeRoot root = new android.view.ProbeRoot(c, content, w, h, Win::nPresent);
+        // step 2: GPU pipeline (hwui SkiaOpenGLPipeline, Mesa EGL on the window) with WEGC_HWUI_RENDERER=skiagl
+        android.view.Surface gpu = "skiagl".equals(System.getenv("WEGC_HWUI_RENDERER")) ? Gpu.surface(w, h) : null;
+        android.view.ProbeRoot root = new android.view.ProbeRoot(c, content, w, h, Win::nPresent, gpu);
         Win.root = root;
         log("window open, ProbeRoot attached");
 
@@ -237,6 +256,7 @@ public final class A3 {
         anim.setInterpolator(new android.view.animation.LinearInterpolator());
         anim.addUpdateListener(va -> { DemoViews.icon.setRotation((Float) va.getAnimatedValue()); DemoViews.list.scrollListBy(3); });
         final boolean[] animOn = {false};
+        final long[][] cpu0 = new long[2][1];
         final long[] keyFrame = new long[1024]; final int[] nk = {0};
         root.frameListener = (vsync, traversal, avail, copy) -> {
             int i = n[0];
@@ -246,7 +266,7 @@ public final class A3 {
                 targets(out, content); touch(out, "ready");
                 // the click changes the title (layout moves): keep the targets current for the test driver
                 content.getViewTreeObserver().addOnGlobalLayoutListener(() -> targets(out, content));
-                if (animFrames > 0) { anim.start(); animOn[0] = true; }
+                if (animFrames > 0) { cpu0[0] = cpuMs(); cpu0[1][0] = System.nanoTime(); anim.start(); animOn[0] = true; }
                 return;
             }
             if (animOn[0] && i < N) {
@@ -256,6 +276,9 @@ public final class A3 {
                 if (n[0] == animFrames) {
                     anim.end(); animOn[0] = false;
                     int[] st = Win.nStats();
+                    long[] c1 = cpuMs();
+                    log(String.format("CPU during animation: wall_ms=%d process_ms=%d renderthread_ms=%d", (System.nanoTime() - cpu0[1][0]) / 1000000,
+                            c1[0] - cpu0[0][0], c1[1] - cpu0[0][1]));
                     log(String.format("FRAMES anim=%d dropped=%d vsyncs=%d by_frame_callback=%d by_timer=%d refresh_mHz=%d", n[0], root.dropped, st[0], st[1], st[2], st[3]));
                     long[] gap = java.util.Arrays.copyOfRange(prs, 1, n[0]);
                     log(stats("FRAMEGAP image-to-image", gap, gap.length));
