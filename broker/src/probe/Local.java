@@ -47,20 +47,39 @@ final class Local {
     /** "window": headless stand-in (defaults: no navigation bar, no session) until the window layer (step 3) serves it. */
     static final StandIn WINDOW = new StandIn("window");
 
-    /** IServiceManager that answers "display" locally and forwards everything else to target. */
+    /**
+     * App process with the window layer (probe.AppUi in wegc.dex, set by D): its local services (window, display,
+     * input, IME, clipboard). Null: headless (display/window stand-ins above).
+     */
+    static java.lang.reflect.Method uiLocal;
+
+    static IBinder ui(java.lang.reflect.Method m, String name) throws Throwable {
+        try { return (IBinder) m.invoke(null, name); }
+        catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+    }
+
+    static Object found(String method, IBinder b) {
+        if (method.equals("getService") || method.equals("checkService")) return b;
+        android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
+        w.service = b;
+        return android.os.Service.serviceWithMetadata(w);
+    }
+
+    /** IServiceManager that answers the process-local services and forwards everything else to target. */
     static Object wrap(Object target) {
         Class<?> c = IServiceManager.class;
         return java.lang.reflect.Proxy.newProxyInstance(c.getClassLoader(), new Class<?>[] {c}, (o, m, args) -> {
             String n = m.getName();
-            StandIn local = args == null || args.length != 1 ? null : "display".equals(args[0]) ? DISPLAY : "window".equals(args[0]) ? WINDOW : null;
-            if (local != null) {
-                if (n.equals("getService") || n.equals("checkService")) return local;
-                if (n.equals("getService2") || n.equals("checkService2")) {
-                    android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
-                    w.service = local;
-                    return android.os.Service.serviceWithMetadata(w);
-                }
+            boolean lookup = args != null && args.length == 1 && args[0] instanceof String
+                    && (n.equals("getService") || n.equals("checkService") || n.equals("getService2") || n.equals("checkService2"));
+            if (lookup && uiLocal != null) {
+                IBinder l = ui(uiLocal, (String) args[0]);
+                if (l != null) return found(n, l);
+            } else if (lookup) {
+                StandIn local = "display".equals(args[0]) ? DISPLAY : "window".equals(args[0]) ? WINDOW : null;
+                if (local != null) return found(n, local);
             }
+            // everything else from the broker; a service it does not have stays absent (null), as on a device without it
             try { return m.invoke(target, args); }
             catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
         });

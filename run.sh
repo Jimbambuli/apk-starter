@@ -7,6 +7,7 @@ T=$(cd "$(dirname "$0")" && pwd -P); O=$1; W=${2:-1280}; H=${3:-800}; SC=${4:-1}
 A=$(readlink -f $T/art); S=$(readlink -f $T/system); RUN=$O/run
 mkdir -p $O $RUN/data $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
 rm -f $O/ready $O/quit $O/dump $O/views.txt $O/drive.txt $O/shot*.png $O/kwin-script-*.js
+rm -f $RUN/home/.config/kwinoutputconfig.json   # the scale step of the previous run (kscreen-doctor) persists there
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
 CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.media.ImageReader,android.media.PublicFormatUtils,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.text.Hyphenator,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,android.view.VelocityTracker,com.android.internal.util.VirtualRefBasePtr,android.animation.PropertyValuesHolder,android.os.Parcel,android.os.Binder

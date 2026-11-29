@@ -1,0 +1,38 @@
+#!/bin/bash
+# Windowed broker test on an assembled tree: private headless KWin (own HOME/XDG dirs, private D-Bus), the broker, the
+# shell client "am" (startActivity of the package's launcher activity); the broker starts the app in its own sandbox
+# with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor.
+# usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
+#   env WEGC_HWUI_RENDERER=skiagl: GPU path. exit 0 if the app showed its first frame and every action passed.
+#   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
+W=${WEGC_W:-1280} H=${WEGC_H:-800}
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
+RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
+for d in $RUN $WEGC_OUT; do [ -d $d ] && weg $d > /dev/null; done
+mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
+rm -f $O/shot-*.png $O/drive.txt $O/*.log
+cp $APK $WEGC_REG/$PKG/base.apk
+echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
+export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
+export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+printf '%q ' "$@" > $RUN/actions
+cat > $RUN/inner.sh <<IN
+KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
+KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
+export WAYLAND_DISPLAY=wegc
+bash $WEGC_B/box.sh broker 2> $O/broker.log &
+BP=\$!
+for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+bash $WEGC_B/box.sh am $PKG 1 2> $O/am.log
+for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
+[ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $(cat $RUN/actions) > $O/drive.txt 2>&1
+touch $WEGC_OUT/quit; sleep 1
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP; wait
+IN
+nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
+cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null
+grep -E 'TIME first_frame|EGL window|first frame|FATAL|SIGSEGV|Exception' $O/app.log | head -12 | cut -c1-220; cat $O/drive.txt 2>/dev/null
+grep -q 'TIME first_frame' $O/app.log && [ -s $O/shot-start.png ] && ! grep -q '^FAIL' $O/drive.txt

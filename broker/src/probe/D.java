@@ -89,7 +89,7 @@ public final class D {
     }
 
     /**
-     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS (shell, uid 2000) | D app SEQ (started by the broker)
+     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D app SEQ (started by the broker)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -101,6 +101,11 @@ public final class D {
         if (a[0].equals("app")) {
             // new app process: broker as ServiceManager, then the unchanged ActivityThread.main (attachApplication ...)
             init(false);
+            if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
+                Class<?> ui = Class.forName("probe.AppUi");
+                ui.getMethod("setup").invoke(null);
+                Local.uiLocal = ui.getMethod("local", String.class);
+            }
             connect(1);
             log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
             Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
@@ -125,6 +130,7 @@ public final class D {
         for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(main, 0)) q.append(ri.activityInfo.packageName).append('/').append(ri.activityInfo.name).append(' ');
         log("am: queryIntentActivities(MAIN/LAUNCHER) -> " + q.toString().trim());
         android.content.Intent launch = pm.getLaunchIntentForPackage(pkg);
+        if (a.length > 3 && a[3].equals("headless")) launch.putExtra("org.wegc.headless", true); // test app: no views without a desktop
         android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
         log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})

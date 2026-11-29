@@ -18,6 +18,6 @@ build() {
   $AAPT2 link --manifest $R/broker/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
   (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex)
   mv $W/hello.apk $OUT/
-  cp $R/broker/box.sh $R/broker/smoke.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }

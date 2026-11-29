@@ -25,6 +25,8 @@ public final class Win {
     static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
     static native long nPresent(int id, ByteBuffer pixels, int stride, int w, int h, int lw, int lh);
     static native void nDestroy(int id);
+    static native void nUnmap(int id);          // GPU path: hide popup/subsurface, keep its wl_surface (EGL window)
+    static native void nGpuWindow(int id, int lw, int lh); // GPU path: logical size (viewport), vsync source
     static native int[] nStats();               // vsyncs, by frame callback, by fallback timer, refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
@@ -154,7 +156,11 @@ public final class Win {
     /** A real frame metrics observer for InputEventReceiver (InputFlinger's input latency report: nobody listens here). */
     static long frameMetricsObserver() {
         try {
-            android.graphics.HardwareRendererObserver o = new android.graphics.HardwareRendererObserver(fi -> {}, new long[32],
+            // the buffer must have hwui's FrameInfo size (FrameMetrics.Index.FRAME_STATS_COUNT), else getNextBuffer aborts
+            // ("Mismatched Java/Native FrameMetrics data format", GPU path: the observer is called there)
+            java.lang.reflect.Field fc = Class.forName("android.view.FrameMetrics$Index").getDeclaredField("FRAME_STATS_COUNT");
+            fc.setAccessible(true);
+            android.graphics.HardwareRendererObserver o = new android.graphics.HardwareRendererObserver(fi -> {}, new long[fc.getInt(null)],
                     new android.os.Handler(android.os.Looper.getMainLooper()), false);
             observers.add(o);
             java.lang.reflect.Method m = android.graphics.HardwareRendererObserver.class.getDeclaredMethod("getNativeInstance");

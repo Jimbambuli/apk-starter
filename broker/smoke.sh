@@ -14,7 +14,7 @@ B=$WEGC_B
 bash $B/box.sh broker 2> $O/broker.log &
 BP=$!
 for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
-[ -S $WEGC_RUN/sock/shell.sock ] && bash $B/box.sh am org.wegc.hello $L 2> $O/am.log
+[ -S $WEGC_RUN/sock/shell.sock ] && bash $B/box.sh am org.wegc.hello $L headless 2> $O/am.log
 AL=$WEGC_RUN/apps/org.wegc.hello.log
 for i in $(seq 300); do grep -q 'HELLO onResume' $AL 2>/dev/null && break; sleep 0.1; done
 sleep 1   # let the app report back (activityResumed/activityIdle)

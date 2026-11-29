@@ -21,7 +21,12 @@ struct wl_egl_window;
 
 class EglWindow : public Surface {
 public:
-    EglWindow(wl_egl_window* w, int32_t width, int32_t height) : Surface(nullptr), mWin(w), mW(width), mH(height) {}
+    EglWindow(wl_egl_window* w, int32_t width, int32_t height, void (*resize)(wl_egl_window*, int, int, int, int),
+              void (*destroy)(wl_egl_window*))
+          : Surface(nullptr), mWin(w), mW(width), mH(height), mResize(resize), mDestroy(destroy) {}
+    ~EglWindow() { if (mDestroy) mDestroy(mWin); }
+    // window layer: new buffer size (device pixels); Mesa allocates buffers of that size from the next frame on
+    void resize(int32_t width, int32_t height) { mW = width; mH = height; if (mResize) mResize(mWin, width, height, 0, 0); }
     int query(int what, int* value) const override {
         switch (what) {
             case NATIVE_WINDOW_WIDTH: case NATIVE_WINDOW_DEFAULT_WIDTH: *value = mW; return 0;
@@ -42,6 +47,8 @@ protected:
 private:
     wl_egl_window* mWin;
     int32_t mW, mH;
+    void (*mResize)(wl_egl_window*, int, int, int, int);
+    void (*mDestroy)(wl_egl_window*);
 };
 
 template <typename T> T sym(void* lib, const char* name) {
@@ -58,17 +65,22 @@ jlong nCreate(JNIEnv*, jclass, jint id, jint w, jint h) {
     auto create = sym<wl_egl_window* (*)(wl_surface*, int, int)>(wlegl, "wl_egl_window_create");
     if (!display || !surface || !create || !display() || !surface(id)) return 0;
     hwui_host_set_egl_display(EGL_PLATFORM_WAYLAND_KHR, display());
-    sp<EglWindow> win = sp<EglWindow>::make(create(surface(id), w, h), w, h);
+    auto resize = sym<void (*)(wl_egl_window*, int, int, int, int)>(wlegl, "wl_egl_window_resize");
+    auto destroy = sym<void (*)(wl_egl_window*)>(wlegl, "wl_egl_window_destroy");
+    sp<EglWindow> win = sp<EglWindow>::make(create(surface(id), w, h), w, h, resize, destroy);
     win->incStrong(nullptr); // the reference of the Java Surface (released by Surface.nativeRelease)
     return reinterpret_cast<jlong>(static_cast<Surface*>(win.get()));
+}
+void nResize(JNIEnv*, jclass, jlong p, jint w, jint h) {
+    static_cast<EglWindow*>(reinterpret_cast<Surface*>(p))->resize(w, h);
 }
 } // namespace
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    const JNINativeMethod m[] = {{"nCreate", "(III)J", (void*)nCreate}};
+    const JNINativeMethod m[] = {{"nCreate", "(III)J", (void*)nCreate}, {"nResize", "(JII)V", (void*)nResize}};
     jclass c = env->FindClass("probe/Gpu");
-    if (!c || env->RegisterNatives(c, m, 1) != 0) return JNI_ERR;
+    if (!c || env->RegisterNatives(c, m, 2) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

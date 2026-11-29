@@ -6,6 +6,9 @@
 #   box.sh app PACKAGE UID SEQ   app process: own user namespace (uid/gid UID), own pid/ipc namespace, only its socket,
 #                            its APK dir ro at /data/app/PACKAGE, its data dirs at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE
 # env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir)
+#   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
+#   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
+#   WEGC_OUT (optional): test-hook directory of the app (rw)
 set -e
 A=$WEGC_A S=$WEGC_S B=$WEGC_B R=$WEGC_RUN; role=$1; shift
 CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder
@@ -13,24 +16,36 @@ XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.t
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
 # framework on the boot class path as on Android (app class loaders have the boot loader as parent)
 FW=/system/framework/framework.jar:/system/framework/ext.jar$XCP; CP=
-ex=()
+ex=(); gui=(); GCP=; GLD=
+if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
+  gui=(--ro-bind $WEGC_J $WEGC_J --ro-bind $WEGC_N $WEGC_N)
+  [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
+  [ -n "$WEGC_OUT" ] && gui+=(--bind $WEGC_OUT $WEGC_OUT)
+  GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
+  # the same classes as run.sh: graphics/input classes initialised with their natives
+  CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+fi
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps
     ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app)
-    args=(broker /data/app $R/sock);;
-  am) mkdir -p $R/shell
+    args=(broker /data/app $R/sock)
+    [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
+    GCP=;;
+  am) gui=(); GCP=; mkdir -p $R/shell
     ex=(--unshare-user --uid 2000 --gid 2000 --unshare-pid --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
     args=(am "$@");;
   app) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
     ex=(--unshare-user --uid $uid --gid $uid --unshare-pid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --bind $R/sock/$uid.sock /run/wegc/broker.sock)
-    args=(app $3);;
+    args=(app $3)
+    # only the compositor socket of the desktop
+    [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   *) echo "box.sh: role?"; exit 2;;
 esac
 exec bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --ro-bind $A $A --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
-  "${ex[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $A/lib64:$B \
+  "${ex[@]}" "${gui[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
-  $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex -Djava.library.path=$A/lib64:$B \
+  $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
   -Dcore_native_classes=$CORE -Dgraphics_native_classes=$(cat $B/graphics_classes.txt) -Duse_base_native_hostruntime=false \
   -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US probe.D "${args[@]}"
