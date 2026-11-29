@@ -34,6 +34,18 @@ final class WlFocus {
     }
     static void stop(long h) { if (h != 0) nStop(h); }
 
+    /** The desktop's display as the apps see it (the proxy reads their first wl_output along): width, height in
+     *  pixels, scale; null until an app connected (no desktop). One output, as the window layer's display stand-in. */
+    static volatile int[] display;
+
+    /** From the proxy threads: wl_output.done of a connection of uid (current mode and integer scale). */
+    static void output(int uid, int w, int h, int scale) {
+        if (w <= 0 || h <= 0) return;
+        int[] d = {w, h, Math.max(1, scale)}, o = display;
+        display = d;
+        if (o == null || !java.util.Arrays.equals(o, d)) D.log("broker: wlfocus: uid " + uid + " output " + w + "x" + h + " scale " + d[2]);
+    }
+
     /** From the proxy threads: a connection of uid got (has) or lost the keyboard focus. */
     static synchronized void focus(int uid, boolean has) {
         int n = count.getOrDefault(uid, 0) + (has ? 1 : -1);

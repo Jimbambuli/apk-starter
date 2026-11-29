@@ -77,16 +77,45 @@ final class Am {
         return ActivityManager.checkComponentPermission(p, uid, deviceId, owningUid, exported);
     }
 
+    /** The process-global configuration (bindApplication, LaunchActivityItem): the display, as WMS has it. With a desktop
+     *  that is the output the app's Wayland connection reports (WlFocus.display, read along by the proxy before the app
+     *  attaches): density 160 * scale, as the window layer's display stand-in (probe.A3.displayInfo); without one a
+     *  phone-sized stand-in. */
     static Configuration config() {
         Configuration c = new Configuration();
         c.setToDefaults();
-        c.densityDpi = 320; c.screenWidthDp = c.smallestScreenWidthDp = 420; c.screenHeightDp = 760;
-        c.orientation = Configuration.ORIENTATION_PORTRAIT; c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
-        c.screenLayout = Configuration.SCREENLAYOUT_SIZE_NORMAL | Configuration.SCREENLAYOUT_LONG_YES | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
+        int[] d = WlFocus.display;
+        int pw = 840, ph = 1520, dpi = 320;
+        if (d != null) { pw = d[0]; ph = d[1]; dpi = 160 * d[2]; }
+        c.densityDpi = dpi; c.screenWidthDp = Math.round(pw * 160f / dpi); c.screenHeightDp = Math.round(ph * 160f / dpi);
+        c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
+        c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
+        c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
+                Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
         c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | Configuration.UI_MODE_NIGHT_NO;
         c.setLocales(android.os.LocaleList.forLanguageTags("en-US"));
-        android.graphics.Rect b = new android.graphics.Rect(0, 0, 840, 1520);
+        android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
+        return c;
+    }
+
+    /** The override configuration of a new activity, as WMS gives an activity in a new freeform task: the task the app's
+     *  window layer opens (probe.WindowLayer.taskConfig of a new Task: wegc.task.w x wegc.task.h, density 160 until the
+     *  desktop's fractional scale arrives). Resources are chosen with it before onCreate inflates the views. */
+    static Configuration taskConfig() {
+        int pw = Integer.getInteger("wegc.task.w", 480), ph = Integer.getInteger("wegc.task.h", 640);
+        Configuration c = new Configuration();
+        c.unset();
+        android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
+        c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
+        c.windowConfiguration.setWindowingMode(android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM);
+        c.windowConfiguration.setRotation(android.view.Surface.ROTATION_0);
+        c.densityDpi = 160; c.screenWidthDp = pw; c.screenHeightDp = ph;
+        c.smallestScreenWidthDp = Math.min(pw, ph);
+        c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
+                Math.max(pw, ph), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR | Configuration.SCREENLAYOUT_ROUND_NO;
         return c;
     }
 
@@ -495,7 +524,7 @@ final class Am {
         IBinder token = new Binder();
         TOKENS.put(token, s);
         ClientTransaction t = new ClientTransaction(thread);
-        t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, config(), new Configuration(), 0, s.callingPackage,
+        t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, config(), WlFocus.display != null ? taskConfig() : new Configuration(), 0, s.callingPackage,
                 null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
                 new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
         t.addTransactionItem(new ResumeActivityItem(token, true, false));
