@@ -93,23 +93,13 @@ final class DetailPane {
         // Permissions: Android keeps them (PermissionController); the switches show the state, changing opens the
         // system's page for the app
         section(R.string.permissions);
-        Map<String, Boolean> perms = Apps.permissions(a, p);
-        if (perms.isEmpty()) root.addView(secondary(a.getString(R.string.no_permissions)));
-        for (Map.Entry<String, Boolean> e : perms.entrySet()) {
-            MaterialSwitch s = new MaterialSwitch(a);
-            s.setText(capitalize(e.getKey()));
-            s.setChecked(e.getValue());
-            s.setOnClickListener(v -> {
-                s.setChecked(e.getValue());
-                appInfo(app.pkg());
-            });
-            root.addView(s, new LinearLayout.LayoutParams(-1, -2));
-        }
-        if (!perms.isEmpty()) {
-            MaterialButton change = textButton(R.string.change_permissions);
-            change.setOnClickListener(v -> appInfo(app.pkg()));
-            root.addView(change);
-        }
+        LinearLayout permBox = new LinearLayout(a);
+        permBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(permBox);
+        a.work.execute(() -> {
+            Map<String, Boolean> perms = Apps.permissions(a, p);
+            a.ui.post(() -> permissions(permBox, app.pkg(), perms));
+        });
 
         AppSettings s = a.settings.get(app.pkg());
         section(R.string.appearance);
@@ -147,6 +137,25 @@ final class DetailPane {
         delete.setText(R.string.delete_data);
         delete.setOnClickListener(v -> appInfo(app.pkg()));
         root.addView(delete, new LinearLayout.LayoutParams(-2, -2));
+    }
+
+    private void permissions(LinearLayout box, String pkg, Map<String, Boolean> perms) {
+        if (perms.isEmpty()) box.addView(secondary(a.getString(R.string.no_permissions)));
+        for (Map.Entry<String, Boolean> e : perms.entrySet()) {
+            MaterialSwitch s = new MaterialSwitch(a);
+            s.setText(e.getKey());
+            s.setChecked(e.getValue());
+            s.setOnClickListener(v -> {
+                s.setChecked(e.getValue());
+                appInfo(pkg);
+            });
+            box.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (!perms.isEmpty()) {
+            MaterialButton change = textButton(R.string.change_permissions);
+            change.setOnClickListener(v -> appInfo(pkg));
+            box.addView(change);
+        }
     }
 
     private void start(Apps.App app) {
@@ -250,10 +259,6 @@ final class DetailPane {
     private String date(long millis) {
         return DateUtils.formatDateTime(a, millis,
                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_SHOW_TIME);
-    }
-
-    private static String capitalize(String s) {
-        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     private int px(int dpValue) {
