@@ -24,7 +24,8 @@ import android.os.SystemClock;
 
 /**
  * System test app (broker smoke "sys"): network (ConnectivityManager, DNS, HTTPS), audio (AudioTrack tone,
- * MediaPlayer ogg/mp3, AudioRecord, AudioManager volume/focus) and background work (JobScheduler, AlarmManager).
+ * MediaPlayer ogg/mp3, AudioRecord, AudioManager volume/focus), background work (JobScheduler, AlarmManager) and the
+ * AndroidKeyStore (AES-GCM, HMAC, EC and RSA keys of the broker's keystore2).
  * Public SDK only; every result is a "SYS ..." line on stderr. Steps are selected by the intent extra
  * "org.wegc.steps" (default: all) so a single run of the smoke test covers everything.
  */
@@ -34,13 +35,14 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         String steps = getIntent().getStringExtra("org.wegc.steps");
-        final String st = steps == null ? "net,audio,jobs" : steps;
+        final String st = steps == null ? "net,audio,jobs,keystore" : steps;
         final Context app = getApplicationContext();
         log("start " + st);
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
             if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
+            if (st.contains("keystore")) try { keystore(); } catch (Throwable e) { log("keystore FAILED " + e); e.printStackTrace(); }
             log("done");
         }, "systest").start();
     }
@@ -139,6 +141,19 @@ public class Main extends Activity {
             mp.release();
         }
 
+        // 2b. SoundPool: the 660 Hz ogg at rate 2 (1320 Hz, 0.75 s), loaded asynchronously (OnLoadComplete)
+        android.media.SoundPool sp = new android.media.SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build();
+        final java.util.concurrent.CountDownLatch loaded = new java.util.concurrent.CountDownLatch(1);
+        final int[] st = {-1};
+        sp.setOnLoadCompleteListener((pool, id, status) -> { st[0] = status; loaded.countDown(); });
+        int sid = sp.load(c.getAssets().openFd("tone660.ogg"), 1);
+        boolean lok = loaded.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        int stream = sp.play(sid, 1f, 1f, 1, 0, 2f);
+        log("audio soundpool sample " + sid + " loaded " + lok + " status " + st[0] + " stream " + stream
+                + " unloaded-play " + sp.play(sid + 99, 1f, 1f, 1, 0, 1f));
+        SystemClock.sleep(1000);
+        sp.release();
+
         // 3. AudioRecord: 1 s from the default source, RMS of the samples (without RECORD_AUDIO: not initialized, as on Android)
         int rmin = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(rmin, 9600));
@@ -165,5 +180,58 @@ public class Main extends Activity {
         PendingIntent pi = PendingIntent.getBroadcast(c, 0, new Intent(c, AlarmRcv.class), PendingIntent.FLAG_MUTABLE);   // mutable: gets EXTRA_ALARM_COUNT
         am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 1500, pi);
         log("jobs alarm set");
+    }
+
+    /** AndroidKeyStore: keys stay in the broker; a key made in an earlier run (same data dir) is found again. */
+    static void keystore() throws Exception {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        log("keystore aliases before " + java.util.Collections.list(ks.aliases()));
+        javax.crypto.KeyGenerator kg = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+        kg.init(new android.security.keystore.KeyGenParameterSpec.Builder("aes", android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
+                | android.security.keystore.KeyProperties.PURPOSE_DECRYPT).setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build());
+        javax.crypto.SecretKey k = kg.generateKey();
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, k);
+        byte[] ct = c.doFinal("weg c keystore".getBytes());
+        javax.crypto.Cipher d = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        d.init(javax.crypto.Cipher.DECRYPT_MODE, ks.getKey("aes", null), new javax.crypto.spec.GCMParameterSpec(128, c.getIV()));
+        String pt = new String(d.doFinal(ct));
+        boolean tamper = false;
+        ct[0] ^= 1;
+        try { d.init(javax.crypto.Cipher.DECRYPT_MODE, k, new javax.crypto.spec.GCMParameterSpec(128, c.getIV())); d.doFinal(ct); }
+        catch (javax.crypto.AEADBadTagException e) { tamper = true; }
+        log("keystore aes-gcm iv " + c.getIV().length + " ct " + ct.length + " decrypted '" + pt + "' tamper-detected " + tamper
+                + " provider " + c.getProvider().getName());
+        javax.crypto.KeyGenerator hg = javax.crypto.KeyGenerator.getInstance("HmacSHA256", "AndroidKeyStore");
+        hg.init(new android.security.keystore.KeyGenParameterSpec.Builder("hmac", android.security.keystore.KeyProperties.PURPOSE_SIGN).build());
+        javax.crypto.Mac m = javax.crypto.Mac.getInstance("HmacSHA256"); m.init(hg.generateKey());
+        log("keystore hmac " + m.doFinal("x".getBytes()).length);
+        java.security.KeyPairGenerator eg = java.security.KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
+        eg.initialize(new android.security.keystore.KeyGenParameterSpec.Builder("ec", android.security.keystore.KeyProperties.PURPOSE_SIGN
+                | android.security.keystore.KeyProperties.PURPOSE_VERIFY).setDigests("SHA-256").build());
+        java.security.KeyPair kp = eg.generateKeyPair();
+        java.security.Signature sg = java.security.Signature.getInstance("SHA256withECDSA"); sg.initSign(kp.getPrivate()); sg.update("y".getBytes());
+        byte[] sig = sg.sign();
+        java.security.Signature v = java.security.Signature.getInstance("SHA256withECDSA"); v.initVerify(ks.getCertificate("ec").getPublicKey()); v.update("y".getBytes());
+        log("keystore ec sign " + sig.length + " verify " + v.verify(sig));
+        java.security.KeyPairGenerator rg = java.security.KeyPairGenerator.getInstance("RSA", "AndroidKeyStore");
+        rg.initialize(new android.security.keystore.KeyGenParameterSpec.Builder("rsa", android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                | android.security.keystore.KeyProperties.PURPOSE_ENCRYPT).setKeySize(2048).setEncryptionPaddings("PKCS1Padding").build());
+        java.security.KeyPair rp = rg.generateKeyPair();
+        javax.crypto.Cipher re = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding"); re.init(javax.crypto.Cipher.ENCRYPT_MODE, rp.getPublic());
+        byte[] rct = re.doFinal("z".getBytes());
+        javax.crypto.Cipher rd = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding"); rd.init(javax.crypto.Cipher.DECRYPT_MODE, rp.getPrivate());
+        log("keystore rsa decrypted '" + new String(rd.doFinal(rct)) + "'");
+        android.security.keystore.KeyInfo ki = (android.security.keystore.KeyInfo) javax.crypto.SecretKeyFactory.getInstance(k.getAlgorithm(), "AndroidKeyStore").getKeySpec(k, android.security.keystore.KeyInfo.class);
+        log("keystore keyinfo size " + ki.getKeySize() + " securityLevel " + ki.getSecurityLevel() + " aliases " + java.util.Collections.list(ks.aliases()));
+        boolean att = false;
+        try {
+            java.security.KeyPairGenerator ag = java.security.KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
+            ag.initialize(new android.security.keystore.KeyGenParameterSpec.Builder("att", android.security.keystore.KeyProperties.PURPOSE_SIGN)
+                    .setDigests("SHA-256").setAttestationChallenge(new byte[16]).build());
+            ag.generateKeyPair();
+        } catch (Exception e) { att = true; log("keystore attestation refused: " + e.getClass().getSimpleName() + ": " + e.getMessage()); }
+        log("keystore attestation refused " + att + " done");
     }
 }

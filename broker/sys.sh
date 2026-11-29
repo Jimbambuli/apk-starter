@@ -1,6 +1,6 @@
 #!/bin/bash
 # System smoke test on an assembled tree (headless): org.wegc.systest checks network (ConnectivityManager from the host
-# network, DNS, HTTPS with the AOSP CA store), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz,
+# network, DNS, HTTPS with the AOSP CA store), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2),
 # AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
 # Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
@@ -72,7 +72,7 @@ for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant f
     else: seg[-1][1] += 1
 print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
-{ grep -E '^D broker: (net|audio|job|alarm)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
+{ grep -E '^D broker: (net|audio|job|alarm|keystore)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
   grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/aaudio.txt; grep SLES $O/sles.txt; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
 [ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
@@ -84,9 +84,14 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \
   && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
-  && grep -q 'OUT .*440Hz.*660Hz.*880Hz.*550Hz.*770Hz.*990Hz' $O/out.txt \
+  && grep -q 'SYS audio soundpool sample 1 loaded true status 0 stream [1-9][0-9]* unloaded-play 0' $O/app.log \
+  && grep -q 'OUT .*440Hz.*660Hz.*880Hz.*1320Hz.*550Hz.*770Hz.*990Hz' $O/out.txt \
   && grep -q 'AAUDIO write frames 48000' $O/aaudio.txt \
   && grep -q 'SLES played buffers 10' $O/sles.txt \
+  && grep -q "SYS keystore aes-gcm iv 12 ct 30 decrypted 'weg c keystore' tamper-detected true provider AndroidKeyStoreBCWorkaround" $O/app.log \
+  && grep -q 'SYS keystore hmac 32' $O/app.log && grep -q 'SYS keystore ec sign [0-9]* verify true' $O/app.log \
+  && grep -q "SYS keystore rsa decrypted 'z'" $O/app.log && grep -q 'SYS keystore keyinfo size 256 securityLevel 0 ' $O/app.log \
+  && grep -q 'SYS keystore attestation refused true done' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log
