@@ -46,6 +46,8 @@ for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: se
 bash $B/box.sh am $P 1 headless 2> $O/am.log
 AL=$WEGC_RUN/apps/$P.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
+# AAudio (libaaudio of the broker component, as native code of an app would dlopen it): 550 Hz callback, 770 Hz write
+PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio.txt 2>&1
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
 bash $B/box.sh am org.wegc.work 1 headless 2> $O/am-work.log
 for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
@@ -69,7 +71,7 @@ for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant f
 print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
 { grep -E '^D broker: (net|audio|job|alarm)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
-  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/aaudio.txt $O/out.txt; } | cut -c1-300 > $O/summary.txt
 [ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
@@ -80,7 +82,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \
   && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
-  && grep -q 'OUT .*440Hz.*660Hz.*880Hz' $O/out.txt \
+  && grep -q 'OUT .*440Hz.*660Hz.*880Hz.*550Hz.*770Hz' $O/out.txt \
+  && grep -q 'AAUDIO write frames 48000' $O/aaudio.txt \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log
