@@ -149,6 +149,11 @@ def steps():
     s = log_len()
     kwin_js('for (const w of workspace.windowList()) if (w.caption == "Weg C second") w.closeWindow();')
     step("desktop close -> finish", wait_log(r"DEMO second destroyed", s) and wait_log(r"WIN remove", s))
+    s = log_len()   # desktop scale 1.5 at runtime: preferred fractional scale -> density 240, buffer in device pixels
+    r = subprocess.run(["kscreen-doctor", "output.1.scale.1.5"], capture_output=True, text=True, timeout=20)
+    step("fractional scale -> density", wait_log(r"WIN 1 fractional scale 180/120 -> density 240", s)
+         and wait_log(r"DEMO config changed 680x540 dp, density 240", s) and wait_log(r"WIN 1 buffer 1020x810", s), r.stderr.strip()[:200])
+    time.sleep(0.5); shot("shot-scale15.png")
     open(O + "/drive.txt", "w").write("".join(("PASS " if ok else "FAIL ") + n + "\n" for n, ok in res))
     return 0 if all(ok for _, ok in res) else 1
 
