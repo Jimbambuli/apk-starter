@@ -31,6 +31,17 @@ shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: t
 shared_library('media_jni', 'empty.c', install: true)
 # NDK libraries of apps without a Weg C implementation yet (data/bionic-wegc.cfg maps their names here)
 shared_library('wegc_ndk_stub', 'empty.c', install: true)
+# libvulkan.so of apps: the system loader + Android's WSI (VK_KHR_android_surface on Wayland, vulkan_android.c); needs the
+# ANativeWindow headers of the AOSP tree (option aosp)
+vulkan = dependency('vulkan')
+aosp = get_option('aosp')
+if aosp != ''
+  aosp_inc = include_directories(aosp / 'frameworks/native/libs/nativewindow/include', aosp / 'frameworks/native/libs/nativebase/include',
+    aosp / 'frameworks/native/libs/arect/include', aosp / 'system/core/libcutils/include', aosp / 'system/core/libsystem/include', is_system: true)
+  shared_library('wegc_vulkan', 'vulkan_android.c', include_directories: aosp_inc, dependencies: vulkan,
+    c_args: ['-D_Nonnull=', '-D_Nullable=', '-D_Null_unspecified='],   # clang nullability in the NDK headers (gcc here)
+    link_args: ['-Wl,--no-as-needed', '-ldl'], install: true)
+endif
 
 # test tools: input driver (org_kde_kwin_fake_input) and test input method (KWin --inputmethod)
 executable('fakein', 'fakein.c', proto['fake-input'], dependencies: wl, install: true)

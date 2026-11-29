@@ -1,2 +1,3 @@
 option('jdk_include', type: 'string', description: 'JDK include directory (jni.h)')
 option('biolib', type: 'array', value: [], description: 'directories with libdl_bio.so (bionic_translation) for the native bridge shim')
+option('aosp', type: 'string', value: '', description: 'AOSP tree (headers of ANativeWindow) for the Vulkan layer VK_LAYER_WEGC_android_surface')

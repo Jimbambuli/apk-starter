@@ -42,7 +42,13 @@ public class Main extends Activity {
         Button note = new Button(this);
         note.setText("Notify");
         note.setOnClickListener(v -> notifyDesktop());
-        l.addView(label); l.addView(edit); l.addView(button); l.addView(note);
+        Button gl = new Button(this);
+        gl.setText("GL");
+        gl.setOnClickListener(v -> startActivity(new android.content.Intent(this, Gl.class)));
+        Button vk = new Button(this);
+        vk.setText("Vulkan");
+        vk.setOnClickListener(v -> startActivity(new android.content.Intent(this, Vk.class)));
+        l.addView(label); l.addView(edit); l.addView(button); l.addView(note); l.addView(gl); l.addView(vk);
         setContentView(l);
     }
 
