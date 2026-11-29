@@ -2,7 +2,8 @@
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
 #   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
-#   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView)
+#   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
+#   camera (Camera2, MediaRecorder)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
 # Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
@@ -114,5 +115,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-media    # codecs (FFmpeg/VA-API), extractor, muxer, MediaPlayer/MediaCodec on a SurfaceView, sound
   if bash $TREE/broker/media.sh $TREE $O > $O.txt 2>&1; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "media    FAILED ($O/summary.txt)"; tail -20 $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-camera   # Camera2 preview/JPEG/MediaRecorder from a private PipeWire test camera, CAMERA denied
+  if bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   release_slots
 fi

@@ -80,8 +80,17 @@ final class Local {
                 if (local != null) return found(n, local);
             }
             // everything else from the broker; a service it does not have stays absent (null), as on a device without it
-            try { return m.invoke(target, args); }
+            Object r;
+            try { r = m.invoke(target, args); }
             catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+            // camera: this process's provider (the HAL's place, probe.Camera) registers with the broker's CameraService
+            if (lookup && "media.camera".equals(args[0]) && r != null) {
+                IBinder b = null;
+                try { b = r instanceof IBinder ? (IBinder) r : ((android.os.Service) r).getServiceWithMetadata().service; }
+                catch (IllegalStateException e) { /* another union member: no binder */ }
+                if (b != null) Camera.registerProvider(b);
+            }
+            return r;
         });
     }
 }

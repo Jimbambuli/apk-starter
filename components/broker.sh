@@ -9,9 +9,14 @@ CONN=$X/out/soong/.intermediates/packages/modules/Connectivity/framework/framewo
 PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 # OpenSL ES: the ATL fork's libopensles-standalone (AOSP wilhelm, SDL audio), source tarball of commit 4f97c5c (fix-r1)
 SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
+# camera: PipeWire client headers of the Flatpak SDK (not installed on the build machine; linked against the host's
+# libpipewire-0.3.so.0); AOSP's libcamera_metadata (system/media/camera) and window headers from the tree
+PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
+CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
-  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
+  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$S/android.jar -d $W/cls \
@@ -44,6 +49,15 @@ build() {
   nice -n 19 ninja -C $SB -j 10 > $LOG.sles
   cp -P $SB/libOpenSLES.so $SB/libOpenSLES.so.1 $SB/libOpenSLES.so.1.0.1 $OUT/
   cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
+  # camera: CameraMetadataNative/SurfaceUtils natives, CameraService's PipeWire side (broker), the provider and
+  # MediaRecorder (apps); camera_metadata.c with a log shim (ALOGE to stderr)
+  local NW=$X/frameworks/native/libs
+  mkdir -p $W/cinc/log; printf '#include <stddef.h>\n#include <stdio.h>\n#define ALOGE(...) (fprintf(stderr, "camera_metadata: " __VA_ARGS__), fputc(10, stderr))\n#define android_errorWriteLog(t, s) ((void)0)\n' > $W/cinc/log/log.h
+  local CI="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__REMOVED_IN(x)= -D__ANDROID_API__=10000 -I$W/cinc -I$CAMMD/include -I$X/system/media/private/camera/include -I$NW/nativewindow/include -I$NW/nativebase/include -I$NW/arect/include -I$X/system/core/libcutils/include -I$X/system/core/libsystem/include"
+  cc -O2 -fPIC -w $CI -c -o $W/camera_metadata.o $CAMMD/src/camera_metadata.c
+  cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
+    $(pkg-config --cflags libavformat libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c $W/camera_metadata.o \
+    -l:libpipewire-0.3.so.0 $(pkg-config --libs libavformat libavcodec libswscale libavutil) -lpthread
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
   # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audio/libwegc_media (registered when the app starts)
@@ -80,12 +94,18 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/mdex $(find $W/mcls -name '*.class')
   $AAPT2 link --manifest $R/broker/mediatest/AndroidManifest.xml -I $S/android.jar -o $W/mediatest.apk
   (cd $W/mdex && $JDK/bin/jar -u -M -f $W/mediatest.apk classes.dex)
+  # camera test app (org.wegc.camtest): public SDK only
+  mkdir -p $W/ccls $W/cdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ccls $(find $R/broker/camtest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/cdex $(find $W/ccls -name '*.class')
+  $AAPT2 link --manifest $R/broker/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
+  (cd $W/cdex && $JDK/bin/jar -u -M -f $W/camtest.apk classes.dex)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/nmfake.py $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }

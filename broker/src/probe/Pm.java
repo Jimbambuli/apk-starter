@@ -317,7 +317,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public String getPermissionControllerPackageName() { return "com.android.permissioncontroller"; }
     /** PMS: no instant apps are installed here (every package is a full app) */
     public boolean isInstantApp(String pkg, int userId) { return false; }
-    public boolean hasSystemFeature(String name, int version) { return false; }
+    public boolean hasSystemFeature(String name, int version) {   // an external (USB/PipeWire) camera, as AOSP declares it
+        return Camera.systemFeatures().containsKey(name);
+    }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");

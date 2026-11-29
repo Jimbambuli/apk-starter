@@ -59,7 +59,7 @@ final class Am {
     static void initSharedMemory() throws java.io.IOException {
         com.android.internal.os.ApplicationSharedMemory shm = com.android.internal.os.ApplicationSharedMemory.create();
         com.android.internal.os.ApplicationSharedMemory.setInstance(shm);
-        android.content.pm.SystemFeaturesCache c = new android.content.pm.SystemFeaturesCache(new android.util.ArrayMap<>()); // no features
+        android.content.pm.SystemFeaturesCache c = new android.content.pm.SystemFeaturesCache(Camera.systemFeatures()); // camera only
         android.content.pm.SystemFeaturesCache.setInstance(c);
         shm.writeSystemFeaturesCache(c.getSdkFeatureVersions());
         sharedMemoryFd = shm.getReadOnlyFileDescriptor();
@@ -438,6 +438,9 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
+        /** IAppTask objects are not built: no tasks to hand out (CameraManager.getRotationOverride then sees no
+         *  camera compat mode, as for an app without a task). */
+        public java.util.List<android.os.IBinder> getAppTasks(String pkg) { return new java.util.ArrayList<>(); }
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
                 android.app.ProfilerInfo profilerInfo, Bundle options) {
