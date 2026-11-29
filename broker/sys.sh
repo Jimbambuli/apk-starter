@@ -14,9 +14,9 @@ mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8
 B=$WEGC_B P=org.wegc.systest
-mkdir -p $WEGC_RUN $WEGC_REG/$P $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
-cp $B/systest.apk $WEGC_REG/$P/base.apk
-echo "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" > $WEGC_REG/packages.conf
+mkdir -p $WEGC_RUN $WEGC_REG/$P $WEGC_REG/org.wegc.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
+cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/base.apk
+printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131" > $WEGC_REG/packages.conf
 cat > $O/inner.sh <<IN
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
@@ -46,13 +46,16 @@ for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: se
 bash $B/box.sh am $P 1 headless 2> $O/am.log
 AL=$WEGC_RUN/apps/$P.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
+# WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
+bash $B/box.sh am org.wegc.work 1 headless 2> $O/am-work.log
+for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
 kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
-cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
+cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null; cp $WEGC_RUN/apps/org.wegc.work.log $O/work.log 2>/dev/null
 python3 -I -c "
 import numpy as np, sys
 a = np.fromfile('$O/out.raw', dtype='<i2').astype(float)
@@ -66,7 +69,7 @@ for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant f
 print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
 { grep -E '^D broker: (net|audio|job|alarm)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
-  cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+  grep -E 'WORK |FATAL' $O/work.log | head -10; cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
 [ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
@@ -79,4 +82,5 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
   && grep -q 'OUT .*440Hz.*660Hz.*880Hz' $O/out.txt \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
-  && grep -q 'SYS jobs alarm fired count 1' $O/app.log
+  && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
+  && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log

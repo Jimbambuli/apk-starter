@@ -1,7 +1,8 @@
 #!/bin/bash
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
-#   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window
+#   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
+#   system services (sys: network, audio, background work)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
 # Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
@@ -101,5 +102,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" > $O.txt 2>&1 \
       && grep -q 'HELLO native arm64 via snprintf add 42 dir /data/app-lib/org.wegc.hello/arm64' $O/app.log
   then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-sys      # network, audio (private PipeWire), JobScheduler/AlarmManager/WorkManager
+  if bash $TREE/broker/sys.sh $TREE $O > $O.txt 2>&1; then echo "sys      ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "sys      FAILED ($O/summary.txt)"; grep SYS $O/summary.txt | tail -20; exit 1; fi
   release_slots
 fi
