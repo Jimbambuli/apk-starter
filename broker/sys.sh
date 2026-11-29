@@ -6,6 +6,8 @@
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
 # Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
 # usage: sys.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{broker.log,app.log,summary.txt,out.raw}
+#   SYS_NM=host: the host's real NetworkManager (read only) instead of the fake, no change checks
+#   SYS_RECORD=denied: RECORD_AUDIO denied (AudioRecord must stay uninitialized)
 T=$1; O=$2
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
@@ -14,7 +16,7 @@ export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8
 B=$WEGC_B P=org.wegc.systest
 mkdir -p $WEGC_RUN $WEGC_REG/$P $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
 cp $B/systest.apk $WEGC_REG/$P/base.apk
-echo "$P 10130 android.permission.RECORD_AUDIO=granted" > $WEGC_REG/packages.conf
+echo "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" > $WEGC_REG/packages.conf
 cat > $O/inner.sh <<IN
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
@@ -33,18 +35,21 @@ block = b''.join(struct.pack('<h', int(8000 * math.sin(2 * math.pi * 330 * i / 4
 while True: f.write(block); f.flush(); time.sleep(0.1)
 " & MIC=\$!
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
-python3 -I $B/nmfake.py $O/nm.ctl > $O/nmfake.log 2>&1 & NM=\$!
-for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
-export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log) WEGC_PULSE=$O/xdg/pulse/native
+export WEGC_PULSE=$O/xdg/pulse/native
+if [ "$SYS_NM" != host ]; then
+  python3 -I $B/nmfake.py $O/nm.ctl > $O/nmfake.log 2>&1 & NM=\$!
+  for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
+  export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
+fi
 bash $B/box.sh broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 bash $B/box.sh am $P 1 headless 2> $O/am.log
 AL=$WEGC_RUN/apps/$P.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
-for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
+[ "$SYS_NM" != host ] && for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
-kill \$REC \$MIC \$NM \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
+kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
 cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
@@ -62,6 +67,7 @@ print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
 " > $O/out.txt 2>&1
 { grep -E '^D broker: (net|audio|job|alarm)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
   cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+[ "$SYS_NM" = host ] || [ "$SYS_RECORD" = denied ] && exit 0   # variants: looked at by hand
 grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
   && grep -q 'SYS net callback onAvailable' $O/app.log \

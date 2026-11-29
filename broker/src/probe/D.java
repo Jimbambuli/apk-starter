@@ -110,6 +110,8 @@ public final class D {
         if (a[0].equals("app")) {
             // new app process: broker as ServiceManager, then the unchanged ActivityThread.main (attachApplication ...)
             init(false);
+            // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
+            try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
             if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
                 Class<?> ui = Class.forName("probe.AppUi");
                 ui.getMethod("setup").invoke(null);

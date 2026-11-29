@@ -139,13 +139,12 @@ public class Main extends Activity {
             mp.release();
         }
 
-        // 3. AudioRecord: 1 s from the default source, RMS of the samples
-        if (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            log("audio record permission denied"); return;
-        }
+        // 3. AudioRecord: 1 s from the default source, RMS of the samples (without RECORD_AUDIO: not initialized, as on Android)
         int rmin = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(rmin, 9600));
-        log("audio record state " + rec.getState() + " min " + rmin);
+        log("audio record state " + rec.getState() + " min " + rmin + " permission "
+                + (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED));
+        if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); am.abandonAudioFocusRequest(fr); return; }
         rec.startRecording();
         short[] in = new short[rate];
         int got = 0;
