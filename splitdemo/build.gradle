@@ -1,4 +1,5 @@
 // Test app only: built as an App Bundle and turned into a split set (.apks) with bundletool, to test installing splits.
+// The density-specific icon makes bundletool emit density splits, so the base requires splits (isSplitRequired).
 plugins { id "com.android.application" }
 
 android {
