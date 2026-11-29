@@ -515,6 +515,10 @@ static jint nOpen(JNIEnv *env, jclass c, jint w, jint h) {
     return ep;
 }
 
+// step 2 (GPU path): connection and window surface for EGL (libwegc_gpu: wl_egl_window, eglGetPlatformDisplay)
+struct wl_display *wlwin_display(void) { return dpy; }
+struct wl_surface *wlwin_surface(void) { return surf; }
+
 static void nDispatch(JNIEnv *env, jclass c) {
     (void)c;
     cur_env = env;

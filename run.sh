@@ -13,13 +13,15 @@ GFX=$(cat $T/data/graphics_classes.txt)
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
 L=$(readlink -f $T/own)/lib
+# step 2: GPU pipeline (WEGC_HWUI_RENDERER=skiagl) needs the render node and sysfs for Mesa
+GPU=""; [ "$WEGC_HWUI_RENDERER" = skiagl ] && GPU="--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys"
 BINDS=""; for d in $(readlink -f $T/art $T/own $T/java $T/data) $O; do BINDS="$BINDS --bind $d $d"; done
 cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
 bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
-  --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp $BINDS --ro-bind $S /system \
+  --ro-bind /etc /etc --proc /proc --dev /dev $GPU --tmpfs /tmp $BINDS --ro-bind $S /system \
   --setenv ANDROID_DATA $RUN/data --setenv LD_LIBRARY_PATH $L:$A/lib64 --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
   $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:${BCP%:} -cp /system/framework/framework.jar:/system/framework/ext.jar$XCP:$(readlink -f $T/java)/wegc.dex \

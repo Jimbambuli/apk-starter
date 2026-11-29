@@ -3,7 +3,7 @@
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
-TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt
+TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -11,8 +11,14 @@ keytext() {
   hashfiles aosp data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt
 }
 # Bring the tree to "HEAD + our series" per project, rewriting only files that differ (keeps mtimes -> no needless rebuild).
+# Projects another branch's series patched ($C/aosp-patched-projects, kept on the build machine) go back to HEAD.
 apply_series() {
   local p
+  awk '{print $1}' $R/aosp/patches/series | sort -u | cat - $C/aosp-patched-projects 2>/dev/null | sort -u > $C/.pp.$$
+  mv $C/.pp.$$ $C/aosp-patched-projects
+  for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u | comm -13 - $C/aosp-patched-projects); do
+    [ -n "$(git -C $X/$p status --porcelain --untracked-files=no)" ] && { echo "patch: reset $p"; git -C $X/$p checkout -- .; }
+  done
   for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u); do
     local idx=$(mktemp) g="git -C $X/$p"
     GIT_INDEX_FILE=$idx $g read-tree HEAD
@@ -23,6 +29,7 @@ apply_series() {
   done
 }
 build() {
+  exec {TL}>$C/aosp-tree.lock; flock $TL   # one branch at a time on the shared tree: patches + vendor + m + copy
   apply_series
   mkdir -p $X/vendor/weg-c && rsync -rc --delete $R/aosp/vendor/weg-c/ $X/vendor/weg-c/
   take_slots 3
@@ -46,4 +53,5 @@ build() {
   $cp $I/frameworks/base/framework-minus-apex/android_common/combined/framework.jar $OUT/sdk/framework-classes.jar
   $cp $I/frameworks/base/services/services/android_common/combined/services.jar $OUT/sdk/services-classes.jar
   $cp $X/prebuilts/sdk/36/public/android.jar $X/prebuilts/r8/r8.jar $OUT/sdk/
+  exec {TL}>&-
 }

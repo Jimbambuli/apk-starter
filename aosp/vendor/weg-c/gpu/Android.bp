@@ -1,0 +1,15 @@
+// Weg C step 2: Java Surface for the host GPU pipeline. An ANativeWindow (host Surface) that carries a wl_egl_window of
+// the window layer's wl_surface; hwui's EglManager (host) passes it to eglCreateWindowSurface on Mesa's Wayland EGL.
+cc_library_host_shared {
+    name: "libwegc_gpu",
+    srcs: ["EglWindow.cpp"],
+    cflags: ["-Wno-unused-parameter"],
+    include_dirs: ["frameworks/base/libs/hwui/platform/host"], // renderthread/HostEgl.h
+    header_libs: ["gl_headers", "jni_headers", "libhostgraphics_headers", "libnativebase_headers",
+                  "libnativedisplay_headers", "libnativewindow_headers"],
+    shared_libs: ["libandroid_runtime"],
+    static_libs: ["libui-types", "libutils", "libcutils", "liblog"],
+    compile_multilib: "64",
+    host_ldlibs: ["-ldl"],
+    stl: "libc++_static",
+}
