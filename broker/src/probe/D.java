@@ -11,8 +11,8 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 
 /**
- * Probe d: broker process and app process, both host ART + unchanged framework.jar (+ services.jar in the broker),
- * connected by RPC binder over a Unix socket. usage: D broker SOCKET CONFIG | D app SOCKET LOOPS
+ * Entry for broker, shell client ("am") and app processes: each host ART + unchanged framework.jar (+ services.jar in
+ * the broker) in its own sandbox, connected by RPC binder over Unix sockets (broker/box.sh).
  */
 public final class D {
     static void log(String s) { System.err.println("D " + s); }
@@ -41,14 +41,28 @@ public final class D {
         f.setAccessible(true); f.set(null, sm);
     }
 
-    /** JNI registration as in probe a2, then the system context of the unchanged framework (no system_server). */
-    static void init() throws Throwable {
+    static long ms(long t0) { return (System.nanoTime() - t0) / 1000000; }
+
+    /** JNI registration as in probe a2. The main looper only for broker/shell: ActivityThread.main prepares its own. */
+    static void init(boolean mainLooper) throws Throwable {
         String[] jni = System.getProperty("core_native_classes").split(",");
         for (String n : jni) try { Class.forName(n, false, D.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
         System.loadLibrary("android_runtime");
         System.loadLibrary("probe_d_rt");
+        System.loadLibrary("wegc_app");
         for (String n : jni) try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
-        Looper.prepareMainLooper();
+        if (mainLooper) Looper.prepareMainLooper();
+    }
+
+    /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
+    static final String SOCK = "/run/wegc/broker.sock";
+
+    static void connect(int incomingThreads) throws Throwable {
+        long tc = System.nanoTime();
+        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID, incomingThreads);
+        log("connected in " + (System.nanoTime() - tc) / 1000 + " us, root " + root.getInterfaceDescriptor()
+                + ", Process.myUid " + Process.myUid() + " myPid " + Process.myPid());
+        setServiceManager(Local.wrap(android.os.IServiceManager.Stub.asInterface(root)));
     }
 
     static Context systemContext() throws Throwable {
@@ -61,65 +75,90 @@ public final class D {
         return (Context) csc.invoke(null, at);
     }
 
+    static String stats(String what, long[] t) {
+        Arrays.sort(t);
+        int n = t.length;
+        return what + " x" + n + " median " + t[n / 2] / 1000.0 + " us p90 " + t[n * 9 / 10] / 1000.0 + " us p99 "
+                + t[n * 99 / 100] / 1000.0 + " us min " + t[0] / 1000.0 + " us";
+    }
+    interface Call { void run() throws Exception; }
+    static void measure(String what, int loops, Call c) throws Exception {
+        long[] t = new long[loops];
+        for (int i = 0; i < loops; i++) { long s = System.nanoTime(); c.run(); t[i] = System.nanoTime() - s; }
+        log("am: " + stats(what, t));
+    }
+
+    /**
+     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS (shell, uid 2000) | D app SEQ (started by the broker)
+     */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
-        String role = a[0], sock = a[1];
-        if (role.equals("broker")) {
-            // broker needs its ServiceManager before the system context (ContextImpl looks up services lazily)
-            init();
-            Broker.run(sock, a[2], t0);
+        if (a[0].equals("broker")) {
+            init(true);
+            Broker.run(a[1], a[2], t0);
             return;
         }
+        if (a[0].equals("app")) {
+            // new app process: broker as ServiceManager, then the unchanged ActivityThread.main (attachApplication ...)
+            init(false);
+            connect(1);
+            log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
+            Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
+            return;
+        }
+        String pkg = a[1];
         int loops = Integer.parseInt(a[2]);
-        // app: JNI + system context, then every ServiceManager lookup of the framework goes to the broker
-        init();
-        long tc = System.nanoTime();
-        IBinder root = Rpc.connect(sock);
-        log("app: connected in " + (System.nanoTime() - tc) / 1000 + " us, root=" + root + " descriptor=" + root.getInterfaceDescriptor());
-        setServiceManager(Local.wrap(android.os.IServiceManager.Stub.asInterface(root)));
+        init(true);
+        connect(0);
         Context c = systemContext();
-        log("app: Process.myUid=" + Process.myUid() + " myPid=" + Process.myPid() + " package context=" + c.getPackageName());
-
-        // 1. normal Java API: Context.checkSelfPermission (ContextImpl -> PermissionManager -> IActivityManager)
-        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.READ_CONTACTS"}) {
-            int r = c.checkSelfPermission(p);
-            log("app: checkSelfPermission(" + p + ") = " + (r == PackageManager.PERMISSION_GRANTED ? "GRANTED" : r == PackageManager.PERMISSION_DENIED ? "DENIED" : r));
-        }
-        // 2. normal Java API: PackageManager.getPackageInfo (ApplicationPackageManager -> IPackageManager)
         PackageManager pm = c.getPackageManager();
-        PackageInfo pi = pm.getPackageInfo("org.example.probe", PackageManager.GET_PERMISSIONS);
-        log("app: getPackageInfo -> " + pi.packageName + " v" + pi.getLongVersionCode() + " uid=" + pi.applicationInfo.uid
-                + " requested=" + Arrays.toString(pi.requestedPermissions) + " flags=" + Arrays.toString(pi.requestedPermissionsFlags));
-        try {
-            pm.getPackageInfo("org.example.missing", 0);
-            log("app: getPackageInfo(missing) returned (unexpected)");
-        } catch (PackageManager.NameNotFoundException e) { log("app: getPackageInfo(missing) -> NameNotFoundException " + e.getMessage()); }
+        PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS | PackageManager.GET_ACTIVITIES);
+        StringBuilder acts = new StringBuilder();
+        for (android.content.pm.ActivityInfo ai : pi.activities) acts.append(ai.name).append(ai.exported ? "(exported) " : " ");
+        log("am: getPackageInfo " + pi.packageName + " v" + pi.getLongVersionCode() + " uid " + pi.applicationInfo.uid
+                + " sourceDir " + pi.applicationInfo.sourceDir + " activities " + acts.toString().trim()
+                + " requested " + Arrays.toString(pi.requestedPermissions) + " flags " + Arrays.toString(pi.requestedPermissionsFlags));
+        try { pm.getPackageInfo("org.example.missing", 0); log("am: getPackageInfo(missing) returned (unexpected)"); }
+        catch (PackageManager.NameNotFoundException e) { log("am: getPackageInfo(missing) -> NameNotFoundException"); }
+        android.content.Intent main = new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+        StringBuilder q = new StringBuilder();
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(main, 0)) q.append(ri.activityInfo.packageName).append('/').append(ri.activityInfo.name).append(' ');
+        log("am: queryIntentActivities(MAIN/LAUNCHER) -> " + q.toString().trim());
+        android.content.Intent launch = pm.getLaunchIntentForPackage(pkg);
+        android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
+        log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
+        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})
+            log("am: checkPermission(" + p + ", " + pkg + ") = " + (pm.checkPermission(p, pkg) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED")
+                    + ", IActivityManager.checkPermission(uid " + pi.applicationInfo.uid + ") = "
+                    + (android.app.ActivityManager.getService().checkPermission(p, -1, pi.applicationInfo.uid) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
 
-        // 3. latency: direct AIDL call (no client cache) and the cached Java API
         android.app.IActivityManager am = android.app.ActivityManager.getService();
-        long[] t = new long[loops];
-        for (int i = 0; i < loops; i++) {
-            long s = System.nanoTime();
-            am.checkPermissionForDevice("android.permission.CAMERA", Process.myPid(), Process.myUid(), 0);
-            t[i] = System.nanoTime() - s;
+        int uid = pi.applicationInfo.uid;
+        measure("IActivityManager.checkPermission", loops, () -> am.checkPermission("android.permission.CAMERA", -1, uid));
+        measure("PackageManager.getPackageInfo(GET_PERMISSIONS)", loops, () -> pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS));
+        measure("PackageManager.queryIntentActivities", loops, () -> pm.queryIntentActivities(main, 0));
+        // 4 client threads at once: the broker serves them on several RPC threads (setMaxThreads 4)
+        Thread[] th = new Thread[4];
+        long[][] tt = new long[4][loops];
+        long tp = System.nanoTime();
+        for (int k = 0; k < 4; k++) {
+            final int kk = k;
+            th[k] = new Thread(() -> {
+                try { for (int i = 0; i < loops; i++) { long s = System.nanoTime(); am.checkPermission("android.permission.CAMERA", -1, uid); tt[kk][i] = System.nanoTime() - s; } }
+                catch (Exception e) { log("am: thread " + kk + ": " + e); }
+            });
+            th[k].start();
         }
-        Arrays.sort(t);
-        log("app: IActivityManager.checkPermissionForDevice x" + loops + " median " + t[loops / 2] / 1000.0 + " us p90 "
-                + t[loops * 9 / 10] / 1000.0 + " us p99 " + t[loops * 99 / 100] / 1000.0 + " us min " + t[0] / 1000.0 + " us");
-        for (int i = 0; i < loops; i++) {
-            long s = System.nanoTime();
-            pm.getPackageInfo("org.example.probe", PackageManager.GET_PERMISSIONS);
-            t[i] = System.nanoTime() - s;
-        }
-        Arrays.sort(t);
-        log("app: PackageManager.getPackageInfo x" + loops + " median " + t[loops / 2] / 1000.0 + " us p99 " + t[loops * 99 / 100] / 1000.0 + " us");
-        for (int i = 0; i < loops; i++) {
-            long s = System.nanoTime();
-            c.checkSelfPermission("android.permission.CAMERA");
-            t[i] = System.nanoTime() - s;
-        }
-        Arrays.sort(t);
-        log("app: Context.checkSelfPermission x" + loops + " median " + t[loops / 2] / 1000.0 + " us p99 " + t[loops * 99 / 100] / 1000.0 + " us");
-        log("app: done, rss_kb=" + rssKb() + " total " + (System.nanoTime() - t0) / 1000000 + " ms");
+        for (Thread t : th) t.join();
+        long[] all = new long[4 * loops];
+        for (int k = 0; k < 4; k++) System.arraycopy(tt[k], 0, all, k * loops, loops);
+        log("am: 4 threads " + stats("IActivityManager.checkPermission", all) + ", wall " + ms(tp) + " ms");
+
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        long ts = System.nanoTime();
+        int r = android.app.ActivityTaskManager.getService().startActivity(null, "com.android.shell", null, launch, null, null, null, 0, 0, null, null);
+        log("am: startActivity " + launch.getComponent().flattenToShortString() + " -> " + r + " in " + (System.nanoTime() - ts) / 1000 + " us, wall "
+                + System.currentTimeMillis());
+        log("am: done, rss_kb=" + rssKb() + " total " + ms(t0) + " ms");
     }
 }

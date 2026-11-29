@@ -1,7 +1,12 @@
 // JNI_OnLoad of libprobe_d_rt: AndroidRuntime start like probe a2's loader (callback probe.D.setSystemProperties()),
 // android.os.Trace / DisplayEventReceiver stand-ins as in a2, plus probe.Rpc natives:
-//   IBinder connect(String socketPath)              RpcSession::setupUnixDomainClient -> root object as BinderProxy
-//   void serve(String socketPath, IBinder root, int) RpcServer::setupUnixDomainServer, root = Java Binder; blocks (join)
+//   IBinder connect(String socketPath, int peerUid, int incomingThreads)
+//       RpcSession::setupUnixDomainClient -> root object as BinderProxy; calls from the peer (broker) arrive on
+//       incomingThreads threads with Binder.getCallingUid() == peerUid
+//   void serve(String socketPath, IBinder root, int maxThreads, int uid)
+//       RpcServer::setupUnixDomainServer, root = Java Binder; blocks (join). Every session of this socket gets the
+//       caller identity (SO_PEERCRED pid, uid): the socket is bound into one app sandbox only, whose user namespace
+//       uid the kernel reports as our own uid. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
 #include <binder/RpcServer.h>
@@ -69,47 +74,41 @@ const JNINativeMethod gDisplayEventReceiver[] = {
         {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void*)dLatest},
 };
 
-jobject rpcConnect(JNIEnv* env, jclass, jstring path) {
+jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomingThreads) {
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcSession> session = RpcSession::make();
+    session->setMaxIncomingThreads(incomingThreads);
+    session->setFileDescriptorTransportMode(RpcSession::FileDescriptorTransportMode::UNIX); // fds as SCM_RIGHTS
     status_t st = session->setupUnixDomainClient(p);
     env->ReleaseStringUTFChars(path, p);
     if (st != OK) { LOG(ERROR) << "setupUnixDomainClient: " << statusToString(st); return nullptr; }
+    session->setCallerIdentity(0, peerUid); // peer pid is outside our pid namespace
     return javaObjectForIBinder(env, session->getRootObject());
 }
 
-JavaVM* gVm;
-jobject gRoot;
-
-// libbinder attaches RPC server threads to the JVM only on Android (RpcSession.cpp JavaThreadAttacher is empty for
-// !__ANDROID__), so JavaBBinder::onTransact would find no JNIEnv. Probe workaround without changing libbinder: the
-// per-session root factory runs on the thread that then serves the session (RpcServer::establishConnection -> join);
-// attach that thread here. Only valid with setMaxThreads(1) (one connection = one thread per session).
-sp<IBinder> sessionRoot(wp<RpcSession>, const void*, size_t) {
-    JNIEnv* env = nullptr;
-    if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        JavaVMAttachArgs args{JNI_VERSION_1_6, "rpc-session", nullptr};
-        LOG_ALWAYS_FATAL_IF(gVm->AttachCurrentThread(&env, &args) != JNI_OK, "AttachCurrentThread");
-    }
-    return ibinderForJavaObject(env, gRoot);
-}
-
-void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads) {
+void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcServer> server = RpcServer::make();
     status_t st = server->setupUnixDomainServer(p);
     env->ReleaseStringUTFChars(path, p);
     if (st != OK) { LOG(FATAL) << "setupUnixDomainServer: " << statusToString(st); }
-    env->GetJavaVM(&gVm);
-    gRoot = env->NewGlobalRef(root);
-    server->setMaxThreads(1);
-    server->setPerSessionRootObject(sessionRoot);
+    sp<IBinder> rootBinder = ibinderForJavaObject(env, root);
+    server->setMaxThreads(threads);
+    server->setSupportedFileDescriptorTransportModes({RpcSession::FileDescriptorTransportMode::UNIX});
+    server->setPerSessionRootObject([rootBinder, uid](wp<RpcSession> weak, const void*, size_t) {
+        sp<RpcSession> session = weak.promote();
+        pid_t pid = 0;
+        uid_t peerUid = 0;
+        if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
+        session->setCallerIdentity(pid, uid);
+        return rootBinder;
+    });
     server->join();
 }
 
 const JNINativeMethod gRpc[] = {
-        {"connect", "(Ljava/lang/String;)Landroid/os/IBinder;", (void*)rpcConnect},
-        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;I)V", (void*)rpcServe},
+        {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
+        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)V", (void*)rpcServe},
 };
 } // namespace
 
