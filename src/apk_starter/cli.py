@@ -5,6 +5,7 @@ import dataclasses
 import fcntl
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -29,6 +30,11 @@ APP_ID = "io.github.Jimbambuli.ApkStarter"
 # A test build's menu entries and windows are its own (profile), so they do not replace those of stable.
 _PROFILE = os.environ.get("APK_STARTER_PROFILE", "")
 ENTRY_PREFIX = f"{APP_ID}.{_PROFILE}" if PROFILE_RE.fullmatch(_PROFILE) else APP_ID
+# The AppImage (packaging/appimage/apprun.py) sets APK_STARTER_ENTRY_SUFFIX: its menu entries, icons and window ids
+# then differ from the Flatpak's, which keeps its own on the same desktop. Data folders are not affected.
+_SUFFIX = os.environ.get("APK_STARTER_ENTRY_SUFFIX", "")
+if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,15}", _SUFFIX):
+    ENTRY_PREFIX = f"{ENTRY_PREFIX}.{_SUFFIX}"
 RUN_REF = f"{APP_ID}//{_PROFILE}" if PROFILE_RE.fullmatch(_PROFILE) else APP_ID     # its Flatpak branch
 # The portal's menu entries run the current branch (no --branch), so a test build makes none: its apps start from
 # its own window.
