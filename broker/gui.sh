@@ -17,7 +17,7 @@ cp $APK $WEGC_REG/$PKG/base.apk
 echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
-printf '%q ' "$@" > $RUN/actions
+ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
 cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
@@ -28,7 +28,7 @@ for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: se
 bash $WEGC_B/box.sh am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
-[ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $(cat $RUN/actions) > $O/drive.txt 2>&1
+[ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
 touch $WEGC_OUT/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP; wait
 IN

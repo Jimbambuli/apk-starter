@@ -133,6 +133,31 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (a.className.equals(cn.getClassName())) return PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
+    // the other component kinds as PackageManagerService.getReceiverInfo/getServiceInfo/getProviderInfo (same flags)
+    public ActivityInfo getReceiverInfo(ComponentName cn, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getReceiverInfo");
+        Pkg k = byName.get(cn.getPackageName());
+        if (k != null) for (PackageParser.Activity a : k.p.receivers)
+            if (a.className.equals(cn.getClassName())) return PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        return null;
+    }
+    public android.content.pm.ServiceInfo getServiceInfo(ComponentName cn, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getServiceInfo");
+        Pkg k = byName.get(cn.getPackageName());
+        if (k != null) for (PackageParser.Service x : k.p.services)
+            if (x.className.equals(cn.getClassName())) return PackageParser.generateServiceInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        return null;
+    }
+    public android.content.pm.ProviderInfo getProviderInfo(ComponentName cn, long flags, int userId) {
+        flags = updateFlags(flags);
+        Broker.who("package.getProviderInfo");
+        Pkg k = byName.get(cn.getPackageName());
+        if (k != null) for (PackageParser.Provider x : k.p.providers)
+            if (x.className.equals(cn.getClassName())) return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        return null;
+    }
     public String[] getPackagesForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : new String[] {k.name}; }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed

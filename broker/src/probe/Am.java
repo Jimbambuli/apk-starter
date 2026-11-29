@@ -39,6 +39,8 @@ final class Am {
     static final AtomicLong SEQ = new AtomicLong(1);
     static final Map<Long, Start> PENDING = new ConcurrentHashMap<>();
     static final Map<IBinder, Start> TOKENS = new ConcurrentHashMap<>();
+    /** Running app processes by process name (ProcessList: one process per name and uid; activities reuse it). */
+    static final Map<String, IApplicationThread> PROCS = new ConcurrentHashMap<>();
     static Pm pm;
     static boolean useAms = true;
     static final Acc ACC = new Acc();
@@ -107,14 +109,8 @@ final class Am {
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
-                IBinder token = new Binder();
-                TOKENS.put(token, s);
-                ClientTransaction t = new ClientTransaction(thread);
-                t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, cfg, new Configuration(), 0, s.callingPackage,
-                        null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
-                        new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
-                t.addTransactionItem(new ResumeActivityItem(token, true, false));
-                thread.scheduleTransaction(t);
+                PROCS.put(procName(s.ai), thread);
+                launch(thread, s);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
@@ -134,6 +130,21 @@ final class Am {
             Broker.who("activity.handleApplicationWtf");
             return false; // not fatal, as AMS for non-system callers without the wtf setting
         }
+    }
+
+    /** Process name of a component (android:process, default the package name, as ProcessList). */
+    static String procName(ActivityInfo ai) { return ai.processName != null ? ai.processName : ai.packageName; }
+
+    /** LaunchActivityItem + ResumeActivityItem for a new activity record in a running process. */
+    static void launch(IApplicationThread thread, Start s) throws RemoteException {
+        IBinder token = new Binder();
+        TOKENS.put(token, s);
+        ClientTransaction t = new ClientTransaction(thread);
+        t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, config(), new Configuration(), 0, s.callingPackage,
+                null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
+                new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
+        t.addTransactionItem(new ResumeActivityItem(token, true, false));
+        thread.scheduleTransaction(t);
     }
 
     static final class Atm extends android.app.IActivityTaskManager.Stub {
@@ -163,6 +174,15 @@ final class Am {
                 s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai;
                 s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
                 s.callingPackage = callingPackage; s.callingUid = uid;
+                IApplicationThread running = PROCS.get(procName(ai));
+                if (running != null) {
+                    try {
+                        launch(running, s);
+                        D.log("broker: startActivity " + s.intent.getComponent().flattenToShortString() + " from uid " + uid + " pid " + pid
+                                + " -> running process " + ai.processName + " (" + D.ms(t0) + " ms)");
+                        return ActivityManager.START_SUCCESS;
+                    } catch (RemoteException e) { PROCS.remove(procName(ai)); }   // process gone: start a new one
+                }
                 PENDING.put(s.seq, s);
                 startProcess(s);
                 D.log("broker: startActivity " + s.intent.getComponent().flattenToShortString() + " from uid " + uid + " pid " + pid

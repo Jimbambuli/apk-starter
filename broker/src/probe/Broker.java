@@ -112,6 +112,7 @@ final class Broker {
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         SERVICES.put("audio", new Audio());
+        SERVICES.put("statusbar", new StatusBar());
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
