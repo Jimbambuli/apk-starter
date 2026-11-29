@@ -7,6 +7,9 @@ public interface IPackageManager extends IInterface {
     int getPackageUid(String packageName, long flags, int userId) throws RemoteException;
     ApplicationInfo getApplicationInfo(String packageName, long flags, int userId) throws RemoteException;
     ActivityInfo getActivityInfo(ComponentName className, long flags, int userId) throws RemoteException;
+    ActivityInfo getReceiverInfo(ComponentName className, long flags, int userId) throws RemoteException;
+    android.content.pm.ServiceInfo getServiceInfo(ComponentName className, long flags, int userId) throws RemoteException;
+    android.content.pm.ProviderInfo getProviderInfo(ComponentName className, long flags, int userId) throws RemoteException;
     String[] getPackagesForUid(int uid) throws RemoteException;
     String getNameForUid(int uid) throws RemoteException;
     ResolveInfo resolveIntent(Intent intent, String resolvedType, long flags, int userId) throws RemoteException;

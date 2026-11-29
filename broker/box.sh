@@ -22,8 +22,10 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
   [ -n "$WEGC_OUT" ] && gui+=(--bind $WEGC_OUT $WEGC_OUT)
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
-  # the same classes as run.sh: graphics/input classes initialised with their natives
-  CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+  # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
+  [ "$role" = app ] && CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+  # SQLite (compiled into the host libandroid_runtime; registered only for listed classes)
+  [ "$role" = app ] && CORE=$CORE,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 fi
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps

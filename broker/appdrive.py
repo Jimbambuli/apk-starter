@@ -2,8 +2,9 @@
 """Drive one broker-started app through the compositor (fakein: org_kde_kwin_fake_input). Window geometry from KWin
 scripting (D-Bus), view positions from the window layer's dump (HOOKS/views.txt).
 usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
-  click:TEXT[=LOGPATTERN]  click the (last) view showing TEXT; PASS if LOGPATTERN (regex) appears in APPLOG afterwards
-  type:STRING[=LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
+  click:TEXT[=>LOGPATTERN]  click the (last) view showing TEXT; PASS if LOGPATTERN (regex) appears in APPLOG afterwards
+  type:STRING[=>LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
+  see:TEXT                 PASS if a view shows TEXT   dump: list views with text
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]
@@ -50,12 +51,17 @@ def dump():
         if p[0] == "win": wins[int(p[1])] = {"role": p[2], "task": int(p[4]), "frame": [int(x) for x in re.findall(r"-?\d+", p[6])], "scale": int(p[10]) / 120.0}
         elif p[0] == "view": views.append((int(p[1]), float(p[2]), float(p[3]), p[4], " ".join(p[5:])))
     return wins, views
+def popup_pos(wid):
+    m = None
+    for m in re.finditer(r"WIN %d popup configured \d+x\d+ at (-?\d+),(-?\d+)" % wid, open(LOG, errors="replace").read()): pass
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 def target(text):
     wins, views = dump(); geo = geometry()
     for (wid, x, y, cls, t) in reversed(views):
-        if t == text and wid in wins and wins[wid]["role"] != "popup" and geo:
-            w = wins[wid]; gx, gy = geo[0][:2]
+        if t == text and wid in wins and geo:
+            w = wins[wid]; gx, gy = geo[-1][:2]   # newest toplevel of the app (popups/layers hang on it)
             if w["role"] == "layer": gx += w["frame"][0] / w["scale"]; gy += w["frame"][1] / w["scale"]
+            if w["role"] == "popup": px, py = popup_pos(wid); gx += px; gy += py
             return gx + x, gy + y
     print("no target %r, views: %s" % (text, [v[4] for v in views][:40]), flush=True)
     return None
@@ -70,7 +76,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=") if kind in ("click", "type") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "type") else (arg, "", "")
         since = log_len()
         if kind == "click":
             p = target(arg)
@@ -90,6 +96,13 @@ def main():
         elif kind == "shot":
             time.sleep(0.5); subprocess.run(["spectacle", "-b", "-n", "-f", "-o", "%s/shot-%s.png" % (O, arg)], capture_output=True)
             step(a, os.path.exists("%s/shot-%s.png" % (O, arg)))
+        elif kind == "see":   # a view showing TEXT exists (window layer dump), within 3 s
+            ok = False
+            for _ in range(10):
+                if any(v[4] == arg for v in dump()[1]): ok = True; break
+                time.sleep(0.3)
+            step(a, ok)
+        elif kind == "dump": print("VIEWS " + " | ".join("%s:%s" % (v[3], v[4]) for v in dump()[1] if v[4]), flush=True)
         elif kind == "wait": time.sleep(float(arg))
         elif kind == "stack": open(HK + "/stack", "w").close(); time.sleep(0.5)   # main thread Java stack into APPLOG
     mon.terminate()
