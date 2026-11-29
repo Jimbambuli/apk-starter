@@ -3,6 +3,8 @@
 # by the broker itself (app: one new process per app start, no zygote).
 #   box.sh broker            registry ro at /data/app, shared storage $WEGC_RUN/storage at /storage/emulated/0, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
+#   box.sh isolated CODEPKG UID SEQ PID   isolated service process (android:isolatedProcess, e.g. Chromium's renderers):
+#                            isolated uid, no data dirs, no network, no desktop; only CODEPKG's APK dir ro and its socket
 #   box.sh app PACKAGE UID SEQ PID   app process: own user namespace (uid/gid UID), own ipc namespace, own pid namespace in
 #                            which the app is process PID (chosen by the broker, unique as on Android; pidexec; the broker maps
 #                            SO_PEERCRED pids to it, so Binder.getCallingPid() == the app's Process.myPid()), only its socket,
@@ -21,6 +23,7 @@ BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache
 # framework on the boot class path as on Android (app class loaders have the boot loader as parent)
 FW=/system/framework/framework.jar:/system/framework/ext.jar$XCP; CP=
 ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PX=(); PD=()
+WV=com.android.webview   # the WebView provider (system package, visible to every app)
 if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   gui=(--ro-bind $WEGC_J $WEGC_J --ro-bind $WEGC_N $WEGC_N)
   [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
@@ -41,11 +44,12 @@ if [ -n "$WEGC_BIO" ]; then
          --ro-bind $WEGC_DGT/system/etc/ld.config.arm64.txt /system/etc/ld.config.arm64.txt
          --setenv NB_LIB /system/lib64/libberberis_arm64.so --setenv BERBERIS_FLAGS glibc-host-thread-id-handoff)
   fi
-  if [ "$role" = app ] && [ -n "$WEGC_N" ]; then
+  if { [ "$role" = app ] || [ "$role" = isolated ]; } && [ -n "$WEGC_N" ]; then
     # XDG_DATA_DIRS: our bionic map first, then the default (the Vulkan loader finds the ICDs there)
     # LINKER_DIE_AT_RUNTIME: an NDK function we lack fails when called (with its name), not the whole library at load
-    NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share --setenv BIONIC_LD_LIBRARY_PATH /system/lib64
-         --setenv LINKER_DIE_AT_RUNTIME 1)
+    # WEGC_BIONIC: probe.D loads libwvndk (NDK pieces with JNI: ALooper, AndroidBitmap) before any bionic library
+    NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share
+         --setenv BIONIC_LD_LIBRARY_PATH /system/lib64:/data/app-lib/$WV/x86_64 --setenv LINKER_DIE_AT_RUNTIME 1 --setenv WEGC_BIONIC 1)
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
   fi
 fi
@@ -80,12 +84,26 @@ case $role in
   am) gui=(); GCP=; mkdir -p $R/shell
     ex=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
     args=(am "$@");;
+  isolated) pkg=$1 uid=$2; gui=(); GCP=; GLD=; [ -n "$WEGC_N" ] && GLD=$WEGC_N/lib:   # libwvndk (java.library.path)
+    ex=(--unshare-user --uid $uid --gid $uid --unshare-ipc --unshare-net --tmpfs /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
+        --bind $R/sock/$uid.sock /run/wegc/broker.sock --unsetenv WAYLAND_DISPLAY)
+    [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
+    args=(app $3)
+    DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom; do DEV+=(--dev-bind /dev/$n /dev/$n); done
+    ex+=(--unshare-pid --cap-add CAP_SYS_ADMIN); PX=($B/pidexec $4); PD=(setpriv --pdeathsig KILL);;
   app) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
     ex=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --bind $R/sock/$uid.sock /run/wegc/broker.sock
         --bind $R/storage /storage/emulated/0)   # shared storage (StorageManager "mount"), all apps
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
     [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
+    # the WebView provider's APK and libraries are readable by every app, as system APKs on Android
+    if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then
+      ex+=(--ro-bind $WEGC_REG/$WV /data/app/$WV)
+      [ -d $R/broker/app-lib/$WV ] && ex+=(--ro-bind $R/broker/app-lib/$WV /data/app-lib/$WV)
+      # Chromium's GPU thread in the app process needs EGL/GLES (Mesa) also in software draw mode
+      [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
+    fi
     args=(app $3)
     ex+=(--unsetenv PIPEWIRE_REMOTE)
     # own pid namespace: bwrap without devpts (--dev would need a nested user namespace, which does not own the pid

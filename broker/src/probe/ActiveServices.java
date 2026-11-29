@@ -29,6 +29,7 @@ final class ActiveServices {
     /** ServiceRecord: the token the app uses for this service. */
     static final class Sr extends Binder {
         ComponentName name; ServiceInfo si; Pm.Pkg pkg; String proc, instance;
+        boolean isolated;   // android:isolatedProcess: its own process with an isolated uid (Am.isolatedProcess)
         android.app.IApplicationThread app;
         boolean created, startRequested, delayedStop;
         int lastStartId;
@@ -68,16 +69,46 @@ final class ActiveServices {
         return si;
     }
 
+    /** Key and name as ActiveServices: the package of the ApplicationInfo (the caller's for an external service). */
     static Sr record(ServiceInfo si, String instance) {
-        ComponentName cn = new ComponentName(si.packageName, si.name);
+        ComponentName cn = new ComponentName(si.applicationInfo.packageName, si.name);
         String key = cn.flattenToString() + (instance != null ? "/" + instance : "");
         Sr r = SERVICES.get(key);
         if (r == null) {
-            r = new Sr(); r.name = cn; r.si = si; r.instance = instance; r.pkg = Am.pm.byName.get(si.packageName);
+            r = new Sr(); r.name = cn; r.si = si; r.instance = instance; r.pkg = Am.pm.byName.get(si.applicationInfo.packageName);
             r.proc = si.processName != null ? si.processName : si.packageName;
+            r.isolated = (si.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0;
             SERVICES.put(key, r);
         }
         return r;
+    }
+
+    /**
+     * ActiveServices.retrieveServiceLocked for android:externalService: bound with BIND_EXTERNAL_SERVICE(_LONG), exported,
+     * isolated; the service then runs under the calling package's application (package name and uid of the caller,
+     * code of the defining package). Throws SecurityException as AOSP.
+     */
+    static ServiceInfo external(ServiceInfo si, long flags, String callingPackage, int uid) {
+        boolean bindExternal = (flags & Integer.toUnsignedLong(Context.BIND_EXTERNAL_SERVICE)) != 0
+                || (flags & Context.BIND_EXTERNAL_SERVICE_LONG) != 0;
+        String className = si.name;
+        if ((si.flags & ServiceInfo.FLAG_EXTERNAL_SERVICE) == 0) {
+            if (bindExternal) throw new SecurityException("BIND_EXTERNAL_SERVICE failed, " + new ComponentName(si.packageName, className) + " is not an externalService");
+            return si;
+        }
+        if (!bindExternal) throw new SecurityException("BIND_EXTERNAL_SERVICE required for " + new ComponentName(si.packageName, className));
+        if (!si.exported) throw new SecurityException("BIND_EXTERNAL_SERVICE failed, " + className + " is not exported");
+        if ((si.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) == 0)
+            throw new SecurityException("BIND_EXTERNAL_SERVICE failed, " + className + " is not an isolatedProcess");
+        Pm.Pkg caller = callingPackage == null ? null : Am.pm.byName.get(callingPackage);
+        if (caller == null || caller.uid != android.os.UserHandle.getAppId(uid))
+            throw new SecurityException("BIND_EXTERNAL_SERVICE failed, calling package not owned by calling UID ");
+        android.content.pm.ApplicationInfo a = Am.pm.getApplicationInfo(callingPackage, 0, 0);
+        si = new ServiceInfo(si);
+        si.applicationInfo = new android.content.pm.ApplicationInfo(si.applicationInfo);
+        si.applicationInfo.packageName = a.packageName;
+        si.applicationInfo.uid = a.uid;
+        return si;
     }
 
     /** ActiveServices.startServiceLocked: ComponentName, null if not found, "!" + permission if denied. */
@@ -97,7 +128,7 @@ final class ActiveServices {
 
     /** ActiveServices.bringUpServiceLocked: in the service's process create it, deliver bind requests and start args. */
     static void bringUp(Sr r) {
-        Am.withProcess(r.pkg, r.proc, t -> {
+        Am.ProcAction up = t -> {
             synchronized (LOCK) {
                 if (r.app != null && r.app.asBinder() != t.asBinder()) r.created = false;   // process restarted
                 r.app = t;
@@ -112,7 +143,10 @@ final class ActiveServices {
                     t.scheduleServiceArgs(r, new ParceledListSlice<>(l));
                 }
             }
-        });
+        };
+        // isolated: one process per service record (AOSP: a new isolated process at each bring-up)
+        if (r.isolated) Am.withIsolatedProcess(r, up);
+        else Am.withProcess(r.pkg, r.proc, up);
     }
 
     static void requestBind(Sr r, Bind b, boolean rebind) throws RemoteException {
@@ -122,10 +156,11 @@ final class ActiveServices {
     }
 
     /** ActiveServices.bindServiceLocked: 1 bound, 0 not found, -1 permission denied (ContextImpl throws). */
-    static int bind(Intent service, String type, IServiceConnection conn, long flags, String instance, int uid, int pid) {
+    static int bind(Intent service, String type, IServiceConnection conn, long flags, String instance, String callingPackage, int uid, int pid) {
         String[] denied = new String[1];
         ServiceInfo si = resolve(service, type, uid, pid, denied);
         if (si == null) return denied[0] != null ? -1 : 0;
+        si = external(si, flags, callingPackage, uid);
         synchronized (LOCK) {
             Sr r = record(si, instance);
             Intent.FilterComparison fc = new Intent.FilterComparison(new Intent(service));
@@ -224,5 +259,6 @@ final class ActiveServices {
         }
         r.created = false;
         D.log("broker: service " + r.name.flattenToShortString() + " stopped");
+        if (r.isolated) Am.endIsolatedProcess(r);   // AOSP: an isolated process without services is killed
     }
 }

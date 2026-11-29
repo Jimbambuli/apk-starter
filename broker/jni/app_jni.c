@@ -8,6 +8,7 @@
 #include <time.h>
 #include <errno.h>
 #include <string.h>
+#include <stdlib.h>
 
 JNIEXPORT void JNICALL Java_android_os_Process_setArgV0Native(JNIEnv* env, jclass c, jstring name) {
     const char* s = (*env)->GetStringUTFChars(env, name, NULL);
@@ -180,6 +181,20 @@ JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalPath)(JNIEnv* env, jclass c, j
 JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalFd)(JNIEnv* env, jclass c, jint fd) { return JNI_FALSE; }
 JNIEXPORT jbyteArray JNICALL INC(nativeUnsafeGetFileSignature)(JNIEnv* env, jclass c, jstring path) { return NULL; }
 
+// SystemSensorManager (android_hardware_SensorManager.cpp) of a device without sensors (SensorService without HAL):
+// empty sensor lists, no data injection, direct channels unsupported. Event queues are never created without sensors.
+#define SSM(m) Java_android_hardware_SystemSensorManager_##m
+static void SSM(nativeClassInit)(JNIEnv* env, jclass c) {}
+static jlong SSM(nativeCreate)(JNIEnv* env, jclass c, jstring op) { return 1; }
+static jboolean SSM(nativeGetSensorAtIndex)(JNIEnv* env, jclass c, jlong m, jobject s, jint i) { return JNI_FALSE; }
+static void SSM(nativeGetDynamicSensors)(JNIEnv* env, jclass c, jlong m, jobject l) {}
+static void SSM(nativeGetRuntimeSensors)(JNIEnv* env, jclass c, jlong m, jint d, jobject l) {}
+static jboolean SSM(nativeIsDataInjectionEnabled)(JNIEnv* env, jclass c, jlong m) { return JNI_FALSE; }
+static jint SSM(nativeCreateDirectChannel)(JNIEnv* env, jclass c, jlong m, jint d, jlong size, jint type, jint fd, jobject hb) { return -ENODEV; }
+static void SSM(nativeDestroyDirectChannel)(JNIEnv* env, jclass c, jlong m, jint h) {}
+static jint SSM(nativeConfigDirectChannel)(JNIEnv* env, jclass c, jlong m, jint h, jint s, jint r) { return -ENODEV; }
+static jint SSM(nativeSetOperationParameter)(JNIEnv* env, jclass c, jlong m, jint h, jint t, jfloatArray f, jintArray i) { return -ENODEV; }
+
 // framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
@@ -212,6 +227,20 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, P, "readProcLines", "(Ljava/lang/String;[Ljava/lang/String;[J)V", Java_android_os_Process_readProcLines);
     reg(env, P, "parseProcLine", "([BII[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_parseProcLine);
     reg(env, P, "readProcFile", "(Ljava/lang/String;[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_readProcFile);
+    const char* SM = "android/hardware/SystemSensorManager";
+    reg(env, SM, "nativeClassInit", "()V", SSM(nativeClassInit));
+    reg(env, SM, "nativeCreate", "(Ljava/lang/String;)J", SSM(nativeCreate));
+    reg(env, SM, "nativeGetSensorAtIndex", "(JLandroid/hardware/Sensor;I)Z", SSM(nativeGetSensorAtIndex));
+    reg(env, SM, "nativeGetDefaultDeviceSensorAtIndex", "(JLandroid/hardware/Sensor;I)Z", SSM(nativeGetSensorAtIndex));
+    reg(env, SM, "nativeGetDynamicSensors", "(JLjava/util/List;)V", SSM(nativeGetDynamicSensors));
+    reg(env, SM, "nativeGetRuntimeSensors", "(JILjava/util/List;)V", SSM(nativeGetRuntimeSensors));
+    reg(env, SM, "nativeIsDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
+    reg(env, SM, "nativeIsReplayDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
+    reg(env, SM, "nativeIsHalBypassReplayDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
+    reg(env, SM, "nativeCreateDirectChannel", "(JIJIILandroid/hardware/HardwareBuffer;)I", SSM(nativeCreateDirectChannel));
+    reg(env, SM, "nativeDestroyDirectChannel", "(JI)V", SSM(nativeDestroyDirectChannel));
+    reg(env, SM, "nativeConfigDirectChannel", "(JIII)I", SSM(nativeConfigDirectChannel));
+    reg(env, SM, "nativeSetOperationParameter", "(JII[F[I)I", SSM(nativeSetOperationParameter));
     reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
         "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);

@@ -52,3 +52,13 @@ dlbio = cc.find_library('dl_bio', dirs: get_option('biolib'), required: false)
 if dlbio.found()
   shared_library('nbshim', 'nbshim.c', dependencies: dlbio, install: true)
 endif
+
+# NDK pieces with real behaviour for bionic code (first user: the WebView provider's libwebviewchromium.so);
+# data/bionic-wegc.cfg maps libandroid/libjnigraphics/libmediandk/libaaudio to it
+# (it links the host libandroid_runtime, which has the ANativeWindow_* part of libandroid: one name, both libraries)
+cbio = cc.find_library('c_bio', dirs: get_option('biolib'), required: false)
+art = get_option('android_runtime')
+if cbio.found() and art.length() > 0
+  shared_library('wvndk', 'wvndk.c', include_directories: jni, dependencies: cbio, install: true,
+    link_args: ['-L' + art[0], '-Wl,--push-state,--no-as-needed', '-landroid_runtime', '-Wl,--pop-state'])
+endif

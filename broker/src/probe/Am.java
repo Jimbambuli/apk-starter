@@ -36,6 +36,11 @@ final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
+        int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
+        // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
+        // with the code, the process name for bindApplication (proc is then a unique key)
+        android.content.pm.ApplicationInfo appInfo; String codePkg, procName;
+        Process process;
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -59,7 +64,7 @@ final class Am {
     static void initSharedMemory() throws java.io.IOException {
         com.android.internal.os.ApplicationSharedMemory shm = com.android.internal.os.ApplicationSharedMemory.create();
         com.android.internal.os.ApplicationSharedMemory.setInstance(shm);
-        android.content.pm.SystemFeaturesCache c = new android.content.pm.SystemFeaturesCache(Camera.systemFeatures()); // camera only
+        android.content.pm.SystemFeaturesCache c = new android.content.pm.SystemFeaturesCache(pm.systemFeatures());
         android.content.pm.SystemFeaturesCache.setInstance(c);
         shm.writeSystemFeaturesCache(c.getSdkFeatureVersions());
         sharedMemoryFd = shm.getReadOnlyFileDescriptor();
@@ -109,13 +114,14 @@ final class Am {
                 Start s = PENDING.get(seq);
                 D.log("broker: attachApplication seq " + seq + " from pid " + pid + " uid " + uid + " (cleared: uid "
                         + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ")");
-                if (s == null || s.pkg.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
+                if (s == null || s.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
                 Configuration cfg = config();
                 // as AMS.attachApplicationLocked: the providers of this process are installed by bindApplication
-                java.util.List<android.content.pm.ProviderInfo> providers = pm.providersFor(s.pkg, s.proc);
-                thread.bindApplication(s.proc, pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
+                java.util.List<android.content.pm.ProviderInfo> providers = s.appInfo != null ? new ArrayList<>() : pm.providersFor(s.pkg, s.proc);
+                thread.bindApplication(s.procName != null ? s.procName : s.proc,
+                        s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
                         null, null, false, ProviderInfoList.fromList(providers), null, null, null, null, null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
@@ -277,7 +283,7 @@ final class Am {
                 android.app.IServiceConnection conn, long flags, String instanceName, String callingPackage, int userId) {
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
             long id = Binder.clearCallingIdentity();
-            try { return ActiveServices.bind(service, type, conn, flags, instanceName, uid, pid); } finally { Binder.restoreCallingIdentity(id); }
+            try { return ActiveServices.bind(service, type, conn, flags, instanceName, callingPackage, uid, pid); } finally { Binder.restoreCallingIdentity(id); }
         }
         public boolean unbindService(android.app.IServiceConnection conn) {
             long id = Binder.clearCallingIdentity();
@@ -288,6 +294,22 @@ final class Am {
             try { ActiveServices.publish(token, bindToken, service); } finally { Binder.restoreCallingIdentity(id); }
         }
         public void unbindFinished(IBinder token, IBinder bindToken) {}
+        /** AMS keeps it to kill the app when that package changes (no package updates while the broker runs). */
+        public void addPackageDependency(String packageName) {}
+        /** Kept by AMS for ApplicationExitInfo (getHistoricalProcessExitReasons is empty here); size limit as AMS. */
+        public void setProcessStateSummary(byte[] state) {
+            if (state != null && state.length > 128) throw new IllegalArgumentException("Data size is too large");
+        }
+        /** ActivityManagerService.getMyMemoryState: desktop apps are in the foreground (no memory trimming). */
+        public void getMyMemoryState(ActivityManager.RunningAppProcessInfo o) {
+            o.pid = Binder.getCallingPid(); o.uid = Binder.getCallingUid(); o.lastTrimLevel = 0;
+            o.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND; o.importanceReasonCode = 0;
+            o.processState = ActivityManager.PROCESS_STATE_TOP;
+        }
+        /** Report of a transaction to a frozen process (AMS logs it); no process is frozen here. */
+        public void frozenBinderTransactionDetected(int debugPid, int code, int flags, String err) {
+            D.log("broker: frozenBinderTransactionDetected pid " + debugPid + " code " + code + " flags " + flags + " " + err);
+        }
         public void serviceDoneExecuting(IBinder token, int type, int startId, int res) {}
         public void updateServiceGroup(android.app.IServiceConnection conn, int group, int importance) {}
         public void setServiceForeground(android.content.ComponentName cn, IBinder token, int id, android.app.Notification n, int flags, int fgsType) {
@@ -389,7 +411,7 @@ final class Am {
     /** Starts the process proc of pkg (caller holds PROCS): ProcessList.startProcessLocked without an activity. */
     static Start newProcess(Pm.Pkg pkg, String proc) throws java.io.IOException {
         Start s = new Start();
-        s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pkg; s.proc = proc;
+        s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pkg; s.proc = proc; s.uid = pkg.uid;
         PENDING.put(s.seq, s); STARTING.put(proc, s);
         startProcess(s);
         return s;
@@ -416,6 +438,52 @@ final class Am {
             withProcess(pkg, proc, a);
         }
     }
+
+    /** Isolated uids (Process.FIRST_ISOLATED_UID.., ProcessList.IsolatedUidRange) and their owners (PMS isolated owner). */
+    static final java.util.concurrent.atomic.AtomicInteger NEXT_ISOLATED = new java.util.concurrent.atomic.AtomicInteger(android.os.Process.FIRST_ISOLATED_UID);
+    static final Map<Integer, Integer> ISOLATED_OWNER = new ConcurrentHashMap<>();
+    static String isolatedKey(ActiveServices.Sr r) { return r.proc + "#isolated@" + Integer.toHexString(System.identityHashCode(r)); }
+
+    /**
+     * withProcess for an android:isolatedProcess service: its own new process (ProcessList.startProcessLocked isolated):
+     * isolated uid, no data directories, the code of the defining package, bound under the service's ApplicationInfo.
+     */
+    static void withIsolatedProcess(ActiveServices.Sr r, ProcAction a) {
+        String key = isolatedKey(r);
+        IApplicationThread t;
+        synchronized (PROCS) {
+            t = PROCS.get(key);
+            if (t == null) {
+                Start s = STARTING.get(key);
+                if (s == null) {
+                    s = new Start();
+                    s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = r.pkg; s.proc = key; s.procName = r.proc;
+                    s.uid = NEXT_ISOLATED.getAndIncrement(); s.appInfo = r.si.applicationInfo; s.codePkg = r.si.packageName;
+                    ISOLATED_OWNER.put(s.uid, r.si.applicationInfo.uid);
+                    PENDING.put(s.seq, s); STARTING.put(key, s);
+                    try { Broker.serveUid(s.uid); startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                    D.log("broker: isolated process " + r.proc + " uid " + s.uid + " for " + r.name.flattenToShortString()
+                            + " (code " + s.codePkg + ", seq " + s.seq + ")");
+                }
+                s.onAttach.add(a);
+                return;
+            }
+        }
+        try { a.run(t); } catch (RemoteException e) { D.log("broker: isolated process " + key + " gone: " + e); }
+    }
+
+    /** The isolated process of a service that was brought down ends (AOSP: ProcessList kills it when it hosts nothing). */
+    static void endIsolatedProcess(ActiveServices.Sr r) {
+        String key = isolatedKey(r);
+        Start s = null;
+        synchronized (PROCS) {
+            PROCS.remove(key); STARTING.remove(key);
+            for (Start x : STARTED.values()) if (x.proc.equals(key)) s = x;
+            if (s != null) STARTED.remove(s.seq);
+        }
+        if (s != null && s.process != null) { s.process.destroy(); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
+    }
+    static final Map<Long, Start> STARTED = new ConcurrentHashMap<>();   // isolated processes (to end them)
 
     /** Process name of a component (android:process, default the package name, as ProcessList). */
     static String procName(ActivityInfo ai) { return ai.processName != null ? ai.processName : ai.packageName; }
@@ -468,7 +536,7 @@ final class Am {
             return ActivityManager.START_PERMISSION_DENIED;
         }
         Start s = new Start();
-        s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai;
+        s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai; s.uid = s.pkg.uid;
         s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
         String where;
@@ -503,11 +571,18 @@ final class Am {
     static void startProcess(Start s) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN");
         s.pid = nextPid();
-        ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
-                String.valueOf(s.pkg.uid), String.valueOf(s.seq), String.valueOf(s.pid));
+        ProcessBuilder pb = s.codePkg != null
+                ? new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "isolated", s.codePkg,
+                        String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid))
+                : new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
+                        String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid));
+        String logName = s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name;   // isolated: own log next to the app's
         // appended: a package's second process (e.g. a crash reporter) must not overwrite the first one's log
-        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + s.pkg.name + ".log")));
-        try { LAUNCHER.submit(() -> pb.start()).get(); }
+        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + logName + ".log")));
+        try {
+            s.process = LAUNCHER.submit(() -> pb.start()).get();
+            if (s.codePkg != null) STARTED.put(s.seq, s);
+        }
         catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
         catch (java.util.concurrent.ExecutionException e) { throw new java.io.IOException(e.getCause()); }
     }

@@ -1,5 +1,5 @@
 # Our own C code (Meson): window layer libwlwin, stand-in libraries, native bridge shim, test tools. ccache via Meson.
-DEPS=""; [ $ARCH = x86_64 ] && DEPS="bionic"   # libdl_bio for the native bridge shim
+DEPS=""; [ $ARCH = x86_64 ] && DEPS="bionic aosp"   # libdl_bio for the native bridge shim; libandroid_runtime for libwvndk
 MESON_ARGS="-Djdk_include=$JDK/include"
 [ $ARCH = x86_64 ] || MESON_ARGS="$MESON_ARGS --cross-file $BUILD/sysroot-$ARCH.ini --cross-file $R/cross/$ARCH.ini"
 keytext() {
@@ -14,7 +14,7 @@ keytext() {
 build() {
   local B=$BUILD/native-$ARCH
   take_slots 1
-  [ $ARCH = x86_64 ] && MESON_ARGS="$MESON_ARGS -Dbiolib=$D_bionic/lib -Daosp=$X"
+  [ $ARCH = x86_64 ] && MESON_ARGS="$MESON_ARGS -Dbiolib=$D_bionic/lib -Daosp=$X -Dandroid_runtime=$D_aosp/art/lib64"
   [ $ARCH = x86_64 ] || printf "[constants]\nsysroot = '%s'\n" $SYSROOT > $BUILD/sysroot-$ARCH.ini
   if [ -d $B ]; then meson setup --reconfigure $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup
   else meson setup $B $R/native $MESON_ARGS --prefix=/ --libdir=lib > $LOG.setup; fi

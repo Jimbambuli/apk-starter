@@ -10,6 +10,7 @@
 //       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
+#include <binder/Parcel.h>
 #include <binder/RpcServer.h>
 #include <binder/RpcSession.h>
 #include <jni.h>
@@ -88,6 +89,9 @@ jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomin
     if (st != OK) { LOG(ERROR) << "setupUnixDomainClient: " << statusToString(st); return nullptr; }
     session->setCallerIdentity(0, peerUid); // peer pid is outside our pid namespace
     session->setTrustForwardedCaller(true);  // the broker forwards other apps' calls with their identity
+    // every remote binder of this process comes through this session: Parcels without a target (Parcel.obtain() in
+    // app-compiled AIDL proxies) are crafted for it
+    Parcel::setDefaultRpcSession(session);
     return javaObjectForIBinder(env, session->getRootObject());
 }
 

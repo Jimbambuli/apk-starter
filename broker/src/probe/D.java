@@ -59,6 +59,8 @@ public final class D {
         System.loadLibrary("android_runtime");
         System.loadLibrary("probe_d_rt");
         System.loadLibrary("wegc_app");
+        // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: WEGC_BIONIC)
+        if (System.getenv("WEGC_BIONIC") != null) System.loadLibrary("wvndk");
         for (String n : jni) try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
         if (mainLooper) Looper.prepareMainLooper();
     }
@@ -156,6 +158,8 @@ public final class D {
         log("am: queryIntentActivities(MAIN/LAUNCHER) -> " + q.toString().trim());
         android.content.Intent launch = pm.getLaunchIntentForPackage(pkg);
         if (a.length > 3 && a[3].equals("headless")) launch.putExtra("org.wegc.headless", true); // test app: no views without a desktop
+        String url = System.getenv("WEGC_AM_URL");   // as `am start --es url ...` (WebView test app)
+        if (url != null) launch.putExtra("url", url);
         android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
         log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})

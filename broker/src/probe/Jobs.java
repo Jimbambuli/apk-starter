@@ -136,7 +136,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         long t = Binder.clearCallingIdentity();
         try {
             int r = ActiveServices.bind(new Intent().setComponent(j.info.getService()), null, j.conn,
-                    Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND, null, android.os.Process.SYSTEM_UID, android.os.Process.myPid());
+                    Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND, null, "android", android.os.Process.SYSTEM_UID, android.os.Process.myPid());
             if (r != 1) { D.log("broker: job " + j.id + " of " + j.pkg + ": bind failed (" + r + ")"); j.running = false; return; }
         } finally { Binder.restoreCallingIdentity(t); }
         j.limit = Scheduling.TIMER.schedule(() -> stop(j, "timeout"), MAX_RUN_MS, TimeUnit.MILLISECONDS);
