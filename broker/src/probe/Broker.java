@@ -114,6 +114,7 @@ final class Broker {
         public android.os.Bundle getUserRestrictions(int u) { return new android.os.Bundle(); }
         public boolean isDemoUser(int u) { return false; }
         public int getUserSerialNumber(int u) { return u == 0 ? 0 : -1; }
+        public String getProfileType(int u) { return ""; }   // user 0 is not a profile (UserManagerService: "" then)
     }
 
     static void serve(String sock, Sm sm, int uid) {
@@ -141,6 +142,10 @@ final class Broker {
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("shortcut", new Services.Shortcuts());
         SERVICES.put("notification", new Services.Notifications());
+        SERVICES.put("alarm", new Scheduling.Alarms());
+        SERVICES.put("jobscheduler", new Scheduling.Jobs());
+        SERVICES.put("appwidget", new Scheduling.Widgets());
+        SERVICES.put("search", new Services.Search());
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");

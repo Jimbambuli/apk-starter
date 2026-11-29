@@ -5,6 +5,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   click:TEXT[=>LOGPATTERN]  click the (last) view showing TEXT; PASS if LOGPATTERN (regex) appears in APPLOG afterwards
   type:STRING[=>LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
   see:TEXT                 PASS if a view shows TEXT   dump: list views with text
+  notify-click:SUMMARY[=>LOGPATTERN]  wait for a notification SUMMARY (notifyd.py, OUTDIR/notify.log), click it
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]
@@ -79,7 +80,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "type") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click") else (arg, "", "")
         since = log_len()
         if kind == "click":
             p = target(arg)
@@ -94,6 +95,17 @@ def main():
                     cmd += (["key", "42", "1"] if sh else []) + ["key", k, "1", "sleep", "20", "key", k, "0"] + (["key", "42", "0"] if sh else []) + ["sleep", "30"]
             subprocess.run(cmd)
             step(a, not pat or wait_log(pat, since))
+        elif kind == "notify-click":
+            nid = None
+            for _ in range(30):
+                try: lines = open(O + "/notify.log").read().splitlines()
+                except OSError: lines = []
+                ids = [l.split()[1] for l in lines if l.startswith("NOTIFY ") and l.split(" ", 2)[2].split("|")[1] == arg]
+                if ids: nid = ids[-1]; break
+                time.sleep(0.2)
+            if nid: subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path",
+                                    "/org/freedesktop/Notifications", "--method", "org.wegc.TestNotify.Click", nid], capture_output=True)
+            step(a, nid is not None and (not pat or wait_log(pat, since)))
         elif kind == "key":
             subprocess.run([FAKEIN, "key", arg, "1", "sleep", "20", "key", arg, "0"]); step(a, True)
         elif kind == "shot":

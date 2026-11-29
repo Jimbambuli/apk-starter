@@ -9,6 +9,7 @@ public interface IUserManager extends IInterface {
     Bundle getUserRestrictions(int userId) throws RemoteException;
     boolean isDemoUser(int userId) throws RemoteException;
     int getUserSerialNumber(int userId) throws RemoteException;
+    String getProfileType(int userId) throws RemoteException;
     abstract class Stub extends Binder implements IUserManager {
         public Stub() {}
         public IBinder asBinder() { return this; }

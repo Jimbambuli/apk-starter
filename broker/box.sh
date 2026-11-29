@@ -35,6 +35,9 @@ case $role in
     ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
     args=(broker /data/app $R/sock)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
+    # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
+    b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
+    [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
     GCP=;;
   am) gui=(); GCP=; mkdir -p $R/shell
     ex=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
