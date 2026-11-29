@@ -1,0 +1,337 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<components version="0.8" origin="flatpak">
+  <component type="desktop-application">
+    <id>io.github.Jimbambuli.ApkStarter</id>
+    <name>APK Starter</name>
+    <name xml:lang="cs">APK Starter</name>
+    <name xml:lang="de">APK Starter</name>
+    <name xml:lang="es">APK Starter</name>
+    <name xml:lang="fr">APK Starter</name>
+    <name xml:lang="it">APK Starter</name>
+    <name xml:lang="ja">APK Starter</name>
+    <name xml:lang="nl">APK Starter</name>
+    <name xml:lang="pl">APK Starter</name>
+    <name xml:lang="pt-BR">APK Starter</name>
+    <name xml:lang="ru">APK Starter</name>
+    <name xml:lang="uk">APK Starter</name>
+    <name xml:lang="zh-Hans-CN">APK Starter</name>
+    <summary>Run Android apps on the Linux desktop</summary>
+    <summary xml:lang="cs">Spouštění aplikací pro Android na linuxové ploše</summary>
+    <summary xml:lang="de">Android-Apps auf dem Linux-Desktop ausführen</summary>
+    <summary xml:lang="es">Ejecutar aplicaciones Android en el escritorio Linux</summary>
+    <summary xml:lang="fr">Exécuter des applications Android sur le bureau Linux</summary>
+    <summary xml:lang="it">Esegui app Android sul desktop Linux</summary>
+    <summary xml:lang="ja">Linux デスクトップで Android アプリを実行します</summary>
+    <summary xml:lang="nl">Android-apps uitvoeren op de Linux-desktop</summary>
+    <summary xml:lang="pl">Uruchamianie aplikacji na Androida na pulpicie Linuksa</summary>
+    <summary xml:lang="pt-BR">Execute aplicativos Android na área de trabalho Linux</summary>
+    <summary xml:lang="ru">Запуск Android-приложений на рабочем столе Linux</summary>
+    <summary xml:lang="uk">Запуск Android-застосунків на робочому столі Linux</summary>
+    <summary xml:lang="zh-Hans-CN">在 Linux 桌面上运行 Android 应用</summary>
+    <project_license>GPL-3.0-or-later</project_license>
+    <description>
+      <p>
+      APK Starter runs a single Android app from its APK file on the Linux desktop. It is built on
+      Android Translation Layer (ATL) and translates the app&apos;s calls to GTK, Wayland and the usual
+      Linux libraries instead of running a full Android system.
+    </p>
+      <ul>
+        <li>Bring your own APK: open it, double-click it, or add it to the application menu.</li>
+        <li>A small window lists your apps with icon, version and data size; start, uninstall or delete
+        their data from there.</li>
+        <li>Each app keeps its own data folder.</li>
+        <li>Apps can read and write your Downloads folder and read, but not change, your Pictures, Music and
+        Videos folders, for example for their own gallery or music player.</li>
+        <li>Debug records an app to find out why it does not work; the archive is cleaned of personal data.</li>
+      </ul>
+      <p>
+      No apps are included and no Google services are provided. Apps that need Google Play
+      services, Jetpack Compose, ARM-only native code, the camera, Bluetooth or telephony may not work.
+    </p>
+      <p>Android is a trademark of Google LLC.</p>
+      <p>
+      The Android robot in the icon is reproduced or modified from work created and shared by Google and used
+      according to terms described in the Creative Commons 3.0 Attribution License.
+    </p>
+    </description>
+    <description xml:lang="cs">
+      <p>APK Starter spouští jednotlivou aplikaci pro Android z jejího souboru APK na linuxové ploše. Je postaven na Android Translation Layer (ATL) a překládá volání aplikace na GTK, Wayland a běžné linuxové knihovny, místo aby provozoval celý systém Android.</p>
+      <ul>
+        <li>Použijte vlastní APK: otevřete jej, poklepejte na něj nebo jej přidejte do nabídky aplikací.</li>
+        <li>Malé okno zobrazuje vaše aplikace s ikonou, verzí a velikostí dat; odtud je můžete spustit, odinstalovat nebo smazat jejich data.</li>
+        <li>Každá aplikace má vlastní složku s daty.</li>
+        <li>Aplikace mohou číst a zapisovat vaši složku Stažené a číst, ale ne měnit, vaše složky Obrázky, Hudba a Videa, například pro vlastní galerii nebo hudební přehrávač.</li>
+        <li>Debug nahrává aplikaci, aby se zjistilo, proč nefunguje; archiv je očištěn od osobních údajů.</li>
+      </ul>
+      <p>Nejsou přiloženy žádné aplikace ani služby Google. Aplikace, které potřebují služby Google Play, Jetpack Compose, nativní kód pouze pro ARM, fotoaparát, Bluetooth nebo telefonii, nemusí fungovat.</p>
+      <p>Android je ochranná známka společnosti Google LLC.</p>
+      <p>Robot Android v ikoně je převzat nebo upraven z díla, které vytvořila a sdílí společnost Google, a je používán v souladu s podmínkami licence Creative Commons Uveďte původ 3.0.</p>
+    </description>
+    <description xml:lang="de">
+      <p>APK Starter führt eine einzelne Android-App aus ihrer APK-Datei auf dem Linux-Desktop aus. Er baut auf Android Translation Layer (ATL) auf und übersetzt die Aufrufe der App in GTK, Wayland und die üblichen Linux-Bibliotheken, statt ein vollständiges Android-System zu betreiben.</p>
+      <ul>
+        <li>Eigene APK mitbringen: öffnen, doppelklicken oder ins Anwendungsmenü aufnehmen.</li>
+        <li>Ein kleines Fenster listet Ihre Apps mit Symbol, Version und Datengrösse auf; von dort aus lassen sie sich starten, deinstallieren oder ihre Daten löschen.</li>
+        <li>Jede App hat ihren eigenen Datenordner.</li>
+        <li>Apps können deinen Ordner Downloads lesen und schreiben und deine Ordner Bilder, Musik und Videos lesen, aber nicht verändern, zum Beispiel für ihre eigene Galerie oder ihren Musikplayer.</li>
+        <li>Debug zeichnet eine App auf, um herauszufinden, warum sie nicht funktioniert; das Archiv ist von persönlichen Daten gesäubert.</li>
+      </ul>
+      <p>Es sind keine Apps enthalten und keine Google-Dienste vorhanden. Apps, die Google-Play-Dienste, Jetpack Compose, nativen Code nur für ARM, die Kamera, Bluetooth oder Telefonie brauchen, funktionieren möglicherweise nicht.</p>
+      <p>Android ist eine Marke von Google LLC.</p>
+      <p>Der Android-Roboter im Symbol ist aus einem von Google erstellten und geteilten Werk übernommen oder abgewandelt und wird gemäss den Bedingungen der Creative-Commons-Lizenz Namensnennung 3.0 verwendet.</p>
+    </description>
+    <description xml:lang="es">
+      <p>APK Starter ejecuta una única aplicación Android a partir de su archivo APK en el escritorio Linux. Se basa en Android Translation Layer (ATL) y traduce las llamadas de la aplicación a GTK, Wayland y las bibliotecas habituales de Linux, en lugar de ejecutar un sistema Android completo.</p>
+      <ul>
+        <li>Use su propio APK: ábralo, haga doble clic en él o añádalo al menú de aplicaciones.</li>
+        <li>Una pequeña ventana muestra sus aplicaciones con icono, versión y tamaño de los datos; desde allí puede iniciarlas, desinstalarlas o borrar sus datos.</li>
+        <li>Cada aplicación tiene su propia carpeta de datos.</li>
+        <li>Las aplicaciones pueden leer y escribir tu carpeta Descargas y leer, pero no modificar, tus carpetas Imágenes, Música y Vídeos, por ejemplo para su propia galería o reproductor de música.</li>
+        <li>Debug graba una app para averiguar por qué no funciona; el archivo está limpio de datos personales.</li>
+      </ul>
+      <p>No se incluye ninguna aplicación ni se ofrecen servicios de Google. Es posible que no funcionen las aplicaciones que necesiten los servicios de Google Play, Jetpack Compose, código nativo solo para ARM, la cámara, Bluetooth o telefonía.</p>
+      <p>Android es una marca comercial de Google LLC.</p>
+      <p>El robot de Android del icono se reproduce o modifica a partir de una obra creada y compartida por Google y se usa de acuerdo con los términos de la licencia Creative Commons Atribución 3.0.</p>
+    </description>
+    <description xml:lang="fr">
+      <p>APK Starter exécute une application Android à partir de son fichier APK sur le bureau Linux. Il repose sur Android Translation Layer (ATL) et traduit les appels de l’application vers GTK, Wayland et les bibliothèques Linux habituelles, au lieu de faire tourner un système Android complet.</p>
+      <ul>
+        <li>Apportez votre propre APK : ouvrez-le, double-cliquez dessus ou ajoutez-le au menu des applications.</li>
+        <li>Une petite fenêtre affiche vos applications avec leur icône, leur version et la taille de leurs données ; vous pouvez les lancer, les désinstaller ou effacer leurs données depuis cette fenêtre.</li>
+        <li>Chaque application dispose de son propre dossier de données.</li>
+        <li>Les applications peuvent lire et écrire votre dossier Téléchargements et lire, mais pas modifier, vos dossiers Images, Musique et Vidéos, par exemple pour leur propre galerie ou lecteur de musique.</li>
+        <li>Debug enregistre une application pour comprendre pourquoi elle ne fonctionne pas ; l&apos;archive est débarrassée des données personnelles.</li>
+      </ul>
+      <p>Aucune application n’est fournie et aucun service Google n’est disponible. Les applications qui nécessitent les services Google Play, Jetpack Compose, du code natif uniquement ARM, la caméra, le Bluetooth ou la téléphonie risquent de ne pas fonctionner.</p>
+      <p>Android est une marque de Google LLC.</p>
+      <p>Le robot Android de l’icône est reproduit ou modifié à partir d’une œuvre créée et partagée par Google et utilisé conformément aux conditions de la licence Creative Commons Attribution 3.0.</p>
+    </description>
+    <description xml:lang="it">
+      <p>APK Starter esegue una singola app Android dal suo file APK sul desktop Linux. Si basa su Android Translation Layer (ATL) e traduce le chiamate dell’app verso GTK, Wayland e le comuni librerie Linux, invece di eseguire un sistema Android completo.</p>
+      <ul>
+        <li>Porta il tuo APK: aprilo, fai doppio clic oppure aggiungilo al menu delle applicazioni.</li>
+        <li>Una piccola finestra elenca le tue app con icona, versione e dimensione dei dati; da lì puoi avviarle, disinstallarle o eliminarne i dati.</li>
+        <li>Ogni app ha la propria cartella dei dati.</li>
+        <li>Le app possono leggere e scrivere la tua cartella Download e leggere, ma non modificare, le tue cartelle Immagini, Musica e Video, ad esempio per la propria galleria o il proprio lettore musicale.</li>
+        <li>Debug registra un&apos;app per capire perché non funziona; l&apos;archivio è ripulito dai dati personali.</li>
+      </ul>
+      <p>Non sono incluse app né servizi Google. Le app che richiedono i servizi Google Play, Jetpack Compose, codice nativo solo ARM, la fotocamera, il Bluetooth o la telefonia potrebbero non funzionare.</p>
+      <p>Android è un marchio di Google LLC.</p>
+      <p>Il robot Android nell’icona è riprodotto o modificato a partire da un’opera creata e condivisa da Google e viene usato secondo i termini della licenza Creative Commons Attribuzione 3.0.</p>
+    </description>
+    <description xml:lang="ja">
+      <p>APK Starter は、Android アプリを 1 つ、その APK ファイルから Linux デスクトップ上で実行します。Android Translation Layer (ATL) を基盤とし、完全な Android システムを動かす代わりに、アプリの呼び出しを GTK、Wayland、一般的な Linux ライブラリに変換します。</p>
+      <ul>
+        <li>APK はご自身で用意してください。開く、ダブルクリックする、またはアプリケーションメニューに追加することができます。</li>
+        <li>小さなウィンドウにアプリがアイコン、バージョン、データサイズとともに一覧表示され、そこから起動、アンインストール、データの削除ができます。</li>
+        <li>アプリごとに専用のデータフォルダーがあります。</li>
+        <li>アプリはダウンロードフォルダーを読み書きでき、ピクチャ、ミュージック、ビデオの各フォルダーは読み取れますが、変更はできません。たとえばアプリ独自のギャラリーや音楽プレーヤーで使われます。</li>
+        <li>Debug は、アプリが動かない理由を調べるために記録します。アーカイブは個人情報を取り除いてあります。</li>
+      </ul>
+      <p>アプリは同梱されておらず、Google のサービスも提供されません。Google Play 開発者サービス、Jetpack Compose、ARM 専用のネイティブコード、カメラ、Bluetooth、電話機能を必要とするアプリは動作しない場合があります。</p>
+      <p>Android は Google LLC の商標です。</p>
+      <p>アイコンの Android ロボットは、Google が作成および共有している著作物を複製または改変したもので、クリエイティブ・コモンズ表示 3.0 ライセンスに記載された条件に従って使用しています。</p>
+    </description>
+    <description xml:lang="nl">
+      <p>APK Starter voert een losse Android-app uit vanuit het APK-bestand op de Linux-desktop. Het is gebouwd op Android Translation Layer (ATL) en vertaalt de aanroepen van de app naar GTK, Wayland en de gebruikelijke Linux-bibliotheken, in plaats van een volledig Android-systeem te draaien.</p>
+      <ul>
+        <li>Neem je eigen APK mee: open het, dubbelklik erop of voeg het toe aan het toepassingsmenu.</li>
+        <li>Een klein venster toont je apps met pictogram, versie en gegevensgrootte; van daaruit kun je ze starten, verwijderen of hun gegevens wissen.</li>
+        <li>Elke app heeft een eigen gegevensmap.</li>
+        <li>Apps kunnen je map Downloads lezen en schrijven en je mappen Afbeeldingen, Muziek en Video&apos;s lezen, maar niet wijzigen, bijvoorbeeld voor hun eigen galerij of muziekspeler.</li>
+        <li>Debug neemt een app op om uit te zoeken waarom ze niet werkt; het archief is schoongemaakt van persoonlijke gegevens.</li>
+      </ul>
+      <p>Er worden geen apps meegeleverd en geen Google-diensten aangeboden. Apps die Google Play-services, Jetpack Compose, native code alleen voor ARM, de camera, Bluetooth of telefonie nodig hebben, werken mogelijk niet.</p>
+      <p>Android is een handelsmerk van Google LLC.</p>
+      <p>De Android-robot in het pictogram is overgenomen of aangepast van werk dat door Google is gemaakt en gedeeld, en wordt gebruikt volgens de voorwaarden van de Creative Commons Naamsvermelding 3.0-licentie.</p>
+    </description>
+    <description xml:lang="pl">
+      <p>APK Starter uruchamia pojedynczą aplikację na Androida z jej pliku APK na pulpicie Linuksa. Opiera się na Android Translation Layer (ATL) i tłumaczy wywołania aplikacji na GTK, Wayland i typowe biblioteki Linuksa, zamiast uruchamiać pełny system Android.</p>
+      <ul>
+        <li>Użyj własnego pliku APK: otwórz go, kliknij go dwukrotnie lub dodaj do menu aplikacji.</li>
+        <li>Małe okno wyświetla aplikacje z ikoną, wersją i rozmiarem danych; można je stamtąd uruchomić, odinstalować lub usunąć ich dane.</li>
+        <li>Każda aplikacja ma własny katalog danych.</li>
+        <li>Aplikacje mogą odczytywać i zapisywać Twój folder Pobrane oraz odczytywać, ale nie zmieniać, Twoje foldery Obrazy, Muzyka i Wideo, na przykład na potrzeby własnej galerii lub odtwarzacza muzyki.</li>
+        <li>Debug nagrywa aplikację, aby ustalić, dlaczego nie działa; archiwum jest oczyszczone z danych osobowych.</li>
+      </ul>
+      <p>Nie są dołączone żadne aplikacje ani usługi Google. Aplikacje wymagające usług Google Play, Jetpack Compose, kodu natywnego tylko dla ARM, aparatu, Bluetooth lub telefonii mogą nie działać.</p>
+      <p>Android jest znakiem towarowym Google LLC.</p>
+      <p>Robot Androida na ikonie został odtworzony lub zmodyfikowany na podstawie utworu stworzonego i udostępnionego przez Google i jest używany zgodnie z warunkami licencji Creative Commons Uznanie autorstwa 3.0.</p>
+    </description>
+    <description xml:lang="pt-BR">
+      <p>O APK Starter executa um único aplicativo Android a partir do arquivo APK na área de trabalho Linux. Ele se baseia no Android Translation Layer (ATL) e traduz as chamadas do aplicativo para GTK, Wayland e as bibliotecas Linux habituais, em vez de executar um sistema Android completo.</p>
+      <ul>
+        <li>Traga seu próprio APK: abra-o, clique duas vezes nele ou adicione-o ao menu de aplicativos.</li>
+        <li>Uma pequena janela lista seus aplicativos com ícone, versão e tamanho dos dados; a partir dela você pode iniciá-los, desinstalá-los ou apagar os dados deles.</li>
+        <li>Cada aplicativo tem sua própria pasta de dados.</li>
+        <li>Os apps podem ler e gravar sua pasta Downloads e ler, mas não alterar, suas pastas Imagens, Músicas e Vídeos, por exemplo para a própria galeria ou o próprio player de música.</li>
+        <li>O Debug grava um app para descobrir por que ele não funciona; o arquivo é limpo de dados pessoais.</li>
+      </ul>
+      <p>Nenhum aplicativo está incluído e nenhum serviço do Google é fornecido. Aplicativos que precisam do Google Play Services, Jetpack Compose, código nativo somente para ARM, câmera, Bluetooth ou telefonia podem não funcionar.</p>
+      <p>Android é uma marca registrada da Google LLC.</p>
+      <p>O robô do Android no ícone é reproduzido ou modificado a partir de um trabalho criado e compartilhado pelo Google e usado de acordo com os termos da licença Creative Commons Atribuição 3.0.</p>
+    </description>
+    <description xml:lang="ru">
+      <p>APK Starter запускает отдельное Android-приложение из его APK-файла на рабочем столе Linux. Он основан на Android Translation Layer (ATL) и преобразует вызовы приложения в вызовы GTK, Wayland и обычных библиотек Linux вместо запуска полноценной системы Android.</p>
+      <ul>
+        <li>Используйте свой APK: откройте его, дважды щёлкните по нему или добавьте в меню приложений.</li>
+        <li>Небольшое окно показывает ваши приложения со значком, версией и размером данных; оттуда их можно запустить, удалить или очистить их данные.</li>
+        <li>У каждого приложения своя папка данных.</li>
+        <li>Приложения могут читать и записывать вашу папку «Загрузки» и читать, но не изменять ваши папки «Изображения», «Музыка» и «Видео», например для собственной галереи или музыкального проигрывателя.</li>
+        <li>Debug записывает приложение, чтобы выяснить, почему оно не работает; архив очищен от личных данных.</li>
+      </ul>
+      <p>Приложения не входят в комплект, сервисы Google не предоставляются. Приложения, которым нужны сервисы Google Play, Jetpack Compose, нативный код только для ARM, камера, Bluetooth или телефония, могут не работать.</p>
+      <p>Android является товарным знаком Google LLC.</p>
+      <p>Робот Android на значке воспроизведён или изменён на основе произведения, созданного и распространяемого Google, и используется в соответствии с условиями лицензии Creative Commons Attribution 3.0.</p>
+    </description>
+    <description xml:lang="uk">
+      <p>APK Starter запускає окремий Android-застосунок з його APK-файлу на робочому столі Linux. Він побудований на Android Translation Layer (ATL) і перетворює виклики застосунку на виклики GTK, Wayland та звичайних бібліотек Linux замість запуску повної системи Android.</p>
+      <ul>
+        <li>Використовуйте власний APK: відкрийте його, двічі клацніть на ньому або додайте до меню застосунків.</li>
+        <li>Невелике вікно показує ваші застосунки зі значком, версією та розміром даних; звідти їх можна запустити, видалити або очистити їхні дані.</li>
+        <li>Кожен застосунок має власну теку даних.</li>
+        <li>Застосунки можуть читати й записувати вашу теку «Завантаження» та читати, але не змінювати ваші теки «Зображення», «Музика» і «Відео», наприклад для власної галереї чи музичного програвача.</li>
+        <li>Debug записує застосунок, щоб з&apos;ясувати, чому він не працює; архів очищено від особистих даних.</li>
+      </ul>
+      <p>Застосунки не постачаються, сервіси Google не надаються. Застосунки, яким потрібні сервіси Google Play, Jetpack Compose, нативний код лише для ARM, камера, Bluetooth або телефонія, можуть не працювати.</p>
+      <p>Android є торговельною маркою Google LLC.</p>
+      <p>Робота Android на значку відтворено або змінено на основі твору, створеного й поширеного Google, і використано відповідно до умов ліцензії Creative Commons Attribution 3.0.</p>
+    </description>
+    <description xml:lang="zh-Hans-CN">
+      <p>APK Starter 可在 Linux 桌面上从 APK 文件运行单个 Android 应用。它基于 Android Translation Layer (ATL)，将应用的调用转换为对 GTK、Wayland 和常见 Linux 库的调用，而无需运行完整的 Android 系统。</p>
+      <ul>
+        <li>自备 APK：打开它、双击它，或将其添加到应用程序菜单。</li>
+        <li>一个小窗口列出您的应用及其图标、版本和数据大小；可在其中启动、卸载应用或删除其数据。</li>
+        <li>每个应用都有自己的数据文件夹。</li>
+        <li>应用可以读写你的下载文件夹，并可以读取但不能更改你的图片、音乐和视频文件夹，例如用于其自带的图库或音乐播放器。</li>
+        <li>Debug 会记录应用，以查明它无法运行的原因；归档已清除个人数据。</li>
+      </ul>
+      <p>不包含任何应用，也不提供 Google 服务。需要 Google Play 服务、Jetpack Compose、仅限 ARM 的原生代码、摄像头、蓝牙或电话功能的应用可能无法运行。</p>
+      <p>Android 是 Google LLC 的商标。</p>
+      <p>图标中的 Android 机器人是根据 Google 创作和分享的作品复制或修改而成，并依照知识共享署名 3.0 许可协议中所述的条款使用。</p>
+    </description>
+    <developer id="io.github.jimbambuli">
+      <name>Jimbambuli</name>
+    </developer>
+    <developer_name>Jimbambuli</developer_name>
+    <launchable type="desktop-id">io.github.Jimbambuli.ApkStarter.desktop</launchable>
+    <icon type="cached" width="48" height="48">io.github.Jimbambuli.ApkStarter.png</icon>
+    <icon type="cached" width="64" height="64">io.github.Jimbambuli.ApkStarter.png</icon>
+    <icon type="cached" width="64" height="64" scale="2">io.github.Jimbambuli.ApkStarter.png</icon>
+    <icon type="cached" width="128" height="128">io.github.Jimbambuli.ApkStarter.png</icon>
+    <icon type="cached" width="128" height="128" scale="2">io.github.Jimbambuli.ApkStarter.png</icon>
+    <icon type="stock">io.github.Jimbambuli.ApkStarter</icon>
+    <url type="homepage">https://github.com/Jimbambuli/apk-starter</url>
+    <url type="bugtracker">https://github.com/Jimbambuli/apk-starter/issues</url>
+    <categories>
+      <category>Utility</category>
+    </categories>
+    <provides>
+      <mediatype>application/vnd.android.package-archive</mediatype>
+    </provides>
+    <screenshots>
+      <screenshot type="default">
+        <caption>The app list with three free apps from F-Droid</caption>
+        <caption xml:lang="cs">Seznam aplikací se třemi svobodnými aplikacemi z F-Droid</caption>
+        <caption xml:lang="de">Die App-Liste mit drei freien Apps aus F-Droid</caption>
+        <caption xml:lang="es">La lista de aplicaciones con tres aplicaciones libres de F-Droid</caption>
+        <caption xml:lang="fr">La liste des applications avec trois applications libres de F-Droid</caption>
+        <caption xml:lang="it">L’elenco delle app con tre app libere da F-Droid</caption>
+        <caption xml:lang="ja">F-Droid の 3 つの自由なアプリが並んだアプリ一覧</caption>
+        <caption xml:lang="nl">De applijst met drie vrije apps van F-Droid</caption>
+        <caption xml:lang="pl">Lista aplikacji z trzema wolnymi aplikacjami z F-Droid</caption>
+        <caption xml:lang="pt-BR">A lista de aplicativos com três aplicativos livres do F-Droid</caption>
+        <caption xml:lang="ru">Список приложений с тремя свободными приложениями из F-Droid</caption>
+        <caption xml:lang="uk">Список застосунків із трьома вільними застосунками з F-Droid</caption>
+        <caption xml:lang="zh-Hans-CN">应用列表，其中有三个来自 F-Droid 的自由应用</caption>
+        <image type="source" width="1052" height="807">https://jimbambuli.github.io/apk-starter/screenshot.png</image>
+      </screenshot>
+    </screenshots>
+    <keywords>
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+    </keywords>
+    <keywords xml:lang="cs">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Aplikace</keyword>
+    </keywords>
+    <keywords xml:lang="de">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Anwendung</keyword>
+    </keywords>
+    <keywords xml:lang="es">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Aplicación</keyword>
+    </keywords>
+    <keywords xml:lang="fr">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Application</keyword>
+    </keywords>
+    <keywords xml:lang="it">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Applicazione</keyword>
+    </keywords>
+    <keywords xml:lang="ja">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>アプリ</keyword>
+      <keyword>アプリケーション</keyword>
+    </keywords>
+    <keywords xml:lang="nl">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Toepassing</keyword>
+    </keywords>
+    <keywords xml:lang="pl">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Aplikacja</keyword>
+    </keywords>
+    <keywords xml:lang="pt-BR">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Aplicativo</keyword>
+    </keywords>
+    <keywords xml:lang="ru">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Приложение</keyword>
+      <keyword>Программа</keyword>
+    </keywords>
+    <keywords xml:lang="uk">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>Застосунок</keyword>
+      <keyword>Програма</keyword>
+    </keywords>
+    <keywords xml:lang="zh-CN">
+      <keyword>Android</keyword>
+      <keyword>APK</keyword>
+      <keyword>App</keyword>
+      <keyword>应用</keyword>
+      <keyword>安卓</keyword>
+    </keywords>
+    <releases>
+      <release type="stable" version="0.9.4" timestamp="1795305600"/>
+    </releases>
+    <content_rating type="oars-1.1"/>
+    <bundle type="flatpak" runtime="org.gnome.Platform/x86_64/51" sdk="org.gnome.Sdk/x86_64/51">app/io.github.Jimbambuli.ApkStarter/x86_64/stable</bundle>
+  </component>
+</components>
