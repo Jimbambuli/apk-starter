@@ -41,6 +41,33 @@ public class Main extends Activity {
         setContentView(l);
     }
 
+    interface Probe { Object get() throws Exception; }
+    void probe(String what, Probe p) {
+        String r;
+        try { Object o = p.get(); r = String.valueOf(o instanceof int[] ? java.util.Arrays.toString((int[]) o) : o); }
+        catch (Throwable e) { r = e.getClass().getSimpleName(); }
+        log("service " + what + " = " + r);
+    }
+    /** Typical first calls of apps on system services (services without hardware must not make them fail). */
+    void probeServices() {
+        probe("uimode.getCurrentModeType", () -> ((android.app.UiModeManager) getSystemService(UI_MODE_SERVICE)).getCurrentModeType());
+        probe("uimode.getNightMode", () -> ((android.app.UiModeManager) getSystemService(UI_MODE_SERVICE)).getNightMode());
+        probe("vibrator.hasVibrator", () -> ((android.os.Vibrator) getSystemService(VIBRATOR_SERVICE)).hasVibrator());
+        probe("vibrator.vibrate", () -> { ((android.os.Vibrator) getSystemService(VIBRATOR_SERVICE)).vibrate(android.os.VibrationEffect.createOneShot(20, 255)); return "ok"; });
+        probe("vibrator_manager.getVibratorIds", () -> ((android.os.VibratorManager) getSystemService(VIBRATOR_MANAGER_SERVICE)).getVibratorIds());
+        probe("connectivity.getActiveNetwork", () -> ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetwork());
+        probe("connectivity.getActiveNetworkInfo", () -> ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetworkInfo());
+        probe("connectivity.registerDefaultNetworkCallback", () -> { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE))
+                .registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback()); return "ok"; });
+        probe("connectivity.isActiveNetworkMetered", () -> ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).isActiveNetworkMetered());
+        probe("accessibility.isEnabled", () -> ((android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE)).isEnabled());
+        probe("accessibility.isTouchExplorationEnabled", () -> ((android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE)).isTouchExplorationEnabled());
+        probe("autofill.isEnabled", () -> ((android.view.autofill.AutofillManager) getSystemService(android.view.autofill.AutofillManager.class)).isEnabled());
+        probe("textservices", () -> getSystemService(TEXT_SERVICES_MANAGER_SERVICE));
+        probe("content_capture", () -> getSystemService(android.view.contentcapture.ContentCaptureManager.class));
+        probe("netstats", () -> getSystemService(NETWORK_STATS_SERVICE));
+    }
+
     @Override protected void onStart() { super.onStart(); log("onStart"); }
 
     @Override protected void onResume() {
@@ -65,6 +92,7 @@ public class Main extends Activity {
         } catch (RuntimeException e) { log("provider query failed " + e); }
         try { cr.query(android.net.Uri.parse("content://org.wegc.prov.private/x"), null, null, null, null); log("provider private: opened (unexpected)"); }
         catch (SecurityException e) { log("provider private: SecurityException"); }
+        probeServices();
         log("onResume wall " + System.currentTimeMillis());
     }
 }
