@@ -11,7 +11,7 @@ PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/2
 SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
-  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
+  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$S/android.jar -d $W/cls \
@@ -25,6 +25,14 @@ build() {
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
+  # codec side of app processes: MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives (FFmpeg, VA-API), output to
+  # the window layer's Surfaces (EGL/GLES, dmabuf import); ANativeWindow from AOSP's nativewindow headers
+  local NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)="
+  NW="$NW -I$X/frameworks/native/libs/nativewindow/include -I$X/frameworks/native/libs/nativebase/include -I$X/system/core/libcutils/include"
+  NW="$NW -I$X/system/core/libsystem/include -I$X/frameworks/native/libs/arect/include"
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
+    -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_c2.c $R/broker/jni/media_render.c $R/broker/jni/media_jni.c \
+    $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
   cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
@@ -38,7 +46,7 @@ build() {
   cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
-  # MediaPlayer.<clinit> loads media_jni; its natives come from libwegc_audio (registered when the app starts)
+  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audio/libwegc_media (registered when the app starts)
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only
