@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item android:id="@+id/sort" android:title="@string/sort">
+        <menu>
+            <group android:checkableBehavior="single">
+                <item android:id="@+id/sort_name" android:checked="true" android:title="@string/sort_name" />
+                <item android:id="@+id/sort_installed" android:title="@string/sort_installed" />
+                <item android:id="@+id/sort_started" android:title="@string/sort_started" />
+            </group>
+        </menu>
+    </item>
+    <item android:id="@+id/get_apps" android:title="@string/get_apps" app:showAsAction="never" />
+    <item android:id="@+id/microg" android:title="@string/setup_microg" app:showAsAction="never" />
+    <item android:id="@+id/about" android:title="@string/about" app:showAsAction="never" />
+</menu>
