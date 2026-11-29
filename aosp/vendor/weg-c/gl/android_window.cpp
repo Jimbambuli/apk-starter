@@ -6,6 +6,8 @@
 #include <EGL/eglext.h>
 #include <GLES/gl.h>
 #include <dlfcn.h>
+#include <map>
+#include <mutex>
 #include <system/window.h>
 
 void* wegc_gl_sym(const char* name);
@@ -33,6 +35,27 @@ EGLDisplay eglGetDisplay(EGLNativeDisplayType d) {
         }
     }
     return real(d);
+}
+// As Android's libEGL (egl_display_t): eglInitialize/eglTerminate are reference counted per display. hwui and an app's
+// GLSurfaceView share the window layer's display; Mesa would terminate it for both on the app's eglTerminate (hwui then
+// aborts with EGL_NOT_INITIALIZED).
+static std::mutex sInitMu;
+static std::map<EGLDisplay, int> sInitCount;
+EGLBoolean eglInitialize(EGLDisplay dpy, EGLint* major, EGLint* minor) {
+    static auto real = reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLint*, EGLint*)>(wegc_gl_sym("eglInitialize"));
+    EGLBoolean r = real(dpy, major, minor);
+    if (r) { std::lock_guard<std::mutex> l(sInitMu); sInitCount[dpy]++; }
+    return r;
+}
+EGLBoolean eglTerminate(EGLDisplay dpy) {
+    static auto real = reinterpret_cast<EGLBoolean (*)(EGLDisplay)>(wegc_gl_sym("eglTerminate"));
+    {
+        std::lock_guard<std::mutex> l(sInitMu);
+        auto i = sInitCount.find(dpy);
+        if (i != sInitCount.end() && --i->second > 0) return EGL_TRUE;
+        if (i != sInitCount.end()) sInitCount.erase(i);
+    }
+    return real(dpy);
 }
 EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint* attribs) {
     static auto real = reinterpret_cast<EGLSurface (*)(EGLDisplay, EGLConfig, EGLNativeWindowType, const EGLint*)>(
