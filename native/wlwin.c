@@ -57,6 +57,7 @@ struct win {
     struct zxdg_toplevel_decoration_v1 *deco; struct wp_fractional_scale_v1 *fs; struct wp_viewport *vp;
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
+    int32_t vp_w, vp_h; uint8_t kept; // GPU path: viewport size set; role objects gone, wl_surface kept (nUnmap)
     struct win *next;
 };
 static struct win *wins, *tick_win, *ptr_win;
@@ -652,6 +653,8 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
 }
 
 static struct win *new_win(int32_t id, uint8_t role) {
+    struct win *k = find_win(id);
+    if (k && k->kept) { k->kept = 0; k->role = role; k->configured = k->mapped = 0; return k; } // GPU path: EGL window stays on it
     struct win *w = calloc(1, sizeof *w);
     w->id = id; w->role = role;
     w->s = wl_compositor_create_surface(comp);
@@ -822,6 +825,34 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     wl_display_flush(dpy);
 }
 
+// GPU path: hide a popup/subsurface without destroying its wl_surface (Mesa's wl_egl_window of hwui's EGL surface
+// lives on it); the next nPopup/nSub with this id gives the same wl_surface its role again.
+static void nUnmap(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c;
+    struct win *w = find_win(id);
+    if (!w || w->role == ROLE_TOPLEVEL) return;
+    if (tick_win == w) tick_win = NULL;
+    if (ptr_win == w) ptr_win = NULL;
+    if (w->pp) { xdg_popup_destroy(w->pp); w->pp = NULL; }
+    if (w->sub) { wl_subsurface_destroy(w->sub); w->sub = NULL; }
+    if (w->xs) { xdg_surface_destroy(w->xs); w->xs = NULL; }
+    wl_surface_attach(w->s, NULL, 0, 0);
+    wl_surface_commit(w->s);
+    w->kept = 1; w->configured = w->mapped = 0;
+    wl_display_flush(dpy);
+}
+// GPU path: Mesa attaches and commits the buffers (RenderThread); the window layer only sets the logical size
+// (wp_viewport destination, applied with Mesa's next commit) and makes the window the vsync source.
+static void nGpuWindow(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
+    (void)env; (void)c;
+    struct win *x = find_win(id);
+    if (!x) return;
+    if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
+    x->mapped = 1;
+    if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
+    wl_display_flush(dpy);
+}
+
 static jint nOpen(JNIEnv *env, jclass c) {
     (void)c;
     cur_env = env;
@@ -974,6 +1005,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSolid", "(IIIIIII)I", (void *)nSolid},
         {"nPresent", "(ILjava/nio/ByteBuffer;IIIII)J", (void *)nPresent},
         {"nDestroy", "(I)V", (void *)nDestroy},
+        {"nUnmap", "(I)V", (void *)nUnmap},
+        {"nGpuWindow", "(III)V", (void *)nGpuWindow},
         {"nStats", "()[I", (void *)nStats},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},

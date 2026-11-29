@@ -81,6 +81,7 @@ final class WindowLayer {
         int reqW = -1, reqH = -1;
         boolean visible, created, drawHooked, focused;
         long sc, bbq; ImageReader ir, oldIr; boolean surfaceHanded;
+        long egl; Surface gs; int bw, bh;   // GPU path: native EGL window, its Java Surface, buffer size
         final ArrayList<Consumer<SurfaceControl.Transaction>> sync = new ArrayList<>();
         int frames, dropped; long firstFrameNs;
         long pollUntil;
@@ -98,23 +99,35 @@ final class WindowLayer {
     static Wnd focused;
 
     // ---------------------------------------------------------------- start
-    static void open() {
-        main = new android.os.Handler(android.os.Looper.getMainLooper());
+    static void open() { connect(); attachLooper(); }
+
+    /** Wayland connection, output size/scale (the display), keymap. Any thread, before the main Looper exists. */
+    static void connect() {
         int ep = Win.nOpen();
         if (ep < 0) throw new IllegalStateException("no wayland display");
         A3.epPfd = android.os.ParcelFileDescriptor.adoptFd(ep); // keep reachable: its finalizer would close the epoll fd (probe b)
-        android.os.Looper.myQueue().addOnFileDescriptorEventListener(A3.epPfd.getFileDescriptor(),
-                android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT,
-                (f, ev) -> { Win.nDispatch(); return android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT; });
         int[] o = Win.nOutput();
         outW = o[0] > 0 ? o[0] : 1280; outH = o[1] > 0 ? o[1] : 800; outScale = Math.max(1, o[3]);
         A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale + " refresh " + o[2] + " mHz");
+    }
+
+    /** Wayland events on the main Looper (main thread). App processes started by the broker: ActivityThread.main
+     *  prepares that Looper, so this runs with the process's first openSession (ViewRootImpl, main thread). */
+    static void attachLooper() {
+        if (main != null) return;
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("not on the main thread");
+        main = new android.os.Handler(android.os.Looper.getMainLooper());
+        android.os.Looper.myQueue().addOnFileDescriptorEventListener(A3.epPfd.getFileDescriptor(),
+                android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT,
+                (f, ev) -> { Win.nDispatch(); return android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT; });
+        Win.nDispatch();   // events that arrived before
     }
 
     static int globalDensity() { return 160 * outScale; }
 
     /** IWindowManager.openSession: the IWindowSession of this process. */
     static IWindowSession session() {
+        attachLooper();
         final android.os.Binder b = new android.os.Binder();
         return (IWindowSession) java.lang.reflect.Proxy.newProxyInstance(WindowLayer.class.getClassLoader(), new Class<?>[] {IWindowSession.class}, (o, m, a) -> {
             String n = m.getName();
@@ -301,7 +314,8 @@ final class WindowLayer {
     static void hide(Wnd w) {
         if (w.role == TOPLEVEL || !w.created) return;
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); w.dimId = 0; }
-        Win.nDestroy(w.id); w.created = false;
+        if (w.egl != 0) Win.nUnmap(w.id); else Win.nDestroy(w.id);   // GPU: hwui's EGL window stays on the wl_surface
+        w.created = false;
         refocus();
     }
 
@@ -311,7 +325,9 @@ final class WindowLayer {
         A3.log("WIN remove " + w.name() + " frames=" + w.frames + " dropped=" + w.dropped);
         byId.remove(w.id); bySc.remove(w.sc); byBbq.remove(w.bbq);
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); }
-        if (w.created) Win.nDestroy(w.id);
+        boolean surf = w.created || w.egl != 0;
+        if (w.gs != null) { w.gs.release(); w.gs = null; w.egl = 0; }   // wl_egl_window before its wl_surface
+        if (surf) Win.nDestroy(w.id);
         w.task.stack.remove(w);
         if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); }
         if (w.ir != null) w.ir.close();
@@ -331,6 +347,13 @@ final class WindowLayer {
         Wnd w = bySc.get(sc);
         if (w == null) return;
         w.bbq = bbq; byBbq.put(bbq, w);
+        if (Gpu.ON) {
+            if (w.bw == width && w.bh == height) return;
+            A3.log("WIN " + w.id + " buffer " + width + "x" + height + " (GPU" + (w.bw > 0 ? ", was " + w.bw + "x" + w.bh : "") + ")");
+            w.bw = width; w.bh = height;
+            if (w.egl != 0) { Gpu.resize(w.egl, width, height); Win.nGpuWindow(w.id, w.task.logical(width), w.task.logical(height)); }
+            return;
+        }
         if (w.ir != null && w.ir.getWidth() == width && w.ir.getHeight() == height) return;
         A3.log("WIN " + w.id + " buffer " + width + "x" + height + (w.ir != null ? " (was " + w.ir.getWidth() + "x" + w.ir.getHeight() + ")" : ""));
         ImageReader old = w.ir;
@@ -351,6 +374,18 @@ final class WindowLayer {
 
     static Surface bbqSurface(long bbq) {
         Wnd w = byBbq.get(bbq);
+        if (Gpu.ON && w != null) {
+            if (w.gs == null) {
+                long p = w.created ? Gpu.create(w.id, Math.max(1, w.bw), Math.max(1, w.bh)) : 0;
+                if (p == 0) { A3.log("WIN " + w.name() + ": no EGL window (created=" + w.created + ")"); return null; }
+                try { w.gs = Gpu.surface(p); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+                w.egl = p;
+                A3.log("WIN " + w.id + " EGL window " + w.bw + "x" + w.bh);
+            }
+            Win.nGpuWindow(w.id, w.task.logical(w.bw), w.task.logical(w.bh));
+            w.surfaceHanded = true;
+            return w.gs;
+        }
         if (w == null || w.ir == null) return null;
         w.surfaceHanded = true;
         return w.ir.getSurface();
@@ -387,7 +422,7 @@ final class WindowLayer {
                     android.graphics.HardwareRenderer tr = (android.graphics.HardwareRenderer) trf.get(ai);
                     if (tr != null) tr.setFrameCompleteCallback(() -> main.post(() -> collect(w)));
                     else main.post(() -> collect(w));   // software draw: unlockCanvasAndPost has queued the buffer
-                    poll(w);
+                    if (!Gpu.ON) poll(w);   // GPU: Mesa commits RenderThread frames itself
                 } catch (IllegalAccessException e) { throw new RuntimeException(e); }
             });
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
@@ -416,6 +451,7 @@ final class WindowLayer {
     interface FrameListener { void onFrame(Wnd w, long availNs, long copyNs); }
 
     static void collect(Wnd w) {
+        if (Gpu.ON) { collectGpu(w); return; }
         if (!byClient.containsKey(w.client.asBinder()) || w.ir == null) return;
         long t0 = System.nanoTime();
         Image img = w.ir.acquireNextImage();   // one image per completed frame (acquireLatestImage loops forever on the host BufferQueue)
@@ -435,6 +471,19 @@ final class WindowLayer {
         for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
         w.sync.clear();
         if (copy >= 0 && frameListener != null) frameListener.onFrame(w, t0, copy);
+    }
+
+    /** GPU path: hwui has swapped (eglSwapBuffers, Mesa committed the dmabuf on the wl_surface): count, release syncs. */
+    static void collectGpu(Wnd w) {
+        if (!byClient.containsKey(w.client.asBinder()) || w.egl == 0) return;
+        long t0 = System.nanoTime();
+        if (w.created) {
+            Win.nGpuWindow(w.id, w.task.logical(w.bw), w.task.logical(w.bh));
+            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh)); }
+        }
+        for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
+        w.sync.clear();
+        if (w.created && frameListener != null) frameListener.onFrame(w, t0, 0);
     }
 
     // ---------------------------------------------------------------- toplevel events

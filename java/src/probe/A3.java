@@ -70,6 +70,7 @@ public final class A3 {
                         if (x instanceof com.android.internal.os.IResultReceiver) ((com.android.internal.os.IResultReceiver) x).send(0, null);
                     if (m.getName().equals("getDisplayInfo")) return displayInfo();
                     if (m.getName().equals("getDisplayIds")) return new int[] {0};
+                    if (m.getName().equals("getOverlaySupport")) return android.hardware.OverlayProperties.getDefault(); // no HW overlays
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)

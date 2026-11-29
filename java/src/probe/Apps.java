@@ -25,7 +25,11 @@ final class Apps {
     static final Map<IBinder, Object> records = new HashMap<>();   // token -> ActivityThread.ActivityClientRecord
     static int ident;
 
-    static boolean isActivity(IBinder token) { return records.containsKey(token); }
+    static boolean isActivity(IBinder token) {
+        if (records.containsKey(token)) return true;
+        ActivityThread t = ActivityThread.currentActivityThread();   // broker-started app: ActivityThread's own records
+        return at == null && t != null && t.getActivity(token) != null;
+    }
 
     /** As handleBindApplication: ApplicationInfo of the APK, its LoadedApk, the Application from makeApplicationInner. */
     static android.app.Application init(ActivityThread thread, String apk, String pkg) throws ReflectiveOperationException {
@@ -106,6 +110,13 @@ final class Apps {
 
     /** Activity.finish / desktop close -> the destroy transaction (pause, stop, destroy; the window is removed). */
     static void finish(IBinder token) {
+        if (at == null) {   // broker-started app: Activity.finish -> IActivityClientController.finishActivity (broker)
+            WindowLayer.main.post(() -> {
+                android.app.Activity a = ActivityThread.currentActivityThread().getActivity(token);
+                if (a != null) { A3.log("APP close -> finish " + a.getComponentName()); a.finish(); }
+            });
+            return;
+        }
         WindowLayer.main.post(() -> {
             Object r = records.remove(token);
             if (r == null) return;
