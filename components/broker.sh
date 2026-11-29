@@ -7,9 +7,11 @@ AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
 CONN=$X/out/soong/.intermediates/packages/modules/Connectivity/framework/framework-connectivity.impl/android_common_apex31/combined/framework-connectivity.jar
 # PulseAudio client headers (not installed on the build machine): those of the Flatpak SDK (architecture independent)
 PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
+# OpenSL ES: the ATL fork's libopensles-standalone (AOSP wilhelm, SDL audio), source tarball of commit 4f97c5c (fix-r1)
+SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
-  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
+  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$S/android.jar -d $W/cls \
@@ -28,6 +30,12 @@ build() {
   cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
     -l:libpulse.so.0 -ldl -lpthread
   cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/broker/jni/aaudio_test.c -ldl -lm
+  # OpenSL ES (libOpenSLES.so for native code of apps; SDL takes the PulseAudio socket); sles_test: test tool of sys.sh
+  local SB=$BUILD/opensles-$ARCH
+  [ -d $SB ] || JAVA_HOME=$JDK PATH=$JDK/bin:$PATH meson setup $SB $SLES_SRC > $LOG.sles-setup
+  nice -n 19 ninja -C $SB -j 10 > $LOG.sles
+  cp -P $SB/libOpenSLES.so $SB/libOpenSLES.so.1 $SB/libOpenSLES.so.1.0.1 $OUT/
+  cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
   # MediaPlayer.<clinit> loads media_jni; its natives come from libwegc_audio (registered when the app starts)
