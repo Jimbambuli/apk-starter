@@ -18,7 +18,8 @@ public class Prov extends ContentProvider {
         return c;
     }
     @Override public Bundle call(String method, String arg, Bundle extras) {
-        Bundle b = new Bundle(); b.putString("reply", method + "/" + arg + " from uid " + Binder.getCallingUid()); return b;
+        Bundle b = new Bundle(); b.putString("reply", method + "/" + arg + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid()
+                + " (own pid " + android.os.Process.myPid() + ")"); return b;
     }
     @Override public String getType(Uri uri) { return "vnd.android.cursor.item/vnd.wegc.answer"; }
     @Override public Uri insert(Uri uri, ContentValues v) { return null; }

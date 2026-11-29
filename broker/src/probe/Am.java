@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class Am {
     static final class Start {
-        long seq, t0; int callingUid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
     }
     /** Published content providers by authority (ActivityManagerService: ProviderMap of ContentProviderRecords). */
@@ -105,7 +105,7 @@ final class Am {
                 Start s = PENDING.get(seq);
                 D.log("broker: attachApplication seq " + seq + " from pid " + pid + " uid " + uid + " (cleared: uid "
                         + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ")");
-                if (s == null || s.pkg.uid != uid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid);
+                if (s == null || s.pkg.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
                 Configuration cfg = config();
@@ -293,11 +293,21 @@ final class Am {
         }
     }
 
-    /** New app process: own sandbox with the app's uid, its socket and data dir (broker/box.sh app). */
+    /** Pids of app processes: each app has its own pid namespace (it does not see the host's processes) in which it is
+     *  this process (unique, as Android pids are). Never the broker's own pid (checkComponentPermission: MY_PID). */
+    static final java.util.concurrent.atomic.AtomicInteger NEXT_PID = new java.util.concurrent.atomic.AtomicInteger(4000);
+    static int nextPid() {
+        int p;
+        while ((p = NEXT_PID.getAndIncrement()) == android.os.Process.myPid()) {}
+        return p;
+    }
+
+    /** New app process: own sandbox with the app's uid, its socket and data dir, own pid namespace (broker/box.sh app). */
     static void startProcess(Start s) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN");
+        s.pid = nextPid();
         ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
-                String.valueOf(s.pkg.uid), String.valueOf(s.seq));
+                String.valueOf(s.pkg.uid), String.valueOf(s.seq), String.valueOf(s.pid));
         pb.redirectErrorStream(true).redirectOutput(new File(run + "/apps/" + s.pkg.name + ".log"));
         pb.start();
     }

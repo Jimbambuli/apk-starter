@@ -90,6 +90,21 @@ public class Main extends Activity {
             return c != null && c.moveToFirst() ? c.getString(0) + "=" + c.getInt(1) + " caller " + c.getInt(2) : "none"; } });
         probe("provider call", () -> { Bundle r = cr.call(android.net.Uri.parse("content://org.wegc.prov"), "ping", "x", null);
             return r != null ? r.getString("reply") : null; });
+        log("own pid " + android.os.Process.myPid() + " uid " + android.os.Process.myUid() + " processes visible "
+                + new java.io.File("/proc").list((d, n) -> n.matches("[0-9]+")).length);
+        // latency: call() on a provider in the broker (settings, one hop) and on the other app's (forwarded, two hops)
+        try (android.content.ContentProviderClient sc = cr.acquireContentProviderClient("settings");
+             android.content.ContentProviderClient pc = cr.acquireContentProviderClient("org.wegc.prov")) {
+            for (int round = 0; round < 2; round++) {   // round 0 warms up
+                long t0 = System.nanoTime();
+                for (int i = 0; i < 500; i++) sc.call("GET_system", "screen_off_timeout", null);
+                long t1 = System.nanoTime();
+                for (int i = 0; i < 500; i++) pc.call("ping", "x", null);
+                long t2 = System.nanoTime();
+                if (round == 1) log("latency call us: broker " + (t1 - t0) / 500000 + "." + (t1 - t0) / 50000 % 10
+                        + " forwarded " + (t2 - t1) / 500000 + "." + (t2 - t1) / 50000 % 10);
+            }
+        } catch (Exception e) { log("latency: " + e); }
         try { cr.query(android.net.Uri.parse("content://org.wegc.prov.private/x"), null, null, null, null); log("provider private: opened (unexpected)"); }
         catch (SecurityException e) { log("provider private: SecurityException"); }
         probeServices();

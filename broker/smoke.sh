@@ -1,6 +1,8 @@
 #!/bin/bash
 # Broker smoke test on an assembled tree: broker, then the shell client "am" (PackageManager queries, permission checks,
-# latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume.
+# latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume. Checks
+# include a provider of a second app (org.wegc.prov: query/call forwarded by the broker with the caller's uid and pid) and
+# the apps' own pid namespaces (pids 4000, 4001 from the broker; only their own processes visible).
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
@@ -33,4 +35,7 @@ grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid
   && grep -q 'published provider org.wegc.prov (org.wegc.hello.Prov) from uid 10124' $O/broker.log \
   && grep -q 'provider private: SecurityException' $O/app.log \
   && grep -q 'service provider getType = vnd.android.cursor.item/vnd.wegc.answer' $O/app.log \
+  && grep -q 'service provider query = answer=42 caller 10123' $O/app.log \
+  && grep -q 'service provider call = ping/x from uid 10123 pid 4000 (own pid 4001)' $O/app.log \
+  && grep -q 'own pid 4000 uid 10123 processes visible [1-5]$' $O/app.log \
   && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log
