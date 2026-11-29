@@ -199,6 +199,11 @@ public final class A3 {
     static void rss() throws java.io.IOException {
         for (String l : Files.readAllLines(Paths.get("/proc/self/status")))
             if (l.startsWith("VmRSS") || l.startsWith("VmHWM") || l.startsWith("Threads")) log("RSS " + l.replaceAll("\\s+", " "));
+        // step 2: which GL driver is mapped (GPU path: Mesa EGL/gallium)
+        java.util.TreeSet<String> gl = new java.util.TreeSet<>();
+        for (String l : Files.readAllLines(Paths.get("/proc/self/maps")))
+            if (l.matches(".*/(libEGL[^/]*|libGLESv2[^/]*|libgallium[^/]*|[a-z0-9]+_dri\\.so|libwegc_gl\\.so|libvulkan_[^/]*)$")) gl.add(l.substring(l.lastIndexOf('/') + 1));
+        log("GL libraries mapped: " + (gl.isEmpty() ? "none" : String.join(" ", gl)));
     }
 
     public static void main(String[] a) throws Throwable {

@@ -112,7 +112,18 @@ diff -ruN fb-a/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp fb-b/libs/hwui/pipeli
 diff -ruN fb-a/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp fb-b/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
 --- a/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
 +++ b/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
-@@ -215,7 +215,11 @@
+@@ -140,6 +140,10 @@
+     } else {
+         LOG_ALWAYS_FATAL("Unsupported color type.");
+     }
++#ifndef __ANDROID__
++    // Weg C (host): Skia's N32 is BGRA here (SK_R32_SHIFT 16), the EGL window buffer (fbo 0) is RGBA8
++    if (colorType == kN32_SkColorType) colorType = kRGBA_8888_SkColorType;
++#endif
+ 
+     auto backendRT = GrBackendRenderTargets::MakeGL(frame.width(), frame.height(), 0,
+                                                     STENCIL_BUFFER_SIZE, fboInfo);
+@@ -215,7 +219,11 @@
  
  DeferredLayerUpdater* SkiaOpenGLPipeline::createTextureLayer() {
      mRenderThread.requireGlContext();
