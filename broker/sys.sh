@@ -1,0 +1,76 @@
+#!/bin/bash
+# System smoke test on an assembled tree (headless): org.wegc.systest checks network (ConnectivityManager from the host
+# network, DNS, HTTPS with the AOSP CA store), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz,
+# AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
+# Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
+# sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
+# Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
+# usage: sys.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{broker.log,app.log,summary.txt,out.raw}
+T=$1; O=$2
+[ -d $O ] && weg $O > /dev/null
+mkdir -p $O; O=$(readlink -f $O)
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8
+B=$WEGC_B P=org.wegc.systest
+mkdir -p $WEGC_RUN $WEGC_REG/$P $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
+cp $B/systest.apk $WEGC_REG/$P/base.apk
+echo "$P 10130 android.permission.RECORD_AUDIO=granted" > $WEGC_REG/packages.conf
+cat > $O/inner.sh <<IN
+export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
+echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
+pipewire > $O/pipewire.log 2>&1 & PW1=\$!; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!
+for i in \$(seq 100); do [ -S $O/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
+pactl load-module module-null-sink sink_name=out rate=48000 channels=1 > /dev/null
+mkfifo $O/mic.fifo
+pactl load-module module-pipe-source source_name=mic file=$O/mic.fifo format=s16le rate=48000 channels=1 > /dev/null
+pactl set-default-sink out; pactl set-default-source mic
+python3 -I -c "
+import math, struct, sys, time
+f = open('$O/mic.fifo', 'wb'); n = 0
+block = b''.join(struct.pack('<h', int(8000 * math.sin(2 * math.pi * 330 * i / 48000))) for i in range(4800))
+while True: f.write(block); f.flush(); time.sleep(0.1)
+" & MIC=\$!
+parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
+python3 -I $B/nmfake.py $O/nm.ctl > $O/nmfake.log 2>&1 & NM=\$!
+for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
+export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log) WEGC_PULSE=$O/xdg/pulse/native
+bash $B/box.sh broker 2> $O/broker.log & BP=\$!
+for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+bash $B/box.sh am $P 1 headless 2> $O/am.log
+AL=$WEGC_RUN/apps/$P.log
+for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
+# network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
+for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
+kill \$REC \$MIC \$NM \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
+IN
+nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
+cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
+python3 -I -c "
+import numpy as np, sys
+a = np.fromfile('$O/out.raw', dtype='<i2').astype(float)
+r = 48000; seg = []
+for i in range(0, len(a) - r // 10, r // 10):        # 100 ms blocks: dominant frequency of the loud ones
+    b = a[i:i + r // 10]
+    if np.sqrt((b * b).mean()) < 500: continue
+    f = int(round(np.argmax(np.abs(np.fft.rfft(b))) * 10))
+    if not seg or seg[-1][0] != f: seg.append([f, 1])
+    else: seg[-1][1] += 1
+print('OUT ' + ' '.join('%dHz*%d' % (f, n) for f, n in seg if n >= 3))
+" > $O/out.txt 2>&1
+{ grep -E '^D broker: (net|audio|job|alarm)|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -40; grep -E 'SYS |FATAL|Exception|UnsatisfiedLink|Caused by' $O/app.log | grep -v Aconfig | head -80
+  cat $O/out.txt; } | cut -c1-300 > $O/summary.txt
+grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
+  && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
+  && grep -q 'SYS net callback onAvailable' $O/app.log \
+  && grep -q 'SYS net callback onCapabilitiesChanged wifi=true ethernet=false internet=true validated=true notMetered=false' $O/app.log \
+  && grep -q 'SYS net callback onLost' $O/app.log \
+  && grep -q 'SYS audio track wrote 72000' $O/app.log \
+  && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
+  && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \
+  && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
+  && grep -q 'OUT .*440Hz.*660Hz.*880Hz' $O/out.txt \
+  && grep -q 'SYS jobs job 7 started' $O/app.log \
+  && grep -q 'SYS jobs alarm fired count 1' $O/app.log

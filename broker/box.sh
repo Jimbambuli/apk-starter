@@ -51,6 +51,12 @@ case $role in
     ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
     args=(broker /data/app $R/sock)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
+    # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
+    sb=${WEGC_SYSTEM_BUS:-unix:path=/run/dbus/system_bus_socket}; sp=${sb#unix:path=}; sp=${sp%%,*}
+    [ -S "$sp" ] && ex+=(--bind $sp /run/wegc/system_bus_socket --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/wegc/system_bus_socket)
+    # what box.sh app binds into apps has to exist in here too (apps are started from inside this sandbox)
+    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
@@ -72,6 +78,14 @@ case $role in
     # the app dies with the broker (as apps with system_server): bwrap's --die-with-parent does not reach this outer
     # bwrap here (its sandbox dies with it); the broker starts apps from one long-lived thread (signal on thread exit)
     PD=(setpriv --pdeathsig KILL)
+    # name resolution as for any desktop program: /etc/resolv.conf often points into /run (systemd-resolved; that
+    # directory also holds its varlink socket for nss-resolve)
+    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    # CA certificates of the AOSP tree where conscrypt and the network security config look first (updatable apex dir)
+    ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
+    # sound: the desktop's PulseAudio-protocol socket (PipeWire: pipewire-pulse), as Flatpak's --socket=pulseaudio;
+    # only when the launcher names it (WEGC_PULSE), never guessed from the environment
+    [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE /run/wegc/pulse/native --setenv PULSE_SERVER unix:/run/wegc/pulse/native)
     # only the compositor socket of the desktop
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   *) echo "box.sh: role?"; exit 2;;

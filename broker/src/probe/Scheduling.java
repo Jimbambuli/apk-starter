@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-/** AlarmManager ("alarm") and JobScheduler ("jobscheduler") of the broker. */
+/** AlarmManager ("alarm") and AppWidgetService ("appwidget") of the broker (JobScheduler: Jobs). */
 final class Scheduling {
     static final java.util.concurrent.ScheduledExecutorService TIMER =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "alarm"));
@@ -106,57 +106,6 @@ final class Scheduling {
         public int getConfigVersion() { return 0; }
         public boolean setTime(long millis) { throw new SecurityException("setTime: neither user " + Binder.getCallingUid() + " nor current process has android.permission.SET_TIME."); }
         public void setTimeZone(String z) { throw new SecurityException("setTimeZone: neither user " + Binder.getCallingUid() + " nor current process has android.permission.SET_TIME_ZONE."); }
-    }
-
-    /**
-     * JobScheduler (JobSchedulerService.scheduleAsPackage checks): jobs are validated (the job service exists in the app
-     * and requires BIND_JOB_SERVICE) and kept per uid and namespace. Running them (binding the JobService when
-     * constraints are met) is not built: they stay pending.
-     */
-    static final class Jobs extends android.app.job.IJobScheduler.Stub {
-        final Map<String, android.app.job.JobInfo> jobs = new HashMap<>();   // uid|namespace|id
-        Jobs() { super(Broker.ENF); }
-        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        static String key(String ns, int id) { return Binder.getCallingUid() + "|" + ns + "|" + id; }
-        public int schedule(String ns, android.app.job.JobInfo job) {
-            int uid = Binder.getCallingUid();
-            Pm.Pkg k = Broker.pm.forUid(uid);
-            android.content.ComponentName cn = job.getService();
-            android.content.pm.ServiceInfo si = k == null || !cn.getPackageName().equals(k.name) ? null : Broker.pm.getServiceInfo(cn, 0, 0);
-            if (si == null) throw new IllegalArgumentException("Tried to schedule job for non-existent component: " + cn);
-            if (!android.Manifest.permission.BIND_JOB_SERVICE.equals(si.permission))
-                throw new IllegalArgumentException("Scheduled service " + cn + " does not require android.permission.BIND_JOB_SERVICE permission");
-            synchronized (this) { jobs.put(key(ns, job.getId()), job); }
-            D.log("broker: job " + job.getId() + " of " + k.name + " scheduled (" + cn.getShortClassName() + "; not run: job execution not built)");
-            return android.app.job.JobScheduler.RESULT_SUCCESS;
-        }
-        public int enqueue(String ns, android.app.job.JobInfo job, android.app.job.JobWorkItem work) { return schedule(ns, job); }
-        public synchronized void cancel(String ns, int id) { jobs.remove(key(ns, id)); }
-        public synchronized void cancelAll() { String p = Binder.getCallingUid() + "|"; jobs.keySet().removeIf(x -> x.startsWith(p)); }
-        public synchronized void cancelAllInNamespace(String ns) { String p = Binder.getCallingUid() + "|" + ns + "|"; jobs.keySet().removeIf(x -> x.startsWith(p)); }
-        public synchronized Map<String, android.content.pm.ParceledListSlice<android.app.job.JobInfo>> getAllPendingJobs() {
-            Map<String, List<android.app.job.JobInfo>> m = new HashMap<>();
-            String p = Binder.getCallingUid() + "|";
-            for (Map.Entry<String, android.app.job.JobInfo> e : jobs.entrySet()) if (e.getKey().startsWith(p)) {
-                String ns = e.getKey().split("\\|", -1)[1];
-                m.computeIfAbsent(ns.equals("null") ? null : ns, x -> new ArrayList<>()).add(e.getValue());
-            }
-            Map<String, android.content.pm.ParceledListSlice<android.app.job.JobInfo>> out = new HashMap<>();
-            for (Map.Entry<String, List<android.app.job.JobInfo>> e : m.entrySet()) out.put(e.getKey(), new android.content.pm.ParceledListSlice<>(e.getValue()));
-            return out;
-        }
-        public synchronized android.content.pm.ParceledListSlice<android.app.job.JobInfo> getAllPendingJobsInNamespace(String ns) {
-            List<android.app.job.JobInfo> l = new ArrayList<>();
-            String p = Binder.getCallingUid() + "|" + ns + "|";
-            for (Map.Entry<String, android.app.job.JobInfo> e : jobs.entrySet()) if (e.getKey().startsWith(p)) l.add(e.getValue());
-            return new android.content.pm.ParceledListSlice<>(l);
-        }
-        public synchronized android.app.job.JobInfo getPendingJob(String ns, int id) { return jobs.get(key(ns, id)); }
-        public int getPendingJobReason(String ns, int id) { return android.app.job.JobScheduler.PENDING_JOB_REASON_UNDEFINED; }
-        public List<android.app.job.JobInfo> getStartedJobs() { return new ArrayList<>(); }
-        public boolean canRunUserInitiatedJobs(String pkg) { return false; }
     }
 
     /**

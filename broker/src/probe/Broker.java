@@ -163,13 +163,13 @@ final class Broker {
         SERVICES.put("audio", new Audio());
         SERVICES.put("statusbar", new StatusBar());
         SERVICES.put("uimode", new Services.UiMode());
-        SERVICES.put("connectivity", new Services.Connectivity());
+        SERVICES.put("connectivity", new Connectivity());
         SERVICES.put("textservices", new Services.TextServices());
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("shortcut", new Services.Shortcuts());
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
-        SERVICES.put("jobscheduler", new Scheduling.Jobs());
+        SERVICES.put("jobscheduler", new Jobs());
         SERVICES.put("appwidget", new Scheduling.Widgets());
         SERVICES.put("search", new Services.Search());
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)

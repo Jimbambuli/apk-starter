@@ -38,60 +38,6 @@ final class Services {
         public int getForceInvertOverrideState(int userId, String pkg) { return 0; }
     }
 
-    /** ConnectivityService of a device without network interfaces: no networks, no default network; requests and
-     *  listens are registered (unique request ids) and never called back; metered as AOSP without an active network. */
-    static final class Connectivity extends android.net.IConnectivityManager.Stub {
-        final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger(1);
-        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        static void enforceAccess() {   // ConnectivityService.enforceAccessPermission
-            if (Am.checkComponentPermission(android.Manifest.permission.ACCESS_NETWORK_STATE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
-                    != PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException(Binder.getCallingUid() + " does not have android.permission.ACCESS_NETWORK_STATE.");
-        }
-        public android.net.Network getActiveNetwork() { enforceAccess(); return null; }
-        public android.net.Network getActiveNetworkForUid(int uid, boolean ib) { enforceAccess(); return null; }
-        public android.net.NetworkInfo getActiveNetworkInfo() { enforceAccess(); return null; }
-        public android.net.NetworkInfo getActiveNetworkInfoForUid(int uid, boolean ib) { enforceAccess(); return null; }
-        public android.net.NetworkInfo getNetworkInfo(int type) { enforceAccess(); return null; }
-        public android.net.NetworkInfo getNetworkInfoForUid(android.net.Network n, int uid, boolean ib) { enforceAccess(); return null; }
-        public android.net.NetworkInfo[] getAllNetworkInfo() { enforceAccess(); return new android.net.NetworkInfo[0]; }
-        public android.net.Network getNetworkForType(int type) { enforceAccess(); return null; }
-        public android.net.Network[] getAllNetworks() { enforceAccess(); return new android.net.Network[0]; }
-        public android.net.LinkProperties getLinkProperties(android.net.Network n) { enforceAccess(); return null; }
-        public android.net.NetworkCapabilities getNetworkCapabilities(android.net.Network n, String pkg, String tag) { enforceAccess(); return null; }
-        public boolean isActiveNetworkMetered() { enforceAccess(); return true; }
-        public android.net.ProxyInfo getGlobalProxy() { return null; }
-        public android.net.ProxyInfo getProxyForNetwork(android.net.Network n) { return null; }
-        /** As ConnectivityService: new NetworkRequest(nc, legacyType, nextNetworkRequestId(), Type.values()[type]) (hidden). */
-        android.net.NetworkRequest request(android.net.NetworkCapabilities nc, int legacy, int type) {
-            try {
-                Class<?> t = Class.forName("android.net.NetworkRequest$Type");
-                Object ty = t.getEnumConstants()[type];
-                return (android.net.NetworkRequest) android.net.NetworkRequest.class
-                        .getConstructor(android.net.NetworkCapabilities.class, int.class, int.class, t)
-                        .newInstance(new android.net.NetworkCapabilities(nc), legacy, ids.getAndIncrement(), ty);
-            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
-        }
-        public android.net.NetworkRequest requestNetwork(int uid, android.net.NetworkCapabilities nc, int reqType, android.os.Messenger m,
-                int timeout, android.os.IBinder b, int legacy, int flags, String pkg, String tag, int declared) {
-            enforceAccess();
-            Broker.who("connectivity.requestNetwork");
-            return request(nc != null ? nc : new android.net.NetworkCapabilities(), legacy, reqType);
-        }
-        public android.net.NetworkRequest listenForNetwork(android.net.NetworkCapabilities nc, android.os.Messenger m, android.os.IBinder b,
-                int flags, String pkg, String tag, int declared) {
-            enforceAccess();
-            Broker.who("connectivity.listenForNetwork");
-            return request(nc, -1, 1);   // ConnectivityManager.TYPE_NONE (hidden), Type.LISTEN
-        }
-        public void releaseNetworkRequest(android.net.NetworkRequest r) {}
-        public boolean isDefaultNetworkActive() { return false; }
-        public int getRestrictBackgroundStatusByCaller() { return android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED; }
-        public long getEnabledConnectivityManagerFeatures() { return 0; }   // neither optional callback feature
-    }
-
     /** TextServicesManagerService with no spell checker installed (AOSP default setting: spell checker enabled). */
     static final class TextServices extends com.android.internal.textservice.ITextServicesManager.Stub {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
