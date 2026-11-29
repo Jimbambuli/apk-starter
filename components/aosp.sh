@@ -3,7 +3,7 @@
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
-TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_kcm
+TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_kcm libwegc_input
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -48,8 +48,12 @@ build() {
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
   $cp $PO/system/build.prop $OUT/system/
-  $cp $X/frameworks/base/data/keyboards/Generic.kl $OUT/system/usr/keylayout/
-  $cp $X/frameworks/base/data/keyboards/Virtual.kcm $OUT/system/usr/keychars/
+  # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)
+  mkdir -p $OUT/system/usr/idc
+  $cp $X/frameworks/base/data/keyboards/*.kl $OUT/system/usr/keylayout/
+  $cp $X/frameworks/base/data/keyboards/*.kcm $OUT/system/usr/keychars/
+  $cp $X/frameworks/base/data/keyboards/*.idc $OUT/system/usr/idc/
+  ln -s ../../system $OUT/art/bin/system   # libinput finds them on the host at <executable dir>/system/usr (no ANDROID_ROOT)
   $cp $(ls $X/external/icu/icu4c/source/stubdata/icudt*l.dat | head -1) $OUT/system/icu/icudt.dat
   # compile-time classes (incl. @hide) and tools for our Java components
   $cp $I/frameworks/base/framework-minus-apex/android_common/combined/framework.jar $OUT/sdk/framework-classes.jar
