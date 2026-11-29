@@ -85,7 +85,8 @@ case $role in
     ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
     # sound: the desktop's PulseAudio-protocol socket (PipeWire: pipewire-pulse), as Flatpak's --socket=pulseaudio;
     # only when the launcher names it (WEGC_PULSE), never guessed from the environment
-    [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE /run/wegc/pulse/native --setenv PULSE_SERVER unix:/run/wegc/pulse/native)
+    [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE /run/wegc/pulse/native --setenv PULSE_SERVER unix:/run/wegc/pulse/native
+      --setenv SDL_AUDIODRIVER pulseaudio --setenv SDL_AUDIO_DRIVER pulseaudio)   # OpenSL ES (SDL), SDL of apps: no PipeWire socket here
     # only the compositor socket of the desktop
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   *) echo "box.sh: role?"; exit 2;;
