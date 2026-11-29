@@ -117,6 +117,7 @@ final class Broker {
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
+        Am.settings = SettingsStore.create(ctx);
         Am.initSharedMemory();
         try {
             Class.forName("com.android.server.am.ActivityManagerService");

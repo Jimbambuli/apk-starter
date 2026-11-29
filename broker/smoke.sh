@@ -28,4 +28,5 @@ grep -E 'onResume|startActivity|attachApplication|activityResumed|FATAL|UNIMPLEM
 grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid [0-9]* uid 10123 (cleared: uid $(id -u)" $O/broker.log \
   && grep -q 'checkSelfPermission(android.permission.CAMERA) = GRANTED' $O/app.log \
   && grep -q 'checkSelfPermission(android.permission.RECORD_AUDIO) = DENIED' $O/app.log \
-  && grep -q 'activity_task.startActivity from uid 2000' $O/broker.log
+  && grep -q 'activity_task.startActivity from uid 2000' $O/broker.log \
+  && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set system write SecurityException' $O/app.log
