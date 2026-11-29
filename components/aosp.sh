@@ -1,14 +1,13 @@
 # AOSP outputs: host ART, boot jars incl. unchanged framework.jar/services.jar, host libandroid_runtime (hwui/Skia),
 # our Soong loaders (aosp/vendor/weg-c). Tree: $X (repo checkout, android16-qpr2-release), patches aosp/patches/series.
-# Arch: host x86_64 only.
+# Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
-TARGETS="framework framework-res ext services build-art-host libandroid_runtime libprobe_a3_rt libprobe_d_rt
+TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
-  (cd $X && HOME=$C/home $C/bin/repo manifest -r -o - 2>/dev/null) | grep -c '<project'   # sanity: project count
-  (cd $X && HOME=$C/home $C/bin/repo manifest -r -o - 2>/dev/null)
+  (cd $X && HOME=$C/home $C/bin/repo manifest -r -o -)   # pinned revision of every project
   hashfiles aosp data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt
 }
 # Bring the tree to "HEAD + our series" per project, rewriting only files that differ (keeps mtimes -> no needless rebuild).
