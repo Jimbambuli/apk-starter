@@ -75,7 +75,7 @@ def end(p: subprocess.Popen) -> None:
 
 def menu_entry(pkg: str) -> Path:
     data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return Path(data) / "applications" / f"io.github.Jimbambuli.ApkStarter.{pkg}.desktop"
+    return Path(data) / "applications" / f"io.github.Jimbambuli.ApkStarter.AppImage.{pkg}.desktop"
 
 
 def atl_pids(pkg: str) -> list[int]:
