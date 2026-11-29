@@ -8,3 +8,5 @@ frameworks/native frameworks-native-0001-rpc-binder-caller-identity-jvm.diff
 frameworks/native frameworks-native-0002-rpc-binder-serving-call.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff
+system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
+build/soong build-soong-0001-java-aidl-rpc.diff
