@@ -23,6 +23,11 @@ build() {
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
+  # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
+  local AI=$X/frameworks/av/media/libaaudio/include
+  cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
+    -l:libpulse.so.0 -ldl -lpthread
+  cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/broker/jni/aaudio_test.c -ldl -lm
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
   # MediaPlayer.<clinit> loads media_jni; its natives come from libwegc_audio (registered when the app starts)
