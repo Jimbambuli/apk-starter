@@ -2,6 +2,7 @@ package probe;
 
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 
@@ -309,5 +310,65 @@ final class Services {
         public String getCurrentWebViewPackageName() { return current() == null ? null : PROVIDER; }
         public android.content.pm.PackageInfo getCurrentWebViewPackage() { return current(); }
         public android.webkit.WebViewProviderInfo getDefaultWebViewPackage() { return info(); }
+    }
+
+    /**
+     * PowerManager ("power"): the desktop is always interactive, never in battery saver or device idle (Doze).
+     * Wake locks are kept per binder as PowerManagerService does (WAKE_LOCK permission enforced); they do not keep
+     * the desktop's screen on (not built: idle inhibition).
+     */
+    static final class Power extends android.os.IPowerManager.Stub {
+        final java.util.Map<IBinder, String> locks = new java.util.concurrent.ConcurrentHashMap<>();
+        Power() { super(); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        void wakeLock(IBinder lock, String tag) {
+            Broker.who("power.acquireWakeLock");
+            if (Am.checkComponentPermission(android.Manifest.permission.WAKE_LOCK, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Neither user " + Binder.getCallingUid() + " nor current process has android.permission.WAKE_LOCK.");
+            java.util.Objects.requireNonNull(lock, "lock must not be null");
+            locks.put(lock, Binder.getCallingUid() + " " + tag);
+        }
+        @Override public void acquireWakeLock(IBinder lock, int flags, String tag, String pkg, android.os.WorkSource ws, String historyTag,
+                int displayId, android.os.IWakeLockCallback cb) { wakeLock(lock, tag); }
+        @Override public void acquireWakeLockAsync(IBinder lock, int flags, String tag, String pkg, android.os.WorkSource ws, String historyTag) { wakeLock(lock, tag); }
+        @Override public void releaseWakeLock(IBinder lock, int flags) { locks.remove(lock); }
+        @Override public void releaseWakeLockAsync(IBinder lock, int flags) { locks.remove(lock); }
+        @Override public void updateWakeLockUidsAsync(IBinder lock, int[] uids) {}
+        @Override public void updateWakeLockWorkSource(IBinder lock, android.os.WorkSource ws, String historyTag) {}
+        @Override public boolean isWakeLockLevelSupported(int level) { return true; }
+        @Override public boolean isWakeLockLevelSupportedWithDisplayId(int level, int displayId) { return true; }
+        @Override public boolean isInteractive() { return true; }
+        @Override public boolean isDisplayInteractive(int displayId) { return true; }
+        @Override public boolean isPowerSaveMode() { return false; }
+        @Override public android.os.PowerSaveState getPowerSaveState(int type) {
+            return new android.os.PowerSaveState.Builder().setBatterySaverEnabled(false).setGlobalBatterySaverEnabled(false)
+                    .setLocationMode(android.os.PowerManager.LOCATION_MODE_NO_CHANGE).setSoundTriggerMode(android.os.PowerManager.SOUND_TRIGGER_MODE_ALL_ENABLED)
+                    .setBrightnessFactor(0.5f).build();
+        }
+        @Override public boolean isDeviceIdleMode() { return false; }
+        @Override public boolean isLightDeviceIdleMode() { return false; }
+    }
+
+    /** ThermalService ("thermalservice"): no thermal HAL, so status NONE and no temperatures; listeners are accepted and,
+     *  as with a status that never changes, called once with the current status (as ThermalManagerService on register). */
+    static final class Thermal extends android.os.IThermalService.Stub {
+        Thermal() { super(); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        @Override public boolean registerThermalStatusListener(android.os.IThermalStatusListener l) {
+            try { l.onStatusChange(android.os.Temperature.THROTTLING_NONE); } catch (RemoteException e) { return false; }
+            return true;
+        }
+        @Override public boolean unregisterThermalStatusListener(android.os.IThermalStatusListener l) { return true; }
+        @Override public boolean registerThermalEventListener(android.os.IThermalEventListener l) { return true; }
+        @Override public boolean unregisterThermalEventListener(android.os.IThermalEventListener l) { return true; }
+        @Override public int getCurrentThermalStatus() { return android.os.Temperature.THROTTLING_NONE; }
+        @Override public android.os.Temperature[] getCurrentTemperatures() { return new android.os.Temperature[0]; }
+        @Override public float getThermalHeadroom(int seconds) { return Float.NaN; }   // no data (as without a HAL)
+        @Override public float[] getThermalHeadroomThresholds() { return new float[0]; }
     }
 }

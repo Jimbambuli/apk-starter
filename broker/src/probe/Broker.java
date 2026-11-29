@@ -187,6 +187,8 @@ final class Broker {
         try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         SERVICES.put("input", Input.start());
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
+        SERVICES.put("power", new Services.Power());
+        SERVICES.put("thermalservice", new Services.Thermal());
         SERVICES.put(Keystore.NAME, new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();

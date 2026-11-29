@@ -41,6 +41,7 @@ final class Am {
         // with the code, the process name for bindApplication (proc is then a unique key)
         android.content.pm.ApplicationInfo appInfo; String codePkg, procName;
         Process process;
+        Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -619,6 +620,14 @@ final class Am {
         // one task per started activity, all on display 0 (window placement: step 3 / the desktop)
         public boolean isTopOfTask(IBinder token) { return true; }
         public int getDisplayId(IBinder token) { return android.view.Display.DEFAULT_DISPLAY; }
+        /** Kept per activity as ActivityRecord does; a desktop window is resizable and never rotates, so it only reads back
+         *  (as for an activity in a freeform window). */
+        public void setRequestedOrientation(IBinder token, int o) { Start s = TOKENS.get(token); if (s != null) s.orientation = o; }
+        public int getRequestedOrientation(IBinder token) {
+            Start s = TOKENS.get(token);
+            if (s != null && s.orientation != null) return s.orientation;
+            return s != null && s.ai != null ? s.ai.screenOrientation : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        }
         public int getTaskForActivity(IBinder token, boolean onlyRoot) { Start s = TOKENS.get(token); return s == null ? -1 : (int) s.seq; }
         public String getCallingPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }

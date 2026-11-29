@@ -767,6 +767,37 @@ static const JNINativeMethod system_methods[] = {
 static void mr_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
 static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init} };
 
+/* AudioProductStrategy / AudioVolumeGroup (audio policy engine): no strategies or groups are listed (no policy engine
+ * here); legacy stream types map to usages as AOSP's default engine configuration (audio_policy_engine_product_strategies.xml)
+ * and back, so SoundPool(int, int, int), AudioTrack(streamType...) and AudioAttributes.toLegacyStreamType work. */
+static const int legacy_usage[] = {
+    /* VOICE_CALL */ 2, /* SYSTEM */ 13, /* RING */ 6, /* MUSIC */ 1, /* ALARM */ 4, /* NOTIFICATION */ 5,
+    /* BLUETOOTH_SCO */ 2, /* ENFORCED_AUDIBLE */ 13, /* DTMF */ 3, /* TTS */ 1, /* ACCESSIBILITY */ 11, /* ASSISTANT */ 16 };
+static jint ps_list(JNIEnv *e, jclass c, jobject list) { (void)e; (void)c; (void)list; return 0; }
+static jint ps_attrs_for_stream(JNIEnv *e, jclass c, jint stream, jobject builder) {
+    (void)c;
+    if (stream < 0 || stream >= (jint)(sizeof legacy_usage / sizeof *legacy_usage)) return 0;   /* unknown usage */
+    jmethodID m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, builder), "setUsage", "(I)Landroid/media/AudioAttributes$Builder;");
+    if (m) (*e)->CallObjectMethod(e, builder, m, legacy_usage[stream]);
+    if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);
+    return 0;
+}
+static jint ps_stream_for_attrs(JNIEnv *e, jclass c, jobject attrs) {
+    (void)c;
+    jmethodID m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, attrs), "getUsage", "()I");
+    jint u = m ? (*e)->CallIntMethod(e, attrs, m) : 0;
+    switch (u) {
+    case 2: return 0; case 3: return 8; case 4: return 4; case 5: case 7: case 8: case 9: case 10: return 5; case 6: return 2;
+    case 11: return 10; case 13: return 1; case 16: return 11; default: return 3;   /* media, game, navigation, unknown */
+    }
+}
+static const JNINativeMethod strategy_methods[] = {
+    {"native_list_audio_product_strategies", "(Ljava/util/ArrayList;)I", ps_list},
+    {"native_get_audio_attributes_for_legacy_stream", "(ILandroid/media/AudioAttributes$Builder;)I", ps_attrs_for_stream},
+    {"native_get_legacy_stream_for_audio_attributes", "(Landroid/media/AudioAttributes;)I", ps_stream_for_attrs},
+};
+static const JNINativeMethod volume_group_methods[] = { {"native_list_audio_volume_groups", "(Ljava/util/ArrayList;)I", ps_list} };
+
 static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     jclass c = (*e)->FindClass(e, cls);
     if (!c) { (*e)->ExceptionClear(e); LOG("no class %s", cls); return; }
@@ -781,5 +812,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
     reg(e, "android/media/MediaRecorder", recorder_methods, 1);
     reg(e, "android/media/MediaPlayer", player_methods, sizeof player_methods / sizeof *player_methods);
+    reg(e, "android/media/audiopolicy/AudioProductStrategy", strategy_methods, sizeof strategy_methods / sizeof *strategy_methods);
+    reg(e, "android/media/audiopolicy/AudioVolumeGroup", volume_group_methods, 1);
     return JNI_VERSION_1_6;
 }
