@@ -134,6 +134,8 @@ public final class D {
             // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
             java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
             ci.setAccessible(true); ci.invoke(null);
+            // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
+            android.security.keystore2.AndroidKeyStoreProvider.install();
             log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
             Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
             return;
