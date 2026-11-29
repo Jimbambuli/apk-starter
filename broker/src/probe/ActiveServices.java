@@ -1,0 +1,228 @@
+package probe;
+
+import android.app.ActivityManager;
+import android.app.IServiceConnection;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ParceledListSlice;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
+import android.content.res.CompatibilityInfo;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.RemoteException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Services of apps, as ActiveServices (AMS): ServiceRecord per component (+ instance name), started and/or bound; the
+ * service's process is started on demand (Am.withProcess); scheduleCreateService / scheduleServiceArgs /
+ * scheduleBindService / scheduleUnbindService / scheduleStopService; published binders go to every connection (binders
+ * of another app are forwarded by the broker's libbinder). Not built: foreground-service types and timeouts, ANRs,
+ * restarts after a crash (START_STICKY), background start restrictions (desktop apps count as foreground).
+ */
+final class ActiveServices {
+    /** ServiceRecord: the token the app uses for this service. */
+    static final class Sr extends Binder {
+        ComponentName name; ServiceInfo si; Pm.Pkg pkg; String proc, instance;
+        android.app.IApplicationThread app;
+        boolean created, startRequested, delayedStop;
+        int lastStartId;
+        final List<android.app.ServiceStartArgs> pendingStarts = new ArrayList<>();
+        final Map<Intent.FilterComparison, Bind> bindings = new HashMap<>();
+        @Override public String toString() { return "ServiceRecord{" + name.flattenToShortString() + "}"; }
+    }
+    /** IntentBindRecord (its bind token): one per distinct bind intent; the binder the service returned from onBind. */
+    static final class Bind extends Binder {
+        Intent intent; IBinder binder; boolean requested, received;
+        final List<Conn> conns = new ArrayList<>();
+    }
+    /** ConnectionRecord. */
+    static final class Conn {
+        IServiceConnection conn; Sr sr; Bind b; long flags; int uid;
+    }
+
+    static final Object LOCK = new Object();
+    static final Map<String, Sr> SERVICES = new HashMap<>();          // component (+ "/" instance) -> record
+    static final Map<IBinder, List<Conn>> CONNS = new HashMap<>();     // IServiceConnection binder -> its records
+    static final java.util.concurrent.atomic.AtomicLong BIND_SEQ = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * ActiveServices.retrieveServiceLocked: resolve (explicit intents; implicit ones as PackageManager.resolveService),
+     * permission check (android:permission, exported). Returns null if not found; throws SecurityException-type result
+     * through denied[0].
+     */
+    static ServiceInfo resolve(Intent intent, String type, int uid, int pid, String[] denied) {
+        ResolveInfo ri = Am.pm.resolveService(intent, type, PackageManager.GET_SHARED_LIBRARY_FILES, 0);
+        if (ri == null) return null;
+        ServiceInfo si = ri.serviceInfo;
+        if (Am.checkComponentPermission(si.permission, pid, uid, 0, si.applicationInfo.uid, si.exported) != PackageManager.PERMISSION_GRANTED) {
+            denied[0] = si.exported ? si.permission : "not exported from uid " + si.applicationInfo.uid;
+            D.log("broker: Permission Denial: Accessing service " + si.name + " from pid=" + pid + ", uid=" + uid + " requires " + denied[0]);
+            return null;
+        }
+        return si;
+    }
+
+    static Sr record(ServiceInfo si, String instance) {
+        ComponentName cn = new ComponentName(si.packageName, si.name);
+        String key = cn.flattenToString() + (instance != null ? "/" + instance : "");
+        Sr r = SERVICES.get(key);
+        if (r == null) {
+            r = new Sr(); r.name = cn; r.si = si; r.instance = instance; r.pkg = Am.pm.byName.get(si.packageName);
+            r.proc = si.processName != null ? si.processName : si.packageName;
+            SERVICES.put(key, r);
+        }
+        return r;
+    }
+
+    /** ActiveServices.startServiceLocked: ComponentName, null if not found, "!" + permission if denied. */
+    static ComponentName startService(Intent service, String type, String callingPackage, int uid, int pid) {
+        String[] denied = new String[1];
+        ServiceInfo si = resolve(service, type, uid, pid, denied);
+        if (si == null) return denied[0] != null ? new ComponentName("!", denied[0]) : null;
+        synchronized (LOCK) {
+            Sr r = record(si, null);
+            r.startRequested = true; r.delayedStop = false;
+            r.pendingStarts.add(new android.app.ServiceStartArgs(false, ++r.lastStartId, 0, new Intent(service)));
+            D.log("broker: startService " + r.name.flattenToShortString() + " startId " + r.lastStartId + " from uid " + uid);
+            bringUp(r);
+            return r.name;
+        }
+    }
+
+    /** ActiveServices.bringUpServiceLocked: in the service's process create it, deliver bind requests and start args. */
+    static void bringUp(Sr r) {
+        Am.withProcess(r.pkg, r.proc, t -> {
+            synchronized (LOCK) {
+                if (r.app != null && r.app.asBinder() != t.asBinder()) r.created = false;   // process restarted
+                r.app = t;
+                if (!r.created) {
+                    t.scheduleCreateService(r, r.si, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, ActivityManager.PROCESS_STATE_SERVICE);
+                    r.created = true;
+                }
+                for (Bind b : r.bindings.values()) requestBind(r, b, false);
+                if (!r.pendingStarts.isEmpty()) {
+                    List<android.app.ServiceStartArgs> l = new ArrayList<>(r.pendingStarts);
+                    r.pendingStarts.clear();
+                    t.scheduleServiceArgs(r, new ParceledListSlice<>(l));
+                }
+            }
+        });
+    }
+
+    static void requestBind(Sr r, Bind b, boolean rebind) throws RemoteException {
+        if (r.app == null || !r.created || (b.requested && !rebind) || b.conns.isEmpty()) return;
+        r.app.scheduleBindService(r, b, b.intent, rebind, ActivityManager.PROCESS_STATE_SERVICE, BIND_SEQ.incrementAndGet());
+        b.requested = true;
+    }
+
+    /** ActiveServices.bindServiceLocked: 1 bound, 0 not found, -1 permission denied (ContextImpl throws). */
+    static int bind(Intent service, String type, IServiceConnection conn, long flags, String instance, int uid, int pid) {
+        String[] denied = new String[1];
+        ServiceInfo si = resolve(service, type, uid, pid, denied);
+        if (si == null) return denied[0] != null ? -1 : 0;
+        synchronized (LOCK) {
+            Sr r = record(si, instance);
+            Intent.FilterComparison fc = new Intent.FilterComparison(new Intent(service));
+            Bind b = r.bindings.get(fc);
+            if (b == null) { b = new Bind(); b.intent = fc.getIntent(); r.bindings.put(fc, b); }
+            Conn c = new Conn(); c.conn = conn; c.sr = r; c.b = b; c.flags = flags; c.uid = uid;
+            b.conns.add(c);
+            CONNS.computeIfAbsent(conn.asBinder(), k -> new ArrayList<>()).add(c);
+            D.log("broker: bindService " + r.name.flattenToShortString() + " from uid " + uid + " flags 0x" + Long.toHexString(flags));
+            if (b.received) {   // already published: connected at once
+                try { conn.connected(r.name, b.binder, null, false); } catch (RemoteException e) { D.log("broker: connected: " + e); }
+            } else if ((flags & Context.BIND_AUTO_CREATE) != 0) bringUp(r);
+            else if (r.created) {
+                try { requestBind(r, b, false); } catch (RemoteException e) { D.log("broker: requestBind: " + e); }
+            }
+            return 1;
+        }
+    }
+
+    /** ActiveServices.publishServiceLocked: the binder from onBind goes to every connection of that intent. */
+    static void publish(IBinder token, IBinder bindToken, IBinder service) {
+        synchronized (LOCK) {
+            if (!(token instanceof Sr) || !(bindToken instanceof Bind)) throw new IllegalArgumentException("Invalid service token");
+            Sr r = (Sr) token; Bind b = (Bind) bindToken;
+            b.binder = service; b.received = true;
+            D.log("broker: publishService " + r.name.flattenToShortString() + " -> " + b.conns.size() + " connection(s)");
+            for (Conn c : b.conns) {
+                try { c.conn.connected(r.name, service, null, false); } catch (RemoteException e) { D.log("broker: connected: " + e); }
+            }
+        }
+    }
+
+    /** ActiveServices.unbindServiceLocked. */
+    static boolean unbind(IServiceConnection conn) {
+        synchronized (LOCK) {
+            List<Conn> l = CONNS.remove(conn.asBinder());
+            if (l == null) return false;
+            for (Conn c : l) {
+                c.b.conns.remove(c);
+                if (c.b.conns.isEmpty() && c.b.received && c.sr.app != null) {
+                    try { c.sr.app.scheduleUnbindService(c.sr, c.b, c.b.intent); } catch (RemoteException e) { /* gone */ }
+                    c.b.requested = c.b.received = false; c.b.binder = null;
+                }
+                bringDownIfNeeded(c.sr);
+            }
+            return true;
+        }
+    }
+
+    /** ActiveServices.stopServiceLocked: 1 stopped (or will be once unbound), 0 not running, -1 denied. */
+    static int stopService(Intent service, String type, int uid, int pid) {
+        String[] denied = new String[1];
+        ServiceInfo si = resolve(service, type, uid, pid, denied);
+        if (si == null) return denied[0] != null ? -1 : 0;
+        synchronized (LOCK) {
+            Sr r = SERVICES.get(new ComponentName(si.packageName, si.name).flattenToString());
+            if (r == null) return 0;
+            r.startRequested = false;
+            bringDownIfNeeded(r);
+            return 1;
+        }
+    }
+
+    /** ActiveServices.stopServiceTokenLocked (Service.stopSelf(startId)). */
+    static boolean stopServiceToken(ComponentName cn, IBinder token, int startId) {
+        synchronized (LOCK) {
+            if (!(token instanceof Sr)) return false;
+            Sr r = (Sr) token;
+            if (startId >= 0 && startId != r.lastStartId) return false;
+            r.startRequested = false;
+            bringDownIfNeeded(r);
+            return true;
+        }
+    }
+
+    /** ActiveServices.bringDownServiceIfNeededLocked: kept while started or bound with BIND_AUTO_CREATE. */
+    static void bringDownIfNeeded(Sr r) {
+        if (r.startRequested) return;
+        for (Bind b : r.bindings.values()) for (Conn c : b.conns) if ((c.flags & Context.BIND_AUTO_CREATE) != 0) return;
+        // bringDownServiceLocked: connections learn the service is gone, the service is unbound and destroyed
+        for (Bind b : r.bindings.values()) {
+            for (Conn c : b.conns) {
+                try { c.conn.connected(r.name, null, null, true); } catch (RemoteException e) { /* gone */ }
+            }
+            if (b.received && r.app != null) {
+                try { r.app.scheduleUnbindService(r, b, b.intent); } catch (RemoteException e) { /* gone */ }
+            }
+        }
+        if (r.created && r.app != null) {
+            try { r.app.scheduleStopService(r); } catch (RemoteException e) { /* gone */ }
+        }
+        SERVICES.values().remove(r);
+        for (Bind b : r.bindings.values()) for (Conn c : b.conns) {
+            List<Conn> l = CONNS.get(c.conn.asBinder());
+            if (l != null) { l.remove(c); if (l.isEmpty()) CONNS.remove(c.conn.asBinder()); }
+        }
+        r.created = false;
+        D.log("broker: service " + r.name.flattenToShortString() + " stopped");
+    }
+}

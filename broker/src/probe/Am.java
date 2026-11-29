@@ -36,10 +36,13 @@ final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
+        /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
+        final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
+    interface ProcAction { void run(IApplicationThread t) throws RemoteException; }
     /** Published content providers by authority (ActivityManagerService: ProviderMap of ContentProviderRecords). */
     static final Map<String, android.app.ContentProviderHolder> PUBLISHED = new ConcurrentHashMap<>();
-    static final java.util.Set<String> STARTING = ConcurrentHashMap.newKeySet();   // processes started, not yet attached
+    static final Map<String, Start> STARTING = new ConcurrentHashMap<>();   // processes started, not yet attached
     static final AtomicLong SEQ = new AtomicLong(1);
     static final Map<Long, Start> PENDING = new ConcurrentHashMap<>();
     static final Map<IBinder, Start> TOKENS = new ConcurrentHashMap<>();
@@ -116,8 +119,12 @@ final class Am {
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
-                PROCS.put(s.proc, thread); STARTING.remove(s.proc);
+                java.util.List<ProcAction> work;
+                synchronized (PROCS) { PROCS.put(s.proc, thread); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
                 if (s.ai != null) launch(thread, s);
+                for (ProcAction a : work) {
+                    try { a.run(thread); } catch (RuntimeException e) { D.log("broker: after attach of " + s.proc + ": " + e); }
+                }
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
@@ -164,11 +171,8 @@ final class Am {
             if (h != null) return h;
             String proc = pi.processName != null ? pi.processName : pi.packageName;
             synchronized (PROCS) {
-                if (!PROCS.containsKey(proc) && !STARTING.contains(proc)) {
-                    Start s = new Start();
-                    s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pm.byName.get(pi.packageName); s.proc = proc;
-                    PENDING.put(s.seq, s); STARTING.add(proc);
-                    startProcess(s);
+                if (!PROCS.containsKey(proc) && !STARTING.containsKey(proc)) {
+                    Start s = newProcess(pm.byName.get(pi.packageName), proc);
                     D.log("broker: provider " + auth + " -> process " + proc + " seq " + s.seq);
                 }
             }
@@ -227,6 +231,177 @@ final class Am {
             Broker.who("activity.handleApplicationWtf");
             return false; // not fatal, as AMS for non-system callers without the wtf setting
         }
+
+        // scheduling hints of AMS (render thread boost, compiler reports): nothing to do on the desktop
+        public void setRenderThread(int tid) {}
+        public void reportOptimizationInfo(IBinder token, String compilerFilter, String reason) {}
+
+        /** No process exit records are kept (AppExitInfoTracker): an empty list. */
+        public android.content.pm.ParceledListSlice<android.app.ApplicationExitInfo> getHistoricalProcessExitReasons(String pkg, int pid, int max, int userId) {
+            return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
+        }
+
+        // services (ActiveServices)
+        public android.content.ComponentName startService(IApplicationThread caller, Intent service, String type, boolean fg,
+                String callingPackage, String featureId, int userId) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            long id = Binder.clearCallingIdentity();
+            try { return ActiveServices.startService(service, type, callingPackage, uid, pid); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public int stopService(IApplicationThread caller, Intent service, String type, int userId) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            long id = Binder.clearCallingIdentity();
+            try { return ActiveServices.stopService(service, type, uid, pid); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public boolean stopServiceToken(android.content.ComponentName cn, IBinder token, int startId) {
+            return ActiveServices.stopServiceToken(cn, token, startId);
+        }
+        public int bindService(IApplicationThread caller, IBinder token, Intent service, String type, android.app.IServiceConnection conn,
+                long flags, String callingPackage, int userId) {
+            return bindServiceInstance(caller, token, service, type, conn, flags, null, callingPackage, userId);
+        }
+        public int bindServiceInstance(IApplicationThread caller, IBinder token, Intent service, String type,
+                android.app.IServiceConnection conn, long flags, String instanceName, String callingPackage, int userId) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            long id = Binder.clearCallingIdentity();
+            try { return ActiveServices.bind(service, type, conn, flags, instanceName, uid, pid); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public boolean unbindService(android.app.IServiceConnection conn) {
+            long id = Binder.clearCallingIdentity();
+            try { return ActiveServices.unbind(conn); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public void publishService(IBinder token, IBinder bindToken, IBinder service) {
+            long id = Binder.clearCallingIdentity();
+            try { ActiveServices.publish(token, bindToken, service); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public void unbindFinished(IBinder token, IBinder bindToken) {}
+        public void serviceDoneExecuting(IBinder token, int type, int startId, int res) {}
+        public void updateServiceGroup(android.app.IServiceConnection conn, int group, int importance) {}
+        public void setServiceForeground(android.content.ComponentName cn, IBinder token, int id, android.app.Notification n, int flags, int fgsType) {
+            if (n != null && token instanceof ActiveServices.Sr) {   // foreground service: its notification is shown (ServiceRecord.postNotification)
+                ActiveServices.Sr r = (ActiveServices.Sr) token;
+                Services.Notifications.post(r.pkg.name, r.pkg.uid, null, id, n);
+            }
+        }
+
+        // broadcasts (BroadcastQueue)
+        public Intent registerReceiverWithFeature(IApplicationThread caller, String callerPackage, String featureId, String receiverId,
+                android.content.IIntentReceiver receiver, android.content.IntentFilter filter, String permission, int userId, int flags) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            long id = Binder.clearCallingIdentity();
+            try { return BroadcastQueue.register(caller, callerPackage, receiver, filter, permission, flags, uid, pid); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        public Intent registerReceiver(IApplicationThread caller, String callerPackage, android.content.IIntentReceiver receiver,
+                android.content.IntentFilter filter, String permission, int userId, int flags) {
+            return registerReceiverWithFeature(caller, callerPackage, null, null, receiver, filter, permission, userId, flags);
+        }
+        public void unregisterReceiver(android.content.IIntentReceiver receiver) { BroadcastQueue.unregister(receiver); }
+        public int broadcastIntentWithFeature(IApplicationThread caller, String featureId, Intent intent, String type,
+                android.content.IIntentReceiver resultTo, int resultCode, String resultData, Bundle extras, String[] requiredPermissions,
+                String[] excludedPermissions, String[] excludedPackages, int appOp, Bundle options, boolean serialized, boolean sticky, int userId) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            long id = Binder.clearCallingIdentity();
+            try {
+                return BroadcastQueue.broadcast(caller, intent, type, resultTo, resultCode, resultData, extras, requiredPermissions,
+                        excludedPermissions, excludedPackages, serialized, sticky, uid, pid, userId);
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public int broadcastIntent(IApplicationThread caller, Intent intent, String type, android.content.IIntentReceiver resultTo,
+                int resultCode, String resultData, Bundle extras, String[] requiredPermissions, int appOp, Bundle options,
+                boolean serialized, boolean sticky, int userId) {
+            return broadcastIntentWithFeature(caller, null, intent, type, resultTo, resultCode, resultData, extras, requiredPermissions,
+                    null, null, appOp, options, serialized, sticky, userId);
+        }
+        public void unbroadcastIntent(IApplicationThread caller, Intent intent, int userId) {
+            synchronized (BroadcastQueue.LOCK) {
+                java.util.List<Intent> l = BroadcastQueue.STICKY.get(intent.getAction());
+                if (l != null) l.removeIf(intent::filterEquals);
+            }
+        }
+        public void finishReceiver(IBinder who, int resultCode, String resultData, Bundle extras, boolean abort, int flags) {
+            BroadcastQueue.finish(who, resultCode, resultData, extras, abort, flags);
+        }
+
+        // PendingIntents (PendingIntentController)
+        public android.content.IIntentSender getIntentSenderWithFeature(int type, String pkg, String featureId, IBinder token,
+                String who, int requestCode, Intent[] intents, String[] types, int flags, Bundle options, int userId) {
+            return PendingIntents.get(type, pkg, token, who, requestCode, intents, types, flags, options, userId, Binder.getCallingUid());
+        }
+        public android.content.IIntentSender getIntentSender(int type, String pkg, IBinder token, String who, int requestCode,
+                Intent[] intents, String[] types, int flags, Bundle options, int userId) {
+            return getIntentSenderWithFeature(type, pkg, null, token, who, requestCode, intents, types, flags, options, userId);
+        }
+        public int sendIntentSender(IApplicationThread caller, android.content.IIntentSender target, IBinder allowlistToken, int code,
+                Intent intent, String resolvedType, android.content.IIntentReceiver finishedReceiver, String requiredPermission, Bundle options) {
+            PendingIntents.Pir r = PendingIntents.pir(target);
+            if (r == null) throw new IllegalArgumentException("not a PendingIntent of this system: " + target);
+            return r.sendInner(code, intent, resolvedType, finishedReceiver, requiredPermission, options);
+        }
+        public void cancelIntentSender(android.content.IIntentSender sender) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r == null) return;
+            int uid = Binder.getCallingUid();
+            if (android.os.UserHandle.getAppId(uid) != android.os.UserHandle.getAppId(r.uid) && uid != android.os.Process.SYSTEM_UID)
+                throw new SecurityException("Permission Denial: cancelIntentSender() from pid=" + Binder.getCallingPid() + ", uid=" + uid
+                        + " is not allowed to cancel package " + r.key.pkg);
+            PendingIntents.cancel(r);
+        }
+        public ActivityManager.PendingIntentInfo getInfoForIntentSender(android.content.IIntentSender sender) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            return r == null ? new ActivityManager.PendingIntentInfo(null, -1, false, ActivityManager.INTENT_SENDER_UNKNOWN)
+                    : new ActivityManager.PendingIntentInfo(r.key.pkg, r.uid, (r.key.flags & android.app.PendingIntent.FLAG_IMMUTABLE) != 0, r.key.type);
+        }
+        public boolean registerIntentSenderCancelListenerEx(android.content.IIntentSender sender, com.android.internal.os.IResultReceiver l) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r == null) return false;
+            synchronized (PendingIntents.RECORDS) { if (r.canceled) return false; r.cancelListeners.add(l); return true; }
+        }
+        public void unregisterIntentSenderCancelListener(android.content.IIntentSender sender, com.android.internal.os.IResultReceiver l) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r != null) synchronized (PendingIntents.RECORDS) { r.cancelListeners.removeIf(x -> x.asBinder() == l.asBinder()); }
+        }
+        public boolean isIntentSenderAnActivity(android.content.IIntentSender sender) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            return r != null && r.key.type == ActivityManager.INTENT_SENDER_ACTIVITY;
+        }
+        public boolean isIntentSenderTargetedToPackage(android.content.IIntentSender sender) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r == null || r.key.allIntents == null) return false;
+            for (Intent in : r.key.allIntents) if (in.getPackage() == null && in.getComponent() == null) return false;
+            return true;
+        }
+    }
+
+    /** Starts the process proc of pkg (caller holds PROCS): ProcessList.startProcessLocked without an activity. */
+    static Start newProcess(Pm.Pkg pkg, String proc) throws java.io.IOException {
+        Start s = new Start();
+        s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pkg; s.proc = proc;
+        PENDING.put(s.seq, s); STARTING.put(proc, s);
+        startProcess(s);
+        return s;
+    }
+
+    /**
+     * Runs a with the thread of process proc of pkg: at once if it runs, else after its attachApplication (the process is
+     * started if needed), as ActiveServices.bringUpServiceLocked / BroadcastQueue do with ProcessRecords.
+     */
+    static void withProcess(Pm.Pkg pkg, String proc, ProcAction a) {
+        IApplicationThread t;
+        synchronized (PROCS) {
+            t = PROCS.get(proc);
+            if (t == null) {
+                Start s = STARTING.get(proc);
+                try { if (s == null) s = newProcess(pkg, proc); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                s.onAttach.add(a);
+                return;
+            }
+        }
+        try { a.run(t); } catch (RemoteException e) {
+            D.log("broker: process " + proc + " gone (" + e + "), starting it again");
+            synchronized (PROCS) { PROCS.remove(proc, t); }
+            withProcess(pkg, proc, a);
+        }
     }
 
     /** Process name of a component (android:process, default the package name, as ProcessList). */
@@ -253,44 +428,46 @@ final class Am {
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
                 android.app.ProfilerInfo profilerInfo, Bundle options) {
-            long t0 = System.nanoTime();
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
             Broker.who("activity_task.startActivity");
             long id = Binder.clearCallingIdentity();
             try {
-                ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
-                if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
-                if (ri == null) return ActivityManager.START_INTENT_NOT_RESOLVED;
-                ActivityInfo ai = ri.activityInfo;
-                // ActivityTaskSupervisor.checkStartAnyActivityPermission: exported + android:permission of the activity
-                if (checkComponentPermission(ai.permission, pid, uid, 0, ai.applicationInfo.uid, ai.exported) != PackageManager.PERMISSION_GRANTED) {
-                    D.log("broker: startActivity " + ai.name + " denied for uid " + uid);
-                    return ActivityManager.START_PERMISSION_DENIED;
-                }
-                Start s = new Start();
-                s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai;
-                s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
-                s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
-                IApplicationThread running = PROCS.get(s.proc);
-                if (running != null) {
-                    try {
-                        launch(running, s);
-                        D.log("broker: startActivity " + s.intent.getComponent().flattenToShortString() + " from uid " + uid + " pid " + pid
-                                + " -> running process " + ai.processName + " (" + D.ms(t0) + " ms)");
-                        return ActivityManager.START_SUCCESS;
-                    } catch (RemoteException e) { PROCS.remove(procName(ai)); }   // process gone: start a new one
-                }
-                PENDING.put(s.seq, s);
-                startProcess(s);
-                D.log("broker: startActivity " + s.intent.getComponent().flattenToShortString() + " from uid " + uid + " pid " + pid
-                        + " -> process seq " + s.seq + " (" + D.ms(t0) + " ms)");
-                return ActivityManager.START_SUCCESS;
-            } catch (java.io.IOException e) {
-                throw new IllegalStateException(e);
+                return startActivityAs(uid, pid, callingPackage, intent, resolvedType);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
         }
+    }
+
+    /** ActivityStarter for caller uid/pid (an app, or the creator of a PendingIntent): resolve, permission, launch. */
+    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
+        long t0 = System.nanoTime();
+        ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
+        if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
+        if (ri == null) return ActivityManager.START_INTENT_NOT_RESOLVED;
+        ActivityInfo ai = ri.activityInfo;
+        // ActivityTaskSupervisor.checkStartAnyActivityPermission: exported + android:permission of the activity
+        if (checkComponentPermission(ai.permission, pid, uid, 0, ai.applicationInfo.uid, ai.exported) != PackageManager.PERMISSION_GRANTED) {
+            D.log("broker: startActivity " + ai.name + " denied for uid " + uid);
+            return ActivityManager.START_PERMISSION_DENIED;
+        }
+        Start s = new Start();
+        s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai;
+        s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
+        s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
+        String where;
+        synchronized (PROCS) {
+            if (PROCS.containsKey(s.proc) || STARTING.containsKey(s.proc)) where = "process " + s.proc;
+            else {   // a new process with this activity (attachApplication launches it)
+                PENDING.put(s.seq, s); STARTING.put(s.proc, s);
+                try { startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                where = "new process seq " + s.seq;
+                s = null;
+            }
+        }
+        if (s != null) { Start st = s; withProcess(st.pkg, st.proc, t -> launch(t, st)); }
+        D.log("broker: startActivity " + intent + " from uid " + uid + " pid " + pid + " -> " + where + " (" + D.ms(t0) + " ms)");
+        return ActivityManager.START_SUCCESS;
     }
 
     /** Pids of app processes: each app has its own pid namespace (it does not see the host's processes) in which it is

@@ -2,7 +2,8 @@
 # Broker smoke test on an assembled tree: broker, then the shell client "am" (PackageManager queries, permission checks,
 # latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume. Checks
 # include a provider of a second app (org.wegc.prov: query/call forwarded by the broker with the caller's uid and pid) and
-# the apps' own pid namespaces (pids 4000, 4001 from the broker; only their own processes visible).
+# the apps' own pid namespaces (pids 4000, 4001 from the broker; only their own processes visible), broadcasts
+# (registered, PendingIntent, ordered to a manifest receiver of org.wegc.prov with result) and a started+bound service.
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
@@ -20,7 +21,8 @@ for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: ser
 [ -S $WEGC_RUN/sock/shell.sock ] && bash $B/box.sh am org.wegc.hello $L headless 2> $O/am.log
 AL=$WEGC_RUN/apps/org.wegc.hello.log
 for i in $(seq 300); do grep -q 'HELLO onResume wall' $AL 2>/dev/null && break; sleep 0.1; done
-sleep 1   # let the app report back (activityResumed/activityIdle)
+for i in $(seq 100); do grep -q 'HELLO service connected' $AL 2>/dev/null && break; sleep 0.1; done   # bound service of org.wegc.prov
+sleep 1   # let the app report back (activityResumed/activityIdle), the remaining broadcasts arrive
 VM=$(grep -o 'broker pid [0-9]*' $O/broker.log | head -1 | cut -d' ' -f3)
 [ -n "$VM" ] && grep -E '^(VmRSS|VmHWM|Threads)' /proc/$VM/status | tr -s ' \t' ' ' | tr '\n' ' ' > $O/broker-status.txt
 kill $BP 2>/dev/null; wait $BP 2>/dev/null
@@ -38,4 +40,9 @@ grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid
   && grep -q 'service provider query = answer=42 caller 10123' $O/app.log \
   && grep -q 'service provider call = ping/x from uid 10123 pid 4000 (own pid 4001)' $O/app.log \
   && grep -q 'own pid 4000 uid 10123 processes visible [1-5]$' $O/app.log \
+  && grep -q 'broadcast registered got org.wegc.hello.PING x=direct' $O/app.log \
+  && grep -q 'broadcast registered got org.wegc.hello.PING x=pending' $O/app.log \
+  && grep -q 'ordered result from org.wegc.prov' $O/app.log \
+  && grep -q 'service connected org.wegc.hello.Svc answers uid 10123 pid 4000 (service pid 4001)' $O/app.log \
+  && grep -q 'service org.wegc.prov/org.wegc.hello.Svc stopped' $O/broker.log \
   && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log

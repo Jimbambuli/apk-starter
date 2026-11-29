@@ -44,7 +44,8 @@ import java.util.function.Consumer;
  *
  * Android window -> Wayland role (AOSP semantics, as ATL a30af9e20: activity dialogs stay in the app window):
  *   TYPE_BASE_APPLICATION (activity) and windows without an app token (system types)  -> xdg_toplevel (one task each)
- *   other application windows with an activity token (Dialog, TYPE_APPLICATION)          -> wl_subsurface in the task,
+ *   other application windows with an activity token (Dialog, TYPE_APPLICATION)          -> wl_subsurface in the task
+ *     (also when added before the activity's own window, e.g. a Dialog shown in onCreate),
  *       with a dim/modal layer below when the window is touch-modal (FLAG_DIM_BEHIND: dimAmount black)
  *   sub-windows (TYPE_APPLICATION_PANEL/SUB_PANEL/ATTACHED_DIALOG: PopupWindow, menus) -> xdg_popup on the parent
  * Frames: android.view.WindowLayout (the code WMS uses), task bounds = toplevel size in device pixels.
@@ -175,18 +176,30 @@ final class WindowLayer {
             w.task = taskByToken.get(attrs.token); w.parent = w.task.root; w.role = LAYER;
         } else if (isApp(t) && t != LayoutParams.TYPE_BASE_APPLICATION && (attrs.token == null || !Apps.isActivity(attrs.token))) {
             A3.log("WIN add type=" + t + ": no activity token -> ADD_BAD_APP_TOKEN"); return WindowManagerGlobal.ADD_BAD_APP_TOKEN;
+        } else if (isApp(t) && t != LayoutParams.TYPE_BASE_APPLICATION) {
+            // a window of an activity whose own window is not added yet (Dialog shown in onCreate): WMS puts it into the
+            // activity's WindowToken all the same, so it waits as a layer of the task the activity window will create
+            Task k = taskByToken.get(attrs.token);
+            if (k == null) { k = new Task(w.id); k.token = attrs.token; taskById.put(k.id, k); taskByToken.put(attrs.token, k); }
+            w.task = k; w.role = LAYER;
         } else {
-            Task k = new Task(w.id); k.token = attrs.token; k.root = w; w.task = k; w.role = TOPLEVEL;
-            taskById.put(k.id, k);
-            if (attrs.token != null) taskByToken.put(attrs.token, k);
+            Task k = attrs.token != null ? taskByToken.get(attrs.token) : null;
+            if (k == null || k.root != null) {
+                k = new Task(w.id); k.token = attrs.token;
+                taskById.put(k.id, k);
+                if (attrs.token != null) taskByToken.put(attrs.token, k);
+            }
+            k.root = w; w.task = k; w.role = TOPLEVEL;
+            for (Wnd l : k.stack) l.parent = w;   // layers added before the activity window
         }
-        w.task.stack.add(w);
+        if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
         byClient.put(c.asBinder(), w); byId.put(w.id, w);
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
         if (w.role == TOPLEVEL) {
             w.title = title(w);
             Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
             w.created = true;
+            for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) place(l);   // waited for this toplevel
         }
         if (res != null) fill(w, res);
         return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;
@@ -286,6 +299,7 @@ final class WindowLayer {
         Task t = w.task;
         if (w.role == LAYER) {
             Wnd root = t.root;
+            if (root == null) { A3.log("WIN " + w.name() + " visible before its activity window: placed when that is added"); return; }
             boolean modal = (w.attrs.flags & (LayoutParams.FLAG_NOT_TOUCH_MODAL | LayoutParams.FLAG_NOT_TOUCHABLE)) == 0;
             if (modal) {
                 if (w.dimId == 0) { w.dimId = nextId++; byDim.put(w.dimId, w); }

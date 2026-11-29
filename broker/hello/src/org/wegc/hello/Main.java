@@ -37,8 +37,55 @@ public class Main extends Activity {
         button.setText("Press me");
         final int[] n = {0};
         button.setOnClickListener(v -> { n[0]++; label.setText("Pressed " + n[0]); log("click " + n[0]); });
-        l.addView(label); l.addView(edit); l.addView(button);
+        Button note = new Button(this);
+        note.setText("Notify");
+        note.setOnClickListener(v -> notifyDesktop());
+        l.addView(label); l.addView(edit); l.addView(button); l.addView(note);
         setContentView(l);
+    }
+
+    /** A notification whose click opens Hidden (PendingIntent of this app). */
+    void notifyDesktop() {
+        android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+        nm.createNotificationChannel(new android.app.NotificationChannel("hello", "Hello", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, new android.content.Intent(this, Hidden.class),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        nm.notify(1, new android.app.Notification.Builder(this, "hello").setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Hello note").setContentText("Click to open").setContentIntent(pi).setAutoCancel(true).build());
+        log("notified");
+    }
+
+    /** Broadcasts, services and PendingIntents across apps (org.wegc.prov) and within the app (headless smoke). */
+    void probeComponents() {
+        final String own = "org.wegc.hello.PING";
+        android.content.Context app = getApplicationContext();   // outlives the activity (headless: finished in onResume)
+        app.registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent in) {
+                log("broadcast registered got " + in.getAction() + " x=" + in.getStringExtra("x"));
+            }
+        }, new android.content.IntentFilter(own), RECEIVER_NOT_EXPORTED);
+        sendBroadcast(new android.content.Intent(own).setPackage(getPackageName()).putExtra("x", "direct"));
+        try {
+            android.app.PendingIntent.getBroadcast(this, 1, new android.content.Intent(own).setPackage(getPackageName()).putExtra("x", "pending"),
+                    android.app.PendingIntent.FLAG_IMMUTABLE).send();
+        } catch (Exception e) { log("pendingintent: " + e); }
+        android.content.ComponentName rcv = new android.content.ComponentName("org.wegc.prov", "org.wegc.hello.Rcv");
+        app.sendOrderedBroadcast(new android.content.Intent("org.wegc.ORDERED").setComponent(rcv), null, new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent in) { log("ordered result " + getResultData()); }
+        }, null, 0, null, null);
+        android.content.Intent svc = new android.content.Intent("org.wegc.BIND").setComponent(new android.content.ComponentName("org.wegc.prov", "org.wegc.hello.Svc"));
+        startService(new android.content.Intent("org.wegc.START").setComponent(svc.getComponent()));
+        boolean ok = app.bindService(svc, new android.content.ServiceConnection() {
+            @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b) {
+                android.os.Parcel d = android.os.Parcel.obtain(b), r = android.os.Parcel.obtain();
+                try { b.transact(android.os.IBinder.FIRST_CALL_TRANSACTION, d, r, 0); log("service connected " + n.getShortClassName() + " answers " + r.readString()); }
+                catch (android.os.RemoteException e) { log("service call: " + e); }
+                finally { d.recycle(); r.recycle(); }
+                app.unbindService(this);
+            }
+            @Override public void onServiceDisconnected(android.content.ComponentName n) { log("service disconnected"); }
+        }, BIND_AUTO_CREATE);
+        log("bindService " + ok);
     }
 
     interface Probe { Object get() throws Exception; }
@@ -108,6 +155,9 @@ public class Main extends Activity {
         try { cr.query(android.net.Uri.parse("content://org.wegc.prov.private/x"), null, null, null, null); log("provider private: opened (unexpected)"); }
         catch (SecurityException e) { log("provider private: SecurityException"); }
         probeServices();
+        probeComponents();
         log("onResume wall " + System.currentTimeMillis());
+        // headless: no window (finished before handleResumeActivity would add it); the process keeps running
+        if (getIntent().getBooleanExtra("org.wegc.headless", false)) finish();
     }
 }

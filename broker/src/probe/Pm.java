@@ -31,6 +31,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Map<String, Pkg> byName = new LinkedHashMap<>();
     final Map<Integer, Pkg> byUid = new HashMap<>();
     final Map<String, Integer> platform = new HashMap<>(); // permission -> protection level (framework-res)
+    final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
 
     Pm() { super(Broker.ENF); }
 
@@ -48,6 +49,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (fw.isError()) throw new IllegalStateException("framework-res: " + fw.getErrorMessage());
         for (com.android.internal.pm.pkg.component.ParsedPermission p : fw.getResult().getPermissions())
             platform.put(p.getName(), p.getProtectionLevel());
+        protectedBroadcasts.addAll(fw.getResult().getProtectedBroadcasts());
         D.log("broker: " + platform.size() + " platform permissions from framework-res.apk in " + D.ms(t) + " ms");
         for (String l : Files.readAllLines(Paths.get(reg, "packages.conf"))) {
             String[] f = l.trim().split("\\s+");
@@ -189,6 +191,26 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
 
+    /** Dex usage reports (PackageDexUsage for background dexopt): not used, there is no dexopt service. */
+    public void notifyDexLoad(String pkg, Map<String, String> classLoaderContextMap, String loaderIsa) {}
+
+    /** Component enabled states set by the apps (PackageManagerService keeps them in package-restrictions.xml; here
+     *  for the broker's lifetime). The manifest's android:enabled is the default state. */
+    final Map<ComponentName, Integer> enabledStates = new java.util.concurrent.ConcurrentHashMap<>();
+    public int getComponentEnabledSetting(ComponentName cn, int userId) {
+        Pkg k = byName.get(cn.getPackageName());
+        if (k == null) throw new IllegalArgumentException("Unknown component: " + cn);
+        return enabledStates.getOrDefault(cn, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+    }
+    public void setComponentEnabledSetting(ComponentName cn, int state, int flags, int userId, String callingPackage) {
+        Pkg k = byName.get(cn.getPackageName());
+        if (k == null) throw new IllegalArgumentException("Unknown component: " + cn);
+        if (UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
+            throw new SecurityException("Attempt to change component state; pid=" + android.os.Binder.getCallingPid() + ", uid="
+                    + android.os.Binder.getCallingUid() + ", package=" + cn.getPackageName());
+        enabledStates.put(cn, state);
+    }
+
     public ResolveInfo resolveIntent(Intent intent, String type, long flags, int userId) {
         Broker.who("package.resolveIntent");
         List<ResolveInfo> l = query(intent, type, flags, userId);
@@ -197,6 +219,59 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public ParceledListSlice queryIntentActivities(Intent intent, String type, long flags, int userId) {
         Broker.who("package.queryIntentActivities");
         return new ParceledListSlice<>(query(intent, type, flags, userId));
+    }
+    public ParceledListSlice queryIntentReceivers(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.queryIntentReceivers");
+        return new ParceledListSlice<>(queryReceivers(intent, type, flags, userId));
+    }
+    public ResolveInfo resolveService(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.resolveService");
+        List<ResolveInfo> l = queryServices(intent, type, flags, userId);
+        return l.isEmpty() ? null : l.get(0);
+    }
+    public ParceledListSlice queryIntentServices(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.queryIntentServices");
+        return new ParceledListSlice<>(queryServices(intent, type, flags, userId));
+    }
+
+    /** Manifest receivers matching the intent (as ComponentResolver.queryReceivers), by priority. */
+    List<ResolveInfo> queryReceivers(Intent intent, String type, long flags, int userId) {
+        long f = updateFlags(flags);
+        return match(intent, type, f, k -> k.p.receivers, (a, fi) -> resolveInfo(a, fi, f, userId));
+    }
+    /** Services matching the intent (as ComponentResolver.queryServices), by priority. */
+    List<ResolveInfo> queryServices(Intent intent, String type, long flags, int userId) {
+        long f = updateFlags(flags);
+        return match(intent, type, f, k -> k.p.services, (x, fi) -> {
+            ResolveInfo ri = new ResolveInfo();
+            ri.serviceInfo = PackageParser.generateServiceInfo(x, (int) f, FrameworkPackageUserState.DEFAULT, userId);
+            if (fi != null) { ri.priority = fi.getPriority(); if ((f & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = fi; }
+            return ri;
+        });
+    }
+
+    /** Components of one kind matching the intent: explicit component, else every IntentFilter that matches. */
+    <C extends PackageParser.Component<? extends PackageParser.IntentInfo>> List<ResolveInfo> match(Intent intent, String type, long flags,
+            java.util.function.Function<Pkg, List<C>> kind, java.util.function.BiFunction<C, PackageParser.IntentInfo, ResolveInfo> info) {
+        List<ResolveInfo> out = new ArrayList<>();
+        ComponentName cn = intent.getComponent();
+        for (Pkg k : byName.values()) {
+            if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
+            for (C c : kind.apply(k)) {
+                if (cn != null) {
+                    if (c.className.equals(cn.getClassName())) out.add(info.apply(c, null));
+                    continue;
+                }
+                for (PackageParser.IntentInfo fi : c.intents) {
+                    if (fi.match(intent.getAction(), type != null ? type : intent.getType(), intent.getScheme(), intent.getData(),
+                            intent.getCategories(), "wegc") < 0) continue;
+                    out.add(info.apply(c, fi));
+                    break;
+                }
+            }
+        }
+        out.sort((x, y) -> y.priority - x.priority);
+        return out;
     }
 
     /** Activities matching the intent: explicit component, else every IntentFilter that matches (IntentFilter.match). */
@@ -226,7 +301,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return out;
     }
 
-    ResolveInfo resolveInfo(PackageParser.Activity a, PackageParser.ActivityIntentInfo f, long flags, int userId) {
+    ResolveInfo resolveInfo(PackageParser.Activity a, PackageParser.IntentInfo f, long flags, int userId) {
         ResolveInfo ri = new ResolveInfo();
         ri.activityInfo = PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         if (f != null) {

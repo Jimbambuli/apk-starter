@@ -192,7 +192,13 @@ final class Services {
         final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannel>> channels = new java.util.HashMap<>();
         final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannelGroup>> groups = new java.util.HashMap<>();
         final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
-        Notifications() { super(Broker.ENF); }
+        static Notifications INSTANCE;
+        Notifications() {
+            super(Broker.ENF);
+            INSTANCE = this;
+            DesktopNotifications.onClick = this::clicked;
+            DesktopNotifications.onClosed = k -> { synchronized (this) { active.remove(k); } };
+        }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -235,17 +241,52 @@ final class Services {
         }
         public boolean areNotificationsEnabled(String pkg) { own(pkg); return areNotificationsEnabledForPackage(pkg, Binder.getCallingUid()); }
         public void enqueueNotificationWithTag(String pkg, String opPkg, String tag, int id, android.app.Notification n, int u) {
-            Pm.Pkg k = own(pkg);
+            own(pkg);
             if (!areNotificationsEnabledForPackage(pkg, Binder.getCallingUid())) { D.log("broker: notification of " + pkg + " id " + id + " dropped (notifications disabled)"); return; }
-            CharSequence title = n.extras != null ? n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) : null;
-            synchronized (this) {
-                active.put(pkg + "|" + tag + "|" + id, new android.service.notification.StatusBarNotification(pkg, opPkg, id, tag,
-                        Binder.getCallingUid(), Binder.getCallingPid(), n, android.os.UserHandle.of(u), null, System.currentTimeMillis()));
-            }
-            D.log("broker: notification of " + pkg + " id " + id + " \"" + title + "\" (not shown: desktop bridge not built)");
+            long ident = Binder.clearCallingIdentity();
+            try { post(pkg, Broker.pm.byName.get(pkg).uid, tag, id, n); } finally { Binder.restoreCallingIdentity(ident); }
         }
-        public synchronized void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int u) { own(pkg); active.remove(pkg + "|" + tag + "|" + id); }
-        public synchronized void cancelAllNotifications(String pkg, int u) { own(pkg); active.keySet().removeIf(k -> k.startsWith(pkg + "|")); }
+        /** NotificationManagerService.enqueueNotificationInternal (also for foreground services): kept and shown on the desktop. */
+        static void post(String pkg, int uid, String tag, int id, android.app.Notification n) {
+            String key = pkg + "|" + tag + "|" + id;
+            synchronized (INSTANCE) {
+                INSTANCE.active.put(key, new android.service.notification.StatusBarNotification(pkg, pkg, id, tag, uid, 0, n,
+                        android.os.UserHandle.of(0), null, System.currentTimeMillis()));
+            }
+            CharSequence title = n.extras != null ? n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) : null;
+            D.log("broker: notification of " + pkg + " id " + id + " \"" + title + "\"");
+            DesktopNotifications.HANDLER.post(() -> {   // resources (label, icon) need a Looper thread; gdbus does not block the app
+                Pm.Pkg k = Broker.pm.byName.get(pkg);
+                CharSequence label = k.p.applicationInfo.nonLocalizedLabel != null ? k.p.applicationInfo.nonLocalizedLabel : pkg;
+                try { label = D.systemContext().createPackageContext(pkg, 0).getApplicationInfo().loadLabel(D.systemContext().getPackageManager()); }
+                catch (Throwable e) { /* package label not loadable: package name */ }
+                DesktopNotifications.show(key, label.toString(), DesktopNotifications.icon(key, pkg, n), n);
+            });
+        }
+        /** Click on the desktop notification: its contentIntent as the creator; FLAG_AUTO_CANCEL removes it (NotificationManagerService). */
+        void clicked(String key) {
+            android.service.notification.StatusBarNotification sbn;
+            synchronized (this) { sbn = active.get(key); }
+            if (sbn == null) return;
+            android.app.Notification n = sbn.getNotification();
+            D.log("broker: notification " + key + " clicked");
+            PendingIntents.Pir r = n.contentIntent != null ? PendingIntents.pir(n.contentIntent.getTarget()) : null;
+            if (r != null) r.sendInner(0, null, null, null, null, null);
+            if ((n.flags & android.app.Notification.FLAG_AUTO_CANCEL) != 0) {
+                synchronized (this) { active.remove(key); }
+                DesktopNotifications.close(key);
+            }
+        }
+        public void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int u) {
+            own(pkg); synchronized (this) { active.remove(pkg + "|" + tag + "|" + id); }
+            DesktopNotifications.HANDLER.post(() -> DesktopNotifications.close(pkg + "|" + tag + "|" + id));
+        }
+        public void cancelAllNotifications(String pkg, int u) {
+            own(pkg);
+            java.util.List<String> keys = new java.util.ArrayList<>();
+            synchronized (this) { for (String k : active.keySet()) if (k.startsWith(pkg + "|")) keys.add(k); active.keySet().removeAll(keys); }
+            DesktopNotifications.HANDLER.post(() -> { for (String k : keys) DesktopNotifications.close(k); });
+        }
         public synchronized android.content.pm.ParceledListSlice getAppActiveNotifications(String pkg, int u) {
             own(pkg); java.util.List<android.service.notification.StatusBarNotification> l = new java.util.ArrayList<>();
             for (java.util.Map.Entry<String, android.service.notification.StatusBarNotification> e : active.entrySet()) if (e.getKey().startsWith(pkg + "|")) l.add(e.getValue());
@@ -257,5 +298,33 @@ final class Services {
         public int getZenMode() { return android.provider.Settings.Global.ZEN_MODE_OFF; }
         public boolean isNotificationPolicyAccessGranted(String pkg) { return false; }
         public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int u) { return false; }
+    }
+
+    /**
+     * SearchManagerService: an activity's searchable configuration (meta-data android.app.searchable, read as Searchables
+     * does); no global or web search activity is installed.
+     */
+    static final class Search extends android.app.ISearchManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.app.SearchableInfo getSearchableInfo(android.content.ComponentName cn) {
+            Broker.who("search.getSearchableInfo");
+            if (cn == null) return null;
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ActivityInfo ai = Broker.pm.getActivityInfo(cn, android.content.pm.PackageManager.GET_META_DATA, 0);
+                return ai == null ? null : android.app.SearchableInfo.getActivityMetaData(D.systemContext(), ai, 0);
+            } catch (Throwable e) {
+                D.log("broker: searchable of " + cn + ": " + e);
+                return null;
+            } finally {
+                Binder.restoreCallingIdentity(id);
+            }
+        }
+        public java.util.List<android.app.SearchableInfo> getSearchablesInGlobalSearch() { return new java.util.ArrayList<>(); }
+        public java.util.List<android.content.pm.ResolveInfo> getGlobalSearchActivities() { return new java.util.ArrayList<>(); }
+        public android.content.ComponentName getGlobalSearchActivity() { return null; }
+        public android.content.ComponentName getWebSearchActivity() { return null; }
     }
 }

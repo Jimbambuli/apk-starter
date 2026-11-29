@@ -21,6 +21,6 @@ build() {
   $AAPT2 link --manifest $R/broker/prov/AndroidManifest.xml -I $S/android.jar -o $W/prov.apk   # same dex
   (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex && $JDK/bin/jar -u -M -f $W/prov.apk classes.dex)
   mv $W/hello.apk $W/prov.apk $OUT/
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }

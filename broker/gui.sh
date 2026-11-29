@@ -1,7 +1,8 @@
 #!/bin/bash
 # Windowed broker test on an assembled tree: private headless KWin (own HOME/XDG dirs, private D-Bus), the broker, the
 # shell client "am" (startActivity of the package's launcher activity); the broker starts the app in its own sandbox
-# with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor.
+# with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
+# service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
@@ -22,6 +23,8 @@ cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
+python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
+NP=\$!
 bash $WEGC_B/box.sh broker 2> $O/broker.log &
 BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
@@ -30,7 +33,7 @@ for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/nu
 sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
 [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
 touch $WEGC_OUT/quit; sleep 1
-kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP; wait
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP; wait
 IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null
