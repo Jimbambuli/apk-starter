@@ -41,7 +41,7 @@ methods, permissions and recordings for bug reports: [docs/USAGE.md](docs/USAGE.
 
 - Apps with x86_64-only code do not run on ARM.
 - Without microG, apps see no Google Play services, like Android without Google.
-- Per-app isolation is off by default. Not every app or game runs; a test without a crash does not prove every
+- Not every app or game runs; a test without a crash does not prove every
   function works.
 - Games that only take touches: switch on **Mouse as touch** in the app's details.
 
