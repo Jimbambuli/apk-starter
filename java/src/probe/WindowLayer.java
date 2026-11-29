@@ -288,6 +288,14 @@ final class WindowLayer {
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
         LAYOUT.computeFrames(w.attrs, st, safe, bounds, WindowConfiguration.WINDOWING_MODE_FREEFORM,
                 w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), 1f, f);
+        // the toplevel is the task: an activity window (WindowLayout does not fit a TYPE_BASE_APPLICATION window of a
+        // multi-window task to the display frame) cannot be larger than it, as a freeform task's surface crops it; a
+        // floating (dialog-themed) activity whose wrap_content measure exceeded the task is laid out within the task
+        if (w.role == TOPLEVEL && !bounds.contains(f.frame)) {
+            Rect was = new Rect(f.frame);
+            if (f.frame.intersect(bounds)) { f.parentFrame.intersect(bounds); f.displayFrame.intersect(bounds); }
+            if (!was.equals(f.frame)) A3.log("WIN " + w.id + " frame " + was.toShortString() + " beyond task " + bounds.toShortString() + ": " + f.frame.toShortString());
+        }
         w.frame.set(f.frame);
         r.mergedConfiguration.setConfiguration(global(), taskConfig(t));
         r.insetsState.set(st, true);
@@ -723,6 +731,8 @@ final class WindowLayer {
             sb.append(String.format("win %d %s task %d frame %s logical %dx%d scale120 %d deco %d frames %d title %s%n", w.id,
                     w.role == TOPLEVEL ? "toplevel" : w.role == POPUP ? "popup" : "layer", w.task.id, w.frame.toShortString(),
                     w.task.logical(w.frame.width()), w.task.logical(w.frame.height()), w.task.scale120, w.task.decoMode, w.frames, title(w)));
+            android.content.res.Configuration vc = w.vri.getView().getResources().getConfiguration();
+            sb.append(String.format("config %d %s density %.2f%n", w.id, vc, w.vri.getView().getResources().getDisplayMetrics().density));
             views(sb, w, w.vri.getView());
         }
         return sb.toString();
@@ -730,6 +740,8 @@ final class WindowLayer {
 
     static void views(StringBuilder sb, Wnd w, View v) {
         if (v.getVisibility() != View.VISIBLE || !v.isShown()) return;
+        int[] b = new int[2]; v.getLocationInWindow(b);   // every view's box (layout debugging), window pixels
+        sb.append(String.format("box %d %d %d %d %d %s%n", w.id, b[0], b[1], v.getWidth(), v.getHeight(), v.getClass().getSimpleName()));
         CharSequence t = v instanceof android.widget.TextView ? ((android.widget.TextView) v).getText() : v.getContentDescription();
         if ((t == null || t.length() == 0) && v instanceof android.widget.TextView) t = ((android.widget.TextView) v).getHint();
         if (t != null && t.length() > 0) {

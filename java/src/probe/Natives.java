@@ -21,6 +21,9 @@ final class Natives {
         "android.view.CompositionSamplingListener", "android.view.SurfaceControlHdrLayerInfoListener",
         "android.view.TunnelModeEnabledListener", "android.window.TaskFpsCallback",
         "android.hardware.OverlayProperties",   // SurfaceFlinger's overlay support: none (default object)
+        // Perfetto SDK tracing (android_os_PerfettoTrace*.cpp, not in the host libandroid_runtime): no tracing backend, so
+        // every category is disabled (native_is_enabled false) and the event builders stay no-ops; with nested classes
+        "android.os.PerfettoTrace", "android.os.PerfettoTrackEventExtra",
     };
     static final int ZERO = 0, ZEROF = 1, ZEROD = 2, HANDLE = 3, FINALIZER = 4;
 
@@ -35,9 +38,16 @@ final class Natives {
     static void install() {
         int total = 0;
         StringBuilder sum = new StringBuilder();
+        ArrayList<Class<?>> all = new ArrayList<>();
         for (String cn : CLASSES) {
-            Class<?> c;
-            try { c = Class.forName(cn, false, Natives.class.getClassLoader()); } catch (ClassNotFoundException e) { continue; }
+            try {
+                Class<?> c = Class.forName(cn, false, Natives.class.getClassLoader());
+                all.add(c);
+                if (cn.startsWith("android.os.Perfetto")) for (Class<?> n : c.getDeclaredClasses()) all.add(n);
+            } catch (ClassNotFoundException e) { /* not in this framework version */ }
+        }
+        for (Class<?> c : all) {
+            String cn = c.getName();
             ArrayList<String> names = new ArrayList<>(), sigs = new ArrayList<>();
             ArrayList<Integer> kinds = new ArrayList<>();
             for (Method m : c.getDeclaredMethods()) {
@@ -48,9 +58,9 @@ final class Natives {
                 s.append(')').append(desc(r));
                 String n = m.getName();
                 int k = r == float.class ? ZEROF : r == double.class ? ZEROD : ZERO;
-                if (r == long.class && (n.endsWith("Finalizer") || n.equals("nGetDestructor"))) k = FINALIZER;
+                if (r == long.class && (n.endsWith("Finalizer") || n.equals("nGetDestructor") || n.equals("native_delete"))) k = FINALIZER;
                 else if (r == long.class && (n.matches("native(Create|Copy|ReadFrom|Mirror|Dup|Init|Obtain|Open).*")
-                        || n.matches("n(CreateDefault|Read[A-Za-z]*FromParcel)"))) k = HANDLE;
+                        || n.matches("n(CreateDefault|Read[A-Za-z]*FromParcel)") || n.equals("native_init"))) k = HANDLE;
                 names.add(n); sigs.add(s.toString()); kinds.add(k);
             }
             int[] ka = new int[kinds.size()];
