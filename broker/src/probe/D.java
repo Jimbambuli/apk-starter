@@ -112,6 +112,8 @@ public final class D {
             init(false);
             // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
             try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
+            // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
+            try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
             if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
                 Class<?> ui = Class.forName("probe.AppUi");
                 ui.getMethod("setup").invoke(null);
