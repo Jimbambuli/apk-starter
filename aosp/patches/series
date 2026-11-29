@@ -7,6 +7,7 @@ frameworks/base frameworks-base-0006-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0007-host-gles-jni.diff
 frameworks/base frameworks-base-0008-hostgraphics-buffer-queue.diff
 frameworks/base frameworks-base-0009-webview-functor-host-gpu.diff
+frameworks/base frameworks-base-0010-host-ndk-libandroid.diff
 frameworks/native frameworks-native-0001-rpc-binder-caller-identity-jvm.diff
 frameworks/native frameworks-native-0002-rpc-binder-serving-call.diff
 frameworks/native frameworks-native-0003-rpc-binder-forward-foreign-binders.diff

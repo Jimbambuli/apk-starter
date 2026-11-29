@@ -1,9 +1,7 @@
 /* wvndk: the NDK pieces libwebviewchromium.so links against (libandroid, libjnigraphics, libmediandk, libaaudio),
  * as one glibc library that bionic_translation maps those names to. Only what the WebView start actually reaches is real:
- *  - ALooper_* (libandroid): Chromium's UI-thread message pump registers its eventfd/timerfd on the thread's Looper.
- *    On Android ALooper is android::Looper, the same object the Java MessageQueue polls. The host libandroid_runtime hides
- *    android::Looper, so this goes through the public Java API on the same Looper:
- *    MessageQueue.addOnFileDescriptorEventListener (probe.ALooperBridge).
+ *  - ALooper_* and most of libandroid come from AOSP's own sources in the host libandroid_runtime (DT_NEEDED,
+ *    frameworks-base-0010): ALooper is the android::Looper the Java MessageQueue polls, as on Android.
  *  - AndroidBitmap_* (libjnigraphics): through the Java Bitmap API (lock = copy out, unlock = copy back).
  *  - AMEDIAFORMAT_KEY_* data symbols (libmediandk), values as in AOSP NdkMediaFormat.cpp.
  * Every other NDK function is left unresolved and bound by bionic_translation's LINKER_DIE_AT_RUNTIME stub, which
@@ -16,8 +14,6 @@
 #include <string.h>
 
 static JavaVM *vm;
-static jclass bridge;      /* probe.ALooperBridge */
-static jmethodID m_prepare, m_add, m_remove;
 static jclass c_bitmap, c_bb;
 static jmethodID m_w, m_h, m_rb, m_cfg, m_to, m_from, m_cfgname;
 
@@ -27,56 +23,6 @@ static JNIEnv *env(void)
 	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
 		(*vm)->AttachCurrentThread(vm, (void **)&e, NULL);
 	return e;
-}
-
-/* ---- ALooper ---- */
-typedef int (*ALooper_callbackFunc)(int fd, int events, void *data);
-typedef struct ALooper { jobject queue; } ALooper; /* global ref of the thread's MessageQueue */
-static __thread ALooper *tls_looper;
-
-ALooper *ALooper_prepare(int opts)
-{
-	(void)opts;
-	if (tls_looper)
-		return tls_looper;
-	JNIEnv *e = env();
-	jobject q = (*e)->CallStaticObjectMethod(e, bridge, m_prepare);
-	if (!q) {
-		fprintf(stderr, "wvndk: ALooper_prepare on a thread without Java Looper\n");
-		return NULL;
-	}
-	ALooper *l = calloc(1, sizeof *l);
-	l->queue = (*e)->NewGlobalRef(e, q);
-	(*e)->DeleteLocalRef(e, q);
-	return tls_looper = l;
-}
-ALooper *ALooper_forThread(void) { return tls_looper; }
-void ALooper_acquire(ALooper *l) { (void)l; }
-void ALooper_release(ALooper *l) { (void)l; }
-int ALooper_addFd(ALooper *l, int fd, int ident, int events, ALooper_callbackFunc cb, void *data)
-{
-	/* android::Looper::addFd: with a callback the ident is ignored (POLL_CALLBACK); without one the caller would have
-	 * to poll the looper itself, which this bridge does not support */
-	if (!l || !cb) {
-		fprintf(stderr, "wvndk: ALooper_addFd fd=%d ident=%d without callback: not supported\n", fd, ident);
-		return -1;
-	}
-	JNIEnv *e = env();
-	(*e)->CallStaticVoidMethod(e, bridge, m_add, l->queue, fd, events, (jlong)(intptr_t)cb, (jlong)(intptr_t)data);
-	return 1;
-}
-int ALooper_removeFd(ALooper *l, int fd)
-{
-	if (!l)
-		return -1;
-	JNIEnv *e = env();
-	return (*e)->CallStaticBooleanMethod(e, bridge, m_remove, l->queue, fd) ? 1 : 0;
-}
-/* ALooperBridge.nCall: the Java listener calls the native callback; return value = keep (1) or unregister (0) */
-static jint nCall(JNIEnv *e, jclass c, jlong cb, jlong data, jint fd, jint events)
-{
-	(void)e; (void)c;
-	return ((ALooper_callbackFunc)(intptr_t)cb)(fd, events, (void *)(intptr_t)data);
 }
 
 /* ---- AndroidBitmap (android/bitmap.h) ---- */
@@ -246,20 +192,13 @@ static void publish_properties(void)
 	fclose(f);
 	fprintf(stderr, "wvndk: %d system properties published for bionic code\n", n);
 }
-/* loaded by probe.D
- (System.loadLibrary) before the app starts, so probe.ALooperBridge (broker.dex) is found */
+/* loaded by probe.D (System.loadLibrary) before the app starts */
 JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r)
 {
 	(void)r;
 	vm = v;
 	publish_properties();
 	JNIEnv *e = env();
-	bridge = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/ALooperBridge"));
-	m_prepare = (*e)->GetStaticMethodID(e, bridge, "queue", "()Landroid/os/MessageQueue;");
-	m_add = (*e)->GetStaticMethodID(e, bridge, "add", "(Landroid/os/MessageQueue;IIJJ)V");
-	m_remove = (*e)->GetStaticMethodID(e, bridge, "remove", "(Landroid/os/MessageQueue;I)Z");
-	JNINativeMethod nm[] = { { "nCall", "(JJII)I", (void *)nCall } };
-	(*e)->RegisterNatives(e, bridge, nm, 1);
 	c_bitmap = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "android/graphics/Bitmap"));
 	c_bb = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "java/nio/ByteBuffer"));
 	m_w = (*e)->GetMethodID(e, c_bitmap, "getWidth", "()I");
