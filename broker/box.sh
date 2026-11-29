@@ -66,6 +66,13 @@ case $role in
     # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it
     # (WEGC_PIPEWIRE); apps get a connection restricted to the camera node from the broker (probe.Camera), not this socket
     [ -n "$WEGC_PIPEWIRE" ] && ex+=(--bind $WEGC_PIPEWIRE /run/wegc/pipewire-0 --setenv PIPEWIRE_REMOTE /run/wegc/pipewire-0)
+    # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
+    # (WEGC_INPUT: /dev/input, or a test directory), never guessed; WEGC_INPUT_NODES (tests): evdev nodes the test made
+    # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
+    # EventHub insists on CAP_BLOCK_SUSPEND (system_server has it; EPOLLWAKEUP): here only in the sandbox's user namespace,
+    # so the kernel ignores EPOLLWAKEUP and nothing can block the desktop's suspend
+    [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input --cap-add CAP_BLOCK_SUSPEND)
+    for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
@@ -87,7 +94,8 @@ case $role in
     ex+=(--unshare-pid --cap-add CAP_SYS_ADMIN); PX=($B/pidexec $4)
     # the app dies with the broker (as apps with system_server): bwrap's --die-with-parent does not reach this outer
     # bwrap here (its sandbox dies with it); the broker starts apps from one long-lived thread (signal on thread exit)
-    PD=(setpriv --pdeathsig KILL)
+    # and without the broker's capabilities (CAP_BLOCK_SUSPEND for EventHub, ambient), as zygote drops system_server's
+    PD=(setpriv --pdeathsig KILL --inh-caps -all --ambient-caps -all)
     # name resolution as for any desktop program: /etc/resolv.conf often points into /run (systemd-resolved; that
     # directory also holds its varlink socket for nss-resolve)
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))

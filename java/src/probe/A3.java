@@ -74,12 +74,18 @@ public final class A3 {
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)
-                    if (m.getName().equals("getInputDeviceIds")) return new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 1, Win.KEYBOARD_ID};
+                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, Win.KEYBOARD_ID});
+                    // the broker's devices (game controllers: EventHub/InputReader there) and their changes
+                    if (name.equals("input") && m.getName().equals("hasKeys") && inputDevice((Integer) args[0]) == null) return BrokerInput.hasKeys(args);
+                    if (name.equals("input") && m.getName().equals("registerInputDevicesChangedListener")) {
+                        BrokerInput.register((android.hardware.input.IInputDevicesChangedListener) args[0], () -> new android.view.InputDevice[] {kbd, mouse, Win.keyboard});
+                        return null;
+                    }
                     // probe c: the IME side of InputMethodManager = desktop input method over text-input-v3
                     if (!Win.OFF && name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
                     // probe c: clipboard = Wayland selection
                     if (!Win.OFF && name.equals("clipboard")) { Object r = WlClipboard.call(m.getName(), args); return r != null ? r : defaults(m.getReturnType()); }
-                    if (m.getName().equals("getInputDevice")) return inputDevice((Integer) args[0]);
+                    if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
                     // window layer: the IWindowSession of this process
                     if (name.equals("window") && m.getName().equals("openSession")) return WindowLayer.session();
                     Object h = Apps.answer(name, m, args);
@@ -169,9 +175,10 @@ public final class A3 {
     static native byte[] nKcmParcel(String path); // libprobe_a3_rt: KeyCharacterMap::load + writeToParcel
 
     static android.view.InputDevice kbd, mouse;
+    static final int MOUSE_ID = 0x40000001;   // local (Wayland) device ids: outside the ids of the broker's InputReader (2, 3, ...)
 
     static android.view.InputDevice inputDevice(int id) {
-        return id == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ? kbd : id == 1 ? mouse : id == Win.KEYBOARD_ID ? Win.keyboard : null;
+        return id == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ? kbd : id == MOUSE_ID ? mouse : id == Win.KEYBOARD_ID ? Win.keyboard : null;
     }
 
     /** What InputReader reports to apps for the virtual keyboard (-1, Virtual.kcm) and one mouse. */
@@ -184,7 +191,7 @@ public final class A3 {
         kbd = new android.view.InputDevice.Builder().setId(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD).setName("Virtual")
                 .setDescriptor("virtual").setSources(android.view.InputDevice.SOURCE_KEYBOARD)
                 .setKeyboardType(android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC).setKeyCharacterMap(kcm).build();
-        mouse = new android.view.InputDevice.Builder().setId(1).setName("wayland-pointer").setDescriptor("wayland-pointer")
+        mouse = new android.view.InputDevice.Builder().setId(MOUSE_ID).setName("wayland-pointer").setDescriptor("wayland-pointer")
                 .setSources(android.view.InputDevice.SOURCE_MOUSE).build();
         log("KeyCharacterMap Virtual.kcm: type=" + kcm.getKeyboardType() + " 'a'=" + (char) kcm.get(android.view.KeyEvent.KEYCODE_A, 0)
                 + " shift+'a'=" + (char) kcm.get(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_SHIFT_ON));

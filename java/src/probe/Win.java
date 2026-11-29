@@ -44,7 +44,7 @@ public final class Win {
     static final long[] doneTimes = new long[4096]; static int nDone;
     static final int[] KL = new int[1024];      // evdev code -> Android keycode, from /system/usr/keylayout/Generic.kl
     static final int[] MAP = new int[1024];     // the same for the Wayland keyboard: Generic.kl + "map key" lines of its kcm
-    static final int KEYBOARD_ID = 2;           // InputDevice id of the Wayland keyboard (KeyCharacterMap from the xkb keymap)
+    static final int KEYBOARD_ID = 0x40000002;           // InputDevice id of the Wayland keyboard (KeyCharacterMap from the xkb keymap)
     static android.view.InputDevice keyboard;
 
     /** Android's Generic.kl: "key <evdev code> <KEYCODE name> [FUNCTION|...]" (usage/axis/led lines are ignored). */
