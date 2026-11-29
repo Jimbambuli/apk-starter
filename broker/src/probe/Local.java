@@ -4,8 +4,8 @@ import android.os.IBinder;
 import android.os.IServiceManager;
 
 /**
- * In-process stand-ins (from probe a2) for services that are not part of this probe: the window/display layer is
- * probe a3's topic. "display" answers getDisplayInfo (840x1520, 320 dpi, 60 Hz); everything else goes to the target.
+ * In-process stand-ins (from probe a2) for services that are not the broker's: the window/display layer is step 3's
+ * topic. "display" answers getDisplayInfo (840x1520, 320 dpi, 60 Hz); everything else goes to the target.
  */
 final class Local {
     static final java.util.Set<String> SEEN = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -44,17 +44,20 @@ final class Local {
     }
 
     static final StandIn DISPLAY = new StandIn("display");
+    /** "window": headless stand-in (defaults: no navigation bar, no session) until the window layer (step 3) serves it. */
+    static final StandIn WINDOW = new StandIn("window");
 
     /** IServiceManager that answers "display" locally and forwards everything else to target. */
     static Object wrap(Object target) {
         Class<?> c = IServiceManager.class;
         return java.lang.reflect.Proxy.newProxyInstance(c.getClassLoader(), new Class<?>[] {c}, (o, m, args) -> {
             String n = m.getName();
-            if (args != null && args.length == 1 && "display".equals(args[0])) {
-                if (n.equals("getService") || n.equals("checkService")) return DISPLAY;
+            StandIn local = args == null || args.length != 1 ? null : "display".equals(args[0]) ? DISPLAY : "window".equals(args[0]) ? WINDOW : null;
+            if (local != null) {
+                if (n.equals("getService") || n.equals("checkService")) return local;
                 if (n.equals("getService2") || n.equals("checkService2")) {
                     android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
-                    w.service = DISPLAY;
+                    w.service = local;
                     return android.os.Service.serviceWithMetadata(w);
                 }
             }

@@ -1,8 +1,5 @@
 package probe;
 
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.PermissionEnforcer;
@@ -13,147 +10,123 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The broker (Vermittler): hosts unchanged AOSP AIDL interfaces (Stub classes of framework.jar) and answers from a
- * small config. Permission decision path as in system_server: IActivityManager.checkPermissionForDevice ->
- * ActivityManagerService.checkComponentPermission (static, unchanged services.jar code if present) ->
- * ActivityManager.checkComponentPermission (framework.jar) -> IPermissionManager.checkUidPermission (here: config).
+ * The broker (Vermittler): unchanged AOSP AIDL interfaces (Stub classes of framework.jar) behind its own
+ * ServiceManager. One RPC binder socket per installed app uid (bound into that app's sandbox only) plus one for the
+ * shell (uid 2000); libbinder gives every call the caller's identity, so Binder.getCallingUid/Pid and
+ * clearCallingIdentity behave as with kernel binder.
  */
 final class Broker {
-    /** config line: app PACKAGE UID VERSIONCODE PERM=granted|denied ... */
-    static final class App {
-        String pkg; int uid; long version;
-        final LinkedHashMap<String, Boolean> perms = new LinkedHashMap<>();
-    }
-    static final Map<String, App> BY_PKG = new HashMap<>();
-    static final Map<Integer, App> BY_UID = new HashMap<>();
     static final Map<String, IBinder> SERVICES = new ConcurrentHashMap<>();
-    static volatile boolean useAms = true;
-    static final Set<String> SEEN = Collections.synchronizedSet(new HashSet<>());
-
-    static void load(String path) throws java.io.IOException {
-        for (String l : Files.readAllLines(Paths.get(path))) {
-            String[] f = l.trim().split("\\s+");
-            if (f.length < 4 || !f[0].equals("app")) continue;
-            App a = new App(); a.pkg = f[1]; a.uid = Integer.parseInt(f[2]); a.version = Long.parseLong(f[3]);
-            for (int i = 4; i < f.length; i++) { String[] p = f[i].split("="); a.perms.put(p[0], p[1].equals("granted")); }
-            BY_PKG.put(a.pkg, a); BY_UID.put(a.uid, a);
-        }
-    }
-
-    /**
-     * Logs the first call of each kind. NOT Binder.getCallingUid(): under RPC binder libbinder aborts there by design
-     * (IPCThreadState: "getCallingUid does not make sense" in RPC context; identity via per-session root objects).
-     */
-    static void caller(String what) {
-        if (SEEN.add(what)) D.log("broker " + what + " (broker pid " + Process.myPid() + " uid " + Process.myUid()
-                + ") thread=" + Thread.currentThread().getName());
-    }
-
+    static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     static final PermissionEnforcer ENF = new PermissionEnforcer() {};
+    static Pm pm;
+
+    /** Logs the first call of each kind per caller uid, and every new serving thread. */
+    static void who(String what) {
+        int uid = Binder.getCallingUid();
+        if (SEEN.add(what + "/" + uid)) D.log("broker: " + what + " from uid " + uid + " pid " + Binder.getCallingPid());
+        Thread t = Thread.currentThread();
+        if (SEEN.add("thread/" + t.getId())) D.log("broker: serving thread " + t.getId() + " " + t.getName() + " (first call " + what + " uid " + uid + ")");
+    }
+
+    /** Called for AIDL methods this broker does not implement (AbstractMethodError): logged once, caller gets an exception. */
+    static RuntimeException unimplemented(Binder stub, int code) {
+        String n;
+        try { n = (String) stub.getClass().getMethod("getTransactionName", int.class).invoke(stub, code); }
+        catch (ReflectiveOperationException e) { n = String.valueOf(code); }
+        String what = stub.getClass().getSuperclass().getEnclosingClass().getSimpleName() + "." + n;
+        if (SEEN.add("unimpl/" + what)) D.log("broker: UNIMPLEMENTED " + what);
+        return new UnsupportedOperationException("wegc broker: " + what + " not implemented");
+    }
 
     static final class Sm extends android.os.IServiceManager.Stub {
-        public IBinder getService(String n) { caller("servicemanager.getService(" + n + ")"); return SERVICES.get(n); }
+        public IBinder getService(String n) { who("servicemanager.getService"); return SERVICES.get(n); }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
-            caller("servicemanager.getService2(" + n + ")");
+            who("servicemanager.getService2");
             IBinder b = SERVICES.get(n);
-            if (b == null) D.log("broker: no service " + n);
+            if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
             android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
             w.service = b; // null = not found, as servicemanager answers
             return android.os.Service.serviceWithMetadata(w);
         }
         public android.os.Service checkService2(String n) { return getService2(n); }
-        public void addService(String n, IBinder b, boolean iso, int prio) { throw new SecurityException("addService not allowed for apps"); }
+        public void addService(String n, IBinder b, boolean iso, int prio) {
+            throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
+        }
         public String[] listServices(int prio) { return SERVICES.keySet().toArray(new String[0]); }
         public boolean isDeclared(String n) { return false; }
-    }
-
-    static final class Ams extends android.app.IActivityManager.Stub {
-        Ams() { super(ENF); }
-        public int checkPermission(String p, int pid, int uid) { return checkPermissionForDevice(p, pid, uid, 0); }
-        public int checkPermissionForDevice(String p, int pid, int uid, int deviceId) {
-            caller("activity.checkPermissionForDevice");
-            if (p == null) return PackageManager.PERMISSION_DENIED; // as ActivityManagerService.checkPermissionForDevice
-            if (useAms) return com.android.server.am.ActivityManagerService.checkComponentPermission(p, pid, uid, deviceId, -1, true);
-            return android.app.ActivityManager.checkComponentPermission(p, uid, deviceId, -1, true);
-        }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
         Perm() { super(ENF); }
         public int checkUidPermission(int uid, String p, int deviceId) {
-            caller("permissionmgr.checkUidPermission");
-            App a = BY_UID.get(uid);
-            boolean g = a != null && Boolean.TRUE.equals(a.perms.get(p));
-            return g ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+            who("permissionmgr.checkUidPermission");
+            Pm.Pkg k = pm.forUid(uid);
+            return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
+                    : android.content.pm.PackageManager.PERMISSION_DENIED;
         }
+        /** SystemConfig split permissions (permission added for old targetSdk): none configured. */
+        public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() { return new ArrayList<>(); }
         public int checkPermission(String pkg, String p, String dev, int userId) {
-            App a = BY_PKG.get(pkg);
-            return a == null ? PackageManager.PERMISSION_DENIED : checkUidPermission(a.uid, p, 0);
+            who("permissionmgr.checkPermission");
+            Pm.Pkg k = pm.byName.get(pkg);
+            return k == null ? android.content.pm.PackageManager.PERMISSION_DENIED : checkUidPermission(k.uid, p, 0);
         }
     }
 
-    static final class Pm extends android.content.pm.IPackageManager.Stub {
-        Pm() { super(ENF); }
-        public PackageInfo getPackageInfo(String pkg, long flags, int userId) {
-            caller("package.getPackageInfo");
-            App a = BY_PKG.get(pkg);
-            if (a == null) return null; // AOSP: null -> ApplicationPackageManager throws NameNotFoundException
-            PackageInfo pi = new PackageInfo();
-            pi.packageName = a.pkg; pi.setLongVersionCode(a.version); pi.versionName = String.valueOf(a.version);
-            ApplicationInfo ai = new ApplicationInfo();
-            ai.packageName = a.pkg; ai.uid = a.uid; ai.enabled = true; pi.applicationInfo = ai;
-            if ((flags & PackageManager.GET_PERMISSIONS) != 0) {
-                pi.requestedPermissions = a.perms.keySet().toArray(new String[0]);
-                pi.requestedPermissionsFlags = new int[pi.requestedPermissions.length];
-                for (int i = 0; i < pi.requestedPermissions.length; i++)
-                    pi.requestedPermissionsFlags[i] = PackageInfo.REQUESTED_PERMISSION_GRANTED * (a.perms.get(pi.requestedPermissions[i]) ? 1 : 0);
-            }
-            return pi;
+    /** UserManager ("user"): one user (0), the desktop user, always running and unlocked, no restrictions. */
+    static final class Users extends android.os.IUserManager.Stub {
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
         }
+        public boolean isUserUnlocked(int u) { return u == 0; }
+        public boolean isUserUnlockingOrUnlocked(int u) { return u == 0; }
+        public boolean isUserRunning(int u) { return u == 0; }
+        public android.content.pm.UserInfo getUserInfo(int u) {
+            return u != 0 ? null : new android.content.pm.UserInfo(0, "Owner", null,
+                    android.content.pm.UserInfo.FLAG_ADMIN | android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL,
+                    android.os.UserManager.USER_TYPE_FULL_SYSTEM);
+        }
+        public android.content.pm.UserInfo getProfileParent(int u) { return null; }
+        public boolean hasUserRestriction(String key, int u) { return false; }
+        public android.os.Bundle getUserRestrictions(int u) { return new android.os.Bundle(); }
+        public boolean isDemoUser(int u) { return false; }
+        public int getUserSerialNumber(int u) { return u == 0 ? 0 : -1; }
     }
 
-    /** Diagnostic: can an unchanged services.jar service be constructed and asked in-process (no RPC thread)? */
-    static void tryAppOps(android.content.Context ctx) {
-        long t = System.nanoTime();
-        try {
-            Class<?> k = Class.forName("com.android.server.appop.AppOpsService");
-            java.lang.reflect.Constructor<?> c = k.getDeclaredConstructor(java.io.File.class, android.os.Handler.class, android.content.Context.class);
-            c.setAccessible(true);
-            android.os.HandlerThread ht = new android.os.HandlerThread("appops"); ht.start();
-            String d = System.getenv("ANDROID_DATA");
-            Object svc = c.newInstance(new java.io.File(d, "appops_accesses.xml"), new android.os.Handler(ht.getLooper()), ctx);
-            D.log("broker: AppOpsService constructed in " + (System.nanoTime() - t) / 1000000 + " ms: " + svc);
-            java.lang.reflect.Method m = k.getMethod("checkOperation", int.class, int.class, String.class);
-            D.log("broker: AppOpsService.checkOperation(OP_CAMERA, 10123, org.example.probe) = " + m.invoke(svc, android.app.AppOpsManager.OP_CAMERA, 10123, "org.example.probe"));
-        } catch (Throwable e) {
-            Throwable r = e; while ((r instanceof java.lang.reflect.InvocationTargetException || r instanceof ExceptionInInitializerError) && r.getCause() != null) r = r.getCause();
-            StringBuilder b = new StringBuilder();
-            for (int i = 0; i < Math.min(6, r.getStackTrace().length); i++) b.append("\n    at ").append(r.getStackTrace()[i]);
-            D.log("broker: AppOpsService failed after " + (System.nanoTime() - t) / 1000000 + " ms: " + r + b);
-        }
+    static void serve(String sock, Sm sm, int uid) {
+        Thread t = new Thread(() -> Rpc.serve(sock, sm, 4, uid), "rpc-accept-" + uid);
+        t.setDaemon(true);
+        t.start();
     }
 
-    static void run(String sock, String conf, long t0) throws Throwable {
-        load(conf);
-        D.log("broker: config " + BY_PKG.keySet());
+    /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
+    static void run(String reg, String sockDir, long t0) throws Throwable {
+        pm = new Pm(); Am.pm = pm;
         Sm sm = new Sm();
-        SERVICES.put("activity", new Ams());
+        SERVICES.put("activity", new Am.Ams());
+        SERVICES.put("activity_task", new Am.Atm());
         SERVICES.put("permissionmgr", new Perm());
-        SERVICES.put("package", new Pm());
+        SERVICES.put("package", pm);
+        SERVICES.put("user", new Users());
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
-        D.log("broker: system context " + ctx + ", init " + (System.nanoTime() - t0) / 1000000 + " ms");
-        tryAppOps(ctx);
+        D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
+        pm.load(reg);
+        Am.initSharedMemory();
         try {
             Class.forName("com.android.server.am.ActivityManagerService");
             D.log("broker: services.jar ActivityManagerService loaded and initialized");
         } catch (Throwable e) {
-            useAms = false;
-            D.log("broker: ActivityManagerService not usable (" + e + (e.getCause() != null ? " / " + e.getCause() : "") + "), using ActivityManager.checkComponentPermission");
+            Am.useAms = false;
+            D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
         }
-        Files.deleteIfExists(Paths.get(sock));
-        D.log("broker: serving " + sock + " rss_kb=" + D.rssKb());
-        Rpc.serve(sock, sm, 4);
+        for (Pm.Pkg k : pm.byName.values()) { Files.deleteIfExists(Paths.get(sockDir, k.uid + ".sock")); serve(sockDir + "/" + k.uid + ".sock", sm, k.uid); }
+        Files.deleteIfExists(Paths.get(sockDir, "shell.sock"));
+        serve(sockDir + "/shell.sock", sm, Process.SHELL_UID);
+        D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
+                + " ready " + D.ms(t0) + " ms");
+        while (true) Thread.sleep(Long.MAX_VALUE);
     }
 }

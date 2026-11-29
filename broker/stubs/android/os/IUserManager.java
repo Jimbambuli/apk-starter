@@ -1,0 +1,16 @@
+package android.os;
+public interface IUserManager extends IInterface {
+    boolean isUserUnlocked(int userId) throws RemoteException;
+    boolean isUserUnlockingOrUnlocked(int userId) throws RemoteException;
+    boolean isUserRunning(int userId) throws RemoteException;
+    android.content.pm.UserInfo getUserInfo(int userId) throws RemoteException;
+    android.content.pm.UserInfo getProfileParent(int userId) throws RemoteException;
+    boolean hasUserRestriction(String key, int userId) throws RemoteException;
+    Bundle getUserRestrictions(int userId) throws RemoteException;
+    boolean isDemoUser(int userId) throws RemoteException;
+    int getUserSerialNumber(int userId) throws RemoteException;
+    abstract class Stub extends Binder implements IUserManager {
+        public Stub() {}
+        public IBinder asBinder() { return this; }
+    }
+}

@@ -1,2 +1,4 @@
 frameworks/base frameworks-base-0001-host-art-critical-native.diff
 frameworks/base frameworks-base-0002-export-rpc-binder.diff
+frameworks/base frameworks-base-0003-nativehelper-jvm-art-filedescriptor.diff
+frameworks/native frameworks-native-0001-rpc-binder-caller-identity-jvm.diff

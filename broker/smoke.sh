@@ -1,0 +1,31 @@
+#!/bin/bash
+# Broker smoke test on an assembled tree: broker, then the shell client "am" (PackageManager queries, permission checks,
+# latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume.
+# usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
+T=$1; O=$2; L=${3:-1000}
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_RUN=$O/run WEGC_REG=$O/reg HOME=$O/run LANG=C.UTF-8
+mkdir -p $WEGC_RUN $WEGC_REG/org.wegc.hello
+[ -d $WEGC_RUN/apps ] && weg $WEGC_RUN/apps $WEGC_RUN/sock > /dev/null
+cp $WEGC_B/hello.apk $WEGC_REG/org.wegc.hello/base.apk
+# registry: package, uid, the user's runtime-permission decisions (normal permissions follow the protection level)
+echo "org.wegc.hello 10123 android.permission.CAMERA=granted android.permission.RECORD_AUDIO=denied" > $WEGC_REG/packages.conf
+B=$WEGC_B
+bash $B/box.sh broker 2> $O/broker.log &
+BP=$!
+for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
+[ -S $WEGC_RUN/sock/shell.sock ] && bash $B/box.sh am org.wegc.hello $L 2> $O/am.log
+AL=$WEGC_RUN/apps/org.wegc.hello.log
+for i in $(seq 300); do grep -q 'HELLO onResume' $AL 2>/dev/null && break; sleep 0.1; done
+sleep 1   # let the app report back (activityResumed/activityIdle)
+VM=$(grep -o 'broker pid [0-9]*' $O/broker.log | head -1 | cut -d' ' -f3)
+[ -n "$VM" ] && grep -E '^(VmRSS|VmHWM|Threads)' /proc/$VM/status | tr -s ' \t' ' ' | tr '\n' ' ' > $O/broker-status.txt
+kill $BP 2>/dev/null; wait $BP 2>/dev/null
+cp $AL $O/app.log 2>/dev/null
+{ grep -E '^D ' $O/broker.log; grep -E '^D |Exception' $O/am.log; grep -E 'HELLO|^D |Exception|FATAL' $O/app.log | head -40
+  echo "broker status: $(cat $O/broker-status.txt 2>/dev/null)"; } | cut -c1-400 > $O/summary.txt
+grep -E 'onResume|startActivity|attachApplication|activityResumed|FATAL|UNIMPLEMENTED' $O/summary.txt | cut -c1-200
+grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid [0-9]* uid 10123 (cleared: uid $(id -u)" $O/broker.log \
+  && grep -q 'checkSelfPermission(android.permission.CAMERA) = GRANTED' $O/app.log \
+  && grep -q 'checkSelfPermission(android.permission.RECORD_AUDIO) = DENIED' $O/app.log \
+  && grep -q 'activity_task.startActivity from uid 2000' $O/broker.log
