@@ -18,7 +18,7 @@ XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.t
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
 # framework on the boot class path as on Android (app class loaders have the boot loader as parent)
 FW=/system/framework/framework.jar:/system/framework/ext.jar$XCP; CP=
-ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PX=()
+ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PX=(); PD=()
 if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   gui=(--ro-bind $WEGC_J $WEGC_J --ro-bind $WEGC_N $WEGC_N)
   [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
@@ -51,11 +51,14 @@ case $role in
     # namespace, and clone3 set_tid needs CAP_SYS_ADMIN there); pidexec drops the capability before the app starts
     DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom tty; do DEV+=(--dev-bind /dev/$n /dev/$n); done
     ex+=(--unshare-pid --cap-add CAP_SYS_ADMIN); PX=($B/pidexec $4)
+    # the app dies with the broker (as apps with system_server): bwrap's --die-with-parent does not reach this outer
+    # bwrap here (its sandbox dies with it); the broker starts apps from one long-lived thread (signal on thread exit)
+    PD=(setpriv --pdeathsig KILL)
     # only the compositor socket of the desktop
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   *) echo "box.sh: role?"; exit 2;;
 esac
-exec bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $A $A --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
   "${ex[@]}" "${gui[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \

@@ -479,6 +479,10 @@ final class Am {
         return p;
     }
 
+    /** Starts app processes: the parent-death signal of an app sandbox (box.sh) refers to the thread that forked it. */
+    static final java.util.concurrent.ExecutorService LAUNCHER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "process-launcher"));
+
     /** New app process: own sandbox with the app's uid, its socket and data dir, own pid namespace (broker/box.sh app). */
     static void startProcess(Start s) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN");
@@ -486,7 +490,9 @@ final class Am {
         ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
                 String.valueOf(s.pkg.uid), String.valueOf(s.seq), String.valueOf(s.pid));
         pb.redirectErrorStream(true).redirectOutput(new File(run + "/apps/" + s.pkg.name + ".log"));
-        pb.start();
+        try { LAUNCHER.submit(() -> pb.start()).get(); }
+        catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+        catch (java.util.concurrent.ExecutionException e) { throw new java.io.IOException(e.getCause()); }
     }
 
     static final class Acc extends android.app.IActivityClientController.Stub {
