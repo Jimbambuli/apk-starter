@@ -100,12 +100,18 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/cdex $(find $W/ccls -name '*.class')
   $AAPT2 link --manifest $R/broker/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
   (cd $W/cdex && $JDK/bin/jar -u -M -f $W/camtest.apk classes.dex)
+  # input test app (org.wegc.gamepad): public SDK only
+  mkdir -p $W/gcls $W/gdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/gcls $(find $R/broker/gamepad/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/gdex $(find $W/gcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/gamepad/AndroidManifest.xml -I $S/android.jar -o $W/gamepad.apk
+  (cd $W/gdex && $JDK/bin/jar -u -M -f $W/gamepad.apk classes.dex)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest gamepad; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/input.sh $R/broker/uinput.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
 }
