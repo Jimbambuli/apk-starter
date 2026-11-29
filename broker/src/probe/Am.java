@@ -48,6 +48,7 @@ final class Am {
     static final Map<IBinder, Start> TOKENS = new ConcurrentHashMap<>();
     /** Running app processes by process name (ProcessList: one process per name and uid; activities reuse it). */
     static final Map<String, IApplicationThread> PROCS = new ConcurrentHashMap<>();
+    static final Map<Integer, String> PROC_OF_PID = new ConcurrentHashMap<>();   // attached processes by pid
     static Pm pm;
     static boolean useAms = true;
     static SettingsStore settings;
@@ -120,7 +121,7 @@ final class Am {
                         Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
-                synchronized (PROCS) { PROCS.put(s.proc, thread); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
+                synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
                 if (s.ai != null) launch(thread, s);
                 for (ProcAction a : work) {
                     try { a.run(thread); } catch (RuntimeException e) { D.log("broker: after attach of " + s.proc + ": " + e); }
@@ -152,6 +153,12 @@ final class Am {
                     throw new SecurityException("Permission Denial: opening provider " + pi.name + who
                             + (pi.exported ? " requires " + pi.readPermission + " or " + pi.writePermission : " that is not exported from UID " + owner));
                 }
+                if (caller != null && canRunHere(pi, pid, uid)) {
+                    // ContentProviderRecord.newHolder(null, true) without provider: the caller instantiates its own instance
+                    android.app.ContentProviderHolder own = new android.app.ContentProviderHolder(pi);
+                    own.mLocal = true;
+                    return own;
+                }
                 android.app.ContentProviderHolder h = published(pi);
                 if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
                 android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
@@ -163,6 +170,12 @@ final class Am {
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
+        }
+        /** ContentProviderRecord.canRunHere: the provider runs in the caller's process (or is multiprocess), same uid. */
+        static boolean canRunHere(android.content.pm.ProviderInfo pi, int pid, int uid) {
+            String callerProc = PROC_OF_PID.get(pid);   // the caller's process record (pids are the broker's, unique)
+            return callerProc != null && pi.applicationInfo.uid == uid
+                    && (pi.multiprocess || callerProc.equals(pi.processName != null ? pi.processName : pi.packageName));
         }
         /** The published holder of a provider: its process is started if needed, waiting up to CONTENT_PROVIDER_WAIT_TIMEOUT. */
         static android.app.ContentProviderHolder published(android.content.pm.ProviderInfo pi) throws java.io.IOException {
@@ -399,7 +412,7 @@ final class Am {
         }
         try { a.run(t); } catch (RemoteException e) {
             D.log("broker: process " + proc + " gone (" + e + "), starting it again");
-            synchronized (PROCS) { PROCS.remove(proc, t); }
+            synchronized (PROCS) { PROCS.remove(proc, t); PROC_OF_PID.values().remove(proc); }
             withProcess(pkg, proc, a);
         }
     }

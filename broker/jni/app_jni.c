@@ -171,6 +171,15 @@ JNIEXPORT void JNICALL GE(hintActivityLaunch)(JNIEnv* env, jclass c) {}
 JNIEXPORT void JNICALL GE(setGpuStats)(JNIEnv* env, jclass c, jstring a, jstring b, jlong v, jlong t, jstring p, jint vk) {}
 JNIEXPORT void JNICALL GE(nativeSetAngleInfo)(JNIEnv* env, jclass c, jstring p, jboolean n, jstring pkg, jobjectArray f) {}
 
+// IncrementalManager (android_os_incremental_IncrementalManager.cpp, device-only): there is no IncFS here, so the answers
+// are libincfs' without it. ApkSignatureVerifier (PackageManager certificate check) asks for a V4 signature first.
+#define INC(m) Java_android_os_incremental_IncrementalManager_##m
+JNIEXPORT jboolean JNICALL INC(nativeIsEnabled)(JNIEnv* env, jclass c) { return JNI_FALSE; }
+JNIEXPORT jboolean JNICALL INC(nativeIsV2Available)(JNIEnv* env, jclass c) { return JNI_FALSE; }
+JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalPath)(JNIEnv* env, jclass c, jstring path) { return JNI_FALSE; }
+JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalFd)(JNIEnv* env, jclass c, jint fd) { return JNI_FALSE; }
+JNIEXPORT jbyteArray JNICALL INC(nativeUnsafeGetFileSignature)(JNIEnv* env, jclass c, jstring path) { return NULL; }
+
 // framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
@@ -236,6 +245,12 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, "android/app/ActivityThread", "nPurgePendingResources", "()V", Java_android_app_ActivityThread_nPurgePendingResources);
     reg(env, "android/app/ActivityThread", "nInitZygoteChildHeapProfiling", "()V", Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling);
     reg(env, "android/app/Activity", "getDlWarning", "()Ljava/lang/String;", Java_android_app_Activity_getDlWarning);
+    const char* IM = "android/os/incremental/IncrementalManager";
+    reg(env, IM, "nativeIsEnabled", "()Z", INC(nativeIsEnabled));
+    reg(env, IM, "nativeIsV2Available", "()Z", INC(nativeIsV2Available));
+    reg(env, IM, "nativeIsIncrementalPath", "(Ljava/lang/String;)Z", INC(nativeIsIncrementalPath));
+    reg(env, IM, "nativeIsIncrementalFd", "(I)Z", INC(nativeIsIncrementalFd));
+    reg(env, IM, "nativeUnsafeGetFileSignature", "(Ljava/lang/String;)[B", INC(nativeUnsafeGetFileSignature));
     const char* G = "android/os/GraphicsEnvironment";
     reg(env, G, "isDebuggable", "()Z", GE(isDebuggable));
     reg(env, G, "setLayerPaths", "(Ljava/lang/ClassLoader;Ljava/lang/String;)V", GE(setLayerPaths));
@@ -250,3 +265,4 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, G, "hintActivityLaunch", "()V", GE(hintActivityLaunch));
     return JNI_VERSION_1_6;
 }
+
