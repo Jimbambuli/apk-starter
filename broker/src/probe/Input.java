@@ -32,8 +32,9 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     Input() { super(Broker.ENF); }
 
-    /** Starts the reader (its own thread), once at broker start. Without /dev/input it simply finds no device. */
+    /** Starts the reader (its own thread), once at broker start, if the sandbox has /dev/input (box.sh: WEGC_INPUT). */
     static Input start() {
+        if (!new java.io.File("/dev/input").isDirectory()) { D.log("broker: input: no /dev/input, no input devices"); return I; }
         try { System.loadLibrary("wegc_input"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
         return I;
