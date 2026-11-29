@@ -45,11 +45,11 @@ chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 2 source 0x501 flags 0x8' "ke
 chk $A 'PAD key up KEYCODE_BUTTON_A scan 304 dev 2' "key BUTTON_A up"
 chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 X=1.000' "joystick X=1.0 (normalised)"
 chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*LTRIGGER=1.000' "Xbox ABS_Z -> LTRIGGER 1.0"
-chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .* Z=-1.000' "Xbox ABS_RX -> Z -1.0"
+chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010( .*)? Z=-1.000' "Xbox ABS_RX -> Z -1.0"
 chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*HAT_X=1.000' "HAT_X 1.0"
 chk $A 'PAD key down KEYCODE_DPAD_RIGHT' "DPAD_RIGHT synthesised by ViewRootImpl from the joystick"
 chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 3' "generic pad BUTTON_A"
-chk $A 'PAD motion ACTION_MOVE dev 3 source 0x1000010 .* Z=1.000' "generic ABS_Z -> Z 1.0"
+chk $A 'PAD motion ACTION_MOVE dev 3 source 0x1000010( .*)? Z=1.000' "generic ABS_Z -> Z 1.0"
 chk $A 'PAD motion ACTION_MOVE dev 3 source 0x1000010 .*RX=-1.000' "generic ABS_RX -> RX -1.0"
 chk $A 'PAD removed id 3' "hotplug removed"
 } > $O/summary.txt
