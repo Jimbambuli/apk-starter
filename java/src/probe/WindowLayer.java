@@ -296,6 +296,12 @@ final class WindowLayer {
             if (f.frame.intersect(bounds)) { f.parentFrame.intersect(bounds); f.displayFrame.intersect(bounds); }
             if (!was.equals(f.frame)) A3.log("WIN " + w.id + " frame " + was.toShortString() + " beyond task " + bounds.toShortString() + ": " + f.frame.toShortString());
         }
+        // an activity window with nothing in it (a translucent activity that only hosts a dialog: wrap_content measured
+        // 0x0) still is the task's toplevel, which is mapped only with content: it covers the task, its layers lie in it
+        if (w.role == TOPLEVEL && f.frame.isEmpty()) {
+            A3.log("WIN " + w.id + " frame " + f.frame.toShortString() + " empty: the task " + bounds.toShortString());
+            f.frame.set(bounds); f.parentFrame.set(bounds); f.displayFrame.set(bounds);
+        }
         w.frame.set(f.frame);
         r.mergedConfiguration.setConfiguration(global(), taskConfig(t));
         r.insetsState.set(st, true);
@@ -732,7 +738,8 @@ final class WindowLayer {
                     w.role == TOPLEVEL ? "toplevel" : w.role == POPUP ? "popup" : "layer", w.task.id, w.frame.toShortString(),
                     w.task.logical(w.frame.width()), w.task.logical(w.frame.height()), w.task.scale120, w.task.decoMode, w.frames, title(w)));
             android.content.res.Configuration vc = w.vri.getView().getResources().getConfiguration();
-            sb.append(String.format("config %d %s density %.2f%n", w.id, vc, w.vri.getView().getResources().getDisplayMetrics().density));
+            android.util.DisplayMetrics rdm = w.vri.getView().getResources().getDisplayMetrics();
+            sb.append(String.format("config %d %s density %.2f scaledDensity %.2f%n", w.id, vc, rdm.density, rdm.scaledDensity));
             views(sb, w, w.vri.getView());
         }
         return sb.toString();
@@ -741,7 +748,16 @@ final class WindowLayer {
     static void views(StringBuilder sb, Wnd w, View v) {
         if (v.getVisibility() != View.VISIBLE || !v.isShown()) return;
         int[] b = new int[2]; v.getLocationInWindow(b);   // every view's box (layout debugging), window pixels
-        sb.append(String.format("box %d %d %d %d %d %s%n", w.id, b[0], b[1], v.getWidth(), v.getHeight(), v.getClass().getSimpleName()));
+        // a view whose resources have another density than the window's (layout debugging): that density and its context chain
+        android.util.DisplayMetrics dm = v.getResources().getDisplayMetrics(), rm = w.vri.getView().getResources().getDisplayMetrics();
+        String res = "";
+        if (v.getLayoutParams() != null && v.getLayoutParams().height > 0) res += " lp.h " + v.getLayoutParams().height;
+        if (dm.densityDpi != rm.densityDpi) {
+            res = " res " + dm.densityDpi + "dpi";
+            for (android.content.Context c = v.getContext(); c != null; c = c instanceof android.content.ContextWrapper ? ((android.content.ContextWrapper) c).getBaseContext() : null)
+                res += " < " + c.getClass().getName() + "(" + c.getResources().getDisplayMetrics().densityDpi + ")";
+        }
+        sb.append(String.format("box %d %d %d %d %d %s%s%n", w.id, b[0], b[1], v.getWidth(), v.getHeight(), v.getClass().getSimpleName(), res));
         CharSequence t = v instanceof android.widget.TextView ? ((android.widget.TextView) v).getText() : v.getContentDescription();
         if ((t == null || t.length() == 0) && v instanceof android.widget.TextView) t = ((android.widget.TextView) v).getHint();
         if (t != null && t.length() > 0) {
