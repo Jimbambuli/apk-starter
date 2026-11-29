@@ -1,0 +1,317 @@
+/*
+ * libwegc_wlfocus.so: the broker's own view of which app has the desktop's keyboard focus (InputDispatcher's focused
+ * window), without believing the app. Each app process gets its Wayland connection through this proxy in the broker
+ * (Am.startProcess: WAYLAND_DISPLAY = a socket of this library next to the compositor's). Bytes and file descriptors
+ * pass unchanged in both directions (one thread per direction, so a slow side never blocks the other); the proxy only
+ * reads along: requests wl_display.get_registry, wl_registry.bind("wl_seat"), wl_seat.get_keyboard name the
+ * connection's wl_keyboard objects, the compositor's events wl_keyboard.enter/leave tell whether the connection has the
+ * keyboard focus, wl_display.delete_id retires ids (they are reused). Changes go to probe.WlFocus.focus(uid, has).
+ * The app cannot fake an enter: events come from the compositor's side of the socket only.
+ */
+#define _GNU_SOURCE
+#include <jni.h>
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static JavaVM *jvm;
+static jclass cls;
+static jmethodID m_focus;
+static int trace;   /* WEGC_WLFOCUS_TRACE: every forwarded chunk on stderr */
+
+enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD = 3 };
+
+typedef struct { uint32_t id; int kind, entered; } Obj;
+typedef struct Conn {
+	int c, s, uid, refs, focused;
+	pthread_mutex_t lock;
+	Obj *objs; int nobj, cap;
+	struct Conn *self;
+} Conn;
+typedef struct { Conn *k; int from, to, up; uint8_t pend[BUF * 2]; size_t npend; int broken; } Dir;
+typedef struct { int lfd, ev, uid; char path[108]; char up[108]; pthread_t t; } Listener;
+
+static void report(int uid, int has)
+{
+	JNIEnv *e;
+	if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, NULL) != JNI_OK)
+		return;
+	(*e)->CallStaticVoidMethod(e, cls, m_focus, uid, has ? JNI_TRUE : JNI_FALSE);
+	if ((*e)->ExceptionCheck(e))
+		(*e)->ExceptionClear(e);
+}
+
+static Obj *obj(Conn *k, uint32_t id)
+{
+	for (int i = 0; i < k->nobj; i++)
+		if (k->objs[i].id == id)
+			return &k->objs[i];
+	return NULL;
+}
+static void add(Conn *k, uint32_t id, int kind)
+{
+	Obj *o = obj(k, id);
+	if (!o) {
+		if (k->nobj == k->cap) {
+			k->cap = k->cap ? k->cap * 2 : 16;
+			k->objs = realloc(k->objs, k->cap * sizeof *k->objs);
+		}
+		o = &k->objs[k->nobj++];
+	}
+	o->id = id; o->kind = kind; o->entered = 0;
+}
+/* under k->lock; reports outside it */
+static int focus_now(Conn *k)
+{
+	for (int i = 0; i < k->nobj; i++)
+		if (k->objs[i].kind == KIND_KEYBOARD && k->objs[i].entered)
+			return 1;
+	return 0;
+}
+
+/* one complete message; returns 1 if the connection's focus changed */
+static int message(Dir *d, const uint32_t *w, uint32_t size)
+{
+	Conn *k = d->k;
+	uint32_t id = w[0], op = w[1] & 0xffff, n = size / 4;
+	Obj *o = obj(k, id);
+	if (d->up) {   /* client -> compositor: requests */
+		if (id == 1 && op == 1 && n >= 3)
+			add(k, w[2], KIND_REGISTRY);   /* wl_display.get_registry(new_id) */
+		else if (o && o->kind == KIND_REGISTRY && op == 0 && n >= 4) {
+			/* wl_registry.bind(name, interface string, version, new_id) */
+			uint32_t len = w[3], words = (len + 3) / 4;
+			if (len && 4 + words + 2 <= n && !memcmp(&w[4], "wl_seat", len < 8 ? len : 8) && len == 8)
+				add(k, w[4 + words + 1], KIND_SEAT);
+		} else if (o && o->kind == KIND_SEAT && op == 1 && n >= 3)
+			add(k, w[2], KIND_KEYBOARD);   /* wl_seat.get_keyboard(new_id) */
+		return 0;
+	}
+	/* compositor -> client: events */
+	int before = k->focused;
+	if (id == 1 && op == 1 && n >= 3) {   /* wl_display.delete_id(id) */
+		Obj *x = obj(k, w[2]);
+		if (x)
+			*x = k->objs[--k->nobj];
+	} else if (o && o->kind == KIND_KEYBOARD && (op == 1 || op == 2))
+		o->entered = op == 1;   /* wl_keyboard.enter / leave */
+	k->focused = focus_now(k);
+	return k->focused != before;
+}
+
+static void parse(Dir *d, const uint8_t *b, size_t n)
+{
+	if (d->broken)
+		return;
+	if (d->npend + n > sizeof d->pend) { d->broken = 1; fprintf(stderr, "wlfocus: message too long, stop reading along\n"); return; }
+	memcpy(d->pend + d->npend, b, n);
+	d->npend += n;
+	size_t at = 0;
+	while (d->npend - at >= 8) {
+		uint32_t w[2];
+		memcpy(w, d->pend + at, 8);
+		uint32_t size = w[1] >> 16;
+		if (size < 8 || size % 4) { d->broken = 1; fprintf(stderr, "wlfocus: bad message size %u\n", size); return; }
+		if (d->npend - at < size)
+			break;
+		uint32_t msg[BUF / 2];
+		if (size > sizeof msg) { d->broken = 1; return; }
+		memcpy(msg, d->pend + at, size);
+		pthread_mutex_lock(&d->k->lock);
+		int changed = message(d, msg, size), has = d->k->focused;
+		pthread_mutex_unlock(&d->k->lock);
+		if (changed)
+			report(d->k->uid, has);
+		at += size;
+	}
+	memmove(d->pend, d->pend + at, d->npend - at);
+	d->npend -= at;
+}
+
+static void unref(Conn *k)
+{
+	pthread_mutex_lock(&k->lock);
+	int last = --k->refs == 0, had = k->focused;
+	pthread_mutex_unlock(&k->lock);
+	if (!last)
+		return;
+	if (had)
+		report(k->uid, 0);
+	close(k->c); close(k->s);
+	free(k->objs);
+	free(k);
+}
+
+static void *pump(void *arg)
+{
+	Dir *d = arg;
+	uint8_t buf[BUF];
+	char cm[CMSG_SPACE(MAXFD * sizeof(int))];
+	for (;;) {
+		struct iovec iov = {buf, sizeof buf};
+		struct msghdr m = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cm, .msg_controllen = sizeof cm};
+		ssize_t r = recvmsg(d->from, &m, MSG_CMSG_CLOEXEC);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		int fds[MAXFD], nfd = 0;
+		for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
+			if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
+				int k = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+				for (int i = 0; i < k && nfd < MAXFD; i++)
+					memcpy(&fds[nfd++], CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+			}
+		if (trace)
+			fprintf(stderr, "wlfocus: %s %zd bytes %d fds\n", d->up ? "up" : "down", r, nfd);
+		parse(d, buf, (size_t)r);
+		size_t off = 0;
+		int ok = 1;
+		while (off < (size_t)r) {
+			struct iovec o = {buf + off, (size_t)r - off};
+			struct msghdr s = {.msg_iov = &o, .msg_iovlen = 1};
+			char sc[CMSG_SPACE(MAXFD * sizeof(int))];
+			if (nfd) {   /* the descriptors go with the first bytes, as they came */
+				s.msg_control = sc; s.msg_controllen = CMSG_SPACE(nfd * sizeof(int));
+				struct cmsghdr *c = CMSG_FIRSTHDR(&s);
+				c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(nfd * sizeof(int));
+				memcpy(CMSG_DATA(c), fds, nfd * sizeof(int));
+			}
+			ssize_t w = sendmsg(d->to, &s, MSG_NOSIGNAL);
+			if (w < 0 && errno == EINTR)
+				continue;
+			if (w <= 0) { ok = 0; break; }
+			for (int i = 0; i < nfd; i++)
+				close(fds[i]);
+			nfd = 0;
+			off += (size_t)w;
+		}
+		for (int i = 0; i < nfd; i++)
+			close(fds[i]);
+		if (!ok)
+			break;
+	}
+	shutdown(d->from, SHUT_RDWR);
+	shutdown(d->to, SHUT_RDWR);
+	Conn *k = d->k;
+	free(d);
+	unref(k);
+	JNIEnv *e;
+	if ((*jvm)->GetEnv(jvm, (void **)&e, JNI_VERSION_1_6) == JNI_OK)
+		(*jvm)->DetachCurrentThread(jvm);
+	return NULL;
+}
+
+static int unix_connect(const char *path)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	struct sockaddr_un a = {.sun_family = AF_UNIX};
+	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+	if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof a) == 0)
+		return fd;
+	if (fd >= 0)
+		close(fd);
+	return -1;
+}
+
+static void *acceptor(void *arg)
+{
+	Listener *l = arg;
+	for (;;) {
+		struct pollfd p[2] = {{l->lfd, POLLIN, 0}, {l->ev, POLLIN, 0}};
+		if (poll(p, 2, -1) < 0 && errno == EINTR)
+			continue;
+		if (p[1].revents)
+			break;
+		if (!(p[0].revents & POLLIN))
+			continue;
+		int c = accept4(l->lfd, NULL, NULL, SOCK_CLOEXEC);
+		if (c < 0)
+			continue;
+		int s = unix_connect(l->up);
+		if (trace)
+			fprintf(stderr, "wlfocus: uid %d connection, compositor %s fd %d\n", l->uid, l->up, s);
+		if (s < 0) { fprintf(stderr, "wlfocus: compositor %s: %s\n", l->up, strerror(errno)); close(c); continue; }
+		Conn *k = calloc(1, sizeof *k);
+		k->c = c; k->s = s; k->uid = l->uid; k->refs = 2;
+		pthread_mutex_init(&k->lock, NULL);
+		Dir *up = calloc(1, sizeof *up), *down = calloc(1, sizeof *down);
+		up->k = down->k = k;
+		up->from = c; up->to = s; up->up = 1;
+		down->from = s; down->to = c;
+		pthread_t t;
+		pthread_attr_t at;
+		pthread_attr_init(&at);
+		pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+		pthread_create(&t, &at, pump, up);
+		pthread_create(&t, &at, pump, down);
+		pthread_attr_destroy(&at);
+	}
+	close(l->lfd); close(l->ev);
+	unlink(l->path);
+	free(l);
+	return NULL;
+}
+
+/* WlFocus.nStart(listen path, compositor path, uid): handle, 0 on failure */
+static jlong nStart(JNIEnv *e, jclass c, jstring jl, jstring ju, jint uid)
+{
+	(void)c;
+	Listener *l = calloc(1, sizeof *l);
+	const char *p = (*e)->GetStringUTFChars(e, jl, NULL), *u = (*e)->GetStringUTFChars(e, ju, NULL);
+	snprintf(l->path, sizeof l->path, "%s", p);
+	snprintf(l->up, sizeof l->up, "%s", u);
+	(*e)->ReleaseStringUTFChars(e, jl, p);
+	(*e)->ReleaseStringUTFChars(e, ju, u);
+	l->uid = uid;
+	unlink(l->path);
+	struct sockaddr_un a = {.sun_family = AF_UNIX};
+	snprintf(a.sun_path, sizeof a.sun_path, "%s", l->path);
+	l->lfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	l->ev = eventfd(0, EFD_CLOEXEC);
+	if (l->lfd < 0 || l->ev < 0 || bind(l->lfd, (struct sockaddr *)&a, sizeof a) || listen(l->lfd, 8)) {
+		fprintf(stderr, "wlfocus: %s: %s\n", l->path, strerror(errno));
+		if (l->lfd >= 0) close(l->lfd);
+		if (l->ev >= 0) close(l->ev);
+		free(l);
+		return 0;
+	}
+	pthread_create(&l->t, NULL, acceptor, l);
+	pthread_detach(l->t);
+	return (jlong)(intptr_t)l;
+}
+/* no new connections; open ones end with the app's process (its side of the socket closes) */
+static void nStop(JNIEnv *e, jclass c, jlong h)
+{
+	(void)e; (void)c;
+	Listener *l = (Listener *)(intptr_t)h;
+	uint64_t one = 1;
+	if (l && write(l->ev, &one, sizeof one) < 0)
+		perror("wlfocus: stop");
+}
+
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r)
+{
+	(void)r;
+	jvm = vm;
+	trace = getenv("WEGC_WLFOCUS_TRACE") != NULL;
+	JNIEnv *e;
+	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
+		return -1;
+	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/WlFocus"));
+	m_focus = (*e)->GetStaticMethodID(e, cls, "focus", "(IZ)V");
+	JNINativeMethod nm[] = {
+		{"nStart", "(Ljava/lang/String;Ljava/lang/String;I)J", (void *)nStart},
+		{"nStop", "(J)V", (void *)nStop},
+	};
+	(*e)->RegisterNatives(e, cls, nm, 2);
+	return JNI_VERSION_1_6;
+}

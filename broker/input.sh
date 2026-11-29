@@ -36,7 +36,7 @@ A=$O/gui/app.log BL=$O/gui/broker.log; ok=0
 chk() { local f=$1; shift; if grep -qE "$1" $f; then echo "ok   $2"; else echo "FAIL $2   ($1)"; ok=1; fi; }
 {
 chk $BL 'input: devices \[2 "wegc test gamepad" 045e:028e' "broker InputReader: pad 0 (id 2)"
-chk $BL 'input: focus to uid 10130' "focus from the app's window layer"
+chk $BL 'wlfocus: uid 10130 got the keyboard' "focus as the broker sees it (the compositor's wl_keyboard.enter on the app's connection)"
 chk $A 'PAD list id 2 "wegc test gamepad" 045e:028e desc [0-9a-f]{40} sources 0x1000511 gamepad=true joystick=true controller 1 external true kbdtype 1 A=true' "device list: Xbox pad"
 chk $A 'PAD list id 2 .* X\[-1.000..1.000 flat 0.1250 fuzz 0.0005\]' "Xbox X range: flat 4096 from its .kl"
 chk $A 'PAD list id 2 .* LTRIGGER\[0.000..1.000 flat 0.0000' "Xbox ABS_Z as LTRIGGER 0..1"
