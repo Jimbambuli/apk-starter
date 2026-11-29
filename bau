@@ -1,0 +1,87 @@
+#!/bin/bash
+# bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
+# usage: bau [--arch x86_64|aarch64] [--no-smoke]
+#   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
+#   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $C/log/bau/
+# Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
+set -eo pipefail
+R=$(cd "$(dirname "$0")" && pwd -P)
+C=${WEGC_WORK:-$HOME/claude-arbeit/c099}       # work dir on the build machine (AOSP tree, ccache, build dirs)
+X=${WEGC_AOSP:-$C/aosp}
+JDK=${WEGC_JDK:-$C/src/jdk21}
+STORE=${WEGC_STORE:-$C/store}
+ARCH=x86_64; SMOKE=1
+while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; *) echo "unknown: $1"; exit 2;; esac; shift; done
+TREE=${WEGC_TREE:-$C/tree-$ARCH}
+export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
+export PATH=$HOME/claude-arbeit/bin:$PATH        # weg
+case $ARCH in
+  x86_64) COMPONENTS="aosp webview native java broker";;
+  aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
+    SYSROOT=${WEGC_SYSROOT_AARCH64:-$C/sysroot-aarch64}; SYSROOT_ID=$(cat $SYSROOT/.id);;
+  *) echo "arch?"; exit 2;;
+esac
+mkdir -p $STORE $C/log/bau $C/build
+
+hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum); }
+
+# build host slots: lauf.lock.1-4, each <= 4 cores; held only while building
+declare -a HELD=()
+take_slots() {
+  while [ ${#HELD[@]} -lt $1 ]; do
+    for n in 1 2 3 4; do
+      [ ${#HELD[@]} -ge $1 ] && break
+      local fd; exec {fd}>$HOME/claude-arbeit/lauf.lock.$n
+      if flock -n $fd; then HELD+=($fd); else exec {fd}>&-; fi
+    done
+    [ ${#HELD[@]} -ge $1 ] || sleep 20
+  done
+}
+release_slots() { local fd; for fd in "${HELD[@]}"; do exec {fd}>&-; done; HELD=(); }
+
+declare -A KEY
+for c in $COMPONENTS; do
+  T0=$(date +%s%N)
+  ( source $R/components/$c.sh
+    echo "arch $ARCH"; sha256sum < $R/components/$c.sh
+    for d in $DEPS; do echo "dep $d ${KEY[$d]}"; done
+    keytext ) > $C/log/bau/$c.keytext
+  K=$(sha256sum < $C/log/bau/$c.keytext | cut -c1-32); KEY[$c]=$K
+  DEST=$STORE/$c-$ARCH/$K
+  if [ -d $DEST ]; then
+    printf '%-8s %s  hit   %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
+  fi
+  OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
+  LOG=$C/log/bau/$c-$K.log
+  set +e
+  ( set -e; source $R/components/$c.sh
+    for d in $DEPS; do eval "D_$d=$STORE/$d-$ARCH/${KEY[$d]}"; done
+    build ) > $LOG 2>&1
+  RC=$?; set -e
+  [ $RC = 0 ] || { echo "$c: build FAILED, log $LOG"; tail -20 $LOG; exit 1; }
+  cp $C/log/bau/$c.keytext $OUT/.keytext
+  mkdir -p $STORE/$c-$ARCH; mv $OUT $DEST
+  printf '%-8s %s  built %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 ))
+done
+
+# assemble: symlinks into the store + launcher + run data (a few small files)
+mkdir -p $TREE/data
+link() { ln -sfn $1 $TREE/$2; }
+link $STORE/native-$ARCH/${KEY[native]} own
+if [ $ARCH = x86_64 ]; then
+  A=$STORE/aosp-$ARCH/${KEY[aosp]}
+  link $A/art art; link $A/system system
+  link $STORE/webview-$ARCH/${KEY[webview]} webview
+  link $STORE/java-$ARCH/${KEY[java]} java
+  link $STORE/broker-$ARCH/${KEY[broker]} broker
+  cp $R/run.sh $TREE/; cp $R/data/{graphics_classes.txt,bus.conf} $TREE/data/
+fi
+for c in $COMPONENTS; do echo "$c ${KEY[$c]}"; done > $TREE/components.txt
+echo "tree     $TREE"
+
+if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
+  T0=$(date +%s); O=$C/log/bau/smoke
+  take_slots 1
+  if $TREE/run.sh $O 840 1520 120; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; exit 1; fi
+  release_slots
+fi
