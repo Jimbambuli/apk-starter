@@ -9,7 +9,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   waitlog:REGEX            PASS if REGEX appears in APPLOG within 60 s (from the start of the log)
   tap:REGEX[=>LOGPATTERN]  click at window dp (x, y) = groups 1, 2 of the last APPLOG line matching REGEX (e.g. a WebView
                            page's element positions the test app logs)
-  scroll:N[=>LOGPATTERN]   N mouse wheel steps down (negative: up) at the window centre
+  scroll:N[@X,Y][=>LOGPATTERN]  N mouse wheel steps down (negative: up) at the window centre (or window pixel X,Y)
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
   rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
@@ -130,10 +130,11 @@ def main():
             else: print("tap: no %s (geometry %s)" % (arg, geo), flush=True)
             step(a, bool(m and geo) and (not pat or wait_log(pat, since, 20.0)))
         elif kind == "scroll":
-            geo = geometry(); n = int(arg)
+            geo = geometry(); n, _, at = arg.partition("@"); n = int(n)
             if geo:
                 gx, gy, gw, gh = geo[-1]
-                cmd = [FAKEIN, "abs", str(gx + gw / 2), str(gy + gh / 2), "sleep", "80"]
+                px, py = (gx + gw / 2, gy + gh / 2) if not at else (gx + float(at.split(",")[0]), gy + float(at.split(",")[1]))
+                cmd = [FAKEIN, "abs", str(px), str(py), "sleep", "80"]
                 for _ in range(abs(n)): cmd += ["axis", "15" if n > 0 else "-15", "sleep", "60"]
                 subprocess.run(cmd)
             step(a, bool(geo) and (not pat or wait_log(pat, since, 10.0)))

@@ -42,6 +42,7 @@ final class Am {
         android.content.pm.ApplicationInfo appInfo; String codePkg, procName;
         Process process;
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
+        IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -517,7 +518,11 @@ final class Am {
             Broker.who("activity_task.startActivity");
             long id = Binder.clearCallingIdentity();
             try {
-                return startActivityAs(uid, pid, callingPackage, intent, resolvedType);
+                // startActivityForResult: only into an activity of the caller (ActivityStarter: resultTo must be the
+                // caller's record; a result is sent when requestCode >= 0)
+                Start from = resultTo == null ? null : TOKENS.get(resultTo);
+                if (from != null && from.uid != uid) from = null;
+                return startActivityAs(uid, pid, callingPackage, intent, resolvedType, from != null && requestCode >= 0 ? resultTo : null, resultWho, requestCode);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
@@ -526,6 +531,9 @@ final class Am {
 
     /** ActivityStarter for caller uid/pid (an app, or the creator of a PendingIntent): resolve, permission, launch. */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
+        return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1);
+    }
+    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode) {
         long t0 = System.nanoTime();
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
@@ -540,6 +548,7 @@ final class Am {
         s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai; s.uid = s.pkg.uid;
         s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
+        s.resultTo = resultTo; s.resultWho = resultWho; s.requestCode = requestCode;
         String where;
         synchronized (PROCS) {
             if (PROCS.containsKey(s.proc) || STARTING.containsKey(s.proc)) where = "process " + s.proc;
@@ -634,6 +643,20 @@ final class Am {
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
         /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
          *  Results to the caller (startActivityForResult) and the task stack are not built. */
+        /** ActivityRecord.sendResult of a finishing activity started for a result: ActivityResultItem to the activity
+         *  that asked (ActivityThread pauses, delivers onActivityResult, resumes it), if it still exists. */
+        static void sendResult(Start s, int code, Intent data) {
+            if (s.resultTo == null) return;
+            Start to = TOKENS.get(s.resultTo);
+            IApplicationThread t = to == null ? null : PROCS.get(to.proc);
+            if (t == null) return;
+            ClientTransaction ct = new ClientTransaction(t);
+            java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
+            r.add(new android.app.ResultInfo(s.resultWho, s.requestCode, code, data));
+            ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(s.resultTo, r));
+            try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + s.ai.name + " to " + to.ai.name + " (request " + s.requestCode + ")"); }
+            catch (RemoteException e) { D.log("broker: result not delivered: " + e); }
+        }
         public boolean finishActivity(IBinder token, int code, Intent data, int finishTask) {
             Start s = TOKENS.get(token);
             if (s == null) return false;
@@ -644,6 +667,7 @@ final class Am {
             ClientTransaction ct = new ClientTransaction(t);
             ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, true));
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
+            sendResult(s, code, data);
             return true;
         }
     }
