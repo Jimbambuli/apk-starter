@@ -14,10 +14,14 @@ ATTR_IDS = {
     0x0101021C: "version_name",
     0x0101020C: "min_sdk",
     0x01010270: "target_sdk",
+    0x0101064E: "required_split_types",     # <manifest android:requiredSplitTypes="base__abi,base__density">
+    0x0101064F: "split_types",              # <manifest android:splitTypes="base__abi"> of a part
+    0x01010591: "split_required",           # <application android:isSplitRequired>
 }
 NAME_TO_ID = {
     "label": 0x01010001, "icon": 0x01010002, "versionCode": 0x0101021B,
     "versionName": 0x0101021C, "minSdkVersion": 0x0101020C, "targetSdkVersion": 0x01010270,
+    "requiredSplitTypes": 0x0101064E, "splitTypes": 0x0101064F, "isSplitRequired": 0x01010591,
 }
 # <intent-filter android:autoVerify>, <action|category android:name>, <data android:scheme|host>
 LINK_ATTRS = {0x01010003: "name", 0x01010027: "scheme", 0x01010028: "host", 0x010104EE: "autoVerify",
@@ -62,6 +66,9 @@ class ManifestInfo:
     permissions: tuple[str, ...] = ()   # <uses-permission android:name>
     uses_gms: bool = False              # <meta-data android:name="com.google.android.gms.version">: Play Services
     gecko_gpu: bool = False             # <service android:name="…GeckoChildProcessServices$gpu">: GeckoView (Firefox)
+    required_split_types: tuple[str, ...] = ()  # the split types a base needs (Android: INSTALL_FAILED_MISSING_SPLIT)
+    split_types: tuple[str, ...] = ()           # the split types a part provides
+    split_required: bool = False                # legacy <application android:isSplitRequired="true">
 
 
 def parse_manifest(data: bytes) -> ManifestInfo:
@@ -149,6 +156,8 @@ def _parse(data: bytes) -> ManifestInfo:
                     v = ResRef(val)
                 elif dt in (0x10, 0x11):
                     v = val
+                elif dt == 0x12:
+                    v = val != 0
                 else:
                     v = None
                 found[(tag, field)] = v
@@ -172,6 +181,10 @@ def _parse(data: bytes) -> ManifestInfo:
         v = found.get((tag, field))
         return v if isinstance(v, (str, ResRef)) else None
 
+    def types(field: str) -> tuple[str, ...]:
+        v = found.get(("manifest", field))
+        return tuple(t for t in v.split(",") if t) if isinstance(v, str) else ()
+
     icon = found.get(("application", "icon"))
     return ManifestInfo(
         package=package,
@@ -187,6 +200,9 @@ def _parse(data: bytes) -> ManifestInfo:
         permissions=tuple(permissions),
         uses_gms=uses_gms,
         gecko_gpu=gecko_gpu,
+        required_split_types=types("required_split_types"),
+        split_types=types("split_types"),
+        split_required=found.get(("application", "split_required")) is True,
     )
 
 

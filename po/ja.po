@@ -1234,6 +1234,14 @@ msgstr "{arch} (変換して実行)"
 msgid "{arch} (also contains {other})"
 msgstr "{arch} ({other} も含む)"
 
+#: src/apk_starter/splits.py:183
+#, python-brace-format
+msgid ""
+"{app} needs additional parts (split APKs) that are missing. Install the "
+"complete app (.apks, .xapk, .apkm or all split files together)."
+msgstr ""
+"{app} には追加のパーツ(スプリットAPK)が必要ですが、見つかりません。完全なアプリ(.apks、.xapk、.apkm、またはすべてのスプリットファイルをまとめて)をインストールしてください。"
+
 #: src/apk_starter/splits.py:180
 #, python-brace-format
 msgid ""

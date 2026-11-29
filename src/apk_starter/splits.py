@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .apkinfo import MAX_MANIFEST, MAX_PACKAGE, PACKAGE_RE
-from .axml import parse_manifest
+from .axml import ManifestInfo, parse_manifest
 from .errors import ApkError
 from .i18n import _
 
@@ -76,6 +76,12 @@ def expand(files: list[Path], tmp: Path) -> list[Path]:
 
 def read_part(path: Path) -> tuple[str, str | None, set[str]]:
     """(package, split name or None for the base, ABIs of its lib/ folders)."""
+    m, abis = read_manifest(path)
+    return m.package, m.split, abis
+
+
+def read_manifest(path: Path) -> tuple[ManifestInfo, set[str]]:
+    """(manifest with a valid package and split name, ABIs of the lib/ folders)."""
     try:
         with zipfile.ZipFile(path) as z:
             try:
@@ -98,7 +104,7 @@ def read_part(path: Path) -> tuple[str, str | None, set[str]]:
         raise ApkError(_("invalid package name in manifest: {package}").format(package=repr(pkg)))
     if m.split is not None and not SPLIT_NAME_RE.fullmatch(m.split):
         raise ApkError(_("invalid split name in {file}").format(file=path))
-    return pkg, m.split, abis
+    return m, abis
 
 
 def collect(files: list[Path]) -> SplitSet:
@@ -173,8 +179,16 @@ def architecture(native: set[str]) -> str:
 
 
 def select(s: SplitSet, label: str) -> SplitSet:
-    """The parts for this computer: without the ABI parts of other ABIs; refused if the app has native code but none
-    that this computer runs (Android would refuse it with INSTALL_FAILED_NO_MATCHING_ABIS)."""
+    """The parts for this computer: without the ABI parts of other ABIs; refused if parts the base requires are
+    missing (INSTALL_FAILED_MISSING_SPLIT) or if the app has native code but none that this computer
+    runs (Android would refuse it with INSTALL_FAILED_NO_MATCHING_ABIS)."""
+    base = read_manifest(s.base)[0]
+    if base.split_required or base.required_split_types:        # PackageInstallerSession: INSTALL_FAILED_MISSING_SPLIT
+        have = {t for _n, p in s.splits for t in read_manifest(p)[0].split_types}
+        if not s.splits or not set(base.required_split_types) <= have:
+            raise IncompatibleError(_("{app} needs additional parts (split APKs) that are missing. Install the "
+                                      "complete app (.apks, .xapk, .apkm or all split files together).")
+                                    .format(app=label))
     native = abis(s)
     abi = primary_abi(native)
     if native and abi is None:
