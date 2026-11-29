@@ -84,12 +84,12 @@ public class Main extends Activity {
                 + " (" + android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ANDROID_ID) + ")"
                 + " system write " + w);
         // a provider of another app (org.wegc.prov, own process and uid), started by the broker on demand
-        try (android.database.Cursor c = cr.query(android.net.Uri.parse("content://org.wegc.prov/answer"), null, null, null, null)) {
-            String row = c != null && c.moveToFirst() ? c.getString(0) + "=" + c.getInt(1) + " caller " + c.getInt(2) : "none";
-            log("provider query " + row + " type " + cr.getType(android.net.Uri.parse("content://org.wegc.prov/answer")));
-            Bundle r = cr.call(android.net.Uri.parse("content://org.wegc.prov"), "ping", "x", null);
-            log("provider call " + (r != null ? r.getString("reply") : null));
-        } catch (RuntimeException e) { log("provider query failed " + e); }
+        android.net.Uri pu = android.net.Uri.parse("content://org.wegc.prov/answer");
+        probe("provider getType", () -> cr.getType(pu));
+        probe("provider query", () -> { try (android.database.Cursor c = cr.query(pu, null, null, null, null)) {
+            return c != null && c.moveToFirst() ? c.getString(0) + "=" + c.getInt(1) + " caller " + c.getInt(2) : "none"; } });
+        probe("provider call", () -> { Bundle r = cr.call(android.net.Uri.parse("content://org.wegc.prov"), "ping", "x", null);
+            return r != null ? r.getString("reply") : null; });
         try { cr.query(android.net.Uri.parse("content://org.wegc.prov.private/x"), null, null, null, null); log("provider private: opened (unexpected)"); }
         catch (SecurityException e) { log("provider private: SecurityException"); }
         probeServices();
