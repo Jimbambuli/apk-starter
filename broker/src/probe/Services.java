@@ -273,4 +273,41 @@ final class Services {
         public android.content.ComponentName getGlobalSearchActivity() { return null; }
         public android.content.ComponentName getWebSearchActivity() { return null; }
     }
+
+    /**
+     * WebViewUpdateService ("webviewupdate"): the provider is the installed package of framework-res
+     * config_webview_packages (AOSP: com.android.webview); no relro files (WebViewLibraryLoader loads without them),
+     * no provider switching (Settings / developer options).
+     */
+    static final class WebViewUpdate extends android.webkit.IWebViewUpdateService.Stub {
+        static final String PROVIDER = "com.android.webview";
+        // WebViewUpdateServiceImpl2.PACKAGE_FLAGS
+        static final long FLAGS = PackageManager.GET_META_DATA | PackageManager.GET_SIGNATURES | PackageManager.GET_SHARED_LIBRARY_FILES
+                | PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        android.content.pm.PackageInfo current() {
+            return Am.pm.byName.containsKey(PROVIDER) ? Am.pm.getPackageInfo(PROVIDER, FLAGS, 0) : null;
+        }
+        android.webkit.WebViewProviderInfo info() {
+            android.content.pm.PackageInfo pi = current();
+            return pi == null ? null : new android.webkit.WebViewProviderInfo(PROVIDER, "Android WebView", true, false, null);
+        }
+        public void notifyRelroCreationCompleted() {}
+        public android.webkit.WebViewProviderResponse waitForAndGetProvider() {
+            android.content.pm.PackageInfo pi = current();
+            return new android.webkit.WebViewProviderResponse(pi, pi != null ? android.webkit.WebViewFactory.LIBLOAD_SUCCESS
+                    : android.webkit.WebViewFactory.LIBLOAD_FAILED_LISTING_WEBVIEW_PACKAGES);
+        }
+        public String changeProviderAndSetting(String p) { return current() == null ? "" : PROVIDER; }
+        public android.webkit.WebViewProviderInfo[] getValidWebViewPackages() { return getAllWebViewPackages(); }
+        public android.webkit.WebViewProviderInfo[] getAllWebViewPackages() {
+            android.webkit.WebViewProviderInfo i = info();
+            return i == null ? new android.webkit.WebViewProviderInfo[0] : new android.webkit.WebViewProviderInfo[] {i};
+        }
+        public String getCurrentWebViewPackageName() { return current() == null ? null : PROVIDER; }
+        public android.content.pm.PackageInfo getCurrentWebViewPackage() { return current(); }
+        public android.webkit.WebViewProviderInfo getDefaultWebViewPackage() { return info(); }
+    }
 }

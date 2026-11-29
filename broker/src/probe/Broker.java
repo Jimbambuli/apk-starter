@@ -138,9 +138,21 @@ final class Broker {
         public android.content.pm.UserInfo getProfileParent(int u) { return null; }
         public boolean hasUserRestriction(String key, int u) { return false; }
         public android.os.Bundle getUserRestrictions(int u) { return new android.os.Bundle(); }
+        // application restrictions (device policy / managed configurations): none set
+        public android.os.Bundle getApplicationRestrictions(String pkg) { return new android.os.Bundle(); }
+        public android.os.Bundle getApplicationRestrictionsForUser(String pkg, int u) { return new android.os.Bundle(); }
         public boolean isDemoUser(int u) { return false; }
         public int getUserSerialNumber(int u) { return u == 0 ? 0 : -1; }
         public String getProfileType(int u) { return ""; }   // user 0 is not a profile (UserManagerService: "" then)
+    }
+
+    static Sm sm; static String sockDir;
+    /** A socket for a uid that starts later (isolated processes), ready when this returns. */
+    static void serveUid(int uid) throws java.io.IOException {
+        java.nio.file.Path p = Paths.get(sockDir, uid + ".sock");
+        if (Files.exists(p)) return;
+        serve(p.toString(), sm, uid);
+        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
     }
 
     static void serve(String sock, Sm sm, int uid) {
@@ -152,7 +164,7 @@ final class Broker {
     /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
     static void run(String reg, String sockDir, long t0) throws Throwable {
         pm = new Pm(); Am.pm = pm;
-        Sm sm = new Sm();
+        sm = new Sm(); Broker.sockDir = sockDir;
         SERVICES.put("activity", new Am.Ams());
         SERVICES.put("activity_task", new Am.Atm());
         SERVICES.put("permissionmgr", new Perm());
@@ -174,6 +186,7 @@ final class Broker {
         SERVICES.put("search", new Services.Search());
         try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         SERVICES.put("input", Input.start());
+        SERVICES.put("webviewupdate", new Services.WebViewUpdate());
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");

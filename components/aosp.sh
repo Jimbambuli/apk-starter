@@ -3,7 +3,7 @@
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
-TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_kcm libwegc_input
+TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"

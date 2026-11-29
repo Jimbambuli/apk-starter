@@ -6,10 +6,12 @@ frameworks/base frameworks-base-0005-hwui-host-rt-frame-callbacks.diff
 frameworks/base frameworks-base-0006-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0007-host-gles-jni.diff
 frameworks/base frameworks-base-0008-hostgraphics-buffer-queue.diff
+frameworks/base frameworks-base-0009-webview-functor-host-gpu.diff
 frameworks/native frameworks-native-0001-rpc-binder-caller-identity-jvm.diff
 frameworks/native frameworks-native-0002-rpc-binder-serving-call.diff
 frameworks/native frameworks-native-0003-rpc-binder-forward-foreign-binders.diff
 frameworks/native frameworks-native-0004-inputreader-wegc-host.diff
+frameworks/native frameworks-native-0005-rpc-binder-default-session-parcels.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff
 art art-0002-thread-niceness-within-rlimit.diff

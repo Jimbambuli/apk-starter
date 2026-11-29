@@ -4,7 +4,7 @@
 # with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
-#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
 W=${WEGC_W:-1280} H=${WEGC_H:-800}
@@ -17,6 +17,11 @@ mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 70
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk
 echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
+# WEGC_WEBVIEW=1: the WebView provider installed too (system package com.android.webview)
+if [ "$WEGC_WEBVIEW" = 1 ]; then
+  mkdir -p $WEGC_REG/com.android.webview; cp -a --reflink=auto $T/webview/webview.apk $WEGC_REG/com.android.webview/base.apk
+  echo "com.android.webview 10050" >> $WEGC_REG/packages.conf
+fi
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
 ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
@@ -38,6 +43,6 @@ touch $WEGC_OUT/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP; wait
 IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
-cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null
+cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null; for f in $WEGC_RUN/apps/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done
 grep -E 'TIME first_frame|EGL window|first frame|FATAL|SIGSEGV|Exception' $O/app.log | head -12 | cut -c1-220; cat $O/drive.txt 2>/dev/null
 grep -q 'TIME first_frame' $O/app.log && [ -s $O/shot-start.png ] && ! grep -q '^FAIL' $O/drive.txt

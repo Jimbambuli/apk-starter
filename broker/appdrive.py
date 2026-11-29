@@ -6,6 +6,12 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   type:STRING[=>LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
   see:TEXT                 PASS if a view shows TEXT   dump: list views with text
   notify-click:SUMMARY[=>LOGPATTERN]  wait for a notification SUMMARY (notifyd.py, OUTDIR/notify.log), click it
+  waitlog:REGEX            PASS if REGEX appears in APPLOG within 60 s (from the start of the log)
+  tap:REGEX[=>LOGPATTERN]  click at window dp (x, y) = groups 1, 2 of the last APPLOG line matching REGEX (e.g. a WebView
+                           page's element positions the test app logs)
+  scroll:N[=>LOGPATTERN]   N mouse wheel steps down (negative: up) at the window centre
+  color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
+  rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]
@@ -80,7 +86,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "scroll") else (arg, "", "")
         since = log_len()
         if kind == "click":
             p = target(arg)
@@ -106,6 +112,50 @@ def main():
             if nid: subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path",
                                     "/org/freedesktop/Notifications", "--method", "org.wegc.TestNotify.Click", nid], capture_output=True)
             step(a, nid is not None and (not pat or wait_log(pat, since)))
+        elif kind == "waitlog":
+            step(a, wait_log(arg, 0, 60.0))
+        elif kind == "tap":
+            m = None
+            for m in re.finditer(arg, open(LOG, errors="replace").read()): pass
+            geo = geometry()
+            if m and geo:
+                x, y = geo[-1][0] + float(m.group(1)), geo[-1][1] + float(m.group(2))
+                subprocess.run([FAKEIN, "abs", str(x), str(y), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
+            else: print("tap: no %s (geometry %s)" % (arg, geo), flush=True)
+            step(a, bool(m and geo) and (not pat or wait_log(pat, since, 20.0)))
+        elif kind == "scroll":
+            geo = geometry(); n = int(arg)
+            if geo:
+                gx, gy, gw, gh = geo[-1]
+                cmd = [FAKEIN, "abs", str(gx + gw / 2), str(gy + gh / 2), "sleep", "80"]
+                for _ in range(abs(n)): cmd += ["axis", "15" if n > 0 else "-15", "sleep", "60"]
+                subprocess.run(cmd)
+            step(a, bool(geo) and (not pat or wait_log(pat, since, 10.0)))
+        elif kind == "color":
+            want, _, pct = arg.partition("=")
+            want = [int(want[i:i + 2], 16) for i in (0, 2, 4)]
+            p = "%s/shot-color.png" % O
+            subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
+            try:
+                from PIL import Image
+                b = Image.open(p).convert("RGB").tobytes(); total = len(b) // 3
+                n = sum(1 for i in range(0, len(b), 3) if abs(b[i] - want[0]) <= 8 and abs(b[i + 1] - want[1]) <= 8 and abs(b[i + 2] - want[2]) <= 8)
+                print("color %s: %.1f %% of %d pixels" % (arg, 100.0 * n / total, total), flush=True)
+                step(a, 100.0 * n / total >= float(pct))
+            except (OSError, ImportError) as e: print("color: %s" % e, flush=True); step(a, False)
+        elif kind == "rss":
+            for pid in os.listdir("/proc"):
+                if not pid.isdigit(): continue
+                try:
+                    cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+                    if not any(c.endswith(b"dalvikvm64") for c in cmd) or b"probe.D" not in cmd: continue
+                    if ("WEGC_RUN=%s/run/b" % O).encode() not in open("/proc/%s/environ" % pid, "rb").read().split(b"\0"): continue   # this run only
+                    st = dict(l.split(":", 1) for l in open("/proc/%s/status" % pid) if ":" in l)
+                    nspid = st.get("NSpid", "").split()[-1] if st.get("NSpid") else pid
+                    print("RSS pid %s (ns %s) uid %s rss %s hwm %s args %s" % (pid, nspid, st["Uid"].split()[0], st["VmRSS"].strip(),
+                          st["VmHWM"].strip(), b" ".join(cmd[cmd.index(b"probe.D"):]).decode()), flush=True)
+                except (OSError, KeyError, ValueError): pass
+            step(a, True)
         elif kind == "key":
             subprocess.run([FAKEIN, "key", arg, "1", "sleep", "20", "key", arg, "0"]); step(a, True)
         elif kind == "shot":

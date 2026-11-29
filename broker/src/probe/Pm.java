@@ -182,7 +182,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return flags;
     }
 
-    Pkg forUid(int uid) { return byUid.get(UserHandle.getAppId(uid)); }
+    /** Isolated uids count as their owner (PackageManagerService: getIsolatedOwner). */
+    Pkg forUid(int uid) {
+        Integer owner = Am.ISOLATED_OWNER.get(UserHandle.getAppId(uid));
+        return byUid.get(owner != null ? owner : UserHandle.getAppId(uid));
+    }
 
     /** LineageOS isMicrogSigned: microG Services or Companion, signed with exactly microG's certificate. */
     static boolean isMicrogSigned(Pkg k) {
@@ -317,9 +321,35 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public String getPermissionControllerPackageName() { return "com.android.permissioncontroller"; }
     /** PMS: no instant apps are installed here (every package is a full app) */
     public boolean isInstantApp(String pkg, int userId) { return false; }
-    public boolean hasSystemFeature(String name, int version) {   // an external (USB/PipeWire) camera, as AOSP declares it
-        return Camera.systemFeatures().containsKey(name);
+    /** As PMS for packages without a recorded installer (preinstalled / installed by the shell): null; unknown package:
+     *  IllegalArgumentException. */
+    public String getInstallerPackageName(String pkg) {
+        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return null;
     }
+    public android.content.pm.InstallSourceInfo getInstallSourceInfo(String pkg, int userId) {
+        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return new android.content.pm.InstallSourceInfo(null, null, null, null);
+    }
+    /** System features (PackageManagerService: from /system/etc/permissions): an external camera (Camera), the WebView if a
+     *  provider is installed. */
+    android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
+        android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
+        if (byName.containsKey(Services.WebViewUpdate.PROVIDER)) {
+            android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = PackageManager.FEATURE_WEBVIEW;
+            f.put(fi.name, fi);
+        }
+        return f;
+    }
+    /** As PMS: the features, then one FeatureInfo with the GLES version (ro.opengles.version). */
+    public ParceledListSlice<android.content.pm.FeatureInfo> getSystemAvailableFeatures() {
+        java.util.List<android.content.pm.FeatureInfo> l = new java.util.ArrayList<>(systemFeatures().values());
+        android.content.pm.FeatureInfo gl = new android.content.pm.FeatureInfo();
+        gl.reqGlEsVersion = android.os.SystemProperties.getInt("ro.opengles.version", android.content.pm.FeatureInfo.GL_ES_VERSION_UNDEFINED);
+        l.add(gl);
+        return new ParceledListSlice<>(l);
+    }
+    public boolean hasSystemFeature(String name, int version) { return systemFeatures().containsKey(name); }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");

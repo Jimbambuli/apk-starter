@@ -119,5 +119,11 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   if bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-input; if bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; exit 1; fi   # game controllers (uinput) via EventHub/InputReader
+  T0=$(date +%s); O=$LOGD/smoke-web      # WebView: provider, isolated renderer process, GPU draw functor, input (local page)
+  if WEGC_WEBVIEW=1 WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk org.wegc.web 10124 "" \
+      "waitlog:WEB TARGET link" "color:e0f2f1=20" "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:abc=>INPUT abc" \
+      "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" > $O.txt 2>&1 \
+      && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/broker.log
+  then echo "web      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "web      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
   release_slots
 fi
