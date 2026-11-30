@@ -12,6 +12,8 @@ WIFIJ=$X/out/soong/.intermediates/packages/modules/Wifi/framework/framework-wifi
 BTJ=$X/out/soong/.intermediates/packages/modules/Bluetooth/framework/framework-bluetooth.impl/android_common_apex36/combined/framework-bluetooth.jar
 # hidden NFC API (NfcService's side), likewise
 NFCJ=$X/out/soong/.intermediates/packages/modules/Nfc/framework/framework-nfc.impl/android_common_apex36/combined/framework-nfc.jar
+# the phone process's classes of the bootclasspath (PDUs, countries), likewise
+TELJ=$X/out/soong/.intermediates/frameworks/opt/telephony/telephony-common/android_common/javac/telephony-common.jar
 # PulseAudio client headers (not installed on the build machine): those of the Flatpak SDK (architecture independent)
 PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 # OpenSL ES: the ATL fork's libopensles-standalone (AOSP wilhelm, SDL audio), source tarball of commit 4f97c5c (fix-r1)
@@ -23,10 +25,10 @@ CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
-  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$S/android.jar -d $W/cls \
+  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$TELJ:$S/android.jar -d $W/cls \
     $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
   mv $W/classes.dex $OUT/broker.dex

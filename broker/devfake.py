@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
-"""Fake fprintd and neard for the devices smoke test (dev.sh) on its own bus (dbus-daemon, printed as "bus ADDRESS"). Every call is
-printed. usage: devfake.py SOCKET SERVICE...   SERVICE: fprint, neard. Commands on stdin:
+"""Fake fprintd, neard and ModemManager for the devices smoke test (dev.sh) on its own bus (dbus-daemon, printed as "bus ADDRESS"). Every call is
+printed. usage: devfake.py SOCKET SERVICE...   SERVICE: fprint, neard, mm, mmnosim (no SIM), mmnone (no modem). Commands on stdin:
 fprint: "finger STATUS" (verify-match, verify-no-match ...: while a client verifies), "enrolled 0|1", "reader 0|1", "reset" (nothing claimed), "state";
 neard: "tag JSON" (type, uid, records: comes into the field, if polled), "untag", "power 0|1", "nfcstate";
+mm: "sms NUMBER TEXT" (received), "modem PROP N", "gpp PROP N|TEXT", "fail 0|1" (sending);
 "die NAME" (a service's bus name goes), back likewise"""
 import json, subprocess, sys, threading
 from gi.repository import Gio, GLib
@@ -101,6 +102,47 @@ def neard():
         while field: remove(field.pop())
     COMMANDS.update(tag=tag, untag=untag, power=lambda a: changed(A, N + '.Adapter', {'Powered': V('b', a[0] == '1')}), nfcstate=lambda a: out('state polling', objs[A][N + '.Adapter']['Polling'].unpack()))
     own(N)
+
+# ---- ModemManager (1.24): one modem, SIM, SMS
+def mm(sim=True, modem=True):
+    M, P = 'org.freedesktop.ModemManager1', '/org/freedesktop/ModemManager1'
+    MO, SI = P + '/Modem/0', P + '/SIM/0'
+    objs, sims, fail = {}, {}, [False]
+    def sms(**k):
+        p = P + '/SMS/%d' % len(sims)
+        sims[p] = dict({'State': V('u', 0), 'PduType': V('u', 0), 'Number': V('s', ''), 'Text': V('s', ''), 'Data': V('ay', b''), 'SMSC': V('s', ''), 'Timestamp': V('s', '')}, **k)
+        others(p, M + '.Sms')
+        return p
+    def hook(sender, path, itf, method, a, inv):
+        if method == 'Create': return inv.return_value(V('(o)', (sms(Number=V('s', a[0].get('number', '')), Text=V('s', a[0].get('text', ''))),)))
+        inv.return_dbus_error('org.freedesktop.DBus.Error.UnknownMethod', method)
+    def other(c, sender, path, itf, method, args, inv):
+        if method == 'GetAll': return inv.return_value(V('(a{sv})', (sims[path],)))
+        out('sms', method, path, sims[path]['Number'].unpack(), repr(sims[path]['Text'].unpack()))
+        if fail[0]: return inv.return_dbus_error(M + '.Error.Core.Failed', 'no')
+        GLib.timeout_add(200, lambda: inv.return_value(None))
+    def others(p, itf):
+        conn.register_object(p, info(PROPS, m('GetAll', 's', 'a{sv}')), other, None, None)
+        conn.register_object(p, info(itf, m('Send')), other, None, None)
+    sims[SI] = {'Active': V('b', True), 'SimIdentifier': V('s', '8941000000000000001'), 'Imsi': V('s', '228010000000001'), 'OperatorIdentifier': V('s', '22801'), 'OperatorName': V('s', 'Testnetz SIM'),
+                'EmergencyNumbers': V('as', ['112', '117', '144'])}
+    others(SI, M + '.Sim')
+    add, remove, changed = managed(P, objs, {M + '.Modem.Messaging': m('Create', 'a{sv}', 'o')}, hook)
+    if modem: add(MO, {
+        M + '.Modem': {'Manufacturer': V('s', 'Test'), 'Model': V('s', 'Modem'), 'Revision': V('s', '1.0'), 'EquipmentIdentifier': V('s', '350000000000006'), 'State': V('i', 8 if sim else -1),
+                       'StateFailedReason': V('u', 0 if sim else 2), 'Sim': V('o', SI if sim else '/'), 'UnlockRequired': V('u', 1), 'OwnNumbers': V('as', ['+41790000001'] if sim else []),
+                       'AccessTechnologies': V('u', 1 << 14 if sim else 0), 'SignalQuality': V('(ub)', (80, True)), 'CurrentCapabilities': V('u', 12)},
+        M + '.Modem.Modem3gpp': {'Imei': V('s', '350000000000006'), 'RegistrationState': V('u', 1 if sim else 0), 'OperatorCode': V('s', '22801' if sim else ''), 'OperatorName': V('s', 'Testnetz, Schweiz' if sim else '')},
+        M + '.Modem.Messaging': {'Messages': V('ao', [])}, M + '.Modem.Voice': {'Calls': V('ao', [])}}, False)
+    def received(a):
+        p = sms(State=V('u', 3), Number=V('s', a[0]), Text=V('s', a[1].strip()), SMSC=V('s', '+41794999000'), Timestamp=V('s', '2026-11-30T12:00:00+01'))
+        emit(MO, M + '.Modem.Messaging', 'Added', V('(ob)', (p, True)))
+    def gpp(a): v = objs[MO][M + '.Modem.Modem3gpp'][a[0]]; changed(MO, M + '.Modem.Modem3gpp', {a[0]: V(v.get_type_string(), int(a[1]) if v.get_type_string() != 's' else a[1].strip())})
+    COMMANDS.update(sms=received, gpp=gpp, fail=lambda a: fail.__setitem__(0, a[0] == '1'),
+                    modem=lambda a: changed(MO, M + '.Modem', {a[0]: V(objs[MO][M + '.Modem'][a[0]].get_type_string(), int(a[1]))}))
+    own(M)
+def mmnosim(): mm(sim=False)
+def mmnone(): mm(modem=False)
 
 for s in sys.argv[2:]: globals()[s]()
 out('bus', sys.argv[1])
