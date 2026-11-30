@@ -82,6 +82,38 @@ JNIEXPORT jlong JNICALL Java_android_os_Process_getMemAvailable(JNIEnv* env, jcl
 JNIEXPORT jlong JNICALL Java_android_os_Process_getMemFree(JNIEnv* env, jclass c) { return meminfo("MemFree"); }
 JNIEXPORT jlong JNICALL Java_android_os_Process_getTotalMemory(JNIEnv* env, jclass c) { return meminfo("MemTotal"); }
 
+// liblog's output (Java android.util.Log and the apps' native __android_log_*): on Android it goes to logd, never to the
+// process' fd 2; the host liblog writes to stderr. Apps may take fd 1/2 over (VLC: dup2 of a pipe it reads and logs from,
+// which then feeds itself until the pipe is full and every writer blocks). So liblog writes to a copy of the stderr the
+// process started with, in liblog's own host format (filestream_logger of logger_write.cpp).
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <inttypes.h>
+struct wegc_log_message { size_t struct_size; int32_t buffer_id; int32_t priority; const char* tag; const char* file;
+                          uint32_t line; const char* message; };   // struct __android_log_message (android/log.h)
+static FILE* log_stream;
+static void wegc_logger(const struct wegc_log_message* m) {
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm now; localtime_r(&ts.tv_sec, &now);
+    char t[32]; size_t n = strftime(t, sizeof t, "%m-%d %H:%M:%S", &now);
+    snprintf(t + n, sizeof t - n, ".%03ld", ts.tv_nsec / (1000 * 1000));
+    static const char pc[] = "XXVDIWEF";
+    int32_t p = m->priority > 8 || m->priority < 0 ? 7 : m->priority;   // > ANDROID_LOG_SILENT: FATAL
+    const char* tag = m->tag ? m->tag : " nullptr";
+    if (m->file != NULL)
+        fprintf(log_stream, "%s %5d %5" PRIu64 " %c %-8s: %s:%u %s\n", t, getpid(), (uint64_t)syscall(SYS_gettid), pc[p], tag, m->file, m->line, m->message);
+    else
+        fprintf(log_stream, "%s %5d %5" PRIu64 " %c %-8s: %s\n", t, getpid(), (uint64_t)syscall(SYS_gettid), pc[p], tag, m->message);
+}
+static void log_to_own_stderr(void) {
+    void (*set)(void (*)(const struct wegc_log_message*)) = (void (*)(void (*)(const struct wegc_log_message*)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
+    int fd = fcntl(2, F_DUPFD_CLOEXEC, 3);
+    if (set == NULL || fd < 0 || (log_stream = fdopen(fd, "a")) == NULL) { fprintf(stderr, "wegc_app: liblog stays on stderr\n"); return; }
+    setvbuf(log_stream, NULL, _IOLBF, 0);
+    set(wegc_logger);
+}
+
 // No linker namespaces on the host: success (null = no error message)
 JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace(
         JNIEnv* env, jclass c, jobject loader, jint target, jstring lib, jstring libPermitted, jboolean shared,
@@ -259,6 +291,7 @@ JNIEXPORT jboolean JNICALL Java_android_os_Process_readProcFile(JNIEnv* env, jcl
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     JNIEnv* env;
     if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    log_to_own_stderr();
     const char* P = "android/os/Process";
     reg(env, P, "setArgV0Native", "(Ljava/lang/String;)V", Java_android_os_Process_setArgV0Native);
     reg(env, P, "setThreadPriorityNative", "(II)V", Java_android_os_Process_setThreadPriorityNative);
