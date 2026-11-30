@@ -14,6 +14,8 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
   app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
+  scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
+  resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
@@ -89,7 +91,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "tapxy", "scroll") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -98,6 +100,15 @@ def main():
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
+        elif kind == "scale":
+            ok = subprocess.run(["kscreen-doctor", "output.1.scale." + arg], capture_output=True).returncode == 0
+            step(a, ok and (not pat or wait_log(pat, since)))
+        elif kind == "resize":   # W,H: client area in logical pixels; the frame keeps its decoration around it
+            w, h = [int(x) for x in arg.split(",")]
+            kwin_js('const l = workspace.windowList().filter(w => w.resourceClass == "%s"); const w = l[l.length - 1]; '
+                    'if (w) { const f = w.frameGeometry, c = w.clientGeometry; '
+                    'w.frameGeometry = {x: f.x, y: f.y, width: %d + f.width - c.width, height: %d + f.height - c.height}; }' % (RC, w, h))
+            step(a, not pat or wait_log(pat, since))
         elif kind == "tapxy":   # X,Y[,MS]: window-relative point (GL surfaces have no views), button held MS (default 50)
             v = [float(x) for x in arg.split(",")]; geo = geometry()
             if geo: subprocess.run([FAKEIN, "abs", str(geo[-1][0] + v[0]), str(geo[-1][1] + v[1]), "sleep", "80", "btn", "272", "1",

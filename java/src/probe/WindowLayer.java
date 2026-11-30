@@ -65,8 +65,11 @@ final class WindowLayer {
         final int id; IBinder token; Wnd root;
         int lw = DEFAULT_W, lh = DEFAULT_H, scale120 = 120, decoMode, states;
         boolean configured;
+        Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
+                                  // the one the broker launched it with: a new task's (probe.Am.taskConfig)
+        int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
         final ArrayList<Wnd> stack = new ArrayList<>();
-        Task(int id) { this.id = id; }
+        Task(int id) { this.id = id; reported = taskConfig(this); }
         int pw() { return Math.round(lw * scale120 / 120f); }
         int ph() { return Math.round(lh * scale120 / 120f); }
         int density() { return Math.round(160 * scale120 / 120f); }
@@ -83,6 +86,7 @@ final class WindowLayer {
         boolean visible, created, drawHooked, focused;
         long sc, bbq; ImageReader ir, oldIr; boolean surfaceHanded;
         long egl; Surface gs; int bw, bh;   // GPU path: native EGL window, its Java Surface, buffer size
+        int shownLw, shownLh;               // logical size the desktop shows (last frame / viewport)
         final ArrayList<Consumer<SurfaceControl.Transaction>> sync = new ArrayList<>();
         int frames, dropped, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         long pollUntil;
@@ -163,7 +167,9 @@ final class WindowLayer {
             else if (o instanceof LayoutParams) attrs = (LayoutParams) o;
             else if (o instanceof WindowRelayoutResult) res = (WindowRelayoutResult) o;
         }
-        Wnd w = new Wnd(nextId++, c, vriOf(c));
+        Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
+        if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
+        Wnd w = new Wnd(kept != null ? kept.keptId : nextId++, c, vriOf(c));   // relaunched activity: same toplevel
         w.attrs.copyFrom(attrs);
         int t = attrs.type;
         if (isSub(t)) {
@@ -197,9 +203,18 @@ final class WindowLayer {
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
         if (w.role == TOPLEVEL) {
             w.title = title(w);
-            Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
-            w.created = true;
-            linkTask(w);
+            if (kept != null) {   // the desktop window stays; the new activity window takes over its surface
+                kept.keptId = 0; w.created = true;
+                Win.nSetTitle(w.id, w.title);
+                A3.log("WIN " + w.id + " is the relaunched activity's window again");
+            } else {
+                Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
+                w.created = true;
+                linkTask(w);
+                // the desktop's fractional scale (and size) can arrive with the first configure: an activity started
+                // with another density than its task has now is relaunched before it is shown (not changed in place)
+                relaunchIfNeeded(w.task);
+            }
             for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) place(l);   // waited for this toplevel
         }
         if (res != null) fill(w, res);
@@ -355,10 +370,13 @@ final class WindowLayer {
         byId.remove(w.id); bySc.remove(w.sc); byBbq.remove(w.bbq);
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); }
         boolean surf = w.created || w.egl != 0;
+        // an activity relaunched without its window (relaunch): the desktop window (task) stays for its next window
+        boolean keep = w.role == TOPLEVEL && w.task.keptId == w.id;
         if (w.gs != null) { w.gs.release(); w.gs = null; w.egl = 0; }   // wl_egl_window before its wl_surface
-        if (surf) Win.nDestroy(w.id);
+        if (surf && !keep) Win.nDestroy(w.id);
         w.task.stack.remove(w);
-        if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); }
+        if (keep) w.task.root = null;
+        else if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); }
         if (w.ir != null) w.ir.close();
         if (w.oldIr != null) w.oldIr.close();
         if (focused == w) focused = null;
@@ -380,7 +398,7 @@ final class WindowLayer {
             if (w.bw == width && w.bh == height) return;
             A3.log("WIN " + w.id + " buffer " + width + "x" + height + " (GPU" + (w.bw > 0 ? ", was " + w.bw + "x" + w.bh : "") + ")");
             w.bw = width; w.bh = height;
-            if (w.egl != 0) { Gpu.resize(w.egl, width, height); Win.nGpuWindow(w.id, w.task.logical(width), w.task.logical(height)); }
+            if (w.egl != 0) { Gpu.resize(w.egl, width, height); shown(w, width, height); }
             return;
         }
         if (w.ir != null && w.ir.getWidth() == width && w.ir.getHeight() == height) return;
@@ -401,6 +419,12 @@ final class WindowLayer {
         }
     }
 
+    /** GPU path: the window's logical size on the desktop (viewport) for a buffer of w x h px. */
+    static void shown(Wnd w, int width, int height) {
+        w.shownLw = w.task.logical(width); w.shownLh = w.task.logical(height);
+        Win.nGpuWindow(w.id, w.shownLw, w.shownLh);
+    }
+
     static Surface bbqSurface(long bbq) {
         if (SurfaceLayer.owns(bbq)) return SurfaceLayer.bbqSurface(bbq);
         Wnd w = byBbq.get(bbq);
@@ -412,7 +436,7 @@ final class WindowLayer {
                 w.egl = p;
                 A3.log("WIN " + w.id + " EGL window " + w.bw + "x" + w.bh);
             }
-            Win.nGpuWindow(w.id, w.task.logical(w.bw), w.task.logical(w.bh));
+            shown(w, w.bw, w.bh);
             w.surfaceHanded = true;
             return w.gs;
         }
@@ -493,6 +517,7 @@ final class WindowLayer {
         Image.Plane pl = img.getPlanes()[0];
         int iw = img.getWidth(), ih = img.getHeight();
         long copy = w.created ? Win.nPresent(w.id, pl.getBuffer(), pl.getRowStride(), iw, ih, w.task.logical(iw), w.task.logical(ih)) : -2;
+        if (copy >= 0) { w.shownLw = w.task.logical(iw); w.shownLh = w.task.logical(ih); }
         img.close();
         poll(w);
         if (copy == -1) w.dropped++;
@@ -509,7 +534,7 @@ final class WindowLayer {
         if (!byClient.containsKey(w.client.asBinder()) || w.egl == 0) return;
         long t0 = System.nanoTime();
         if (w.created) {
-            Win.nGpuWindow(w.id, w.task.logical(w.bw), w.task.logical(w.bh));
+            shown(w, w.bw, w.bh);
             if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh)); enterAnimationComplete(w); }
         }
         for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
@@ -565,6 +590,13 @@ final class WindowLayer {
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own caption not built)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
+        // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
+        // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
+        Wnd r = t.root;
+        if (resized && !first && r != null && r.shownLw == lw && r.shownLh == lh && (lw < t.lw || lh < t.lh)) {
+            A3.log("WIN " + id + " configure " + lw + "x" + lh + ": the floating window's own size, task stays " + t.lw + "x" + t.lh);
+            return;
+        }
         if (resized) { t.lw = lw; t.lh = lh; }
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
         if (resized && !first) resizeTask(t);
@@ -578,8 +610,10 @@ final class WindowLayer {
         if (t.root.vri != null && t.root.sc != 0) resizeTask(t);
     }
 
-    /** New task bounds/density: every window of the task gets IWindow.resized (as WMS after a task resize). */
+    /** New task bounds/density: every window of the task gets IWindow.resized (as WMS after a task resize), unless the
+     *  task's activity is relaunched for it (ATMS: ActivityRecord.ensureActivityConfiguration). */
     static void resizeTask(Task t) {
+        if (relaunchIfNeeded(t)) return;
         for (Wnd w : new ArrayList<>(t.stack)) {
             WindowRelayoutResult r = new WindowRelayoutResult();
             fill(w, r);
@@ -587,6 +621,48 @@ final class WindowLayer {
             catch (android.os.RemoteException e) { throw new RuntimeException(e); }
             if (w.dimId != 0) Win.nSolid(w.dimId, t.root.id, (w.attrs.flags & LayoutParams.FLAG_DIM_BEHIND) != 0 ? Math.round(w.attrs.dimAmount * 255) << 24 : 0, 0, 0, t.lw, t.lh);
         }
+    }
+
+    /**
+     * ActivityRecord.ensureActivityConfiguration for the task's activity: the configuration changes from the one last
+     * reported to it to the task's now (getConfigurationChanges: size changes only when they cross a bucket of its resources, SizeConfigurationBuckets;
+     * window configuration never), and if it does not handle all of them itself (android:configChanges,
+     * shouldRelaunchLocked) it is relaunched as ATMS does (relaunchActivityLocked): ActivityRelaunchItem with the new
+     * configuration, window preserved only for a pure resize (isResizeOnlyChange), then resumed. Otherwise the
+     * windows' resized carries the new configuration to it (onConfigurationChanged for what it handles).
+     */
+    static boolean relaunchIfNeeded(Task t) {
+        Configuration before = t.reported, now = taskConfig(t);
+        t.reported = now;
+        if (t.token == null || t.root == null) return false;
+        android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
+        android.app.Activity a = at.getActivity(t.token);
+        android.content.pm.ActivityInfo ai;
+        try { Field f = android.app.Activity.class.getDeclaredField("mActivityInfo"); f.setAccessible(true); ai = (android.content.pm.ActivityInfo) f.get(a); }
+        catch (ReflectiveOperationException | RuntimeException e) { ai = null; }
+        if (a == null || ai == null) return false;
+        Configuration g = global(), ob = new Configuration(g), nb = new Configuration(g);
+        ob.updateFrom(before); nb.updateFrom(now);
+        int changes = ob.diff(nb);
+        Configuration[] sizes = a.getResources().getSizeConfigurations();
+        if (sizes != null) changes = android.window.SizeConfigurationBuckets.filterDiff(changes, ob, nb, new android.window.SizeConfigurationBuckets(sizes));
+        changes &= ~android.content.pm.ActivityInfo.CONFIG_WINDOW_CONFIGURATION;
+        int unhandled = changes & ~ai.getRealConfigChanged();
+        if (unhandled == 0) return false;
+        final int resizeOnly = android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE | android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE
+                | android.content.pm.ActivityInfo.CONFIG_ORIENTATION | android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT;
+        boolean preserve = (changes & ~resizeOnly) == 0;
+        A3.log("WIN " + t.root.id + " relaunch " + ai.name + ": changes 0x" + Integer.toHexString(changes) + " ("
+                + Configuration.configurationDiffToString(changes) + "), handles 0x" + Integer.toHexString(ai.getRealConfigChanged())
+                + (preserve ? ", window preserved" : ", new window in the same toplevel"));
+        if (!preserve) t.keptId = t.root.id;
+        android.app.IApplicationThread app = at.getApplicationThread();
+        android.app.servertransaction.ClientTransaction ct = new android.app.servertransaction.ClientTransaction(app);
+        ct.addTransactionItem(new android.app.servertransaction.ActivityRelaunchItem(t.token, null, null, changes,
+                new android.util.MergedConfiguration(g, now), preserve, new android.window.ActivityWindowInfo(), android.view.Display.DEFAULT_DISPLAY));
+        ct.addTransactionItem(new android.app.servertransaction.ResumeActivityItem(t.token, false, false));
+        try { app.scheduleTransaction(ct); } catch (android.os.RemoteException e) { throw new RuntimeException(e); }
+        return true;
     }
 
     static void close(int id) {

@@ -20,6 +20,7 @@ public interface IActivityClientController extends IInterface {
     void setTaskDescription(IBinder token, ActivityManager.TaskDescription td) throws RemoteException;
     void setRecentsScreenshotEnabled(android.os.IBinder token, boolean enabled) throws android.os.RemoteException;
     void activityDestroyed(IBinder token) throws RemoteException;
+    void activityRelaunched(IBinder token) throws RemoteException;
     boolean finishActivity(IBinder token, int code, android.content.Intent data, int finishTask) throws RemoteException;
     abstract class Stub extends Binder implements IActivityClientController {
         public Stub() {}
