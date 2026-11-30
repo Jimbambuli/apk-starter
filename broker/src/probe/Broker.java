@@ -328,8 +328,8 @@ final class Broker {
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
         LAZY.put("wifi", Wifi::new);
         for (String a : Wifi.ACTIONS) EVENTS.put(a, new Event("wifi", null, 0));   // not for manifest receivers alone
-        LAZY.put(Bluetooth.SERVICE, () -> { HostHardware.done(); return HostHardware.bluez ? new Bluetooth() : null; });
-        Bluetooth.events(EVENTS);
+        LAZY.put(Bluetooth.SERVICE, () -> HostHardware.bluez() ? new Bluetooth() : null);
+        Bluetooth.Events.put(EVENTS);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)

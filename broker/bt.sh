@@ -6,9 +6,9 @@
 #   two     two apps at once, one ends in the middle of a scan and of GATT, then the other; scan with a PendingIntent
 #   fail    adapter off and on, BlueZ ends and comes back, a device that never appears, no BlueZ
 #   ask     ACTION_REQUEST_ENABLE: the user is asked
-# usage: bt.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
+# usage: bt.sh TREE OUTDIR [PART...]   env WEGC_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-main rights two fail ask}
-[ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); : > $O/summary.txt
+[ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
 P=android.permission; ALL="$P.BLUETOOTH_SCAN=granted $P.BLUETOOTH_CONNECT=granted $P.BLUETOOTH_ADVERTISE=granted"; LOC="$P.ACCESS_FINE_LOCATION=granted $P.ACCESS_COARSE_LOCATION=granted"
@@ -26,12 +26,12 @@ D=$D; B=$B; export WEGC_RUN=$D/run WEGC_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=
 unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
 kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
-python3 -I $B/btfake.py $D/sysbus < $D/ctl > $D/fake.log 2>&1 & FP=\$!
+python3 -I $G/btfake.py $D/sysbus < $D/ctl > $D/fake.log 2>&1 & FP=\$!
 exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/run/apps/org.wegc.bt.log L2=$D/run/apps/org.wegc.bt2.log L3=$D/run/apps/org.wegc.bt3.log
 for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=unix:path=$D/sysbus
-broker() { bash $B/box.sh broker 2> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
-am() { WEGC_AM_URL=\$2 bash $B/box.sh am org.wegc.bt\$1 1 2>> $D/am.log; }
+broker() { ${WEGC_BOX:-bash $B/box.sh} broker 2> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
+am() { WEGC_AM_URL=\$2 ${WEGC_BOX:-bash $B/box.sh} am org.wegc.bt\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
@@ -74,6 +74,7 @@ IN
   chk $L 'BT recv DISCOVERY_FINISHED' "DISCOVERY_FINISHED"
   chk $L 'BT scan C0:00:00:00:00:01 rssi -6[01] name Puls uuids \[0000180d-.*\] manufacturer \[1, 2, 3\] data \[9\] type 1 legacy true' "LE scan result with its record"
   no $L 'BT scan C0:00:00:00:00:03' "scan filter"
+  no $L 'BT scan C0:00:00:00:00:04' "neverForLocation: no beacons"
   chk $U 'scanned state discovery 0' "scan stopped in BlueZ"
   chk $L 'recv BOND_STATE_CHANGED 00:00:00:00:00:02 10 11$' "bonding"
   chk $L 'recv BOND_STATE_CHANGED 00:00:00:00:00:02 11 10 2' "bonding refused by the user"
@@ -124,7 +125,7 @@ rights() {
   run rights "" "$ALL" "$LOC" <<IN
 am "" state,perm; has 20 'done perm' \$L; st none
 am 2 recv,scan,disc,3000,scanstop,state; has 20 'done state' \$L2
-am 3 state,recv,scan,disc,4000,legacy; has 20 'recv FOUND' \$L3; has 8 'done legacy' \$L3
+am 3 state,recv,scan,disc,4000,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,legacy; has 20 'recv FOUND' \$L3; has 15 'done legacy' \$L3
 IN
   local D=$O/rights; local L=$D/run/apps/org.wegc.bt.log
   for x in getName bonded startDiscovery isDiscovering scan gatt bond server; do chk $L "BT try $x = SecurityException" "without permission: $x"; done
@@ -143,6 +144,8 @@ IN
   chk $L 'BT permission BLUETOOTH_CONNECT granted true' "targetSdk 30: BLUETOOTH gives BLUETOOTH_CONNECT"
   chk $L 'BT startDiscovery true' "targetSdk 30 with location: discovery"
   chk $L 'BT scan C0:00:00:00:00:01' "... scan results"
+  chk $L 'BT scan C0:00:00:00:00:04' "... beacons too"
+  chk $D/broker.log 'org.wegc.bt3 is scanning too frequently' "more than 5 scans in 30 s: SCANNING_TOO_FREQUENTLY"
   chk $L 'BT recv FOUND 00:00:00:00:00:02' "... FOUND"
   chk $L 'BT legacy enable true disable true' "targetSdk 30: enable() and disable()"
 }
@@ -196,8 +199,8 @@ IN
 
 ask() {
   mkdir -p $O/ask; mkfifo $O/ask.ctl
-  python3 -I $B/btfake.py $O/ask.bus < $O/ask.ctl > $O/ask.log 2>&1 & local FP=$!; exec 8> $O/ask.ctl; sleep 1; echo "$AD Powered false" >&8
-  WEGC_SYSTEM_BUS=unix:path=$O/ask.bus WEGC_SYSAPPS=1 WEGC_AM_URL=recv,enable WEGC_HWUI_RENDERER=skiagl bash $B/gui.sh $T $O/ask $B/bt.apk org.wegc.bt 10160 "$ALL" "waitlog:BT done enable" wait:4 \
+  python3 -I $G/btfake.py $O/ask.bus < $O/ask.ctl > $O/ask.log 2>&1 & local FP=$!; exec 8> $O/ask.ctl; sleep 1; echo "$AD Powered false" >&8
+  WEGC_SYSTEM_BUS=unix:path=$O/ask.bus WEGC_SYSAPPS=1 WEGC_AM_URL=recv,enable WEGC_HWUI_RENDERER=skiagl bash $G/gui.sh $T $O/ask $B/bt.apk org.wegc.bt 10160 "$ALL" "waitlog:BT done enable" wait:4 \
     app:io.github.jimbambuli.apkstarter.desktop "click:Allow" app:org.wegc.bt "waitlog:BT result 1 -1" > $O/ask.txt 2>&1
   kill $FP; exec 8>&-
   chk $O/ask/app.log 'BT result 1 -1' "ACTION_REQUEST_ENABLE: the user allows it"

@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part {
     private static final class Client {
         final int id; final Bluetooth.Owner o; final IScannerCallback callback; final PendingIntent intent;
-        ScanSettings settings; List<ScanFilter> filters; boolean disavowed, location, started;
+        ScanSettings settings; List<ScanFilter> filters; boolean disavowed, location, started; long since;
         Client(int id, Bluetooth.Owner o, IScannerCallback c, PendingIntent i) { this.id = id; this.o = o; callback = c; intent = i; }
     }
     final Bluetooth bt;
@@ -49,15 +49,32 @@ final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part 
 
     /** The caller's scanner; scanners of others do not exist for it. */
     private Client mine(int id) { Client c = clients.get(id); return c != null && c.o.uid == Binder.getCallingUid() ? c : null; }
-    private void remove(Client c) { if (clients.remove(c.id) != null) Bluez.post(() -> { bt.updateSession(); Life.changed(); }); }
+    /** AppScanStats: no more than 5 scans in 30 s (those that are over, by their start). */
+    private final Map<Integer, ArrayDeque<Long>> over = new HashMap<>();   // uid ->; on the module's thread
+    private void ended(Client c) {
+        if (!c.started) return;
+        c.started = false;
+        ArrayDeque<Long> l = over.computeIfAbsent(c.o.uid, u -> new ArrayDeque<>());
+        l.add(c.since);
+        if (l.size() > 5) l.remove();
+    }
+    private boolean tooFrequent(int uid) {
+        ArrayDeque<Long> l = over.get(uid);
+        return l != null && l.size() == 5 && SystemClock.elapsedRealtime() - l.peek() < 30000;
+    }
+    private void remove(Client c) { if (clients.remove(c.id) != null) Bluez.post(() -> { ended(c); bt.updateSession(); Life.changed(); }); }
 
     public void registerScanner(IScannerCallback cb, WorkSource ws, AttributionSource s) {
         Broker.who("bluetooth.registerScanner");
         if (ws != null && !Bluetooth.granted(Manifest.permission.UPDATE_DEVICE_STATS, Binder.getCallingUid())) throw new SecurityException("uid " + Binder.getCallingUid() + " needs " + Manifest.permission.UPDATE_DEVICE_STATS);
         if (!may(s, "registerScanner")) return;
         Client c = new Client(ids.incrementAndGet(), new Bluetooth.Owner(s.getPackageName()), Objects.requireNonNull(cb), null);
-        clients.put(c.id, c);
-        Bluez.post(() -> { try { cb.onScannerRegistered(ScanCallback.NO_ERROR, c.id); } catch (RemoteException e) { remove(c); } });
+        boolean privileged = Bluetooth.granted(Manifest.permission.BLUETOOTH_PRIVILEGED, s.getUid());
+        Bluez.post(() -> {
+            boolean no = !privileged && tooFrequent(c.o.uid);
+            if (no) D.log("broker: bluetooth: " + c.o.pkg + " is scanning too frequently"); else clients.put(c.id, c);
+            try { cb.onScannerRegistered(no ? ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY : ScanCallback.NO_ERROR, no ? -1 : c.id); } catch (RemoteException e) { remove(c); }
+        });
     }
     public void unregisterScanner(int id, AttributionSource s) { Client c = may(s, "unregisterScanner") ? mine(id) : null; if (c != null) remove(c); }
     /** ScanBinder.enforcePrivilegedPermissionIfNeeded */
@@ -74,7 +91,7 @@ final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part 
                 : Bluetooth.location(s, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION));
         Bluez.post(() -> {
             if (!bt.on()) { clients.remove(c.id); return; }
-            c.started = true;
+            c.started = true; c.since = SystemClock.elapsedRealtime();
             bt.updateSession();
             for (String a : bt.addresses()) {   // in range in this session already
                 Map<String, Object> p = bt.bz.props(bt.bz.device(a), Bluez.DEVICE);
@@ -99,7 +116,7 @@ final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part 
     }
     public void stopScan(int id, AttributionSource s) {
         Client c = may(s, "stopScan") ? mine(id) : null;
-        if (c != null) Bluez.post(() -> { c.started = false; bt.updateSession(); });
+        if (c != null) Bluez.post(() -> { ended(c); bt.updateSession(); });
     }
     public void stopScanForIntent(PendingIntent i, AttributionSource s) {
         if (may(s, "stopScanForIntent")) for (Client c : clients.values()) if (i.equals(c.intent) && c.o.uid == s.getUid()) remove(c);
@@ -135,7 +152,7 @@ final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part 
             // AOSP looks at the permission when the scan starts; taken away later, the app ends there
             if (!Bluetooth.granted(Bluetooth.SCAN, c.o.uid)) continue;
             if (r == null) r = result(address, p);
-            if (!matches(c, r)) continue;
+            if (!matches(c, r) || c.disavowed && r.getScanRecord().matchesAnyField(BluetoothScan::beacon)) continue;
             int type = c.settings.getCallbackType();
             if (type != ScanSettings.CALLBACK_TYPE_ALL_MATCHES && type != ScanSettings.CALLBACK_TYPE_ALL_MATCHES_AUTO_BATCH) continue;
             try {
@@ -143,6 +160,11 @@ final class BluetoothScan extends IBluetoothScan.Stub implements Bluetooth.Part 
                 else send(c, r);
             } catch (RemoteException e) { remove(c); }
         }
+    }
+    /** AdapterService's location denylist, for apps with neverForLocation: Eddystone (but for encrypted ids), iBeacon. */
+    private static boolean beacon(byte[] f) {   // length, type, data
+        return f.length > 3 && f[1] == 0x16 && f[2] == (byte) 0xAA && f[3] == (byte) 0xFE && !(f.length > 4 && (f[4] & 0xF0) == 0x40)
+                || f.length > 4 && f[1] == (byte) 0xFF && f[2] == 0x4C && f[3] == 0 && f[4] == 2;
     }
     private void send(Client c, ScanResult r) {
         Intent i = new Intent().putParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, new ArrayList<>(List.of(r)))

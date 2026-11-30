@@ -62,14 +62,16 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
     }
 
     // ---- events: what the module sends. AOSP lets only those with FLAG_RECEIVER_INCLUDE_BACKGROUND start apps from targetSdk 26 on
-    static void events(Map<String, Broker.Event> m) {
-        for (String a : new String[] {BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Integer.MAX_VALUE));
-        for (String a : new String[] {BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_UUID, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothDevice.ACTION_ALIAS_CHANGED,
-                BluetoothDevice.ACTION_CLASS_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED, BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Build.VERSION_CODES.N_MR1));
-        for (String a : new String[] {BluetoothDevice.ACTION_FOUND, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
-                BluetoothAdapter.ACTION_SCAN_MODE_CHANGED}) m.put(a, new Broker.Event(SERVICE, SCAN, Build.VERSION_CODES.N_MR1));
-        m.put(BluetoothAdapter.ACTION_STATE_CHANGED, new Broker.Event(SERVICE, null, Build.VERSION_CODES.N_MR1));
+    static final class Events {   // read at the broker's start, without the module
+        static void put(Map<String, Broker.Event> m) {
+            for (String a : new String[] {BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Integer.MAX_VALUE));
+            for (String a : new String[] {BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_UUID, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothDevice.ACTION_ALIAS_CHANGED,
+                    BluetoothDevice.ACTION_CLASS_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED, BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Build.VERSION_CODES.N_MR1));
+            for (String a : new String[] {BluetoothDevice.ACTION_FOUND, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
+                    BluetoothAdapter.ACTION_SCAN_MODE_CHANGED}) m.put(a, new Broker.Event(SERVICE, SCAN, Build.VERSION_CODES.N_MR1));
+            m.put(BluetoothAdapter.ACTION_STATE_CHANGED, new Broker.Event(SERVICE, null, Build.VERSION_CODES.N_MR1));
+        }
     }
 
     // ---- users
@@ -88,7 +90,10 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
             } finally { Binder.restoreCallingIdentity(id); }
         }
     }
-    public void receiver(String action, int uid) { use(uid); }
+    public void receiver(String action, int uid) {
+        String p = Broker.EVENTS.get(action).permission;
+        if (p == null || granted(p, uid)) use(uid);
+    }
     public void processDied(int uid, int pid, boolean last) {
         Bluez.post(() -> { callbacks.removeIf(c -> c.pid == pid); discoverers.remove(pid); if (discoverers.isEmpty()) endDiscovery(); for (Part p : parts) p.died(pid); });
         if (!last) return;
