@@ -88,7 +88,13 @@ start_broker_locked() {
   for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
   rm -f $W/run/sock/shell.sock $W/run/shell/broker.sock $W/run/shell/failed   # of a broker that was killed
   : > $W/broker.log
-  local bp fs v
+  local bp; launch
+  export WEGC_WAIT=1
+  ( serving_or_failed $bp ) & WAITER=$!   # holds the locks
+}
+# bp: the process whose end is the broker's end (natively), the instance's (in a Flatpak)
+launch() {
+  local fs v
   if [ -f /.flatpak-info ]; then
     # the new instance has the rights of this one (the portal gives no others), but not every variable of this command:
     # what the session, Flatpak and the graphics drivers need
@@ -103,15 +109,16 @@ start_broker_locked() {
   else env -u XDG_ACTIVATION_TOKEN setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
   fi
   bp=$!; disown
-  export WEGC_WAIT=1
-  ( serving_or_failed $bp ) & WAITER=$!   # holds the locks
 }
 serving_or_failed() {
-  local bp=$1
+  local bp=$1 again=0
   mkdir -p $W/run/shell
   for i in $(seq 300); do
     # flatpak-spawn only waits for the instance and holds this one open; KILL is not passed on
     [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $W/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
+    # the instance was not even set up (jni/spawn.c --retry): again
+    if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $W/broker.log && ! grep -q dalvikvm64 $W/broker.log; then
+      again=$((again+1)); sleep 0.2; echo "apk-starter: again" >> $W/broker.log; launch; fi
     kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; touch $W/run/shell/failed; exit 1; }
     sleep 0.1
   done
