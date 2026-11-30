@@ -92,7 +92,7 @@ PY
   cli boot > $O/boot2.txt 2>&1; chk "after a boot of the machine: BOOT_COMPLETED once, the alarm is gone, the entry goes" "until_ 20 '[ \$(grep -c \"manifest org.wegc.mod android.intent.action.BOOT\" $L) = $((B+1)) ]' && ! grep -q 'taken over' $W/broker.log && until_ 80 '! runs' && [ \$(n False) = 2 ]"
   touch $O/refuse; cli list > /dev/null 2>&1; box alarm,finish; chk "refused" "until_ 25 '[ \$(n True) = 3 ]' && sleep 1 && [ -e $W/run/broker/system/autostart-refused ]"; chk "ends" "until_ 130 '! runs'"
   cli list > /dev/null 2>&1; box alarm,finish; sleep 15; chk "never asked again" "[ $(n True) = 3 ] && [ $(n False) = 2 ]"; cli stop > /dev/null 2>&1; kill $BG; find $O/refuse -delete;;
-ready) cli stop > /dev/null 2>&1; find $W/run/broker/system -name 'autostart-*' -delete
+ready) cli stop > /dev/null 2>&1; find $W/run/broker/system \( -name 'autostart-*' -o -name schedule \) -delete   # the alarm of the part before
   python3 -I $F/../broker/portalfake.py $O/refuse2 > $O/bg2.txt 2>&1 & BG=$!; export WEGC_AUTOSTART=portal; sleep 1; n2() { grep -c "RequestBackground.*'autostart': $1" $O/bg2.txt; }
   S=io.github.jimbambuli.apkstarter; on() { cli shell config put $S background 1 > $O/on.txt 2>&1; }
   touch $O/refuse2; on; chk "asked at once, refused" "until_ 5 '[ \$(n2 True) = 1 ]' && until_ 5 '[ -e $W/run/broker/system/autostart-refused ]'"
