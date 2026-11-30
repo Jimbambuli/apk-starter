@@ -45,7 +45,8 @@ case $role in
       mkdir -p $d/root/user/0 $d/root/user_de/0 $d/ce $d/de $R/broker/app-lib
       ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
       fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/media/0 --sandbox-expose-path-ro=$R/ro);
-      [ -n "$IMG" ] && [ $DX != $R/ro/dexopt ] && fs+=(--sandbox-expose-path-ro=$DX/$KEY)   # tests gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
+      [ -n "$IMG" ] && [ $DX != $R/ro/dexopt ] && fs+=(--sandbox-expose-path-ro=$DX/$KEY)   # tests
+      gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
       [ -d $WEGC_REG/$WV ] && gpu=1   # Chromium's GPU thread needs EGL/GLES
       # /data/app and /data/app-lib, read only: the registry for apps that see every package (WEGC_ALL_APKS from the broker:
       # QUERY_ALL_PACKAGES), else a directory with the app's own and the system packages (WebView provider, AOSP system
