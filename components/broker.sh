@@ -23,7 +23,7 @@ build() {
     $(find $R/broker/stubs -name '*.java') $R/broker/src/probe/*.java
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $W/cls/probe/*.class
   mv $W/classes.dex $OUT/broker.dex
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
   # core_jni_helpers.h, built as the tree builds host code (its clang, libc++) against the tree's libziparchive
   local CL=$X/prebuilts/clang/host/linux-x86/clang-r563880c SJ=$W/strictjar   # ClangDefaultVersion (build/soong/cc/config/global.go)

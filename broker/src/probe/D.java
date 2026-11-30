@@ -53,6 +53,7 @@ public final class D {
     static long ms(long t0) { return (System.nanoTime() - t0) / 1000000; }
 
     /** JNI registration as in probe a2. The main looper only for broker/shell: ActivityThread.main prepares its own. */
+    static boolean inZygote;   // probe.Zygote
     static void init(boolean mainLooper) throws Throwable {
         String[] jni = System.getProperty("core_native_classes").split(",");
         for (String n : jni) try { Class.forName(n, false, D.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
@@ -62,7 +63,12 @@ public final class D {
         System.loadLibrary("wegc_strictjar");   // StrictJarFile: v1 (JAR) signatures of APKs (PackageParser.collectCertificates)
         // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: WEGC_BIONIC)
         if (System.getenv("WEGC_BIONIC") != null) System.loadLibrary("wvndk");
-        for (String n : jni) try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
+        for (String n : jni) {
+            // in a zygote not FileObserver: its <clinit> starts the ObserverThread (a zygote forks single-threaded); its
+            // processes initialise it on first use
+            if (inZygote && n.equals("android.os.FileObserver")) continue;
+            try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
+        }
         if (mainLooper) Looper.prepareMainLooper();
     }
 
@@ -102,9 +108,45 @@ public final class D {
         log("am: " + stats(what, t));
     }
 
+    /** What every app process loads before it connects (in an app's zygote: before the fork, as ZygoteInit.preload). */
+    static void appPreload() {
+        // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
+        try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
+        // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
+        try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
+        // camera provider and MediaRecorder (libwegc_camera; camera2 natives when "media.camera" is first looked up)
+        try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
+        // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
+        android.security.keystore2.AndroidKeyStoreProvider.install();
+    }
+
+    /** A new app process (box.sh app, or forked from the app's zygote after appPreload): broker as ServiceManager, then
+     *  the unchanged ActivityThread.main (attachApplication ...). */
+    static void app(String seq, long t0) throws Throwable {
+        if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
+            Class<?> ui = Class.forName("probe.AppUi");
+            ui.getMethod("setup").invoke(null);
+            Local.uiLocal = ui.getMethod("local", String.class);
+        }
+        connect(1);
+        if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
+            java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
+            bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
+            // ... and its window list (the shell's dumpsys/cmd window): this process's windows are reported there
+            java.lang.reflect.Method bw = Class.forName("probe.BrokerWindows").getDeclaredMethod("connected", IBinder.class);
+            bw.setAccessible(true); bw.invoke(null, brokerSm.checkService("window"));
+        }
+        // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
+        // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
+        java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
+        ci.setAccessible(true); ci.invoke(null);
+        log("app: ActivityThread.main seq " + seq + " after " + ms(t0) + " ms");
+        Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + seq});
+    }
+
     /**
      * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
-     *        | D app SEQ (started by the broker)
+     *        | D app SEQ (started by the broker) | D zygote UID (the app's zygote, started by the broker; probe.Zygote)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -113,36 +155,15 @@ public final class D {
             Broker.run(a[1], a[2], t0);
             return;
         }
+        if (a[0].equals("zygote")) {   // the app's zygote (box.sh zygote): returns in each process forked from it
+            String[] seq = Zygote.main(Integer.parseInt(a[1]), t0);
+            app(seq[0], System.nanoTime());
+            return;
+        }
         if (a[0].equals("app")) {
-            // new app process: broker as ServiceManager, then the unchanged ActivityThread.main (attachApplication ...)
             init(false);
-            // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
-            try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
-            // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
-            try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
-            // camera provider and MediaRecorder (libwegc_camera; camera2 natives when "media.camera" is first looked up)
-            try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
-            if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
-                Class<?> ui = Class.forName("probe.AppUi");
-                ui.getMethod("setup").invoke(null);
-                Local.uiLocal = ui.getMethod("local", String.class);
-            }
-            connect(1);
-            if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
-                java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
-                bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
-                // ... and its window list (the shell's dumpsys/cmd window): this process's windows are reported there
-                java.lang.reflect.Method bw = Class.forName("probe.BrokerWindows").getDeclaredMethod("connected", IBinder.class);
-                bw.setAccessible(true); bw.invoke(null, brokerSm.checkService("window"));
-            }
-            // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
-            // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
-            java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
-            ci.setAccessible(true); ci.invoke(null);
-            // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
-            android.security.keystore2.AndroidKeyStoreProvider.install();
-            log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
-            Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
+            appPreload();
+            app(a[1], t0);
             return;
         }
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
