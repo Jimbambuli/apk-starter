@@ -14,6 +14,7 @@ frameworks/native frameworks-native-0003-rpc-binder-forward-foreign-binders.diff
 frameworks/native frameworks-native-0004-inputreader-wegc-host.diff
 frameworks/native frameworks-native-0005-rpc-binder-default-session-parcels.diff
 frameworks/native frameworks-native-0006-rpc-binder-copy-of-received-parcel.diff
+frameworks/native frameworks-native-0007-rpc-binder-forwarded-death.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff
 art art-0002-thread-niceness-within-rlimit.diff
