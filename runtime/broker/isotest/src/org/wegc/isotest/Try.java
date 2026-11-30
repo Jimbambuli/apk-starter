@@ -69,7 +69,7 @@ final class Try {
         t("tcp", call(41, 2, 1, 0)); t("udp", call(41, 2, 2, 0)); t("tcp6", call(41, 10, 1, 0)); t("raw", call(41, 2, 3, 1)); t("netlink", call(41, 16, 3, 0)); t("vsock", call(41, 40, 1, 0));
         unix("broker-again", "/proc/self/fd/5", 0); unix("broker-path", "/run/wegc/broker.sock", 0); unix("broker-of-app", "/proc/" + app + "/fd/5", 0); unix("broker-of-zygote", "/proc/" + zyg + "/fd/5", 0);
         unix("broker-app-path", b.getString("run") + "/sock/" + b.getInt("uid") + ".sock", 0);
-        unix("wayland", "/run/wegc/xdg/" + b.getString("wayland"), 0); unix("sound", "/run/wegc/pulse/native", 0); unix("abstract", "\0wegc-iso", 1);
+        unix("wayland", "/run/wegc/xdg/" + b.getString("wayland"), 0); unix("sound", "/run/wegc/pulse/native", 0); unix("system-bus", "/run/wegc/system_bus_socket", 0); unix("system-bus-host", "/run/dbus/system_bus_socket", 0); unix("abstract", "\0wegc-iso", 1);
         // connect() on an unconnected Unix socket pair end: no new socket call needed
         t("connect-pair", call(42, call(53, 1, 2, 0, new byte[8]) >= 0 ? 0 : -1, un("/proc/self/fd/5"), 110));
         t("io_uring", call(425, 4, new byte[120]));

@@ -34,10 +34,10 @@ if [ -n "$WEGC_EXTRA" ]; then
   read -r xa xp xu <<< "$WEGC_EXTRA"; mkdir -p $WEGC_REG/$xp; cp $xa $WEGC_REG/$xp/base.apk; echo "$xp $xu" >> $WEGC_REG/packages.conf
 fi
 # WEGC_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
-# dialogs: PermissionController), platform-signed as framework-res
+# dialogs: PermissionController; the SMS database: TelephonyProvider), platform-signed as framework-res
 if [ "$WEGC_SYSAPPS" = 1 ]; then
   for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
-           "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063"; do
+           "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063" "com.android.providers.telephony TelephonyProvider 1001"; do
     read -r sp sa su <<< "$e"; mkdir -p $WEGC_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $WEGC_REG/$sp/base.apk; echo "$sp $su" >> $WEGC_REG/packages.conf
   done
   mkdir -p $WEGC_REG/io.github.jimbambuli.apkstarter.desktop; cp -a --reflink=auto $T/broker/desktop.apk $WEGC_REG/io.github.jimbambuli.apkstarter.desktop/base.apk

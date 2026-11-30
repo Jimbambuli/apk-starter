@@ -83,6 +83,8 @@ final class Local {
             Object r;
             try { r = m.invoke(target, args); }
             catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+            // telephony: the system properties of the phone process come with the first look at it (probe.Telephony.Props)
+            if (lookup && r != null && java.util.Arrays.asList("phone", "isub").contains(args[0]) && !(target instanceof Broker.Sm)) Telephony.Props.register(android.os.ServiceManager.getService("telephony.registry"));
             // camera: this process's provider (the HAL's place, probe.Camera) registers with the broker's CameraService
             if (lookup && "media.camera".equals(args[0]) && r != null) {
                 IBinder b = null;

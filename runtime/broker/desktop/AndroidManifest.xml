@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- System package "desktop" (platform-signed): the desktop's applications as targets of Android's choosers (the broker
-     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, and the "open with" chooser of the
+     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, the biometric prompt, and the "open with" chooser of the
      framework (com.android.internal.app.ResolverActivity, on Android in the package "android") in a process of its own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.apkstarter.desktop"
     android:versionCode="1" android:versionName="1">
@@ -26,6 +26,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <activity android:name=".Biometric" android:theme="@*android:style/Theme.DeviceDefault.Dialog.Alert.DayNight" android:excludeFromRecents="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" android:exported="false" />
         <activity android:name=".Open" android:label="@string/desktop" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -33,6 +35,11 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="http" /><data android:scheme="https" /><data android:scheme="ftp" />
                 <data android:scheme="mailto" /><data android:scheme="tel" /><data android:scheme="geo" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -46,6 +53,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" /><data android:mimeType="video/*" /><data android:mimeType="audio/*" />
                 <data android:mimeType="application/*" /><data android:mimeType="font/*" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Call" android:label="@string/desktop" android:permission="android.permission.CALL_PHONE" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.CALL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
             </intent-filter>
         </activity>
         <activity android:name=".Mail" android:label="@string/mail" android:icon="@drawable/mail" android:exported="true">

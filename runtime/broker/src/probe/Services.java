@@ -404,6 +404,7 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        public boolean hasDeviceOwner() { return false; }
         public int getPermissionPolicy(android.content.ComponentName admin) { return android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT; }
         /** DevicePolicyResourcesManager: no admin replaced a string, the caller uses its default */
         public android.app.admin.ParcelableResource getString(String stringId) { return null; }

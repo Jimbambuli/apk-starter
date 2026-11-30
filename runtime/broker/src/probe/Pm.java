@@ -619,6 +619,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
         if (HostHardware.bluetooth) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH);
         if (HostHardware.bluetoothLe) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH_LE);
+        if (HostHardware.modemText != null) Telephony.features(f);
+        if (HostHardware.nfc) Sensors.feature(f, PackageManager.FEATURE_NFC);
+        if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
@@ -637,6 +640,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         l.add(gl);
         return new ParceledListSlice<>(l);
     }
+    public ParceledListSlice getDeclaredSharedLibraries(String pkg, long flags, int userId) { return ParceledListSlice.emptyList(); }   // packages declare none here
     public boolean hasSystemFeature(String name, int version) { return systemFeatures().containsKey(name); }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
@@ -818,6 +822,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         enforcePreferred();
         preferred.add(filter, match, set, activity, true);
     }
+    public void replacePreferredActivity(android.content.IntentFilter filter, int match, ComponentName[] set, ComponentName activity, int userId) { enforcePreferred(); preferred.add(filter, match, set, activity, true); }
     public void setLastChosenActivity(Intent intent, String type, int flags, android.content.IntentFilter filter, int match, ComponentName activity) { preferred.add(filter, match, null, activity, false); }
     public ResolveInfo getLastChosenActivity(Intent intent, String type, int flags) { return preferred.last(intent, type, query(intent, type, flags, 0)); }
     public void clearPackagePreferredActivities(String pkg) {
