@@ -380,6 +380,7 @@ final class Broker {
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
         Autostart.start();
+        Pm.collectGarbage();
         Life.changed();
         while (true) Thread.sleep(Long.MAX_VALUE);
     }

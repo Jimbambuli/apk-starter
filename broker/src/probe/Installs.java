@@ -310,6 +310,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             packageBroadcast(Intent.ACTION_PACKAGE_ADDED, pkgName, b);
             if (old != null) packageBroadcast(Intent.ACTION_PACKAGE_REPLACED, pkgName, b);
             DesktopEntries.installed(k);
+            Pm.collectGarbage();
         }
     }
 
