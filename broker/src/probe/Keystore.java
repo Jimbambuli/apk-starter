@@ -155,12 +155,28 @@ final class Keystore extends IKeystoreService.Stub {
             try { p.writeTypedArray(e.auths, 0); blob(o, p.marshall()); } finally { p.recycle(); }
             File dir = new File(ROOT, String.valueOf(e.uid)); dir.mkdirs();
             File tmp = new File(dir, ".tmp"), f = new File(dir, hex(e.alias));
-            Files.write(tmp.toPath(), bo.toByteArray());
+            // key material: only the broker's user may read it (keystore2 keeps its database 0600 in /data/misc/keystore)
+            android.system.Os.chmod(ROOT.getPath(), 0700); android.system.Os.chmod(dir.getPath(), 0700);
+            java.io.FileDescriptor fd = android.system.Os.open(tmp.getPath(),
+                    android.system.OsConstants.O_WRONLY | android.system.OsConstants.O_CREAT | android.system.OsConstants.O_TRUNC, 0600);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(fd)) {
+                android.system.Os.fchmod(fd, 0600);   // also a .tmp left over from an older broker
+                out.write(bo.toByteArray());
+            }
             Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException x) { throw err(ResponseCode.SYSTEM_ERROR, "keystore: cannot store: " + x); }
+        } catch (IOException | android.system.ErrnoException x) { throw err(ResponseCode.SYSTEM_ERROR, "keystore: cannot store: " + x); }
         Entry old = ns(e.uid).put(e.alias, e);
         if (old != null && old != e) byId.remove(old.id);
         byId.put(e.id, e);
+    }
+    /** Package removed (keystore2 onUidRemoved via the PackageManager's uninstall): the uid's keys and their files. */
+    synchronized void forgetUid(int uid) {
+        TreeMap<String, Entry> m = byUid.remove(uid);
+        if (m != null) for (Entry e : m.values()) byId.remove(e.id);
+        File dir = new File(ROOT, String.valueOf(uid));
+        File[] l = dir.listFiles();
+        if (l != null) for (File f : l) f.delete();
+        dir.delete();
     }
     synchronized void remove(Entry e) {
         new File(new File(ROOT, String.valueOf(e.uid)), hex(e.alias)).delete();
