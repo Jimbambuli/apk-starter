@@ -31,7 +31,7 @@ final class ActiveServices {
         ComponentName name; ServiceInfo si; Pm.Pkg pkg; String proc, instance;
         boolean isolated;   // android:isolatedProcess: its own process with an isolated uid (Am.isolatedProcess)
         android.app.IApplicationThread app;
-        boolean created, startRequested, delayedStop;
+        boolean created, startRequested, delayedStop, foreground;
         int lastStartId;
         final List<android.app.ServiceStartArgs> pendingStarts = new ArrayList<>();
         final Map<Intent.FilterComparison, Bind> bindings = new HashMap<>();
@@ -41,6 +41,9 @@ final class ActiveServices {
     static final class Bind extends Binder {
         Intent intent; IBinder binder; boolean requested, received;
         final List<Conn> conns = new ArrayList<>();
+    }
+    static boolean foreground(int uid) {
+        synchronized (LOCK) { return SERVICES.values().stream().anyMatch(r -> r.foreground && r.pkg.uid == uid); }
     }
     /** ConnectionRecord. */
     static final class Conn {

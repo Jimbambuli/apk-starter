@@ -47,14 +47,19 @@ import java.util.concurrent.Executors;
  * Ported from the ATL fork (camera2/impl/ExternalCameraDevice.java, which was checked against that HAL).
  */
 final class Camera {
-    static native long nOpen(int fd);
+    // libwegc_camsvc (broker and apps); watcher.onChange() (PipeWire's thread): a camera came or went, the connection broke
+    static native long nOpen(int fd, Object watcher);
     static native String[] nNodes(long h);
     static native int nRemote(long h, int nodeId);
-    static native boolean nStart(long h, int node, int w, int hh, int num, int den, int subtype, int format, Object listener);
-    static native void nStop(long h);
+    static native boolean nFailed(long h);
     static native void nClose(long h);
-    static native int nDeliver(long h, Surface s, int jpegQuality, int jpegBufferSize, long ts);
     static native int nRegisterCamera2();
+    // libwegc_camera (apps): the stream; during onFrame the current frame in other shapes
+    static native boolean nStart(long h, int nodeId, int w, int hh, int num, int den, int subtype, int format, Object listener);
+    static native void nStop(long h);
+    static native int nDeliver(long h, Surface s, int jpegQuality, int jpegOrientation, int jpegBufferSize, long ts);
+    static native int nFrameYuv(long h, byte[] dst, int imageFormat, int w, int hh);
+    static native byte[] nJpeg(long h, int w, int hh, int quality, int orientation);
     static native int nFrameRgba(long h, java.nio.ByteBuffer dst, int w, int hh);
     static native boolean nIsEglWindow(Surface s);
 
@@ -62,15 +67,15 @@ final class Camera {
     static final int MAX_PROCESSED_STREAM = 2, MAX_STALL_STREAM = 1;
     static final int HAL_BLOB = 0x21, HAL_IMPL = 0x22, HAL_YCBCR_420_888 = 0x23;
     static final int[] HAL_FORMATS = {HAL_BLOB, HAL_YCBCR_420_888, HAL_IMPL};
-    /** onTransact code of ICameraService (outside its AIDL range): an app process registers its provider. */
-    static final int REGISTER_PROVIDER = IBinder.LAST_CALL_TRANSACTION - 7;
+    /** onTransact code of ICameraService (outside its AIDL range): an app process registers its provider; its device is closed (camera id). */
+    static final int REGISTER_PROVIDER = IBinder.LAST_CALL_TRANSACTION - 7, RELEASED = REGISTER_PROVIDER - 1;
     /** Provider transaction: open (callbacks, camera id, PipeWire fd, node serial) -> ICameraDeviceUser. */
     static final int OPEN = IBinder.FIRST_CALL_TRANSACTION;
 
     private static boolean loaded;
     static synchronized void load() {
         if (loaded) return;
-        System.loadLibrary("wegc_camera");
+        System.loadLibrary("wegc_camsvc");
         int r = nRegisterCamera2();
         if (r != 0) throw new IllegalStateException("camera2 natives: " + r);
         loaded = true;
@@ -311,58 +316,198 @@ final class Camera {
         static double rateScore(int[] m, int fps) { double r = m[3] > 0 ? (double) m[2] / m[3] : 0; return Math.abs(r - fps) < 0.5 ? 1000 : r; }
     }
 
+    /** hardware::camera2::impl::CaptureResultExtras' defaults: an error of the device, not of a request. */
+    static CaptureResultExtras noExtras() { return new CaptureResultExtras(-1, -1, -1, -1, -1, 0, -1, null, -1, -1, -1, false, 0); }
+
     // ------------------------------------------------------------------------------------- broker: CameraService
     static final class Service extends ICameraService.Stub {
-        final long pw;
-        final Map<Integer, IBinder> providers = new HashMap<>();   // by app pid
-        final ArrayList<ICameraServiceListener> listeners = new ArrayList<>();
+        private long pw;   // the connection: open while an app listens for cameras or has one open, or is asking
+        private final Map<Integer, IBinder> providers = new HashMap<>();   // by app pid
+        private final Map<IBinder, ICameraServiceListener> listeners = new HashMap<>();
+        private final Map<String, String> ids = new HashMap<>();   // camera ids by node serial, fixed while the broker runs
+        private final Map<String, Client> clients = new HashMap<>();   // open cameras by id
+        private final Map<String, Integer> told = new java.util.TreeMap<>();   // the states the listeners know
+        private boolean portalRefused;
+        private java.util.concurrent.ScheduledFuture<?> idle;
 
-        Service() {
-            load();
-            pw = System.getenv("PIPEWIRE_REMOTE") != null ? nOpen(-1) : 0;   // PIPEWIRE_REMOTE: the desktop's PipeWire, bound into the broker only (box.sh WEGC_PIPEWIRE)
-            D.log("broker: camera: " + (pw == 0 ? "no PipeWire" : nodes().size() + " camera(s)"));
-        }
+        Service() { load(); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            if (code == REGISTER_PROVIDER) {
+            if (code == REGISTER_PROVIDER || code == RELEASED) {
                 d.enforceInterface("android.hardware.ICameraService");
-                IBinder p = d.readStrongBinder();
-                synchronized (this) { providers.put(Binder.getCallingPid(), p); }
+                int pid = Binder.getCallingPid();
+                if (code == RELEASED) closed(d.readString(), pid);
+                else { IBinder p = d.readStrongBinder(); synchronized (this) { providers.put(pid, p); } }
                 r.writeNoException();
                 return true;
             }
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
 
-        List<Node> nodes() {
-            ArrayList<Node> l = new ArrayList<>();
-            if (pw != 0) for (String s : nNodes(pw)) l.add(Node.parse(s));
-            return l;
+        // ---- the desktop's cameras
+        /** An open camera. fd: the app's PipeWire connection, shut down when it has to give the camera back. */
+        final class Client implements IBinder.DeathRecipient {
+            final String id; final int uid, pid; final String pkg; final ICameraDeviceCallbacks cb; final ParcelFileDescriptor fd;
+            Client(String id, int uid, int pid, String pkg, ICameraDeviceCallbacks cb, ParcelFileDescriptor fd) {
+                this.id = id; this.uid = uid; this.pid = pid; this.pkg = pkg; this.cb = cb; this.fd = fd;
+            }
+            @Override public void binderDied() { closed(id, pid); }
+            /** CameraService evicts or blocks a client: the app is told, its connection ends whatever it does. */
+            void evict(int error, String why) {
+                D.log("broker: camera " + id + " taken from " + pkg + " pid " + pid + ": " + why);
+                try { cb.onDeviceError(error, noExtras()); } catch (RemoteException e) { /* gone */ }
+                end();
+            }
+            void end() {
+                try { android.system.Os.shutdown(fd.getFileDescriptor(), android.system.OsConstants.SHUT_RDWR); } catch (android.system.ErrnoException e) { /* closed by PipeWire */ }
+                try { fd.close(); } catch (java.io.IOException e) { }
+                try { cb.asBinder().unlinkToDeath(this, 0); } catch (java.util.NoSuchElementException e) { }
+            }
         }
-        /** The cameras with supported formats, ids from 100 in PipeWire's order (ExternalCameraProvider). */
-        Map<String, Node> cameras() {
-            Map<String, Node> m = new java.util.LinkedHashMap<>();
-            int i = 0;
-            for (Node n : nodes()) if (!formats(n).isEmpty()) m.put(String.valueOf(CAMERA_ID_OFFSET + i++), n);
+        void closed(String id, int pid) {
+            synchronized (this) {
+                Client c = clients.get(id);
+                if (c == null || c.pid != pid) return;
+                clients.remove(id);
+                c.end();
+                D.log("broker: camera " + id + " closed by " + c.pkg + " pid " + pid);
+            }
+            changed();
+        }
+        /** Am: a process ended. */
+        void processDied(int pid) {
+            ArrayList<String> mine = new ArrayList<>();
+            synchronized (this) {
+                providers.remove(pid);
+                for (Client c : clients.values()) if (c.pid == pid) mine.add(c.id);
+            }
+            for (String id : mine) closed(id, pid);
+        }
+        /** The portal's question, if it has to be asked (no lock held: the user may take his time). */
+        private void askPortal() {
+            if (!Dbus.FLATPAK || System.getenv("PIPEWIRE_REMOTE") != null) return;
+            synchronized (portalLock) {
+                synchronized (this) { if (pw != 0 || portalRefused) return; }
+                int fd = portal(true);
+                if (fd >= 0) try { ParcelFileDescriptor.adoptFd(fd).close(); } catch (java.io.IOException e) { }
+            }
+        }
+        private final Object portalLock = new Object();
+        /** PipeWire's thread. */
+        public void onChange() { Scheduling.TIMER.execute(this::changed); }
+
+        private synchronized long connection() {
+            if (pw != 0 && nFailed(pw)) { nClose(pw); pw = 0; }
+            if (pw == 0) {
+                if (System.getenv("PIPEWIRE_REMOTE") != null) pw = nOpen(-1, this);   // the desktop's PipeWire, bound into the broker only (box.sh WEGC_PIPEWIRE)
+                else if (Dbus.FLATPAK) { int fd = portal(false); if (fd >= 0) pw = nOpen(fd, this); }
+                if (pw != 0) D.log("broker: camera: " + nNodes(pw).length + " camera(s)");
+            }
+            return pw;
+        }
+        /** What nobody needs any more: the connection. Holds this. */
+        private void releaseIfUnused() {
+            if (pw == 0 || !listeners.isEmpty() || !clients.isEmpty()) return;
+            nClose(pw); pw = 0;
+            D.log("broker: camera: PipeWire connection closed");
+        }
+        static final String CAMERA_PORTAL = "org.freedesktop.portal.Camera";
+        /** A remote of the camera portal (Flatpak): without a question if the user allowed it before, else (ask) its question. */
+        private int portal(boolean ask) {
+            Dbus bus = null;
+            try {
+                bus = Dbus.session();
+                try { return remote(bus); } catch (Dbus.Error e) { if (!ask || portalRefused) return -1; }
+                java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
+                long[] res = {2};
+                Portal.request(bus, CAMERA_PORTAL, "AccessCamera", "a{sv}", new Object[0], (r, m) -> { res[0] = r; l.countDown(); });
+                l.await();
+                D.log("broker: camera portal: " + (res[0] == 0 ? "allowed" : "refused"));
+                portalRefused = res[0] != 0;
+                return portalRefused ? -1 : remote(bus);
+            } catch (Dbus.Error | InterruptedException e) { D.log("broker: camera portal: " + e.getMessage()); return -1; }
+            finally { if (bus != null) bus.close(); }
+        }
+        private static int remote(Dbus bus) throws Dbus.Error {
+            return (Integer) bus.call(Portal.NAME, Portal.PATH, CAMERA_PORTAL, "OpenPipeWireRemote", "a{sv}", new HashMap<String, Object>())[0];
+        }
+        private static boolean portalHasCamera() {
+            Dbus bus = null;
+            try { bus = Dbus.session(); return Boolean.TRUE.equals(bus.get(Portal.NAME, Portal.PATH, CAMERA_PORTAL, "IsCameraPresent")); }
+            catch (Dbus.Error e) { return false; }
+            finally { if (bus != null) bus.close(); }
+        }
+
+        /** The cameras with supported formats, ids from 100 in PipeWire's order (ExternalCameraProvider). Without
+         *  the user's answer to the portal a Flatpak only knows that there is a camera: one, without a node (null). */
+        private synchronized Map<String, Node> cameras() {
+            Map<String, Node> m = new java.util.TreeMap<>();
+            long c = connection();
+            if (c != 0) for (String s : nNodes(c)) {
+                Node n = Node.parse(s);
+                if (!formats(n).isEmpty()) m.put(ids.computeIfAbsent(n.serial, k -> String.valueOf(CAMERA_ID_OFFSET + ids.size())), n);
+            }
+            else if (Dbus.FLATPAK && !portalRefused && portalHasCamera()) m.put(String.valueOf(CAMERA_ID_OFFSET), null);
             return m;
         }
-        Node camera(String id) {
-            Node n = cameras().get(id);
+        /** One answer about the cameras; the connection stays only if somebody listens. */
+        private synchronized <T> T ask(java.util.function.Function<Map<String, Node>, T> f) {
+            try { return f.apply(cameras()); } finally { releaseIfUnused(); }
+        }
+        private static Node camera(Map<String, Node> m, String id) {
+            Node n = m.get(id);
             if (n == null) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No camera device with ID \"" + id + "\" currently available");
             return n;
         }
+        private Hal hal(String id) { askPortal(); return ask(m -> new Hal(camera(m, id))); }
+        private void exists(String id) { ask(m -> { if (!m.containsKey(id)) camera(m, id); return null; }); }
 
-        public int getNumberOfCameras(int type, android.content.AttributionSourceState a, int policy) { return cameras().size(); }
+        private Map<String, Integer> states() {
+            Map<String, Integer> m = new java.util.TreeMap<>();
+            for (String id : cameras().keySet()) m.put(id, clients.containsKey(id) ? ICameraServiceListener.STATUS_NOT_AVAILABLE : ICameraServiceListener.STATUS_PRESENT);
+            return m;
+        }
+        /** CameraService::updateStatus and onDeviceStatusChanged: clients of a camera that went are told, then the listeners. */
+        private void changed() {
+            ArrayList<Runnable> tell = new ArrayList<>();
+            synchronized (this) {
+                if (pw == 0 && listeners.isEmpty() && clients.isEmpty()) return;
+                Map<String, Integer> now = states();
+                for (String id : new ArrayList<>(clients.keySet())) if (!now.containsKey(id)) clients.remove(id).evict(ICameraDeviceCallbacks.ERROR_CAMERA_DISCONNECTED, "the camera is gone");
+                for (String id : new java.util.TreeSet<>(told.keySet())) if (!now.containsKey(id)) tell(tell, id, ICameraServiceListener.STATUS_NOT_PRESENT);
+                for (Map.Entry<String, Integer> e : now.entrySet()) if (!e.getValue().equals(told.get(e.getKey()))) tell(tell, e.getKey(), e.getValue());
+                told.clear(); told.putAll(now);
+                releaseIfUnused();
+            }
+            for (Runnable r : tell) r.run();
+        }
+        private void tell(ArrayList<Runnable> to, String id, int status) {
+            for (ICameraServiceListener l : listeners.values())
+                to.add(() -> { try { l.onStatusChanged(status, id, 0); } catch (RemoteException e) { /* its death is on the way */ } });
+        }
+        /** CameraService's UidPolicy: a client whose uid went idle is blocked (ERROR_CAMERA_DISABLED). Runs while a camera is open. */
+        private void checkIdle() {
+            boolean any = false;
+            synchronized (this) {
+                for (Client c : new ArrayList<>(clients.values())) if (!Am.uidActive(c.uid)) {
+                    clients.remove(c.id).evict(ICameraDeviceCallbacks.ERROR_CAMERA_DISABLED, "its uid is idle"); any = true;
+                }
+                if (clients.isEmpty()) { idle.cancel(false); idle = null; }
+            }
+            if (any) changed();
+        }
+
+        public int getNumberOfCameras(int type, android.content.AttributionSourceState a, int policy) { return ask(Map::size); }
         public android.hardware.CameraInfo getCameraInfo(int id, android.content.res.CameraCompatibilityInfo c, android.content.AttributionSourceState a, int policy) {
-            if (id < 0 || id >= cameras().size()) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "CameraInfo is invalid");
+            if (id < 0 || id >= ask(Map::size)) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "CameraInfo is invalid");
             android.hardware.CameraInfo i = new android.hardware.CameraInfo();
             i.info.facing = android.hardware.Camera.CameraInfo.CAMERA_FACING_FRONT;   // CameraProviderManager: EXTERNAL -> FRONT
             i.info.orientation = 0;
             return i;
         }
-        /** camera1 (android.hardware.Camera natives) is not built: the HAL1-on-HAL3 path is unreachable without them. */
+        /** camera1's clients (probe.Camera1, where Android has Camera2Client in the service) come through connectDevice. */
         public android.hardware.ICamera connect(android.hardware.ICameraClient c, int id, int t, android.content.res.CameraCompatibilityInfo ci,
                 boolean slow, android.content.AttributionSourceState a, int p) {
-            throw new ServiceSpecificException(ERROR_INVALID_OPERATION, "camera1 is not built");
+            throw new ServiceSpecificException(ERROR_INVALID_OPERATION, "camera1 clients use connectDevice");
         }
         public android.hardware.camera2.ICameraDeviceUser connectDevice(ICameraDeviceCallbacks cb, String id, int oom, int targetSdk,
                 android.content.res.CameraCompatibilityInfo compat, android.content.AttributionSourceState attr, int policy, boolean shared) {
@@ -374,46 +519,75 @@ final class Camera {
                 D.log("broker: camera: " + pkg + " denied (no CAMERA)");
                 throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, String.format("Caller \"%s\" (PID %d, UID %d) cannot open camera \"%s\" without camera permission", pkg, pid, uid, id));
             }
-            Node n = camera(id);
             if (shared) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "Camera \"" + id + "\" does not support shared mode");
-            IBinder p;
-            synchronized (this) { p = providers.get(pid); }
-            if (p == null) throw new ServiceSpecificException(ERROR_DISCONNECTED, "No camera provider in process " + pid);
-            int fd = nRemote(pw, n.id);
-            if (fd < 0) throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera \"" + id + "\" disconnected");
+            if (!Am.uidActive(uid)) throw new ServiceSpecificException(ERROR_DISABLED, String.format("Caller \"%s\" (PID %d, UID %d) cannot open camera \"%s\" from background (calling UID is not active)", pkg, pid, uid, id));
+            askPortal();
+            IBinder p; Node n; ParcelFileDescriptor mine = null, app = null;
+            synchronized (this) {
+                p = providers.get(pid);
+                if (p == null) throw new ServiceSpecificException(ERROR_DISCONNECTED, "No camera provider in process " + pid);
+                try {
+                    n = camera(cameras(), id);
+                    // handleEvictionsLocked: one client per camera; the caller is active, so it evicts an older client, but not a
+                    // foreground app's camera while its own is only just leaving the foreground
+                    Client old = clients.get(id);
+                    if (old != null && old.uid != uid && Am.uidResumed(old.uid) && !Am.uidResumed(uid))
+                        throw new ServiceSpecificException(ERROR_CAMERA_IN_USE, "Higher-priority client using camera, ID \"" + id + "\" currently unavailable");
+                    if (old != null) { clients.remove(id); old.evict(ICameraDeviceCallbacks.ERROR_CAMERA_DISCONNECTED, "evicted by " + pkg + " pid " + pid); }
+                    int fd = System.getenv("PIPEWIRE_REMOTE") != null ? nRemote(pw, n.id) : portal(false);
+                    if (fd < 0) throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera \"" + id + "\" disconnected");
+                    app = ParcelFileDescriptor.adoptFd(fd);
+                    mine = app.dup();
+                    Client c = new Client(id, uid, pid, pkg, cb, mine);
+                    clients.put(id, c);
+                    cb.asBinder().linkToDeath(c, 0);
+                } catch (RemoteException | java.io.IOException e) {
+                    throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera \"" + id + "\": " + e);
+                } finally { releaseIfUnused(); }
+                if (idle == null) idle = Scheduling.TIMER.scheduleWithFixedDelay(this::checkIdle, 2, 2, java.util.concurrent.TimeUnit.SECONDS);
+            }
             Parcel d = Parcel.obtain(p), r = Parcel.obtain();   // crafted for the provider's RPC session
-            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.adoptFd(fd)) {
-                d.writeStrongBinder(cb.asBinder()); d.writeString(id); d.writeFileDescriptor(pfd.getFileDescriptor()); d.writeString(n.serial);
+            boolean ok = false;
+            try {
+                d.writeStrongBinder(cb.asBinder()); d.writeString(id); d.writeFileDescriptor(app.getFileDescriptor()); d.writeString(n.serial);
                 p.transact(OPEN, d, r, 0);
                 r.readException();
                 IBinder dev = r.readStrongBinder();
                 D.log("broker: camera " + id + " (" + n.name + ") opened by " + pkg + " pid " + pid);
+                ok = true;
                 return ICameraDeviceUser.Stub.asInterface(dev);
-            } catch (RemoteException | java.io.IOException e) {
+            } catch (RemoteException e) {
                 throw new ServiceSpecificException(ERROR_DISCONNECTED, "Camera provider of " + pkg + ": " + e);
-            } finally { d.recycle(); r.recycle(); }
+            } finally {
+                d.recycle(); r.recycle();
+                try { app.close(); } catch (java.io.IOException e) { }
+                if (ok) changed(); else closed(id, pid);
+            }
         }
         public synchronized CameraStatus[] addListener(ICameraServiceListener l) {
-            listeners.add(l);
+            listeners.put(l.asBinder(), l);
+            try { l.asBinder().linkToDeath(() -> removeListener(l), 0); } catch (RemoteException e) { removeListener(l); }
+            Map<String, Integer> now = states();
+            told.putAll(now);
             ArrayList<CameraStatus> s = new ArrayList<>();
-            for (String id : cameras().keySet()) {
+            for (Map.Entry<String, Integer> e : now.entrySet()) {
                 CameraStatus c = new CameraStatus();
-                c.cameraId = id; c.status = ICameraServiceListener.STATUS_PRESENT; c.unavailablePhysicalCameras = new String[0]; c.clientPackage = ""; c.deviceId = 0;
+                c.cameraId = e.getKey(); c.status = e.getValue(); c.unavailablePhysicalCameras = new String[0]; c.clientPackage = ""; c.deviceId = 0;
                 s.add(c);
             }
             return s.toArray(new CameraStatus[0]);
         }
-        public synchronized void removeListener(ICameraServiceListener l) { listeners.remove(l); }
+        public synchronized void removeListener(ICameraServiceListener l) { listeners.remove(l.asBinder()); if (listeners.isEmpty()) told.clear(); releaseIfUnused(); }
         public android.hardware.camera2.utils.ConcurrentCameraIdCombination[] getConcurrentCameraIds() { return new android.hardware.camera2.utils.ConcurrentCameraIdCombination[0]; }
         public boolean isConcurrentSessionConfigurationSupported(android.hardware.camera2.utils.CameraIdAndSessionConfiguration[] s, int t, android.content.AttributionSourceState a, int p) { return false; }
         public void injectSessionParams(String id, CameraMetadataNative m) { throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, "injectSessionParams needs CAMERA_INJECT_EXTERNAL_CAMERA"); }
         /** No keys need the permission here (an external camera has none of REQUEST_CHARACTERISTIC_KEYS_NEEDING_PERMISSION). */
         public CameraMetadataNative getCameraCharacteristics(String id, int t, android.content.res.CameraCompatibilityInfo c, android.content.AttributionSourceState a, int p) {
-            return new Hal(camera(id)).chars;
+            return hal(id).chars;
         }
         public android.hardware.camera2.params.VendorTagDescriptor getCameraVendorTagDescriptor() { return null; }
         public android.hardware.camera2.params.VendorTagDescriptorCache getCameraVendorTagCache() { return null; }
-        public String getLegacyParameters(int id) { throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No legacy parameters (camera1 is not built)"); }
+        public String getLegacyParameters(int id) { throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No legacy parameters"); }
         public boolean isHiddenPhysicalCamera(String id) { return false; }
         public android.hardware.camera2.ICameraInjectionSession injectCamera(String pkg, String internal, String external, android.hardware.camera2.ICameraInjectionCallback cb) {
             throw new ServiceSpecificException(ERROR_PERMISSION_DENIED, "injectCamera needs CAMERA_INJECT_EXTERNAL_CAMERA");
@@ -421,25 +595,25 @@ final class Camera {
         public void setTorchMode(String id, boolean on, IBinder b, android.content.AttributionSourceState a, int p) { noFlash(id); }
         public void turnOnTorchWithStrengthLevel(String id, int l, IBinder b, android.content.AttributionSourceState a, int p) { noFlash(id); }
         public int getTorchStrengthLevel(String id, android.content.AttributionSourceState a, int p) { noFlash(id); return 0; }
-        void noFlash(String id) { camera(id); throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "Camera \"" + id + "\" does not have a flash unit"); }
+        void noFlash(String id) { exists(id); throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "Camera \"" + id + "\" does not have a flash unit"); }
         public void notifySystemEvent(int e, int[] a) {}
         public void notifyDisplayConfigurationChange() {}
         public void notifyDeviceStateChange(long s) {}
         public String reportExtensionSessionStats(android.hardware.CameraExtensionSessionStats s) { return ""; }
-        public CameraMetadataNative createDefaultRequest(String id, int t, android.content.AttributionSourceState a, int p) { return new Hal(camera(id)).defaults(t); }
+        public CameraMetadataNative createDefaultRequest(String id, int t, android.content.AttributionSourceState a, int p) { return hal(id).defaults(t); }
         public boolean isSessionConfigurationWithParametersSupported(String id, int t, android.hardware.camera2.params.SessionConfiguration s, android.content.AttributionSourceState a, int p) {
-            camera(id); return s.getSessionType() == android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR;
+            exists(id); return s.getSessionType() == android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR;
         }
         public CameraMetadataNative getSessionCharacteristics(String id, int t, android.content.res.CameraCompatibilityInfo c, android.hardware.camera2.params.SessionConfiguration s, android.content.AttributionSourceState a, int p) {
-            return new Hal(camera(id)).chars;
+            return hal(id).chars;
         }
     }
 
     /** System features, fixed for the broker's lifetime as a device's feature XMLs: with the desktop's PipeWire the
-     *  device supports external cameras (android.hardware.camera.external.xml) and declares camera.any. */
+     *  (or, in a Flatpak, the camera portal) the device supports external cameras (android.hardware.camera.external.xml) and declares camera.any. */
     static android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> m = new android.util.ArrayMap<>();
-        if (System.getenv("PIPEWIRE_REMOTE") != null)
+        if (System.getenv("PIPEWIRE_REMOTE") != null || Dbus.FLATPAK)
             for (String n : new String[] {android.content.pm.PackageManager.FEATURE_CAMERA_ANY, android.content.pm.PackageManager.FEATURE_CAMERA_EXTERNAL}) {
                 android.content.pm.FeatureInfo f = new android.content.pm.FeatureInfo(); f.name = n; m.put(n, f);
             }
@@ -452,6 +626,7 @@ final class Camera {
     static synchronized void registerProvider(IBinder service) {
         if (provider != null) return;
         load();
+        D.recorder();   // libwegc_camera: the stream
         provider = new Provider();
         Parcel d = Parcel.obtain(service), r = Parcel.obtain();   // crafted for the broker's RPC session
         try {
@@ -461,6 +636,19 @@ final class Camera {
             r.readException();
         } catch (RemoteException e) { D.log("app: camera provider not registered: " + e); }
         finally { d.recycle(); r.recycle(); }
+    }
+
+    static void released(String id) {
+        try {
+            IBinder service = D.brokerSm.checkService("media.camera");
+            Parcel d = Parcel.obtain(service), r = Parcel.obtain();
+            try {
+                d.writeInterfaceToken("android.hardware.ICameraService");
+                d.writeString(id);
+                service.transact(RELEASED, d, r, 0);
+                r.readException();
+            } finally { d.recycle(); r.recycle(); }
+        } catch (RemoteException e) { D.log("app: camera " + id + ": " + e); }
     }
 
     static final class Provider extends Binder {
@@ -482,32 +670,49 @@ final class Camera {
     /** One open camera: ICameraDeviceUser as CameraDeviceClient/Camera3Device answer it, frames from PipeWire. */
     static final class Device extends ICameraDeviceUser.Stub {
         static final class Req { final int id; final CaptureRequest[] list; int next; Req(int id, CaptureRequest[] l) { this.id = id; list = l; } }
-        final ICameraDeviceCallbacks cb; final String id; final long pw; final Node node; final Hal hal; int nodeIndex;
+        final ICameraDeviceCallbacks cb; final String id; final long pw; final Node node; final Hal hal;
         final ExecutorService cbx = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "camera-callbacks"); t.setDaemon(true); return t; });
         final android.util.SparseArray<OutputConfiguration> streams = new android.util.SparseArray<>();
         final ArrayDeque<Object[]> queue = new ArrayDeque<>();   // {Req, CaptureRequest, subsequence}
         Req repeating; int nextStream, nextRequest; long nextFrame, repeatingLast = NO_IN_FLIGHT_REPEATING_FRAMES;
-        boolean busy, closed, streaming; int[] streamMode; int audioRestriction; long frames;
+        private final Object pwUse = new Object();   // pw is not closed meanwhile (never taken on the stream's thread)
+        boolean busy, closed, streaming, lost; Sink sink; int[] streamMode; int audioRestriction; long frames;
         boolean afLocked;
         final Gl gl = new Gl();
 
         Device(ICameraDeviceCallbacks cb, String id, int fd, String serial) {
             this.cb = cb; this.id = id;
-            pw = nOpen(fd);
+            pw = nOpen(fd, this);
             if (pw == 0) throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "camera remote: no connection");
-            Node n = null; int i = 0;
-            for (String s : nNodes(pw)) { Node x = Node.parse(s); if (x.serial.equals(serial) || n == null) { n = x; nodeIndex = i; } i++; }
+            Node n = null;
+            for (String s : nNodes(pw)) { Node x = Node.parse(s); if (x.serial.equals(serial)) n = x; }
             if (n == null) { nClose(pw); throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "camera node not visible"); }
             node = n; hal = new Hal(n);
             D.log("app: camera " + id + " provider: node " + n.name + " (" + nNodes(pw).length + " node(s) visible), " + n.modes.size() + " modes");
         }
 
-        void check() { if (closed) throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "Camera " + id + " has been disconnected"); }
+        void check() { if (closed || lost) throw new ServiceSpecificException(ICameraService.ERROR_DISCONNECTED, "Camera " + id + " has been disconnected"); }
+
+        /** PipeWire's thread: the camera node went, or the connection ended. The app hears of it from the broker, which sees
+         *  the node go too or ended the connection itself (with its reason). */
+        public void onChange() {
+            post(() -> {
+                boolean here = false;
+                synchronized (pwUse) {
+                    synchronized (this) { if (closed || lost) return; }
+                    if (!nFailed(pw)) for (String s : nNodes(pw)) here |= Node.parse(s).id == node.id;
+                }
+                if (here) return;
+                synchronized (this) { lost = true; }
+                D.log("app: camera " + id + " is gone");
+            });
+        }
 
         public void disconnect() {
             synchronized (this) { if (closed) return; closed = true; queue.clear(); repeating = null; }
-            nClose(pw);
+            synchronized (pwUse) { nClose(pw); }
             gl.release();
+            released(id);
             cbx.shutdown();
             D.log("app: camera " + id + " closed after " + frames + " frames");
         }
@@ -623,12 +828,30 @@ final class Camera {
             }
             return w > 0 ? hal.mode(node, w, h) : null;
         }
+        boolean closed() { return closed || lost; }
+        /** camera1: the stream for w x h frames into sink instead of capture requests; the mode, or null. */
+        int[] stream(int w, int h, Sink s) {
+            check();
+            int[] m = hal.mode(node, w, h);
+            if (streaming && !java.util.Arrays.equals(m, streamMode)) { nStop(pw); streaming = false; }
+            synchronized (this) { sink = s; }
+            if (!streaming) {
+                streaming = nStart(pw, node.id, m[0], m[1], m[2], m[3], m[4], m[5], this);
+                streamMode = m;
+                D.log("app: camera " + id + " stream " + m[0] + "x" + m[1] + "@" + m[2] + "/" + m[3] + " (camera1)" + (streaming ? "" : " FAILED"));
+            }
+            return streaming ? m : null;
+        }
+        void sink(Sink s) {
+            synchronized (this) { sink = s; }
+            if (s == null && streaming && !closed) { nStop(pw); streaming = false; }
+        }
         void startStream() {
             if (streaming) return;
             int[] m = pickMode();
             if (m == null) return;
             streamMode = m;
-            streaming = nStart(pw, nodeIndex, m[0], m[1], m[2], m[3], m[4], m[5], this);
+            streaming = nStart(pw, node.id, m[0], m[1], m[2], m[3], m[4], m[5], this);
             D.log("app: camera " + id + " stream " + m[0] + "x" + m[1] + "@" + m[2] + "/" + m[3] + (streaming ? "" : " FAILED"));
         }
 
@@ -636,6 +859,8 @@ final class Camera {
             if (cbx.isShutdown()) return;
             cbx.execute(() -> { try { c.run(); } catch (RemoteException | RuntimeException e) { D.log("app: camera callback: " + e); } });
         }
+        /** camera1 (probe.Camera1): what else takes the frames, on the stream's thread. */
+        interface Sink { void frame(long pw, long ts); }
         interface Callback { void run() throws RemoteException; }
         static CaptureResultExtras extras(Object[] q, long fn, long lastCompleted) {
             return new CaptureResultExtras(((Req) q[0]).id, (Integer) q[2], 0, 0, fn, 1, -1, null, lastCompleted, -1, -1, false, 0);
@@ -649,22 +874,27 @@ final class Camera {
         void onFrame(long ts) {
             Object[] q;
             long fn;
+            Sink k;
             synchronized (this) {
                 if (closed) return;
+                k = sink;
                 q = queue.poll();
                 if (q == null && repeating != null) {
                     Req r = repeating; int i = r.next; r.next = (r.next + 1) % r.list.length;
                     q = new Object[] {r, r.list[i], i};
                 }
-                if (q == null) { idleIfDone(); return; }
-                fn = nextFrame++;
-                if (q[0] == repeating) repeatingLast = fn;
+                if (q == null) idleIfDone();
+                fn = q != null ? nextFrame++ : 0;
+                if (q != null && q[0] == repeating) repeatingLast = fn;
                 frames++;
             }
+            if (k != null) k.frame(pw, ts);
+            if (q == null) return;
             final Object[] fq = q; final long ffn = fn;
             post(() -> cb.onCaptureStarted(extras(fq, ffn, ffn - 1), ts));
             CaptureRequest cr = (CaptureRequest) q[1];
             Byte jq = cr.get(CaptureRequest.JPEG_QUALITY);
+            Integer jo = cr.get(CaptureRequest.JPEG_ORIENTATION);
             for (Surface s : cr.getTargets()) {
                 int sid;
                 synchronized (this) { sid = streamOf(s); }
@@ -673,7 +903,7 @@ final class Camera {
                 // Camera3Device::getJpegBufferSize: scaled by the resolution between 256 KiB and JPEG_MAX_SIZE
                 float scale = (float) z.getWidth() * z.getHeight() / ((float) hal.max.w * hal.max.h);
                 int jpegSize = Math.max(MIN_JPEG_BUF_SIZE, (int) (scale * (MAX_JPEG_BUF_SIZE - MIN_JPEG_BUF_SIZE) + MIN_JPEG_BUF_SIZE));
-                boolean ok = nIsEglWindow(s) ? gl.draw(pw, s, ts) : nDeliver(pw, s, jq != null ? jq & 0xff : 90, jpegSize, ts) == 0;
+                boolean ok = nIsEglWindow(s) ? gl.draw(pw, s, ts, 0, false) : nDeliver(pw, s, jq != null ? jq & 0xff : 90, jo != null ? jo : 0, jpegSize, ts) == 0;
                 if (!ok) {
                     final int fsid = sid;
                     post(() -> cb.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_BUFFER, new CaptureResultExtras(((Req) fq[0]).id, (Integer) fq[2], 0, 0, ffn, 1, fsid, null, ffn - 1, -1, -1, false, 0)));
@@ -731,7 +961,8 @@ final class Camera {
             android.opengl.GLES20.glCompileShader(sh);
             return sh;
         }
-        boolean draw(long pw, Surface s, long ts) {
+        /** rotation (clockwise, degrees) and mirroring of camera1's display orientation */
+        boolean draw(long pw, Surface s, long ts, int rotation, boolean mirror) {
             if (dpy == null) init();
             if (cfg == null || ctx == android.opengl.EGL14.EGL_NO_CONTEXT) return false;
             android.opengl.EGLSurface es = wins.get(s);
@@ -745,7 +976,7 @@ final class Camera {
                 android.opengl.EGL14.eglSwapInterval(dpy, 0);   // the camera's rate, not the display's
                 prog = android.opengl.GLES20.glCreateProgram();
                 android.opengl.GLES20.glAttachShader(prog, shader(android.opengl.GLES20.GL_VERTEX_SHADER,
-                        "attribute vec2 p; varying vec2 t; void main() { t = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }"));
+                        "attribute vec2 p; uniform vec4 m; varying vec2 t; void main() { t = vec2(0.5 + 0.5 * dot(m.xy, p), 0.5 - 0.5 * dot(m.zw, p)); gl_Position = vec4(p, 0.0, 1.0); }"));
                 android.opengl.GLES20.glAttachShader(prog, shader(android.opengl.GLES20.GL_FRAGMENT_SHADER,
                         "precision mediump float; varying vec2 t; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, t); }"));
                 android.opengl.GLES20.glLinkProgram(prog);
@@ -770,6 +1001,9 @@ final class Camera {
             android.opengl.GLES20.glBindTexture(android.opengl.GLES20.GL_TEXTURE_2D, tex);
             android.opengl.GLES20.glTexImage2D(android.opengl.GLES20.GL_TEXTURE_2D, 0, android.opengl.GLES20.GL_RGBA, w[0], h[0], 0,
                     android.opengl.GLES20.GL_RGBA, android.opengl.GLES20.GL_UNSIGNED_BYTE, px);
+            // where a window point (x right, y up) is in the picture: the rotation back, then the mirroring
+            float c = rotation == 0 ? 1 : rotation == 180 ? -1 : 0, n = rotation == 90 ? 1 : rotation == 270 ? -1 : 0, f = mirror ? -1 : 1;
+            android.opengl.GLES20.glUniform4f(android.opengl.GLES20.glGetUniformLocation(prog, "m"), c * f, -n * f, n, c);
             int loc = android.opengl.GLES20.glGetAttribLocation(prog, "p");
             android.opengl.GLES20.glEnableVertexAttribArray(loc);
             android.opengl.GLES20.glVertexAttribPointer(loc, 2, android.opengl.GLES20.GL_FLOAT, false, 0, quad);

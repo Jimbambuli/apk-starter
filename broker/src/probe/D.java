@@ -114,10 +114,18 @@ public final class D {
         try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
         // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
         try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
-        // camera provider and MediaRecorder (libwegc_camera; camera2 natives when "media.camera" is first looked up)
-        try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
+        Camera1.install();   // android.hardware.Camera's natives
         // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
         android.security.keystore2.AndroidKeyStoreProvider.install();
+    }
+
+    private static boolean recorder;
+    /** Camera stream and MediaRecorder (libwegc_camera), when an app first uses either (called by MediaRecorder's native_init
+     *  in audio_jni.c too). */
+    static synchronized void recorder() {
+        if (recorder) return;
+        recorder = true;
+        try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
     }
 
     /** A new app process (forked from the app's zygote after appPreload): broker as ServiceManager, then

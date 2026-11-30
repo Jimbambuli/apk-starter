@@ -28,8 +28,8 @@ import java.util.*;
  * WifiService ("wifi") on NetworkManager (WifiHost), as AOSP's WifiServiceImpl (startScan, getScanResults,
  * getConnectionInfo, setWifiEnabled), ScanRequestProxy (throttling, results cache, SCAN_RESULTS_AVAILABLE_ACTION, callbacks)
  * and WifiPermissionsUtil.enforceCanAccessScanResults (location switch, location permission and op, WIFI_SCAN op).
- * Without a Wi-Fi device: Wi-Fi that is switched off (FEATURE_WIFI, WIFI_STATE_DISABLED, no results), as 0.9.5 (decision
- * apps crash without a WifiManager). Saved networks, suggestions, hotspot, P2P, locks' power saving: none.
+ * Without a Wi-Fi device: Wi-Fi that is switched off (FEATURE_WIFI, WIFI_STATE_DISABLED, no results), as 0.9.5 (product
+ * decision: apps crash without a WifiManager). Saved networks, suggestions, hotspot, P2P, locks' power saving: none.
  */
 final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.Events {
     static final int WINDOW_MS = 120 * 1000, MAX_SCANS = 4;   // ScanRequestProxy: foreground apps

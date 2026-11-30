@@ -252,9 +252,17 @@ static jint ar_buffer_frames(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); r
 static jint ar_min_buff(JNIEnv *e, jclass c, jint rate, jint ch, jint fmt) { (void)e; (void)c; return min_buff(rate, ch, fmt); }
 static jint ar_get_timestamp(JNIEnv *e, jobject t, jobject ts, jint base) {
     (void)base; Stream *s = RECORD(e, t); if (!s) return -3;
-    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+    /* frames captured until now: those read plus those on their way (server, source, this stream's buffer) */
+    pa_usec_t lat = 0; int neg = 0; struct timespec now;
+    pa_threaded_mainloop_lock(ml);
+    int ok = pa_stream_get_latency(s->s, &lat, &neg) == 0;
+    int64_t pos = s->written;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    pa_threaded_mainloop_unlock(ml);
+    if (!ok) return -38;   /* INVALID_OPERATION: no timing information yet */
+    if (!neg) pos = s->written + (int64_t)(lat * s->rate / 1000000);
     jclass c = (*e)->GetObjectClass(e, ts);
-    (*e)->SetLongField(e, ts, (*e)->GetFieldID(e, c, "framePosition", "J"), s->written);
+    (*e)->SetLongField(e, ts, (*e)->GetFieldID(e, c, "framePosition", "J"), pos);
     (*e)->SetLongField(e, ts, (*e)->GetFieldID(e, c, "nanoTime", "J"), (jlong)now.tv_sec * 1000000000 + now.tv_nsec);
     return 0;
 }
@@ -762,9 +770,13 @@ static const JNINativeMethod system_methods[] = {
     {"setSimulateDeviceConnections", "(Z)I", as_ok},
 };
 
-/* MediaRecorder (recording to files) is not built; its class initializer still runs when AudioRecord checks an
- * AudioSource, so native_init (AOSP: field ids only) is there. */
-static void mr_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
+/* MediaRecorder's class initializer (also of apps that only use AudioRecord's sources): its natives are libwegc_camera's,
+ * loaded now (they replace this one) */
+static jclass d_class;
+static void mr_init(JNIEnv *e, jclass c) {
+    (void)c;
+    (*e)->CallStaticVoidMethod(e, d_class, (*e)->GetStaticMethodID(e, d_class, "recorder", "()V"));
+}
 static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init} };
 
 /* AudioProductStrategy / AudioVolumeGroup (audio policy engine): no strategies or groups are listed (no policy engine
@@ -810,6 +822,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     reg(e, "android/media/AudioSystem", system_methods, sizeof system_methods / sizeof *system_methods);
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
+    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
     reg(e, "android/media/MediaRecorder", recorder_methods, 1);
     reg(e, "android/media/MediaPlayer", player_methods, sizeof player_methods / sizeof *player_methods);
     reg(e, "android/media/audiopolicy/AudioProductStrategy", strategy_methods, sizeof strategy_methods / sizeof *strategy_methods);
