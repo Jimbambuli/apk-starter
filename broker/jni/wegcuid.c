@@ -61,3 +61,15 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
     ssize_t (*f)(int, const struct msghdr *, int) = (ssize_t (*)(int, const struct msghdr *, int))dlsym(RTLD_NEXT, "sendmsg");
     return f(fd, m, flags);
 }
+
+/* ... and the other way round: a peer with the real uid is the app (LocalSocket.getPeerCredentials in a Flatpak) */
+int getsockopt(int fd, int level, int opt, void *v, socklen_t *n) {
+    int (*f)(int, int, int, void *, socklen_t *) = (int (*)(int, int, int, void *, socklen_t *))dlsym(RTLD_NEXT, "getsockopt");
+    int r = f(fd, level, opt, v, n);
+    if (r == 0 && level == SOL_SOCKET && opt == SO_PEERCRED && *n >= sizeof(struct ucred)) {
+        struct ucred *u = v;
+        if (u->uid == (uid_t)syscall(SYS_getuid)) u->uid = (uid_t)wegc_id();
+        if (u->gid == (gid_t)syscall(SYS_getgid)) u->gid = (gid_t)wegc_id();
+    }
+    return r;
+}
