@@ -15,6 +15,7 @@
  * float with pcm-encoding 4), as Codec2's software decoders.
  */
 #include "media.h"
+#include "hevc_params.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -223,7 +224,18 @@ static int open_encoder(C2Component *c) {
         x->sample_fmt = AV_SAMPLE_FMT_FLTP;
         x->profile = AV_PROFILE_AAC_LOW;
     }
+    uint8_t *params = NULL; int np = 0;
+    if (c->d->hw && c->d->id == AV_CODEC_ID_HEVC) {   /* what the driver writes, from an encoder like this one */
+        AVCodecContext *t = avcodec_alloc_context3(codec);
+        t->time_base = x->time_base; t->flags = x->flags; t->bit_rate = x->bit_rate; t->width = x->width; t->height = x->height; t->pix_fmt = x->pix_fmt;
+        t->framerate = x->framerate; t->gop_size = x->gop_size; t->max_b_frames = 0; t->profile = x->profile;
+        av_opt_set(t->priv_data, "async_depth", "1", 0);
+        t->hw_frames_ctx = av_buffer_ref(x->hw_frames_ctx);
+        if (avcodec_open2(t, codec, NULL) == 0) np = hevc_written_params(t, &params);
+        avcodec_free_context(&t);
+    }
     if (avcodec_open2(x, codec, NULL) < 0) { MLOG("%s: avcodec_open2 failed", c->d->name); return -1; }
+    if (np) { av_freep(&x->extradata); x->extradata = params; x->extradata_size = np; }
     if (!c->d->video) {
         AVChannelLayout in; av_channel_layout_default(&in, x->ch_layout.nb_channels);
         swr_alloc_set_opts2(&c->swr, &x->ch_layout, AV_SAMPLE_FMT_FLTP, x->sample_rate, &in, AV_SAMPLE_FMT_S16, x->sample_rate, 0, NULL);

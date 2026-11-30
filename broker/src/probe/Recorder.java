@@ -25,6 +25,7 @@ final class Recorder {
     static native int nEncAudio(long h, byte[] pcm, int n, long ptsUs);
     static native int nEncFrame(long h, java.nio.ByteBuffer rgba, int stride, int w, int hh, long ptsUs);
     static native long nEncSize(long h);
+    static native void nEncMax(long h, long bytes);
     static native long nEncClose(long h);
     static native int nRegister();
 
@@ -119,6 +120,7 @@ final class Recorder {
                     }
                     s.enc = nEncOpen(s.out, s.format, s.videoEncoder, video ? s.w : 0, s.h, s.fps, s.bitrate, s.audioEncoder, audio ? s.rate : 0, s.channels, s.audioBitrate);
                     if (s.enc == 0) throw new IOException("prepare failed.");
+                    nEncMax(s.enc, s.maxSize);
                     if (video) {
                         s.reader = ImageReader.newInstance(s.w, s.h, PixelFormat.RGBA_8888, 4, HardwareBuffer.USAGE_VIDEO_ENCODE | HardwareBuffer.USAGE_CPU_READ_OFTEN);
                         s.run = true;   // from here on it takes frames (a camera session may run before start) and drops them until start
