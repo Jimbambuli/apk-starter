@@ -17,6 +17,7 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirna
 export WEGC_BOX="bash $F/fprun.sh" WEGC_HWUI_RENDERER=skiagl
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin in a container offers it only so)
 G=$F/../broker   # the test scripts of this checkout (TREE: their apps and tools)
+export WEGC_DEXOPT=$O/dexopt; mkdir -p $O/dexopt   # the boot image the first case makes serves all
 CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }
 for c in "$@"; do case $c in
