@@ -1,7 +1,6 @@
 /*
- * Video output to an app Surface. App Surfaces of the window layer are host android::Surface objects whose perform()
- * hands out a native EGL window (HWUI_HOST_PERFORM_GET_EGL_WINDOW, see aosp/vendor/weg-c/gpu/EglWindow.cpp: a
- * wl_egl_window on the SurfaceView's wl_subsurface). A renderer thread owns an EGL context on the window layer's
+ * Video output to an app Surface: an EGL window of libwegc_gl (a SurfaceView's wl_subsurface, or the BufferQueue of a
+ * SurfaceTexture, whose buffers then have the picture's size and the presentation time as timestamp). A renderer thread owns an EGL context on the window layer's
  * wl_display and draws each frame with GLES 3:
  *   VAAPI frames: vaExportSurfaceHandle (DRM PRIME, separate layers) -> EGLImages (EGL_EXT_image_dma_buf_import,
  *                 R8 + GR88) -> textures; the GPU reads the decoder's surface, nothing goes through the CPU
@@ -54,10 +53,24 @@ void *surface_window(JNIEnv *e, jobject surface) {
 void window_unref(void *anw) { if (anw && release_window) release_window(anw); }
 
 /* ---------------- renderer ---------------- */
+/* the calls on the surface go through libwegc_gl (loaded with libandroid_runtime): it knows Android's windows */
+static struct {
+    __typeof__(eglCreateWindowSurface) *create; __typeof__(eglDestroySurface) *destroy; __typeof__(eglMakeCurrent) *current;
+    __typeof__(eglReleaseThread) *release; __typeof__(eglQuerySurface) *query; __typeof__(eglSwapBuffers) *swap;
+    PFNEGLPRESENTATIONTIMEANDROIDPROC time;
+} wgl;
+static int wgl_load(void) {
+    void *l = dlopen("libwegc_gl.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!l) return -1;
+    wgl.create = dlsym(l, "eglCreateWindowSurface"); wgl.destroy = dlsym(l, "eglDestroySurface"); wgl.current = dlsym(l, "eglMakeCurrent");
+    wgl.release = dlsym(l, "eglReleaseThread"); wgl.query = dlsym(l, "eglQuerySurface"); wgl.swap = dlsym(l, "eglSwapBuffers");
+    wgl.time = (PFNEGLPRESENTATIONTIMEANDROIDPROC)dlsym(l, "eglPresentationTimeANDROID");
+    return wgl.create && wgl.destroy && wgl.current && wgl.release && wgl.query && wgl.swap && wgl.time ? 0 : -1;
+}
 #define RQ 4
 typedef struct { AVFrame *f; int64_t t; } Item;
 struct Renderer {
-    void *anw, *ew;
+    ANativeWindow *anw; int queue, w, h;   /* queue: a BufferQueue, not a window */
     EGLDisplay dpy; EGLContext ctx; EGLSurface surf;
     PFNEGLCREATEIMAGEKHRPROC create_image; PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target_tex;
@@ -97,8 +110,8 @@ static int gl_setup(Renderer *r) {
     if (!eglChooseConfig(r->dpy, ca, &cfg, 1, &n) || n < 1) { MLOG("renderer: no EGL config"); return -1; }
     const EGLint cx[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     r->ctx = eglCreateContext(r->dpy, cfg, EGL_NO_CONTEXT, cx);
-    r->surf = eglCreateWindowSurface(r->dpy, cfg, (EGLNativeWindowType)r->ew, NULL);
-    if (r->ctx == EGL_NO_CONTEXT || r->surf == EGL_NO_SURFACE || !eglMakeCurrent(r->dpy, r->surf, r->surf, r->ctx)) {
+    r->surf = wgl.create(r->dpy, cfg, (EGLNativeWindowType)r->anw, NULL);
+    if (r->ctx == EGL_NO_CONTEXT || r->surf == EGL_NO_SURFACE || !wgl.current(r->dpy, r->surf, r->surf, r->ctx)) {
         MLOG("renderer: EGL surface/context failed 0x%x", eglGetError()); return -1;
     }
     eglSwapInterval(r->dpy, 0);   /* paced by presentation times; interval 1 waits for frame callbacks (see Gpu.java) */
@@ -187,7 +200,7 @@ static void readback(Renderer *r, int w, int h) {
          px[2][0], px[2][1], px[2][2], px[3][0], px[3][1], px[3][2]);
 }
 
-static void draw(Renderer *r, AVFrame *f) {
+static void draw(Renderer *r, AVFrame *f, int64_t t) {
     int64_t t0 = now_ns();
     EGLImageKHR img[2]; int ni = 0;
     glUseProgram(r->prog);
@@ -226,12 +239,14 @@ static void draw(Renderer *r, AVFrame *f) {
     int64_t t1 = now_ns();
     set_matrix(r, f);
     EGLint w = 0, h = 0;
-    eglQuerySurface(r->dpy, r->surf, EGL_WIDTH, &w); eglQuerySurface(r->dpy, r->surf, EGL_HEIGHT, &h);
+    if (r->queue && (r->w != f->width || r->h != f->height)) native_window_set_buffers_dimensions(r->anw, r->w = f->width, r->h = f->height);
+    wgl.query(r->dpy, r->surf, EGL_WIDTH, &w); wgl.query(r->dpy, r->surf, EGL_HEIGHT, &h);
     glViewport(0, 0, w, h);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     r->shown++;
     if (r->shown == 1 || r->shown % 60 == 0) readback(r, w, h);
-    eglSwapBuffers(r->dpy, r->surf);
+    if (r->queue) wgl.time(r->dpy, r->surf, t ? t : f->best_effort_timestamp * 1000);   /* releaseOutputBuffer without a time: the frame's */
+    wgl.swap(r->dpy, r->surf);
     for (int i = 0; i < ni; i++) r->destroy_image(r->dpy, img[i]);
     r->import_ns += t1 - t0; r->draw_ns += now_ns() - t1;
 }
@@ -256,7 +271,7 @@ static void *rn_run(void *u) {
         memmove(r->q, r->q + 1, --r->qn * sizeof *r->q);
         pthread_cond_broadcast(&r->cv);
         pthread_mutex_unlock(&r->m);
-        draw(r, it.f);
+        draw(r, it.f, it.t);
         av_frame_free(&it.f);
         pthread_mutex_lock(&r->m);
     }
@@ -268,20 +283,23 @@ static void *rn_run(void *u) {
              (long long)r->shown, (long long)r->n_vaapi, (long long)r->n_sw, (long long)r->dropped,
              r->import_ns / 1000.0 / r->shown, r->draw_ns / 1000.0 / r->shown);
     if (r->dpy != EGL_NO_DISPLAY) {
-        eglMakeCurrent(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (r->surf != EGL_NO_SURFACE) eglDestroySurface(r->dpy, r->surf);
+        wgl.current(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (r->surf != EGL_NO_SURFACE) wgl.destroy(r->dpy, r->surf);
         if (r->ctx != EGL_NO_CONTEXT) eglDestroyContext(r->dpy, r->ctx);
-        eglReleaseThread();
+        wgl.release();
     }
     sws_freeContext(r->sws); av_frame_free(&r->conv);
+    JNIEnv *e;   /* a SurfaceTexture's frame listener attached the thread */
+    if ((*media_jvm)->GetEnv(media_jvm, (void **)&e, JNI_VERSION_1_6) == JNI_OK) (*media_jvm)->DetachCurrentThread(media_jvm);
     return NULL;
 }
 
 Renderer *rn_open(void *anw) {
     ANativeWindow *w = anw; void *ew = NULL;
-    if (!w || !w->perform || w->perform(w, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &ew) != 0 || !ew) { MLOG("renderer: Surface has no EGL window"); return NULL; }
+    if (!w || !w->perform || wgl_load() != 0) return NULL;
+    w->perform(w, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &ew);
     Renderer *r = calloc(1, sizeof *r);
-    r->anw = anw; r->ew = ew; r->dpy = EGL_NO_DISPLAY; r->ctx = EGL_NO_CONTEXT; r->surf = EGL_NO_SURFACE;
+    r->anw = anw; r->queue = !ew; r->dpy = EGL_NO_DISPLAY; r->ctx = EGL_NO_CONTEXT; r->surf = EGL_NO_SURFACE;
     pthread_mutex_init(&r->m, NULL); pthread_cond_init(&r->cv, NULL);
     pthread_create(&r->th, NULL, rn_run, r);
     pthread_mutex_lock(&r->m);
@@ -329,7 +347,7 @@ static void vs_out(void *u, C2Block *b) {
             int64_t d = b->pts_us - v->clock(v->clock_u);
             if (d <= 0) {
                 if (d < -100000 && v->frames > 0) av_frame_free(&b->frame);
-                else { rn_queue(v->r, b->frame, 0); b->frame = NULL; v->frames++; }
+                else { rn_queue(v->r, b->frame, now_ns()); b->frame = NULL; v->frames++; }
                 break;
             }
             usleep(d > 10000 ? 10000 : d);
