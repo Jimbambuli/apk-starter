@@ -232,13 +232,15 @@ final class Dexopt {
         ProcessBuilder b = new ProcessBuilder(c);
         b.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getenv("WEGC_RUN"), "dexopt.log")));
         Process p = b.start();
-        try (OutputStream ctl = p.getOutputStream()) {
+        OutputStream ctl = p.getOutputStream();
+        try {
             boolean paused = false;
             while (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
                 boolean busy = !now && (!Am.STARTING.isEmpty() || android.os.SystemClock.uptimeMillis() - lastStart < START_MS);
                 if (busy != paused) { try { ctl.write(busy ? 'p' : 'c'); ctl.flush(); } catch (IOException e) { } paused = busy; }   // it just ended
             }
-        } catch (InterruptedException e) { p.destroyForcibly(); return -1; }
+        } catch (InterruptedException e) { return -1; }
+        finally { try { ctl.close(); } catch (IOException e) { } }   // ends it (dexrun.c), when it has not
         return p.exitValue();
     }
 }

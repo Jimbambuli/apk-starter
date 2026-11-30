@@ -41,7 +41,7 @@ build() {
   release_slots
   local HX=$X/out/host/linux-x86 PO=$X/out/target/product/generic_x86_64 I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
-    $OUT/system/usr/keylayout $OUT/system/usr/keychars $OUT/system/lib64 $OUT/system/bin
+    $OUT/system/usr/keylayout $OUT/system/usr/keychars $OUT/system/lib64 $OUT/system/bin $OUT/system/webview   # bind targets: lib64, bin, webview
   # of the host output only what the processes use: the programs, the libraries they and we load by name, and those these need
   mkdir -p $OUT/art/{lib64,framework}
   $cp $HX/com.android.i18n $HX/com.android.tzdata $OUT/art/

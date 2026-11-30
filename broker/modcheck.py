@@ -12,7 +12,7 @@ NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc
 THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',
            'FileObserver', 'process reaper', 'process-launche', 'zygote-cmd', 'zygote-10140', 'zygote-idle', 'broadcast'}
 # what still starts with the broker and is to become a module
-LIBS |= {'libwegc_input'}; THREADS |= {'InputReader', 'notifications'}
+THREADS |= {'notifications'}
 PROCS = set()   # helper processes (the app's sandbox apart)
 
 run = open(out + '/broker.log', errors='replace').read()

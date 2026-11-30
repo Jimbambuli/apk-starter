@@ -65,6 +65,7 @@ final class Life {
         synchronized (LOCK) { next = null; }
         long now = SystemClock.uptimeMillis(), wait = Long.MAX_VALUE;
         Set<Am.Start> busy = busy();
+        ((Jobs) Broker.SERVICES.get("jobscheduler")).batchesChanged();
         for (Am.Start s : Am.ATTACHED.values()) {
             if (busy.contains(s) || s.codePkg != null) { s.idleSince = 0; continue; }   // isolated: ended with their service
             if (s.idleSince == 0) s.idleSince = now;
