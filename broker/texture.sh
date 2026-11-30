@@ -11,7 +11,8 @@ mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_HWUI_RENDERER=skiagl LANG=C.UTF-8
-P=org.wegc.textest RUN=$O/run M=$O/run/b/storage/Movies/wegc FILES=$O/run/b/storage/Android/data/org.wegc.textest/files
+SH=$O/run/b/storage; [ -n "$WEGC_BOX" ] && SH=$O/run/b/media/0   # shared storage (in the Flatpak: media/0)
+P=org.wegc.textest RUN=$O/run M=$SH/Movies/wegc FILES=$SH/Android/data/org.wegc.textest/files
 mkdir -p $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/reg/$P $M $FILES $O/hooks; chmod 700 $RUN/xdg
 cp $WEGC_B/textest.apk $RUN/reg/$P/base.apk
 echo "$P 10140 android.permission.CAMERA=granted" > $RUN/reg/packages.conf
@@ -52,9 +53,11 @@ nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $R
 A=$O/app.log S=$O/summary.txt ok=1; : > $S
 cp $RUN/b/apps/$P.log $A 2>/dev/null; cp $FILES/gl.mp4 $O/ 2>/dev/null
 grep -a '^TEX ' $A >> $S
+# PipeWire lets a Flatpak's own connection only look; with the camera portal: flatpak/camera.sh
+CAM="camera2 camera1"; [ -n "$WEGC_BOX" ] && CAM= && sed -i 's/^TEX FAIL camera/TEX not checked: camera/' $S
 grep -q '^TEX done' $A || { echo "TEX FAIL the app did not finish" >> $S; }
 if [ -z "$TEX_PERF" ]; then
-  for c in canvas hwcanvas gl msaa resize player codec oes drop single reader encoder camera2 camera1 leak viewleak; do grep -q "^TEX ok $c " $A || echo "TEX FAIL missing $c" >> $S; done
+  for c in canvas hwcanvas gl msaa resize player codec oes drop single reader encoder $CAM leak viewleak; do grep -q "^TEX ok $c " $A || echo "TEX FAIL missing $c" >> $S; done
   ffmpeg -v error -i $O/shot.png -f rawvideo -pix_fmt rgb24 $O/shot.rgb 2> /dev/null
   python3 -I -c "
 import sys
