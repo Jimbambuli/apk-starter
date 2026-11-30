@@ -570,13 +570,16 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** The shell (uid 2000, package com.android.shell) holds the permissions its manifest requests
      *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed); here those `pm`/`am` need. */
     static final Set<String> SHELL_PERMISSIONS = Set.of(android.Manifest.permission.INSTALL_PACKAGES,
-            android.Manifest.permission.DELETE_PACKAGES);
+            android.Manifest.permission.DELETE_PACKAGES, android.Manifest.permission.WRITE_SECURE_SETTINGS);
     /** System features (PackageManagerService: from /system/etc/permissions): a touchscreen as the configuration says
      *  (Am.config: TOUCHSCREEN_FINGER; apps are made for touch, the desktop's pointer comes as mouse events) and faketouch,
      *  as handheld_core_hardware.xml without the multitouch levels (VLC takes a device without a touchscreen for a TV), an
      *  external camera (Camera), the WebView if a provider is installed. */
     android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
+        Sensors.systemFeatures(f);
+        Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
+        if (DesktopLocation.there) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }

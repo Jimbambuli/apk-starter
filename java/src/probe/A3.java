@@ -70,6 +70,11 @@ public final class A3 {
                         if (x instanceof com.android.internal.os.IResultReceiver) ((com.android.internal.os.IResultReceiver) x).send(0, null);
                     if (m.getName().equals("getDisplayInfo")) return displayInfo();
                     if (m.getName().equals("getDisplayIds")) return new int[] {0};
+                    if (name.equals("display") && m.getName().startsWith("registerCallback")) {   // also WithEventMask: one callback per process
+                        android.hardware.display.IDisplayManagerCallback cb = (android.hardware.display.IDisplayManagerCallback) args[0];
+                        if (!WindowLayer.displayCallbacks.contains(cb)) WindowLayer.displayCallbacks.add(cb);
+                        return null;
+                    }
                     if (m.getName().equals("getOverlaySupport")) return android.hardware.OverlayProperties.getDefault(); // no HW overlays
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
@@ -131,7 +136,7 @@ public final class A3 {
         android.view.DisplayInfo d = new android.view.DisplayInfo();
         int W = WindowLayer.outW, H = WindowLayer.outH, dens = WindowLayer.globalDensity();
         d.displayId = 0; d.type = android.view.Display.TYPE_INTERNAL; d.name = "wayland"; d.uniqueId = "wayland";
-        d.state = android.view.Display.STATE_ON;
+        d.state = android.view.Display.STATE_ON; d.rotation = WindowLayer.outRotation;
         d.logicalWidth = d.appWidth = d.largestNominalAppWidth = d.smallestNominalAppWidth = W;
         d.logicalHeight = d.appHeight = d.largestNominalAppHeight = d.smallestNominalAppHeight = H;
         d.logicalDensityDpi = dens; d.physicalXDpi = d.physicalYDpi = dens;

@@ -19,6 +19,8 @@ finish-args:
   - --device=input
   - --talk-name=org.freedesktop.Notifications
   - --system-talk-name=org.freedesktop.NetworkManager
+  # sensors (light, proximity, orientation); the position comes from the location portal
+  - --system-talk-name=net.hadess.SensorProxy
 modules:
   # bionic_translation (bionic/lib) links libbsd, which the runtime does not have
   - name: libmd

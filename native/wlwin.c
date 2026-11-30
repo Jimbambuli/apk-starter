@@ -51,7 +51,7 @@ static struct wp_fractional_scale_manager_v1 *fsman;
 static struct wp_viewporter *vpman;
 static struct zxdg_exporter_v2 *exporter; static struct zxdg_importer_v2 *importer;   // xdg-foreign (dialogs of other app processes)
 static struct xdg_wm_dialog_v1 *dialogman;   // xdg-dialog: such a child is modal
-static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1;
+static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1, out_transform;
 static int32_t ep = -1, tfd = -1;
 
 struct buf { struct wl_buffer *b; uint8_t *px; int32_t w, h, size; uint8_t busy, dead; };
@@ -72,7 +72,8 @@ static struct win *wins, *tick_win, *ptr_win;
 static JNIEnv *cur_env; // valid during nDispatch / calls from Java (main thread)
 static jclass winClass;
 static jmethodID midPointer, midKey, midFocus, midFrameDone, midKeymap, midTextInput, midSelection, midPrimary;
-static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone;
+static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone, midOutput;
+static int opened;   // nOpen is through: later output events are changes
 static uint32_t last_serial; // newest input serial (selections and popup grabs need one)
 
 static struct win *find_win(int32_t id) { for (struct win *w = wins; w; w = w->next) if (w->id == id) return w; return NULL; }
@@ -199,13 +200,16 @@ static const struct xdg_wm_base_listener wm_l = {wm_ping};
 static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; (void)f; }
 static const struct wl_shm_listener shm_l = {shm_format};
 static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *mk, const char *md, int32_t tr) {
-    (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; (void)tr;
+    (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; out_transform = tr;
 }
 static void out_mode(void *d, struct wl_output *o, uint32_t fl, int32_t w, int32_t h, int32_t r) {
     (void)d; (void)o;
     if (fl & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; if (r > 0) refresh_mhz = r; }
 }
-static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
+static void out_done(void *d, struct wl_output *o) {   // all properties of a change are there (after nOpen's: the display changed)
+    (void)d; (void)o;
+    if (opened) { (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midOutput); jcheck(); }
+}
 static void out_scalef(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; out_scale = s; }
 static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scalef};
 
@@ -932,11 +936,12 @@ static jint nOpen(JNIEnv *env, jclass c) {
     epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &e2);
     for (int32_t i = 0; i < nreceivers; i++) if (receivers[i]->pending) request_tick(1); // vsync asked before the display existed
     wl_display_flush(dpy);
+    opened = 1;
     return ep;
 }
 static jintArray nOutput(JNIEnv *env, jclass c) {
-    (void)c; jint v[4] = {out_w, out_h, refresh_mhz, out_scale};
-    jintArray a = (*env)->NewIntArray(env, 4); (*env)->SetIntArrayRegion(env, a, 0, 4, v); return a;
+    (void)c; jint v[5] = {out_w, out_h, refresh_mhz, out_scale, out_transform};
+    jintArray a = (*env)->NewIntArray(env, 5); (*env)->SetIntArrayRegion(env, a, 0, 5, v); return a;
 }
 
 // GPU path: connection and window surface for EGL (libwegc_gpu: wl_egl_window, eglGetPlatformDisplay)
@@ -1127,6 +1132,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     midScale = (*env)->GetStaticMethodID(env, winClass, "onScale", "(II)V");
     midPopupConf = (*env)->GetStaticMethodID(env, winClass, "onPopupConfigure", "(IIIII)V");
     midPopupDone = (*env)->GetStaticMethodID(env, winClass, "onPopupDone", "(I)V");
+    midOutput = (*env)->GetStaticMethodID(env, winClass, "onOutput", "()V");
     if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); return JNI_ERR; }
     const JNINativeMethod wm_[] = {
         {"nOpen", "()I", (void *)nOpen},

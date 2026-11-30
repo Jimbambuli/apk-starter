@@ -1,0 +1,84 @@
+#!/bin/bash
+# Smoke test "hw": the hardware bridges with fake services (hwfake.py on its own bus as the system bus, a fake IIO
+# directory) and org.wegc.hwtest in gui.sh (private headless KWin, whose output is turned meanwhile).
+# usage: hw.sh TREE OUTDIR    exit 0 if every expected line is in the logs (OUTDIR/summary.txt)
+trap "" PIPE
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
+[ -d $O/iio ] && weg $O/iio > /dev/null
+mkdir -p $O/iio/iio:device0; rm -f $O/ctl $O/summary.txt $O/sysbus
+( cd $O/iio/iio:device0; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
+mkfifo $O/ctl
+python3 -I $B/hwfake.py $O/sysbus < $O/ctl > $O/fake.log 2>&1 &
+FP=$!
+exec 7> $O/ctl
+for i in $(seq 100); do grep -q 'bus ready' $O/fake.log && break; sleep 0.05; done
+export WEGC_SYSTEM_BUS=unix:path=$O/sysbus WEGC_IIO=$O/iio
+cat > $O/drive.sh <<EOF
+L=\$2; c() { echo "\$*" > $O/ctl; }
+w() { for i in \$(seq 80); do grep -qE "\$1" \$L && return; sleep 0.1; done; echo "timeout: \$1"; }
+w 'HW event 5 120'; c set /net/hadess/SensorProxy net.hadess.SensorProxy LightLevel 300.5; w 'HW event 5 300.5'
+echo 500 > $O/iio/iio:device0/in_accel_x_raw; w 'HW event 1 -4.90'
+w 'HW ndk event'
+c set /net/hadess/SensorProxy net.hadess.SensorProxy ProximityNear true; w 'HW unregistered'
+w 'HW location network'; c fix 47.0 8.0 30; w 'HW location network 47.0'
+w 'HW wifi results after scan'
+sh() { bash \$WEGC_B/box.sh am cmd cmd "\$@"; }
+sh location set-location-enabled false; w 'HW location mode changed: enabled false'; w 'wifi results mode changed'
+c fix 48.0 9.0 30; sleep 1; sh location set-location-enabled true; w 'HW location mode changed: enabled true'
+c set /org/freedesktop/NetworkManager org.freedesktop.NetworkManager WirelessEnabled false; w 'HW wifi state changed 1'; c set /org/freedesktop/NetworkManager org.freedesktop.NetworkManager WirelessEnabled true; w 'HW wifi state changed 3'
+kscreen-doctor output.1.rotation.left; w 'HW display changed 0 rotation [13]'; sleep 1
+kscreen-doctor output.1.rotation.none; sleep 1
+EOF
+run() {   # run NAME PERMS [apk abi]
+  WEGC_GUI_DRIVE="bash $O/drive.sh" bash $B/gui.sh $T $O/$1 $B/hwtest.apk org.wegc.hwtest 10150 "$2" > $O/$1.txt 2>&1
+}
+run granted "android.permission.ACCESS_FINE_LOCATION=granted android.permission.ACCESS_COARSE_LOCATION=granted"
+A=$O/granted/app.log
+run() {   # denied: the same app without the permissions, only until its window is there
+  bash $B/gui.sh $T $O/$1 $B/hwtest.apk org.wegc.hwtest 10150 "$2" "waitlog:HW wifi dhcp" > $O/$1.txt 2>&1
+}
+run denied ""
+kill $FP; wait $FP 2>/dev/null; exec 7>&-
+N=$O/denied/app.log
+chk() { local f=$1; shift; if grep -qE -- "$1" $f; then echo "ok   $2: $(grep -oE -- "$1" $f | head -1 | cut -c1-160)"; else echo "FAIL $2   ($1)"; ok=1; fi; }
+{
+chk $A 'HW sensor 1 android.sensor.accelerometer "wegc-accel" range 39.2[0-9]* delay 10000..1000000 mode 0' "IIO accelerometer in the list"
+chk $A 'HW sensor 8 android.sensor.proximity .* mode 1 wakeup true' "proximity (iio-sensor-proxy) in the list"
+chk $A 'HW sensor gyroscope null feature accelerometer true gyroscope false' "no gyroscope, features follow"
+chk $A 'HW event 1 -?0.00 -0.98 9.80 accuracy 3' "accelerometer values in m/s2"
+chk $A 'HW event 1 -4.90 -0.98 9.80' "accelerometer follows"
+chk $A 'HW event 5 300.5' "light changes"
+chk $A 'HW event 8 5.0' "proximity far"
+chk $A 'HW event 8 0.0' "proximity near"
+chk $A 'HW flushed 1' "flush complete"
+chk $A 'HW ndk 4 sensors: .*type 5 android.sensor.light.* enable 0' "NDK sensor list"
+chk $A 'HW ndk event sensor type 5 value (120.000|300.500)' "NDK event queue"
+chk $O/fake.log 'SensorProxy.ClaimProximity' "proximity claimed"
+chk $O/fake.log 'SensorProxy.ReleaseProximity' "proximity released when unregistered"
+chk $A 'HW display rotation 0 size 1280x800' "display"
+chk $A 'HW display changed 0 rotation [13] size 800x1280' "display follows the turned output"
+chk $A 'HW location enabled true providers .passive, network, fused. enabled .* feature true' "location providers (no gps)"
+chk $A 'HW location gps java.lang.IllegalArgumentException: provider "gps" does not exist' "no gps provider"
+chk $A 'HW location network 46.94809 7.44744 accuracy 25 altitude false' "GeoClue position"
+chk $A 'HW location last fused 46.94809' "last fused location"
+chk $A 'HW location network 47.00000' "GeoClue update"
+chk $A 'HW location mode changed: enabled false' "location switched off"
+if sed -n '/mode changed: enabled false/,/mode changed: enabled true/p' $A | grep -q 'HW location network'; then echo "FAIL position while location is off"; ok=1; else echo "ok   no position while location is off"; fi
+chk $A 'HW location mode changed: enabled true' "location switched on"
+chk $O/fake.log 'GeoClue2.Client.Stop' "GeoClue session ended"
+chk $N 'HW location denied uid 10150 does not have .*ACCESS_(FINE|COARSE)_LOCATION' "no permission: SecurityException"
+chk $A 'HW wifi info ssid "Weg-C-Netz" bssid 02:11:22:33:44:01 rssi -52 freq 5180 speed 433 mac 02:00:00:00:00:00' "connection info"
+chk $A 'HW wifi results start: .*\[Offenes Netz 02:11:22:33:44:02 -76 2437 \[ESS\] width 2\]' "scan results"
+chk $A 'HW wifi results start: .*\[Weg-C-Netz 02:11:22:33:44:01 -52 5180 \[WPA2-PSK-CCMP-128\]\[RSN-PSK-CCMP-128\]\[ESS\]' "security"
+chk $A 'HW wifi startScan true' "startScan"
+chk $A 'HW wifi android.net.wifi.SCAN_RESULTS updated true' "scan results broadcast"
+chk $A 'HW wifi transport <unknown ssid> -52' "network capabilities: redacted WifiInfo"
+chk $A 'HW wifi dhcp 198.51.100.20' "DhcpInfo"
+chk $A 'HW wifi state changed 1 enabled false' "WIFI_STATE_CHANGED: radio off"
+chk $A 'HW wifi results mode changed:$' "no scan results while location is off"
+chk $N 'HW wifi info ssid <unknown ssid> bssid 02:00:00:00:00:00 rssi -52' "no permission: redacted connection info"
+chk $N 'HW wifi results start:$' "no permission: no scan results"
+chk $N 'HW wifi startScan false' "no permission: no scan"
+} > $O/summary.txt
+cat $O/summary.txt
+exit $ok

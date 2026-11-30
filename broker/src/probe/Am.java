@@ -187,6 +187,10 @@ final class Am {
                 tp.go(fd, 10000);
             } catch (java.io.IOException | RemoteException e) { pw.println("    Failure while dumping the activity: " + e); }
         }
+        /** UserController.handleIncomingUser with one user */
+        public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, boolean requireFull, String name, String pkg) {
+            return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
+        }
         public int getCurrentUserId() { return 0; }   // one user
         /** Uri grants (UriGrants): what ContentProvider.enforceReadPermission asks after the provider's own permissions. */
         public int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode, int userId, IBinder callerToken) {

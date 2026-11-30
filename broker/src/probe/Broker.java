@@ -5,6 +5,7 @@ import android.os.IBinder;
 import android.os.PermissionEnforcer;
 import android.os.Process;
 import android.os.UserHandle;
+import com.android.server.location.WegcLocation;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
@@ -23,6 +24,7 @@ final class Broker {
     static Pm pm;
     static RuntimePermissions rt;
     static Keystore keystore;
+    static AppOps appOps;
 
     /** Logs the first call of each kind per caller uid, and every new serving thread. */
     static void who(String what) {
@@ -218,8 +220,19 @@ final class Broker {
         t.start();
     }
 
+    /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */
+    static void initialApplication(android.content.Context ctx) throws ReflectiveOperationException {
+        android.app.Application a = new android.app.Application();
+        java.lang.reflect.Method m = android.app.Application.class.getDeclaredMethod("attach", android.content.Context.class);
+        m.setAccessible(true); m.invoke(a, ctx);
+        java.lang.reflect.Field f = Class.forName("android.app.ActivityThread").getDeclaredField("mInitialApplication");
+        f.setAccessible(true); f.set(android.app.ActivityThread.currentActivityThread(), a);
+    }
+
     /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
     static void run(String reg, String sockDir, long t0) throws Throwable {
+        // no nonces are published to the apps (app_jni.c: an empty store), so system services have nothing to invalidate
+        android.app.PropertyInvalidatedCache.disableForTestMode();
         pm = new Pm(); Am.pm = pm;
         sm = new Sm(); Broker.sockDir = sockDir;
         SERVICES.put("activity", new Am.Ams());
@@ -236,12 +249,13 @@ final class Broker {
         SERVICES.put("audio", new Audio());
         SERVICES.put("statusbar", new StatusBar());
         SERVICES.put("uimode", new Services.UiMode());
+        SERVICES.put("wifi", new Wifi());                 // before connectivity: the Wi-Fi network's TransportInfo
         SERVICES.put("connectivity", new Connectivity());
         SERVICES.put("textservices", new Services.TextServices());
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("uri_grants", new UriGrants());
         SERVICES.put("overlay", new Services.Overlays());
-        SERVICES.put("appops", new AppOps());
+        SERVICES.put("appops", appOps = new AppOps());
         SERVICES.put("shortcut", new Services.Shortcuts());
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
@@ -257,17 +271,22 @@ final class Broker {
         SERVICES.put("safety_center", new Services.SafetyCenter());
         SERVICES.put("batteryproperties", new Services.BatteryProperties());
         SERVICES.put("batterystats", new Services.BatteryStats());
-        SERVICES.put("location", new Services.Location());
+        SERVICES.put("sensorservice", new Sensors());
+        SERVICES.put("platform_compat", new Services.Compat());
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
+        initialApplication(ctx);
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
         Am.settings = SettingsStore.create(ctx);
+        DesktopLocation place = new DesktopLocation();
         Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
+        try { SERVICES.put("location", WegcLocation.start(ctx, place)); } catch (Throwable e) { D.log("broker: no location service: " + android.util.Log.getStackTraceString(e)); }
+        Wifi.self.ready();
         try {
             Class.forName("com.android.server.am.ActivityManagerService");
             D.log("broker: services.jar ActivityManagerService loaded and initialized");

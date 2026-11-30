@@ -58,7 +58,7 @@ final class WindowLayer {
     static int nextId = 1;
     static long nextSc = 0x7700000L;
     static android.os.Handler main;
-    static int outW, outH, outScale = 1;
+    static int outW, outH, outScale = 1, outRotation;
 
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
@@ -111,9 +111,30 @@ final class WindowLayer {
         int ep = Win.nOpen();
         if (ep < 0) throw new IllegalStateException("no wayland display");
         A3.epPfd = android.os.ParcelFileDescriptor.adoptFd(ep); // keep reachable: its finalizer would close the epoll fd (probe b)
+        output();
+        A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation + " refresh " + Win.nOutput()[2] + " mHz");
+    }
+
+    /** The output as the display: its mode turned by its transform. Both are how far the content is turned, wl_output's
+     *  transform counter-clockwise, Surface.ROTATION_* clockwise (Display.getRotation): 90 = ROTATION_270, 270 = ROTATION_90. */
+    static void output() {
         int[] o = Win.nOutput();
-        outW = o[0] > 0 ? o[0] : 1280; outH = o[1] > 0 ? o[1] : 800; outScale = Math.max(1, o[3]);
-        A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale + " refresh " + o[2] + " mHz");
+        boolean turned = (o[4] & 1) != 0;
+        int w = o[0] > 0 ? o[0] : 1280, h = o[1] > 0 ? o[1] : 800;
+        outW = turned ? h : w; outH = turned ? w : h; outScale = Math.max(1, o[3]);
+        outRotation = (4 - (o[4] & 3)) & 3;
+    }
+
+    static final java.util.List<android.hardware.display.IDisplayManagerCallback> displayCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** wl_output changed (the desktop turned or resized it): DisplayManagerService.handleLogicalDisplayChangedLocked. */
+    static void outputChanged() {
+        int w = outW, h = outH, s = outScale, r = outRotation;
+        output();
+        if (w == outW && h == outH && s == outScale && r == outRotation) return;
+        A3.log("WAYLAND output now " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation);
+        for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
+            try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
+            catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
     }
 
     /** Wayland events on the main Looper (main thread). App processes started by the broker: ActivityThread.main
