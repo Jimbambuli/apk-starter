@@ -43,6 +43,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         String installer;    // installer of record (InstallSource), null: preinstalled / the shell
         long firstInstall, lastUpdate;
         com.android.server.pm.PackageProperty props;   // its manifest <property> tags (properties(), on first use)
+        boolean neverForLocation;                      // likewise
     }
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
@@ -342,6 +343,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             case PermissionInfo.PROTECTION_DANGEROUS:
                 // no decision in the registry: FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs)
                 if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
+                // a permission split from others (PackageParser added it): granted as those (AppIdPermissionPolicy.inheritImplicitPermissionStates)
+                if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
                 if (platformSigner != null && k.p.mSigningDetails.signatures != null
@@ -439,6 +442,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** PackageInfo with the install times of the package (PackageSetting firstInstallTime/lastUpdateTime). */
     PackageInfo packageInfo(Pkg k, long flags, int userId) {
         PackageInfo pi = mayFakeSignature(k, PackageParser.generatePackageInfo(k.p, null, (int) updateFlags(flags), k.firstInstall, k.lastUpdate, k.granted, FrameworkPackageUserState.DEFAULT, userId));
+        if (pi != null && pi.requestedPermissions != null && neverForLocation(k))
+            pi.requestedPermissionsFlags[Arrays.asList(pi.requestedPermissions).indexOf(Bluetooth.SCAN)] |= PackageInfo.REQUESTED_PERMISSION_NEVER_FOR_LOCATION;
         return pi;
     }
     final Installs installs = new Installs(this);
@@ -559,7 +564,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         }
         return l;
     }
-    public String[] getPackagesForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : new String[] {k.name}; }
+    public String[] getPackagesForUid(int uid) {
+        if (UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return new String[] {"android"};
+        Pkg k = forUid(uid);
+        return k == null ? null : new String[] {k.name};
+    }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
     /** PMS: the package holding the permission controller role; AOSP's PermissionController (Weg C plan) by its AOSP name */
@@ -591,6 +600,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         HostHardware.done();
         Sensors.systemFeatures(f);
         Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
+        if (HostHardware.bluetooth) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH);
+        if (HostHardware.bluetoothLe) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH_LE);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
@@ -634,10 +645,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 java.lang.reflect.Method add = pp.getClass().getDeclaredMethod("addAllProperties", com.android.server.pm.pkg.AndroidPackage.class);
                 add.setAccessible(true);
                 add.invoke(pp, r.getResult());
+                com.android.internal.pm.pkg.component.ParsedUsesPermission u = ((com.android.internal.pm.pkg.parsing.ParsingPackage) r.getResult()).getUsesPermissionMapping().get(Bluetooth.SCAN);
+                k.neverForLocation = u != null && (u.getUsesPermissionFlags() & com.android.internal.pm.pkg.component.ParsedUsesPermission.FLAG_NEVER_FOR_LOCATION) != 0;
             } catch (Exception e) { D.log("broker: properties of " + k.name + " not read: " + e); }
             return k.props = pp;
         }
     }
+    /** BLUETOOTH_SCAN with usesPermissionFlags="neverForLocation" */
+    static boolean neverForLocation(Pkg k) { return k.p.requestedPermissions.contains(Bluetooth.SCAN) && properties(k) != null && k.neverForLocation; }
     /** IPackageManagerBase.getPropertyAsUser: the property of the package or its component, null if none. */
     public PackageManager.Property getPropertyAsUser(String name, String pkg, String className, int userId) {
         Objects.requireNonNull(name); Objects.requireNonNull(pkg);

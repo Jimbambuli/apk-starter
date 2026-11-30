@@ -1,20 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- System package "desktop" (platform-signed): the desktop's applications as targets of Android's choosers (the broker
-     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), and the "open with" chooser of the
+     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, and the "open with" chooser of the
      framework (com.android.internal.app.ResolverActivity, on Android in the package "android") in a process of its own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.apkstarter.desktop"
     android:versionCode="1" android:versionName="1">
     <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_PRIVILEGED" />
     <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
     <uses-permission android:name="android.permission.MANAGE_USERS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.SET_PREFERRED_APPLICATIONS" />
     <uses-permission android:name="android.permission.START_ACTIVITY_AS_CALLER" />
-    <application android:label="@string/desktop" android:icon="@drawable/desktop" android:hasCode="false" android:supportsRtl="true">
+    <application android:label="@string/desktop" android:icon="@drawable/desktop" android:hasCode="true" android:supportsRtl="true">
         <activity android:name="com.android.internal.app.ResolverActivity" android:theme="@*android:style/Theme.DeviceDefault.Resolver"
             android:finishOnCloseSystemDialogs="true" android:excludeFromRecents="true" android:documentLaunchMode="never"
             android:relinquishTaskIdentity="true" android:exported="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" />
+        <activity android:name=".RequestBluetooth" android:theme="@*android:style/Theme.DeviceDefault.Dialog.Alert.DayNight" android:excludeFromRecents="true"
+            android:permission="android.permission.BLUETOOTH_CONNECT" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.adapter.action.REQUEST_ENABLE" />
+                <action android:name="android.bluetooth.adapter.action.REQUEST_DISCOVERABLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".Open" android:label="@string/desktop" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
