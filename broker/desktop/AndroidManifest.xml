@@ -62,5 +62,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- the folder with an app's log (data package:NAME); only the broker starts it (Am.ended) -->
+        <activity android:name=".Logs" android:exported="false" />
     </application>
 </manifest>

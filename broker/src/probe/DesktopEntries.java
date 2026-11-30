@@ -20,12 +20,16 @@ import java.util.Locale;
  * WEGC_DESKTOP_DATA (the desktop's XDG_DATA_HOME, bound into the broker's sandbox by box.sh); without it nothing is
  * written. The entry starts the app with the command line (WEGC_CLI, else apk-starter on PATH): "start PACKAGE".
  * StartupWMClass is the package: the window layer's xdg_toplevel app_id, so the desktop groups the windows with it.
+ * MimeType: the link schemes its activities take (VIEW + BROWSABLE, exported); the link comes with %u. In a Flatpak
+ * (WEGC_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
  * Name follows the desktop's language (Am.desktopLocales): Name from the app's default resources, Name[ll] from the first desktop language's.
  */
 final class DesktopEntries {
     static final String PREFIX = "io.github.Jimbambuli.ApkStarter.";
 
-    static File data() { String d = System.getenv("WEGC_DESKTOP_DATA"); return d == null || d.isEmpty() ? null : new File(d); }
+    static final boolean PORTAL = "portal".equals(System.getenv("WEGC_DESKTOP_DATA"));
+    static final String ITF = "org.freedesktop.portal.DynamicLauncher";
+    static File data() { String d = System.getenv("WEGC_DESKTOP_DATA"); return d == null || !d.startsWith("/") ? null : new File(d); }
     static File entry(File data, String pkg) { return new File(data, "applications/" + PREFIX + pkg + ".desktop"); }
     static File icon(File data, String pkg) { return new File(data, "icons/hicolor/256x256/apps/" + PREFIX + pkg + ".png"); }
 
@@ -39,7 +43,8 @@ final class DesktopEntries {
 
     static void installed(Pm.Pkg k) {
         File data = data();
-        if (data == null) return;
+        if (data == null && !PORTAL || AppConfig.get(k.name, "menu") != null) return;
+        if (PORTAL && Boolean.TRUE.equals(has(k.name))) return;   // an update: no dialog again, the entry stays
         if (Broker.pm.query(new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
                         .setPackage(k.name), null, 0, 0).isEmpty()) {
             D.log("broker: " + k.name + " has no launcher activity: no desktop entry");   // as a launcher shows it
@@ -57,25 +62,32 @@ final class DesktopEntries {
             if (desk != null) { c.setLocale(desk); local = label(ctx.createConfigurationContext(c), ai, k.name); }
             // the icon: 256 px, as the launcher draws it (adaptive icons: foreground on background in the system mask)
             Drawable d = ai.loadIcon(ctx.getPackageManager());
-            File ic = icon(data, k.name);
-            ic.getParentFile().mkdirs();
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
             if (d != null) {
                 Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
                 d.setBounds(0, 0, 256, 256);
                 d.draw(new Canvas(b));
-                File t = new File(ic.getPath() + ".tmp");
-                try (FileOutputStream o = new FileOutputStream(t)) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
-                Files.move(t.toPath(), ic.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                b.compress(Bitmap.CompressFormat.PNG, 100, png);
             }
             String cli = System.getenv("WEGC_CLI");
             StringBuilder e = new StringBuilder("[Desktop Entry]\nType=Application\n");
             e.append("Name=").append(value(name)).append('\n');
             if (local != null && !local.toString().equals(name.toString()))
                 e.append("Name[").append(desk.getLanguage()).append("]=").append(value(local)).append('\n');
-            e.append("Exec=").append(quote(cli != null && !cli.isEmpty() ? cli : "apk-starter")).append(" start ").append(quote(k.name)).append('\n');
-            if (d != null) e.append("Icon=").append(PREFIX).append(k.name).append('\n');
-            e.append("Terminal=false\nCategories=Utility;\nStartupWMClass=").append(k.name).append('\n');
+            String links = links(k);
+            e.append("Exec=").append(quote(PORTAL || cli == null || cli.isEmpty() ? "apk-starter" : cli)).append(links.isEmpty() ? " start " : " --uri %u ").append(quote(k.name)).append('\n');
+            if (!links.isEmpty()) e.append("MimeType=").append(links).append('\n');
+            if (d != null && !PORTAL) e.append("Icon=").append(PREFIX).append(k.name).append('\n');
+            e.append("Terminal=false\nStartupNotify=true\nCategories=Utility;\nStartupWMClass=").append(k.name).append('\n');
             e.append("X-ApkStarter-Package=").append(k.name).append('\n');
+            if (PORTAL) { portal(k.name, name(local, name), png.toByteArray(), e.toString()); return; }
+            File ic = icon(data, k.name);
+            ic.getParentFile().mkdirs();
+            if (d != null) {
+                File i = new File(ic.getPath() + ".tmp");
+                try (FileOutputStream o = new FileOutputStream(i)) { png.writeTo(o); }
+                Files.move(i.toPath(), ic.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            }
             File f = entry(data, k.name), t = new File(f.getPath() + ".tmp");
             f.getParentFile().mkdirs();
             Files.write(t.toPath(), e.toString().getBytes(StandardCharsets.UTF_8));
@@ -84,6 +96,52 @@ final class DesktopEntries {
         } catch (Throwable e) {
             D.log("broker: desktop entry of " + k.name + " not written: " + (e.getCause() != null ? e.getCause() : e));
         }
+    }
+
+    static String name(CharSequence local, CharSequence name) { return value(local != null ? local : name); }
+
+    /** x-scheme-handler types of the app's links; not what is no link of a desktop (files, Android's own). */
+    static final java.util.Set<String> NO_LINKS = java.util.Set.of("file", "content", "package", "javascript", "data", "about", "blob", "intent", "android-app", "market");
+    static String links(Pm.Pkg k) {
+        java.util.Set<String> s = new java.util.TreeSet<>();
+        for (android.content.pm.PackageParser.Activity a : k.p.activities) {
+            if (!a.info.exported) continue;
+            for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) {
+                if (!i.hasAction(android.content.Intent.ACTION_VIEW) || !i.hasCategory(android.content.Intent.CATEGORY_BROWSABLE)) continue;
+                for (int n = 0; n < i.countDataSchemes(); n++) s.add(i.getDataScheme(n).toLowerCase(Locale.ROOT));
+            }
+        }
+        StringBuilder b = new StringBuilder();
+        for (String x : s) if (x.matches("[a-z][a-z0-9+.-]*") && !NO_LINKS.contains(x)) b.append("x-scheme-handler/").append(x).append(';');
+        return b.toString();
+    }
+
+    /** The portal's dialog (name editable, as every menu entry of a Flatpak app); what it decides comes later. */
+    private static void portal(String pkg, String name, byte[] png, String entry) throws Dbus.Error {
+        Dbus bus = Dbus.session();
+        java.util.Map<String, Object> o = new java.util.HashMap<>();
+        o.put("launcher_type", new Dbus.Var("u", 1L)); o.put("editable_name", true); o.put("editable_icon", false);
+        try {
+            Portal.request(bus, ITF, "PrepareInstall", "ssva{sv}", new Object[] {"", name, new Dbus.Var("(sv)", new Object[] {"bytes", new Dbus.Var("ay", png)})}, o, (r, m) -> {
+                try {
+                    if (r == 0 && m.get("token") != null) bus.call(Portal.NAME, Portal.PATH, ITF, "Install", "sssa{sv}", m.get("token"), PREFIX + pkg + ".desktop", entry, new java.util.HashMap<>());
+                    D.log("broker: desktop entry of " + pkg + ": portal response " + r);
+                } finally { bus.close(); }
+            });
+        } catch (Dbus.Error e) { bus.close(); throw e; }
+    }
+
+    /** Whether there is one; null: cannot be told here. */
+    static Boolean has(String pkg) {
+        File data = data();
+        if (data != null) return entry(data, pkg).exists();
+        if (!PORTAL) return null;
+        try {
+            Dbus bus = Dbus.session();
+            try { bus.call(Portal.NAME, Portal.PATH, ITF, "GetDesktopEntry", "s", PREFIX + pkg + ".desktop"); return true; }
+            catch (Dbus.Error e) { return e.name.contains("ServiceUnknown") || e.name.contains("UnknownMethod") || e.name.contains("UnknownInterface") ? null : (Boolean) false; }
+            finally { bus.close(); }
+        } catch (Dbus.Error e) { return null; }
     }
 
     static CharSequence label(Context res, ApplicationInfo ai, String pkg) {
@@ -99,6 +157,11 @@ final class DesktopEntries {
 
     static void removed(String pkg) {
         File data = data();
+        if (PORTAL) try {
+            Dbus bus = Dbus.session();
+            try { bus.call(Portal.NAME, Portal.PATH, ITF, "Uninstall", "sa{sv}", PREFIX + pkg + ".desktop", new java.util.HashMap<>()); D.log("broker: desktop entry of " + pkg + " removed"); }
+            finally { bus.close(); }
+        } catch (Dbus.Error e) { D.log("broker: desktop entry of " + pkg + " not removed: " + e); }
         if (data == null) return;
         boolean a = entry(data, pkg).delete(), b = icon(data, pkg).delete();
         if (a || b) D.log("broker: desktop entry of " + pkg + " removed");

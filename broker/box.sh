@@ -116,7 +116,7 @@ case $role in
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
     ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
-    [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
+    [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
     # the desktop's autostart directory (probe.Autostart), likewise
     [ -d "$WEGC_AUTOSTART" ] && ex+=(--bind $WEGC_AUTOSTART $WEGC_AUTOSTART)
     ln -sfn $BI $R/broker/dalvik-cache   # services.jar's code

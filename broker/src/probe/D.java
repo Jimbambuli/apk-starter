@@ -36,6 +36,12 @@ public final class D {
             own.put(p, nb ? "x86_64,arm64-v8a" : "x86_64");
         own.put("ro.product.cpu.abilist32", ""); own.put("ro.system.product.cpu.abilist32", "");
         if (nb) { own.put("ro.dalvik.vm.native.bridge", "libberberis_arm64.so"); own.put("ro.dalvik.vm.isa.arm64", "x86_64"); }
+        // the Android version the app sees (Build.VERSION, before its <clinit>; AppConfig "sdk")
+        String sdk = System.getenv("WEGC_SDK");
+        if (sdk != null) {
+            own.put("ro.build.version.sdk", sdk);
+            for (String p : new String[] {"ro.build.version.release", "ro.build.version.release_or_codename"}) own.put(p, AppConfig.release(Integer.parseInt(sdk)));
+        }
         try {
             for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {
                 int e = l.indexOf('=');
@@ -228,7 +234,7 @@ public final class D {
         for (int k = 0; k < 4; k++) System.arraycopy(tt[k], 0, all, k * loops, loops);
         log("am: 4 threads " + stats("IActivityManager.checkPermission", all) + ", wall " + ms(tp) + " ms");
 
-        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK);   // the tests start it again and again
         long ts = System.nanoTime();
         int r = android.app.ActivityTaskManager.getService().startActivity(null, "com.android.shell", null, launch, null, null, null, 0, 0, null, null);
         log("am: startActivity " + launch.getComponent().flattenToShortString() + " -> " + r + " in " + (System.nanoTime() - ts) / 1000 + " us, wall "

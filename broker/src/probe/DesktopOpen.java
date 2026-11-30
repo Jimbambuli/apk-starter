@@ -18,7 +18,7 @@ import java.util.*;
  * intent, or what its provider lets every app read.
  */
 final class DesktopOpen {
-    static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity", BLUETOOTH = PKG + ".RequestBluetooth";
+    static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity", BLUETOOTH = PKG + ".RequestBluetooth", LOGS = PKG + ".Logs";
     static final String ITF = "org.freedesktop.portal.OpenURI";
 
     static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH); }
@@ -26,7 +26,7 @@ final class DesktopOpen {
     /** Off the caller's thread (providers start, portals ask); failures are logged, the target "activity" was started. */
     static void start(android.content.pm.ActivityInfo ai, Intent intent, String type, int uid) {
         Thread t = new Thread(() -> {
-            try { if (ai.name.endsWith(".Mail")) mail(intent, uid); else open(intent, uid); }
+            try { if (ai.name.equals(LOGS)) logs(intent); else if (ai.name.endsWith(".Mail")) mail(intent, uid); else open(intent, uid); }
             catch (Throwable e) { D.log("broker: desktop open " + intent + ": " + e); }
         }, "desktop-open");
         t.setDaemon(true);
@@ -55,6 +55,16 @@ final class DesktopOpen {
             Map<String, Object> o = new HashMap<>();
             o.put("ask", true);
             request(ITF, "OpenFile", "sha{sv}", new Object[] {"", p.getFd()}, o, "file");
+        }
+    }
+
+    /** The folder with the app's log (and its recordings) in the desktop's file manager. */
+    static void logs(Intent i) throws Exception {
+        String pkg = i.getData().getSchemeSpecificPart();
+        if (Broker.pm.byName.get(pkg) == null) return;
+        File f = new File(System.getenv("WEGC_RUN") + "/apps/" + pkg + ".log");
+        try (ParcelFileDescriptor p = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            request(ITF, "OpenDirectory", "sha{sv}", new Object[] {"", p.getFd()}, new HashMap<>(), "log folder");
         }
     }
 

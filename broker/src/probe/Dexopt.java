@@ -58,6 +58,8 @@ final class Dexopt {
         }
         if (!image || !todo.isEmpty()) work();
     }
+    /** Its code (or the boot image everything needs) is being made. */
+    static boolean working(String pkg) { synchronized (QUEUE) { return running != null && (running.isEmpty() || running.equals(pkg)); } }
     private static Thread thread;
     private static void work() {
         synchronized (QUEUE) {

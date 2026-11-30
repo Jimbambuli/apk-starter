@@ -6,26 +6,40 @@ import os, sys
 from gi.repository import Gio, GLib
 XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
 <method name="OpenURI"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
-<method name="OpenFile"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
+<method name="OpenFile"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="OpenDirectory"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
+<interface name="org.freedesktop.portal.DynamicLauncher">
+<method name="PrepareInstall"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="Install"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
+<method name="Uninstall"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
+<method name="GetDesktopEntry"><arg type="s" direction="in"/><arg type="s" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Email">
 <method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Background">
 <method name="RequestBackground"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>'''
 N = Gio.DBusNodeInfo.new_for_xml(XML)
-n = [0]
+n = [0]; entries = {}
 def call(c, sender, path, itf, m, p, inv):
     a = p.unpack(); fds = inv.get_message().get_unix_fd_list()
     def f(h):
         fd = fds.get(h); t = os.readlink('/proc/self/fd/%d' % fd)
         return '%s same=%s bytes=%s' % (t, os.path.exists(t) and os.path.samestat(os.fstat(fd), os.stat(t)), os.pread(fd, 16, 0))
+    if itf.endswith('DynamicLauncher') and m != 'PrepareInstall':   # kept here, nothing is written
+        print(m, *[repr(x) for x in a[:3] if isinstance(x, str)], flush=True)
+        if m == 'Install': entries[a[1]] = a[2]
+        elif m == 'Uninstall': entries.pop(a[0], None)
+        elif a[0] not in entries: inv.return_dbus_error('org.freedesktop.portal.Error.NotFound', a[0]); return
+        inv.return_value(GLib.Variant('(s)', (entries[a[0]],)) if m == 'GetDesktopEntry' else None); return
+    if m == 'PrepareInstall': print(m, a[1], a[2][0], bytes(a[2][1][:4]), flush=True)
     o = a[-1]
     if 'attachment_fds' in o: o['attachment_fds'] = [f(h) for h in o['attachment_fds']]
-    print(m, f(a[1]) if m == 'OpenFile' else a[1] if m == 'OpenURI' else '', dict(sorted((k, v) for k, v in o.items() if k != 'handle_token')), flush=True)
+    print(m, f(a[1]) if m in ('OpenFile', 'OpenDirectory') else a[1] if m == 'OpenURI' else '', dict(sorted((k, v) for k, v in o.items() if k != 'handle_token')), flush=True)
     n[0] += 1
     req = '/org/freedesktop/portal/desktop/request/%s/%s' % (sender[1:].replace('.', '_'), o.get('handle_token', 't%d' % n[0]))
     inv.return_value(GLib.Variant('(o)', (req,)))
     no = m == 'RequestBackground' and os.path.exists(sys.argv[1])
     r = {k: GLib.Variant('b', not no and o.get(k, True)) for k in ('background', 'autostart')} if m == 'RequestBackground' else {}
+    if m == 'PrepareInstall': r = {'name': GLib.Variant('s', a[1]), 'token': GLib.Variant('s', 'tok%d' % n[0])}
     c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
 c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, None, None)
