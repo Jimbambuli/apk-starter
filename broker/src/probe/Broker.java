@@ -154,7 +154,8 @@ final class Broker {
         public boolean isUserRunning(int u) { return u == 0; }
         public android.content.pm.UserInfo getUserInfo(int u) {
             return u != 0 ? null : new android.content.pm.UserInfo(0, "Owner", null,
-                    android.content.pm.UserInfo.FLAG_ADMIN | android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL,
+                    android.content.pm.UserInfo.FLAG_ADMIN | android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL
+                    | android.content.pm.UserInfo.FLAG_MAIN,   // the desktop user is the main user (no headless system user)
                     android.os.UserManager.USER_TYPE_FULL_SYSTEM);
         }
         public android.content.pm.UserInfo getProfileParent(int u) { return null; }
@@ -170,6 +171,15 @@ final class Broker {
         public android.content.pm.UserProperties getUserPropertiesCopy(int u) { return new android.content.pm.UserProperties.Builder().build(); }
         public boolean isQuietModeEnabled(int u) { return false; }   // only profiles have a quiet mode
         public boolean isRestricted(int u) { return false; }   // user 0 is a full user, not a restricted profile
+        // UserManagerService queries of the one user: serial 0, not headless, foreground, visible, admin, main, no badge
+        public int getUserHandle(int serial) { return serial == 0 ? 0 : -1; }
+        public boolean isHeadlessSystemUserMode() { return false; }
+        public boolean isUserForeground(int u) { return u == 0; }
+        public boolean isUserVisible(int u) { return u == 0; }
+        public boolean isAdminUser(int u) { return u == 0; }
+        public boolean isMainUser(int u) { return u == 0; }
+        public int getMainUserId() { return 0; }
+        public boolean hasBadge(int u) { return false; }
         /** one user without profiles: a user's profile group is itself */
         public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
         public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {
@@ -236,6 +246,11 @@ final class Broker {
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
         SERVICES.put("power", new Services.Power());
         SERVICES.put("thermalservice", new Services.Thermal());
+        SERVICES.put("safety_center", new Services.SafetyCenter());
+        SERVICES.put("batteryproperties", new Services.BatteryProperties());
+        SERVICES.put("batterystats", new Services.BatteryStats());
+        SERVICES.put("location", new Services.Location());
+        SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
