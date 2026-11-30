@@ -25,6 +25,8 @@ finish-args:
   - --system-talk-name=org.bluez
   # sensors (light, proximity, orientation); the position comes from the location portal
   - --system-talk-name=net.hadess.SensorProxy
+  # fingerprint reader (Biometrics)
+  - --system-talk-name=net.reactivated.Fprint
 modules:
   # bionic_translation (bionic/lib) links libbsd, which the runtime does not have
   - name: libmd

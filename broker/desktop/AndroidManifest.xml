@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- System package "desktop" (platform-signed): the desktop's applications as targets of Android's choosers (the broker
-     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, and the "open with" chooser of the
+     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, the biometric prompt, and the "open with" chooser of the
      framework (com.android.internal.app.ResolverActivity, on Android in the package "android") in a process of its own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.apkstarter.desktop"
     android:versionCode="1" android:versionName="1">
@@ -26,6 +26,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <activity android:name=".Biometric" android:theme="@*android:style/Theme.DeviceDefault.Dialog.Alert.DayNight" android:excludeFromRecents="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" android:exported="false" />
         <activity android:name=".Open" android:label="@string/desktop" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

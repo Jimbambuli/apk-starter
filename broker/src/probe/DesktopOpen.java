@@ -21,7 +21,7 @@ final class DesktopOpen {
     static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity", BLUETOOTH = PKG + ".RequestBluetooth", LOGS = PKG + ".Logs";
     static final String ITF = "org.freedesktop.portal.OpenURI";
 
-    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH); }
+    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH) && !ai.name.equals(Biometrics.DIALOG); }
 
     /** Off the caller's thread (providers start, portals ask); failures are logged, the target "activity" was started. */
     static void start(android.content.pm.ActivityInfo ai, Intent intent, String type, int uid) {

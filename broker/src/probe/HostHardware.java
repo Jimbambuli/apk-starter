@@ -7,11 +7,15 @@ package probe;
  */
 final class HostHardware {
     static boolean location, light, proximity, orientation, bluez /* runs */, bluetooth, bluetoothLe /* it has an adapter */;
+    private static boolean fprint /* runs, or can be started */, fingerprint /* it has a reader */;
     static final Thread PROBE = new Thread(HostHardware::probe, "host-hardware");
     static void probe() {
         // the portal answers in a Flatpak; outside GeoClue runs or can be started
         String running = String.valueOf(bus("ListNames"));
-        location = Dbus.FLATPAK || running.contains("'" + DesktopLocation.GC + "'") || String.valueOf(bus("ListActivatableNames")).contains("'" + DesktopLocation.GC + "'");
+        String known = running + bus("ListActivatableNames");
+        location = Dbus.FLATPAK || known.contains("'" + DesktopLocation.GC + "'");
+        if (fprint = known.contains("'" + Biometrics.FPRINT + "'"))   // started on demand, it ends by itself
+            fingerprint = String.valueOf(HostNetwork.gdbus("--system", "--dest", Biometrics.FPRINT, "--object-path", Biometrics.PATH, "--method", Biometrics.MANAGER + ".GetDefaultDevice")).contains("objectpath");
         if (bluez = running.contains("'" + Bluez.NAME + "'")) {   // started by udev or the desktop when there is an adapter
             String o = String.valueOf(HostNetwork.gdbus("--system", "--dest", Bluez.NAME, "--object-path", "/", "--method", Bluez.OM + ".GetManagedObjects"));
             bluetooth = o.contains("'" + Bluez.ADAPTER + "'");
@@ -28,5 +32,7 @@ final class HostHardware {
     }
     /** Runs now, or can be started. */
     static boolean bluez() { done(); return bluez || (bus("ListNames") + bus("ListActivatableNames")).contains("'" + Bluez.NAME + "'"); }
+    static boolean fprint() { done(); return fprint; }
+    static boolean fingerprint() { done(); return fingerprint; }
     static void done() { try { PROBE.join(); } catch (InterruptedException e) { throw new IllegalStateException(e); } }
 }
