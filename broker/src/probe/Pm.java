@@ -41,7 +41,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
     final Map<String, PermissionInfo> platformInfo = new HashMap<>();
     final Map<String, com.android.internal.pm.pkg.component.ParsedPermissionGroup> platformGroups = new HashMap<>();
-    android.content.pm.SigningDetails platformSigner;   // framework-res.apk's certificate (the platform key of the AOSP build)
+    android.content.pm.SigningDetails platformSigner;
+    com.android.internal.pm.parsing.pkg.ParsedPackage platformPkg;   // framework-res.apk = package "android" (uid 1000)   // framework-res.apk's certificate (the platform key of the AOSP build)
 
     /** Signature spoofing for microG, as microG-enabled ROMs have it (lineageos4microg signature_spoofing_patches; LineageOS
      *  ComputerEngine.generateFakeSignature): the permission is a runtime (dangerous) permission of the platform there. */
@@ -57,8 +58,45 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
 
+    /**
+     * Manifest elements behind an aconfig flag (android:featureFlag, e.g. the RANGING permission of framework-res): the
+     * parser asks the flag storage, which the host does not have (/metadata/aconfig: ERROR_PACKAGE_NOT_FOUND), and then
+     * drops the element, while the generated flag code of the same build (android.permission.flags.Flags ...) answers
+     * its built-in value in every process, so PermissionController expects the permission. Until the storage exists,
+     * the parser gets the flag values that code answers (AconfigFlags' value map), for the flags framework-res names.
+     */
+    static void manifestFlagsFromCode(String apk) {
+        Map<String, Boolean> v = new HashMap<>();
+        int unresolved = 0;
+        android.content.res.AssetManager am = new android.content.res.AssetManager();
+        am.addAssetPath(apk);
+        try (android.content.res.XmlResourceParser x = am.openXmlResourceParser("AndroidManifest.xml")) {
+            for (int e; (e = x.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ) {
+                if (e != org.xmlpull.v1.XmlPullParser.START_TAG) continue;
+                String f = x.getAttributeValue("http://schemas.android.com/apk/res/android", "featureFlag");
+                if (f == null) continue;
+                f = f.strip(); if (f.startsWith("!")) f = f.substring(1).strip();
+                if (v.containsKey(f)) continue;
+                int dot = f.lastIndexOf('.');
+                StringBuilder m = new StringBuilder();
+                for (String w : f.substring(dot + 1).split("_")) m.append(m.length() == 0 ? w : Character.toUpperCase(w.charAt(0)) + w.substring(1));
+                // framework.jar has its copy of each flag package renamed (jarjar) to hidden_from_bootclasspath
+                Boolean b = null;
+                for (String c : new String[] {"com.android.internal.hidden_from_bootclasspath." + f.substring(0, dot) + ".Flags", f.substring(0, dot) + ".Flags"}) {
+                    try { b = (Boolean) Class.forName(c).getMethod(m.toString()).invoke(null); break; }
+                    catch (ReflectiveOperationException | RuntimeException ex) { /* next */ }
+                }
+                if (b != null) v.put(f, b); else unresolved++;
+            }
+        } catch (Exception e) { D.log("broker: manifest flags of " + apk + " not read: " + e); return; }
+        finally { am.close(); }
+        com.android.internal.pm.pkg.parsing.ParsingPackageUtils.getAconfigFlags().addFlagValuesForTesting(v);
+        D.log("broker: " + v.size() + " manifest feature flags of " + apk + " from the build's flag code (" + unresolved + " without code)");
+    }
+
     void load(String reg) throws Exception {
         long t = System.nanoTime();
+        manifestFlagsFromCode("/system/framework/framework-res.apk");
         // framework-res: the current parser (PackageParser rejects its protection levels); permissions only
         android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> fw =
                 com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(
@@ -74,6 +112,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             platform.put(p.getName(), p.getProtectionLevel());
         protectedBroadcasts.addAll(fw.getResult().getProtectedBroadcasts());
         platform.put(FAKE_PACKAGE_SIGNATURE, PermissionInfo.PROTECTION_DANGEROUS); // as in the framework-res of microG ROMs
+        platformPkg = fw.getResult();
         PackageInfo fwi = com.android.internal.pm.parsing.PackageInfoCommonUtils.generate(fw.getResult(), PackageManager.GET_PERMISSIONS, 0);
         for (PermissionInfo i : fwi.permissions) platformInfo.put(i.name, i);
         PermissionInfo fake = new PermissionInfo();   // lineageos4microg core/res: label and description, no group of its own
@@ -261,17 +300,42 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         flags = updateFlags(flags);
         Broker.who("package.getPackageInfo");
         Pkg k = byName.get(pkg);
+        if (k == null && "android".equals(pkg)) {   // the platform package (framework-res): its permissions, system uid
+            PackageInfo i = com.android.internal.pm.parsing.PackageInfoCommonUtils.generate(platformPkg, flags, userId);
+            if (i != null && i.applicationInfo != null) i.applicationInfo.uid = android.os.Process.SYSTEM_UID;
+            return i;
+        }
         if (k == null) return null; // ApplicationPackageManager -> NameNotFoundException
         return mayFakeSignature(k, PackageParser.generatePackageInfo(k.p, null, (int) flags, 0, 0, k.granted, FrameworkPackageUserState.DEFAULT, userId));
     }
     /** PermissionManagerService.getPermissionInfo: a permission of the platform or of an installed app, else null. */
     PermissionInfo permissionInfo(String name, int flags) {
         PermissionInfo i = platformInfo.get(name);
-        if (i != null) return new PermissionInfo(i);
+        if (i != null) return installed(new PermissionInfo(i));
         for (Pkg k : byName.values())
             for (PackageParser.Permission own : k.p.permissions)
-                if (own.info.name.equals(name)) return PackageParser.generatePermissionInfo(own, flags);
+                if (own.info.name.equals(name)) return installed(PackageParser.generatePermissionInfo(own, flags));
         return null;
+    }
+    /** PermissionService.generatePermissionInfo: every registered permission is installed. */
+    static PermissionInfo installed(PermissionInfo i) { if (i != null) i.flags |= PermissionInfo.FLAG_INSTALLED; return i; }
+    /** PermissionService.queryPermissionsByGroup: platform and app-defined permissions whose group is that one (null:
+     *  permissions without a group). */
+    List<PermissionInfo> permissionsByGroup(String group, int flags) {
+        List<PermissionInfo> l = new ArrayList<>();
+        for (PermissionInfo i : platformInfo.values()) if (Objects.equals(i.group, group)) l.add(installed(new PermissionInfo(i)));
+        for (Pkg k : byName.values())
+            for (PackageParser.Permission own : k.p.permissions)
+                if (Objects.equals(own.info.group, group)) l.add(installed(PackageParser.generatePermissionInfo(own, flags)));
+        return l;
+    }
+    /** PermissionService.getAllPermissionGroups: the platform's and the installed apps' groups. */
+    List<android.content.pm.PermissionGroupInfo> allPermissionGroups(int flags) {
+        List<android.content.pm.PermissionGroupInfo> l = new ArrayList<>();
+        for (String g : platformGroups.keySet()) l.add(permissionGroupInfo(g, flags));
+        for (Pkg k : byName.values())
+            for (PackageParser.PermissionGroup own : k.p.permissionGroups) l.add(PackageParser.generatePermissionGroupInfo(own, flags));
+        return l;
     }
     /** PermissionManagerService.getPermissionGroupInfo (PackageInfoUtils.generatePermissionGroupInfo) for the platform's groups
      *  and those of installed apps; else null. */

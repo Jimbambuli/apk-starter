@@ -99,19 +99,6 @@ final class Services {
 
     /** AppOpsService: only checkPackage (as AOSP: MODE_ALLOWED if the package belongs to the uid, else MODE_ERRORED; a
      *  DocumentsProvider checks its caller with it). Operations themselves are not built. */
-    static final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
-        AppOps() { super(Broker.ENF); }   // the generated Stub() asks a Context for the PermissionEnforcer
-        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        public int checkPackage(int uid, String pkg) {
-            int app = android.os.UserHandle.getAppId(uid);
-            if (app == android.os.Process.ROOT_UID || app == android.os.Process.SYSTEM_UID) return android.app.AppOpsManager.MODE_ALLOWED;
-            Pm.Pkg k = Broker.pm.forUid(uid);
-            return k != null && k.name.equals(pkg) ? android.app.AppOpsManager.MODE_ALLOWED : android.app.AppOpsManager.MODE_ERRORED;
-        }
-    }
-
     /** OverlayManagerService without runtime resource overlays: none installed (DocumentsUI's ThemeOverlayManager asks). */
     static final class Overlays extends android.content.om.IOverlayManager.Stub {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -303,6 +290,35 @@ final class Services {
      * SearchManagerService: an activity's searchable configuration (meta-data android.app.searchable, read as Searchables
      * does); no global or web search activity is installed.
      */
+    /**
+     * EnhancedConfirmationManager ("ecm_enhanced_confirmation", permission module): restricted settings (SMS and call-log
+     * permissions, accessibility, notification listeners ...) of apps from untrusted install sources. Not built: the user
+     * picked every APK in the starter, there is no store to trust, so no package is guarded (as for a pre-installed or
+     * allow-listed package; EnhancedConfirmationService.isPackageEcmGuarded) and there is nothing to clear.
+     */
+    static final class Ecm extends android.app.ecm.IEnhancedConfirmationManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public boolean isRestricted(String pkg, String setting, int userId) { return false; }
+        public String getRestrictionReason(String pkg, String setting, int userId) { return null; }
+        public void clearRestriction(String pkg, int userId) {}
+        public boolean isClearRestrictionAllowed(String pkg, int userId) { return false; }
+        public void setClearRestrictionAllowed(String pkg, int userId) {}
+    }
+
+    /** DevicePolicyManager ("device_policy"): an unmanaged device, no device or profile owner, no admins; the permission
+     *  policy is the default (prompt the user), no grant state set by a policy. */
+    static final class DevicePolicy extends android.app.admin.IDevicePolicyManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public int getPermissionPolicy(android.content.ComponentName admin) { return android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT; }
+        public int getPermissionGrantState(android.content.ComponentName admin, String caller, String pkg, String perm) {
+            return android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+        }
+    }
+
     static final class Search extends android.app.ISearchManager.Stub {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }

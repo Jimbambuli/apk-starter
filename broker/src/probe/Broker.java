@@ -59,7 +59,8 @@ final class Broker {
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
-        Perm() { super(ENF); }
+        final RuntimePermissions rt;
+        Perm(RuntimePermissions rt) { super(ENF); this.rt = rt; }
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
         }
@@ -99,6 +100,22 @@ final class Broker {
             Pm.Pkg k = pm.byName.get(pkg);
             return k == null ? android.content.pm.PackageManager.PERMISSION_DENIED : checkUidPermission(k.uid, p, 0);
         }
+        public android.content.pm.ParceledListSlice<android.content.pm.PermissionInfo> queryPermissionsByGroup(String g, int flags) {
+            who("permissionmgr.queryPermissionsByGroup"); return new android.content.pm.ParceledListSlice<>(pm.permissionsByGroup(g, flags));
+        }
+        public android.content.pm.ParceledListSlice<android.content.pm.PermissionGroupInfo> getAllPermissionGroups(int flags) {
+            return new android.content.pm.ParceledListSlice<>(pm.allPermissionGroups(flags));
+        }
+        public void grantRuntimePermission(String pkg, String p, String dev, int userId) { who("permissionmgr.grantRuntimePermission"); rt.setGranted(pkg, p, true, userId); }
+        public void revokeRuntimePermission(String pkg, String p, String dev, int userId, String reason) { who("permissionmgr.revokeRuntimePermission"); rt.setGranted(pkg, p, false, userId); }
+        public int getPermissionFlags(String pkg, String p, String dev, int userId) { who("permissionmgr.getPermissionFlags"); return rt.getFlags(pkg, p, userId); }
+        public void updatePermissionFlags(String pkg, String p, int mask, int values, boolean adjustPolicy, String dev, int userId) {
+            who("permissionmgr.updatePermissionFlags"); rt.updateFlags(pkg, p, mask, values, userId);
+        }
+        public void updatePermissionFlagsForAllApps(int mask, int values, int userId) { rt.updateFlagsForAllApps(mask, values, userId); }
+        public boolean shouldShowRequestPermissionRationale(String pkg, String p, int deviceId, int userId) { return rt.shouldShowRationale(pkg, p, userId); }
+        public void addOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.addListener(l); }
+        public void removeOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.removeListener(l); }
     }
 
     /**
@@ -178,8 +195,12 @@ final class Broker {
         sm = new Sm(); Broker.sockDir = sockDir;
         SERVICES.put("activity", new Am.Ams());
         SERVICES.put("activity_task", new Am.Atm());
-        SERVICES.put("permissionmgr", new Perm());
+        RuntimePermissions rt = new RuntimePermissions(pm);
+        SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
+        SERVICES.put("role", new Roles());                // RoleManager: no roles granted (see Roles)
+        SERVICES.put("ecm_enhanced_confirmation", new Services.Ecm());
+        SERVICES.put("device_policy", new Services.DevicePolicy());
         SERVICES.put("package", pm);
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
@@ -191,7 +212,7 @@ final class Broker {
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("uri_grants", new UriGrants());
         SERVICES.put("overlay", new Services.Overlays());
-        SERVICES.put("appops", new Services.AppOps());
+        SERVICES.put("appops", new AppOps());
         SERVICES.put("shortcut", new Services.Shortcuts());
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
@@ -208,6 +229,7 @@ final class Broker {
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
+        rt.load();
         Am.settings = SettingsStore.create(ctx);
         Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
