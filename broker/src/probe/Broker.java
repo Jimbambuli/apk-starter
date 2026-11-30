@@ -385,6 +385,7 @@ final class Broker {
                 + " ready " + D.ms(t0) + " ms");
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
+        PENDING.add(AppConfig::background);
         Autostart.start();
         Pm.collectGarbage();
         Life.changed();

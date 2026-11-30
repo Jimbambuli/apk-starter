@@ -7,8 +7,10 @@
 #           nothing; a command of apk-starter alone: the broker ends after it
 #   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
+#   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
+#           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -150,6 +152,39 @@ IN
   chk "... the alarm is gone" "! grep -q 'alarm fired' $L"
   chk "... the persisted job runs" "grep -q 'job 7 of $P taken over' $D/broker2.log && grep -q 'MOD job ran 7 ä' $L"
   chk "the entry goes when nothing stands" "grep -q 'entry gone' $D/out.txt"
+}
+
+ready() {
+  local D=$O/ready; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
+  cat > $D/inner.sh <<IN
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=$B/ststarter.apk LANG=C.UTF-8
+unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER WEGC_AUTOSTART
+E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop S=io.github.jimbambuli.apkstarter
+CLI="bash $B/apk-starter"
+runs() { ! flock -n $D/w/broker.lock true; }
+pid() { grep -o 'broker pid [0-9]*' $D/w/broker.log; }
+\$CLI install $B/mod.apk
+for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/broker.log && break; runs || break; sleep 0.1; done; sleep 12
+echo "off: runs \$(runs && echo yes || echo no) entry \$(ls \$E 2>/dev/null | wc -l)"
+\$CLI shell config put \$S background 2; echo "wrong value rc \$?"
+\$CLI shell config put org.wegc.mod background 1; echo "another package rc \$?"
+\$CLI shell config put \$S background 1; for i in \$(seq 30); do [ -f \$E ] && break; sleep 0.1; done
+echo "on: entry \$(grep -c 'apk-starter boot' \$E)"; sleep 14; echo "on: runs \$(runs && echo yes || echo no)"
+P=\$(pid); echo another > $D/w/run/version; \$CLI list > /dev/null; [ "\$P" != "\$(pid)" ] && echo "replaced: runs \$(runs && echo yes || echo no) entry \$(ls \$E | wc -l)"
+\$CLI stop; sleep 2; echo "stopped: runs \$(runs && echo yes || echo no) entry \$(ls \$E | wc -l)"
+\$CLI boot; sleep 14; echo "boot: runs \$(runs && echo yes || echo no)"
+\$CLI shell config put \$S background; t=\$(date +%s); for i in \$(seq 30); do [ -f \$E ] || break; sleep 0.1; done; echo "off again: entry \$(ls \$E 2>/dev/null | wc -l)"
+while runs && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done; echo "off again: ended after \$((\$(date +%s) - t)) s"
+\$CLI stop
+IN
+  timeout 180 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+  chk "background off: no entry, the broker ends" "grep -qx 'off: runs no entry 0' $D/out.txt"
+  chk "only 1, only of the starter" "grep -q 'wrong value rc [1-9]' $D/out.txt && grep -q 'another package rc [1-9]' $D/out.txt"
+  chk "on: the entry at once, the broker stays" "grep -qx 'on: entry 1' $D/out.txt && grep -qx 'on: runs yes' $D/out.txt"
+  chk "a new version replaces it" "grep -qx 'replaced: runs yes entry 1' $D/out.txt"
+  chk "stop ends it until the next start, the entry stays" "grep -qx 'stopped: runs no entry 1' $D/out.txt"
+  chk "with the session: it starts and stays" "grep -qx 'boot: runs yes' $D/out.txt"
+  chk "off: the entry goes, it ends after 10 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after ([89]|1[0-4]) s' $D/out.txt"
 }
 
 for p in $PARTS; do $p & done; wait
