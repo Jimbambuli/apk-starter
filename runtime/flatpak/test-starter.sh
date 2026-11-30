@@ -18,7 +18,7 @@ CLI="env FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh"
 APPS=$WEGC_HOME/run/apps ST=io.github.jimbambuli.apkstarter B=$WEGC_HOME/broker.log
 drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O \$APPS/\$p.log $O/hooks $T/own/bin/fakein \$p "\$@"; }
 waitlog() { for i in \$(seq \$(( \${3:-60} * 10 ))); do grep -qaE "\$2" "\$1" 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2 in \$1"; return 1; }
-s=\$(date +%s%N); \$CLI > $O/cli-start.txt 2>&1 & CP=\$!
+s=\$(date +%s%N); \$CLI > $O/cli-start.txt 2>&1
 waitlog \$APPS/\$ST.log 'TIME first_frame' 120; echo "starter_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" > $O/times.txt; sleep 4
 drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documentsui shot:2-dateiwahl "click:Root-Verzeichnis anzeigen" wait:2 \
   "click:Interner Speicher" wait:4 "dclick:Download" wait:4 shot:3-download "dclick:${APK##*/}" > $O/drive1.txt 2>&1
@@ -28,7 +28,7 @@ drive \$ST wait:3 shot:4-installiert dump > $O/drive2.txt 2>&1
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
 waitlog \$APPS/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
 spectacle -b -n -f -o $O/shot-5-gestartet.png > /dev/null 2>&1
-kill \$CP; wait \$CP; kill \$KP \$NP; wait
+\$CLI stop > $O/cli-stop.txt 2>&1; kill \$KP \$NP; wait
 IN
 nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 B=$WEGC_HOME/broker.log; R=$O/summary.txt; : > $R; ok=0
@@ -37,5 +37,6 @@ chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
 chk "listed by a second instance" "grep -q '^$PKG ' $O/list.txt"
+chk "ended by a second instance" "grep -q '^stopped' $O/cli-stop.txt"
 chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/$PKG.log"
 cat $R $O/times.txt; [ $ok = 0 ]

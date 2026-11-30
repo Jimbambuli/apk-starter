@@ -1,1 +1,3 @@
-<resources><string name="desktop">Desktop-Programm</string><string name="mail">E-Mail (Desktop)</string></resources>
+<resources><string name="desktop">Desktop-Programm</string><string name="mail">E-Mail (Desktop)</string><string name="app">Eine App</string><string name="enable">%1$s möchte Bluetooth einschalten</string>
+<string name="discoverable">%1$s möchte Bluetooth einschalten und diesen Rechner für andere Geräte %2$d Sekunden lang sichtbar machen</string>
+<string name="allow">Zulassen</string><string name="deny">Ablehnen</string></resources>

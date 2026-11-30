@@ -3,7 +3,7 @@
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
 #   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
-#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
+#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
@@ -125,6 +125,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-input; if bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; exit 1; fi   # game controllers (uinput) via EventHub/InputReader
   T0=$(date +%s); O=$LOGD/smoke-hw       # sensors, display rotation, location, Wi-Fi with fake services (hwfake.py) on a private bus
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O > $O.txt 2>&1; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-bt       # Bluetooth with a fake BlueZ (btfake.py) on a private bus
+  if bash $TREE/broker/bt.sh $TREE $O > $O.txt 2>&1; then echo "bt       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "bt       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-iso      # isolated processes: what they reach, with and without Landlock
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O > $O.txt 2>&1; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-modules  # what the broker loads for a simple app, module events, life cycle

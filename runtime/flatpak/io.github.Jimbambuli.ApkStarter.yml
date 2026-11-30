@@ -21,6 +21,8 @@ finish-args:
   # media sessions of the apps as players of the desktop
   - --own-name=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.*
   - --system-talk-name=org.freedesktop.NetworkManager
+  # Bluetooth (the broker, over D-Bus; no --allow=bluetooth: neither it nor the apps open Bluetooth sockets)
+  - --system-talk-name=org.bluez
   # sensors (light, proximity, orientation); the position comes from the location portal
   - --system-talk-name=net.hadess.SensorProxy
 modules:

@@ -1,0 +1,66 @@
+package android.bluetooth;
+public interface IBluetooth extends android.os.IInterface {
+    java.util.List<android.os.ParcelUuid> getUuids(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean setName(String name, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    String getName(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getNameLengthForAdvertise(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getScanMode(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int setScanMode(int mode, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    long getDiscoverableTimeout(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int setDiscoverableTimeout(long timeout, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean startDiscovery(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean cancelDiscovery(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean isDiscovering(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getAdapterConnectionState() throws android.os.RemoteException;
+    int getProfileConnectionState(int profile, android.content.AttributionSource source) throws android.os.RemoteException;
+    java.util.List<BluetoothDevice> getBondedDevices(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean createBond(BluetoothDevice device, int transport, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean createBondOutOfBand(BluetoothDevice device, int transport, OobData p192Data, OobData p256Data, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean cancelBondProcess(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean removeBond(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getBondState(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean isBondingInitiatedLocally(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getConnectionState(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    String getRemoteName(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getRemoteType(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    String getRemoteAlias(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int setRemoteAlias(BluetoothDevice device, String name, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getRemoteClass(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    java.util.List<android.os.ParcelUuid> getRemoteUuids(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean fetchRemoteUuids(BluetoothDevice device, int transport, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getBatteryLevel(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getMaxConnectedAudioDevices(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean setPin(BluetoothDevice device, boolean accept, int len, byte[] pinCode, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    boolean setPairingConfirmation(BluetoothDevice device, boolean accept, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getPhonebookAccessPermission(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getMessageAccessPermission(BluetoothDevice device, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    void logL2capcocServerConnection(BluetoothDevice device, int port, boolean isSecured, int result, long socketCreationTimeMillis, long socketCreationLatencyMillis, long socketConnectionTimeMillis, long timeoutMillis) throws android.os.RemoteException;
+    IBluetoothSocketManager getSocketManager() throws android.os.RemoteException;
+    void logL2capcocClientConnection(BluetoothDevice device, int port, boolean isSecured, int result, long socketCreationTimeNanos, long socketCreationLatencyNanos, long socketConnectionTimeNanos) throws android.os.RemoteException;
+    boolean isMultiAdvertisementSupported() throws android.os.RemoteException;
+    boolean isOffloadedFilteringSupported() throws android.os.RemoteException;
+    boolean isOffloadedScanBatchingSupported() throws android.os.RemoteException;
+    boolean isActivityAndEnergyReportingSupported() throws android.os.RemoteException;
+    boolean isLe2MPhySupported() throws android.os.RemoteException;
+    boolean isLeCodedPhySupported() throws android.os.RemoteException;
+    boolean isLeExtendedAdvertisingSupported() throws android.os.RemoteException;
+    boolean isLePeriodicAdvertisingSupported() throws android.os.RemoteException;
+    boolean isLeAudioSupported() throws android.os.RemoteException;
+    boolean isLeAudioBroadcastSourceSupported() throws android.os.RemoteException;
+    boolean isLeAudioBroadcastAssistantSupported() throws android.os.RemoteException;
+    int isDistanceMeasurementSupported(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getLeMaximumAdvertisingDataLength() throws android.os.RemoteException;
+    int getOffloadedTransportDiscoveryDataScanSupported(android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    android.os.IBinder getBluetoothGatt() throws android.os.RemoteException;
+    android.os.IBinder getBluetoothScan() throws android.os.RemoteException;
+    android.os.IBinder getProfile(int profile) throws android.os.RemoteException;
+    boolean isLeCocSocketOffloadSupported(android.content.AttributionSource source) throws android.os.RemoteException;
+    boolean isRfcommSocketOffloadSupported(android.content.AttributionSource source) throws android.os.RemoteException;
+    android.os.IBinder getBluetoothAdvertise() throws android.os.RemoteException;
+    android.os.IBinder getDistanceMeasurement() throws android.os.RemoteException;
+    EncryptionStatus.InnerParcel getEncryptionStatus(BluetoothDevice device, android.content.AttributionSource source, int transport) throws android.os.RemoteException;
+    boolean isConnected(BluetoothDevice device, android.content.AttributionSource source, int transport) throws android.os.RemoteException;
+    abstract class Stub extends android.os.Binder implements IBluetooth {
+        public android.os.IBinder asBinder() { return this; }
+    }
+}
