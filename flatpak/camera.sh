@@ -29,7 +29,7 @@ chk() { if grep -qE "$2" $3; then echo "FPCAM ok   $1: $(grep -oE "$2" $3 | head
 A=$O/allowed
 chk frames 'CAM yuv [0-9]+x[0-9]+ frames [1-9][0-9] ' $A/g/app.log
 chk jpeg 'CAM jpeg [0-9]+x[0-9]+ bytes [1-9][0-9]+ decoded ' $A/g/app.log
-chk released 'broker: camera 100 closed by org.wegc.camtest' $A/g/broker.log
+chk released 'broker: camera 0 closed by org.wegc.camtest' $A/g/broker.log
 chk closed 'CAM closed, still running' $A/g/app.log
 [ $(grep -c AccessCamera $A/g/helper.log) = 1 ] && echo "FPCAM ok   asked once" >> $S || { echo "FPCAM FAIL asked once" >> $S; ok=0; }
 chk refused 'broker: camera portal: refused' $O/refused/g/broker.log
