@@ -10,12 +10,12 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P); export PARTS=${*:-survive double idle guard portal update boot ready entry}
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null; mkdir -p $RUN/xdg $RUN/home/.config $RUN/fs; chmod 700 $RUN/xdg; R=$O/summary.txt; : > $R
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config XDG_CACHE_HOME=$RUN/home/.cache
-export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # of the instances the portal starts: never the machine's own
 export LANG=C.UTF-8 WEGC_HOME=$RUN/w T O F R RUN W=$RUN/w WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_AUTOSTART= WEGC_STARTER_APK=/nonexistent
 mkdir -p $W; cp $T/broker/mod.apk $W/; cat > $RUN/inner.sh <<'IN'
 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=$!
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc
 P=org.wegc.mod L=$W/run/apps/org.wegc.mod.log
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS   # of the instances the portal starts: never the machine's own
 portal() { /usr/libexec/flatpak-portal > $O/portal.log 2>&1 & PP=$!; sleep 1; }; portal
 cli() { FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh "$@"; }
 box() { WEGC_RUN=$W/run WEGC_REG=$W/reg WEGC_AM_URL=$1 FP_COMMAND=wegc-box bash $F/fprun.sh am $P 1 >> $O/am.txt 2>&1; }

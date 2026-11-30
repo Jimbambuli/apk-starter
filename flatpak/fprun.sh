@@ -1,14 +1,14 @@
 #!/bin/bash
 # fprun.sh ROLE ARGS... : box.sh ROLE inside the installed Flatpak; for the test scripts: WEGC_BOX="bash flatpak/fprun.sh"
 #   (broker/gui.sh, broker/sys.sh). Passes the WEGC_* run settings but not the tree paths (inside: /app/wegc), the run
-#   dirs as --filesystem, a test system bus (WEGC_SYSTEM_BUS) as the host system bus (Flatpak proxies it), the test
+#   dirs as --filesystem, a test system bus (WEGC_SYSTEM_BUS, default the private session bus: never the machine's own) as the host system bus (Flatpak proxies it), the test
 #   sound socket (WEGC_PULSE) as PULSE_SERVER; starts flatpak-portal on the session bus when it is missing (private
 #   test buses have no service activation). env FP_REF (default io.github.Jimbambuli.ApkStarter//test099),
 #   FP_COMMAND (default wegc-box; apk-starter: the command line, FP_PORTAL=1), FP_FILESYSTEMS (more dirs)
 a=(--user --die-with-parent --command=${FP_COMMAND:-wegc-box})
 # flatpak run passes the environment on: not the host tree's paths (inside: /app/wegc) nor what is translated below
 unset WEGC_A WEGC_S WEGC_B WEGC_J WEGC_N WEGC_BIO WEGC_DGT WEGC_TREE WEGC_BOX WEGC_CLI WEGC_STARTER_APK
-SB=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus} PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE
+SB=${WEGC_SYSTEM_BUS:-$DBUS_SESSION_BUS_ADDRESS} PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE
 D="$WEGC_RUN $WEGC_REG"   # in one mount, as in the app's own data dir (box-flatpak.sh makes hard links between them)
 [ -n "$WEGC_REG" ] && [ "$(dirname "$WEGC_RUN")" = "$(dirname "$WEGC_REG")" ] && D=$(dirname "$WEGC_REG")
 for p in $D "$WEGC_OUT" "$WEGC_DESKTOP_DATA" "$WEGC_HOME" "$WEGC_DEXOPT" $FP_FILESYSTEMS; do [ -d "$p" ] && a+=("--filesystem=$p"); done

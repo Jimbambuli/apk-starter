@@ -83,6 +83,13 @@ final class Try {
         // what has to work
         out.append("need-apk-read=").append(call(257, -100, b.getString("apk"), RD, 0) >= 0).append('\n');
         out.append("need-memfd=").append(call(319, "x", 1) >= 0).append(" need-pair=").append(call(53, 1, 1, 0, new byte[8]) >= 0).append(" need-kill-own=").append(call(62, Process.myPid(), 0) >= 0).append('\n');
+        // natives that are loaded on first use (audio_sys.c), here confined already
+        String c;
+        try {
+            c = String.valueOf(new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos().length > 0);
+            android.media.MediaCodec.createDecoderByType("audio/mp4a-latm").release();
+        } catch (Throwable t) { c = t.toString(); }
+        out.append("need-codecs=").append(c).append('\n');
         // own descriptors: none of a directory, of the app's files, or of a Unix socket path that is not its own
         StringBuilder fds = new StringBuilder();
         for (int i = 0; i < 1024; i++) {
