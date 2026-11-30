@@ -41,13 +41,13 @@ def arg(call, prefix):
 
 def test_cache_names_match_art():
     """Spelled exactly like ART logs them in the Flatpak (rundgang/startzeit-2026-11-01)."""
-    p = Paths(Path("/d"), Path("/home/marcel/.var/app/X/cache"), Path("/app"))
-    cache = "/home/marcel/.var/app/X/cache/art/x86_64/"
+    p = Paths(Path("/d"), Path("/home/user/.var/app/X/cache"), Path("/app"))
+    cache = "/home/user/.var/app/X/cache/art/x86_64/"
     assert str(dexopt.cache_file(p, dexopt.boot_image(p))) == cache + "app@lib@art@..@java@dex@art@oat@boot.art"
     assert str(dexopt.cache_file(p, dexopt.jar(p, "api-impl.jar"))) == \
         cache + "app@lib@art@..@java@dex@android_translation_layer@api-impl.jar@classes.dex"
-    assert str(dexopt.cache_file(p, "/home/marcel/c/launch/org.jw.jwlibrary.mobile.apk")) == \
-        cache + "home@marcel@c@launch@org.jw.jwlibrary.mobile.apk@classes.dex"
+    assert str(dexopt.cache_file(p, "/home/user/c/launch/org.jw.jwlibrary.mobile.apk")) == \
+        cache + "home@user@c@launch@org.jw.jwlibrary.mobile.apk@classes.dex"
     assert dexopt.app_context(p) == ("PCL[/app/lib/art/../java/dex/android_translation_layer/ghax.jar];"
                                      "PCL[/app/lib/art/../java/dex/android_translation_layer/api-impl.jar]")
 
