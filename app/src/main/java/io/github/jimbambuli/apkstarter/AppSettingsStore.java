@@ -30,6 +30,16 @@ final class AppSettingsStore {
         call("put", pkg, b);
     }
 
+    /** The Android services are kept ready, also with nothing to do (they start with the desktop session); null: not here. */
+    Boolean background(String starter) {
+        Bundle b = call("get", starter, null);
+        return b == null ? null : (Boolean) (b.getString("background") != null);
+    }
+
+    void background(String starter, boolean on) {
+        put(starter, "background", on ? "1" : null);
+    }
+
     /** Adds or removes the menu entry; whether there is one then (null: the desktop asks the user, or it is not known). */
     Boolean menu(String pkg, boolean on) {
         Bundle b = new Bundle();

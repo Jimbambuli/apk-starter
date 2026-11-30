@@ -10,6 +10,9 @@
     <string name="sort_started">Последний запуск</string>
     <string name="get_apps">Получить приложения (Aurora Store)</string>
     <string name="setup_microg">Настроить microG…</string>
+    <string name="background_menu">Службы Android…</string>
+    <string name="background">Держать службы Android наготове в фоне</string>
+    <string name="background_hint">Приложения запускаются быстрее; постоянно требуется немного больше памяти.</string>
     <string name="about">О приложении APK Starter</string>
     <string name="about_text">Запускайте приложения Android на рабочем столе Linux.\nGPL-3.0-or-later. Эта программа поставляется без каких-либо гарантий.</string>
     <string name="empty">Получайте приложения через Aurora Store или откройте файл APK, они запускаются как обычные программы.</string>
