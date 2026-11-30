@@ -9,7 +9,7 @@ TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
   (cd $X && HOME=$C/home $C/bin/repo manifest -r -o -)   # pinned revision of every project
-  hashfiles aosp data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt
+  hashfiles aosp data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt data/boot-image-classes.txt
 }
 # Bring the tree to "HEAD + our series" per project, rewriting only files that differ (keeps mtimes -> no needless rebuild).
 # Projects another branch's series patched ($C/aosp-patched-projects, kept on the build machine) go back to HEAD.
@@ -42,10 +42,35 @@ build() {
   local HX=$X/out/host/linux-x86 PO=$X/out/target/product/generic_x86_64 I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
     $OUT/system/usr/keylayout $OUT/system/usr/keychars $OUT/system/lib64 $OUT/system/bin
-  $cp $HX/lib64 $HX/framework $HX/com.android.i18n $HX/com.android.tzdata $OUT/art/
-  $cp $HX/bin/dalvikvm64 $OUT/art/bin/
+  # of the host output only what the processes use: the programs, the libraries they and we load by name, and those these need
+  mkdir -p $OUT/art/{lib64,framework}
+  $cp $HX/com.android.i18n $HX/com.android.tzdata $OUT/art/
+  $cp $HX/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar $OUT/art/framework/
+  $cp $HX/bin/{dalvikvm64,dex2oat64,idmap2} $OUT/art/bin/
+  local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
+    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
+  for l in $OUT/art/bin/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
+  set -- $want
+  while [ $# -gt 0 ]; do
+    if [ -f $HX/lib64/$1 ] && [ ! -e $OUT/art/lib64/$1 ]; then
+      $cp -L $HX/lib64/$1 $OUT/art/lib64/
+      set -- "$@" $(readelf -d $HX/lib64/$1 | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+    fi
+    shift
+  done
+  chmod u+w $OUT/art/bin/* $OUT/art/lib64/*; strip --strip-unneeded $OUT/art/bin/* $OUT/art/lib64/*
+  # the boot image is made on the user's computer (box.sh bootimage) from this profile: our classes, Android's methods
+  local prof=$(mktemp -d) j args=()
+  { cat $X/art/build/boot/boot-image-profile.txt $X/frameworks/base/boot/boot-image-profile.txt | grep -v '^L'; cat $R/data/boot-image-classes.txt; } > $prof/all.txt
   $cp $I/frameworks/base/framework-minus-apex/android_common/aligned/framework.jar $PO/system/framework/{framework-res.apk,ext.jar,services.jar} $OUT/system/framework/
   awk '$2 != ""' $R/data/bootjar-paths.txt | while read n p; do $cp $I/${p#./} $OUT/system/framework/bootjars/$n.jar; echo $n; done > $OUT/system/framework/bootjars.txt
+  for j in $(ls $OUT/art/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar) $OUT/system/framework/{framework,ext}.jar \
+      $(sed "s|.*|$OUT/system/framework/bootjars/&.jar|" $OUT/system/framework/bootjars.txt); do args+=(--apk=$j --dex-location=$(basename $j)); done
+  $HX/bin/profman --output-profile-type=boot --create-profile-from=$prof/all.txt "${args[@]}" --reference-profile-file=$OUT/art/boot.prof 2> $prof/log
+  grep -c 'Could not find\|Failed to find' $prof/log || true   # of lines for classes and methods this build does not have
+  test -s $OUT/art/boot.prof
+  weg $prof
+  echo ${KEY[aosp]} > $OUT/art/key
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
   $cp $PO/system/build.prop $OUT/system/
@@ -55,13 +80,12 @@ build() {
   for a in DocumentsUI ExternalStorageProvider PermissionController IntentResolver; do $cp $PO/system/priv-app/$a/$a.apk $OUT/system/priv-app/; done
   # device configuration of DocumentsUI (static resource overlay, vendor/weg-c/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/WegcDocumentsUIOverlay.apk $OUT/system/product/overlay/
-  $cp $HX/bin/idmap2 $OUT/art/bin/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)
   mkdir -p $OUT/system/usr/idc
   $cp $X/frameworks/base/data/keyboards/*.kl $OUT/system/usr/keylayout/
   $cp $X/frameworks/base/data/keyboards/*.kcm $OUT/system/usr/keychars/
   $cp $X/frameworks/base/data/keyboards/*.idc $OUT/system/usr/idc/
-  ln -s ../../system $OUT/art/bin/system   # libinput finds them on the host at <executable dir>/system/usr (no ANDROID_ROOT)
+  ln -s ../../system $OUT/art/bin/system   # libinput finds them on the host at <executable dir>/system/usr (no ANDROID_ROOT); in box.sh's sandbox /apex/system
   $cp $(ls $X/external/icu/icu4c/source/stubdata/icudt*l.dat | head -1) $OUT/system/icu/icudt.dat
   # compile-time classes (incl. @hide) and tools for our Java components
   $cp $I/frameworks/base/framework-minus-apex/android_common/combined/framework.jar $OUT/sdk/framework-classes.jar
