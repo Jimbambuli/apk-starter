@@ -49,6 +49,11 @@
     <string name="installed_app">%1$s installed</string>
     <string name="cannot_install">Cannot install %1$s: %2$s</string>
     <string name="missing_split">%1$s needs additional parts (split APKs) that are missing. Install the complete app (.apks, .xapk, .apkm or all split files together).</string>
+    <string name="uninstall_q">Uninstall %1$s?</string>
+    <string name="uninstall_text">The app and its data are removed.</string>
+    <string name="uninstall_ok">Uninstall</string>
+    <string name="uninstalled_app">%1$s uninstalled</string>
+    <string name="cannot_uninstall">Cannot uninstall %1$s: %2$s</string>
     <string name="cannot_start">Cannot start %1$s</string>
     <string name="setting_up">Downloading…</string>
     <string name="cannot_setup">Cannot set up %1$s: %2$s</string>

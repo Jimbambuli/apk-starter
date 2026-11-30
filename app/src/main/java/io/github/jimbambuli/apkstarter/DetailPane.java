@@ -61,7 +61,7 @@ final class DetailPane {
         buttons.addView(start);
         MaterialButton uninstall = new MaterialButton(a, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
         uninstall.setText(R.string.uninstall);
-        uninstall.setOnClickListener(v -> a.startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + app.pkg()))));
+        uninstall.setOnClickListener(v -> a.uninstall(app.pkg(), app.label()));
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
         gap.setMarginStart(px(8));
         buttons.addView(uninstall, gap);
