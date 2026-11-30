@@ -989,7 +989,8 @@ final class Am {
             IApplicationThread t = PROCS.get(s.proc);
             if (t == null) return false;
             report("finishActivity", token);
-            TOKENS.remove(token);
+            Start gone = TOKENS.remove(token);
+            if (gone != null && !gone.paused) LAST_ACTIVE.put(gone.uid, SystemClock.elapsedRealtime());   // finished from the foreground
             ClientTransaction ct = new ClientTransaction(t);
             ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, true));
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }

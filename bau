@@ -3,7 +3,7 @@
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
 #   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
-#   camera (Camera2, MediaRecorder), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), isolated processes (iso), choosers and desktop targets (share), WebView (web), runtime
+#   camera (Camera2, camera1, MediaRecorder, the sound server socket), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), isolated processes (iso), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
@@ -31,7 +31,7 @@ mkdir -p $STORE $LOGD $BUILD
 
 hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum); }
 
-# build host slots: lauf.lock.1-4, each <= 4 cores; held only while building
+# build machine slots: lauf.lock.1-4, each <= 4 cores; held only while building
 declare -a HELD=()
 take_slots() {
   while [ ${#HELD[@]} -lt $1 ]; do
