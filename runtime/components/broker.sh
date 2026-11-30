@@ -26,7 +26,7 @@ build() {
     $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
   mv $W/classes.dex $OUT/broker.dex
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/zygote.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
   # core_jni_helpers.h, built as the tree builds host code (its clang, libc++) against the tree's libziparchive
   local CL=$X/prebuilts/clang/host/linux-x86/clang-r563880c SJ=$W/strictjar   # ClangDefaultVersion (build/soong/cc/config/global.go)
@@ -38,7 +38,7 @@ build() {
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
-  mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/zygote.c
+  mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c   # getuid() of isolated processes, of all in a Flatpak
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
@@ -51,6 +51,8 @@ build() {
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
   # keyboard focus as the broker sees it: Wayland proxy per app process, reading the compositor's wl_keyboard events along
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
+  # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
   # codec side of app processes: MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives (FFmpeg, VA-API), output to
   # the window layer's Surfaces (EGL/GLES, dmabuf import); ANativeWindow from AOSP's nativewindow headers
   local NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)="
@@ -77,12 +79,14 @@ build() {
   local CI="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__REMOVED_IN(x)= -D__ANDROID_API__=10000 -I$W/cinc -I$CAMMD/include -I$X/system/media/private/camera/include -I$NW/nativewindow/include -I$NW/nativebase/include -I$NW/arect/include -I$X/system/core/libcutils/include -I$X/system/core/libsystem/include"
   cc -O2 -fPIC -w $CI -c -o $W/camera_metadata.o $CAMMD/src/camera_metadata.c
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
-    $(pkg-config --cflags libavformat libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c $W/camera_metadata.o \
+    -o $OUT/libwegc_camsvc.so $R/broker/jni/camera_svc.c $W/camera_metadata.o -l:libpipewire-0.3.so.0 -lpthread
+  cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
+    $(pkg-config --cflags libavformat libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c \
     -l:libpipewire-0.3.so.0 $(pkg-config --libs libavformat libavcodec libswscale libavutil) -lpthread
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,audio_stream.h,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do

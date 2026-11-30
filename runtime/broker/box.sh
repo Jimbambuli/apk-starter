@@ -10,7 +10,7 @@
 #                            at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE, WAYLAND_DISPLAY: the directory of the app's
 #                            compositor proxies. Isolated processes (android:isolatedProcess, e.g. Chromium's renderers) are
 #                            confined further inside it (jni/seal.h)
-# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera), WEGC_SYSFS (tests)
+# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PULSE (sound server), WEGC_PIPEWIRE (camera), WEGC_SYSFS (tests)
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
@@ -68,6 +68,7 @@ if [ -n "$WEGC_BIO" ]; then
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
+[ "$role" = zygote ] && CORE=$CORE,android.net.LocalSocketImpl
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # the VM command line of every role (CP, args, NBO: per role)
 vm() { VM=($A/bin/dalvikvm64 -Xmx512m "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
@@ -145,10 +146,11 @@ case $role in
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     # CA certificates of the AOSP tree where conscrypt and the network security config look first (updatable apex dir)
     ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
-    # sound: the desktop's PulseAudio-protocol socket (PipeWire: pipewire-pulse), as Flatpak's --socket=pulseaudio;
-    # only when the launcher names it (WEGC_PULSE), never guessed from the environment
-    [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE /run/wegc/pulse/native --setenv PULSE_SERVER unix:/run/wegc/pulse/native
+    # sound: the app's own socket to the desktop's PulseAudio-protocol server (PipeWire: pipewire-pulse), kept by the broker
+    # (probe.Pulse: RECORD_AUDIO, no server administration); only when the launcher names a server (WEGC_PULSE), never guessed
+    [ -n "$WEGC_APP_PULSE" ] && ex+=(--bind $WEGC_APP_PULSE /run/wegc/pulse --setenv PULSE_SERVER unix:/run/wegc/pulse/native
       --setenv SDL_AUDIODRIVER pulseaudio --setenv SDL_AUDIO_DRIVER pulseaudio)   # OpenSL ES (SDL), SDL of apps: no PipeWire socket here
+    ex+=(--unsetenv WEGC_PULSE)
     # only the compositor socket of the desktop
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   *) echo "box.sh: role?"; exit 2;;

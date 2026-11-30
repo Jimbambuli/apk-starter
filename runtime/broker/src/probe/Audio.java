@@ -75,6 +75,7 @@ final class Audio extends android.media.IAudioService.Stub {
     public int getRingerModeInternal() { return AudioManager.RINGER_MODE_NORMAL; }
     public int getMode() { return AudioManager.MODE_NORMAL; }
     public boolean isSpeakerphoneOn() { return false; }
+    public boolean isCameraSoundForced() { return false; }   // config_camera_sound_forced
     public boolean isBluetoothScoOn() { return false; }
     public boolean isBluetoothA2dpOn() { return false; }
     public int getUiSoundsStreamType() { return AudioManager.STREAM_SYSTEM; }

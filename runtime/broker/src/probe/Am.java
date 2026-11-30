@@ -46,6 +46,7 @@ final class Am {
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
+        volatile boolean paused;   // activityPaused was the last word (not before its first resume)
         long resumedAt;       // activityResumed (uptime ms), 0 while paused: "dumpsys activity top" takes the newest
         volatile boolean died; // its process ended (processDied): the record is gone, as ActivityRecord after appDied
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
@@ -481,6 +482,11 @@ final class Am {
                 ActiveServices.Sr r = (ActiveServices.Sr) token;
                 Services.Notifications.post(r.pkg.name, r.pkg.uid, null, id, n);
             }
+            if (token instanceof ActiveServices.Sr) {
+                ActiveServices.Sr r = (ActiveServices.Sr) token;
+                if (r.foreground && id == 0) LAST_ACTIVE.put(r.pkg.uid, SystemClock.elapsedRealtime());
+                r.foreground = id != 0;
+            }
         }
 
         // broadcasts (BroadcastQueue)
@@ -867,6 +873,8 @@ final class Am {
             TOKENS.values().removeIf(x -> { boolean m = x == s || (x.uid == s.uid && x.proc.equals(s.proc)); if (m) gone.add(x); return m; });
         }
         if (ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid)) Wifi.gone(s.uid);
+        IBinder cam = Broker.SERVICES.get("media.camera");
+        if (cam != null) ((Camera.Service) cam).processDied(s.pid);
         s.died = true;
         for (Start x : gone) x.died = true;
         PUBLISHED.values().removeIf(h -> h.provider == null || !h.provider.asBinder().isBinderAlive());
@@ -874,6 +882,22 @@ final class Am {
         D.log("broker: process " + s.proc + " pid " + s.pid + " uid " + s.uid + " ended (exit " + exitCode + ")"
                 + (c != null ? " after a crash" : "") + ", " + gone.size() + " activity record(s) removed");
         if (c != null && s.codePkg == null) crashNotice(s.pkg.name, c);
+    }
+    static final Map<Integer, Long> LAST_ACTIVE = new ConcurrentHashMap<>();
+    /** One of the uid's activities is resumed or on its way there. */
+    static boolean uidResumed(int uid) { return TOKENS.values().stream().anyMatch(s -> s.uid == uid && !s.died && !s.paused); }
+    /** UidRecord not idle (ActivityManagerConstants.BACKGROUND_SETTLE_TIME after the foreground): a resumed activity or a
+     *  foreground service, now or within the last minute. */
+    static boolean uidActive(int uid) {
+        Long t = LAST_ACTIVE.get(uid);
+        return uidResumed(uid) || ActiveServices.foreground(uid) || (t != null && SystemClock.elapsedRealtime() - t < backgroundSettleTime());
+    }
+    /** The developer settings' activity_manager_constants, as ActivityManagerConstants reads it. */
+    static long backgroundSettleTime() {
+        String c = settings != null ? settings.global("activity_manager_constants") : null;
+        for (String kv : c != null ? c.split(",") : new String[0])
+            if (kv.startsWith("background_settle_time=")) try { return Long.parseLong(kv.substring(23).trim()); } catch (NumberFormatException e) { /* default */ }
+        return 60 * 1000;
     }
     /** AppErrors' crash dialog text (framework-res aerr_application: "%1$s has stopped") with the exception as body. */
     static void crashNotice(String pkg, android.app.ApplicationErrorReport.ParcelableCrashInfo c) {
@@ -912,9 +936,9 @@ final class Am {
                     + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
         }
         public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); }
-        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) s.resumedAt = SystemClock.uptimeMillis(); }
+        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = false; } }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
-        public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) s.resumedAt = 0; }
+        public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); } }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
@@ -965,7 +989,8 @@ final class Am {
             IApplicationThread t = PROCS.get(s.proc);
             if (t == null) return false;
             report("finishActivity", token);
-            TOKENS.remove(token);
+            Start gone = TOKENS.remove(token);
+            if (gone != null && !gone.paused) LAST_ACTIVE.put(gone.uid, SystemClock.elapsedRealtime());   // finished from the foreground
             ClientTransaction ct = new ClientTransaction(t);
             ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, true));
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
