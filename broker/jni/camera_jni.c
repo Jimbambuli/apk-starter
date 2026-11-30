@@ -7,6 +7,9 @@
  *     FFmpeg has them) into the container on the app's file descriptor.
  */
 #include "camera.h"
+#include <linux/dma-buf.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <spa/buffer/meta.h>
 #include <spa/param/buffers.h>
 #include <libavcodec/avcodec.h>
@@ -253,11 +256,11 @@ struct jpeg_blob { uint16_t jpeg_blob_id; uint32_t jpeg_size; };   /* camera3_jp
 
 /* during onFrame: the current frame into one Surface of the request, as the HAL fills a stream buffer:
  * dequeueBuffer, write, timestamp, queueBuffer. The buffer memory: the host BufferQueue (layoutlib's hostgraphics,
- * frameworks-base-0008, -0012) has GraphicBuffers of the default size whose pixels are ANativeWindowBuffer.reserved[0]
- * (no gralloc mapping on the host): RGBA, or 4:2:0 as GraphicBuffer.h lays it out (Y then CrCb; YV12: Y, Cr, Cb). BLOB: JPEG with the camera3 blob trailer at the end of a square RGBA buffer of
+ * frameworks-base-0008, -0012, -0013) has GraphicBuffers of the default size whose pixels are ANativeWindowBuffer.reserved[0]
+ * (no gralloc mapping on the host; a handle: the mapping of a dmabuf): RGBA, or 4:2:0 as GraphicBuffer.h lays it out (Y then CrCb; YV12: Y, Cr, Cb). BLOB: JPEG with the camera3 blob trailer at the end of a square RGBA buffer of
  * jpegBufferSize (ImageReader reads it as width * height * 4 bytes, usingRGBAOverride); RGBA/RGBX/BGRA: scaled. Returns 0,
  * or <0 (format not built, no buffer: the frame's buffer is lost for this target) */
-static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint quality, jint orientation, jint jpegBufferSize, jlong ts) {
+static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint quality, jint orientation, jint jpegBufferSize, jint transform, jlong ts) {
     (void)k;
     struct cap *c = h ? ((struct cam *)(intptr_t)h)->app : NULL;
     ANativeWindow *w = anw_of(e, surface);
@@ -277,9 +280,11 @@ static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint qualit
     }
     w->perform(w, NATIVE_WINDOW_SET_DEQUEUE_TIMEOUT, (int64_t)200000000);   /* a consumer holding every buffer: drop */
     if ((r = w->dequeueBuffer(w, &b, &fence)) != 0 || !b || !b->reserved[0]) { r = r ? r : -ENOMEM; goto out; }
-    if (fence >= 0) close(fence);
+    if (fence >= 0) { struct pollfd p = {fence, POLLIN, 0}; poll(&p, 1, 1000); close(fence); }
+    struct dma_buf_sync sync = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
+    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
     uint8_t *px = b->reserved[0];
-    int stride = b->width;   /* the host GraphicBuffer: w * h pixels (getStride() == width; its stride field stays unset) */
+    int stride = b->stride;
     size_t bytes = (size_t)stride * b->height * 4;
     if (fmt == HAL_PIXEL_FORMAT_BLOB) {
         AVPacket *p = encode_jpeg(c, jw, jh, quality, orientation);
@@ -304,14 +309,25 @@ static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint qualit
         uint8_t *dst[4] = {px}; int ls[4] = {stride * 4};
         r = scale_to(c, pix, b->width, b->height, dst, ls);
     }
+    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
     if (r == 0) {
         native_window_set_buffers_timestamp(w, ts);
+        native_window_set_buffers_transform(w, transform);
         r = w->queueBuffer(w, b, -1);
     } else if (w->cancelBuffer) w->cancelBuffer(w, b, -1);
 out:
     anw_put(w);
     if (r) LOG("deliver to surface format %#x: %d", fmt, r);
     return r;
+}
+
+static jint pwDeliverSized(JNIEnv *e, jclass k, jlong h, jobject surface, jint w, jint hh, jint transform, jlong ts) {
+    ANativeWindow *win = anw_of(e, surface);
+    if (!win) return -EINVAL;
+    native_window_set_buffers_dimensions(win, w, hh);
+    anw_put(win);
+    return pwDeliver(e, k, h, surface, 90, 0, 0, transform, ts);
 }
 
 /* the current frame as RGBA (w x h) into a direct buffer: the GL path of the provider (SurfaceView) */
@@ -362,7 +378,7 @@ static jboolean pwIsEglWindow(JNIEnv *e, jclass k, jobject surface) {
 
 static const JNINativeMethod cap_methods[] = {
     {"nStart", "(JIIIIIIILjava/lang/Object;)Z", (void *)pwStart}, {"nStop", "(J)V", (void *)pwStop},
-    {"nDeliver", "(JLandroid/view/Surface;IIIJ)I", (void *)pwDeliver}, {"nFrameRgba", "(JLjava/nio/ByteBuffer;II)I", (void *)pwFrameRgba},
+    {"nDeliver", "(JLandroid/view/Surface;IIIIJ)I", (void *)pwDeliver}, {"nDeliverSized", "(JLandroid/view/Surface;IIIJ)I", (void *)pwDeliverSized}, {"nFrameRgba", "(JLjava/nio/ByteBuffer;II)I", (void *)pwFrameRgba},
     {"nFrameYuv", "(J[BIII)I", (void *)pwFrameYuv}, {"nJpeg", "(JIIII)[B", (void *)pwJpeg},
     {"nIsEglWindow", "(Landroid/view/Surface;)Z", (void *)pwIsEglWindow},
 };
