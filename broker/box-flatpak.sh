@@ -12,10 +12,14 @@
 # descriptors that bwrap leaves open in a sub-sandbox (--expose-pids: /run/.userns): not for the app
 [ -n "$IN" ] && [ $role != dexopt ] && for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 5 ] && [ $n != 6 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done
 ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digitalis' fixed paths, AOSP CA store (manifest)
+# The portal (flatpak-portal.c) numbers the descriptors it adds (exposed paths) from the highest one forwarded upwards, over
+# others it has meanwhile opened there (its --env-fd: "Not an open file descriptor", depending on what else it has open);
+# with a high one forwarded too, they cannot meet.
+HIGH=--forward-fd=200
 # spawn SOCK CTL FLAG... : this role again in a portal sub-sandbox (jni/spawn.c: fd 5, fd 6; dies with the broker)
 spawn() {
-  local sock=$1 ctl=$2 v; shift 2
-  local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 "$@")
+  local sock=$1 ctl=$2 v; shift 2; exec 200< /dev/null
+  local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 $HIGH "$@")
   [ $ctl != - ] && fs+=(--forward-fd=6)
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
   exec $B/spawn $sock $ctl flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
@@ -89,9 +93,9 @@ case $role in
     if [ -z "$IN" ]; then
       for i in "${FDS[@]}"; do fs+=(--forward-fd=$i); done
       for v in $(compgen -e | grep '^WEGC_'); do fs+=("--env=$v=${!v}"); done
-      exec flatpak-spawn --sandbox --watch-bus --no-network "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
+      exec 200< /dev/null flatpak-spawn --sandbox --watch-bus --no-network $HIGH "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
     fi
-    mkdir -p /run/wegc; ln -sfn $t $BI
+    mkdir -p /run/wegc; ln -sfn $t $BI; exec 200<&-
     exec env -i "${DENV[@]}" $B/dexrun $mode "${DEX[@]}";;
   *) echo "box.sh: role?"; exit 2;;
 esac
