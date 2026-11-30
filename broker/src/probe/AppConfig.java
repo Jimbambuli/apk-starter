@@ -23,7 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   debug  debug | full: every start is recorded (Recording)             size   WxH (dp): of its windows; the last one the desktop gave
  *   menu   off: no desktop entry is made when it is installed
  * For the starter app (a system app) and the shell, as a content provider of the system (call()):
- *   get PACKAGE -> the keys, "menu_entry" (boolean; not there: unknown), "preparing" (its code is being compiled)
+ *   get PACKAGE -> the keys, "menu_entry" (boolean; not there: unknown), "preparing" (its code is being compiled), "label"
+ *   (the shell cannot read the APK)
  *   put PACKAGE {KEY: VALUE, null removes}    once PACKAGE {sdk, debug}: the next start only, the app is stopped
  *   session {id} -> package, label, version, installer of a session that waits for the user's answer
  *   menu PACKAGE {on: boolean}   makes or removes the desktop entry
@@ -147,6 +148,7 @@ final class AppConfig extends ContentProvider {
                     for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu"}) r.putString(n, get(pkg, n));
                     Boolean e = DesktopEntries.has(pkg);
                     if (e != null) r.putBoolean("menu_entry", e);
+                    r.putString("label", k.p.applicationInfo.loadLabel(Am.settings.getContext().getPackageManager()).toString());
                     r.putBoolean("preparing", Dexopt.working(pkg));
                     return r;
                 }
