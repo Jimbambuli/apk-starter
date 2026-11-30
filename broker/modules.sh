@@ -5,8 +5,10 @@
 #           a package never started, a process with an activity (and one it is bound to) stays
 #   end     processes without work end, an alarm keeps the broker and starts its app again, then the broker ends and leaves
 #           nothing; a command of apk-starter alone: the broker ends after it
+#   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
+#           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -110,6 +112,39 @@ IN
   timeout 100 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
   chk "the broker ends after a command" "grep -qE 'ended after ([89]|1[0-9]) s' $D/out.txt && ! grep -q '^left' $D/out.txt"
   chk "and starts again" "grep -q 'again rc 0' $D/out.txt && cmp -s $D/list.txt $D/list2.txt"
+}
+
+stands() {
+  local D=$O/stands; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
+  cat > $D/inner.sh <<IN
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=/nonexistent LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+unset DISPLAY PULSE_SERVER WEGC_AUTOSTART
+kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
+for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc
+L=$D/w/run/apps/$P.log E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop
+has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+bash $B/apk-starter install $B/mod.apk
+WEGC_AM_URL=alarm,job WEGC_RUN=$D/w/run WEGC_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
+for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E
+V=\$(grep -o 'broker pid [0-9]*' $D/w/broker.log | grep -o '[0-9]*'); cp $D/w/broker.log $D/broker1.log
+kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
+find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null | sed 's/^/left /'
+python3 -I -c "
+import struct; f='$D/w/run/broker/system/schedule'; b=bytearray(open(f,'rb').read()); n,=struct.unpack_from('<q',b,80); print('framework',n); struct.pack_into('<q',b,80,n+1); open(f,'wb').write(b)"
+bash $B/apk-starter boot; sleep 1; cp $D/w/broker.log $D/broker2.log
+has 20 'manifest $P android.intent.action.BOOT_COMPLETED' \$L; has 45 'job ran 7' \$L
+for i in \$(seq 600); do flock -n $D/w/broker.lock true && break; sleep 0.1; done
+[ -f \$E ] && echo "entry left" || echo "entry gone"
+bash $B/apk-starter stop; kill \$KP; wait
+IN
+  timeout 240 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+  local L=$D/w/run/apps/$P.log
+  chk "autostart entry with the own configuration directory" "grep -q 'Exec=.*apk-starter.* boot' $D/out.txt && grep -q 'autostart entry $D/home/c/autostart' $D/broker1.log"
+  chk "stop ends a broker that hangs" "grep -qE 'stop rc 0 after [5-9] s' $D/out.txt && grep -q 'does not answer, killed' $D/out.txt && ! grep -q '^left' $D/out.txt"
+  chk "another framework.jar: as after a boot (the first is the installation's)" "grep -q 'schedule of another framework' $D/broker2.log && [ \$(grep -c 'manifest $P android.intent.action.BOOT_COMPLETED' $L) = 2 ]"
+  chk "... the alarm is gone" "! grep -q 'alarm fired' $L"
+  chk "... the persisted job runs" "grep -q 'job 7 of $P taken over' $D/broker2.log && grep -q 'MOD job ran 7 ä' $L"
+  chk "the entry goes when nothing stands" "grep -q 'entry gone' $D/out.txt"
 }
 
 for p in $PARTS; do $p & done; wait

@@ -111,8 +111,14 @@ run_broker() {
   [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
   for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
-  [ -f /.flatpak-info ] || exec bash $WEGC_B/box.sh broker
-  bash $WEGC_B/box.sh broker || true
+  bash $WEGC_B/box.sh broker || true   # waited for: its sandbox ends with this process
+}
+
+# one that hangs: the processes that hold its lock (fd 7), and all in its sandbox with them. In a Flatpak they are in another
+# pid namespace and not seen here (flatpak kill)
+kill_broker() {
+  local p=$(find /proc/[0-9]*/fd/7 -lname "$(readlink -f $W)/broker.lock" 2> /dev/null | cut -d/ -f3)
+  [ -z "$p" ] || { echo "apk-starter: the broker does not answer, killed" >&2; kill -9 $p 2> /dev/null || true; }
 }
 
 cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
@@ -145,8 +151,9 @@ case $1 in
   list) start_broker; cmd list;;
   stop)
     exec 8> $W/start.lock; flock 8   # not while one starts
-    if running; then cmd shutdown > /dev/null || true   # its apps end with it (box.sh)
-      for i in $(seq 100); do running || break; sleep 0.1; done; fi
+    if running; then cmd shutdown > /dev/null & c=$!   # its apps end with it (box.sh)
+      for i in $(seq 100); do running || break; [ $i != 50 ] || kill_broker; sleep 0.1; done
+      kill $c 2> /dev/null || true; fi
     running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
   debug)
     echo "broker: $(running && echo running || echo 'not running'); log $W/broker.log"
