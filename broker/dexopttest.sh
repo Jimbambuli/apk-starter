@@ -24,6 +24,9 @@ $CLI list > /dev/null; run 3; maps 3; end 3
 # 4 an install compiles before its result
 $CLI uninstall $P > $O/un-4.txt 2>&1; [ -e $PD ] && echo left || echo gone > $O/gone-4.txt
 $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install-4.txt 2>&1; cat $OAT/state > $O/state-4.txt; run 4; end 4
+# ... an app without code, started while others are compiled: verified first, compiled later
+{ $CLI uninstall $P; $CLI install $T/broker/split.apk $T/broker/split_de.apk; $CLI stop; } > /dev/null 2>&1; find $WEGC_HOME/reg -path '*/oat*' -depth -delete
+run 4b; cp $OAT/state $O/state-4b.txt; waitlog $BL "dexopt: $P speed" 120; end 4b
 # 5 broken files: the app starts
 for b in odex vdex; do head -c 4096 /dev/urandom | dd of=$OAT/x86_64/base.$b conv=notrunc status=none; $CLI list > /dev/null; run 5-$b; end 5-$b; done
 head -c 1000000 /dev/urandom | dd of=$DX/$K/x86_64/boot.art bs=4096 seek=100 conv=notrunc status=none; $CLI list > $O/list-5.txt 2>&1; $CLI list > $O/list-5b.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; end 5-damaged
@@ -71,6 +74,7 @@ chk "forks with image: none refused" "! grep -q 'refused' $O/broker-3.log && ! g
 chk "the app cannot write code or image" "[ \$(grep -c 'SPLIT refused' $O/app-3.log) = 3 ] && ! grep -q 'SPLIT wrote' $O/app-3.log"
 chk "uninstall removes code" "grep -qx gone $O/gone-4.txt"
 chk "install: compiled before its result" "grep -qx Success $O/install-4.txt && grep -qx speed $O/state-4.txt && grep -q 'r-x split_config.de.odex' $O/app-4.log"
+chk "an app without code: verified before its start, compiled later" "grep -q 'dexopt: $P verify, 2 files' $O/broker-4b.log && grep -q 'dexopt: $P speed, 2 files' $O/broker-4b.log && [ \$(grep -n 'dexopt: $P verify' $O/broker-4b.log | cut -d: -f1) -lt \$(grep -n 'zygote of $P uid .* launched' $O/broker-4b.log | head -1 | cut -d: -f1) ] && grep 'SPLIT maps app' $O/app-4b.log | grep -q base.vdex"
 for b in odex vdex art; do chk "broken $b: the app starts" "grep -q 'SPLIT maps app' $O/app-5-$b.log"; done
 chk "an image ART dies of: one failed start, then a new image" "grep -q 'did not start' $O/list-5.txt && grep -q '^$P ' $O/list-5b.txt && grep -q 'boot image .* made' $O/broker-5-damaged.log"
 chk "a removed image is made again" "grep -q 'boot image .* made' $O/broker-5-again.log"
