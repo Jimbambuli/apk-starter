@@ -290,12 +290,12 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             if (was != null) k.runtime = was.runtime;
             if (old != null) { k.priv = old.priv; k.started = old.started; }
             try {
-                pm.scan(k);
+                pm.scan(k, true);
                 if (k.noAbi) throw new PackageManagerException(PackageManager.INSTALL_FAILED_NO_MATCHING_ABIS,
                         "Failed to extract native libraries, res=" + PackageManager.INSTALL_FAILED_NO_MATCHING_ABIS);
             }
             catch (Exception e) {   // not installable after all: nothing of it stays (an update: the old one is gone too)
-                delete(dest); if (old != null) { pm.unpublish(old); pm.saveConf(); }
+                delete(dest); Signers.forget(pkgName); if (old != null) { pm.unpublish(old); pm.saveConf(); }
                 throw e;
             }
             pm.kept.remove(pkgName);
@@ -470,6 +470,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         Pm.Pkg k = pm.byName.get(name);
         if (k == null && !keep && (k = pm.kept.remove(name)) != null) {   // only its data is left
             try { pm.saveConf(); } catch (IOException e) { D.log("broker: packages.conf not written: " + e); }
+            delete(new File(pm.reg, name)); Signers.forget(name);   // not loaded (Pm.load)
             deleteData(k);
             return PackageManager.DELETE_SUCCEEDED;
         }
@@ -487,6 +488,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         try { pm.saveConf(); } catch (IOException e) { D.log("broker: packages.conf not written: " + e); }
         delete(new File(pm.reg, name));
         delete(new File("/data/app-lib/" + name));
+        Signers.forget(name);
         delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
         if (!keep) deleteData(k);
         DesktopEntries.removed(name);

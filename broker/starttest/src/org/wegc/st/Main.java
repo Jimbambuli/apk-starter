@@ -54,9 +54,22 @@ public class Main extends Activity {
             case "clear": log("clear " + getSystemService(ActivityManager.class).clearApplicationUserData()); break;
             case "denied": denied(); break;
             case "install": install(); break;
+            case "write": write(i.getStringExtra("paths").split(":")); break;
             case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
             default: break;
         }
+    }
+    /** What only the system writes, under every path this process might have it. */
+    void write(String[] paths) {
+        for (String p : paths) {
+            File f = new File(p);
+            String r;
+            try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(f, "rw")) { a.seek(a.length()); a.write(0); r = "WRITTEN"; }
+            catch (java.io.IOException e) { r = "no"; }
+            File d = f.getParentFile();
+            log("write " + p + " " + r + (new File(d, "new").mkdir() ? " MADE" : " no") + (f.delete() ? " DELETED" : " no") + (f.setLastModified(1) ? " TOUCHED" : " no"));
+        }
+        log("write done");
     }
     /** As an app store without INSTALL_PACKAGES. */
     void install() {
