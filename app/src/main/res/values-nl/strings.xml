@@ -50,7 +50,7 @@
     <string name="cannot_install">%1$s kan niet worden geïnstalleerd: %2$s</string>
     <string name="missing_split">%1$s heeft extra onderdelen (gesplitste APK\'s) nodig die ontbreken. Installeer de volledige app (.apks, .xapk, .apkm of alle gesplitste bestanden samen).</string>
     <string name="uninstall_q">%1$s verwijderen?</string>
-    <string name="uninstall_text">De app en de bijbehorende gegevens worden verwijderd.</string>
+    <string name="uninstall_text">De app en het menu-item worden verwijderd. Sluit eerst de app.</string>
     <string name="uninstall_ok">Verwijderen</string>
     <string name="uninstalled_app">%1$s verwijderd</string>
     <string name="cannot_uninstall">%1$s kan niet worden verwijderd: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (vertaald)</string>
     <string name="also_contains">%1$s (bevat ook %2$s)</string>
     <string name="not_supported">Niet ondersteund (%1$s)</string>
+    <string name="microg_offer_q">Deze app gebruikt Google-diensten. microG instellen?</string>
+    <string name="microg_offer_text">Google-diensten voor apps (pushberichten, aanmelden). Gedownload uit de officiële microG-repository en gecontroleerd.</string>
+    <string name="uninstall_purge">Ook appgegevens wissen</string>
+    <string name="close">Sluiten</string>
+    <string name="open_logs">Logboekmap openen</string>
+    <string name="cannot_open_logs">Kan de logboekmap niet openen</string>
+    <string name="crashed">%1$s is onverwacht gestopt.</string>
+    <string name="exit_10">Afsluitcode 10: crash (een uitzondering die de app niet heeft opgevangen)</string>
+    <string name="exit_other">Afsluitcode %1$d: de app is zelf met deze code gestopt</string>
+    <string name="sig_segv">SIGSEGV: geheugenfout</string>
+    <string name="sig_abrt">SIGABRT: afgebroken door de runtime of een bibliotheek</string>
+    <string name="sig_kill">SIGKILL: door het systeem beëindigd (te weinig geheugen?)</string>
+    <string name="sig_other">Signaal %1$d</string>
 </resources>
