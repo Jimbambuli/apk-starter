@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * ActivityManager ("activity"), ActivityTaskManager ("activity_task") and the activity client controller, minimal:
- * startActivity resolves through Pm, starts a new app process (one sandbox per app, no zygote) running the unchanged
+ * startActivity resolves through Pm, starts a new app process (forked from the app's own zygote, probe.Zygote) running the unchanged
  * ActivityThread.main; attachApplication identifies it by caller pid/uid + start sequence (as ActivityManagerService)
  * and sends bindApplication + a ClientTransaction (LaunchActivityItem, ResumeActivityItem). No window: step 3.
  */
@@ -41,6 +41,7 @@ final class Am {
         // with the code, the process name for bindApplication (proc is then a unique key)
         android.content.pm.ApplicationInfo appInfo; String codePkg, procName;
         Process process;
+        Zygote.Z zygote;       // the app's zygote it was forked from (null: started on its own, box.sh app/isolated)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
@@ -626,7 +627,7 @@ final class Am {
                     s.uid = NEXT_ISOLATED.getAndIncrement(); s.appInfo = r.si.applicationInfo; s.codePkg = r.si.packageName;
                     ISOLATED_OWNER.put(s.uid, r.si.applicationInfo.uid);
                     PENDING.put(s.seq, s); STARTING.put(key, s);
-                    try { Broker.serveUid(s.uid); startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                    try { if (!Zygote.on()) Broker.serveUid(s.uid); startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
                     D.log("broker: isolated process " + r.proc + " uid " + s.uid + " for " + r.name.flattenToShortString()
                             + " (code " + s.codePkg + ", seq " + s.seq + ")");
                 }
@@ -646,7 +647,8 @@ final class Am {
             for (Start x : STARTED.values()) if (x.proc.equals(key)) s = x;
             if (s != null) STARTED.remove(s.seq);
         }
-        if (s != null && s.process != null) { s.process.destroy(); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
+        if (s != null && s.zygote != null) { Zygote.kill(s); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
+        else if (s != null && s.process != null) { s.process.destroy(); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
     }
     static final Map<Long, Start> STARTED = new ConcurrentHashMap<>();   // isolated processes (to end them)
     /** Every process started for a package (app and isolated), to end them all (forceStop). */
@@ -816,10 +818,16 @@ final class Am {
     static final java.util.concurrent.ExecutorService LAUNCHER =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "process-launcher"));
 
-    /** New app process: own sandbox with the app's uid, its socket and data dir, own pid namespace (broker/box.sh app). */
+    /** New app process: forked from the app's zygote (probe.Zygote), else its own sandbox with the app's uid, its socket
+     *  and data dir, own pid namespace (broker/box.sh app). */
     static void startProcess(Start s) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN");
         s.pid = nextPid();
+        if (Zygote.on()) {
+            Zygote.fork(s, s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name);
+            if (s.codePkg != null) STARTED.put(s.seq, s);
+            return;
+        }
         ProcessBuilder pb = s.codePkg != null
                 ? new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "isolated", s.codePkg,
                         String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid))

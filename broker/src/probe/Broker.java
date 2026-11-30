@@ -198,6 +198,14 @@ final class Broker {
         for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
     }
 
+    /** A socket for an isolated uid in its app's zygote directory (probe.Zygote), ready when this returns. */
+    static void serveAt(String path, int uid) throws java.io.IOException {
+        java.nio.file.Path p = Paths.get(path);
+        if (Files.exists(p)) return;
+        serve(path, sm, uid);
+        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+    }
+
     /** The socket of a newly installed package's uid (Installs), served before its first process starts. */
     static void serveNewUid(int uid) throws java.io.IOException {
         Files.deleteIfExists(Paths.get(sockDir, uid + ".sock"));

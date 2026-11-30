@@ -1,10 +1,15 @@
 #!/bin/bash
 # One sandbox (bwrap) running host ART + unchanged framework.jar with broker.dex. Started by smoke.sh (broker, am) and
-# by the broker itself (app: one new process per app start, no zygote).
+# by the broker itself (zygote: one per app, its processes are forked from it; app/isolated: one new process each).
 #   box.sh broker            registry (rw: installs) at /data/app, shared storage $WEGC_RUN/storage at /storage/emulated/0, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
 #   box.sh isolated CODEPKG UID SEQ PID   isolated service process (android:isolatedProcess, e.g. Chromium's renderers):
 #                            isolated uid, no data dirs, no network, no desktop; only CODEPKG's APK dir ro and its socket
+#   box.sh zygote PACKAGE UID 0 PID   the app's zygote (probe.Zygote): the sandbox of "app", ART -Xzygote as process PID
+#                            with the capabilities of the sandbox's user namespace (it forks the app's processes with
+#                            chosen pids and the isolated ones into their own sandboxes), its directory $WEGC_RUN/zyg/UID at
+#                            /run/wegc/zygote (control socket, broker sockets of isolated uids), WAYLAND_DISPLAY: the directory of
+#                            the app's compositor proxies; the children drop the capabilities and cannot see that directory
 #   box.sh app PACKAGE UID SEQ PID   app process: own user namespace (uid/gid UID), own ipc namespace, own pid namespace in
 #                            which the app is process PID (chosen by the broker, unique as on Android; pidexec; the broker maps
 #                            SO_PEERCRED pids to it, so Binder.getCallingPid() == the app's Process.myPid()), only its socket,
@@ -17,6 +22,7 @@
 #   ART's native bridge (native/nbshim.c); Digitalis at its fixed paths /system/lib64, /system/bin, /system/etc/ld.config.arm64.txt
 set -e
 A=$WEGC_A S=$WEGC_S B=$WEGC_B R=$WEGC_RUN; role=$1; shift
+zyg=; [ "$role" = zygote ] && { zyg=1; role=app; }   # the app's sandbox
 CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
@@ -117,6 +123,7 @@ case $role in
       [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
     fi
     args=(app $3)
+    [ -n "$zyg" ] && { args=(zygote $uid); mkdir -p $R/zyg/$uid; ex+=(--bind $R/zyg/$uid /run/wegc/zygote); NBO+=(-Xzygote); }
     ex+=(--unsetenv PIPEWIRE_REMOTE)
     # debugging (WEGC_JDWP=PACKAGE): that app waits for a Java debugger (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700)
     [ -n "$WEGC_JDWP" ] && [ "$WEGC_JDWP" = "$pkg" ] && JDWP=(-Xplugin:libopenjdkjvmti.so
@@ -125,6 +132,7 @@ case $role in
     # namespace, and clone3 set_tid needs CAP_SYS_ADMIN there); pidexec drops the capability before the app starts
     DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom tty; do DEV+=(--dev-bind /dev/$n /dev/$n); done
     ex+=(--unshare-pid --cap-add CAP_SYS_ADMIN); PX=($B/pidexec $4)
+    [ -n "$zyg" ] && PX=($B/pidexec -k $4)
     # the app dies with the broker (as apps with system_server): bwrap's --die-with-parent does not reach this outer
     # bwrap here (its sandbox dies with it); the broker starts apps from one long-lived thread (signal on thread exit)
     # and without the broker's capabilities (CAP_BLOCK_SUSPEND for EventHub, ambient), as zygote drops system_server's

@@ -113,6 +113,9 @@ static void log_to_own_stderr(void) {
     setvbuf(log_stream, NULL, _IOLBF, 0);
     set(wegc_logger);
 }
+// probe.Zygote: a forked child logs to the file the broker sent (stdio too, zygote.c)
+int32_t wegc_log_fd(void) { return log_stream != NULL ? fileno(log_stream) : -1; }
+void wegc_log_redirect(int32_t fd) { if (log_stream != NULL) { fflush(log_stream); dup2(fd, fileno(log_stream)); } }
 
 // No linker namespaces on the host: success (null = no error message)
 JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace(

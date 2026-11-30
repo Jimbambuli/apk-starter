@@ -21,13 +21,15 @@ final class WlFocus {
 
     /** A proxy socket for one app process next to the compositor's (same XDG_RUNTIME_DIR, which box.sh binds into the
      *  app); returns its WAYLAND_DISPLAY name, or null (no desktop, or the proxy cannot start: the app then gets none). */
-    static synchronized String start(int uid, int pid, long[] handle) {
+    static String start(int uid, int pid, long[] handle) { return start(uid, pid, handle, null); }
+    /** ... in the subdirectory dir of XDG_RUNTIME_DIR (an app's zygote has the directory of its uid, probe.Zygote) */
+    static synchronized String start(int uid, int pid, long[] handle, String dir) {
         String xdg = System.getenv("XDG_RUNTIME_DIR"), wd = System.getenv("WAYLAND_DISPLAY");
         if (xdg == null || wd == null) return null;
         try { if (!loaded) { System.loadLibrary("wegc_wlfocus"); loaded = true; } }
         catch (Throwable e) { D.log("broker: wlfocus: " + e); return null; }
         String name = "wegc-wl-" + pid;
-        long h = nStart(xdg + "/" + name, wd.startsWith("/") ? wd : xdg + "/" + wd, uid);
+        long h = nStart(xdg + "/" + (dir != null ? dir + "/" : "") + name, wd.startsWith("/") ? wd : xdg + "/" + wd, uid);
         if (h == 0) return null;
         handle[0] = h;
         return name;

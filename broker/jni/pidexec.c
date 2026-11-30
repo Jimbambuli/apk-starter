@@ -1,8 +1,10 @@
-// pidexec PID COMMAND [ARGS...]: runs COMMAND as process PID of the current (new) pid namespace, without capabilities.
+// pidexec [-k] PID COMMAND [ARGS...]: runs COMMAND as process PID of the current (new) pid namespace, without capabilities.
 // Started by box.sh as the first command in an app's own pid namespace (bwrap --unshare-pid --cap-add CAP_SYS_ADMIN,
 // which the app's user namespace allows): clone3 with set_tid needs CAP_SYS_ADMIN in the namespace's user namespace.
 // The broker picks PID (unique per app process, as Android pids are) and finds it again from SO_PEERCRED via
 // /proc/<pid>/status NSpid. Both processes drop all capabilities; this one waits and exits with the command's status.
+// -k (an app's zygote, probe.Zygote): COMMAND keeps the capabilities of the sandbox's user namespace (it forks the app's
+// processes with chosen pids and sets up their namespaces; each child drops them before app code runs).
 #define _GNU_SOURCE
 #include <errno.h>
 #include <linux/capability.h>
@@ -29,7 +31,9 @@ static void dropCaps(void) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "usage: pidexec PID COMMAND [ARGS...]\n"); return 2; }
+    int keep = argc > 1 && strcmp(argv[1], "-k") == 0;
+    if (keep) { argc--; argv++; }
+    if (argc < 3) { fprintf(stderr, "usage: pidexec [-k] PID COMMAND [ARGS...]\n"); return 2; }
     pid_t want = (pid_t)atoi(argv[1]);
     struct clone_args a;
     memset(&a, 0, sizeof a);
@@ -39,7 +43,7 @@ int main(int argc, char** argv) {
     long pid = syscall(SYS_clone3, &a, sizeof a);
     if (pid < 0) { fprintf(stderr, "pidexec: clone3 set_tid %d: %s\n", want, strerror(errno)); return 127; }
     if (pid == 0) {
-        dropCaps();
+        if (!keep) dropCaps();
         execvp(argv[2], argv + 2);
         fprintf(stderr, "pidexec: exec %s: %s\n", argv[2], strerror(errno));
         _exit(127);
