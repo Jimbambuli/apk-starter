@@ -1,0 +1,146 @@
+/* libvulkan.so of apps (data/bionic-wegc.cfg): the system Vulkan loader with Android's WSI on top.
+ * Android apps create their surface with VK_KHR_android_surface from an ANativeWindow. The Linux loader rejects that
+ * extension outright (unsupported platform WSI, even if a layer offers it), so this library, which apps link instead of
+ * Android's libvulkan, does it in front of the loader:
+ *   vkEnumerateInstanceExtensionProperties  adds VK_KHR_android_surface (when the driver has VK_KHR_wayland_surface)
+ *   vkCreateInstance                        asks the loader for VK_KHR_wayland_surface (+ VK_KHR_surface) instead
+ *   vkCreateAndroidSurfaceKHR               the window's wl_surface: an app's ANativeWindow is a host android::Surface of
+ *                                           the window layer (SurfaceView content, probe.SurfaceLayer) whose
+ *                                           perform(HWUI_HOST_PERFORM_GET_EGL_WINDOW) gives the wl_egl_window of its
+ *                                           wl_surface; the display is libwlwin's
+ *   vkGetPhysicalDeviceSurfaceCapabilitiesKHR  currentExtent = the window size, as Android's WSI reports it (Wayland
+ *                                           leaves it to the client: 0xFFFFFFFF)
+ *   vkGetInstanceProcAddr                   these functions by name
+ * Everything else comes from the loader (libvulkan.so.1, NEEDED). */
+#define VK_USE_PLATFORM_ANDROID_KHR
+#define VK_USE_PLATFORM_WAYLAND_KHR
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <system/window.h>
+#include <vulkan/vulkan.h>
+
+#define API __attribute__((visibility("default")))
+#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* frameworks/base/libs/hwui/platform/host/renderthread/HostEgl.h */
+struct wl_egl_window_head {                             /* wayland-egl-backend.h, version 3 */
+	intptr_t version; int width, height, dx, dy, attached_width, attached_height; void *driver_private;
+	void (*resize_callback)(void *, void *); void (*destroy_window_callback)(void *); struct wl_surface *surface;
+};
+
+static void *loader(const char *name)
+{
+	static void *h;
+	if (!h) h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_GLOBAL);
+	return h ? dlsym(h, name) : NULL;
+}
+#define REAL(T, n) static T real_##n; if (!real_##n) real_##n = (T)loader(#n)
+
+/* our surfaces and their windows */
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { VkSurfaceKHR s; ANativeWindow *w; } surf[64];
+static ANativeWindow *window_of(VkSurfaceKHR s)
+{
+	ANativeWindow *w = NULL;
+	pthread_mutex_lock(&mu);
+	for (int i = 0; i < 64 && !w; i++) if (surf[i].s == s) w = surf[i].w;
+	pthread_mutex_unlock(&mu);
+	return w;
+}
+
+API VkResult vkEnumerateInstanceExtensionProperties(const char *layer, uint32_t *n, VkExtensionProperties *p)
+{
+	REAL(PFN_vkEnumerateInstanceExtensionProperties, vkEnumerateInstanceExtensionProperties);
+	if (layer) return real_vkEnumerateInstanceExtensionProperties(layer, n, p);
+	uint32_t m = 0;
+	VkResult r = real_vkEnumerateInstanceExtensionProperties(NULL, &m, NULL);
+	if (r != VK_SUCCESS) return r;
+	VkExtensionProperties *all = calloc(m + 1, sizeof *all);
+	r = real_vkEnumerateInstanceExtensionProperties(NULL, &m, all);
+	int wayland = 0;
+	for (uint32_t i = 0; i < m; i++) wayland |= !strcmp(all[i].extensionName, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
+	if (wayland) { snprintf(all[m].extensionName, sizeof all[m].extensionName, "%s", VK_KHR_ANDROID_SURFACE_EXTENSION_NAME); all[m++].specVersion = 6; }
+	if (!p) *n = m;
+	else { uint32_t k = *n < m ? *n : m; memcpy(p, all, k * sizeof *p); r = k < m ? VK_INCOMPLETE : r; *n = k; }
+	free(all);
+	return r;
+}
+
+API VkResult vkCreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *a, VkInstance *out)
+{
+	REAL(PFN_vkCreateInstance, vkCreateInstance);
+	const char **ext = calloc(ci->enabledExtensionCount + 2, sizeof *ext);
+	uint32_t n = 0; int android = 0, wayland = 0, surface = 0;
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+		const char *e = ci->ppEnabledExtensionNames[i];
+		if (!strcmp(e, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME)) { android = 1; continue; }
+		wayland |= !strcmp(e, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME); surface |= !strcmp(e, VK_KHR_SURFACE_EXTENSION_NAME);
+		ext[n++] = e;
+	}
+	if (android && !wayland) ext[n++] = VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME;
+	if (android && !surface) ext[n++] = VK_KHR_SURFACE_EXTENSION_NAME;
+	VkInstanceCreateInfo c = *ci; c.enabledExtensionCount = n; c.ppEnabledExtensionNames = ext;
+	VkResult r = real_vkCreateInstance(&c, a, out);
+	free(ext);
+	return r;
+}
+
+API VkResult vkCreateAndroidSurfaceKHR(VkInstance inst, const VkAndroidSurfaceCreateInfoKHR *ci, const VkAllocationCallbacks *a, VkSurfaceKHR *out)
+{
+	REAL(PFN_vkGetInstanceProcAddr, vkGetInstanceProcAddr);
+	ANativeWindow *w = ci->window;
+	void *egl = NULL;
+	if (!w || w->common.magic != ANDROID_NATIVE_WINDOW_MAGIC || w->perform(w, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &egl) != 0 || !egl) {
+		fprintf(stderr, "wegc vulkan: vkCreateAndroidSurfaceKHR: window %p has no Wayland surface (SurfaceView on the GPU path?)\n", (void *)w);
+		return VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
+	}
+	void *wlwin = dlopen("libwlwin.so", RTLD_NOW | RTLD_NOLOAD);
+	struct wl_display *(*display)(void) = wlwin ? (struct wl_display *(*)(void))dlsym(wlwin, "wlwin_display") : NULL;
+	if (!display || !display()) return VK_ERROR_INITIALIZATION_FAILED;
+	VkWaylandSurfaceCreateInfoKHR wci = {VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR, NULL, 0, display(),
+	                                     ((struct wl_egl_window_head *)egl)->surface};
+	PFN_vkCreateWaylandSurfaceKHR create = (PFN_vkCreateWaylandSurfaceKHR)real_vkGetInstanceProcAddr(inst, "vkCreateWaylandSurfaceKHR");
+	VkResult r = create ? create(inst, &wci, a, out) : VK_ERROR_EXTENSION_NOT_PRESENT;
+	if (r == VK_SUCCESS) {
+		w->common.incRef(&w->common);
+		pthread_mutex_lock(&mu);
+		for (int i = 0; i < 64; i++) if (!surf[i].s) { surf[i].s = *out; surf[i].w = w; break; }
+		pthread_mutex_unlock(&mu);
+		fprintf(stderr, "wegc vulkan: Android surface %p -> wl_surface %p\n", (void *)w, (void *)wci.surface);
+	}
+	return r;
+}
+
+API void vkDestroySurfaceKHR(VkInstance inst, VkSurfaceKHR s, const VkAllocationCallbacks *a)
+{
+	REAL(PFN_vkDestroySurfaceKHR, vkDestroySurfaceKHR);
+	real_vkDestroySurfaceKHR(inst, s, a);
+	ANativeWindow *w = NULL;
+	pthread_mutex_lock(&mu);
+	for (int i = 0; i < 64; i++) if (s && surf[i].s == s) { w = surf[i].w; surf[i].s = 0; }
+	pthread_mutex_unlock(&mu);
+	if (w) w->common.decRef(&w->common);
+}
+
+API VkResult vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice pd, VkSurfaceKHR s, VkSurfaceCapabilitiesKHR *c)
+{
+	REAL(PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
+	VkResult r = real_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, s, c);
+	ANativeWindow *w = window_of(s);
+	int width = 0, height = 0;
+	if (r == VK_SUCCESS && w && w->query(w, NATIVE_WINDOW_WIDTH, &width) == 0 && w->query(w, NATIVE_WINDOW_HEIGHT, &height) == 0
+	    && width > 0 && height > 0) {
+		c->currentExtent.width = width; c->currentExtent.height = height;
+	}
+	return r;
+}
+
+API PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance inst, const char *n)
+{
+	REAL(PFN_vkGetInstanceProcAddr, vkGetInstanceProcAddr);
+#define OWN(f) if (!strcmp(n, #f)) return (PFN_vkVoidFunction)f
+	OWN(vkEnumerateInstanceExtensionProperties); OWN(vkCreateInstance); OWN(vkCreateAndroidSurfaceKHR);
+	OWN(vkDestroySurfaceKHR); OWN(vkGetPhysicalDeviceSurfaceCapabilitiesKHR); OWN(vkGetInstanceProcAddr);
+	return real_vkGetInstanceProcAddr(inst, n);
+}

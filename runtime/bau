@@ -1,0 +1,152 @@
+#!/bin/bash
+# bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
+# usage: bau [--arch x86_64|aarch64] [--no-smoke]
+#   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
+#   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
+#   camera (Camera2, MediaRecorder), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), isolated processes (iso), choosers and desktop targets (share), WebView (web), runtime
+#   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall)
+#   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
+#   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
+# Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
+set -eo pipefail
+R=$(cd "$(dirname "$0")" && pwd -P)
+C=${WEGC_WORK:-$HOME/claude-arbeit/c099}       # work dir on the build machine (AOSP tree, ccache, build dirs)
+X=${WEGC_AOSP:-$C/aosp}
+JDK=${WEGC_JDK:-$C/src/jdk21}
+STORE=${WEGC_STORE:-$C/store}
+BUILD=${WEGC_BUILD:-$C/build}                  # persistent build dirs (meson); own value per checkout when several build at once
+LOGD=${WEGC_LOG:-$C/log/bau}
+ARCH=x86_64; SMOKE=1
+while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; *) echo "unknown: $1"; exit 2;; esac; shift; done
+TREE=${WEGC_TREE:-$C/tree-$ARCH}
+export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
+export PATH=$HOME/claude-arbeit/bin:$PATH        # weg
+case $ARCH in
+  x86_64) COMPONENTS="aosp webview bionic digitalis native java broker";;
+  aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
+    SYSROOT=${WEGC_SYSROOT_AARCH64:-$C/sysroot-aarch64}; SYSROOT_ID=$(cat $SYSROOT/.id);;
+  *) echo "arch?"; exit 2;;
+esac
+mkdir -p $STORE $LOGD $BUILD
+
+hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum); }
+
+# build host slots: lauf.lock.1-4, each <= 4 cores; held only while building
+declare -a HELD=()
+take_slots() {
+  while [ ${#HELD[@]} -lt $1 ]; do
+    for n in 1 2 3 4; do
+      [ ${#HELD[@]} -ge $1 ] && break
+      local fd; exec {fd}>$HOME/claude-arbeit/lauf.lock.$n
+      if flock -n $fd; then HELD+=($fd); else exec {fd}>&-; fi
+    done
+    [ ${#HELD[@]} -ge $1 ] || sleep 20
+  done
+}
+release_slots() { local fd; for fd in "${HELD[@]}"; do exec {fd}>&-; done; HELD=(); }
+
+declare -A KEY
+for c in $COMPONENTS; do
+  T0=$(date +%s%N)
+  ( source $R/components/$c.sh
+    echo "arch $ARCH"; sha256sum < $R/components/$c.sh
+    for d in $DEPS; do echo "dep $d ${KEY[$d]}"; done
+    keytext ) > $LOGD/$c.keytext
+  K=$(sha256sum < $LOGD/$c.keytext | cut -c1-32); KEY[$c]=$K
+  DEST=$STORE/$c-$ARCH/$K
+  if [ -d $DEST ]; then
+    printf '%-8s %s  hit   %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
+  fi
+  OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
+  LOG=$LOGD/$c-$K.log
+  set +e
+  ( set -e; source $R/components/$c.sh
+    for d in $DEPS; do eval "D_$d=$STORE/$d-$ARCH/${KEY[$d]}"; done
+    build ) > $LOG 2>&1
+  RC=$?; set -e
+  [ $RC = 0 ] || { echo "$c: build FAILED, log $LOG"; tail -20 $LOG; exit 1; }
+  cp $LOGD/$c.keytext $OUT/.keytext
+  mkdir -p $STORE/$c-$ARCH; mv $OUT $DEST
+  printf '%-8s %s  built %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 ))
+done
+
+# assemble: symlinks into the store + launcher + run data (a few small files)
+mkdir -p $TREE/data
+link() { ln -sfn $1 $TREE/$2; }
+link $STORE/native-$ARCH/${KEY[native]} own
+if [ $ARCH = x86_64 ]; then
+  A=$STORE/aosp-$ARCH/${KEY[aosp]}
+  link $A/art art; link $A/system system
+  link $STORE/webview-$ARCH/${KEY[webview]} webview
+  link $STORE/bionic-$ARCH/${KEY[bionic]} bionic; link $STORE/digitalis-$ARCH/${KEY[digitalis]} digitalis
+  link $STORE/java-$ARCH/${KEY[java]} java
+  link $STORE/broker-$ARCH/${KEY[broker]} broker
+  cp $R/run.sh $TREE/; cp $R/data/{graphics_classes.txt,bus.conf,drive.py} $TREE/data/
+fi
+for c in $COMPONENTS; do echo "$c ${KEY[$c]}"; done > $TREE/components.txt
+echo "tree     $TREE"
+
+if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
+  T0=$(date +%s); O=$LOGD/smoke
+  take_slots 1
+  if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-gpu      # the same demo drive on the GPU path (hwui SkiaGL on Mesa EGL/Wayland)
+  if WEGC_HWUI_RENDERER=skiagl $TREE/run.sh $O; then echo "gpu      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gpu      FAILED ($O/art.log)"; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-broker
+  if bash $TREE/broker/smoke.sh $TREE $O; then echo "broker   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "broker   FAILED ($O/summary.txt)"; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-app      # broker-started app with its window (window layer in the app, GPU path)
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
+      "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
+      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1 \
+      && grep -q 'HELLO native x86_64 via snprintf add 42 dir /data/app-lib/org.wegc.hello/x86_64' $O/app.log   # its JNI library (bionic x86_64, nbshim)
+  then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-gl       # GLSurfaceView (SurfaceView as wl_subsurface, framework EGL10/GLES20 on Mesa)
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "" \
+      "click:GL=>HELLO gl frame 30 pixel 0,121,255" > $O.txt 2>&1
+  then echo "gl       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gl       FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-arm64    # the same app installed with --abi arm64-v8a: its arm64 library through Digitalis
+  # ... and its Vulkan test on a SurfaceView (NDK Vulkan from arm64 code: Berberis proxy -> libwegc_vulkan -> Mesa)
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" \
+      "click:Vulkan=>HELLO vulkan .* 30 frames" > $O.txt 2>&1 \
+      && grep -q 'HELLO native arm64 via snprintf add 42 dir /data/app-lib/org.wegc.hello/arm64' $O/app.log
+  then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-sys      # network, audio (private PipeWire), JobScheduler/AlarmManager/WorkManager
+  if bash $TREE/broker/sys.sh $TREE $O > $O.txt 2>&1; then echo "sys      ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "sys      FAILED ($O/summary.txt)"; grep SYS $O/summary.txt | tail -20; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-media    # codecs (FFmpeg/VA-API), extractor, muxer, MediaPlayer/MediaCodec on a SurfaceView, sound
+  if bash $TREE/broker/media.sh $TREE $O > $O.txt 2>&1; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "media    FAILED ($O/summary.txt)"; tail -20 $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-camera   # Camera2 preview/JPEG/MediaRecorder from a private PipeWire test camera, CAMERA denied
+  if bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-input; if bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; exit 1; fi   # game controllers (uinput) via EventHub/InputReader
+  T0=$(date +%s); O=$LOGD/smoke-hw       # sensors, display rotation, location, Wi-Fi with fake services (hwfake.py) on a private bus
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O > $O.txt 2>&1; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-iso      # isolated processes: what they reach, with and without Landlock
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O > $O.txt 2>&1; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-share    # "open with" and share choosers (AOSP), desktop targets through a fake portal
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/share.sh $TREE $O > $O.txt 2>&1; then echo "share    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "share    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-web      # WebView: provider, isolated renderer process, GPU draw functor, input (local page)
+  if WEGC_WEBVIEW=1 WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk org.wegc.web 10124 "" \
+      "waitlog:WEB TARGET link" "color:e0f2f1=20" "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:abc=>INPUT abc" \
+      "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" > $O.txt 2>&1 \
+      && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/broker.log
+  then echo "web      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "web      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  # runtime permissions through the unchanged PermissionController (modal dialog over the app; allow, deny, allow), the
+  # decisions kept over a restart of broker and app; toast in the app's window; relaunch on a resize (orientation)
+  T0=$(date +%s); O=$LOGD/smoke-perm; P="WEGC_SYSAPPS=1 WEGC_HWUI_RENDERER=skiagl"
+  if env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk org.wegc.permtest 10210 "" \
+      "click:Ask permissions=>PT request" wait:4 app:com.android.permissioncontroller "click:While using the app" wait:2 \
+      "click:Don’t allow" wait:2 "click:Allow" app:org.wegc.permtest "waitlog:PT result 7 CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" \
+      "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch org.wegc.permtest.Main" > $O.txt 2>&1 \
+      && grep -q "child of the task's window of another process" $O/run/b/apps/com.android.permissioncontroller.log \
+      && env $P WEGC_KEEP=1 bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk org.wegc.permtest 10210 "" \
+      "waitlog:PT check CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" >> $O.txt 2>&1
+  then echo "perm     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "perm     FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  # packages through the command line apk-starter: install with a split (alone refused), list, desktop entry and its
+  # start, the desktop's language, uninstall
+  T0=$(date +%s); O=$LOGD/smoke-pkg
+  if LANG=de_CH.UTF-8 WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/pkgtest.sh > $O.txt 2>&1
+  then echo "pkg      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pkg      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  release_slots
+fi

@@ -1,0 +1,71 @@
+#!/bin/bash
+# Windowed broker test on an assembled tree: private headless KWin (own HOME/XDG dirs, private D-Bus), the broker, the
+# shell client "am" (startActivity of the package's launcher activity); the broker starts the app in its own sandbox
+# with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
+# service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
+# usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
+#   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
+#   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
+#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_EXTRA: another installed app (below).
+#   env WEGC_GUI_HELPER: command run beside the broker on the session bus (a fake desktop service; output helper.log).
+#   env WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
+#   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
+W=${WEGC_W:-1280} H=${WEGC_H:-800}
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
+export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
+RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
+if [ "$WEGC_KEEP" = 1 ]; then CLEAR="$RUN/xdg $RUN/reg $WEGC_RUN/sock $WEGC_OUT"; else CLEAR="$RUN $WEGC_OUT"; fi
+for d in $CLEAR; do [ -d $d ] && weg $d > /dev/null; done
+[ "$WEGC_KEEP" = 1 ] && rm -f $WEGC_RUN/apps/*.log   # the logs of this run only (the apps' data stays)
+mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
+rm -f $O/shot-*.png $O/drive.txt $O/*.log
+cp $APK $WEGC_REG/$PKG/base.apk
+echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
+# WEGC_WEBVIEW=1: the WebView provider installed too (system package com.android.webview)
+if [ "$WEGC_WEBVIEW" = 1 ]; then
+  mkdir -p $WEGC_REG/com.android.webview; cp -a --reflink=auto $T/webview/webview.apk $WEGC_REG/com.android.webview/base.apk
+  echo "com.android.webview 10050" >> $WEGC_REG/packages.conf
+fi
+# WEGC_EXTRA="APK PACKAGE UID": another app installed (not started)
+if [ -n "$WEGC_EXTRA" ]; then
+  read -r xa xp xu <<< "$WEGC_EXTRA"; mkdir -p $WEGC_REG/$xp; cp $xa $WEGC_REG/$xp/base.apk; echo "$xp $xu" >> $WEGC_REG/packages.conf
+fi
+# WEGC_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
+# dialogs: PermissionController), platform-signed as framework-res
+if [ "$WEGC_SYSAPPS" = 1 ]; then
+  for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
+           "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063"; do
+    read -r sp sa su <<< "$e"; mkdir -p $WEGC_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $WEGC_REG/$sp/base.apk; echo "$sp $su" >> $WEGC_REG/packages.conf
+  done
+  mkdir -p $WEGC_REG/io.github.jimbambuli.apkstarter.desktop; cp -a --reflink=auto $T/broker/desktop.apk $WEGC_REG/io.github.jimbambuli.apkstarter.desktop/base.apk
+  echo "io.github.jimbambuli.apkstarter.desktop 10064" >> $WEGC_REG/packages.conf
+fi
+export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
+export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
+cat > $RUN/inner.sh <<IN
+KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
+KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
+export WAYLAND_DISPLAY=wegc
+[ -n "$WEGC_SCALE" ] && kscreen-doctor output.1.scale.$WEGC_SCALE > $O/kscreen.log 2>&1   # as the desktop's display settings
+python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
+NP=\$!
+[ -n "$WEGC_GUI_HELPER" ] && { $WEGC_GUI_HELPER > $O/helper.log 2>&1 & HP=\$!; }   # a desktop service of the test
+${WEGC_BOX:-bash $WEGC_B/box.sh} broker 2> $O/broker.log &
+BP=\$!
+for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+${WEGC_BOX:-bash $WEGC_B/box.sh} am $PKG 1 2> $O/am.log
+for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
+[ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
+[ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O $WEGC_RUN/apps/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
+touch $WEGC_OUT/quit; sleep 1
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP \$HP; wait
+IN
+nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
+cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null; for f in $WEGC_RUN/apps/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done
+grep -E 'TIME first_frame|EGL window|first frame|FATAL|SIGSEGV|Exception' $O/app.log | head -12 | cut -c1-220; cat $O/drive.txt 2>/dev/null
+grep -q 'TIME first_frame' $O/app.log && [ -s $O/shot-start.png ] && ! grep -q '^FAIL' $O/drive.txt

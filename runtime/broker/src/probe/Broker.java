@@ -1,0 +1,323 @@
+package probe;
+
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.PermissionEnforcer;
+import android.os.Process;
+import android.os.UserHandle;
+import com.android.server.location.WegcLocation;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The broker (Vermittler): unchanged AOSP AIDL interfaces (Stub classes of framework.jar) behind its own
+ * ServiceManager. One RPC binder socket per installed app uid (bound into that app's sandbox only) plus one for the
+ * shell (uid 2000); libbinder gives every call the caller's identity, so Binder.getCallingUid/Pid and
+ * clearCallingIdentity behave as with kernel binder.
+ */
+final class Broker {
+    static final Map<String, IBinder> SERVICES = new ConcurrentHashMap<>();
+    /** Services made when they are first looked up. */
+    static final Map<String, java.util.function.Supplier<IBinder>> LAZY = new ConcurrentHashMap<>();
+    static IBinder service(String n) {
+        IBinder b = SERVICES.get(n);
+        java.util.function.Supplier<IBinder> s = b == null ? LAZY.get(n) : null;
+        if (s == null) return b;
+        long id = Binder.clearCallingIdentity();
+        try {
+            synchronized (s) {
+                b = SERVICES.get(n);
+                if (b == null) try { SERVICES.put(n, b = s.get()); D.log("broker: service " + n + " created"); }
+                catch (Throwable e) { D.log("broker: no service " + n + ": " + android.util.Log.getStackTraceString(e)); LAZY.remove(n); }
+                return b;
+            }
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
+    static final PermissionEnforcer ENF = new PermissionEnforcer() {};
+    static Pm pm;
+    static RuntimePermissions rt;
+    static Keystore keystore;
+    static AppOps appOps;
+
+    /** Logs the first call of each kind per caller uid, and every new serving thread. */
+    static void who(String what) {
+        int uid = Binder.getCallingUid();
+        if (SEEN.add(what + "/" + uid)) D.log("broker: " + what + " from uid " + uid + " pid " + Binder.getCallingPid());
+        Thread t = Thread.currentThread();
+        if (SEEN.add("thread/" + t.getId())) D.log("broker: serving thread " + t.getId() + " " + t.getName() + " (first call " + what + " uid " + uid + ")");
+    }
+
+    /** Called for AIDL methods this broker does not implement (AbstractMethodError): logged once, caller gets an exception. */
+    static RuntimeException unimplemented(Binder stub, int code) {
+        String n;
+        try { n = (String) stub.getClass().getMethod("getTransactionName", int.class).invoke(stub, code); }
+        catch (ReflectiveOperationException e) { n = String.valueOf(code); }
+        String what = stub.getClass().getSuperclass().getEnclosingClass().getSimpleName() + "." + n;
+        if (SEEN.add("unimpl/" + what)) D.log("broker: UNIMPLEMENTED " + what);
+        return new UnsupportedOperationException("wegc broker: " + what + " not implemented");
+    }
+
+    static final class Sm extends android.os.IServiceManager.Stub {
+        public IBinder getService(String n) { who("servicemanager.getService"); return service(n); }
+        public IBinder checkService(String n) { return getService(n); }
+        public android.os.Service getService2(String n) {
+            who("servicemanager.getService2");
+            IBinder b = service(n);
+            if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
+            android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
+            w.service = b; // null = not found, as servicemanager answers
+            return android.os.Service.serviceWithMetadata(w);
+        }
+        public android.os.Service checkService2(String n) { return getService2(n); }
+        public void addService(String n, IBinder b, boolean iso, int prio) {
+            throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
+        }
+        public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); return s.toArray(new String[0]); }
+        public boolean isDeclared(String n) { return false; }
+    }
+
+    static final class Perm extends android.permission.IPermissionManager.Stub {
+        final RuntimePermissions rt;
+        Perm(RuntimePermissions rt) { super(ENF); this.rt = rt; }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
+        }
+        /** PermissionService.getPermissionRequestState: granted; else requestable if it is a runtime permission the calling
+         *  package requested (no permission flags here: nothing is user- or policy-fixed). */
+        public int getPermissionRequestState(String pkg, String p, int deviceId) {
+            who("permissionmgr.getPermissionRequestState");
+            Objects.requireNonNull(p); Objects.requireNonNull(pkg);
+            int uid = Binder.getCallingUid();
+            if (checkUidPermission(uid, p, deviceId) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return android.content.Context.PERMISSION_REQUEST_STATE_GRANTED;
+            Pm.Pkg k = pm.byName.get(pkg);
+            android.content.pm.PermissionInfo i = pm.permissionInfo(p, 0);
+            if (k == null || k.uid != uid || i == null || i.getProtection() != android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                    || !k.p.requestedPermissions.contains(p))
+                return android.content.Context.PERMISSION_REQUEST_STATE_UNREQUESTABLE;
+            return android.content.Context.PERMISSION_REQUEST_STATE_REQUESTABLE;
+        }
+        public int checkUidPermission(int uid, String p, int deviceId) {
+            who("permissionmgr.checkUidPermission");
+            if (UserHandle.getAppId(uid) == Process.SHELL_UID)
+                return Pm.SHELL_PERMISSIONS.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
+            Pm.Pkg k = pm.forUid(uid);
+            return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
+                    : android.content.pm.PackageManager.PERMISSION_DENIED;
+        }
+        /** SystemConfig split permissions (permission added for old targetSdk): none configured. */
+        public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() { return new ArrayList<>(); }
+        public android.content.pm.PermissionInfo getPermissionInfo(String name, String opPkg, int flags) {
+            who("permissionmgr.getPermissionInfo");
+            return pm.permissionInfo(name, flags);
+        }
+        public android.content.pm.PermissionGroupInfo getPermissionGroupInfo(String name, int flags) {
+            who("permissionmgr.getPermissionGroupInfo");
+            return pm.permissionGroupInfo(name, flags);
+        }
+        public int checkPermission(String pkg, String p, String dev, int userId) {
+            who("permissionmgr.checkPermission");
+            Pm.Pkg k = pm.byName.get(pkg);
+            return k == null ? android.content.pm.PackageManager.PERMISSION_DENIED : checkUidPermission(k.uid, p, 0);
+        }
+        public android.content.pm.ParceledListSlice<android.content.pm.PermissionInfo> queryPermissionsByGroup(String g, int flags) {
+            who("permissionmgr.queryPermissionsByGroup"); return new android.content.pm.ParceledListSlice<>(pm.permissionsByGroup(g, flags));
+        }
+        public android.content.pm.ParceledListSlice<android.content.pm.PermissionGroupInfo> getAllPermissionGroups(int flags) {
+            return new android.content.pm.ParceledListSlice<>(pm.allPermissionGroups(flags));
+        }
+        public void grantRuntimePermission(String pkg, String p, String dev, int userId) { who("permissionmgr.grantRuntimePermission"); rt.setGranted(pkg, p, true, userId); }
+        public void revokeRuntimePermission(String pkg, String p, String dev, int userId, String reason) { who("permissionmgr.revokeRuntimePermission"); rt.setGranted(pkg, p, false, userId); }
+        public int getPermissionFlags(String pkg, String p, String dev, int userId) { who("permissionmgr.getPermissionFlags"); return rt.getFlags(pkg, p, userId); }
+        public void updatePermissionFlags(String pkg, String p, int mask, int values, boolean adjustPolicy, String dev, int userId) {
+            who("permissionmgr.updatePermissionFlags"); rt.updateFlags(pkg, p, mask, values, userId);
+        }
+        public void updatePermissionFlagsForAllApps(int mask, int values, int userId) { rt.updateFlagsForAllApps(mask, values, userId); }
+        public boolean shouldShowRequestPermissionRationale(String pkg, String p, int deviceId, int userId) { return rt.shouldShowRationale(pkg, p, userId); }
+        public void addOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.addListener(l); }
+        public void removeOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.removeListener(l); }
+    }
+
+    /**
+     * PermissionChecker ("permission_checker", PermissionManagerService.PermissionCheckerService): every attribution of
+     * the chain must hold the permission (checkComponentPermission: root/system uids have all). No app ops service: every
+     * op is in its default mode (allowed), so a held runtime permission is GRANTED, never SOFT_DENIED.
+     */
+    static final class PermChecker extends android.permission.IPermissionChecker.Stub {
+        public int checkPermission(String p, android.content.AttributionSourceState s, String msg, boolean forDataDelivery,
+                boolean startDataDelivery, boolean fromDatasource, int attributedOp) {
+            who("permission_checker.checkPermission");
+            Objects.requireNonNull(p); Objects.requireNonNull(s);
+            for (android.content.AttributionSource a = new android.content.AttributionSource(s); a != null; a = a.getNext())
+                if (Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    return PERMISSION_HARD_DENIED;
+            return PERMISSION_GRANTED;
+        }
+        public int checkOp(int op, android.content.AttributionSourceState s, String msg, boolean forDataDelivery, boolean startDataDelivery) {
+            return PERMISSION_GRANTED;
+        }
+        public void finishDataDelivery(int op, android.content.AttributionSourceState s, boolean fromDatasource) {}
+    }
+
+    /** UserManager ("user"): one user (0), the desktop user, always running and unlocked, no restrictions. */
+    static final class Users extends android.os.IUserManager.Stub {
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
+        }
+        public boolean isUserUnlocked(int u) { return u == 0; }
+        public boolean isUserUnlockingOrUnlocked(int u) { return u == 0; }
+        public boolean isUserRunning(int u) { return u == 0; }
+        public android.content.pm.UserInfo getUserInfo(int u) {
+            return u != 0 ? null : new android.content.pm.UserInfo(0, "Owner", null,
+                    android.content.pm.UserInfo.FLAG_ADMIN | android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL
+                    | android.content.pm.UserInfo.FLAG_MAIN,   // the desktop user is the main user (no headless system user)
+                    android.os.UserManager.USER_TYPE_FULL_SYSTEM);
+        }
+        public android.content.pm.UserInfo getProfileParent(int u) { return null; }
+        public boolean hasUserRestriction(String key, int u) { return false; }
+        public android.os.Bundle getUserRestrictions(int u) { return new android.os.Bundle(); }
+        // application restrictions (device policy / managed configurations): none set
+        public android.os.Bundle getApplicationRestrictions(String pkg) { return new android.os.Bundle(); }
+        public android.os.Bundle getApplicationRestrictionsForUser(String pkg, int u) { return new android.os.Bundle(); }
+        public boolean isDemoUser(int u) { return false; }
+        public int getUserSerialNumber(int u) { return u == 0 ? 0 : -1; }
+        public String getProfileType(int u) { return ""; }   // user 0 is not a profile (UserManagerService: "" then)
+        /** user 0 is a full system user: the default properties of its type (UserTypeFactory) */
+        public android.content.pm.UserProperties getUserPropertiesCopy(int u) { return new android.content.pm.UserProperties.Builder().build(); }
+        public boolean isQuietModeEnabled(int u) { return false; }   // only profiles have a quiet mode
+        public boolean isRestricted(int u) { return false; }   // user 0 is a full user, not a restricted profile
+        // UserManagerService queries of the one user: serial 0, not headless, foreground, visible, admin, main, no badge
+        public int getUserHandle(int serial) { return serial == 0 ? 0 : -1; }
+        public boolean isHeadlessSystemUserMode() { return false; }
+        public boolean isUserForeground(int u) { return u == 0; }
+        public boolean isUserVisible(int u) { return u == 0; }
+        public boolean isAdminUser(int u) { return u == 0; }
+        public boolean isMainUser(int u) { return u == 0; }
+        public int getMainUserId() { return 0; }
+        public boolean hasBadge(int u) { return false; }
+        /** one user without profiles: a user's profile group is itself */
+        public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
+        public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {
+            java.util.List<android.content.pm.UserInfo> l = new java.util.ArrayList<>();
+            if (u == 0) l.add(getUserInfo(0));
+            return l;
+        }
+    }
+
+    static Sm sm; static String sockDir;
+    /** A socket for a uid that starts later (isolated processes), ready when this returns. */
+    static void serveUid(int uid) throws java.io.IOException {
+        java.nio.file.Path p = Paths.get(sockDir, uid + ".sock");
+        if (Files.exists(p)) return;
+        serve(p.toString(), sm, uid);
+        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+    }
+
+    /** A socket for an isolated uid in its app's zygote directory (probe.Zygote), ready when this returns. */
+    static void serveAt(String path, int uid) throws java.io.IOException {
+        java.nio.file.Path p = Paths.get(path);
+        if (Files.exists(p)) return;
+        serve(path, sm, uid);
+        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+    }
+
+    /** The socket of a newly installed package's uid (Installs), served before its first process starts. */
+    static void serveNewUid(int uid) throws java.io.IOException {
+        Files.deleteIfExists(Paths.get(sockDir, uid + ".sock"));
+        serveUid(uid);
+    }
+
+    static void serve(String sock, Sm sm, int uid) {
+        Thread t = new Thread(() -> Rpc.serve(sock, sm, 4, uid), "rpc-accept-" + uid);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */
+    static void initialApplication(android.content.Context ctx) throws ReflectiveOperationException {
+        android.app.Application a = new android.app.Application();
+        java.lang.reflect.Method m = android.app.Application.class.getDeclaredMethod("attach", android.content.Context.class);
+        m.setAccessible(true); m.invoke(a, ctx);
+        java.lang.reflect.Field f = Class.forName("android.app.ActivityThread").getDeclaredField("mInitialApplication");
+        f.setAccessible(true); f.set(android.app.ActivityThread.currentActivityThread(), a);
+    }
+
+    /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
+    static void run(String reg, String sockDir, long t0) throws Throwable {
+        // no nonces are published to the apps (app_jni.c: an empty store), so system services have nothing to invalidate
+        android.app.PropertyInvalidatedCache.disableForTestMode();
+        pm = new Pm(); Am.pm = pm;
+        sm = new Sm(); Broker.sockDir = sockDir;
+        HostHardware.PROBE.start();
+        SERVICES.put("activity", new Am.Ams());
+        SERVICES.put("activity_task", new Am.Atm());
+        rt = new RuntimePermissions(pm);
+        SERVICES.put("permissionmgr", new Perm(rt));
+        SERVICES.put("permission_checker", new PermChecker());
+        SERVICES.put("role", new Roles());                // RoleManager: no roles granted (see Roles)
+        SERVICES.put("ecm_enhanced_confirmation", new Services.Ecm());
+        SERVICES.put("device_policy", new Services.DevicePolicy());
+        SERVICES.put("package", pm);
+        SERVICES.put("user", new Users());
+        SERVICES.put("content", new Content());
+        SERVICES.put("audio", new Audio());
+        SERVICES.put("statusbar", new StatusBar());
+        SERVICES.put("uimode", new Services.UiMode());
+        SERVICES.put("connectivity", new Connectivity());
+        SERVICES.put("textservices", new Services.TextServices());
+        SERVICES.put("mount", new Services.Storage());
+        SERVICES.put("uri_grants", new UriGrants());
+        SERVICES.put("overlay", new Services.Overlays());
+        SERVICES.put("appops", appOps = new AppOps());
+        SERVICES.put("shortcut", new Services.Shortcuts());
+        SERVICES.put("notification", new Services.Notifications());
+        SERVICES.put("alarm", new Scheduling.Alarms());
+        SERVICES.put("jobscheduler", new Jobs());
+        SERVICES.put("appwidget", new Scheduling.Widgets());
+        SERVICES.put("search", new Services.Search());
+        try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
+        SERVICES.put("input", Input.start());
+        SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
+        SERVICES.put("webviewupdate", new Services.WebViewUpdate());
+        SERVICES.put("power", new Services.Power());
+        SERVICES.put("thermalservice", new Services.Thermal());
+        SERVICES.put("safety_center", new Services.SafetyCenter());
+        SERVICES.put("batteryproperties", new Services.BatteryProperties());
+        SERVICES.put("batterystats", new Services.BatteryStats());
+        LAZY.put("platform_compat", Services.Compat::new);
+        LAZY.put("usagestats", Services.Usage::new);
+        LAZY.put("media_session", MediaSessions::new);
+        LAZY.put("sensorservice", Sensors::new);
+        LAZY.put("vibrator_manager", Vibrations.Manager::new);
+        LAZY.put("wifi", Wifi::new);
+        LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+        SERVICES.put("account", new Services.Accounts());
+        SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
+        D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
+        android.content.Context ctx = D.systemContext();
+        initialApplication(ctx);
+        D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
+        pm.load(reg);
+        rt.load();
+        pm.preferred.load();
+        Am.settings = SettingsStore.create(ctx);
+        Am.media = MediaStoreStandIn.create(ctx);
+        Am.initSharedMemory();
+        try {
+            Class.forName("com.android.server.am.ActivityManagerService");
+            D.log("broker: services.jar ActivityManagerService loaded and initialized");
+        } catch (Throwable e) {
+            Am.useAms = false;
+            D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
+        }
+        for (Pm.Pkg k : pm.byName.values()) { Files.deleteIfExists(Paths.get(sockDir, k.uid + ".sock")); serve(sockDir + "/" + k.uid + ".sock", sm, k.uid); }
+        Files.deleteIfExists(Paths.get(sockDir, "shell.sock"));
+        serve(sockDir + "/shell.sock", sm, Process.SHELL_UID);
+        D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
+                + " ready " + D.ms(t0) + " ms");
+        while (true) Thread.sleep(Long.MAX_VALUE);
+    }
+}

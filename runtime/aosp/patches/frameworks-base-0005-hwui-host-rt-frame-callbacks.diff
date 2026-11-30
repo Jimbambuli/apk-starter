@@ -1,0 +1,142 @@
+--- a/libs/hwui/platform/host/renderthread/RenderThread.cpp
++++ b/libs/hwui/platform/host/renderthread/RenderThread.cpp
+@@ -16,9 +16,15 @@
+ 
+ #include "renderthread/RenderThread.h"
+ 
++#include "FrameInfo.h"
+ #include "Readback.h"
+ #include "renderstate/RenderState.h"
+ #include "renderthread/VulkanManager.h"
++#include "utils/TimeUtils.h"
++
++#include <utils/Timers.h>
++
++#include <limits>
+ #ifdef HWUI_HOST_GPU
+ #include <GLES2/gl2.h>
+ #include <include/gpu/ganesh/GrContextOptions.h>
+@@ -34,6 +40,28 @@
+ namespace renderthread {
+ 
+ static bool gHasRenderThreadInstance = false;
++
++// Weg C: the host has no AChoreographer; RenderThread-driven animations (AnimatedVectorDrawable, ripples,
++// RenderNodeAnimator) are paced by a 16 ms timer like renderthread/RenderThread.cpp's DummyVsyncSource.
++class DummyVsyncSource : public VsyncSource {
++public:
++    DummyVsyncSource(RenderThread* renderThread) : mRenderThread(renderThread) {}
++
++    virtual void requestNextVsync() override {
++        mRenderThread->queue().postDelayed(16_ms, [this]() {
++            mRenderThread->frameCallback(UiFrameInfoBuilder::INVALID_VSYNC_ID,
++                                         std::numeric_limits<int64_t>::max(),
++                                         systemTime(SYSTEM_TIME_MONOTONIC), 16_ms);
++        });
++    }
++
++    // Android's dummy delivers a frame here at once; with the immediate dispatch below that renders back to back
++    // (seen: ~530 frames/s). No event queue on the host, so nothing to drain: frames come from requestNextVsync.
++    virtual void drainPendingEvents() override {}
++
++private:
++    RenderThread* mRenderThread;
++};
+ static JVMAttachHook gOnStartHook = nullptr;
+ 
+ bool RenderThread::hasInstance() {
+@@ -76,6 +104,7 @@
+ void RenderThread::initThreadLocals() {
+     mRenderState = new RenderState(*this);
+     mCacheManager = new CacheManager(*this);
++    mVsyncSource = new DummyVsyncSource(this);
+ #ifdef HWUI_HOST_GPU
+     mEglManager = new EglManager();
+ #endif
+@@ -175,19 +204,83 @@
+     while (true) {
+         waitForWork();
+         processQueue();
++
++        if (mPendingRegistrationFrameCallbacks.size() && !mFrameCallbackTaskPending) {
++            mVsyncSource->drainPendingEvents();
++            mFrameCallbacks.insert(mPendingRegistrationFrameCallbacks.begin(),
++                                   mPendingRegistrationFrameCallbacks.end());
++            mPendingRegistrationFrameCallbacks.clear();
++            requestVsync();
++        }
++
++        if (!mFrameCallbackTaskPending && !mVsyncRequested && mFrameCallbacks.size()) {
++            requestVsync();
++        }
++
+         mCacheManager->onThreadIdle();
+     }
+ 
+     return false;
+ }
+ 
+-void RenderThread::postFrameCallback(IFrameCallback* callback) {}
++// Weg C: frame callbacks as renderthread/RenderThread.cpp (vsync from DummyVsyncSource above).
++void RenderThread::frameCallback(int64_t vsyncId, int64_t frameDeadline, int64_t frameTimeNanos,
++                                 int64_t frameInterval) {
++    mVsyncRequested = false;
++    if (timeLord().vsyncReceived(frameTimeNanos, frameTimeNanos, vsyncId, frameDeadline,
++                                 frameInterval) &&
++        !mFrameCallbackTaskPending) {
++        mFrameCallbackTaskPending = true;
++        // Android posts at frameTime + (deadline - frameTime) / 4 from the Choreographer's frame timeline; the dummy
++        // source has no deadline (INT64_MAX), so dispatch right away.
++        queue().post([this]() { dispatchFrameCallbacks(); });
++    }
++}
++
++void RenderThread::dispatchFrameCallbacks() {
++    mFrameCallbackTaskPending = false;
++
++    std::set<IFrameCallback*> callbacks;
++    mFrameCallbacks.swap(callbacks);
++
++    if (callbacks.size()) {
++        // Assume one of them will probably animate again so preemptively
++        // request the next vsync in case it occurs mid-frame
++        requestVsync();
++        for (std::set<IFrameCallback*>::iterator it = callbacks.begin(); it != callbacks.end();
++             it++) {
++            (*it)->doFrame();
++        }
++    }
++}
++
++void RenderThread::requestVsync() {
++    if (!mVsyncRequested) {
++        mVsyncRequested = true;
++        mVsyncSource->requestNextVsync();
++    }
++}
++
++void RenderThread::postFrameCallback(IFrameCallback* callback) {
++    // Weg C: only for SkiaGL (own buffers: the EGL window). The host SkiaCpuPipeline draws every frame into one
++    // buffer that the window layer copies after the UI frame's complete callback; RenderThread-only frames would be
++    // copied while being drawn (torn frames, seen in the demo), so it keeps the layoutlib behaviour.
++    if (Properties::getRenderPipelineType() != RenderPipelineType::SkiaGL) return;
++    mPendingRegistrationFrameCallbacks.insert(callback);
++}
+ 
+ bool RenderThread::removeFrameCallback(IFrameCallback* callback) {
+-    return false;
++    size_t erased;
++    erased = mFrameCallbacks.erase(callback);
++    erased |= mPendingRegistrationFrameCallbacks.erase(callback);
++    return erased;
+ }
+ 
+-void RenderThread::pushBackFrameCallback(IFrameCallback* callback) {}
++void RenderThread::pushBackFrameCallback(IFrameCallback* callback) {
++    if (mFrameCallbacks.erase(callback)) {
++        mPendingRegistrationFrameCallbacks.insert(callback);
++    }
++}
+ 
+ sk_sp<Bitmap> RenderThread::allocateHardwareBitmap(SkBitmap& skBitmap) {
+     return nullptr;
