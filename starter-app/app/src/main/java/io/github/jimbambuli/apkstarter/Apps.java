@@ -126,9 +126,12 @@ final class Apps {
 
     /** The runtime («dangerous») permissions the app asks for, by permission group as Android's settings show them
      *  (Location, Camera …): group label -> granted if any permission of the group is. Blocks; not on the UI thread. */
-    static Map<String, Boolean> permissions(Context c, PackageInfo p) {
+    record Group(List<String> permissions, boolean granted) {
+    }
+
+    static Map<String, Group> permissions(Context c, PackageInfo p) {
         PackageManager pm = c.getPackageManager();
-        Map<String, Boolean> out = new LinkedHashMap<>();
+        Map<String, Group> out = new LinkedHashMap<>();
         if (p.requestedPermissions == null) return out;
         for (int i = 0; i < p.requestedPermissions.length; i++) {
             String name = p.requestedPermissions[i];
@@ -140,9 +143,24 @@ final class Apps {
             }
             if (pi.getProtection() != PermissionInfo.PROTECTION_DANGEROUS) continue;
             boolean granted = (p.requestedPermissionsFlags[i] & PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0;
-            out.merge(groupLabel(pm, pi), granted, Boolean::logicalOr);
+            out.merge(groupLabel(pm, pi), new Group(new ArrayList<>(List.of(name)), granted), (x, y) -> {
+                x.permissions().addAll(y.permissions());
+                return new Group(x.permissions(), x.granted() || y.granted());
+            });
         }
         return out;
+    }
+
+    /** PackageManager.grant/revokeRuntimePermission (hidden; GRANT/REVOKE_RUNTIME_PERMISSIONS, as the system's settings). */
+    static void grant(Context c, String pkg, List<String> permissions, boolean on) {
+        for (String p : permissions) {
+            try {
+                PackageManager.class.getMethod(on ? "grantRuntimePermission" : "revokeRuntimePermission", String.class,
+                        String.class, android.os.UserHandle.class).invoke(c.getPackageManager(), pkg, p, Process.myUserHandle());
+            } catch (ReflectiveOperationException e) {
+                android.util.Log.e("Apps", p, e);
+            }
+        }
     }
 
     private static String groupLabel(PackageManager pm, PermissionInfo pi) {

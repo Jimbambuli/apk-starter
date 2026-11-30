@@ -101,9 +101,6 @@ public class MainActivity extends AppCompatActivity {
     private final BroadcastReceiver packages = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            if (Intent.ACTION_PACKAGE_FULLY_REMOVED.equals(i.getAction()) && i.getData() != null) {
-                settings.remove(i.getData().getSchemeSpecificPart());
-            }
             reload();
         }
     };
@@ -115,7 +112,7 @@ public class MainActivity extends AppCompatActivity {
         remembered = getSharedPreferences("window-state", MODE_PRIVATE);
         sort = Math.max(0, Math.min(SORT_SIZE, remembered.getInt("sort", SORT_NAME)));
         selected = state != null ? state.getString("selected") : remembered.getString("selected", null);
-        settings = new AppSettingsStore.Local(this);
+        settings = new AppSettingsStore(getContentResolver());
         setContentView(R.layout.activity_main);
         panes = findViewById(R.id.panes);
         ViewCompat.setOnApplyWindowInsetsListener(panes, (v, insets) -> {
@@ -176,7 +173,8 @@ public class MainActivity extends AppCompatActivity {
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
         pf.addAction(Intent.ACTION_PACKAGE_CHANGED);
-        pf.addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED);
+        pf.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        pf.addAction(Intent.ACTION_PACKAGE_DATA_CLEARED);
         pf.addDataScheme("package");
         registerReceiver(packages, pf, RECEIVER_EXPORTED);
         if (state != null && selected != null) panes.openPane();    // recreated (e.g. light/dark switch): details stay open
@@ -196,8 +194,15 @@ public class MainActivity extends AppCompatActivity {
         handleView(intent);
     }
 
-    /** Opened from the file manager («double-click»): install that file. */
+    /** Opened from the file manager («double-click»): install that file; or to set up Aurora Store or microG (the command
+     *  line, the activity alias Setup: only for holders of INSTALL_PACKAGES). */
     private void handleView(Intent intent) {
+        if (intent.getComponent() != null && intent.getComponent().getClassName().endsWith(".Setup")) {
+            boolean microg = "microg".equals(intent.getStringExtra("setup"));
+            setup(microg ? "microG" : "Aurora Store", microg);
+            intent.setComponent(getComponentName());
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             install(List.of(intent.getData()));
             intent.setAction(Intent.ACTION_MAIN);
@@ -402,6 +407,7 @@ public class MainActivity extends AppCompatActivity {
             File dir = new File(getCacheDir(), "install-" + System.nanoTime());
             try {
                 Installer.commit(this, Installer.prepare(this, uris, dir), name, false);
+                ui.post(() -> message(getString(R.string.preparing)));
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
             } finally {
@@ -420,25 +426,29 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
             return;
         }
-        MaterialCheckBox purge = new MaterialCheckBox(this);
+        askUninstall(this, pkg, label, () -> { });
+    }
+
+    static void askUninstall(android.app.Activity a, String pkg, CharSequence label, Runnable done) {
+        MaterialCheckBox purge = new MaterialCheckBox(a);
         purge.setText(R.string.uninstall_purge);
-        FrameLayout box = new FrameLayout(this);
-        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+        FrameLayout box = new FrameLayout(a);
+        int pad = Math.round(24 * a.getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(purge);
-        new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.uninstall_q, label)).setMessage(R.string.uninstall_text)
+        new MaterialAlertDialogBuilder(a).setTitle(a.getString(R.string.uninstall_q, label)).setMessage(R.string.uninstall_text)
                 .setView(box)
                 .setPositiveButton(R.string.uninstall_ok, (d, w) -> {
-                    Intent status = new Intent(ACTION_UNINSTALL_STATUS).setPackage(getPackageName())
+                    Intent status = new Intent(ACTION_UNINSTALL_STATUS).setPackage(a.getPackageName())
                             .putExtra(Installer.EXTRA_NAME, label.toString());
-                    android.app.PendingIntent p = android.app.PendingIntent.getBroadcast(this, pkg.hashCode(), status,
+                    android.app.PendingIntent p = android.app.PendingIntent.getBroadcast(a, pkg.hashCode(), status,
                             android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
                     // the app's data stays unless asked for (as «apk-starter uninstall» without --purge)
-                    getPackageManager().getPackageInstaller().uninstall(
+                    a.getPackageManager().getPackageInstaller().uninstall(
                             new VersionedPackage(pkg, PackageManager.VERSION_CODE_HIGHEST),
                             purge.isChecked() ? 0 : DELETE_KEEP_DATA, p.getIntentSender());
                 })
-                .setNegativeButton(R.string.not_now, null).show();
+                .setNegativeButton(R.string.not_now, null).setOnDismissListener(d -> done.run()).show();
     }
 
     private void onInstallStatus(Intent i) {

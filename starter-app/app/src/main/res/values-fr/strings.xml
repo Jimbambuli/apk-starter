@@ -18,7 +18,6 @@
     <string name="start">Lancer</string>
     <string name="uninstall">Désinstaller…</string>
     <string name="delete_data">Effacer les données…</string>
-    <string name="delete_data_hint">Android ne permet qu\'au système de supprimer les données d\'une autre application : la page d\'informations de l\'application s\'ouvre, choisissez «Stockage» puis «Vider le stockage».</string>
     <string name="version">Version</string>
     <string name="target_sdk">SDK cible</string>
     <string name="architecture">Architecture</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Autorisations</string>
     <string name="no_permissions">Cette application ne demande aucune autorisation.</string>
     <string name="change_permissions">Modifier dans le système…</string>
-    <string name="appearance">Apparence</string>
-    <string name="window_bar">Barre de fenêtre</string>
-    <string name="bar_atl">Avec bouton retour</string>
-    <string name="bar_system">Du système</string>
-    <string name="bar_system_nav">Du système + barre de navigation</string>
     <string name="android_version">Version Android</string>
-    <string name="sdk_standard">Par défaut (SDK cible)</string>
+    <string name="sdk_standard">Par défaut</string>
     <string name="input">Saisie</string>
     <string name="mouse_as_touch">Souris comme toucher</string>
     <string name="debug">Débogage</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT : interrompue par l’environnement d’exécution ou une bibliothèque</string>
     <string name="sig_kill">SIGKILL : arrêtée par le système (mémoire insuffisante ?)</string>
     <string name="sig_other">Signal %1$d</string>
+    <string name="menu_entry">Entrée de menu</string>
+    <string name="menu_add">Ajouter au menu</string>
+    <string name="menu_remove">Retirer du menu</string>
+    <string name="menu_updating">Mise à jour de l’entrée de menu…</string>
+    <string name="menu_failed">Impossible de modifier l’entrée de menu de %1$s</string>
+    <string name="delete_data_q">Effacer les données de %1$s ?</string>
+    <string name="delete_data_text">L’application reste installée. Ses réglages, comptes et fichiers sont supprimés. Fermez d’abord l’application.</string>
+    <string name="delete_data_ok">Effacer les données</string>
+    <string name="delete_data_failed">Impossible d’effacer les données de %1$s</string>
+    <string name="preparing">Préparation…</string>
+    <string name="install_q">Installer %1$s ?</string>
+    <string name="update_q">Mettre à jour %1$s ?</string>
+    <string name="install_from">De %1$s · Version %2$s</string>
+    <string name="install">Installer</string>
+    <string name="update">Mettre à jour</string>
+    <string name="an_app">Une appli</string>
 </resources>
