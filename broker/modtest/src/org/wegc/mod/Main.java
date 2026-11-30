@@ -24,13 +24,22 @@ public class Main extends Activity {
     static int starts;
     static void log(String s) { System.err.println("MOD " + s); }
     static String pkg;
+    /** What an app without sound, player or codec has of their libraries: none. */
+    static void media() {
+        java.util.Set<String> l = new java.util.TreeSet<>();
+        try {
+            for (String m : java.nio.file.Files.readAllLines(java.nio.file.Paths.get("/proc/self/maps")))
+                if (m.matches(".*/lib(av(codec|format|util)|sw(scale|resample)|x26[45]|pulse|wegc_(audio|player|media|camera))[.-].*")) l.add(m.substring(m.lastIndexOf('/') + 1));
+        } catch (java.io.IOException e) { l.add(e.toString()); }
+        log("media libraries " + l);
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         pkg = getPackageName();
         String cmd = getIntent().getStringExtra("url");
         log(pkg + " pid " + Process.myPid() + " start " + ++starts + " cmd " + cmd);
-        if (cmd == null) cmd = "";
+        if (cmd == null) { cmd = ""; new Handler(getMainLooper()).postDelayed(Main::media, 1500); }
         for (String c : cmd.split(",")) switch (c) {
             case "death": death(); break;
             case "bind": bind(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc"), false); break;
