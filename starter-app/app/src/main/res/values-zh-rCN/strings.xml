@@ -10,6 +10,9 @@
     <string name="sort_started">最近启动</string>
     <string name="get_apps">获取应用 (Aurora Store)</string>
     <string name="setup_microg">设置 microG…</string>
+    <string name="background_menu">Android 服务…</string>
+    <string name="background">在后台保持 Android 服务就绪</string>
+    <string name="background_hint">应用启动更快，但会持续占用稍多内存。</string>
     <string name="about">关于 APK Starter</string>
     <string name="about_text">在 Linux 桌面上运行 Android 应用。\nGPL-3.0-or-later。本程序不提供任何担保。</string>
     <string name="empty">通过 Aurora Store 获取应用，或打开 APK 文件--它们会像普通程序一样启动。</string>

@@ -41,6 +41,7 @@ import androidx.slidingpanelayout.widget.SlidingPaneLayout;
 
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
@@ -60,6 +61,7 @@ public class MainActivity extends AppCompatActivity {
     final ExecutorService work = Executors.newSingleThreadExecutor();
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
+    private Boolean background;         // the services are kept ready; null: not here, or not known yet
     private SlidingPaneLayout panes;
     private DetailPane detail;
     private final Adapter adapter = new Adapter();
@@ -233,7 +235,9 @@ public class MainActivity extends AppCompatActivity {
     void reload() {
         work.execute(() -> {
             List<Apps.App> apps = Apps.load(this);
+            Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
+                background = kept;
                 all = apps;
                 loaded = true;
                 show();
@@ -282,6 +286,7 @@ public class MainActivity extends AppCompatActivity {
         m.inflate(R.menu.main);
         int[] ids = {R.id.sort_name, R.id.sort_started, R.id.sort_installed, R.id.sort_size};
         m.getMenu().findItem(ids[sort]).setChecked(true);
+        m.getMenu().findItem(R.id.background).setVisible(background != null);
         m.setOnMenuItemClickListener(this::onMenu);
         m.show();
     }
@@ -297,6 +302,8 @@ public class MainActivity extends AppCompatActivity {
             confirmSetup(R.string.setup_aurora_q, R.string.setup_aurora_text, "Aurora Store", false);
         } else if (id == R.id.microg) {
             confirmSetup(R.string.setup_microg_q, R.string.setup_microg_text, "microG", true);
+        } else if (id == R.id.background) {
+            background();
         } else if (id == R.id.about) {
             new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.about_text)
                     .setPositiveButton(android.R.string.ok, null).show();
@@ -304,6 +311,23 @@ public class MainActivity extends AppCompatActivity {
             return false;
         }
         return true;
+    }
+
+    /** The switch that keeps the Android services ready (off unless the user wants it). */
+    private void background() {
+        MaterialSwitch s = new MaterialSwitch(this);
+        s.setText(R.string.background);
+        s.setChecked(background);
+        s.setOnCheckedChangeListener((x, on) -> {
+            background = on;
+            work.execute(() -> settings.background(getPackageName(), on));
+        });
+        FrameLayout f = new FrameLayout(this);
+        int p = Math.round(24 * getResources().getDisplayMetrics().density);
+        f.setPadding(p, p / 3, p, 0);
+        f.addView(s, new FrameLayout.LayoutParams(-1, -2));
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.background_hint).setView(f)
+                .setPositiveButton(R.string.close, null).show();
     }
 
     private void confirmSetup(int title, int text, String name, boolean microg) {

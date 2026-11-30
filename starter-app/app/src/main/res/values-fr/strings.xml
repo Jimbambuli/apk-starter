@@ -10,6 +10,9 @@
     <string name="sort_started">Dernier lancement</string>
     <string name="get_apps">Obtenir des applications (Aurora Store)</string>
     <string name="setup_microg">Configurer microG…</string>
+    <string name="background_menu">Services Android…</string>
+    <string name="background">Garder les services Android prêts en arrière-plan</string>
+    <string name="background_hint">Les applications démarrent plus vite ; utilise en permanence un peu plus de mémoire.</string>
     <string name="about">À propos d’APK Starter</string>
     <string name="about_text">Exécuter des applications Android sur le bureau Linux.\nGPL-3.0-or-later. Ce programme est fourni sans aucune garantie.</string>
     <string name="empty">Obtenez des applications avec Aurora Store ou ouvrez un fichier APK, elles se lancent comme des programmes normaux.</string>

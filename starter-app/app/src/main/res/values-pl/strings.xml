@@ -10,6 +10,9 @@
     <string name="sort_started">Ostatnio uruchomione</string>
     <string name="get_apps">Pobierz aplikacje (Aurora Store)</string>
     <string name="setup_microg">Skonfiguruj microG…</string>
+    <string name="background_menu">Usługi Androida…</string>
+    <string name="background">Utrzymuj usługi Androida gotowe w tle</string>
+    <string name="background_hint">Aplikacje uruchamiają się szybciej; stale potrzeba nieco więcej pamięci.</string>
     <string name="about">O programie APK Starter</string>
     <string name="about_text">Uruchamiaj aplikacje Androida na pulpicie Linuksa.\nGPL-3.0-or-later. Ten program jest dostarczany bez jakiejkolwiek gwarancji.</string>
     <string name="empty">Pobierz aplikacje przez Aurora Store lub otwórz plik APK, uruchamiają się jak zwykłe programy.</string>
