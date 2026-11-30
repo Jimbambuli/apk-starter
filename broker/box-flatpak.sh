@@ -17,7 +17,7 @@ ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digi
 spawn() {
   local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 "$@") v
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
-  exec python3 -I $B/spawn.py $R/sock/$uid.sock flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
+  exec python3 -I $B/spawn.py ${SOCK:-$R/sock/$uid.sock} flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
 }
 WV=com.android.webview
 case $role in
@@ -29,7 +29,11 @@ case $role in
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
     [ -n "$WEGC_SYSTEM_BUS" ] && export DBUS_SYSTEM_BUS_ADDRESS=$WEGC_SYSTEM_BUS
     [ -n "$WEGC_PIPEWIRE" ] && export PIPEWIRE_REMOTE=$WEGC_PIPEWIRE;;
-  am) GCP=; mkdir -p $R/shell /run/wegc; ln -sfn $R/shell /data; ln -sfn $R/sock/shell.sock /run/wegc/broker.sock
+  # the shell client in its own sub-sandbox too: the broker's sandbox root (its /data) is shared by every process
+  # started in the same Flatpak instance (apk-starter runs it there)
+  am) GCP=
+    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; SOCK=$R/sock/shell.sock; spawn --no-network --sandbox-expose-path=$R/shell; fi
+    mkdir -p /run/wegc; ln -sfn $R/shell /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
     export WEGC_UID=2000 LD_PRELOAD=$L/libwegcuid.so; args=(am "$@");;
   isolated) uid=$2; GCP=; GLD=; [ -n "$WEGC_N" ] && GLD=$WEGC_N/lib:
     if [ -z "$IN" ]; then ARGV=("$@"); fs=(--no-network --sandbox-expose-path-ro=$WEGC_REG/$1)
