@@ -59,6 +59,7 @@ public final class D {
         System.loadLibrary("android_runtime");
         System.loadLibrary("probe_d_rt");
         System.loadLibrary("wegc_app");
+        System.loadLibrary("wegc_strictjar");   // StrictJarFile: v1 (JAR) signatures of APKs (PackageParser.collectCertificates)
         // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: WEGC_BIONIC)
         if (System.getenv("WEGC_BIONIC") != null) System.loadLibrary("wvndk");
         for (String n : jni) try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
