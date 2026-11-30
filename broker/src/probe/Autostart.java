@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * The broker starts with the desktop session (apk-starter boot) while something stands that comes back after a boot: an
  * alarm or a job of a package that gets BOOT_COMPLETED, where Android's apps set theirs again, or an app waits for SMS; it has to stand for DELAY_MS
- * (a job that runs at once needs no session start). The entry goes when the broker ends because nothing is left.
+ * (a job that runs at once needs no session start). Or while the user wants the services kept ready (AppConfig "background"). The entry goes when the broker ends because nothing is left.
  * WEGC_AUTOSTART: the desktop's autostart directory, or "portal" (a Flatpak: the Background portal, first asked when the
  * first reason is there, never again after a no); unset: none. Persisted jobs come back by themselves (Schedule).
  */
@@ -31,11 +31,12 @@ final class Autostart {
 
     static void start() {
         if (Files.exists(ENTRY) || System.getenv("WEGC_BOOT") != null) BroadcastQueue.bootCompleted();   // perhaps no window will be idle
+        if (AppConfig.background()) changed();   // the entry may have gone (the user's own session settings)
     }
 
     static boolean stands() {
         Set<String> p = new HashSet<>();
-        if (((Jobs) Broker.SERVICES.get("jobscheduler")).persisted() || Telephony.waits()) return true;
+        if (AppConfig.background() || ((Jobs) Broker.SERVICES.get("jobscheduler")).persisted() || Telephony.waits()) return true;
         ((Scheduling.Alarms) Broker.SERVICES.get("alarm")).packages(p);
         ((Jobs) Broker.SERVICES.get("jobscheduler")).packages(p);
         for (String n : p) {
@@ -57,6 +58,18 @@ final class Autostart {
         }, DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
+    /** The user switched "background": the entry now (asked again even after a no: it was asked for), or gone with the reason. */
+    static synchronized void background() {
+        boolean on = AppConfig.background();
+        D.log("broker: background " + on);
+        if (on ? !Files.exists(ENTRY) : Files.exists(ENTRY) && !stands()) {
+            asked = on;
+            if (on) mark(REFUSED, false);
+            new Thread(() -> set(on), "autostart").start();
+        }
+        Life.changed();
+    }
+
     /** The broker ends. */
     static void ending() {
         if (Files.exists(ENTRY) && !stands()) set(false);   // stands: a new version takes over (Life.leave)
@@ -67,7 +80,8 @@ final class Autostart {
         catch (IOException e) { D.log("broker: autostart: " + e); }
     }
 
-    private static void set(boolean v) {
+    private static void set(boolean v) { synchronized (ENTRY) { set1(v); } }
+    private static void set1(boolean v) {
         try {
             if (PORTAL) { portal(v); return; }
             if (MODE == null) return;
@@ -85,7 +99,7 @@ final class Autostart {
         Dbus bus = Dbus.session();
         CountDownLatch l = new CountDownLatch(1);
         Map<String, Object> o = new HashMap<>();
-        o.put("reason", "Alarms and background jobs of the installed Android apps");
+        o.put("reason", AppConfig.background() ? "Android services kept ready: apps start faster" : "Alarms and background jobs of the installed Android apps");
         o.put("autostart", v);
         o.put("commandline", new Dbus.Var("as", List.of("apk-starter", "boot")));
         o.put("dbus-activatable", false);
