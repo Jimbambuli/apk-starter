@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
  * 10-minute execution limit stops a job (stopJob). Constraints from the desktop: network (ConnectivityService of the
  * broker, re-checked on every network change), charging = UPower says not on battery (or no UPower);
  * battery-not-low and storage-not-low count as met; device-idle and content triggers never are (not modelled).
- * Not built: persisted jobs across broker restarts, quotas/standby buckets, expedited/user-initiated priority.
+ * Jobs outlive the broker (Schedule). Not built: quotas/standby buckets, expedited/user-initiated priority.
  */
 final class Jobs extends android.app.job.IJobScheduler.Stub {
     static final long MAX_RUN_MS = 10 * 60 * 1000;
@@ -50,15 +50,46 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
         for (Job j : jobs.values()) Schedule.marshal(out, "job " + j.id + " of " + j.pkg, p -> {
             p.writeInt(j.info.isPersisted() ? 1 : 0); p.writeInt(j.uid); p.writeString(j.pkg); p.writeString(j.ns); p.writeInt((int) j.backoffs);
-            p.writeLong(j.earliest == 0 ? 0 : j.earliest + d); p.writeLong(j.latest == Long.MAX_VALUE ? j.latest : j.latest + d); j.info.writeToParcel(p, 0);
+            p.writeLong(j.earliest == 0 ? 0 : j.earliest + d); p.writeLong(j.latest == Long.MAX_VALUE ? j.latest : j.latest + d); 
+            if (j.info.isPersisted()) writePersisted(p, j.info); else j.info.writeToParcel(p, 0);
         });
+    }
+    /** A persisted job's record does not depend on the framework (JobStore: XML); content triggers cannot be persisted. */
+    private static void writePersisted(android.os.Parcel p, JobInfo i) {
+        java.io.ByteArrayOutputStream x = new java.io.ByteArrayOutputStream();
+        try { i.getExtras().writeToStream(x); } catch (java.io.IOException e) { throw new IllegalArgumentException(e); }
+        android.net.NetworkRequest n = i.getRequiredNetwork();
+        p.writeInt(i.getId()); p.writeString(i.getService().flattenToString()); p.writeByteArray(x.toByteArray());
+        p.writeIntArray(n == null ? null : n.getCapabilities()); p.writeIntArray(n == null ? null : n.getTransportTypes());
+        p.writeLongArray(new long[] {i.isRequireCharging() ? 1 : 0, i.isRequireBatteryNotLow() ? 1 : 0, i.isRequireDeviceIdle() ? 1 : 0, i.isRequireStorageNotLow() ? 1 : 0,
+                i.isPeriodic() ? i.getIntervalMillis() : 0, i.getFlexMillis(), i.getMinLatencyMillis(), i.getMaxExecutionDelayMillis(), 
+                i.getInitialBackoffMillis() == JobInfo.DEFAULT_INITIAL_BACKOFF_MILLIS && i.getBackoffPolicy() == JobInfo.DEFAULT_BACKOFF_POLICY ? 0 : i.getInitialBackoffMillis(), i.getBackoffPolicy(),
+                i.getPriority(), i.isPrefetch() ? 1 : 0, i.isExpedited() ? 1 : 0, i.getEstimatedNetworkDownloadBytes(), i.getEstimatedNetworkUploadBytes()});
+    }
+    private static JobInfo readPersisted(android.os.Parcel p) {
+        JobInfo.Builder b = new JobInfo.Builder(p.readInt(), ComponentName.unflattenFromString(p.readString())).setPersisted(true);
+        try { b.setExtras(android.os.PersistableBundle.readFromStream(new java.io.ByteArrayInputStream(p.createByteArray()))); } catch (java.io.IOException e) { throw new IllegalArgumentException(e); }
+        int[] caps = p.createIntArray(), transports = p.createIntArray();
+        long[] v = p.createLongArray();
+        if (caps != null) {
+            android.net.NetworkRequest.Builder n = new android.net.NetworkRequest.Builder().clearCapabilities();
+            for (int c : caps) n.addCapability(c);
+            for (int t : transports) n.addTransportType(t);
+            b.setRequiredNetwork(n.build()).setEstimatedNetworkBytes(v[13], v[14]);
+        }
+        b.setRequiresCharging(v[0] != 0).setRequiresBatteryNotLow(v[1] != 0).setRequiresDeviceIdle(v[2] != 0).setRequiresStorageNotLow(v[3] != 0).setPrefetch(v[11] != 0).setExpedited(v[12] != 0).setPriority((int) v[10]);
+        if (v[4] != 0) b.setPeriodic(v[4], v[5]);
+        else { if (v[6] != 0) b.setMinimumLatency(v[6]); if (v[7] != 0) b.setOverrideDeadline(v[7]); }
+        if (v[8] != 0) b.setBackoffCriteria(v[8], (int) v[9]);
+        return b.build();
     }
     void restore(android.os.Parcel p, boolean sameBoot) {
         Job j = new Job();
-        if (p.readInt() == 0 && !sameBoot) return;
+        boolean persisted = p.readInt() != 0;
+        if (!persisted && !sameBoot) return;
         long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
         j.uid = p.readInt(); j.pkg = p.readString(); j.ns = p.readString(); j.backoffs = p.readInt(); j.earliest = p.readLong(); j.latest = p.readLong();
-        j.info = JobInfo.CREATOR.createFromParcel(p); j.id = j.info.getId();
+        j.info = persisted ? readPersisted(p) : JobInfo.CREATOR.createFromParcel(p); j.id = j.info.getId();
         if (j.earliest != 0) j.earliest -= d;
         if (j.latest != Long.MAX_VALUE) j.latest -= d;
         Pm.Pkg k = Broker.pm.byName.get(j.pkg);

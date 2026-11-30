@@ -136,6 +136,8 @@ final class BroadcastQueue {
 
     static String[] stoppedAtBoot;   // packages never started before this boot
     private static boolean booted;
+    /** Once more in this boot of the machine (another framework.jar). */
+    static void bootAgain() { try { java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get("/data/system/boot_id")); } catch (java.io.IOException e) { D.log("broker: boot id: " + e); } }
     /** ActivityManagerService.finishBooting (at the first idle activity) / UserController: LOCKED_BOOT_COMPLETED and
      *  BOOT_COMPLETED, once per boot of the machine (not of the broker). */
     static synchronized void bootCompleted() {

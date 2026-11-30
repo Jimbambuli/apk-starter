@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Alarms and jobs over the end of a broker within one boot of the machine (stop, the desktop session's end, a new version):
  * the next broker takes them over, the apps notice nothing. After a boot they are gone, as on Android, except persisted
- * jobs (JobStore); apps set the rest at BOOT_COMPLETED. Parcels as they are: another framework.jar reads none of them.
+ * jobs (JobStore); apps set the rest at BOOT_COMPLETED. The others are parcels as they are: another framework.jar counts as a boot.
  */
 final class Schedule {
     private static final Path FILE = Paths.get("/data/system/schedule"), TMP = Paths.get("/data/system/schedule.tmp");
@@ -65,9 +65,14 @@ final class Schedule {
             byte[] b = Files.readAllBytes(FILE);
             p.unmarshall(b, 0, b.length); p.setDataPosition(0);
             boolean same = boot().equals(p.readString());
-            if (p.readLong() != framework()) { D.log("broker: schedule of another framework dropped"); return !same; }
-            for (int n = p.readInt(); n > 0; n--) { byte[] e = p.createByteArray(); if (same) each(e, x -> alarms().restore(x)); }
-            for (int n = p.readInt(); n > 0; n--) each(p.createByteArray(), x -> jobs().restore(x, same));
+            if (p.readLong() != framework()) {   // on Android a boot comes with it
+                D.log("broker: schedule of another framework: as after a boot");
+                BroadcastQueue.bootAgain();
+                same = false;
+            }
+            boolean all = same;
+            for (int n = p.readInt(); n > 0; n--) { byte[] e = p.createByteArray(); if (all) each(e, x -> alarms().restore(x)); }
+            for (int n = p.readInt(); n > 0; n--) each(p.createByteArray(), x -> jobs().restore(x, all));
             changed();
             return !same;
         } catch (IOException | RuntimeException e) { D.log("broker: schedule: " + android.util.Log.getStackTraceString(e)); return false; }
