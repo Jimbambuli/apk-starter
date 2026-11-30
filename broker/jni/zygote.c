@@ -12,7 +12,7 @@
 //   NEWNET | NEWIPC; it is pid 1 of its pid namespace, builds a new root of read-only binds (system, runtime, its code
 //   package's APK and libraries, /data empty, no Wayland, no sound, no shared storage, no /sys, a minimal /dev, only
 //   the broker socket of its uid), new /proc, pivot_root, then forks the process proper with the broker's pid
-//   (ns_last_pid; the broker finds it as the innermost NSpid) and waits for it, as pidexec.
+//   (clone3 set_tid; the broker finds it as the innermost NSpid) and waits for it, as pidexec.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
@@ -23,6 +23,7 @@
 #include <linux/sched.h>
 #include <net/if.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -64,27 +65,25 @@ static void close_fds(JNIEnv* env, jintArray fds) {
     (*env)->ReleaseIntArrayElements(env, fds, f, JNI_ABORT);
 }
 
-// A child with namespaces: raw clone3. Only for the isolated processes' init, which never returns to the runtime: a raw
-// clone leaves glibc's cached thread id of the parent in the child (pthread mutexes rely on it).
-static pid_t clone_with(uint64_t flags) {
+// fork with namespaces and with the pid the broker chose (clone3 set_tid: atomic, and it does not move the namespace's
+// pid counter; ns_last_pid would, so that thread ids of the app's other processes meet the pids chosen next). As glibc's
+// fork otherwise: the child's thread id goes into glibc's thread descriptor (PI mutexes are owned by it; its place is in
+// glibc's own description for debuggers, _thread_db_pthread_tid: bits, count, offset), and the kernel gets the
+// thread-exit address and the robust futex list again. Only while this process is single-threaded.
+static pid_t fork_with(uint64_t flags, pid_t want) {
+    const uint32_t* desc = dlsym(RTLD_DEFAULT, "_thread_db_pthread_tid");
+    pid_t* tid = desc != NULL && desc[0] == 32 ? (pid_t*)((char*)pthread_self() + desc[2]) : NULL;
+    if (tid == NULL || *tid != (pid_t)syscall(SYS_gettid)) { errno = ENOTSUP; return -1; }
+    void* exitAddr = NULL; void* robust = NULL; size_t len = 0;
+    if (prctl(PR_GET_TID_ADDRESS, &exitAddr, 0, 0, 0) != 0 || syscall(SYS_get_robust_list, 0, &robust, &len) != 0) return -1;
     struct clone_args a;
     memset(&a, 0, sizeof a);
-    a.flags = flags;
+    a.flags = flags | CLONE_CHILD_SETTID;
+    a.child_tid = (uint64_t)(uintptr_t)tid;
     a.exit_signal = SIGCHLD;
-    return (pid_t)syscall(SYS_clone3, &a, sizeof a);
-}
-
-// glibc's fork with the pid the broker chose, as CRIU: ns_last_pid of the current pid namespace (written through a
-// proc mount of it at procDir), safe while this process is single-threaded. -1 if the pid was taken (errno EEXIST).
-static pid_t fork_with_pid(const char* procDir, pid_t want) {
-    char path[300], b[16];
-    snprintf(path, sizeof path, "%s/sys/kernel/ns_last_pid", procDir);
-    snprintf(b, sizeof b, "%d", want - 1);
-    int32_t fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd < 0 || write(fd, b, strlen(b)) != (ssize_t)strlen(b)) { if (fd >= 0) close(fd); return -1; }
-    close(fd);
-    pid_t p = fork();
-    if (p > 0 && p != want) { kill(p, SIGKILL); waitpid(p, NULL, 0); errno = EEXIST; return -1; }
+    if (want > 0) { a.set_tid = (uint64_t)(uintptr_t)&want; a.set_tid_size = 1; }
+    pid_t p = (pid_t)syscall(SYS_clone3, &a, sizeof a);
+    if (p == 0) { syscall(SYS_set_tid_address, exitAddr); if (robust != NULL) syscall(SYS_set_robust_list, robust, len); }
     return p;
 }
 
@@ -159,13 +158,10 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nRecv(JNIEnv* env, jclass c, jint fd
     return (*env)->NewStringUTF(env, buf);
 }
 
-// the zygote's stdin (the broker's pipe) is /dev/null: children must not inherit it; a proc mount of its own (the
-// sandbox's /proc/sys is read-only) for ns_last_pid, in its directory, which its children cannot see
+// the zygote's stdin (the broker's pipe) is /dev/null: children must not inherit it
 JNIEXPORT void JNICALL Java_probe_Zygote_nNullStdin(JNIEnv* env, jclass c) {
     int32_t fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) { dup2(fd, 0); close(fd); }
-    mkdir(ZDIR "/proc", 0700);
-    if (mount("proc", ZDIR "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0) perror("zygote: proc");
 }
 
 JNIEXPORT void JNICALL Java_probe_Zygote_nClose(JNIEnv* env, jclass c, jint fd) { if (fd >= 0) close(fd); }
@@ -251,10 +247,9 @@ static void child_common(void) {
 // The app's main or :remote process: pid as the broker chose, its own mount namespace without the zygote directory.
 // Returns the child's pid in the parent (the zygote), 0 in the child, -1 on failure.
 JNIEXPORT jint JNICALL Java_probe_Zygote_nForkApp(JNIEnv* env, jclass c, jint pid, jintArray closeFds) {
-    pid_t r = fork_with_pid(ZDIR "/proc", pid);
+    pid_t r = fork_with(CLONE_NEWNS, pid);
     if (r != 0) { if (r < 0) perror("zygote: fork"); return r < 0 ? -1 : r; }
     close_fds(env, closeFds);
-    if (unshare(CLONE_NEWNS) != 0) die("unshare mount namespace");
     if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) die("mount slave");
     if (mount("tmpfs", ZDIR, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, "mode=0") != 0) die("cover " ZDIR);
     child_common();
@@ -301,7 +296,7 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nForkIsolated(JNIEnv* env, jclass c, ji
     gid_t outerGid = getgid();
     int32_t sync[2];
     if (pipe2(sync, O_CLOEXEC) != 0) return -1;
-    pid_t init = clone_with(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC);
+    pid_t init = fork_with(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC, 0);
     if (init < 0) { close(sync[0]); close(sync[1]); return -1; }
     if (init > 0) {   // zygote: the child's uid/gid maps (its own uid only: no privilege needed), then let it go on
         char p[64], m[64];
@@ -356,7 +351,7 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nForkIsolated(JNIEnv* env, jclass c, ji
     lo_up();
     (*env)->ReleaseStringUTFChars(env, codePkg, cp);
     unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
-    pid_t p = fork_with_pid("/proc", pid);
+    pid_t p = fork_with(0, pid);
     if (p < 0) die("fork with pid");
     if (p == 0) { child_common(); return 0; }
     // init: no capabilities, wait for the process proper and end as it did
