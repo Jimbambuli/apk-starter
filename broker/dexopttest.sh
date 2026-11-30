@@ -88,5 +88,6 @@ chk "... no capabilities, no new privileges, idle" "grep -q 'CapEff: 00000000000
 chk "compiling failed: the app starts, nothing left" "grep -q 'SPLIT maps app' $O/app-7.log && ! grep -q odex $O/app-7.log"
 chk "nothing left after uninstall" "! [ -s $O/left-8.txt ]"
 } > $O/summary.txt
+bash $T/broker/dexruntest.sh $T/broker/dexrun $O/summary.txt 30; grep -q '^FAIL' $O/summary.txt && ok=1
 cat $O/summary.txt
 [ $ok = 0 ]
