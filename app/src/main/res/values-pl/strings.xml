@@ -18,7 +18,6 @@
     <string name="start">Uruchom</string>
     <string name="uninstall">Odinstaluj…</string>
     <string name="delete_data">Usuń dane…</string>
-    <string name="delete_data_hint">Android pozwala tylko systemowi usuwać dane innej aplikacji: otworzy się strona informacji o aplikacji, wybierz «Pamięć» i «Wyczyść pamięć».</string>
     <string name="version">Wersja</string>
     <string name="target_sdk">Docelowy SDK</string>
     <string name="architecture">Architektura</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Uprawnienia</string>
     <string name="no_permissions">Ta aplikacja nie prosi o żadne uprawnienia.</string>
     <string name="change_permissions">Zmień w systemie…</string>
-    <string name="appearance">Wygląd</string>
-    <string name="window_bar">Pasek okna</string>
-    <string name="bar_atl">Z przyciskiem Wstecz</string>
-    <string name="bar_system">Systemowy</string>
-    <string name="bar_system_nav">Systemowy + pasek nawigacji</string>
     <string name="android_version">Wersja Androida</string>
-    <string name="sdk_standard">Domyślnie (docelowy SDK)</string>
+    <string name="sdk_standard">Domyślnie</string>
     <string name="input">Wprowadzanie</string>
     <string name="mouse_as_touch">Mysz jako dotyk</string>
     <string name="debug">Debugowanie</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: przerwana przez środowisko uruchomieniowe lub bibliotekę</string>
     <string name="sig_kill">SIGKILL: zakończona przez system (za mało pamięci?)</string>
     <string name="sig_other">Sygnał %1$d</string>
+    <string name="menu_entry">Pozycja w menu</string>
+    <string name="menu_add">Dodaj do menu</string>
+    <string name="menu_remove">Usuń z menu</string>
+    <string name="menu_updating">Aktualizowanie pozycji menu…</string>
+    <string name="menu_failed">Nie można zmienić pozycji w menu dla %1$s</string>
+    <string name="delete_data_q">Usunąć dane aplikacji %1$s?</string>
+    <string name="delete_data_text">Aplikacja pozostanie zainstalowana. Jej ustawienia, konta i pliki zostaną usunięte. Najpierw zamknij aplikację.</string>
+    <string name="delete_data_ok">Usuń dane</string>
+    <string name="delete_data_failed">Nie można usunąć danych aplikacji %1$s</string>
+    <string name="preparing">Przygotowywanie…</string>
+    <string name="install_q">Zainstalować %1$s?</string>
+    <string name="update_q">Zaktualizować %1$s?</string>
+    <string name="install_from">Z %1$s · Wersja %2$s</string>
+    <string name="install">Zainstaluj</string>
+    <string name="update">Aktualizuj</string>
+    <string name="an_app">Aplikacja</string>
 </resources>

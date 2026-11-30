@@ -18,7 +18,6 @@
     <string name="start">Spustit</string>
     <string name="uninstall">Odinstalovat…</string>
     <string name="delete_data">Smazat data…</string>
-    <string name="delete_data_hint">Android dovoluje mazat data jiné aplikace jen systému: otevře se stránka s informacemi o aplikaci, vyberte «Úložiště» a «Vymazat úložiště».</string>
     <string name="version">Verze</string>
     <string name="target_sdk">Cílové SDK</string>
     <string name="architecture">Architektura</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Oprávnění</string>
     <string name="no_permissions">Tato aplikace nežádá žádná oprávnění.</string>
     <string name="change_permissions">Změnit v systému…</string>
-    <string name="appearance">Vzhled</string>
-    <string name="window_bar">Lišta okna</string>
-    <string name="bar_atl">S tlačítkem Zpět</string>
-    <string name="bar_system">Ze systému</string>
-    <string name="bar_system_nav">Ze systému + navigační lišta</string>
     <string name="android_version">Verze systému Android</string>
-    <string name="sdk_standard">Výchozí (cílové SDK)</string>
+    <string name="sdk_standard">Výchozí</string>
     <string name="input">Vstup</string>
     <string name="mouse_as_touch">Myš jako dotyk</string>
     <string name="debug">Ladění</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: přerušeno běhovým prostředím nebo knihovnou</string>
     <string name="sig_kill">SIGKILL: ukončeno systémem (málo paměti?)</string>
     <string name="sig_other">Signál %1$d</string>
+    <string name="menu_entry">Položka v nabídce</string>
+    <string name="menu_add">Přidat do nabídky</string>
+    <string name="menu_remove">Odebrat z nabídky</string>
+    <string name="menu_updating">Aktualizace položky nabídky…</string>
+    <string name="menu_failed">Položku v nabídce pro %1$s nelze změnit</string>
+    <string name="delete_data_q">Smazat data aplikace %1$s?</string>
+    <string name="delete_data_text">Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou smazány. Nejprve aplikaci zavřete.</string>
+    <string name="delete_data_ok">Smazat data</string>
+    <string name="delete_data_failed">Data aplikace %1$s nelze smazat</string>
+    <string name="preparing">Příprava…</string>
+    <string name="install_q">Nainstalovat %1$s?</string>
+    <string name="update_q">Aktualizovat %1$s?</string>
+    <string name="install_from">Z %1$s · Verze %2$s</string>
+    <string name="install">Nainstalovat</string>
+    <string name="update">Aktualizovat</string>
+    <string name="an_app">Aplikace</string>
 </resources>

@@ -18,7 +18,6 @@
     <string name="start">起動</string>
     <string name="uninstall">アンインストール…</string>
     <string name="delete_data">データを削除…</string>
-    <string name="delete_data_hint">Androidでは、他のアプリのデータを削除できるのはシステムだけです。アプリの情報ページが開くので、「ストレージ」から「ストレージを消去」を選んでください。</string>
     <string name="version">バージョン</string>
     <string name="target_sdk">ターゲット SDK</string>
     <string name="architecture">アーキテクチャ</string>
@@ -32,13 +31,8 @@
     <string name="permissions">権限</string>
     <string name="no_permissions">このアプリは権限を要求しません。</string>
     <string name="change_permissions">システムで変更…</string>
-    <string name="appearance">外観</string>
-    <string name="window_bar">ウィンドウバー</string>
-    <string name="bar_atl">戻るボタン付き</string>
-    <string name="bar_system">システム</string>
-    <string name="bar_system_nav">システム + ナビゲーションバー</string>
     <string name="android_version">Android バージョン</string>
-    <string name="sdk_standard">標準 (ターゲット SDK)</string>
+    <string name="sdk_standard">標準</string>
     <string name="input">入力</string>
     <string name="mouse_as_touch">マウスをタッチとして使う</string>
     <string name="debug">デバッグ</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: ランタイムまたはライブラリによる中止</string>
     <string name="sig_kill">SIGKILL: システムにより終了（メモリ不足？）</string>
     <string name="sig_other">シグナル %1$d</string>
+    <string name="menu_entry">メニュー項目</string>
+    <string name="menu_add">メニューに追加</string>
+    <string name="menu_remove">メニューから削除</string>
+    <string name="menu_updating">メニュー項目を更新中…</string>
+    <string name="menu_failed">%1$s のメニュー項目を変更できません</string>
+    <string name="delete_data_q">%1$s のデータを削除しますか？</string>
+    <string name="delete_data_text">アプリはインストールされたままです。設定、アカウント、ファイルは削除されます。先にアプリを閉じてください。</string>
+    <string name="delete_data_ok">データを削除</string>
+    <string name="delete_data_failed">%1$s のデータを削除できません</string>
+    <string name="preparing">準備中…</string>
+    <string name="install_q">%1$s をインストールしますか?</string>
+    <string name="update_q">%1$s を更新しますか?</string>
+    <string name="install_from">%1$s から · バージョン %2$s</string>
+    <string name="install">インストール</string>
+    <string name="update">更新</string>
+    <string name="an_app">アプリ</string>
 </resources>

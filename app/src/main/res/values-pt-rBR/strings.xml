@@ -18,7 +18,6 @@
     <string name="start">Iniciar</string>
     <string name="uninstall">Desinstalar…</string>
     <string name="delete_data">Apagar dados…</string>
-    <string name="delete_data_hint">O Android só permite que o sistema apague os dados de outro app: a página de informações do app é aberta, escolha «Armazenamento» e «Limpar armazenamento».</string>
     <string name="version">Versão</string>
     <string name="target_sdk">SDK alvo</string>
     <string name="architecture">Arquitetura</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Permissões</string>
     <string name="no_permissions">Este app não solicita permissões.</string>
     <string name="change_permissions">Alterar no sistema…</string>
-    <string name="appearance">Aparência</string>
-    <string name="window_bar">Barra da janela</string>
-    <string name="bar_atl">Com botão Voltar</string>
-    <string name="bar_system">Do sistema</string>
-    <string name="bar_system_nav">Do sistema + barra de navegação</string>
     <string name="android_version">Versão do Android</string>
-    <string name="sdk_standard">Padrão (SDK de destino)</string>
+    <string name="sdk_standard">Padrão</string>
     <string name="input">Entrada</string>
     <string name="mouse_as_touch">Mouse como toque</string>
     <string name="debug">Depuração</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: abortado pelo runtime ou por uma biblioteca</string>
     <string name="sig_kill">SIGKILL: encerrado pelo sistema (pouca memória?)</string>
     <string name="sig_other">Sinal %1$d</string>
+    <string name="menu_entry">Item do menu</string>
+    <string name="menu_add">Adicionar ao menu</string>
+    <string name="menu_remove">Remover do menu</string>
+    <string name="menu_updating">Atualizando o item do menu…</string>
+    <string name="menu_failed">Não é possível alterar o item do menu de %1$s</string>
+    <string name="delete_data_q">Apagar os dados de %1$s?</string>
+    <string name="delete_data_text">O aplicativo continua instalado. Suas configurações, contas e arquivos são apagados. Feche o aplicativo antes.</string>
+    <string name="delete_data_ok">Apagar dados</string>
+    <string name="delete_data_failed">Não foi possível apagar os dados de %1$s</string>
+    <string name="preparing">Preparando…</string>
+    <string name="install_q">Instalar %1$s?</string>
+    <string name="update_q">Atualizar %1$s?</string>
+    <string name="install_from">De %1$s · Versão %2$s</string>
+    <string name="install">Instalar</string>
+    <string name="update">Atualizar</string>
+    <string name="an_app">Um app</string>
 </resources>

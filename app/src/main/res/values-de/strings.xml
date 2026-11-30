@@ -18,7 +18,6 @@
     <string name="start">Starten</string>
     <string name="uninstall">Deinstallieren…</string>
     <string name="delete_data">Daten löschen…</string>
-    <string name="delete_data_hint">Android lässt nur das System die Daten einer anderen App löschen: Die App-Info öffnet sich, dort «Speicher» und «Speicherinhalt löschen» wählen.</string>
     <string name="version">Version</string>
     <string name="target_sdk">Ziel-SDK</string>
     <string name="architecture">Architektur</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Berechtigungen</string>
     <string name="no_permissions">Diese App verlangt keine Berechtigungen.</string>
     <string name="change_permissions">Im System ändern…</string>
-    <string name="appearance">Darstellung</string>
-    <string name="window_bar">Fensterleiste</string>
-    <string name="bar_atl">Mit Zurück-Knopf</string>
-    <string name="bar_system">Vom System</string>
-    <string name="bar_system_nav">Vom System + Navigationsleiste</string>
     <string name="android_version">Android-Version</string>
-    <string name="sdk_standard">Standard (Ziel-SDK)</string>
+    <string name="sdk_standard">Standard</string>
     <string name="input">Eingabe</string>
     <string name="mouse_as_touch">Maus als Finger</string>
     <string name="debug">Debug</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: Abbruch durch die Laufzeit oder eine Bibliothek</string>
     <string name="sig_kill">SIGKILL: vom System beendet (zu wenig Speicher?)</string>
     <string name="sig_other">Signal %1$d</string>
+    <string name="menu_entry">Menüeintrag</string>
+    <string name="menu_add">Zum Menü hinzufügen</string>
+    <string name="menu_remove">Aus dem Menü entfernen</string>
+    <string name="menu_updating">Menüeintrag wird erneuert…</string>
+    <string name="menu_failed">Der Menüeintrag von %1$s kann nicht geändert werden</string>
+    <string name="delete_data_q">Daten von %1$s löschen?</string>
+    <string name="delete_data_text">Die App bleibt installiert. Ihre Einstellungen, Konten und Dateien werden gelöscht. Schliessen Sie die App vorher.</string>
+    <string name="delete_data_ok">Daten löschen</string>
+    <string name="delete_data_failed">Daten von %1$s können nicht gelöscht werden</string>
+    <string name="preparing">Wird vorbereitet…</string>
+    <string name="install_q">%1$s installieren?</string>
+    <string name="update_q">%1$s aktualisieren?</string>
+    <string name="install_from">Von %1$s · Version %2$s</string>
+    <string name="install">Installieren</string>
+    <string name="update">Aktualisieren</string>
+    <string name="an_app">Eine App</string>
 </resources>
