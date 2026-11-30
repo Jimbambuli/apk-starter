@@ -50,7 +50,7 @@
     <string name="cannot_install">Не вдалося встановити %1$s: %2$s</string>
     <string name="missing_split">%1$s потребує додаткових частин (розділених APK), яких немає. Установіть повний застосунок (.apks, .xapk, .apkm або всі розділені файли разом).</string>
     <string name="uninstall_q">Видалити %1$s?</string>
-    <string name="uninstall_text">Застосунок і його дані буде видалено.</string>
+    <string name="uninstall_text">Застосунок і його пункт меню буде вилучено. Спершу закрийте застосунок.</string>
     <string name="uninstall_ok">Видалити</string>
     <string name="uninstalled_app">%1$s видалено</string>
     <string name="cannot_uninstall">Не вдалося видалити %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (перекладено)</string>
     <string name="also_contains">%1$s (також містить %2$s)</string>
     <string name="not_supported">Не підтримується (%1$s)</string>
+    <string name="microg_offer_q">Цей застосунок використовує сервіси Google. Налаштувати microG?</string>
+    <string name="microg_offer_text">Сервіси Google для застосунків (push-сповіщення, вхід). Завантажено з офіційного репозиторію microG і перевірено.</string>
+    <string name="uninstall_purge">Також очистити дані застосунку</string>
+    <string name="close">Закрити</string>
+    <string name="open_logs">Відкрити теку журналів</string>
+    <string name="cannot_open_logs">Не вдалося відкрити теку журналів</string>
+    <string name="crashed">%1$s неочікувано завершився.</string>
+    <string name="exit_10">Код виходу 10: збій (виняток, який застосунок не перехопив)</string>
+    <string name="exit_other">Код виходу %1$d: застосунок сам завершився з цим кодом</string>
+    <string name="sig_segv">SIGSEGV: помилка пам’яті</string>
+    <string name="sig_abrt">SIGABRT: перервано середовищем виконання або бібліотекою</string>
+    <string name="sig_kill">SIGKILL: завершено системою (замало пам’яті?)</string>
+    <string name="sig_other">Сигнал %1$d</string>
 </resources>

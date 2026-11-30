@@ -50,7 +50,7 @@
     <string name="cannot_install">%1$sをインストールできません: %2$s</string>
     <string name="missing_split">%1$sには、不足している追加パーツ（分割APK）が必要です。完全なアプリ（.apks、.xapk、.apkm、またはすべての分割ファイルをまとめて）をインストールしてください。</string>
     <string name="uninstall_q">%1$sをアンインストールしますか?</string>
-    <string name="uninstall_text">アプリとそのデータが削除されます。</string>
+    <string name="uninstall_text">アプリとそのメニュー項目が削除されます。先にアプリを閉じてください。</string>
     <string name="uninstall_ok">アンインストール</string>
     <string name="uninstalled_app">%1$sをアンインストールしました</string>
     <string name="cannot_uninstall">%1$sをアンインストールできません: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s（翻訳済み）</string>
     <string name="also_contains">%1$s（%2$sも含む）</string>
     <string name="not_supported">非対応（%1$s）</string>
+    <string name="microg_offer_q">このアプリは Google のサービスを使用します。microG をセットアップしますか？</string>
+    <string name="microg_offer_text">アプリ向けの Google サービス(プッシュ通知、サインイン)。microG 公式リポジトリからダウンロードして検証済み。</string>
+    <string name="uninstall_purge">アプリのデータも削除する</string>
+    <string name="close">閉じる</string>
+    <string name="open_logs">ログフォルダーを開く</string>
+    <string name="cannot_open_logs">ログフォルダーを開けません</string>
+    <string name="crashed">%1$s が予期せず終了しました。</string>
+    <string name="exit_10">終了コード 10: クラッシュ（アプリが捕捉しなかった例外）</string>
+    <string name="exit_other">終了コード %1$d: アプリがこのコードで自ら終了しました</string>
+    <string name="sig_segv">SIGSEGV: メモリエラー</string>
+    <string name="sig_abrt">SIGABRT: ランタイムまたはライブラリによる中止</string>
+    <string name="sig_kill">SIGKILL: システムにより終了（メモリ不足？）</string>
+    <string name="sig_other">シグナル %1$d</string>
 </resources>

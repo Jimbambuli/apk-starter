@@ -50,7 +50,7 @@
     <string name="cannot_install">%1$s nelze nainstalovat: %2$s</string>
     <string name="missing_split">%1$s potřebuje další části (rozdělené APK), které chybí. Nainstalujte kompletní aplikaci (.apks, .xapk, .apkm nebo všechny rozdělené soubory společně).</string>
     <string name="uninstall_q">Odinstalovat %1$s?</string>
-    <string name="uninstall_text">Aplikace a její data budou odstraněna.</string>
+    <string name="uninstall_text">Aplikace a její položka v nabídce budou odstraněny. Nejprve aplikaci zavřete.</string>
     <string name="uninstall_ok">Odinstalovat</string>
     <string name="uninstalled_app">%1$s odinstalována</string>
     <string name="cannot_uninstall">%1$s nelze odinstalovat: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (přeloženo)</string>
     <string name="also_contains">%1$s (obsahuje také %2$s)</string>
     <string name="not_supported">Nepodporováno (%1$s)</string>
+    <string name="microg_offer_q">Tato aplikace používá služby Google. Nastavit microG?</string>
+    <string name="microg_offer_text">Služby Google pro aplikace (push oznámení, přihlášení). Staženo z oficiálního repozitáře microG a ověřeno.</string>
+    <string name="uninstall_purge">Smazat i data aplikace</string>
+    <string name="close">Zavřít</string>
+    <string name="open_logs">Otevřít složku protokolů</string>
+    <string name="cannot_open_logs">Nelze otevřít složku protokolů</string>
+    <string name="crashed">%1$s neočekávaně skončila.</string>
+    <string name="exit_10">Návratový kód 10: pád (výjimka, kterou aplikace nezachytila)</string>
+    <string name="exit_other">Návratový kód %1$d: aplikace se sama ukončila s tímto kódem</string>
+    <string name="sig_segv">SIGSEGV: chyba paměti</string>
+    <string name="sig_abrt">SIGABRT: přerušeno běhovým prostředím nebo knihovnou</string>
+    <string name="sig_kill">SIGKILL: ukončeno systémem (málo paměti?)</string>
+    <string name="sig_other">Signál %1$d</string>
 </resources>

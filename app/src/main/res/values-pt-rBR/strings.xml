@@ -50,7 +50,7 @@
     <string name="cannot_install">Não foi possível instalar %1$s: %2$s</string>
     <string name="missing_split">%1$s precisa de partes adicionais (APKs divididos) que estão faltando. Instale o app completo (.apks, .xapk, .apkm ou todos os arquivos divididos juntos).</string>
     <string name="uninstall_q">Desinstalar %1$s?</string>
-    <string name="uninstall_text">O app e seus dados são removidos.</string>
+    <string name="uninstall_text">O aplicativo e sua entrada no menu são removidos. Feche o aplicativo antes.</string>
     <string name="uninstall_ok">Desinstalar</string>
     <string name="uninstalled_app">%1$s desinstalado</string>
     <string name="cannot_uninstall">Não foi possível desinstalar %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (traduzido)</string>
     <string name="also_contains">%1$s (também contém %2$s)</string>
     <string name="not_supported">Não suportado (%1$s)</string>
+    <string name="microg_offer_q">Este app usa serviços do Google. Configurar o microG?</string>
+    <string name="microg_offer_text">Serviços do Google para apps (notificações push, login). Baixado do repositório oficial do microG e verificado.</string>
+    <string name="uninstall_purge">Apagar também os dados do aplicativo</string>
+    <string name="close">Fechar</string>
+    <string name="open_logs">Abrir pasta de logs</string>
+    <string name="cannot_open_logs">Não foi possível abrir a pasta de logs</string>
+    <string name="crashed">%1$s foi encerrado inesperadamente.</string>
+    <string name="exit_10">Código de saída 10: falha (uma exceção que o app não capturou)</string>
+    <string name="exit_other">Código de saída %1$d: o app encerrou a si mesmo com este código</string>
+    <string name="sig_segv">SIGSEGV: erro de memória</string>
+    <string name="sig_abrt">SIGABRT: abortado pelo runtime ou por uma biblioteca</string>
+    <string name="sig_kill">SIGKILL: encerrado pelo sistema (pouca memória?)</string>
+    <string name="sig_other">Sinal %1$d</string>
 </resources>
