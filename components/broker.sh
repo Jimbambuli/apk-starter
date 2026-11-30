@@ -37,7 +37,10 @@ build() {
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
-  cc -O2 -Wall -o $OUT/pidexec $R/broker/jni/pidexec.c   # app processes: own pid namespace with a chosen pid (box.sh)
+  # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
+  mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/zygote.c
+  cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c   # getuid() of isolated processes, of all in a Flatpak
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # audio client side of app processes: PulseAudio protocol (PipeWire), FFmpeg for MediaPlayer
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
@@ -157,9 +160,18 @@ build() {
       -o $W/kapk/lib/$a/libhwtest.so $R/broker/hwtest/jni/hwtest.c -L$W/lib/$t -lc -landroid
   done
   (cd $W/kapk && $JDK/bin/jar -u -M -f $W/hwtest.apk lib)
+  # isolated processes (org.wegc.isotest, broker/iso.sh): JNI library with direct system calls
+  mkdir -p $W/icls $W/idex $W/iapk/lib/x86_64
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/icls $(find $R/broker/isotest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/idex $(find $W/icls -name '*.class')
+  $AAPT2 link --manifest $R/broker/isotest/AndroidManifest.xml -I $S/android.jar -o $W/isotest.apk
+  (cd $W/idex && $JDK/bin/jar -u -M -f $W/isotest.apk classes.dex)
+  $CL --target=x86_64-linux-android29 -O2 -fPIC -shared -nostdlib -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi -isystem $BI/kernel/uapi/asm-x86 \
+    -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/iapk/lib/x86_64/libiso.so $R/broker/isotest/jni/iso.c
+  (cd $W/iapk && $JDK/bin/jar -u -M -f $W/isotest.apk lib)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest gamepad permtest hwtest sharetest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest gamepad permtest hwtest sharetest isotest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
@@ -181,9 +193,9 @@ build() {
   $AAPT2 link --manifest $R/broker/desktop/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk -o $OUT/desktop.apk $W/dres.zip
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/spawn.py $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

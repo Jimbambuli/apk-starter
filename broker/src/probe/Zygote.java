@@ -8,19 +8,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * The zygote of one app (box.sh zygote) and the broker's side of it. Each app gets its own zygote, never one shared by
  * apps: ART, the framework and our natives are started once in the app's sandbox, and every process of that app is
  * forked from it, as from Android's app zygote (ZygoteInit with the framework loaded): the main and :remote processes
- * and isolated processes (WebView renderers, bindIsolatedService), which get their own isolated uid and sandbox in the
- * fork (natives in jni/zygote.c). The fork protocol is ART's ZygoteHooks, as AOSP's Zygote.forkAndSpecialize uses it.
+ * and isolated processes (WebView renderers, bindIsolatedService), which get their own isolated uid in the fork and are
+ * confined inside the app's sandbox (natives in jni/zygote.c, jni/seal.h). One way, natively (bwrap) and in a Flatpak
+ * (portal sub-sandbox). The fork protocol is ART's ZygoteHooks, as AOSP's Zygote.forkAndSpecialize uses it.
  *
- * Control socket /run/wegc/zygote/cmd.sock (SOCK_SEQPACKET), the broker its only peer:
- *   broker -> zygote  "fork SEQ PID app|isolated ISOUID CODEPKG WAYLAND" + the process' log file (SCM_RIGHTS)
- *                     "kill PID"
- *   zygote -> broker  "exit PID CODE" (also for a fork that failed: CODE -1)
- * The zygote itself never talks binder; it ends with the broker's connection (and the app's processes with it).
+ * Control socket (SOCK_SEQPACKET; the zygote's fd 6, connected by jni/spawn.c), the broker its only peer:
+ *   broker -> zygote  "fork SEQ app|isolated ISOUID CODEPKG WAYLAND PRELOAD" + the process' log file, an isolated process' broker socket (SCM_RIGHTS)
+ *                     "go" / "no": answer to "pid" (no: another app's process has that pid; the zygote forks again)
+ *                     "kill PID", "quit"
+ *   zygote -> broker  "pid SEQ PID": forked, waits for the answer
+ *                     "exit PID CODE" (PID 0: the fork was refused)
+ * The zygote itself never talks binder; it ends with the broker's connection (and the app's processes with it), and a
+ * while after its last process (as ProcessList KILL_APP_ZYGOTE).
  */
 final class Zygote {
     static native int nListen(String path);
     static native int nAccept(int fd);
-    static native int nConnect(String path);
     static native boolean nSend(int fd, String msg, int sendFd, int sendFd2);
     static native String nRecv(int fd, int[] fdOut);
     static native void nClose(int fd);
@@ -29,119 +32,132 @@ final class Zygote {
     static native long nReap();
     static native void nKill(int pid);
     static native String nCheckFds(int[] allowed);
-    static native int nForkApp(int pid, int[] closeFds);
-    static native int nForkIsolated(int pid, int isoUid, String codePkg, int[] closeFds);
     static native int nOpenPath(String path);
     static native int nPipe(int[] out);
     static native void nWrite(int fd);
-    static native int nForkPlain(int wait, int waitW, int isoUid, int sockFd, String codePkg, int[] closeFds);
-    static native int nLandlock();
+    static native int nFork(int wait, int waitW, int isoUid, int sockFd, String codePkg, boolean debug, int[] closeFds);
     static native void nSeal();
     static native void nNotDumpable();
     static native void nChild(int logFd, String wayland);
 
     static final boolean FP = new File("/.flatpak-info").exists();
-    static boolean seal;   // a forked isolated process in a Flatpak: nSeal once connected
-    static final String DIR = "/run/wegc/zygote";
+    static boolean seal;   // a forked isolated process: nSeal once connected
+    static String preload; // ZygotePreload class of a forked process (android:useAppZygote)
+    static String appPkg;  // the package of this zygote (its children)
 
     // ---- the zygote ----
 
-    /** D zygote UID: init as every app process, then fork on the broker's commands; returns in a forked child. */
-    static String[] main(int uid, long t0) throws Throwable {
-        D.inZygote = true;
+    /** D zygote PACKAGE UID: init as every app process, then fork on the broker's commands; returns the start sequence in a
+     *  forked child. */
+    static String main(String pkg, int uid, long t0) throws Throwable {
+        D.inZygote = true; appPkg = pkg;
         D.init(false);
         D.appPreload();
         nNullStdin();
-        if (FP) nNotDumpable();   // its fds (the app's broker socket, the control connection) are not its children's
+        boolean debug = pkg.equals(System.getenv("WEGC_JDWP"));
+        nNotDumpable();   // its fds (the app's broker socket, the control connection) are not its children's
         Class<?> hooks = Class.forName("dalvik.system.ZygoteHooks");
         java.lang.reflect.Method preFork = hooks.getMethod("preFork"), postForkCommon = hooks.getMethod("postForkCommon"),
                 postForkChild = hooks.getMethod("postForkChild", int.class, boolean.class, boolean.class, String.class);
-        int l = FP ? -1 : nListen(DIR + "/cmd.sock");
-        D.log("zygote: uid " + uid + " ready after " + D.ms(t0) + " ms, rss_kb=" + D.rssKb());
-        int c = FP ? 6 : nAccept(l);   // Flatpak: the connection of spawn.py
-        if (!FP) nClose(l);
-        new File(DIR + "/cmd.sock").delete();   // the broker is its only peer, ever
+        D.log("zygote: " + pkg + " uid " + uid + " pid " + android.os.Process.myPid() + " ready after " + D.ms(t0) + " ms, rss_kb=" + D.rssKb());
+        int c = 6;
         int[] got = new int[2];
-        Map<Integer, Integer> pidOf = new java.util.HashMap<>();   // our child (an isolated process' init) -> the broker's pid
+        java.util.Set<Integer> children = new java.util.HashSet<>();
         while (true) {
             int ready = nPoll(c, 200);
             for (long x; (x = nReap()) != -1; ) {
-                Integer p = pidOf.remove((int) (x >> 32));
-                if (p != null) nSend(c, "exit " + p + " " + (int) x, -1, -1);
+                int p = (int) (x >> 32);
+                if (children.remove(p)) nSend(c, "exit " + p + " " + (int) x, -1, -1);
             }
             if (ready == 0) continue;
             String cmd = nRecv(c, got);
-            if (cmd == null) { D.log("zygote: the broker is gone"); System.exit(0); }
+            if (cmd == null || cmd.equals("quit")) { D.log("zygote: " + (cmd == null ? "the broker is gone" : "ends")); System.exit(0); }
             String[] w = cmd.split(" ");
             if (w[0].equals("kill")) {
                 int p = Integer.parseInt(w[1]);
-                for (Map.Entry<Integer, Integer> e : pidOf.entrySet()) if (e.getValue() == p) nKill(e.getKey());
+                if (children.contains(p)) nKill(p);
                 continue;
             }
-            int pid = Integer.parseInt(w[2]);
-            boolean isolated = w[3].equals("isolated");
+            boolean isolated = w[2].equals("isolated");
             preFork.invoke(null);
-            String bad = nCheckFds(new int[] {c, got[0], got[1], FP ? 5 : -1});   // 5: the app's broker socket (O_PATH)
-            if (bad == null && FP && isolated && nLandlock() < 1 && System.getenv("WEGC_NO_LANDLOCK") == null) bad = "no Landlock in this kernel: no isolated processes";
-            int child = bad != null ? -1 : FP ? forkPlain(c, w[1], isolated ? Integer.parseInt(w[4]) : 0, got[1], w[5]) : isolated ? nForkIsolated(pid, Integer.parseInt(w[4]), w[5], new int[] {c})
-                    : nForkApp(pid, new int[] {c});
+            String bad = nCheckFds(new int[] {c, got[0], got[1], 5});   // 5: the app's broker socket (O_PATH)
+            int child = bad != null ? -1 : fork(c, w[1], isolated ? Integer.parseInt(w[3]) : 0, got[1], w[4], debug);
             if (child == 0) {
                 long tc = System.nanoTime();
-                seal = FP && isolated;
-                nChild(got[0], isolated || w[6].equals("-") ? null : w[6]);
+                seal = isolated;
+                if (!w[6].equals("-")) preload = w[6];
+                nChild(got[0], isolated || w[5].equals("-") ? null : w[5]);
                 long tn = System.nanoTime();
                 // as Zygote.forkAndSpecialize: the runtime's post-fork part; "arm64": the native bridge is initialised for
                 // apps' bionic code (nbshim; on Android the zygote passes the app's ABI when it needs the bridge)
-                postForkChild.invoke(null, 0, false, false, System.getenv("WEGC_BIO") != null ? "arm64" : null);
+                // debug: Zygote.DEBUG_ENABLE_JDWP | DEBUG_JAVA_DEBUGGABLE
+                postForkChild.invoke(null, debug && !isolated ? 1 | 1 << 8 : 0, false, false, System.getenv("WEGC_BIO") != null ? "arm64" : null);
                 postForkCommon.invoke(null);   // in parent and child, as Zygote.forkAndSpecialize: the daemons start again
                 D.log("zygote: process seq " + w[1] + " pid " + android.os.Process.myPid() + " uid " + android.os.Process.myUid()
-                        + (isolated ? " (isolated, code " + w[5] + ")" : "") + " forked, set up in " + D.ms(tc) + " ms (runtime "
+                        + (isolated ? " (isolated, code " + w[4] + ")" : "") + " forked, set up in " + D.ms(tc) + " ms (runtime "
                         + D.ms(tn) + " ms)");
-                return new String[] {w[1]};
+                return w[1];
             }
             postForkCommon.invoke(null);
             nClose(got[0]); nClose(got[1]);
-            if (FP && child > 0) pid = child;
             if (child < 0) {
                 D.log("zygote: fork of seq " + w[1] + " refused" + (bad != null ? ": " + bad : ""));
-                nSend(c, "exit " + pid + " -1", -1, -1);
-            } else pidOf.put(child, pid);
+                nSend(c, "exit 0 -1", -1, -1);
+            } else children.add(child);
         }
     }
 
-    /** Flatpak: fork, tell the broker the pid, and let the child go when the broker knows it. */
-    static int forkPlain(int c, String seq, int isoUid, int sockFd, String codePkg) {
-      for (int i = 0; i < 200; i++) {
-        int[] p = new int[2];
-        if (nPipe(p) != 0) return -1;
-        int child = nForkPlain(p[0], p[1], isoUid, sockFd, codePkg, new int[] {c});
-        if (child == 0) return 0;
-        nClose(p[0]);
-        if (child > 0) {
-            nSend(c, "pid " + seq + " " + child, -1, -1);
-            String r = nRecv(c, new int[2]);   // the broker's next message is the answer
-            if ("go".equals(r)) nWrite(p[1]); else nKill(child);   // "no": another app's process has that pid; the next one
-            nClose(p[1]);
-            if (!"no".equals(r)) return child;
-        } else { nClose(p[1]); return -1; }
-      }
-      return -1;
+    /** Fork, tell the broker the pid, and let the child go when the broker knows it. */
+    static int fork(int c, String seq, int isoUid, int sockFd, String codePkg, boolean debug) {
+        for (int i = 0; i < 200; i++) {
+            int[] p = new int[2];
+            if (nPipe(p) != 0) return -1;
+            int child = nFork(p[0], p[1], isoUid, sockFd, codePkg, debug, new int[] {c});
+            if (child == 0) return 0;
+            nClose(p[0]);
+            String r = null;
+            if (child > 0 && nSend(c, "pid " + seq + " " + child, -1, -1)) r = nRecv(c, new int[2]);   // the broker's next message is the answer
+            if ("go".equals(r)) nWrite(p[1]);
+            nClose(p[1]);   // without "go" the child ends
+            if (!"no".equals(r)) return "go".equals(r) ? child : -1;
+        }
+        return -1;
+    }
+
+    /** android:useAppZygote: as AppZygoteInit, but in the process itself (its app's code never runs in the zygote, from
+     *  which the app's other processes come, too); not shared between the processes of such services. */
+    static void preload() throws android.os.RemoteException {
+        if (preload == null) return;
+        try { doPreload(); } catch (ReflectiveOperationException e) { D.log("app: preload " + preload + ": " + e); }
+    }
+    private static void doPreload() throws ReflectiveOperationException, android.os.RemoteException {
+        android.content.pm.ApplicationInfo ai = android.app.AppGlobals.getPackageManager().getApplicationInfo(appPkg, 0, 0);
+        java.lang.reflect.Constructor<?> k = null;
+        for (java.lang.reflect.Constructor<?> x : Class.forName("android.app.LoadedApk").getDeclaredConstructors()) if (x.getParameterCount() == 7) k = x;
+        k.setAccessible(true);
+        java.lang.reflect.Method gl = k.getDeclaringClass().getMethod("getClassLoader");
+        ClassLoader cl = (ClassLoader) gl.invoke(k.newInstance(null, ai, null, null, false, true, false));
+        ((android.app.ZygotePreload) Class.forName(preload, true, cl).getConstructor().newInstance()).doPreload(ai);
+    }
+
+    /** In a child forked for the debugged package (WEGC_JDWP=PACKAGE): the process waits here for a Java debugger
+     *  (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700); its further processes (:remote) do not wait. */
+    static void attachDebugger() throws Exception {
+        if (seal || !appPkg.equals(System.getenv("WEGC_JDWP"))) return;
+        String port = System.getenv("WEGC_JDWP_PORT");
+        android.os.Debug.attachJvmtiAgent("libjdwp.so", "transport=dt_socket,server=y,suspend=y,address=127.0.0.1:" + (port == null ? "8700" : port), null);
     }
 
     // ---- the broker's side ----
 
-    /** Zygotes per app: off for a debugged app (WEGC_JDWP), or WEGC_ZYGOTE=0. */
-    static boolean on() {
-        return !"0".equals(System.getenv("WEGC_ZYGOTE")) && System.getenv("WEGC_JDWP") == null;
-    }
-
     static final class Z {
-        int uid, pid, fd = -1; String pkg; Process process;
+        int uid, fd = -1; String pkg; Process process;
+        int starting;   // processes asked for, not forked yet (with BY_UID)
         /** its commands in order, after it is ready (not on Am.LAUNCHER: starting another app's zygote must not wait) */
         final java.util.concurrent.ExecutorService cmd = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "zygote-cmd"); t.setDaemon(true); return t; });
         final Map<Integer, Am.Start> children = new ConcurrentHashMap<>();
-        final java.util.concurrent.LinkedBlockingQueue<Integer> forked = new java.util.concurrent.LinkedBlockingQueue<>();   // Flatpak: pids of new processes
+        final java.util.concurrent.LinkedBlockingQueue<Integer> forked = new java.util.concurrent.LinkedBlockingQueue<>();   // pids of new processes (-1: refused)
         final Map<Integer, long[]> wl = new ConcurrentHashMap<>();
     }
     static final Map<Integer, Z> BY_UID = new ConcurrentHashMap<>();
@@ -150,14 +166,16 @@ final class Zygote {
 
     /** The zygote of the package, started on the first process of the app (on Am.LAUNCHER; ready: z.cmd). */
     static Z of(Pm.Pkg pkg) throws java.io.IOException {
-        Z z = BY_UID.get(pkg.uid);
-        if (z != null && z.process.isAlive()) return z;
-        z = new Z(); z.uid = pkg.uid; z.pkg = pkg.name; z.pid = Am.nextPid();
+        Z z;
+        synchronized (BY_UID) {
+            z = BY_UID.get(pkg.uid);
+            if (z != null && z.process.isAlive()) { z.starting++; return z; }
+        }
+        z = new Z(); z.uid = pkg.uid; z.pkg = pkg.name; z.starting = 1;
         String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
-        new File(d + "/iso").mkdirs(); new File(d + "/cmd.sock").delete();
-        int l = FP ? nListen(d + "/cmd.sock") : -1;
-        ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "zygote", pkg.name,
-                String.valueOf(pkg.uid), "0", String.valueOf(z.pid));
+        new File(d + "/iso").mkdirs();
+        int l = nListen(d + "/cmd.sock");
+        ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "zygote", pkg.name, String.valueOf(pkg.uid));
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + pkg.name + ".log")));
         // the app's processes reach the compositor through the broker's proxies (WlFocus), here a directory of them
         String xdg = System.getenv("XDG_RUNTIME_DIR");
@@ -165,26 +183,27 @@ final class Zygote {
             new File(xdg + "/wegc-wl-" + pkg.uid).mkdirs();
             pb.environment().put("WAYLAND_DISPLAY", "wegc-wl-" + pkg.uid);
         }
+        // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
+        // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
         if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
+        // network only with INTERNET (as the inet group on Android)
         if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
         else pb.environment().remove("WEGC_APP_NET");
         long t0 = System.nanoTime();
         z.process = pb.start();   // on Am.LAUNCHER (fork): the parent-death signal of its sandbox refers to that thread
         Am.OF_PACKAGE.computeIfAbsent(pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(z.process);
-        BY_UID.put(pkg.uid, z);
+        synchronized (BY_UID) { BY_UID.put(pkg.uid, z); }
         Z zz = z;
         z.cmd.execute(() -> { try { connect(zz, d, t0, l); } catch (java.io.IOException e) { D.log("broker: " + e); } });
         return z;
     }
     static void connect(Z z, String d, long t0, int l) throws java.io.IOException {
-        for (int i = 0; i < 3000 && z.fd < 0 && z.process.isAlive(); i++) {
-            if (FP) { if (nPoll(l, 2) == 1) { z.fd = nAccept(l); nClose(l); new File(d + "/cmd.sock").delete(); } continue; }
-            if (new File(d + "/cmd.sock").exists()) z.fd = nConnect(d + "/cmd.sock");
-            if (z.fd < 0) try { Thread.sleep(2); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
-        }
+        for (int i = 0; i < 3000 && z.fd < 0 && z.process.isAlive(); i++) if (nPoll(l, 10) == 1) z.fd = nAccept(l);
+        nClose(l);
+        new File(d + "/cmd.sock").delete();   // the broker is its only peer, ever
         if (z.fd < 0) { z.process.destroyForcibly(); throw new java.io.IOException("zygote of " + z.pkg + " did not start"); }
-        D.log("broker: zygote of " + z.pkg + " uid " + z.uid + " pid " + z.pid + " ready in " + D.ms(t0) + " ms");
+        D.log("broker: zygote of " + z.pkg + " uid " + z.uid + " launched " + D.ms(t0) + " ms after its start");
         Thread t = new Thread(() -> read(z), "zygote-" + z.uid);
         t.setDaemon(true); t.start();
     }
@@ -195,77 +214,105 @@ final class Zygote {
         for (String m; (m = nRecv(z.fd, got)) != null; ) {
             String[] w = m.split(" ");
             if (w[0].equals("pid")) z.forked.offer(Integer.parseInt(w[2]));
-            if (w[0].equals("exit") && w[2].equals("-1")) z.forked.offer(-1);   // refused
-            if (w[0].equals("exit")) ended(z, Integer.parseInt(w[1]), Integer.parseInt(w[2]));
+            else if (w[1].equals("0")) z.forked.offer(-1);   // refused
+            else ended(z, Integer.parseInt(w[1]), Integer.parseInt(w[2]));
         }
-        BY_UID.remove(z.uid, z);
-        nClose(z.fd);
+        synchronized (BY_UID) { BY_UID.remove(z.uid, z); }
+        synchronized (z) { nClose(z.fd); z.fd = -1; }
+        z.forked.offer(-1);
         z.cmd.shutdown();
         try { D.log("broker: zygote of " + z.pkg + " ended (exit " + z.process.waitFor() + ")"); } catch (InterruptedException e) { }
         for (Integer p : z.children.keySet()) ended(z, p, 137);
+        java.util.List<Process> l = Am.OF_PACKAGE.get(z.pkg);
+        if (l != null) l.remove(z.process);
     }
     static void ended(Z z, int pid, int code) {
         Am.Start s = z.children.remove(pid);
         long[] wl = z.wl.remove(pid);
         if (wl != null && wl[0] != 0) WlFocus.stop(wl[0]);
         if (s != null) Am.processDied(s, code);
+        if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
-    /** New process of the app from its zygote (Am.startProcess): pid as chosen, its log, its Wayland proxy. Done on
-     *  Am.LAUNCHER, so the caller (holding Am.PROCS) does not wait for a zygote to start; a failure ends the process
-     *  record as its death would. */
+    /** A zygote without processes ends after ProcessList's KILL_APP_ZYGOTE_DELAY_MS. */
+    static final long IDLE_MS = 5000;
+    static final java.util.concurrent.ScheduledExecutorService IDLE = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "zygote-idle"); t.setDaemon(true); return t; });
+    static void endIdle(Z z) {
+        synchronized (BY_UID) {
+            if (!z.children.isEmpty() || z.starting > 0 || !BY_UID.remove(z.uid, z)) return;
+        }
+        synchronized (z) { if (z.fd >= 0) nSend(z.fd, "quit", -1, -1); }
+    }
+
+    /** New process of the app from its zygote (Am.startProcess): its log, its Wayland proxy. Done on Am.LAUNCHER, so the
+     *  caller (holding Am.PROCS) does not wait for a zygote to start; a failure ends the process record as its death would. */
     static void fork(Am.Start s, String logName) {
         Am.LAUNCHER.execute(() -> {
             Z z;
             try { z = of(s.pkg); }
             catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); return; }
             s.zygote = z;
-            z.cmd.execute(() -> {
-                try { forkNow(z, s, logName); }
-                catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); z.children.remove(s.pid); Am.processDied(s, -1); }
-            });
+            try {
+                z.cmd.execute(() -> {
+                    try { forkNow(z, s, logName); }
+                    catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); }
+                    finally { synchronized (BY_UID) { z.starting--; } }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {   // the zygote just ended
+                D.log("broker: process " + s.proc + " seq " + s.seq + " not started: zygote of " + s.pkg.name + " ended");
+                Am.processDied(s, -1);
+            }
         });
     }
     static void forkNow(Z z, Am.Start s, String logName) throws java.io.IOException {
         if (z.fd < 0) throw new java.io.IOException("zygote of " + s.pkg.name + " is not running");
         String wd = null;
         long[] wl = new long[1];
-        if (s.codePkg == null && !FP) {
-            String n = WlFocus.start(s.uid, s.pid, wl, "wegc-wl-" + z.uid);
+        int sockFd = -1;
+        if (s.codePkg != null) {   // its broker socket
+            String sock = dir(z.uid) + "/iso/" + s.uid + ".sock";
+            Broker.serveAt(sock, s.uid);
+            sockFd = nOpenPath(sock);
+        } else if (!FP) {
+            String n = WlFocus.start(s.uid, s.seq, wl, "wegc-wl-" + z.uid);
             if (n != null) wd = "wegc-wl-" + z.uid + "/" + n;
-        } else if (s.codePkg != null) Broker.serveAt(dir(z.uid) + "/iso/" + s.uid + ".sock", s.uid);   // its broker socket, in the zygote's dir
-        int sockFd = FP && s.codePkg != null ? nOpenPath(dir(z.uid) + "/iso/" + s.uid + ".sock") : -1;
-        z.wl.put(s.pid, wl);
-        z.children.put(s.pid, s);
-        android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(new File(System.getenv("WEGC_RUN") + "/apps/" + logName + ".log"),
-                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY | android.os.ParcelFileDescriptor.MODE_CREATE | android.os.ParcelFileDescriptor.MODE_APPEND);
-        boolean sent;
-        synchronized (z) {
-            sent = nSend(z.fd, "fork " + s.seq + " " + s.pid + " " + (s.codePkg == null ? "app 0 -" : "isolated " + s.uid + " " + s.codePkg)
-                    + " " + (wd == null ? "-" : wd), log.getFd(), sockFd);
-            if (sent && FP) {   // the pid is the kernel's choice: known before the process runs (lock held: the answer is the next message)
-                Integer p = null;
-                try {
-                    while ((p = z.forked.poll(20, java.util.concurrent.TimeUnit.SECONDS)) != null && p > 0 && used(p)) nSend(z.fd, "no", -1, -1);
-                } catch (InterruptedException e) { }
-                if (p != null && p < 0) p = null;
-                if (p != null) { z.children.remove(s.pid); z.wl.remove(s.pid); s.pid = p; z.wl.put(p, wl); z.children.put(p, s); }
-                D.log("broker: process seq " + s.seq + " forked as pid " + p + " uid " + s.uid + " " + D.ms(s.t0) + " ms after startActivity");
-                if (p != null) nSend(z.fd, "go", -1, -1);
-            }
         }
-        nClose(sockFd);
-        log.close();
-        if (!sent) { z.children.remove(s.pid); throw new java.io.IOException("zygote of " + s.pkg.name + " is gone"); }
+        Integer pid = null;
+        try (android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(new File(System.getenv("WEGC_RUN") + "/apps/" + logName + ".log"),
+                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY | android.os.ParcelFileDescriptor.MODE_CREATE | android.os.ParcelFileDescriptor.MODE_APPEND)) {
+            synchronized (z) {
+                if (s.killed) throw new java.io.IOException("not wanted any more");
+                z.forked.clear();
+                if (!nSend(z.fd, "fork " + s.seq + " " + (s.codePkg == null ? "app 0 -" : "isolated " + s.uid + " " + s.codePkg)
+                        + " " + (wd == null ? "-" : wd) + " " + (s.preload == null ? "-" : s.preload), log.getFd(), sockFd)) throw new java.io.IOException("zygote of " + s.pkg.name + " is gone");
+                // the pid is the kernel's choice, known here before the process runs (lock held: the answer is the next message)
+                try {
+                    while ((pid = z.forked.poll(20, java.util.concurrent.TimeUnit.SECONDS)) != null && pid > 0 && !claim(z, s, pid, wl)) nSend(z.fd, "no", -1, -1);
+                } catch (InterruptedException e) { }
+                if (pid == null || pid < 0) throw new java.io.IOException("no fork by the zygote of " + s.pkg.name);
+                D.log("broker: process " + s.proc + " seq " + s.seq + " forked as pid " + pid + " uid " + s.uid + " " + D.ms(s.t0) + " ms after its start");
+                nSend(z.fd, "go", -1, -1);
+            }
+        } finally {
+            nClose(sockFd);
+            if (pid == null || pid < 0) WlFocus.stop(wl[0]);
+        }
     }
 
-    static boolean used(int pid) {
-        return pid == android.os.Process.myPid() || Am.ATTACHED.containsKey(pid) || BY_UID.values().stream().anyMatch(x -> x.children.containsKey(pid));
+    /** The pid is the process' if no other process of the apps (nor the broker) has it. */
+    static boolean claim(Z z, Am.Start s, int pid, long[] wl) {
+        synchronized (BY_UID) {
+            if (pid == android.os.Process.myPid() || Am.ATTACHED.containsKey(pid) || BY_UID.values().stream().anyMatch(x -> x.children.containsKey(pid))) return false;
+            s.pid = pid; z.wl.put(pid, wl); z.children.put(pid, s);
+            return true;
+        }
     }
 
     /** Ends one process of an app (an isolated process whose service was brought down). */
     static void kill(Am.Start s) {
         Z z = s.zygote;
-        if (z != null) synchronized (z) { nSend(z.fd, "kill " + s.pid, -1, -1); }
+        if (z == null) { s.killed = true; return; }
+        synchronized (z) { s.killed = true; if (s.pid > 0 && z.fd >= 0) nSend(z.fd, "kill " + s.pid, -1, -1); }
     }
 }

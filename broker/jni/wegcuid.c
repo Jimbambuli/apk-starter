@@ -1,6 +1,6 @@
-/* LD_PRELOAD for app processes in a Flatpak sub-sandbox: the portal cannot give a process its own uid (no user
- * namespace with a mapping of our choice), so getuid() & co. report the app's Android uid from WEGC_UID, as the user
- * namespace of broker/box.sh does outside Flatpak. Only what Process.myUid()/Os.getuid() read, and chown to that uid
+/* LD_PRELOAD for app processes: getuid() & co. report the Android uid where the kernel has another: for isolated processes
+ * (wegc_set_uid; they run under their app's uid), and in a Flatpak sub-sandbox for every process (WEGC_UID: the portal has
+ * no user namespace with a mapping of our choice, as broker/box.sh has outside Flatpak). Only what Process.myUid()/Os.getuid() read, and chown to that uid
  * (ContextImpl.ensurePrivateDirExists: files are the user's, owned by "the app" as far as the app can tell), and the
  * real ids in passed socket credentials. */
 #define _GNU_SOURCE

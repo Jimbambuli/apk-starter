@@ -1,18 +1,15 @@
 // probe.Zygote natives (part of libwegc_app): the zygote of one app and the broker's side of its control socket.
 //
-// Each app has its own zygote (box.sh zygote: the app's sandbox, ART and the framework started and initialised once),
-// from which every process of that app is forked, as Android's app zygote / ZygoteInit: the app's main and :remote
-// processes, and isolated processes (android:isolatedProcess, e.g. the WebView's renderers) with their own uid and
-// sandbox. Nothing an app process must not have stays open or mounted for it: the zygote holds only the control
-// socket (closed in every child; checked before each fork, as AOSP's FileDescriptorTable), and its directory
-// /run/wegc/zygote (control socket, sockets of the isolated uids) is hidden in every child.
-//
-// app child (fork with the broker's pid, own mount namespace): /run/wegc/zygote covered, no capabilities, no_new_privs.
-// isolated child (as box.sh isolated): clone3 with CLONE_NEWUSER (uid ISO mapped to the app's uid) | NEWNS | NEWPID |
-//   NEWNET | NEWIPC; it is pid 1 of its pid namespace, builds a new root of read-only binds (system, runtime, its code
-//   package's APK and libraries, /data empty, no Wayland, no sound, no shared storage, no /sys, a minimal /dev, only
-//   the broker socket of its uid), new /proc, pivot_root, then forks the process proper with the broker's pid
-//   (clone3 set_tid; the broker finds it as the innermost NSpid) and waits for it, as pidexec.
+// Each app has its own zygote (box.sh zygote: the app's sandbox, ART and the framework started and initialised once; natively
+// bwrap, in a Flatpak a portal sub-sandbox), from which every process of that app is forked, as Android's app zygote /
+// ZygoteInit: the app's main and :remote processes, and isolated processes (android:isolatedProcess, e.g. the WebView's
+// renderers) with their own uid. Neither needs a privilege or a namespace of its own: plain fork, the pids as the kernel
+// gives them (the broker learns a pid before the process runs, so pids stay unique among the apps as on Android).
+// What a process may reach of the broker hangs on one descriptor, fd 5 (an O_PATH descriptor of the socket of its uid;
+// /run/wegc/broker.sock is a link to /proc/self/fd/5): an isolated process gets its own in the fork, before it runs.
+// The zygote also holds the control socket (fd 6), closed in every child. No process of the app is dumpable (as Zygote
+// does for apps that are not debuggable), so none reads the fds, memory or environment of another (nor the zygote's).
+// An isolated process shares the namespaces of its app's sandbox; seal.h is what confines it inside.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
@@ -20,28 +17,19 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <linux/capability.h>
-#include <linux/sched.h>
-#include <net/if.h>
 #include <poll.h>
-#include <pthread.h>
-#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#define ZDIR "/run/wegc/zygote"
 
 #include "seal.h"
 
@@ -67,28 +55,6 @@ static void close_fds(JNIEnv* env, jintArray fds) {
     (*env)->ReleaseIntArrayElements(env, fds, f, JNI_ABORT);
 }
 
-// fork with namespaces and with the pid the broker chose (clone3 set_tid: atomic, and it does not move the namespace's
-// pid counter; ns_last_pid would, so that thread ids of the app's other processes meet the pids chosen next). As glibc's
-// fork otherwise: the child's thread id goes into glibc's thread descriptor (PI mutexes are owned by it; its place is in
-// glibc's own description for debuggers, _thread_db_pthread_tid: bits, count, offset), and the kernel gets the
-// thread-exit address and the robust futex list again. Only while this process is single-threaded.
-static pid_t fork_with(uint64_t flags, pid_t want) {
-    const uint32_t* desc = dlsym(RTLD_DEFAULT, "_thread_db_pthread_tid");
-    pid_t* tid = desc != NULL && desc[0] == 32 ? (pid_t*)((char*)pthread_self() + desc[2]) : NULL;
-    if (tid == NULL || *tid != (pid_t)syscall(SYS_gettid)) { errno = ENOTSUP; return -1; }
-    void* exitAddr = NULL; void* robust = NULL; size_t len = 0;
-    if (prctl(PR_GET_TID_ADDRESS, &exitAddr, 0, 0, 0) != 0 || syscall(SYS_get_robust_list, 0, &robust, &len) != 0) return -1;
-    struct clone_args a;
-    memset(&a, 0, sizeof a);
-    a.flags = flags | CLONE_CHILD_SETTID;
-    a.child_tid = (uint64_t)(uintptr_t)tid;
-    a.exit_signal = SIGCHLD;
-    if (want > 0) { a.set_tid = (uint64_t)(uintptr_t)&want; a.set_tid_size = 1; }
-    pid_t p = (pid_t)syscall(SYS_clone3, &a, sizeof a);
-    if (p == 0) { syscall(SYS_set_tid_address, exitAddr); if (robust != NULL) syscall(SYS_set_robust_list, robust, len); }
-    return p;
-}
-
 // ---- zygote: control socket (SOCK_SEQPACKET: one command per message, file descriptors as SCM_RIGHTS) ----
 
 JNIEXPORT jint JNICALL Java_probe_Zygote_nListen(JNIEnv* env, jclass c, jstring path) {
@@ -108,18 +74,7 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nAccept(JNIEnv* env, jclass c, jint fd)
     return r;
 }
 
-JNIEXPORT jint JNICALL Java_probe_Zygote_nConnect(JNIEnv* env, jclass c, jstring path) {
-    struct sockaddr_un a = {.sun_family = AF_UNIX};
-    const char* p = (*env)->GetStringUTFChars(env, path, NULL);
-    snprintf(a.sun_path, sizeof a.sun_path, "%s", p);
-    (*env)->ReleaseStringUTFChars(env, path, p);
-    int32_t fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-    if (fd < 0) return -1;
-    if (connect(fd, (struct sockaddr*)&a, sizeof a) != 0) { close(fd); return -1; }
-    return fd;
-}
-
-// one message; sendFd >= 0 goes along as SCM_RIGHTS. false if the peer is gone
+// one message; sendFd (and sendFd2) >= 0 go along as SCM_RIGHTS. false if the peer is gone
 JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint fd, jstring msg, jint sendFd, jint sendFd2) {
     const char* m = (*env)->GetStringUTFChars(env, msg, NULL);
     struct iovec io = {(void*)m, strlen(m)};
@@ -140,7 +95,7 @@ JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint f
     return r >= 0;
 }
 
-// one message, or null at the end of the connection; a file descriptor that came along in fdOut[0] (else -1)
+// one message, or null at the end of the connection; the file descriptors that came along in fdOut (else -1)
 JNIEXPORT jstring JNICALL Java_probe_Zygote_nRecv(JNIEnv* env, jclass c, jint fd, jintArray fdOut) {
     char buf[4096];
     char cbuf[CMSG_SPACE(sizeof(int32_t) * 4)];
@@ -221,7 +176,7 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nCheckFds(JNIEnv* env, jclass c, jin
         snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
         if (readlink(p, l, sizeof l - 1) < 0) continue;
         int32_t fl = fcntl(fd, F_GETFL);
-        struct stat st;   // never a directory: ".." from it leads out of an isolated process' root
+        struct stat st;   // never a directory: openat() and ".." from it reach what an isolated process must not
         if (fstat(fd, &st) != 0 || S_ISDIR(st.st_mode)) { snprintf(bad, sizeof bad, "fd %d -> %s (directory)", fd, l); break; }
         if ((fl & O_ACCMODE) == O_RDONLY && l[0] == '/')
             for (size_t i = 0; i < sizeof ro / sizeof ro[0] && !ok; i++) ok = ro[i] != NULL && strncmp(l, ro[i], strlen(ro[i])) == 0;
@@ -242,130 +197,6 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nCheckFds(JNIEnv* env, jclass c, jin
 
 // ---- children ----
 
-// Common to both kinds, in the process proper: the parent's death ends it, no capabilities.
-static void child_common(void) {
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0) die("pdeathsig");
-    drop_caps();
-}
-
-// The app's main or :remote process: pid as the broker chose, its own mount namespace without the zygote directory.
-// Returns the child's pid in the parent (the zygote), 0 in the child, -1 on failure.
-JNIEXPORT jint JNICALL Java_probe_Zygote_nForkApp(JNIEnv* env, jclass c, jint pid, jintArray closeFds) {
-    pid_t r = fork_with(CLONE_NEWNS, pid);
-    if (r != 0) { if (r < 0) perror("zygote: fork"); return r < 0 ? -1 : r; }
-    close_fds(env, closeFds);
-    if (mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) != 0) die("mount slave");
-    if (mount("tmpfs", ZDIR, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, "mode=0") != 0) die("cover " ZDIR);
-    child_common();
-    return 0;
-}
-
-static void mkdirs(const char* p) {
-    char b[512];
-    snprintf(b, sizeof b, "%s", p);
-    for (char* s = b + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(b, 0755); *s = '/'; }
-    mkdir(b, 0755);
-}
-
-// bind SRC (a directory or a file) to NEWROOT/DST, read-only unless rw; a missing SRC is skipped if optional
-#define NR "/tmp"
-static void bind_into(const char* src, const char* dst, int32_t rw, int32_t optional) {
-    struct stat st;
-    if (src == NULL || stat(src, &st) != 0) { if (optional) return; die(src ? src : "(null)"); }
-    char t[512];
-    snprintf(t, sizeof t, NR "%s", dst);
-    if (S_ISDIR(st.st_mode)) mkdirs(t);
-    else {
-        char d[512]; snprintf(d, sizeof d, "%s", t); *strrchr(d, '/') = 0; mkdirs(d);
-        int32_t f = open(t, O_CREAT | O_WRONLY | O_CLOEXEC, 0644); if (f >= 0) close(f);
-    }
-    if (mount(src, t, NULL, MS_BIND | MS_REC, NULL) != 0) die(t);
-    if (!rw && mount(NULL, t, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL) != 0
-            && mount(NULL, t, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID, NULL) != 0) die(t);
-}
-
-static void lo_up(void) {   // as bwrap --unshare-net: loopback up in the new network namespace
-    int32_t s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    struct ifreq r;
-    memset(&r, 0, sizeof r);
-    snprintf(r.ifr_name, sizeof r.ifr_name, "lo");
-    if (s >= 0 && ioctl(s, SIOCGIFFLAGS, &r) == 0) { r.ifr_flags |= IFF_UP | IFF_RUNNING; ioctl(s, SIOCSIFFLAGS, &r); }
-    if (s >= 0) close(s);
-}
-
-// An isolated process (box.sh isolated, see the top). uid/gid: the isolated uid inside, the app's outside. Returns the
-// pid of the new pid namespace's init in the zygote, 0 in the process proper, -1 on failure.
-JNIEXPORT jint JNICALL Java_probe_Zygote_nForkIsolated(JNIEnv* env, jclass c, jint pid, jint isoUid, jstring codePkg, jintArray closeFds) {
-    uid_t outerUid = getuid();
-    gid_t outerGid = getgid();
-    int32_t sync[2];
-    if (pipe2(sync, O_CLOEXEC) != 0) return -1;
-    pid_t init = fork_with(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC, 0);
-    if (init < 0) { close(sync[0]); close(sync[1]); return -1; }
-    if (init > 0) {   // zygote: the child's uid/gid maps (its own uid only: no privilege needed), then let it go on
-        char p[64], m[64];
-        snprintf(m, sizeof m, "%d %d 1\n", isoUid, outerUid);
-        snprintf(p, sizeof p, "/proc/%d/uid_map", init);
-        int32_t ok = 1, fd = open(p, O_WRONLY | O_CLOEXEC);
-        ok = fd >= 0 && write(fd, m, strlen(m)) == (ssize_t)strlen(m); if (fd >= 0) close(fd);
-        snprintf(p, sizeof p, "/proc/%d/setgroups", init);
-        fd = open(p, O_WRONLY | O_CLOEXEC); ok = ok && fd >= 0 && write(fd, "deny", 4) == 4; if (fd >= 0) close(fd);
-        snprintf(m, sizeof m, "%d %d 1\n", isoUid, outerGid);
-        snprintf(p, sizeof p, "/proc/%d/gid_map", init);
-        fd = open(p, O_WRONLY | O_CLOEXEC); ok = ok && fd >= 0 && write(fd, m, strlen(m)) == (ssize_t)strlen(m); if (fd >= 0) close(fd);
-        if (!ok) { perror("zygote: isolated uid map"); kill(init, SIGKILL); }
-        close(sync[0]); if (write(sync[1], "g", 1) != 1) {} close(sync[1]);
-        return ok ? init : -1;
-    }
-    // init of the new pid namespace (pid 1)
-    close(sync[1]);
-    char g;
-    if (read(sync[0], &g, 1) != 1) _exit(127);
-    close(sync[0]);
-    close_fds(env, closeFds);
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0) die("pdeathsig");
-    const char* cp = (*env)->GetStringUTFChars(env, codePkg, NULL);
-    char apk[300], lib[300], sock[300];
-    snprintf(apk, sizeof apk, "/data/app/%s", cp);
-    snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
-    snprintf(sock, sizeof sock, ZDIR "/iso/%d.sock", isoUid);
-    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) die("mount private");
-    if (mount("tmpfs", NR, "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") != 0) die("root tmpfs");
-    // the same view as box.sh isolated: system, runtime, our components, the code package; nothing of the app's
-    bind_into("/usr", "/usr", 0, 0); bind_into("/etc", "/etc", 0, 0);
-    mkdirs(NR "/data"); if (mount("tmpfs", NR "/data", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0771") != 0) die("data");
-    // WEGC_J: wegc.dex is on the class path the zygote started with
-    const char* comp[] = {getenv("WEGC_A"), getenv("WEGC_B"), getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
-    for (size_t i = 0; i < sizeof comp / sizeof comp[0]; i++) if (comp[i] != NULL) bind_into(comp[i], comp[i], 0, 0);
-    bind_into("/system", "/system", 0, 0);   // with Digitalis' binds under it (box.sh: /system/lib64, /system/bin ...)
-    bind_into(apk, apk, 0, 0); bind_into(lib, lib, 0, 1);
-    bind_into(sock, "/run/wegc/broker.sock", 1, 0);
-    const char* dev[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"};
-    mkdirs(NR "/dev"); if (mount("tmpfs", NR "/dev", "tmpfs", MS_NOSUID, "mode=0755") != 0) die("dev");
-    for (size_t i = 0; i < sizeof dev / sizeof dev[0]; i++) bind_into(dev[i], dev[i], 1, 0);
-    mkdirs(NR "/dev/shm"); if (mount("tmpfs", NR "/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777") != 0) die("shm");
-    mkdirs(NR "/tmp"); if (mount("tmpfs", NR "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777") != 0) die("tmp");
-    // /proc of the new pid namespace (before pivot_root: the kernel allows it while a proc of ours is visible)
-    mkdirs(NR "/proc"); if (mount("proc", NR "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) != 0) die("proc");
-    if (symlink("usr/lib64", NR "/lib64") != 0 || symlink("usr/lib", NR "/lib") != 0 || symlink("usr/bin", NR "/bin") != 0) die("symlinks");
-    mkdirs(NR "/.old");
-    if (syscall(SYS_pivot_root, NR, NR "/.old") != 0) die("pivot_root");
-    if (chdir("/") != 0 || umount2("/.old", MNT_DETACH) != 0 || rmdir("/.old") != 0) die("old root");
-    if (mount(NULL, "/", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {}   // the root tmpfs itself read-only
-    lo_up();
-    (*env)->ReleaseStringUTFChars(env, codePkg, cp);
-    unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
-    pid_t p = fork_with(0, pid);
-    if (p < 0) die("fork with pid");
-    if (p == 0) { child_common(); return 0; }
-    // init: no capabilities, wait for the process proper and end as it did
-    drop_caps();
-    int32_t st = 0;
-    while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
-    if (WIFSIGNALED(st)) { signal(WTERMSIG(st), SIG_DFL); kill(getpid(), WTERMSIG(st)); }
-    _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 128);
-}
-
 // In a new child: stdout/stderr (and liblog's copy of stderr) onto the log the broker sent; the native bridge
 // prepared for the app's code (as SpecializeCommon: PreInitializeNativeBridge before ZygoteHooks.postForkChild).
 JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logFd, jstring wayland) {
@@ -380,8 +211,6 @@ JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logF
     bool (*pre)(const char*, const char*) = nb ? (bool (*)(const char*, const char*))dlsym(nb, "PreInitializeNativeBridge") : NULL;
     if (pre == NULL || !pre(".", "arm64")) fprintf(stderr, "zygote child: native bridge not pre-initialised\n");
 }
-
-// ---- in a Flatpak (box-flatpak.sh zygote): every process of the app shares the one portal sub-sandbox of the app ----
 
 JNIEXPORT jint JNICALL Java_probe_Zygote_nOpenPath(JNIEnv* env, jclass c, jstring path) {
     const char* p = (*env)->GetStringUTFChars(env, path, NULL);
@@ -398,38 +227,40 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nPipe(JNIEnv* env, jclass c, jintArray 
     return 0;
 }
 
-// glibc's fork (no clone3 here: Flatpak's seccomp filter; pids as the kernel gives them, the broker learns them before
-// the child runs: it waits on the pipe). sockFd >= 0: an isolated process, with its own broker socket as fd 5 in place of the
-// app's. Not dumpable, as Zygote does for apps: no process of the app reads the others' /proc/PID/fd, mem, environ.
-JNIEXPORT jint JNICALL Java_probe_Zygote_nForkPlain(JNIEnv* env, jclass c, jint wait, jint waitW, jint isoUid, jint sockFd, jstring codePkg, jintArray closeFds) {
+JNIEXPORT void JNICALL Java_probe_Zygote_nNotDumpable(JNIEnv* env, jclass c) { if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable"); }
+
+// The fork: 0 in the child once the broker knows its pid (the zygote writes into the pipe wait/waitW), the pid in the
+// zygote, -1 on failure. sockFd >= 0: an isolated process of uid isoUid with the code of codePkg. debug: dumpable.
+JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait, jint waitW, jint isoUid, jint sockFd, jstring codePkg, jboolean debug, jintArray closeFds) {
     pid_t p = fork();
     if (p != 0) { if (p < 0) perror("zygote: fork"); return p < 0 ? -1 : p; }
     close(waitW);
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0) die("pdeathsig");
     char g;
-    if (read(wait, &g, 1) != 1) _exit(127);
+    if (read(wait, &g, 1) != 1) _exit(127);   // not wanted, or the zygote is gone
     close(wait);
     close_fds(env, closeFds);
-    if (sockFd >= 0) {
-        if (dup2(sockFd, 5) != 5) die("socket");
-        close(sockFd);
-        void (*set)(uint32_t) = (void (*)(uint32_t))dlsym(RTLD_DEFAULT, "wegc_set_uid");
-        if (set == NULL) die("wegc_set_uid");
-        set((uint32_t)isoUid);
-        unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
-        const char* cp = (*env)->GetStringUTFChars(env, codePkg, NULL);
-        char apk[300], lib[300];
-        snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
-        const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
-                            getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
-        if (seal_landlock(ro, sizeof ro / sizeof ro[0]) != 0 && getenv("WEGC_NO_LANDLOCK") == NULL) die("landlock");
-        (*env)->ReleaseStringUTFChars(env, codePkg, cp);
-    }
-    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable");
-    child_common();
+    drop_caps();
+    if (prctl(PR_SET_DUMPABLE, debug && sockFd < 0, 0, 0, 0) != 0) die("dumpable");
+    if (sockFd < 0) return 0;
+    if (dup2(sockFd, 5) != 5) die("socket");
+    close(sockFd);
+    void (*set)(uint32_t) = (void (*)(uint32_t))dlsym(RTLD_DEFAULT, "wegc_set_uid");   // libwegcuid.so
+    if (set == NULL) die("wegc_set_uid");
+    set((uint32_t)isoUid);
+    unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
+    const char* cp = (*env)->GetStringUTFChars(env, codePkg, NULL);
+    char apk[300], lib[300];
+    snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
+    (*env)->ReleaseStringUTFChars(env, codePkg, cp);
+    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
+                        getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
+    if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0]) != 0) die("landlock");
     return 0;
 }
 
-JNIEXPORT jint JNICALL Java_probe_Zygote_nLandlock(JNIEnv* env, jclass c) { return (jint)seal_landlock_abi(); }
-JNIEXPORT void JNICALL Java_probe_Zygote_nSeal(JNIEnv* env, jclass c) { if (seal_seccomp() != 0) die("seccomp"); }
-
-JNIEXPORT void JNICALL Java_probe_Zygote_nNotDumpable(JNIEnv* env, jclass c) { if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable"); }
+// an isolated process once it is connected to the broker, before any foreign code: without seccomp it does not run
+JNIEXPORT void JNICALL Java_probe_Zygote_nSeal(JNIEnv* env, jclass c) {
+    if (seal_seccomp() != 0) die("seccomp");
+    if (seal_landlock_abi() < 1) fprintf(stderr, "zygote: isolated process without Landlock (not in this kernel): it can read what its app can\n");
+}

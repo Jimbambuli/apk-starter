@@ -4,7 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Window layer inside an app process started by the broker (broker/box.sh app, probe.D): the app is its own Wayland
+ * Window layer inside an app process started by the broker (broker/box.sh zygote, probe.D): the app is its own Wayland
  * client (its surfaces, its EGL/dmabufs), the desktop is the only window manager. IWindowManager/IWindowSession,
  * display, input and IME are answered here in-process (WindowLayer, as step 3); activities, packages and permissions
  * come from the broker. Called by probe.D before the broker connection and ActivityThread.main.
