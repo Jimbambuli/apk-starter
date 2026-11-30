@@ -684,7 +684,11 @@ final class Am {
         IBinder token = new Binder();
         TOKENS.put(token, s);
         ClientTransaction t = new ClientTransaction(thread);
-        t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, config(), WlFocus.display != null ? taskConfig() : new Configuration(), 0, s.callingPackage,
+        // the process' configuration follows its top activity, the one launched now (WindowProcessController,
+        // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
+        Configuration over = WlFocus.display != null ? taskConfig() : new Configuration(), proc = config();
+        proc.updateFrom(over);
+        t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
                 null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
                 new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
         t.addTransactionItem(new ResumeActivityItem(token, true, false));

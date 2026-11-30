@@ -202,6 +202,7 @@ final class WindowLayer {
                 if (attrs.token != null) taskByToken.put(attrs.token, k);
             }
             k.root = w; w.task = k; w.role = TOPLEVEL;
+            if (k.token != null) top = k;   // a new activity task is on top
             for (Wnd l : k.stack) l.parent = w;   // layers added before the activity window
         }
         if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
@@ -309,6 +310,17 @@ final class WindowLayer {
         return new Configuration(android.app.ActivityThread.currentActivityThread().getConfiguration());
     }
 
+    /** The activity task on top in this process: the newest, or the one the desktop focused last. */
+    static Task top;
+    /** The process' configuration, as WindowProcessController: that of its top activity (the task's override over the
+     *  global configuration). It comes to the process as the global part of the windows' merged configuration
+     *  (ActivityThread's config callback of ViewRootImpl: Application and process resources). */
+    static Configuration procConfig() {
+        Configuration c = global();
+        if (top != null) c.updateFrom(taskConfig(top));
+        return c;
+    }
+
     /** Frames by WindowLayout (the code WMS uses), configuration and insets of the window's task. */
     static void fill(Wnd w, WindowRelayoutResult r) {
         Task t = w.task;
@@ -334,7 +346,7 @@ final class WindowLayer {
             f.frame.set(bounds); f.parentFrame.set(bounds); f.displayFrame.set(bounds);
         }
         w.frame.set(f.frame);
-        r.mergedConfiguration.setConfiguration(global(), taskConfig(t));
+        r.mergedConfiguration.setConfiguration(procConfig(), taskConfig(t));
         r.insetsState.set(st, true);
         r.syncSeqId = 0;
     }
@@ -396,7 +408,7 @@ final class WindowLayer {
         if (surf && !keep) Win.nDestroy(w.id);
         w.task.stack.remove(w);
         if (keep) w.task.root = null;
-        else if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); }
+        else if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); if (top == w.task) top = null; }
         if (w.ir != null) w.ir.close();
         if (w.oldIr != null) w.oldIr.close();
         if (focused == w) focused = null;
@@ -679,7 +691,7 @@ final class WindowLayer {
         android.app.IApplicationThread app = at.getApplicationThread();
         android.app.servertransaction.ClientTransaction ct = new android.app.servertransaction.ClientTransaction(app);
         ct.addTransactionItem(new android.app.servertransaction.ActivityRelaunchItem(t.token, null, null, changes,
-                new android.util.MergedConfiguration(g, now), preserve, new android.window.ActivityWindowInfo(), android.view.Display.DEFAULT_DISPLAY));
+                new android.util.MergedConfiguration(procConfig(), now), preserve, new android.window.ActivityWindowInfo(), android.view.Display.DEFAULT_DISPLAY));
         ct.addTransactionItem(new android.app.servertransaction.ResumeActivityItem(t.token, false, false));
         try { app.scheduleTransaction(ct); } catch (android.os.RemoteException e) { throw new RuntimeException(e); }
         return true;
@@ -694,6 +706,8 @@ final class WindowLayer {
     // ---------------------------------------------------------------- focus
     static void focus(int id, boolean has) {
         if (has) focusSurface = id; else if (focusSurface == id) focusSurface = -1;
+        Task ft = has ? taskOfSurface(id) : null;
+        if (ft != null && ft.token != null) top = ft;
         refocus();
     }
 
