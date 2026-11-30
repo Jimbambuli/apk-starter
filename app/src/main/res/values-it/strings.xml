@@ -18,7 +18,6 @@
     <string name="start">Avvia</string>
     <string name="uninstall">Disinstalla…</string>
     <string name="delete_data">Elimina dati…</string>
-    <string name="delete_data_hint">Android consente solo al sistema di eliminare i dati di un\'altra app: si apre la pagina informazioni dell\'app, scegli «Spazio di archiviazione» e «Cancella spazio di archiviazione».</string>
     <string name="version">Versione</string>
     <string name="target_sdk">SDK di destinazione</string>
     <string name="architecture">Architettura</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Autorizzazioni</string>
     <string name="no_permissions">Questa app non richiede autorizzazioni.</string>
     <string name="change_permissions">Modifica nel sistema…</string>
-    <string name="appearance">Aspetto</string>
-    <string name="window_bar">Barra della finestra</string>
-    <string name="bar_atl">Con pulsante Indietro</string>
-    <string name="bar_system">Dal sistema</string>
-    <string name="bar_system_nav">Dal sistema + barra di navigazione</string>
     <string name="android_version">Versione Android</string>
-    <string name="sdk_standard">Predefinito (SDK target)</string>
+    <string name="sdk_standard">Predefinito</string>
     <string name="input">Input</string>
     <string name="mouse_as_touch">Mouse come tocco</string>
     <string name="debug">Debug</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: interrotta dal runtime o da una libreria</string>
     <string name="sig_kill">SIGKILL: terminata dal sistema (memoria insufficiente?)</string>
     <string name="sig_other">Segnale %1$d</string>
+    <string name="menu_entry">Voce di menu</string>
+    <string name="menu_add">Aggiungi al menu</string>
+    <string name="menu_remove">Rimuovi dal menu</string>
+    <string name="menu_updating">Aggiornamento della voce di menu…</string>
+    <string name="menu_failed">Impossibile modificare la voce di menu di %1$s</string>
+    <string name="delete_data_q">Eliminare i dati di %1$s?</string>
+    <string name="delete_data_text">L’app resta installata. Le sue impostazioni, gli account e i file vengono eliminati. Chiudi prima l’app.</string>
+    <string name="delete_data_ok">Elimina dati</string>
+    <string name="delete_data_failed">Impossibile eliminare i dati di %1$s</string>
+    <string name="preparing">Preparazione…</string>
+    <string name="install_q">Installare %1$s?</string>
+    <string name="update_q">Aggiornare %1$s?</string>
+    <string name="install_from">Da %1$s · Versione %2$s</string>
+    <string name="install">Installa</string>
+    <string name="update">Aggiorna</string>
+    <string name="an_app">Un’app</string>
 </resources>

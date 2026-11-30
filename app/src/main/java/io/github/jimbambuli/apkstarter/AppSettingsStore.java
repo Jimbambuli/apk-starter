@@ -1,49 +1,55 @@
 package io.github.jimbambuli.apkstarter;
 
-import android.content.Context;
-import android.content.SharedPreferences;
+import android.content.ContentResolver;
+import android.net.Uri;
+import android.os.Bundle;
 
-/** Where the per-app settings live. For now in the starter's own data (SharedPreferences); later an implementation
- *  that talks to the broker replaces {@link Local} without changes to the UI. */
-public interface AppSettingsStore {
-    AppSettings get(String pkg);
+/** The per-app settings and menu entries that Android has no place for: the system's content provider keeps them and
+ *  takes them over at the app's next start (only for this app and the shell). Blocks. */
+final class AppSettingsStore {
+    private static final Uri PROVIDER = Uri.parse("content://io.github.jimbambuli.apkstarter.config");
+    private final ContentResolver resolver;
 
-    void put(String pkg, AppSettings settings);
+    AppSettingsStore(ContentResolver resolver) {
+        this.resolver = resolver;
+    }
 
-    void remove(String pkg);
+    /** null: not here (an Android that has no such provider, or the app is gone). */
+    AppSettings get(String pkg) {
+        Bundle b = call("get", pkg, null);
+        if (b == null) return null;
+        String sdk = b.getString("sdk"), debug = b.getString("debug");
+        return new AppSettings(sdk == null ? 0 : Integer.parseInt(sdk), "debug".equals(debug), "full".equals(debug),
+                b.getString("mouse") != null, (Boolean) b.get("menu_entry"), b.getBoolean("preparing"));
+    }
 
-    final class Local implements AppSettingsStore {
-        private final SharedPreferences prefs;
+    /** value null: the default. */
+    void put(String pkg, String key, String value) {
+        Bundle b = new Bundle();
+        b.putString(key, value);
+        call("put", pkg, b);
+    }
 
-        public Local(Context context) {
-            prefs = context.getSharedPreferences("app-settings", Context.MODE_PRIVATE);
-        }
+    /** Adds or removes the menu entry; whether there is one then (null: the desktop asks the user, or it is not known). */
+    Boolean menu(String pkg, boolean on) {
+        Bundle b = new Bundle();
+        b.putBoolean("on", on);
+        Bundle r = call("menu", pkg, b);
+        return r == null ? null : (Boolean) r.get("menu_entry");
+    }
 
-        @Override
-        public AppSettings get(String pkg) {
-            AppSettings d = AppSettings.DEFAULT;
-            String bar = prefs.getString(pkg + "/bar", d.windowBar());
-            if (!bar.equals(AppSettings.BAR_SYSTEM) && !bar.equals(AppSettings.BAR_SYSTEM_NAVIGATION)) {
-                bar = AppSettings.BAR_ATL;
-            }
-            int sdk = prefs.getInt(pkg + "/sdk", 0);
-            boolean known = false;
-            for (int s : AppSettings.SDK_CHOICES) known |= s == sdk;
-            return new AppSettings(bar, known ? sdk : 0, prefs.getBoolean(pkg + "/debug", false),
-                    prefs.getBoolean(pkg + "/debug_full", false), prefs.getBoolean(pkg + "/mouse_as_touch", false));
-        }
+    /** What an app that may not install by itself wants to install: package, label, version, installer; null: nothing. */
+    Bundle session(int id) {
+        Bundle b = new Bundle();
+        b.putInt("id", id);
+        return call("session", null, b);
+    }
 
-        @Override
-        public void put(String pkg, AppSettings s) {
-            prefs.edit().putString(pkg + "/bar", s.windowBar()).putInt(pkg + "/sdk", s.sdk())
-                    .putBoolean(pkg + "/debug", s.debug()).putBoolean(pkg + "/debug_full", s.debugFull())
-                    .putBoolean(pkg + "/mouse_as_touch", s.mouseAsTouch()).apply();
-        }
-
-        @Override
-        public void remove(String pkg) {
-            prefs.edit().remove(pkg + "/bar").remove(pkg + "/sdk").remove(pkg + "/debug").remove(pkg + "/debug_full")
-                    .remove(pkg + "/mouse_as_touch").apply();
+    private Bundle call(String method, String pkg, Bundle args) {
+        try {
+            return resolver.call(PROVIDER, method, pkg, args);
+        } catch (IllegalArgumentException | SecurityException e) {
+            return null;
         }
     }
 }

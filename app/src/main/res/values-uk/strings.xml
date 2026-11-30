@@ -18,7 +18,6 @@
     <string name="start">Запустити</string>
     <string name="uninstall">Видалити…</string>
     <string name="delete_data">Очистити дані…</string>
-    <string name="delete_data_hint">Android дозволяє видаляти дані іншого застосунку лише системі: відкриється сторінка відомостей про застосунок, виберіть «Сховище» і «Очистити сховище».</string>
     <string name="version">Версія</string>
     <string name="target_sdk">Цільовий SDK</string>
     <string name="architecture">Архітектура</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Дозволи</string>
     <string name="no_permissions">Цей застосунок не запитує жодних дозволів.</string>
     <string name="change_permissions">Змінити в системі…</string>
-    <string name="appearance">Вигляд</string>
-    <string name="window_bar">Панель вікна</string>
-    <string name="bar_atl">З кнопкою «Назад»</string>
-    <string name="bar_system">Від системи</string>
-    <string name="bar_system_nav">Від системи + панель навігації</string>
     <string name="android_version">Версія Android</string>
-    <string name="sdk_standard">Стандартно (цільовий SDK)</string>
+    <string name="sdk_standard">Стандартно</string>
     <string name="input">Введення</string>
     <string name="mouse_as_touch">Миша як дотик</string>
     <string name="debug">Налагодження</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: перервано середовищем виконання або бібліотекою</string>
     <string name="sig_kill">SIGKILL: завершено системою (замало пам’яті?)</string>
     <string name="sig_other">Сигнал %1$d</string>
+    <string name="menu_entry">Пункт меню</string>
+    <string name="menu_add">Додати до меню</string>
+    <string name="menu_remove">Прибрати з меню</string>
+    <string name="menu_updating">Оновлення пункту меню…</string>
+    <string name="menu_failed">Не вдається змінити пункт меню %1$s</string>
+    <string name="delete_data_q">Очистити дані %1$s?</string>
+    <string name="delete_data_text">Застосунок залишиться встановленим. Його налаштування, облікові записи й файли буде видалено. Спершу закрийте застосунок.</string>
+    <string name="delete_data_ok">Очистити дані</string>
+    <string name="delete_data_failed">Не вдалося очистити дані %1$s</string>
+    <string name="preparing">Підготовка…</string>
+    <string name="install_q">Встановити %1$s?</string>
+    <string name="update_q">Оновити %1$s?</string>
+    <string name="install_from">З %1$s · Версія %2$s</string>
+    <string name="install">Встановити</string>
+    <string name="update">Оновити</string>
+    <string name="an_app">Застосунок</string>
 </resources>

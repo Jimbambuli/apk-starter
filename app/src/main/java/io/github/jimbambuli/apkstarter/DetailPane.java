@@ -1,8 +1,10 @@
 package io.github.jimbambuli.apkstarter;
 
+import android.app.ActivityManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
 import android.text.format.DateUtils;
@@ -15,27 +17,29 @@ import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.divider.MaterialDivider;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.radiobutton.MaterialRadioButton;
 
 import java.util.Map;
-import java.util.function.UnaryOperator;
 
 /** The details of one app: start, uninstall, facts, permissions, appearance, debug, data. */
 final class DetailPane {
     private final MainActivity a;
     private final LinearLayout root;
+    private LinearLayout into;      // where the helpers add
     private final float dp;
 
     DetailPane(MainActivity activity, LinearLayout root) {
         a = activity;
-        this.root = root;
+        this.root = into = root;
         dp = activity.getResources().getDisplayMetrics().density;
     }
 
     void show(Apps.App app) {
         root.removeAllViews();
+        into = root;
         if (app == null) return;
         PackageInfo p = app.info();
         ApplicationInfo ai = p.applicationInfo;
@@ -90,7 +94,7 @@ final class DetailPane {
         }
         String status = a.getString(ai.enabled ? R.string.status_enabled : R.string.status_disabled);
         if ((ai.flags & ApplicationInfo.FLAG_STOPPED) != 0) status += ", " + a.getString(R.string.status_stopped);
-        row(R.string.status, status);
+        TextView state = row(R.string.status, status);
 
         // Permissions: Android keeps them (PermissionController); the switches show the state, changing opens the
         // system's page for the app
@@ -99,16 +103,51 @@ final class DetailPane {
         permBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(permBox);
         a.work.execute(() -> {
-            Map<String, Boolean> perms = Apps.permissions(a, p);
+            Map<String, Apps.Group> perms = Apps.permissions(a, p);
             a.ui.post(() -> permissions(permBox, app.pkg(), perms));
         });
 
-        AppSettings s = a.settings.get(app.pkg());
-        section(R.string.appearance);
-        label(R.string.window_bar);
-        radio(new int[]{R.string.bar_atl, R.string.bar_system, R.string.bar_system_nav},
-                new String[]{AppSettings.BAR_ATL, AppSettings.BAR_SYSTEM, AppSettings.BAR_SYSTEM_NAVIGATION},
-                s.windowBar(), v -> save(app.pkg(), x -> new AppSettings(v, x.sdk(), x.debug(), x.debugFull(), x.mouseAsTouch())));
+        // what the system keeps for this app besides Android; nothing of it is shown where it does not exist
+        LinearLayout own = new LinearLayout(a);
+        own.setOrientation(LinearLayout.VERTICAL);
+        root.addView(own);
+        section(R.string.data);
+        MaterialButton delete = new MaterialButton(a, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        delete.setText(R.string.delete_data);
+        delete.setOnClickListener(v -> deleteData(app));
+        root.addView(delete, new LinearLayout.LayoutParams(-2, -2));
+        a.work.execute(() -> {
+            AppSettings s = a.settings.get(app.pkg());
+            if (s != null) {
+                a.ui.post(() -> {
+                    if (s.preparing()) state.setText(R.string.preparing);
+                    LinearLayout page = into;
+                    into = own;
+                    settings(app, s);
+                    into = page;
+                });
+            }
+        });
+    }
+
+    private void settings(Apps.App app, AppSettings s) {
+        if (s.menuEntry() != null) {
+            label(R.string.menu_entry);
+            MaterialButton entry = new MaterialButton(a, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            entry.setText(s.menuEntry() ? R.string.menu_remove : R.string.menu_add);
+            entry.setOnClickListener(v -> {
+                entry.setEnabled(false);
+                a.message(a.getString(R.string.menu_updating));
+                a.work.execute(() -> {
+                    Boolean now = a.settings.menu(app.pkg(), !s.menuEntry());
+                    a.ui.post(() -> {
+                        if (now == null) a.message(a.getString(R.string.menu_failed, app.label()));
+                        show(app);
+                    });
+                });
+            });
+            into.addView(entry, new LinearLayout.LayoutParams(-2, -2));
+        }
         label(R.string.android_version);
         String[] sdkValues = new String[AppSettings.SDK_CHOICES.length + 1];
         String[] sdkLabels = new String[sdkValues.length];
@@ -119,41 +158,57 @@ final class DetailPane {
             sdkValues[i + 1] = String.valueOf(sdk);
             sdkLabels[i + 1] = "Android " + (sdk - 20) + " (SDK " + sdk + ")";
         }
-        radio(sdkLabels, sdkValues, String.valueOf(s.sdk()),
-                v -> save(app.pkg(), x -> new AppSettings(x.windowBar(), Integer.parseInt(v), x.debug(), x.debugFull(), x.mouseAsTouch())));
+        radio(sdkLabels, sdkValues, String.valueOf(s.sdk()), v -> save(app.pkg(), "sdk", v.equals("0") ? null : v));
 
         section(R.string.input);
-        toggle(R.string.mouse_as_touch, s.mouseAsTouch(),
-                on -> save(app.pkg(), x -> new AppSettings(x.windowBar(), x.sdk(), x.debug(), x.debugFull(), on)));
+        toggle(R.string.mouse_as_touch, s.mouseAsTouch(), on -> save(app.pkg(), "mouse", on ? "1" : null));
 
         section(R.string.debug);
-        root.addView(secondary(a.getString(R.string.debug_hint)));
-        toggle(R.string.debug, s.debug(),
-                on -> save(app.pkg(), x -> new AppSettings(x.windowBar(), x.sdk(), on, x.debugFull(), x.mouseAsTouch())));
-        toggle(R.string.debug_full, s.debugFull(),
-                on -> save(app.pkg(), x -> new AppSettings(x.windowBar(), x.sdk(), x.debug(), on, x.mouseAsTouch())));
-
-        section(R.string.data);
-        root.addView(secondary(a.getString(R.string.delete_data_hint)));
-        MaterialButton delete = new MaterialButton(a, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        delete.setText(R.string.delete_data);
-        delete.setOnClickListener(v -> appInfo(app.pkg()));
-        root.addView(delete, new LinearLayout.LayoutParams(-2, -2));
+        into.addView(secondary(a.getString(R.string.debug_hint)));
+        MaterialSwitch[] both = new MaterialSwitch[2];      // one at a time
+        both[0] = toggle(R.string.debug, s.debug(), on -> {
+            if (on) both[1].setChecked(false);
+            save(app.pkg(), "debug", on ? "debug" : both[1].isChecked() ? "full" : null);
+        });
+        both[1] = toggle(R.string.debug_full, s.debugFull(), on -> {
+            if (on) both[0].setChecked(false);
+            save(app.pkg(), "debug", on ? "full" : both[0].isChecked() ? "debug" : null);
+        });
     }
 
-    private void permissions(LinearLayout box, String pkg, Map<String, Boolean> perms) {
+    private void deleteData(Apps.App app) {
+        new MaterialAlertDialogBuilder(a).setTitle(a.getString(R.string.delete_data_q, app.label()))
+                .setMessage(R.string.delete_data_text).setNegativeButton(R.string.not_now, null)
+                .setPositiveButton(R.string.delete_data_ok, (d, w) -> a.work.execute(() -> {
+                    try {       // hidden; CLEAR_APP_USER_DATA. ACTION_PACKAGE_DATA_CLEARED follows (the list reloads)
+                        ActivityManager.class.getMethod("clearApplicationUserData", String.class,
+                                        Class.forName("android.content.pm.IPackageDataObserver"))
+                                .invoke(a.getSystemService(ActivityManager.class), app.pkg(), null);
+                    } catch (ReflectiveOperationException e) {
+                        a.ui.post(() -> a.message(a.getString(R.string.delete_data_failed, app.label())));
+                    }
+                })).show();
+    }
+
+    private void permissions(LinearLayout box, String pkg, Map<String, Apps.Group> perms) {
         if (perms.isEmpty()) box.addView(secondary(a.getString(R.string.no_permissions)));
-        for (Map.Entry<String, Boolean> e : perms.entrySet()) {
+        boolean own = a.checkSelfPermission("android.permission.GRANT_RUNTIME_PERMISSIONS") == PackageManager.PERMISSION_GRANTED;
+        for (Map.Entry<String, Apps.Group> e : perms.entrySet()) {
             MaterialSwitch s = new MaterialSwitch(a);
             s.setText(e.getKey());
-            s.setChecked(e.getValue());
+            s.setChecked(e.getValue().granted());
             s.setOnClickListener(v -> {
-                s.setChecked(e.getValue());
-                appInfo(pkg);
+                if (own) {
+                    boolean on = s.isChecked();
+                    a.work.execute(() -> Apps.grant(a, pkg, e.getValue().permissions(), on));
+                } else {
+                    s.setChecked(e.getValue().granted());
+                    appInfo(pkg);
+                }
             });
             box.addView(s, new LinearLayout.LayoutParams(-1, -2));
         }
-        if (!perms.isEmpty()) {
+        if (!perms.isEmpty() && !own) {
             MaterialButton change = textButton(R.string.change_permissions);
             change.setOnClickListener(v -> appInfo(pkg));
             box.addView(change);
@@ -173,14 +228,8 @@ final class DetailPane {
         a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
     }
 
-    private void save(String pkg, UnaryOperator<AppSettings> change) {
-        a.settings.put(pkg, change.apply(a.settings.get(pkg)));
-    }
-
-    private void radio(int[] labels, String[] values, String current, java.util.function.Consumer<String> chosen) {
-        String[] l = new String[labels.length];
-        for (int i = 0; i < labels.length; i++) l[i] = a.getString(labels[i]);
-        radio(l, values, current, chosen);
+    private void save(String pkg, String key, String value) {
+        a.work.execute(() -> a.settings.put(pkg, key, value));
     }
 
     private void radio(String[] labels, String[] values, String current, java.util.function.Consumer<String> chosen) {
@@ -196,31 +245,32 @@ final class DetailPane {
                 if (on) chosen.accept(v);
             });
         }
-        root.addView(g);
+        into.addView(g);
     }
 
-    private void toggle(int label, boolean on, java.util.function.Consumer<Boolean> changed) {
+    private MaterialSwitch toggle(int label, boolean on, java.util.function.Consumer<Boolean> changed) {
         MaterialSwitch s = new MaterialSwitch(a);
         s.setText(label);
         s.setChecked(on);
         s.setOnCheckedChangeListener((x, v) -> changed.accept(v));
-        root.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        into.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        return s;
     }
 
     private void section(int title) {
         MaterialDivider d = new MaterialDivider(a);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = px(16);
-        root.addView(d, lp);
+        into.addView(d, lp);
         TextView t = text(a.getString(title), com.google.android.material.R.attr.textAppearanceTitleMedium);
         t.setPadding(0, px(16), 0, px(8));
-        root.addView(t);
+        into.addView(t);
     }
 
     private void label(int title) {
         TextView t = text(a.getString(title), com.google.android.material.R.attr.textAppearanceLabelLarge);
         t.setPadding(0, px(8), 0, 0);
-        root.addView(t);
+        into.addView(t);
     }
 
     private TextView row(int label, String value) {
@@ -231,7 +281,7 @@ final class DetailPane {
         TextView v = text(value, com.google.android.material.R.attr.textAppearanceBodyLarge);
         v.setTextIsSelectable(true);
         r.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(r);
+        into.addView(r);
         return v;
     }
 
