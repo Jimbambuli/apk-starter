@@ -38,8 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * IntentSender with the extras of PackageInstallerSession.sendOnPackageInstalled; package broadcasts as
  * BroadcastHelper (PACKAGE_ADDED/REPLACED, PACKAGE_REMOVED/FULLY_REMOVED). An installer holding INSTALL_PACKAGES (a
  * privileged app on the privapp allowlist, the shell) needs no user action; others get STATUS_PENDING_USER_ACTION
- * with ACTION_CONFIRM_INSTALL (there is no PackageInstaller app here to answer it). Uninstall with DELETE_PACKAGES
- * directly, else STATUS_PENDING_USER_ACTION with ACTION_UNINSTALL_PACKAGE. Only user 0, MODE_FULL_INSTALL, no
+ * with ACTION_CONFIRM_INSTALL for the starter app, which asks. Uninstall with DELETE_PACKAGES
+ * directly, else STATUS_PENDING_USER_ACTION with ACTION_UNINSTALL_PACKAGE (the starter app too). Only user 0, MODE_FULL_INSTALL, no
  * multi-package/staged sessions, no install constraints, no verification.
  */
 final class Installs extends android.content.pm.IPackageInstaller.Stub {
@@ -57,7 +57,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
 
     Installs(Pm pm) {
         super(Broker.ENF); this.pm = pm;
-        Broker.PENDING.add(() -> sessions.values().stream().anyMatch(s -> s.committed));   // an install runs
+        Broker.PENDING.add(() -> sessions.values().stream().anyMatch(s -> s.committed && !s.asking));   // an install runs
     }
 
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
@@ -96,6 +96,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         final File dir; final long created = System.currentTimeMillis();
         final List<FileBridge> bridges = new ArrayList<>();
         volatile boolean sealed, committed, destroyed, permissionsAccepted;
+        volatile boolean asking;
         volatile float progress; String pkgName; IntentSender receiver;
 
         Session(int id, PackageInstaller.SessionParams params, int uid, String installer) {
@@ -178,10 +179,12 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
             // computeUserActionRequirement: an installer with INSTALL_PACKAGES installs without asking the user
             if (!holds(android.Manifest.permission.INSTALL_PACKAGES, uid, pid) && !permissionsAccepted) {
-                Intent confirm = new Intent(PackageInstaller.ACTION_CONFIRM_INSTALL).putExtra(PackageInstaller.EXTRA_SESSION_ID, id);
+                Intent confirm = new Intent(PackageInstaller.ACTION_CONFIRM_INSTALL).setPackage(AppConfig.STARTER).putExtra(PackageInstaller.EXTRA_SESSION_ID, id);
+                confirm.setIdentifier(String.valueOf(id));   // one task for each (filterEquals)
                 Intent fillIn = new Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
                         .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, confirm);
                 D.log("broker: session " + id + " of " + installer + ": user action required (no INSTALL_PACKAGES)");
+                asking = true;
                 send(receiver, fillIn);
                 return;
             }
@@ -246,6 +249,15 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             if (base.isSplitRequired() && (splits.isEmpty() || (base.getRequiredSplitTypes() != null && !types.containsAll(base.getRequiredSplitTypes()))))
                 throw new PackageManagerException(PackageManager.INSTALL_FAILED_MISSING_SPLIT, "Missing split for " + pkgName);
             Pm.Pkg old = pm.byName.get(pkgName);
+            Pm.Pkg was = old != null ? old : pm.kept.get(pkgName);   // what it was: installed, or uninstalled with its data kept
+            if (old == null && was != null) {   // as for an update: the data belongs to whoever signed it
+                if (!was.kept.substring(was.kept.indexOf(':') + 1).equals(signers(base.getSigningDetails().getSignatures()))) throw new PackageManagerException(
+                        PackageManager.INSTALL_FAILED_UPDATE_INCOMPATIBLE, "Existing package " + pkgName + " signatures do not match newer version; ignoring!");
+                long v = Long.parseLong(was.kept.substring(0, was.kept.indexOf(':')));
+                if (base.getLongVersionCode() < v && (params.installFlags & PackageManager.INSTALL_REQUEST_DOWNGRADE) == 0)
+                    throw new PackageManagerException(PackageManager.INSTALL_FAILED_VERSION_DOWNGRADE, "Downgrade detected: Update version code "
+                            + base.getLongVersionCode() + " is older than that of the kept data " + v);
+            }
             if (old != null) {   // an update: same certificates (no key rotation here), no downgrade
                 if (old.p.mSigningDetails.signatures == null || !new android.util.ArraySet<>(old.p.mSigningDetails.signatures)
                         .equals(new android.util.ArraySet<>(base.getSigningDetails().getSignatures()))) {
@@ -271,16 +283,22 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             delete(aside);
             delete(new File("/data/app-lib/" + pkgName));   // the new libraries only
             Pm.Pkg k = new Pm.Pkg(); k.name = pkgName;
-            k.uid = old != null ? old.uid : newUid();
+            k.uid = was != null ? was.uid : newUid();
             long now = System.currentTimeMillis();
             k.installer = installer; k.firstInstall = old != null ? old.firstInstall : now; k.lastUpdate = now;
             k.abi = params.abiOverride;
-            if (old != null) { k.runtime = old.runtime; k.priv = old.priv; k.started = old.started; }
-            try { pm.scan(k); }
+            if (was != null) k.runtime = was.runtime;
+            if (old != null) { k.priv = old.priv; k.started = old.started; }
+            try {
+                pm.scan(k);
+                if (k.noAbi) throw new PackageManagerException(PackageManager.INSTALL_FAILED_NO_MATCHING_ABIS,
+                        "Failed to extract native libraries, res=" + PackageManager.INSTALL_FAILED_NO_MATCHING_ABIS);
+            }
             catch (Exception e) {   // not installable after all: nothing of it stays (an update: the old one is gone too)
                 delete(dest); if (old != null) { pm.unpublish(old); pm.saveConf(); }
                 throw e;
             }
+            pm.kept.remove(pkgName);
             pm.publish(k);
             Broker.rt.load();   // runtime decisions kept over an update (runtime-permissions.txt)
             pm.saveConf();
@@ -300,6 +318,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     final Set<Integer> retired = ConcurrentHashMap.newKeySet();
     int newUid() {
         Set<Integer> used = new HashSet<>(pm.byUid.keySet()); used.addAll(retired);
+        for (Pm.Pkg k : pm.kept.values()) used.add(k.uid);
         for (int u = Process.FIRST_APPLICATION_UID; u <= Process.LAST_APPLICATION_UID; u++) if (!used.contains(u)) return u;
         throw new IllegalStateException("no free uid");
     }
@@ -379,12 +398,36 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         synchronized (callbacks) { for (IPackageInstallerCallback c : callbacks) try { c.onSessionFinished(id, ok); } catch (android.os.RemoteException e) {} }
     }
 
+    /** Who wants to know when the user uninstalled it (asked by the starter app). */
+    final Map<String, IntentSender> asked = new ConcurrentHashMap<>();
+
+    /** For the starter app's question: the app in a session that waits for the user. Not for an installer that does not
+     *  declare REQUEST_INSTALL_PACKAGES (PackageInstallerActivity: ignored). */
+    Bundle asked(int id) {
+        Session s = sessions.get(id);
+        Pm.Pkg by = s == null ? null : pm.forUid(s.installerUid);
+        if (s == null || !s.asking || by == null || !by.p.requestedPermissions.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES)) return null;
+        android.content.pm.PackageManager m = Am.settings.getContext().getPackageManager();   // the system context
+        File[] l = s.dir.listFiles();
+        Bundle b = new Bundle();
+        for (File f : l == null ? new File[0] : l) {
+            android.content.pm.PackageInfo i = m.getPackageArchiveInfo(f.getPath(), 0);
+            if (i == null) continue;
+            i.applicationInfo.sourceDir = i.applicationInfo.publicSourceDir = f.getPath();
+            b.putString("package", i.packageName); b.putString("version", i.versionName); b.putString("installer", s.installer);
+            b.putString("label", i.applicationInfo.loadLabel(m).toString());
+            break;
+        }
+        return b.isEmpty() ? null : b;
+    }
+
     /** The PackageInstaller app's answer to ACTION_CONFIRM_INSTALL (INSTALL_PACKAGES). */
     public void setPermissionsResult(int id, boolean accepted) {
         if (!holds(android.Manifest.permission.INSTALL_PACKAGES, Binder.getCallingUid(), Binder.getCallingPid()))
             throw new SecurityException("setPermissionsResult requires " + android.Manifest.permission.INSTALL_PACKAGES);
         Session s = sessions.get(id);
-        if (s == null) return;
+        if (s == null || !s.asking) return;
+        s.asking = false;
         if (accepted) { s.permissionsAccepted = true; WORK.execute(s::install); }
         else { s.destroy(); s.result(PackageManager.INSTALL_FAILED_ABORTED, "User rejected permissions", null); }
     }
@@ -401,7 +444,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             if (me != null && me.p.applicationInfo.targetSdkVersion >= android.os.Build.VERSION_CODES.P
                     && !holds(android.Manifest.permission.REQUEST_DELETE_PACKAGES, uid, pid))
                 throw new SecurityException("Neither user " + uid + " nor current process has " + android.Manifest.permission.REQUEST_DELETE_PACKAGES + ".");
-            Intent ask = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", name, null));
+            Intent ask = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", name, null)).setPackage(AppConfig.STARTER);
+            if (statusReceiver != null) asked.put(name, statusReceiver);
             send(statusReceiver, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name)
                     .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, ask));
             return;
@@ -409,35 +453,101 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         WORK.execute(() -> {
             int code;
             String msg = null;
-            try { synchronized (INSTALL_LOCK) { code = deleteLocked(name, vp.getLongVersionCode()); } }
+            try { synchronized (INSTALL_LOCK) { code = deleteLocked(name, vp.getLongVersionCode(), (flags & PackageManager.DELETE_KEEP_DATA) != 0); } }
             catch (Exception | Error e) { code = PackageManager.DELETE_FAILED_INTERNAL_ERROR; msg = String.valueOf(e); D.log("broker: uninstall: " + android.util.Log.getStackTraceString(e)); }
             D.log("broker: uninstall " + name + " -> " + PackageManager.deleteStatusToString(code, msg));
-            send(statusReceiver, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name)
+            for (IntentSender to : new IntentSender[] {statusReceiver, code == PackageManager.DELETE_SUCCEEDED ? asked.remove(name) : null})
+                send(to, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name)
                     .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.deleteStatusToPublicStatus(code))
                     .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, PackageManager.deleteStatusToString(code, msg))
                     .putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, code));
         });
     }
 
-    /** deletePackageVersioned: processes, code, native libraries, data, keys, permission state, desktop entry; broadcasts. */
-    int deleteLocked(String name, long version) {
+    /** deletePackageVersioned: processes, code, native libraries, desktop entry, broadcasts; and its data, keys, permission
+     *  state, unless they are kept (DELETE_KEEP_DATA: a reinstall has the same uid and finds them). */
+    int deleteLocked(String name, long version, boolean keep) {
         Pm.Pkg k = pm.byName.get(name);
+        if (k == null && !keep && (k = pm.kept.remove(name)) != null) {   // only its data is left
+            try { pm.saveConf(); } catch (IOException e) { D.log("broker: packages.conf not written: " + e); }
+            deleteData(k);
+            return PackageManager.DELETE_SUCCEEDED;
+        }
         if (k == null) return PackageManager.DELETE_FAILED_INTERNAL_ERROR;   // AOSP: "not installed" for the user
         if (version != PackageManager.VERSION_CODE_HIGHEST && k.p.getLongVersionCode() != version) return PackageManager.DELETE_FAILED_INTERNAL_ERROR;
         if (k.priv) return PackageManager.DELETE_FAILED_INTERNAL_ERROR;   // a system app (no updated system app to remove here)
-        Am.forceStop(name, "uninstall");
-        pm.unpublish(k); retired.add(k.uid);
+        Am.stopAndWait(k, "uninstall");
+        if (keep) {
+            Pm.Pkg d = new Pm.Pkg(); d.name = name; d.uid = k.uid; d.runtime = k.runtime;
+            d.kept = k.p.getLongVersionCode() + ":" + signers(k.p.mSigningDetails.signatures);
+            pm.kept.put(name, d);
+        } else retired.add(k.uid);
+        forgetPending(k);
+        pm.unpublish(k);
         try { pm.saveConf(); } catch (IOException e) { D.log("broker: packages.conf not written: " + e); }
         delete(new File(pm.reg, name));
         delete(new File("/data/app-lib/" + name));
-        delete(new File(System.getenv("WEGC_RUN") + "/apps/" + name));   // the app's data dirs (box.sh zygote)
         delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
-        Broker.keystore.forgetUid(k.uid);
-        Broker.rt.forget(name);
+        if (!keep) deleteData(k);
         DesktopEntries.removed(name);
-        Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid); b.putBoolean(Intent.EXTRA_DATA_REMOVED, true); b.putBoolean(Intent.EXTRA_REMOVED_FOR_ALL_USERS, true);
+        Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid); b.putBoolean(Intent.EXTRA_DATA_REMOVED, !keep); b.putBoolean(Intent.EXTRA_REMOVED_FOR_ALL_USERS, true);
         packageBroadcast(Intent.ACTION_PACKAGE_REMOVED, name, b);
-        packageBroadcast(Intent.ACTION_PACKAGE_FULLY_REMOVED, name, b);
+        if (!keep) packageBroadcast(Intent.ACTION_PACKAGE_FULLY_REMOVED, name, b);
         return PackageManager.DELETE_SUCCEEDED;
+    }
+
+    /** SHA-256 of the signing certificates, sorted. */
+    static String signers(android.content.pm.Signature[] l) {
+        Set<String> s = new TreeSet<>();
+        if (l != null) for (android.content.pm.Signature x : l) s.add(android.util.PackageUtils.computeSha256Digest(x.toByteArray()));
+        return String.join(",", s);
+    }
+
+    /** What the package set up for later: jobs, alarms, notifications, Uri grants. */
+    static void forgetPending(Pm.Pkg k) {
+        ((Jobs) Broker.SERVICES.get("jobscheduler")).cancelWhere(k.uid + "|");
+        ((Scheduling.Alarms) Broker.SERVICES.get("alarm")).forget(k.name);
+        ((Services.Notifications) Broker.SERVICES.get("notification")).clear(k.name);
+        UriGrants.forget(k.name, k.uid);
+    }
+
+    /** Where the package's data is (box.sh zygote), its shared storage directories (AOSP: Android/data, media, obb). */
+    static File data(String pkg) { return new File(System.getenv("WEGC_RUN") + "/apps/" + pkg); }
+    static List<File> external(String pkg) {
+        List<File> l = new ArrayList<>();
+        for (String d : new String[] {"data", "media", "obb"}) l.add(new File("/storage/emulated/0/Android/" + d + "/" + pkg));
+        return l;
+    }
+    void deleteData(Pm.Pkg k) {
+        delete(data(k.name));
+        for (File f : external(k.name)) delete(f);
+        Broker.keystore.forgetUid(k.uid);
+        Broker.rt.forget(k.name);
+        AppConfig.forget(k.name);
+        UsageLog.forget(k.name);
+    }
+
+    /** ActivityManagerService.clearApplicationUserData with PackageManagerService's part: the app ends, its data, keys and
+     *  runtime permission decisions go (installd clearAppData: shared storage without obb, as AOSP), what it set up too. */
+    void clearData(Pm.Pkg k, android.content.pm.IPackageDataObserver observer) {
+        WORK.execute(() -> {
+            boolean ok = true;
+            synchronized (INSTALL_LOCK) {
+                if (pm.byName.get(k.name) != k) ok = false;
+                else {
+                    Am.stopAndWait(k, "clear data");
+                    for (String d : new String[] {"ce", "de"}) { File[] l = new File(data(k.name), d).listFiles(); if (l != null) for (File f : l) delete(f); }
+                    for (File f : external(k.name).subList(0, 2)) delete(f);
+                    Broker.keystore.forgetUid(k.uid);
+                    Broker.rt.reset(k);
+                    forgetPending(k);
+                }
+            }
+            D.log("broker: data of " + k.name + (ok ? " cleared" : " not cleared"));
+            if (observer != null) try { observer.onRemoveCompleted(k.name, ok); } catch (android.os.RemoteException e) { }
+            if (!ok) return;
+            Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid); b.putInt(Intent.EXTRA_USER_HANDLE, 0);
+            packageBroadcast(Intent.ACTION_PACKAGE_DATA_CLEARED, k.name, b);
+        });
     }
 }

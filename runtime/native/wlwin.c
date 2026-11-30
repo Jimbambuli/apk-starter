@@ -35,6 +35,7 @@
 #include "viewporter-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
 
 static struct wl_display *dpy;
@@ -49,6 +50,7 @@ static struct wl_keyboard *keyboard;
 static struct zxdg_decoration_manager_v1 *decoman;
 static struct wp_fractional_scale_manager_v1 *fsman;
 static struct wp_viewporter *vpman;
+static struct xdg_activation_v1 *activation;   // an app started again: its window to the front
 static struct zxdg_exporter_v2 *exporter; static struct zxdg_importer_v2 *importer;   // xdg-foreign (dialogs of other app processes)
 static struct xdg_wm_dialog_v1 *dialogman;   // xdg-dialog: such a child is modal
 static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1, out_transform;
@@ -590,6 +592,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_decoration_manager_v1")) decoman = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+    else if (!strcmp(ifc, "xdg_activation_v1")) activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
@@ -710,6 +713,27 @@ static void nSetTitle(JNIEnv *env, jclass c, jint id, jstring title) {
     (void)c; struct win *w = find_win(id);
     if (!w || !w->tl) return;
     char *t = jdup(env, title); if (t) xdg_toplevel_set_title(w->tl, t); free(t);
+    wl_display_flush(dpy);
+}
+// xdg-activation: the toplevel to the front, with the desktop's token for this start; without one the desktop decides
+// what a token of ours is worth
+static void act_done(void *d, struct xdg_activation_token_v1 *t, const char *token) {
+    struct win *w = find_win((int32_t)(intptr_t)d);
+    if (w && w->tl) { xdg_activation_v1_activate(activation, token, w->s); wl_display_flush(dpy); }
+    xdg_activation_token_v1_destroy(t);
+}
+static const struct xdg_activation_token_v1_listener act_l = {act_done};
+static void nActivate(JNIEnv *env, jclass c, jint id, jstring token) {
+    (void)c; struct win *w = find_win(id);
+    if (!w || !w->tl || !activation) return;
+    char *t = token ? jdup(env, token) : NULL;
+    if (t) xdg_activation_v1_activate(activation, t, w->s);
+    else {
+        struct xdg_activation_token_v1 *k = xdg_activation_v1_get_activation_token(activation);
+        xdg_activation_token_v1_add_listener(k, &act_l, (void *)(intptr_t)id);
+        xdg_activation_token_v1_commit(k);
+    }
+    free(t);
     wl_display_flush(dpy);
 }
 // xdg-foreign: a handle other clients (another app process of the same task) can make their toplevel a child of
@@ -1145,6 +1169,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
         {"nNoInput", "(I)V", (void *)nNoInput},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
+        {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},

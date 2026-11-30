@@ -3,10 +3,19 @@
 # (Vermittler) when none runs and talks to it as the shell does on Android (box.sh am cmd: probe.Shell, the public
 # PackageInstaller/PackageManager/ActivityTaskManager APIs, the broker checks them as for every caller).
 # usage: apk-starter                     the starter app
+#        apk-starter [OPTIONS] FILE|PACKAGE [-- ARGS]   start an app; a file is installed first, unless this version is
+#          --uri URI                     open a link in the app
+#          --sdk N                       the Android version it sees (SDK level), this time
+#          --size WxH                    the size of its windows (remembered)
+#          --debug | --debug-full        record this start (see: apk-starter debug)
+#          ARGS                          an intent, as the arguments of Android's `am start`
+#        apk-starter --install FILE... | --list | --remove PACKAGE [--purge] | --remove-all [--purge]   (--purge: the app data too)
+#        apk-starter --setup-aurora | --setup-microg | --version | --help
+#        Exit status: 0 ok, 1 error, 2 wrong usage, 3 APK not readable, 7 native code only for other processors
 #        apk-starter install FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
 #        (the broker ends by itself when nothing is left to do, probe.Life)
-#        apk-starter list | uninstall PACKAGE | stop (end the broker and its apps) | debug [PACKAGE]
+#        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
 #        apk-starter boot                with the desktop session (probe.Autostart): the broker, without a window
 # The broker is never part of the command that starts it: natively a session of its own, in a Flatpak an instance of its
@@ -14,7 +23,7 @@
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
 # The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
 # PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), the camera (WEGC_PIPEWIRE:
-# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME), the entry that starts it with the
+# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal"), the entry that starts it with the
 # desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
 set -e
 T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export WEGC_TREE=$T   # for the broker command, which runs the resolved $WEGC_B/apk-starter
@@ -23,7 +32,7 @@ W=${WEGC_HOME:-$D/wegc}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own) WEGC_WV=$(readlink -f $T/webview)
 export WEGC_RUN=$W/run WEGC_REG=$W/reg
-STARTER=io.github.jimbambuli.apkstarter
+STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9
 mkdir -p $W/reg $W/run
 
 running() { ! flock -n $W/broker.lock true; }
@@ -72,12 +81,13 @@ start_broker_locked() {
     # what the session, Flatpak and the graphics drivers need
     fs=(--directory=/)
     for v in $(compgen -e); do case $v in
+      XDG_ACTIVATION_TOKEN) fs+=("--unset-env=$v");;   # this command's
       WEGC_*) fs+=("--env=$v=${!v}");;
       HOME|PATH|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_*|TZ|WAYLAND_DISPLAY|XDG_*|HOST_XDG_*|FLATPAK_*|DBUS_*|PULSE_SERVER|LD_LIBRARY_PATH|container) ;;
       ALSA_*|GST_*|GI_*|PYTHONUSERBASE|MESA_*|LIBGL_*|GALLIUM_*|LIBVA_*|VK_*|DRI_PRIME|__EGL_*|__GL*|__NV*|__VK_*) ;;
       *) fs+=("--unset-env=$v");; esac; done
     setsid flatpak-spawn "${fs[@]}" bash $WEGC_B/apk-starter broker "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
-  else setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
+  else env -u XDG_ACTIVATION_TOKEN setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
   fi
   bp=$!; disown
   for i in $(seq 300); do
@@ -108,7 +118,8 @@ run_broker() {
   [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
   [ -d /dev/input ] && export WEGC_INPUT=${WEGC_INPUT-/dev/input}
   [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export WEGC_PIPEWIRE=${WEGC_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
-  export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$D} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
+  if [ -f /.flatpak-info ]; then v=portal; else v=$D; fi
+  export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$v} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
   if [ -f /.flatpak-info ]; then v=portal; else v=${XDG_CONFIG_HOME:-$HOME/.config}/autostart; fi
   export WEGC_AUTOSTART=${WEGC_AUTOSTART-$v}
   [ "${WEGC_AUTOSTART#/}" = "$WEGC_AUTOSTART" ] || mkdir -p "$WEGC_AUTOSTART"
@@ -129,6 +140,90 @@ kill_broker() {
 
 cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
 
+usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
+wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
+# a start, with what this command says about it (probe.Shell.launch)
+start_cmd() { WEGC_ACTIVATION=$XDG_ACTIVATION_TOKEN WEGC_START_SDK=$SDK WEGC_START_SIZE=$SIZE WEGC_START_DEBUG=$DEBUG cmd "$@"; }
+
+# install_files install|open FILE... [-- ARGS]: APK, its split APKs, or a bundle; the exit status says what failed
+install_files() {
+  local mode=$1 f d a p rc=0 out; shift
+  local parts=() sizes=() args=()
+  tmp=$(mktemp -d $W/run/install.XXXXXX); trap 'rm -r --one-file-system "$tmp"' EXIT
+  while [ $# -gt 0 ]; do
+    [ "$1" != -- ] || { args=("$@"); break; }
+    f=$1; shift
+    [ -f "$f" ] || failed 3 "$f: no such file (in a Flatpak: flatpak run --file-forwarding ... @@ FILE @@)"
+    unzip -l "$f" > /dev/null 2>&1 || failed 3 "$f: not an APK"
+    # a bundle: its *.apk members are the parts (bundletool .apks, APKPure .xapk, APKMirror .apkm)
+    if [[ ${f,,} =~ \.(apks|xapk|apkm)$ ]] || ! unzip -l "$f" AndroidManifest.xml > /dev/null 2>&1; then
+      d=$tmp/$(basename "$f").d; mkdir -p "$d"; unzip -q -o "$f" '*.apk' -d "$d" > /dev/null 2>&1 || failed 3 "$f: not an APK"
+      while IFS= read -r -d '' a; do parts+=("$a"); done < <(find "$d" -name '*.apk' -type f -print0)
+    else parts+=("$f"); fi
+  done
+  [ ${#parts[@]} -gt 0 ] || wrong "no APK given"
+  for p in "${parts[@]}"; do sizes+=($(stat -L -c %s "$p")); done
+  out=$(cat "${parts[@]}" | start_cmd $mode "${sizes[@]}" "${args[@]}") || rc=$?
+  echo "$out"
+  p=$(sed -n 's/^Failure \[\(.*\)\]$/\1/p' <<< "$out")
+  case $p in
+    "") return $rc;;
+    INSTALL_FAILED_NO_MATCHING_ABIS*) failed 7 "the app has native code only for other processors";;
+    INSTALL_PARSE_FAILED*|INSTALL_FAILED_INVALID_APK*|INSTALL_FAILED_MISSING_SPLIT*) failed 3 "$p";;
+    *) failed 1 "$p";;
+  esac
+}
+# a double click has no terminal: the desktop shows it
+failed() {
+  echo "apk-starter: $2" >&2
+  [ -t 2 ] || [ -z "$TELL" ] || gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify -- "'APK Starter'" 0 "'io.github.Jimbambuli.ApkStarter'" "'APK Starter'" "'${2//\'/}'" '@as []' '@a{sv} {}' -1 > /dev/null 2>&1 || true
+  exit $1
+}
+
+# the command line of APK Starter up to 0.9.5
+options() {
+  local uri has_uri mode arg purge keep=(-k) t
+  SDK= SIZE= DEBUG=
+  while [ $# -gt 0 ]; do case $1 in
+    --) shift; break;;
+    --uri) [ $# -gt 1 ] || wrong "--uri needs a link"; uri=$2 has_uri=1; shift;;
+    --sdk) [[ $2 =~ ^[0-9][0-9]$ ]] || wrong "--sdk needs an SDK level"; SDK=$2; shift;;
+    --size) [[ $2 =~ ^[1-9][0-9]{1,3}x[1-9][0-9]{1,3}$ ]] || wrong "--size needs WxH"; SIZE=$2; shift;;
+    --debug) DEBUG=debug;;
+    --debug-full) DEBUG=full;;
+    --purge) purge=1;;
+    --install|--remove) { [ -z "$mode" ] && [ $# -gt 1 ]; } || wrong "$1 needs one argument"; mode=$1 arg=$2; shift;;
+    --list|--remove-all|--setup-aurora|--setup-microg|--version) [ -z "$mode" ] || wrong "$mode and $1"; mode=$1;;
+    -h|--help) usage; exit 0;;
+    -*) wrong "unknown option $1";;
+    *) break;;
+  esac; shift; done
+  # a menu entry started without a link: the desktop drops its %u, "--uri %u PACKAGE" arrives as "--uri PACKAGE"
+  if [ -n "$has_uri" ] && [ $# = 0 ] && [[ $uri != *:* ]]; then set -- "$uri"; uri=; fi
+  if [ -n "$mode" ] && { [ -n "$has_uri$SDK$SIZE$DEBUG" ] || { [ $# -gt 0 ] && [ $mode != --install ]; }; }; then wrong "$mode takes no other arguments"; fi
+  [ -z "$purge" ] || [[ $mode == --remove* ]] || wrong "--purge only works with --remove or --remove-all"
+  [ -z "$purge" ] || keep=()
+  case $mode in
+    --version) echo "apk-starter $VERSION ($(version | sha256sum | cut -c1-12))";;
+    --install) start_broker; install_files install "$arg" "$@";;
+    --list) start_broker; cmd list -t;;
+    --remove) start_broker; cmd uninstall "${keep[@]}" "$arg";;
+    --remove-all) start_broker; cmd remove-all "${keep[@]}";;
+    --setup-*) start_broker; start_cmd setup ${mode#--setup-};;
+    *)
+      [ $# -gt 0 ] || wrong "no APK given"
+      t=$1; shift; [ "$1" != -- ] || shift
+      if [ -f "$t" ]; then
+        [ -z "$uri" ] || wrong "--uri needs a package"
+        TELL=1; start_broker; install_files open "$t" -- "$@"
+      elif [[ ${t,,} == */* || ${t,,} =~ \.(apk|apks|xapk|apkm)$ ]]; then TELL=1 failed 3 "$t: no such file (in a Flatpak: flatpak run --file-forwarding ... @@ FILE @@)"
+      elif [[ $t =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]; then
+        start_broker; start_cmd start "$t" $uri -- "$@"
+      else wrong "not installed: $t" short; fi;;
+  esac
+}
+
 case $1 in
   broker)   # internal
     exec 7> $W/broker.lock; flock -n 7 || exit 1
@@ -136,24 +231,11 @@ case $1 in
     # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
     if own_instance "$2"; then kill -9 -1; fi;;
   boot) WEGC_BOOT=1 start_broker;;
-  ""|start) start_broker; cmd start ${2:-$STARTER};;
-  install)
-    shift; [ $# -gt 0 ] || { echo "usage: apk-starter install FILE..." >&2; exit 2; }
-    start_broker
-    tmp=$(mktemp -d $W/run/install.XXXXXX); parts=()
-    trap 'rm -r --one-file-system "$tmp"' EXIT
-    for f in "$@"; do
-      [ -f "$f" ] || { echo "apk-starter: $f: no such file" >&2; exit 1; }
-      # a bundle: its *.apk members are the parts (bundletool .apks, APKPure .xapk, APKMirror .apkm)
-      if [[ ${f,,} =~ \.(apks|xapk|apkm)$ ]] || ! unzip -l "$f" AndroidManifest.xml > /dev/null 2>&1; then
-        d=$tmp/$(basename "$f").d; mkdir -p "$d"; unzip -q -o "$f" '*.apk' -d "$d"
-        while IFS= read -r -d '' a; do parts+=("$a"); done < <(find "$d" -name '*.apk' -type f -print0)
-      else parts+=("$f"); fi
-    done
-    sizes=(); for p in "${parts[@]}"; do sizes+=($(stat -c %s "$p")); done
-    cat "${parts[@]}" | cmd install "${sizes[@]}";;
+  ""|start) start_broker; start_cmd start ${2:-$STARTER};;
+  install) shift; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;
+  clear) start_broker; cmd clear "$2";;
   list) start_broker; cmd list;;
   stop)
     exec 8> $W/start.lock; flock 8   # not while one starts
@@ -165,6 +247,7 @@ case $1 in
     echo "broker: $(running && echo running || echo 'not running'); log $W/broker.log"
     echo "apps: logs in $W/run/apps/PACKAGE.log; data in $W/run/apps/PACKAGE/"
     [ -n "$2" ] && [ -f $W/run/apps/$2.log ] && { echo "--- $W/run/apps/$2.log (end)"; tail -20 $W/run/apps/$2.log; }
-    echo "more detail: Debug in the starter app's settings of the app; recordings for a report: apk-starter-debug";;
-  *) sed -n '5,11p' "$0" | sed 's/^# \?//'; exit 2;;
+    echo "recordings (Debug in the starter app's settings of the app, or --debug): $W/run/debug"; ls $W/run/debug 2> /dev/null || true
+    echo "recordings with steps, and comparing them: apk-starter-debug";;
+  *) options "$@";;
 esac

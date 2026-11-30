@@ -1,0 +1,99 @@
+package org.wegc.st;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.usage.StorageStatsManager;
+import android.app.usage.UsageStatsManager;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.storage.StorageManager;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+
+/** An ordinary app for startertest.sh; results as "ST ..." lines. Extra "cmd": what it does. */
+public class Main extends Activity {
+    static void log(String s) { System.err.println("ST " + s); }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        File m = new File(getFilesDir(), "marker");
+        log("create sdk " + Build.VERSION.SDK_INT + " release " + Build.VERSION.RELEASE + " marker " + m.exists() + " uid " + Process.myUid()
+                + " camera " + (checkSelfPermission("android.permission.CAMERA") == 0) + " config " + getResources().getConfiguration().screenWidthDp + "x"
+                + getResources().getConfiguration().screenHeightDp);
+        try (FileOutputStream o = new FileOutputStream(m)) { o.write(new byte[100000]); } catch (java.io.IOException e) { log("marker: " + e); }
+        TextView v = new TextView(this) {
+            @Override public boolean onTouchEvent(MotionEvent e) { log("touch " + ev(e)); return true; }
+            @Override public boolean onGenericMotionEvent(MotionEvent e) { log("generic " + ev(e)); return true; }
+        };
+        v.setText("Area");
+        v.setMinHeight(300);
+        LinearLayout l = new LinearLayout(this);
+        l.addView(v, new LinearLayout.LayoutParams(-1, -1));
+        setContentView(l);
+        run(getIntent());
+    }
+    static String ev(MotionEvent e) { return MotionEvent.actionToString(e.getActionMasked()) + " tool " + e.getToolType(0) + " source 0x" + Integer.toHexString(e.getSource()); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); log("newIntent"); run(i); }
+
+    void run(Intent i) {
+        log("intent " + i.getAction() + " data " + i.getData() + " cmd " + i.getStringExtra("cmd"));
+        String c = i.getStringExtra("cmd");
+        if (c == null) return;
+        View v = getWindow().getDecorView();
+        switch (c) {
+            case "crash": v.postDelayed(() -> { throw new IllegalStateException("on purpose"); }, 500); break;
+            case "exit": v.postDelayed(() -> System.exit(3), 500); break;
+            case "kill": v.postDelayed(() -> Process.killProcess(Process.myPid()), 500); break;
+            case "clear": log("clear " + getSystemService(ActivityManager.class).clearApplicationUserData()); break;
+            case "denied": denied(); break;
+            case "install": install(); break;
+            case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
+            default: break;
+        }
+    }
+    /** As an app store without INSTALL_PACKAGES. */
+    void install() {
+        android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) {
+                int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -99);
+                log("session " + st + " " + i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_PACKAGE_NAME));
+                if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION)
+                    startActivity(i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                else unregisterReceiver(this);
+            }
+        };
+        registerReceiver(r, new android.content.IntentFilter("org.wegc.st.SESSION"), RECEIVER_EXPORTED);
+        try {
+            android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+            int id = pi.createSession(new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL));
+            try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
+                try (java.io.InputStream in = new java.io.FileInputStream("/storage/emulated/0/Download/mod.apk"); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
+                s.commit(android.app.PendingIntent.getBroadcast(this, id, new Intent("org.wegc.st.SESSION").setPackage(getPackageName()),
+                        android.app.PendingIntent.FLAG_MUTABLE).getIntentSender());
+            }
+        } catch (Exception e) { log("install " + e); }
+    }
+    void denied() {
+        String other = "io.github.jimbambuli.apkstarter";
+        try { getContentResolver().call(Uri.parse("content://io.github.jimbambuli.apkstarter.config"), "get", getPackageName(), null); log("config allowed"); }
+        catch (SecurityException e) { log("config denied"); }
+        log("usage " + getSystemService(UsageStatsManager.class).queryAndAggregateUsageStats(0, System.currentTimeMillis()).size());
+        StorageStatsManager s = getSystemService(StorageStatsManager.class);
+        try { s.queryStatsForPackage(StorageManager.UUID_DEFAULT, other, Process.myUserHandle()); log("storage allowed"); }
+        catch (SecurityException e) { log("storage denied"); } catch (Exception e) { log("storage " + e); }
+        try { log("own storage " + s.queryStatsForPackage(StorageManager.UUID_DEFAULT, getPackageName(), Process.myUserHandle()).getDataBytes()); } catch (Exception e) { log("own storage " + e); }
+        try {
+            ActivityManager.class.getMethod("clearApplicationUserData", String.class, Class.forName("android.content.pm.IPackageDataObserver"))
+                    .invoke(getSystemService(ActivityManager.class), other, null);
+            log("clear allowed");
+        } catch (java.lang.reflect.InvocationTargetException e) { log("clear " + (e.getCause() instanceof SecurityException ? "denied" : e.getCause().toString())); }
+        catch (ReflectiveOperationException e) { log("clear " + e); }
+    }
+}

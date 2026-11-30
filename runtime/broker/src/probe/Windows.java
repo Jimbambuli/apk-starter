@@ -22,14 +22,19 @@ import java.util.Map;
  * Both need DUMP (signature|privileged|development: the shell holds it), here the shell and system uids.
  */
 final class Windows extends Binder {
-    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1;   // BrokerWindows
-    static final class W { IBinder client; String title; int uid, pid; boolean visible; }
+    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
+    static final class W { IBinder client, raise; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
-        if (code != ADD && code != REMOVE) return super.onTransact(code, d, r, f);
+        if (code != ADD && code != REMOVE && code != SIZE) return super.onTransact(code, d, r, f);
         IBinder c = d.readStrongBinder();
         if (c == null) return true;
+        if (code == SIZE) {
+            Am.Start s = Am.TOKENS.get(c);
+            if (s != null && s.uid == Binder.getCallingUid()) AppConfig.sized(s.pkg.name, d.readInt(), d.readInt());
+            return true;
+        }
         synchronized (ALL) {
             W w = ALL.get(c);
             if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) ALL.remove(c); Life.changed(); return true; }
@@ -38,7 +43,7 @@ final class Windows extends Binder {
                 try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
-            w.title = d.readString(); w.visible = d.readInt() != 0;
+            w.title = d.readString(); w.visible = d.readInt() != 0; w.raise = d.readStrongBinder();
             if (!w.visible) Life.changed();
         }
         return true;
@@ -48,6 +53,17 @@ final class Windows extends Binder {
     static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 
     static boolean shownByUid(int uid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.uid == uid); } }
+
+    /** The window of one of the process' activities to the front (the desktop's activation token, or null). */
+    static void raise(int pid, IBinder activity, String token) {
+        IBinder r = null;
+        synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.raise != null) r = w.raise; }
+        if (r == null) return;
+        Parcel p = Parcel.obtain(r);
+        try { p.writeStrongBinder(activity); p.writeString(token); r.transact(FIRST_CALL_TRANSACTION, p, null, FLAG_ONEWAY); }
+        catch (android.os.RemoteException e) { /* its process ended */ }
+        finally { p.recycle(); }
+    }
 
     static void enforceDump() {
         int u = Binder.getCallingUid();
