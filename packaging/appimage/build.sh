@@ -26,7 +26,7 @@ tar -xf "$tar" -C "$work/src"
 src=$(echo "$work"/src/apk-starter-*); version=${src##*/apk-starter-}
 # shellcheck disable=SC2046
 apt-get install -y -qq --no-install-recommends $(grep -v '^#' "$src/native/packages-debian.txt") \
-  glib-networking libgdk-pixbuf2.0-bin librsvg2-common libglib2.0-bin adwaita-icon-theme squashfuse file curl >/dev/null
+  glib-networking libgdk-pixbuf2.0-bin librsvg2-common webp-pixbuf-loader libglib2.0-bin adwaita-icon-theme squashfuse file curl >/dev/null
 
 stamp "native build $version"
 [ -f "$work/obj/build.ninja" ] || meson setup "$work/obj" "$src/native" --prefix=$prefix -Ddownload=false -Ddigitalis=true >/dev/null
