@@ -1,0 +1,62 @@
+/* LD_PRELOAD for app processes in a Flatpak sub-sandbox: the portal cannot give a process its own uid (no user
+ * namespace with a mapping of our choice), so getuid() & co. report the app's Android uid from WEGC_UID, as the user
+ * namespace of broker/box.sh does outside Flatpak. Only what Process.myUid()/Os.getuid() read, and chown to that uid
+ * (ContextImpl.ensurePrivateDirExists: files are the user's, owned by "the app" as far as the app can tell), and the
+ * real ids in passed socket credentials. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static uint32_t wegc_id(void) {
+    static int32_t cached = -1;
+    if (cached < 0) {
+        const char *s = getenv("WEGC_UID");
+        cached = s != NULL ? (int32_t)strtoul(s, NULL, 10) : 0;
+    }
+    return (uint32_t)cached;
+}
+
+uid_t getuid(void) { return (uid_t)wegc_id(); }
+uid_t geteuid(void) { return (uid_t)wegc_id(); }
+gid_t getgid(void) { return (gid_t)wegc_id(); }
+gid_t getegid(void) { return (gid_t)wegc_id(); }
+
+/* a chown to the app's own uid (or -1), with any group (Android's cache/ext gids of the app), changes nothing here:
+ * there are no such groups; anything else goes to the real call */
+static int32_t own(uid_t u, gid_t g) {
+    (void)g;
+    return u == (uid_t)-1 || u == (uid_t)wegc_id();
+}
+int chown(const char *p, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(const char *, uid_t, gid_t) = (int (*)(const char *, uid_t, gid_t))dlsym(RTLD_NEXT, "chown");
+    return f(p, u, g);
+}
+int lchown(const char *p, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(const char *, uid_t, gid_t) = (int (*)(const char *, uid_t, gid_t))dlsym(RTLD_NEXT, "lchown");
+    return f(p, u, g);
+}
+int fchown(int fd, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(int, uid_t, gid_t) = (int (*)(int, uid_t, gid_t))dlsym(RTLD_NEXT, "fchown");
+    return f(fd, u, g);
+}
+
+/* credentials passed over Unix sockets (SCM_CREDENTIALS, e.g. libpulse) are checked by the kernel against the real
+ * ids: the app's uid in them becomes the real one again */
+ssize_t sendmsg(int fd, const struct msghdr *m, int flags) {
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(m); c != NULL; c = CMSG_NXTHDR((struct msghdr *)m, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_CREDENTIALS) continue;
+        struct ucred *u = (struct ucred *)CMSG_DATA(c);
+        if (u->uid == (uid_t)wegc_id()) u->uid = (uid_t)syscall(SYS_getuid);
+        if (u->gid == (gid_t)wegc_id()) u->gid = (gid_t)syscall(SYS_getgid);
+    }
+    ssize_t (*f)(int, const struct msghdr *, int) = (ssize_t (*)(int, const struct msghdr *, int))dlsym(RTLD_NEXT, "sendmsg");
+    return f(fd, m, flags);
+}
