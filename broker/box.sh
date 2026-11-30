@@ -106,11 +106,10 @@ if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as des
     ${cfd:+--class-loader-context-fds=${cfd#:}} --compiler-filter=$filter)
 elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   for j in ${BCP//:/ } ${FW//:/ }; do d+=(--dex-file=$j --dex-location=$j); done
-  a=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}") b=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}")
   # then the system font map (probe.FontMap): without it apps load the fonts themselves
   GCP= GLD= NBO=() IMG=-Ximage:$BI/boot.art args=(fonts $BI/fontmap); vm
-  DEX=(/bin/bash -c '"${@:3:$1}" && "${@:$1+3:$2}" && { "${@:$1+$2+3}" || true; }' bootimage ${#a[@]} ${#b[@]} "${a[@]}" "${b[@]}"
-    /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
+  DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}" --then $A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}"
+    --try /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
 fi
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
