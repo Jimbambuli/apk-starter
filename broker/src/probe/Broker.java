@@ -258,6 +258,7 @@ final class Broker {
     }
 
     static Sm sm; static String sockDir;
+    static android.content.Context context;   // the system's
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
     static void stopUid(int uid) { Rpc.stop(sockDir + "/" + uid + ".sock"); }
@@ -331,12 +332,15 @@ final class Broker {
         for (String a : Wifi.ACTIONS) EVENTS.put(a, new Event("wifi", null, 0));   // not for manifest receivers alone
         LAZY.put(Bluetooth.SERVICE, () -> HostHardware.bluez() ? new Bluetooth() : null);
         Bluetooth.Events.put(EVENTS);
+        LAZY.put("auth", Biometrics.Auth::new);
+        LAZY.put("fingerprint", () -> HostHardware.fingerprint() ? new Biometrics.Fingerprints() : null);
+        LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         LAZY.put("account", Services.Accounts::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
-        initialApplication(ctx);
+        initialApplication(context = ctx);
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();

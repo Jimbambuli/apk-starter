@@ -619,6 +619,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
         if (HostHardware.bluetooth) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH);
         if (HostHardware.bluetoothLe) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH_LE);
+        if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
