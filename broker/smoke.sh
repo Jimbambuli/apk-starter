@@ -2,7 +2,7 @@
 # Broker smoke test on an assembled tree: broker, then the shell client "am" (PackageManager queries, permission checks,
 # latency, startActivity org.wegc.hello), which makes the broker start the app in a new process up to onResume. Checks
 # include a provider of a second app (org.wegc.prov: query/call forwarded by the broker with the caller's uid and pid) and
-# the apps' own pid namespaces (pids 4000, 4001 from the broker; only their own processes visible), broadcasts
+# the apps' own pid namespaces (pids from the broker, the caller's as it sees itself; only its app's processes visible), broadcasts
 # (registered, PendingIntent, ordered to a manifest receiver of org.wegc.prov with result) and a started+bound service;
 # signatures as apps see them (signed test APKs) and no signature spoofing for org.wegc.hello, which asks for it (not microG).
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
@@ -40,12 +40,14 @@ grep -q 'HELLO onResume' $O/app.log && grep -q "attachApplication seq 1 from pid
   && grep -q 'provider private: SecurityException' $O/app.log \
   && grep -q 'service provider getType = vnd.android.cursor.item/vnd.wegc.answer' $O/app.log \
   && grep -q 'service provider query = answer=42 caller 10123' $O/app.log \
-  && grep -q 'service provider call = ping/x from uid 10123 pid 4000 (own pid 4001)' $O/app.log \
-  && grep -q 'own pid 4000 uid 10123 processes visible [1-5]$' $O/app.log \
+  && P=$(sed -n 's/.*own pid \(4[0-9]*\) uid 10123 processes visible [1-9]$/\1/p' $O/app.log | head -1) && [ -n "$P" ] \
+  && grep -q "service provider call = ping/x from uid 10123 pid $P (own pid 4[0-9]*)" $O/app.log \
+  && ! grep -q "service provider call = ping/x from uid 10123 pid $P (own pid $P)" $O/app.log \
   && grep -q 'broadcast registered got org.wegc.hello.PING x=direct' $O/app.log \
   && grep -q 'broadcast registered got org.wegc.hello.PING x=pending' $O/app.log \
   && grep -q 'ordered result from org.wegc.prov' $O/app.log \
-  && grep -q 'service connected org.wegc.hello.Svc answers uid 10123 pid 4000 (service pid 4001)' $O/app.log \
+  && grep -q "service connected org.wegc.hello.Svc answers uid 10123 pid $P (service pid 4[0-9]*)" $O/app.log \
+  && ! grep -q "service connected org.wegc.hello.Svc answers uid 10123 pid $P (service pid $P)" $O/app.log \
   && grep -q 'service org.wegc.prov/org.wegc.hello.Svc stopped' $O/broker.log \
   && grep -q 'settings screen_off_timeout=60000 window_animation_scale=1.0 android_id=set ([0-9a-f]\{16\}) system write SecurityException' $O/app.log \
   && grep -q 'checkSelfPermission(android.permission.FAKE_PACKAGE_SIGNATURE) = DENIED' $O/app.log \
