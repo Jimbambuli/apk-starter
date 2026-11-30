@@ -293,7 +293,7 @@ diff -ruN fb-a/libs/hostgraphics/include/gui/Surface.h fb-b/libs/hostgraphics/in
  #define ANDROID_GUI_SURFACE_H
  
  #include <system/window.h>
-+#include <unistd.h>
++#include <utils/Timers.h>
  #include <ui/ANativeObjectBase.h>
  #include <utils/RefBase.h>
  
@@ -318,7 +318,7 @@ diff -ruN fb-a/libs/hostgraphics/include/gui/Surface.h fb-b/libs/hostgraphics/in
      virtual int queueBuffer(ANativeWindowBuffer* buffer, int fenceFd) {
 -        return 0;
 +        if (fenceFd >= 0) close(fenceFd);
-+        return mBufferProducer->queueBuffer(mTimestamp);
++        return mBufferProducer->queueBuffer(mTimestamp == NATIVE_WINDOW_TIMESTAMP_AUTO ? systemTime(SYSTEM_TIME_MONOTONIC) : mTimestamp);
      }
  
      virtual int perform(int operation, va_list args) {

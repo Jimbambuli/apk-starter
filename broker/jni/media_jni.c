@@ -996,8 +996,8 @@ static jint mx_add_track(JNIEnv *e, jclass c, jlong h, jobjectArray keys, jobjec
             if (v && v->type == KV_BUF) { memcpy(p->extradata + p->extradata_size, v->b, v->blen); p->extradata_size += v->blen; }
         }
     }
-    fmt_free(&f);
     MLOG("muxer: track %d %s", s->index, mime);
+    fmt_free(&f);
     return s->index;
 }
 static void mx_start(JNIEnv *e, jclass c, jlong h) {

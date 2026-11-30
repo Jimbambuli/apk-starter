@@ -23,3 +23,4 @@ build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0001-thread-priority-within-rlimit.diff
 art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff
+frameworks/base frameworks-base-0011-host-surface-lock.diff

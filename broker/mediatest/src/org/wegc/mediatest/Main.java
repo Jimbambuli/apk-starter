@@ -52,7 +52,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void surfaceDestroyed(SurfaceHolder h) { log("surface destroyed"); }
 
     void run() {
-        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "surface", "player", "avplayer", "perf"};
+        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "surface", "player", "avplayer", "perf"};
         for (String s : steps) {
             try {
                 switch (s) {
@@ -62,6 +62,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     case "async": async("c2.wegc.avc.decoder", DIR + "quad.mp4"); break;
                     case "remux": remux(DIR + "quad.mp4", DIR + "remux.mp4"); break;
                     case "encode": encode(DIR + "enc.mp4"); break;
+                    case "insurface":
+                        for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
+                            if (i.isEncoder() && i.getSupportedTypes()[0].equals("video/avc")) inputSurface(i.getName(), DIR + "in-" + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
+                        break;
                     case "surface":   // first decoder (VA-API when listed), the software one (plane upload), VP9
                         if (!waitSurface()) break;
                         surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4");
@@ -289,6 +293,42 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         }
         m.stop(); m.release(); x.release();
         log("remux " + dst + " samples " + count + " bytes " + new File(dst).length());
+    }
+
+    // ---- encoder with an input surface: 30 frames drawn by Canvas (red, green, blue, 10 each), muxed ----
+    void inputSurface(String codec, String dst) throws Exception {
+        int w = 320, h = 240;
+        MediaFormat f = MediaFormat.createVideoFormat("video/avc", w, h);
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        f.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); f.setInteger(MediaFormat.KEY_FRAME_RATE, 30); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        MediaCodec c = MediaCodec.createByCodecName(codec);
+        c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        android.view.Surface s = c.createInputSurface();
+        c.start();
+        MediaMuxer m = new MediaMuxer(dst, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        new Thread(() -> {
+            int[] col = {0xffff0000, 0xff00ff00, 0xff0000ff};
+            for (int i = 0; i < 30; i++) {
+                android.graphics.Canvas k = s.lockCanvas(null);
+                k.drawColor(col[i / 10]);
+                s.unlockCanvasAndPost(k);
+                try { Thread.sleep(33); } catch (InterruptedException e) { }
+            }
+            c.signalEndOfInputStream();
+        }).start();
+        MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+        int track = -1, n = 0;
+        long end = System.currentTimeMillis() + 15000;
+        while (System.currentTimeMillis() < end) {
+            int i = c.dequeueOutputBuffer(bi, 100000);
+            if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = m.addTrack(c.getOutputFormat()); m.start(); }
+            if (i < 0) continue;
+            if (bi.size > 0 && (bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) { m.writeSampleData(track, c.getOutputBuffer(i), bi); n++; }
+            c.releaseOutputBuffer(i, false);
+            if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+        }
+        c.stop(); c.release(); m.stop(); m.release(); s.release();
+        log("insurface " + codec + " packets " + n + " bytes " + new File(dst).length());
     }
 
     // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames, AAC from PCM ----

@@ -125,7 +125,7 @@ struct C2Component {
     SwrContext *swr; int pcm_float;
     int color; int ow, oh; int64_t o_rate, o_ch;   /* output format sent */
     int64_t enc_samples, enc_pts0; uint8_t *pcm; int pcm_len;   /* audio encoder: PCM until a full frame */
-    int force_key;
+    int force_key, fed;
 };
 
 static void extra_add(C2Component *c, const uint8_t *p, int n) {
@@ -366,6 +366,7 @@ static void encode(C2Component *c, Work *w) {
             f->pts = w->pts;
             if (c->force_key) { f->pict_type = AV_PICTURE_TYPE_I; c->force_key = 0; } else f->pict_type = AV_PICTURE_TYPE_NONE;
             avcodec_send_frame(x, f);
+            c->fed = 1;
             receive_packets(c);
         }
     } else if (w->size > 0) {   /* PCM 16-bit interleaved, frames of frame_size samples */
@@ -387,8 +388,7 @@ static void encode(C2Component *c, Work *w) {
         memmove(c->pcm, c->pcm + off, c->pcm_len - off); c->pcm_len -= off;
     }
     if (w->flags & C2_FLAG_EOS) {
-        avcodec_send_frame(x, NULL);
-        receive_packets(c);
+        if (c->fed || !c->d->video) { avcodec_send_frame(x, NULL); receive_packets(c); }   /* h264_vaapi crashes on a flush without frames */
         eos_block(c);
     }
 }
@@ -505,7 +505,7 @@ void c2_stop(C2Component *c) {
     if (c->th_on) { pthread_join(c->th, NULL); c->th_on = 0; }
     if (c->ctx) avcodec_free_context(&c->ctx);
     swr_free(&c->swr);
-    c->opened = 0; c->hw_on = 0; c->ow = c->oh = 0; c->o_rate = c->o_ch = 0; c->enc_samples = 0; c->pcm_len = 0;
+    c->opened = 0; c->hw_on = 0; c->fed = 0; c->ow = c->oh = 0; c->o_rate = c->o_ch = 0; c->enc_samples = 0; c->pcm_len = 0;
 }
 void c2_release(C2Component *c) {
     c2_stop(c);
