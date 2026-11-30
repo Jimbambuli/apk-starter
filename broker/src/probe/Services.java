@@ -165,20 +165,66 @@ final class Services {
         final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannelGroup>> groups = new java.util.HashMap<>();
         final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
         static Notifications INSTANCE;
-        /** Text toasts (SystemUI's ToastUI on Android) are not shown on the desktop yet: logged, the app's callback hears
-         *  shown and, after the toast's duration (2 s / 3.5 s as NotificationManagerService), hidden. */
+        /** Text toasts of the system's (SystemUI's ToastUI on Android): there is no SystemUI here, so apps show text toasts
+         *  themselves (bindApplication disables CHANGE_TEXT_TOASTS_IN_THE_SYSTEM, see Am.DISABLED_COMPAT_CHANGES) and
+         *  come through enqueueToast. Should one arrive anyway: logged, the callback hears shown and hidden. */
         public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
                 int displayId, android.app.ITransientNotificationCallback cb) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
             if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
-            D.log("broker: toast from " + pkg + ": " + text);
+            D.log("broker: text toast from " + pkg + " (not shown): " + text);
             if (cb != null) {
                 try { cb.onToastShown(); } catch (RemoteException e) { return true; }
-                DesktopNotifications.HANDLER.postDelayed(() -> { try { cb.onToastHidden(); } catch (RemoteException e) {} },
-                        duration == android.widget.Toast.LENGTH_LONG ? 3500 : 2000);
+                DesktopNotifications.HANDLER.postDelayed(() -> { try { cb.onToastHidden(); } catch (RemoteException e) {} }, toastMs(duration));
             }
             return true;
         }
+        static long toastMs(int duration) { return duration == android.widget.Toast.LENGTH_LONG ? 3500 : 2000; }   // NMS LONG_DELAY / SHORT_DELAY
+
+        /** NotificationManagerService's toast queue: one toast at a time; the app's ITransientNotification shows it in a
+         *  window of its own (TYPE_TOAST with the window token given here; the window layer puts it into the app's
+         *  task) and hides it after its duration; at most 5 queued per package (MAX_PACKAGE_TOASTS). */
+        static final class ToastRecord {
+            String pkg; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+        }
+        final java.util.List<ToastRecord> toasts = new java.util.ArrayList<>();
+        public boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification cb, int duration, boolean isUiContext, int displayId) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (token == null || cb == null) return false;
+            synchronized (toasts) {
+                for (ToastRecord r : toasts) if (r.token == token) { r.duration = duration; return true; }   // update in place
+                if (toasts.stream().filter(r -> r.pkg.equals(pkg)).count() >= 5) { D.log("broker: toast from " + pkg + " dropped (5 queued)"); return false; }
+                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.token = token; r.cb = cb; r.duration = duration;
+                toasts.add(r);
+                if (toasts.size() == 1) showToast(r);
+            }
+            return true;
+        }
+        /** caller holds toasts */
+        void showToast(ToastRecord r) {
+            try { r.cb.show(r.windowToken); D.log("broker: toast of " + r.pkg + " shown for " + toastMs(r.duration) + " ms"); }
+            catch (RemoteException e) { toasts.remove(r); if (!toasts.isEmpty()) showToast(toasts.get(0)); return; }
+            DesktopNotifications.HANDLER.postDelayed(() -> cancel(r), toastMs(r.duration));
+        }
+        void cancel(ToastRecord r) {
+            synchronized (toasts) {
+                int i = toasts.indexOf(r);
+                if (i < 0) return;
+                toasts.remove(i);
+                if (i == 0) {
+                    try { r.cb.hide(); } catch (RemoteException e) { /* gone */ }
+                    if (!toasts.isEmpty()) showToast(toasts.get(0));
+                }
+            }
+        }
+        public void cancelToast(String pkg, android.os.IBinder token) {
+            ToastRecord f = null;
+            synchronized (toasts) { for (ToastRecord r : toasts) if (r.token == token && r.pkg.equals(pkg)) f = r; }
+            if (f != null) cancel(f);
+        }
+        public void finishToken(String pkg, android.os.IBinder token) {}   // window tokens are not registered with a WMS here
+
         Notifications() {
             super(Broker.ENF);
             INSTANCE = this;

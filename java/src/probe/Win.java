@@ -24,6 +24,7 @@ public final class Win {
     static native void nPopupMove(int id, int x, int y, int lw, int lh);
     static native int nSub(int id, int parentId, int x, int y);
     static native void nSubPos(int id, int parentId, int x, int y);
+    static native void nNoInput(int id);        // empty input region: pointer input goes to the surface below
     static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
     static native long nPresent(int id, ByteBuffer pixels, int stride, int w, int h, int lw, int lh);
     static native void nDestroy(int id);

@@ -177,6 +177,12 @@ final class WindowLayer {
             if (p == null) { A3.log("WIN add type=" + t + ": parent token unknown -> ADD_BAD_SUBWINDOW_TOKEN"); return WindowManagerGlobal.ADD_BAD_SUBWINDOW_TOKEN; }
             w.parent = p; w.task = p.task; w.role = POPUP;
             if (res != null) res.frames.attachedFrame = new Rect(p.frame);
+        } else if (t == LayoutParams.TYPE_TOAST) {
+            // the app's own toast (Toast.TN; no SystemUI here): a layer of the task it is shown in, the focused one or
+            // else its newest, at the frame WindowLayout gives (bottom centre), not touchable (input passes through)
+            Task k = toastTask();
+            if (k == null) { A3.log("WIN add toast: no task of this app to show it in"); return WindowManagerGlobal.ADD_OKAY; }
+            w.task = k; w.parent = k.root; w.role = LAYER;
         } else if (isApp(t) && t != LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null && taskByToken.get(attrs.token) != null
                 && taskByToken.get(attrs.token).root != null) {
             w.task = taskByToken.get(attrs.token); w.parent = w.task.root; w.role = LAYER;
@@ -219,6 +225,13 @@ final class WindowLayer {
         }
         if (res != null) fill(w, res);
         return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;
+    }
+
+    static Task toastTask() {
+        if (focused != null && focused.task.root != null) return focused.task;
+        Task n = null;
+        for (Task k : taskById.values()) if (k.root != null && k.root.created && (n == null || k.id > n.id)) n = k;
+        return n;
     }
 
     static String title(Wnd w) {
@@ -337,7 +350,11 @@ final class WindowLayer {
                 Win.nSolid(w.dimId, root.id, a << 24, 0, 0, t.lw, t.lh);
             }
             int x = t.logical(w.frame.left), y = t.logical(w.frame.top);
-            if (!w.created) { Win.nSub(w.id, root.id, x, y); w.created = true; A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (modal ? ", modal layer " + w.dimId : "")); }
+            if (!w.created) {
+                Win.nSub(w.id, root.id, x, y); w.created = true;
+                if ((w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) != 0) Win.nNoInput(w.id);   // touches pass through (toast)
+                A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (modal ? ", modal layer " + w.dimId : ""));
+            }
             else Win.nSubPos(w.id, root.id, x, y);
         } else if (w.role == POPUP) {
             Wnd p = w.parent;
