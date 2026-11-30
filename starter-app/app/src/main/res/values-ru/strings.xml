@@ -18,7 +18,6 @@
     <string name="start">Запустить</string>
     <string name="uninstall">Удалить…</string>
     <string name="delete_data">Очистить данные…</string>
-    <string name="delete_data_hint">Android позволяет удалять данные другого приложения только системе: откроется страница сведений о приложении, выберите «Хранилище» и «Очистить хранилище».</string>
     <string name="version">Версия</string>
     <string name="target_sdk">Целевой SDK</string>
     <string name="architecture">Архитектура</string>
@@ -32,13 +31,8 @@
     <string name="permissions">Разрешения</string>
     <string name="no_permissions">Это приложение не запрашивает разрешений.</string>
     <string name="change_permissions">Изменить в системе…</string>
-    <string name="appearance">Вид</string>
-    <string name="window_bar">Панель окна</string>
-    <string name="bar_atl">С кнопкой «Назад»</string>
-    <string name="bar_system">От системы</string>
-    <string name="bar_system_nav">От системы + панель навигации</string>
     <string name="android_version">Версия Android</string>
-    <string name="sdk_standard">По умолчанию (целевой SDK)</string>
+    <string name="sdk_standard">По умолчанию</string>
     <string name="input">Ввод</string>
     <string name="mouse_as_touch">Мышь как касание</string>
     <string name="debug">Отладка</string>
@@ -83,4 +77,20 @@
     <string name="sig_abrt">SIGABRT: прервано средой выполнения или библиотекой</string>
     <string name="sig_kill">SIGKILL: завершено системой (мало памяти?)</string>
     <string name="sig_other">Сигнал %1$d</string>
+    <string name="menu_entry">Пункт меню</string>
+    <string name="menu_add">Добавить в меню</string>
+    <string name="menu_remove">Убрать из меню</string>
+    <string name="menu_updating">Обновление пункта меню…</string>
+    <string name="menu_failed">Не удаётся изменить пункт меню %1$s</string>
+    <string name="delete_data_q">Очистить данные %1$s?</string>
+    <string name="delete_data_text">Приложение останется установленным. Его настройки, учётные записи и файлы будут удалены. Сначала закройте приложение.</string>
+    <string name="delete_data_ok">Очистить данные</string>
+    <string name="delete_data_failed">Не удалось очистить данные %1$s</string>
+    <string name="preparing">Подготовка…</string>
+    <string name="install_q">Установить %1$s?</string>
+    <string name="update_q">Обновить %1$s?</string>
+    <string name="install_from">Из %1$s · Версия %2$s</string>
+    <string name="install">Установить</string>
+    <string name="update">Обновить</string>
+    <string name="an_app">Приложение</string>
 </resources>
