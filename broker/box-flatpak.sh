@@ -57,7 +57,7 @@ case $role in
     mkdir -p /run/wegc /storage/emulated; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
     ln -sfn $R/storage /storage/emulated/0; unset PIPEWIRE_REMOTE
     # sound: the PulseAudio-protocol socket of share-sound (OpenSL ES and SDL of apps: no PipeWire socket here)
-    [ -n "$WEGC_PULSE" ] && export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
+    [ -n "$WEGC_PULSE" ] && export PULSE_SERVER=unix:$WEGC_PULSE SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
     export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4);;
   *) echo "box.sh: role?"; exit 2;;
 esac
