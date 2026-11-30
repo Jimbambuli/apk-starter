@@ -10,7 +10,7 @@
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
-#   texture  TextureView/SurfaceTexture (broker/texture.sh)
+#   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
