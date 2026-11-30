@@ -207,6 +207,6 @@ ask() {
   chk $O/ask.log 'Set /org/bluez/hci0 Powered True' "... switched on"
 }
 
-for p in $PARTS; do $p & done; wait
+for p in $PARTS; do if [ -n "$WEGC_BOX" ]; then $p; else $p & fi; done; wait   # instances of a Flatpak started at once disturb each other
 cat $O/summary.txt
 ! grep -q '^FAIL' $O/summary.txt
