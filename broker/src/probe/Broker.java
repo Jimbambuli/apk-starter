@@ -278,7 +278,6 @@ final class Broker {
         SERVICES.put("jobscheduler", new Jobs());
         SERVICES.put("appwidget", new Scheduling.Widgets());
         SERVICES.put("search", new Services.Search());
-        try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         SERVICES.put("input", Input.start());
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
@@ -288,6 +287,7 @@ final class Broker {
         SERVICES.put("batteryproperties", new Services.BatteryProperties());
         SERVICES.put("batterystats", new Services.BatteryStats());
         LAZY.put("platform_compat", Services.Compat::new);
+        LAZY.put("media.camera", Camera.Service::new);
         LAZY.put("usagestats", Services.Usage::new);
         LAZY.put("media_session", MediaSessions::new);
         LAZY.put("sensorservice", Sensors::new);

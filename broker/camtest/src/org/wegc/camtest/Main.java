@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Camera test (public SDK only): Camera2 preview (SurfaceView and a texture-like ImageReader checked against the
  *  SMPTE bars of the test source), a JPEG still through ImageReader, a 3 s MediaRecorder clip (VideoSource.SURFACE,
- *  H.264, MPEG-4). Every result is a "CAM ..." line on stderr. */
+ *  H.264, MPEG-4). Other runs by the word in the app's external files/mode (Modes). Every result is a "CAM ..." line on stderr. */
 public class Main extends Activity {
     static void log(String s) { System.err.println("CAM " + s); }
 
@@ -57,7 +57,7 @@ public class Main extends Activity {
         t.start();
         h = new Handler(t.getLooper());
         new Thread(() -> {
-            try { run(); } catch (Throwable e) { log("FAIL " + e); e.printStackTrace(); }
+            try { if (!Modes.run(this)) run(); } catch (Throwable e) { log("FAIL " + e); e.printStackTrace(); }
             log("done");
         }, "camtest").start();
     }
@@ -114,6 +114,8 @@ public class Main extends Activity {
         pb.addTarget(tex.getSurface());
         if (svs != null) pb.addTarget(svs);
         AtomicInteger completed = new AtomicInteger();
+        Image[] latest = new Image[1];   // the newest preview frame, kept open
+        tex.setOnImageAvailableListener(r -> { synchronized (latest) { Image i = r.acquireLatestImage(); if (i != null) { if (latest[0] != null) latest[0].close(); latest[0] = i; } } }, h);
         CountDownLatch thirty = new CountDownLatch(30);
         long t0 = System.nanoTime();
         s.setRepeatingRequest(pb.build(), new CameraCaptureSession.CaptureCallback() {
@@ -121,8 +123,10 @@ public class Main extends Activity {
         }, h);
         boolean got = thirty.await(10, TimeUnit.SECONDS);
         double fps = completed.get() / ((System.nanoTime() - t0) / 1e9);
-        Image img = null;
-        for (int i = 0; i < 50 && img == null; i++) { img = tex.acquireLatestImage(); if (img == null) Thread.sleep(20); }   // the newest preview frame
+        Thread.sleep(100);
+        tex.setOnImageAvailableListener(null, null);
+        Image img;
+        synchronized (latest) { img = latest[0]; latest[0] = null; }
         if (img == null) log("FAIL preview: no image (results " + completed.get() + ")");
         else {
             Image.Plane p = img.getPlanes()[0];
@@ -141,6 +145,7 @@ public class Main extends Activity {
         CaptureRequest.Builder jb = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
         jb.addTarget(jpeg.getSurface());
         jb.set(CaptureRequest.JPEG_QUALITY, (byte) 95);
+        tex.setOnImageAvailableListener(r -> { Image i = r.acquireLatestImage(); if (i != null) i.close(); }, h);
         CountDownLatch shot = new CountDownLatch(1);
         long[] shotTs = new long[1];
         s.capture(jb.build(), new CameraCaptureSession.CaptureCallback() {
@@ -192,7 +197,6 @@ public class Main extends Activity {
         vs.setRepeatingRequest(rb.build(), new CameraCaptureSession.CaptureCallback() {
             public void onCaptureCompleted(CameraCaptureSession x, CaptureRequest r, TotalCaptureResult res) { vframes.incrementAndGet(); }
         }, h);
-        tex.setOnImageAvailableListener(r -> { Image i = r.acquireLatestImage(); if (i != null) i.close(); }, h);
         mr.start();
         long r0 = System.nanoTime();
         Thread.sleep(3000);

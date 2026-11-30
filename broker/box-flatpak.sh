@@ -67,14 +67,14 @@ case $role in
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
       [ ${#gui[@]} -gt 0 ] && fs+=(--sandbox-flag=share-display)   # Wayland only
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)
-      [ -n "$WEGC_PULSE" ] && fs+=(--sandbox-flag=share-sound)
+      [ -n "$WEGC_APP_PULSE" ] && fs+=(--sandbox-expose-path=$WEGC_APP_PULSE); unset WEGC_PULSE   # not share-sound: the server's own socket knows no permissions
       [ "$WEGC_APP_NET" = 1 ] || [ "$WEGC_JDWP" = "$pkg" ] || fs+=(--no-network)
       spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock "${fs[@]}"
     fi
     mkdir -p /run/wegc /storage/emulated; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
     ln -sfn $R/media/0 /storage/emulated/0; unset PIPEWIRE_REMOTE
-    # sound: the PulseAudio-protocol socket of share-sound (OpenSL ES and SDL of apps: no PipeWire socket here)
-    [ -n "$WEGC_PULSE" ] && export PULSE_SERVER=unix:$WEGC_PULSE SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
+    # sound: the app's own socket (probe.Pulse; OpenSL ES and SDL of apps: no PipeWire socket here)
+    [ -n "$WEGC_APP_PULSE" ] && export PULSE_SERVER=unix:$WEGC_APP_PULSE/native SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
     # without a desktop too, apps get the native bridge here (the tree is complete): libwvndk on the library path
     [ -z "$GLD" ] && [ -n "$WEGC_BIO" ] && GLD=$WEGC_N/lib:
     export WEGC_UID=$uid LD_PRELOAD=$B/libwegcuid.so; args=(zygote $pkg $uid); NBO+=(-Xzygote);;

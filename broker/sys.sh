@@ -96,6 +96,7 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS keystore hmac 32' $O/app.log && grep -q 'SYS keystore ec sign [0-9]* verify true' $O/app.log \
   && grep -q "SYS keystore rsa decrypted 'z'" $O/app.log && grep -q 'SYS keystore keyinfo size 256 securityLevel 0 ' $O/app.log \
   && grep -q 'SYS keystore attestation refused true done' $O/app.log \
+  && grep -q "SYS localsocket got 'weg c local' fds 1 uid ok true eof -1" $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log
