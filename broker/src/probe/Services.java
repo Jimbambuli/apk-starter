@@ -501,6 +501,11 @@ final class Services {
         @Override public void updateWakeLockWorkSource(IBinder lock, android.os.WorkSource ws, String historyTag) {}
         @Override public boolean isWakeLockLevelSupported(int level) { return true; }
         @Override public boolean isWakeLockLevelSupportedWithDisplayId(int level, int displayId) { return true; }
+        /** PowerManagerService.shutdown, only for the shell: the "machine" is the broker with its apps (Life). */
+        @Override public void shutdown(boolean confirm, String reason, boolean wait) {
+            if (Binder.getCallingUid() != android.os.Process.SHELL_UID) throw new SecurityException("uid " + Binder.getCallingUid() + " may not shut down");
+            if ("idle".equals(reason)) Life.leave(); else Life.shutdown();
+        }
         @Override public boolean isInteractive() { return true; }
         @Override public boolean isDisplayInteractive(int displayId) { return true; }
         @Override public boolean isPowerSaveMode() { return false; }

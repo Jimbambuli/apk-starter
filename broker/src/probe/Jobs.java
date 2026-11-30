@@ -44,6 +44,30 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
 
     Jobs() { super(Broker.ENF); Broker.PENDING.add(this::pending); }
     synchronized boolean pending() { return jobs.values().stream().anyMatch(j -> Broker.pm.byUid.containsKey(j.uid)); }
+    synchronized boolean persisted() { return jobs.values().stream().anyMatch(j -> j.info.isPersisted() && Broker.pm.byUid.containsKey(j.uid)); }
+    /** Schedule: as JobStore, times on the wall clock; those without setPersisted too (read again only in the same boot). */
+    synchronized void save(List<byte[]> out) {
+        long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+        for (Job j : jobs.values()) Schedule.marshal(out, "job " + j.id + " of " + j.pkg, p -> {
+            p.writeInt(j.info.isPersisted() ? 1 : 0); p.writeInt(j.uid); p.writeString(j.pkg); p.writeString(j.ns); p.writeInt((int) j.backoffs);
+            p.writeLong(j.earliest == 0 ? 0 : j.earliest + d); p.writeLong(j.latest == Long.MAX_VALUE ? j.latest : j.latest + d); j.info.writeToParcel(p, 0);
+        });
+    }
+    void restore(android.os.Parcel p, boolean sameBoot) {
+        Job j = new Job();
+        if (p.readInt() == 0 && !sameBoot) return;
+        long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+        j.uid = p.readInt(); j.pkg = p.readString(); j.ns = p.readString(); j.backoffs = p.readInt(); j.earliest = p.readLong(); j.latest = p.readLong();
+        j.info = JobInfo.CREATOR.createFromParcel(p); j.id = j.info.getId();
+        if (j.earliest != 0) j.earliest -= d;
+        if (j.latest != Long.MAX_VALUE) j.latest -= d;
+        Pm.Pkg k = Broker.pm.byName.get(j.pkg);
+        if (k == null || !k.started || k.uid != j.uid) return;
+        synchronized (this) { jobs.put(j.key(), j); }
+        D.log("broker: job " + j.id + " of " + j.pkg + " taken over");
+        Scheduling.TIMER.execute(() -> check(j));
+    }
+    synchronized void packages(java.util.Set<String> out) { for (Job j : jobs.values()) out.add(j.pkg); }
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
@@ -75,6 +99,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
                     + " ms, network " + (job.getRequiredNetwork() != null) + (job.isPeriodic() ? ", every " + job.getIntervalMillis() + " ms" : "") + ")");
             check(j);
         }
+        Schedule.changed();
         return JobScheduler.RESULT_SUCCESS;
     }
     public int enqueue(String ns, JobInfo job, android.app.job.JobWorkItem work) { return schedule(ns, job); }   // work items: not queued
@@ -95,6 +120,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     }
     /** Jobs changed: the broker may end without any, the network is followed while one needs it. */
     void changed() {
+        Schedule.changed();
         Life.changed();
         for (Job j : jobs.values()) if (j.info.getRequiredNetwork() != null) return;
         Connectivity c = (Connectivity) Broker.SERVICES.get("connectivity");
@@ -170,11 +196,13 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             j.earliest = now + Math.min(delay, JobInfo.MAX_BACKOFF_DELAY_MILLIS);
             D.log("broker: job " + j.id + " of " + j.pkg + " rescheduled in " + (j.earliest - now) + " ms");
             check(j);
+            Schedule.changed();
         } else if (j.info.isPeriodic()) {   // getRescheduleJobForPeriodic
             j.backoffs = 0;
             j.latest = Math.max(now, j.latest) + j.info.getIntervalMillis();
             j.earliest = j.latest - j.info.getFlexMillis();
             check(j);
+            Schedule.changed();
         } else { jobs.remove(j.key()); changed(); }
     }
 

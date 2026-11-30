@@ -350,11 +350,14 @@ final class Broker {
             Am.useAms = false;
             D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
         }
+        boolean boot = Schedule.restore();
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
         BroadcastQueue.stoppedAtBoot = pm.byName.values().stream().filter(k -> !k.started).map(k -> k.name).toArray(String[]::new);
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
+        if (boot) BroadcastQueue.bootCompleted();
+        Autostart.start();
         Life.changed();
         while (true) Thread.sleep(Long.MAX_VALUE);
     }

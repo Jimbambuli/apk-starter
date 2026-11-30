@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
  * as for every caller (the shell holds INSTALL_PACKAGES and DELETE_PACKAGES).
  *   install SIZE...   the APK parts one after the other on stdin (as `pm install -S SIZE`), one session: base + splits
  *   uninstall PACKAGE | list | start PACKAGE
+ *   shutdown [idle]   IPowerManager.shutdown, as `svc power shutdown`: the broker and its apps end; idle: fails if one has work
  * Prints Success / Failure [MESSAGE] as pm does; exit code 0 on success.
  * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
  *   dumpsys SERVICE [ARGS]   Binder.dump of the broker's service (e.g. activity top, window windows)
@@ -105,6 +106,10 @@ final class Shell {
                 }
                 return 0;
             }
+            case "shutdown":
+                try { android.os.IPowerManager.Stub.asInterface(D.brokerSm.checkService("power")).shutdown(false, a.length > 1 ? a[1] : "userrequested", false); }
+                catch (IllegalStateException e) { log("Error: " + e.getMessage()); return 1; }
+                return 0;
             case "dumpsys": case "cmd": {
                 // the broker's own service list (this process's ServiceManager answers "window" with a local stand-in)
                 android.os.IBinder b = a.length < 2 ? null : D.brokerSm.checkService(a[1]);
@@ -120,7 +125,7 @@ final class Shell {
             }
             case "input": return input(a);
             default:
-                log("usage: install SIZE... (APKs on stdin) | uninstall PACKAGE | list | start PACKAGE | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
+                log("usage: install SIZE... (APKs on stdin) | uninstall PACKAGE | list | start PACKAGE | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
                 return 2;
         }
     }
