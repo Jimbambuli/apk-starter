@@ -38,6 +38,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         final Set<String> granted = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Map<String, Boolean> runtime = new HashMap<>();   // packages.conf decisions (as `pm install -g` / the test's)
         String abi;          // `pm install --abi`
+        boolean started;     // some process of it ran once (PackageUserState: not stopped); also the system image's apps begin stopped (config_stopSystemPackagesByDefault)
         boolean priv;        // privileged app of the system image (priv-app): FLAG_SYSTEM, PRIVATE_FLAG_PRIVILEGED
         String installer;    // installer of record (InstallSource), null: preinstalled / the shell
         long firstInstall, lastUpdate;
@@ -150,6 +151,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 switch (p[0]) {
                     case "abi": k.abi = p[1]; break;   // as `pm install --abi`
                     case "priv": k.priv = true; break;
+                    case "started": k.started = true; break;
                     case "installer": k.installer = p[1]; break;
                     case "time": k.firstInstall = Long.parseLong(p[1].split(",")[0]); k.lastUpdate = Long.parseLong(p[1].split(",")[1]); break;
                     default: k.runtime.put(p[0], p[1].equals("granted"));
@@ -190,12 +192,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
     synchronized void saveConf() throws java.io.IOException {
-        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [installer=PACKAGE] [time=FIRST,LAST] (broker)\n");
+        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] (broker)\n");
         for (Pkg k : byName.values()) {
             sb.append(k.name).append(' ').append(k.uid);
             for (Map.Entry<String, Boolean> e : new TreeMap<>(k.runtime).entrySet()) sb.append(' ').append(e.getKey()).append(e.getValue() ? "=granted" : "=denied");
             if (k.abi != null) sb.append(" abi=").append(k.abi);
             if (k.priv) sb.append(" priv");
+            if (k.started) sb.append(" started");
             if (k.installer != null) sb.append(" installer=").append(k.installer);
             if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
             sb.append('\n');
@@ -203,6 +206,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         java.nio.file.Path f = Paths.get(reg, "packages.conf"), t = Paths.get(reg, "packages.conf.tmp");
         Files.write(t, sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    /** Its first process starts: not stopped any more. */
+    void started(Pkg k) {
+        if (k.started) return;
+        k.started = true;
+        try { if (byName.get(k.name) == k) saveConf(); } catch (java.io.IOException e) { D.log("broker: packages.conf not written: " + e); }
+        Broker.manifestReceivers(k);
     }
 
     /** Adds or replaces a package (copy on write of both maps). */

@@ -173,8 +173,15 @@ final class Zygote {
         synchronized (BY_UID) {
             z = BY_UID.get(pkg.uid);
             if (z != null && z.process.isAlive()) { z.starting++; return z; }
+            z = new Z(); z.uid = pkg.uid; z.pkg = pkg.name; z.starting = 1;
+            Broker.serveUid(pkg.uid);   // the app's way to the broker, as long as it has a zygote
+            BY_UID.put(pkg.uid, z);
         }
-        z = new Z(); z.uid = pkg.uid; z.pkg = pkg.name; z.starting = 1;
+        try { start(z, pkg); }
+        catch (java.io.IOException e) { gone(z); throw e; }
+        return z;
+    }
+    private static void start(Z z, Pm.Pkg pkg) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
         new File(d + "/iso").mkdirs();
         int l = nListen(d + "/cmd.sock");
@@ -202,10 +209,18 @@ final class Zygote {
         long t0 = System.nanoTime();
         z.process = pb.start();   // on Am.LAUNCHER (fork): the parent-death signal of its sandbox refers to that thread
         Am.OF_PACKAGE.computeIfAbsent(pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(z.process);
-        synchronized (BY_UID) { BY_UID.put(pkg.uid, z); }
-        Z zz = z;
-        z.cmd.execute(() -> { try { connect(zz, d, t0, l); } catch (java.io.IOException e) { D.log("broker: " + e); } });
-        return z;
+        z.cmd.execute(() -> { try { connect(z, d, t0, l); } catch (java.io.IOException e) { D.log("broker: " + e); gone(z); } });
+    }
+    /** The zygote has ended, with all its processes: what was there for them goes, unless the app has a new one. */
+    static void gone(Z z) {
+        synchronized (BY_UID) {
+            BY_UID.remove(z.uid, z);
+            if (BY_UID.containsKey(z.uid)) return;
+            Broker.stopUid(z.uid);
+            for (String f : new String[] {dir(z.uid) + "/iso", dir(z.uid), System.getenv("WEGC_RUN") + "/pulse/" + z.uid,
+                    System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + z.uid}) new File(f).delete();
+        }
+        Life.changed();
     }
     static void connect(Z z, String d, long t0, int l) throws java.io.IOException {
         for (int i = 0; i < 3000 && z.fd < 0 && z.process.isAlive(); i++) if (nPoll(l, 10) == 1) z.fd = nAccept(l);
@@ -226,13 +241,14 @@ final class Zygote {
             else if (w[1].equals("0")) z.forked.offer(-1);   // refused
             else ended(z, Integer.parseInt(w[1]), Integer.parseInt(w[2]));
         }
-        synchronized (BY_UID) { BY_UID.remove(z.uid, z); }
+        synchronized (BY_UID) { BY_UID.remove(z.uid, z); }   // no new processes
         synchronized (z) { nClose(z.fd); z.fd = -1; }
         z.forked.offer(-1);
         if (z.pulse[0] != 0) Pulse.nStop(z.pulse[0]);
         z.cmd.shutdown();
         try { D.log("broker: zygote of " + z.pkg + " ended (exit " + z.process.waitFor() + ")"); } catch (InterruptedException e) { }
         for (Integer p : z.children.keySet()) ended(z, p, 137);
+        gone(z);
         java.util.List<Process> l = Am.OF_PACKAGE.get(z.pkg);
         if (l != null) l.remove(z.process);
     }
@@ -240,7 +256,8 @@ final class Zygote {
         Am.Start s = z.children.remove(pid);
         long[] wl = z.wl.remove(pid);
         if (wl != null && wl[0] != 0) WlFocus.stop(wl[0]);
-        if (s != null) Am.processDied(s, code);
+        if (s != null && s.codePkg != null) Rpc.stop(dir(z.uid) + "/iso/" + s.uid + ".sock");
+        if (s != null) try { Am.processDied(s, code); } catch (RuntimeException e) { D.log("broker: " + android.util.Log.getStackTraceString(e)); }
         if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
@@ -267,7 +284,10 @@ final class Zygote {
                 z.cmd.execute(() -> {
                     try { forkNow(z, s, logName); }
                     catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); }
-                    finally { synchronized (BY_UID) { z.starting--; } }
+                    finally {
+                        synchronized (BY_UID) { z.starting--; }
+                        if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);   // no fork
+                    }
                 });
             } catch (java.util.concurrent.RejectedExecutionException e) {   // the zygote just ended
                 D.log("broker: process " + s.proc + " seq " + s.seq + " not started: zygote of " + s.pkg.name + " ended");

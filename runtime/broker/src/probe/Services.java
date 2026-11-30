@@ -238,8 +238,10 @@ final class Services {
         Notifications() {
             super(Broker.ENF);
             INSTANCE = this;
+            // a shown one may be clicked
+            Broker.PENDING.add(() -> { synchronized (this) { return active.entrySet().stream().anyMatch(e -> e.getValue().getNotification().contentIntent != null && DesktopNotifications.IDS.containsKey(e.getKey())); } });
             DesktopNotifications.onClick = this::clicked;
-            DesktopNotifications.onClosed = k -> { synchronized (this) { active.remove(k); } };
+            DesktopNotifications.onClosed = k -> { synchronized (this) { active.remove(k); } Life.changed(); };
         }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }

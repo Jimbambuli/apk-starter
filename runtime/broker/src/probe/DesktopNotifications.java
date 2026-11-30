@@ -78,6 +78,7 @@ final class DesktopNotifications {
         Integer id = IDS.remove(key);
         if (id == null) return;
         KEYS.remove(id);
+        Life.changed();
         try { gdbus(DEST + ".CloseNotification", String.valueOf(id)); } catch (Exception e) { D.log("broker: CloseNotification: " + e.getMessage()); }
     }
 

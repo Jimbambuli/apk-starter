@@ -32,16 +32,20 @@ final class Windows extends Binder {
         if (c == null) return true;
         synchronized (ALL) {
             W w = ALL.get(c);
-            if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) ALL.remove(c); return true; }
+            if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) ALL.remove(c); Life.changed(); return true; }
             if (w == null) {
                 w = new W(); w.client = c; w.uid = Binder.getCallingUid(); w.pid = Binder.getCallingPid();
                 try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
             w.title = d.readString(); w.visible = d.readInt() != 0;
+            if (!w.visible) Life.changed();
         }
         return true;
     }
+
+    /** Life: the process shows a window (one without an activity, too). */
+    static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 
     static void enforceDump() {
         int u = Binder.getCallingUid();

@@ -3,11 +3,12 @@
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
-//   void serve(String socketPath, IBinder root, int maxThreads, int uid)
-//       RpcServer::setupUnixDomainServer, root = Java Binder; blocks (join). Every session of this socket gets the
+//   boolean serve(String socketPath, IBinder root, int maxThreads, int uid)
+//       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
 //       caller identity (SO_PEERCRED pid mapped to the app's own pid namespace, uid): the socket is bound into one app
 //       sandbox only, whose user namespace uid the kernel reports as our own uid. Binders of one session handed to
 //       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
+//   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
 #include <binder/Parcel.h>
@@ -18,6 +19,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
 
 namespace android {
 // android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the probe patch
@@ -114,13 +120,19 @@ pid_t innermostPid(pid_t pid) {
     return r;
 }
 
-void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
+std::mutex gServersMutex;
+std::map<std::string, sp<RpcServer>> gServers;   // by socket path
+
+jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
     RpcSession::setForwardForeignBinders(true);   // binders of one app handed to another go through us (broker)
-    const char* p = env->GetStringUTFChars(path, nullptr);
+    const char* c = env->GetStringUTFChars(path, nullptr);
+    const std::string p(c);
+    env->ReleaseStringUTFChars(path, c);
     sp<RpcServer> server = RpcServer::make();
-    status_t st = server->setupUnixDomainServer(p);
-    env->ReleaseStringUTFChars(path, p);
-    if (st != OK) { LOG(FATAL) << "setupUnixDomainServer: " << statusToString(st); }
+    if (status_t st = server->setupUnixDomainServer(p.c_str()); st != OK) {
+        LOG(ERROR) << "setupUnixDomainServer " << p << ": " << statusToString(st);
+        return JNI_FALSE;
+    }
     sp<IBinder> rootBinder = ibinderForJavaObject(env, root);
     server->setMaxThreads(threads);
     server->setSupportedFileDescriptorTransportModes({RpcSession::FileDescriptorTransportMode::UNIX});
@@ -132,12 +144,28 @@ void rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jin
         session->setCallerIdentity(innermostPid(pid), uid);
         return rootBinder;
     });
-    server->join();
+    std::lock_guard<std::mutex> l(gServersMutex);
+    gServers[p] = server;
+    server->start();
+    return JNI_TRUE;
+}
+
+void rpcStop(JNIEnv* env, jclass, jstring path) {
+    const char* c = env->GetStringUTFChars(path, nullptr);
+    const std::string p(c);
+    env->ReleaseStringUTFChars(path, c);
+    std::lock_guard<std::mutex> l(gServersMutex);
+    auto it = gServers.find(p);
+    if (it == gServers.end()) return;
+    unlink(p.c_str());
+    std::thread([server = it->second] { server->shutdown(); }).detach();   // waits for its sessions' threads
+    gServers.erase(it);
 }
 
 const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
-        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)V", (void*)rpcServe},
+        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
+        {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
 };
 } // namespace
 
@@ -151,6 +179,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     runtime.start("ProbeRuntime", args, false);
     if (env->RegisterNatives(env->FindClass("android/os/Trace"), gTrace, 12) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("android/view/DisplayEventReceiver"), gDisplayEventReceiver, 4) != 0) return JNI_ERR;
-    if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, 2) != 0) return JNI_ERR;
+    if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, 3) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

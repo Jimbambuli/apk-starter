@@ -33,17 +33,17 @@ import java.util.concurrent.TimeUnit;
  */
 final class Jobs extends android.app.job.IJobScheduler.Stub {
     static final long MAX_RUN_MS = 10 * 60 * 1000;
-    static Jobs self;
 
     final class Job {
         int uid, id; String pkg, ns; JobInfo info;
         long earliest, latest, backoffs;       // elapsed realtime ms; latest Long.MAX_VALUE: no deadline
-        boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; ScheduledFuture<?> timer, limit;
+        boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; Clock.Timer timer; ScheduledFuture<?> limit;
         String key() { return Jobs.key(uid, ns, id); }
     }
     final Map<String, Job> jobs = new HashMap<>();   // uid|namespace|id
 
-    Jobs() { super(Broker.ENF); self = this; }
+    Jobs() { super(Broker.ENF); Broker.PENDING.add(this::pending); }
+    synchronized boolean pending() { return jobs.values().stream().anyMatch(j -> Broker.pm.byUid.containsKey(j.uid)); }
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
@@ -86,12 +86,19 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     }
     /** The network a job may run on (JobStatus network constraint), null: unmet. */
     static Network network(JobInfo info) {
-        Connectivity c = Connectivity.self;
         android.net.NetworkRequest req = info.getRequiredNetwork();
-        synchronized (c) {
-            if (c.net == null) return null;
-            return req == null || req.canBeSatisfiedBy(c.caps) ? c.net : null;
-        }
+        Connectivity c = Connectivity.service();
+        c.use("jobs");
+        Connectivity.Snap s = c.cur;
+        if (s.net == null) return null;
+        return req == null || req.canBeSatisfiedBy(s.caps) ? s.net : null;
+    }
+    /** Jobs changed: the broker may end without any, the network is followed while one needs it. */
+    void changed() {
+        Life.changed();
+        for (Job j : jobs.values()) if (j.info.getRequiredNetwork() != null) return;
+        Connectivity c = (Connectivity) Broker.SERVICES.get("connectivity");
+        if (c != null) Scheduling.TIMER.execute(() -> { synchronized (this) { for (Job j : jobs.values()) if (j.info.getRequiredNetwork() != null) return; c.done("jobs"); } });
     }
     boolean constraintsMet(Job j) {
         JobInfo i = j.info;
@@ -107,9 +114,9 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         long now = SystemClock.elapsedRealtime();
         boolean deadline = now >= j.latest && !j.info.isPeriodic();
         if (now >= j.earliest && (constraintsMet(j) || deadline)) { start(j, deadline); return; }
-        if (j.timer != null) j.timer.cancel(false);
+        if (j.timer != null) j.timer.cancel();
         long next = now < j.earliest ? j.earliest : j.latest;
-        if (next != Long.MAX_VALUE) j.timer = Scheduling.TIMER.schedule(() -> check(j), Math.max(0, next - now), TimeUnit.MILLISECONDS);
+        if (next != Long.MAX_VALUE) j.timer = Clock.at(false, next, () -> check(j));
     }
     /** Network change (Connectivity): jobs waiting for a network are checked again. */
     synchronized void networkChanged() {
@@ -168,7 +175,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             j.latest = Math.max(now, j.latest) + j.info.getIntervalMillis();
             j.earliest = j.latest - j.info.getFlexMillis();
             check(j);
-        } else jobs.remove(j.key());
+        } else { jobs.remove(j.key()); changed(); }
     }
 
     /** IJobCallback of one run (JobServiceContext.JobCallback): only the job's own uid may answer. */
@@ -195,14 +202,15 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
 
     public synchronized void cancel(String ns, int id) {
         Job j = jobs.remove(key(Binder.getCallingUid(), ns, id));
-        if (j != null) { if (j.timer != null) j.timer.cancel(false); stop(j, "cancelled"); }
+        if (j != null) { if (j.timer != null) j.timer.cancel(); stop(j, "cancelled"); changed(); }
     }
     public synchronized void cancelAll() { cancelWhere(Binder.getCallingUid() + "|"); }
     public synchronized void cancelAllInNamespace(String ns) { cancelWhere(Binder.getCallingUid() + "|" + ns + "|"); }
     void cancelWhere(String prefix) {
         for (Job j : new ArrayList<>(jobs.values())) if (j.key().startsWith(prefix)) {
-            jobs.remove(j.key()); if (j.timer != null) j.timer.cancel(false); stop(j, "cancelled");
+            jobs.remove(j.key()); if (j.timer != null) j.timer.cancel(); stop(j, "cancelled");
         }
+        changed();
     }
     public synchronized Map<String, android.content.pm.ParceledListSlice<JobInfo>> getAllPendingJobs() {
         Map<String, List<JobInfo>> m = new HashMap<>();
