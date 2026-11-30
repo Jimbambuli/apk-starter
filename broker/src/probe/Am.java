@@ -59,6 +59,7 @@ final class Am {
     static Pm pm;
     static boolean useAms = true;
     static SettingsStore settings;
+    static MediaStoreStandIn media;
     static final Acc ACC = new Acc();
     static java.io.FileDescriptor sharedMemoryFd;
 
@@ -132,6 +133,17 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public int checkPermission(String p, int pid, int uid) { return checkPermissionForDevice(p, pid, uid, 0); }
+        public int getCurrentUserId() { return 0; }   // one user
+        /** Uri grants (UriGrants): what ContentProvider.enforceReadPermission asks after the provider's own permissions. */
+        public int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode, int userId, IBinder callerToken) {
+            Broker.who("activity.checkUriPermission");
+            return UriGrants.check(uri, uid, mode);
+        }
+        public int[] checkUriPermissions(java.util.List<android.net.Uri> uris, int pid, int uid, int mode, int userId, IBinder callerToken) {
+            int[] r = new int[uris.size()];
+            for (int i = 0; i < r.length; i++) r[i] = UriGrants.check(uris.get(i), uid, mode);
+            return r;
+        }
         public int checkPermissionForDevice(String p, int pid, int uid, int deviceId) {
             Broker.who("activity.checkPermissionForDevice");
             if (p == null) return PackageManager.PERMISSION_DENIED; // as ActivityManagerService.checkPermissionForDevice
@@ -175,6 +187,7 @@ final class Am {
         public android.app.ContentProviderHolder getContentProvider(IApplicationThread caller, String pkg, String name, int userId, boolean stable) {
             String auth = name.substring(name.indexOf('@') + 1);   // "USER@authority" form
             if (auth.equals(SettingsStore.AUTH) && settings != null) { Broker.who("activity.getContentProvider settings"); return settings.holder(); }
+            if (auth.equals(MediaStoreStandIn.AUTH) && media != null) return media.holder();
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
             long id = Binder.clearCallingIdentity();
             try {
@@ -185,7 +198,8 @@ final class Am {
                 }
                 int owner = pi.applicationInfo.uid;
                 if (checkComponentPermission(pi.readPermission, pid, uid, 0, owner, pi.exported) != PackageManager.PERMISSION_GRANTED
-                        && checkComponentPermission(pi.writePermission, pid, uid, 0, owner, pi.exported) != PackageManager.PERMISSION_GRANTED) {
+                        && checkComponentPermission(pi.writePermission, pid, uid, 0, owner, pi.exported) != PackageManager.PERMISSION_GRANTED
+                        && !UriGrants.hasAuthorityGrant(uid, auth)) {   // as checkAuthorityGrants: a Uri grant opens the provider
                     String who = " from " + pkg + " (pid=" + pid + ", uid=" + uid + ")";
                     throw new SecurityException("Permission Denial: opening provider " + pi.name + who
                             + (pi.exported ? " requires " + pi.readPermission + " or " + pi.writePermission : " that is not exported from UID " + owner));
@@ -213,6 +227,15 @@ final class Am {
             String callerProc = PROC_OF_PID.get(pid);   // the caller's process record (pids are the broker's, unique)
             return callerProc != null && pi.applicationInfo.uid == uid
                     && (pi.multiprocess || callerProc.equals(pi.processName != null ? pi.processName : pi.packageName));
+        }
+        /** As AMS.unstableProviderDied: a client saw a provider die; holders whose binder is dead are dropped, so the next
+         *  getContentProvider starts the provider's process again. */
+        public void unstableProviderDied(IBinder connection) {
+            PUBLISHED.entrySet().removeIf(e -> {
+                boolean dead = e.getValue().provider == null || !e.getValue().provider.asBinder().isBinderAlive();
+                if (dead) D.log("broker: provider " + e.getKey() + " died");
+                return dead;
+            });
         }
         /** The published holder of a provider: its process is started if needed, waiting up to CONTENT_PROVIDER_WAIT_TIMEOUT. */
         static android.app.ContentProviderHolder published(android.content.pm.ProviderInfo pi) throws java.io.IOException {
@@ -338,7 +361,7 @@ final class Am {
             o.processState = ActivityManager.PROCESS_STATE_TOP;
         }
         /** Report of a transaction to a frozen process (AMS logs it); no process is frozen here. */
-        public void frozenBinderTransactionDetected(int debugPid, int code, int flags, String err) {
+        public void frozenBinderTransactionDetected(int debugPid, int code, int flags, int err) {
             D.log("broker: frozenBinderTransactionDetected pid " + debugPid + " code " + code + " flags " + flags + " " + err);
         }
         public void serviceDoneExecuting(IBinder token, int type, int startId, int res) {}
@@ -578,6 +601,7 @@ final class Am {
         s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
         s.resultTo = resultTo; s.resultWho = resultWho; s.requestCode = requestCode;
+        UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         String where;
         synchronized (PROCS) {
             if (PROCS.containsKey(s.proc) || STARTING.containsKey(s.proc)) where = "process " + s.proc;
@@ -670,6 +694,7 @@ final class Am {
         public String getCallingPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
+        public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
         /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
          *  Results to the caller (startActivityForResult) and the task stack are not built. */
         /** ActivityRecord.sendResult of a finishing activity started for a result: ActivityResultItem to the activity
@@ -681,6 +706,7 @@ final class Am {
             if (t == null) return;
             ClientTransaction ct = new ClientTransaction(t);
             java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
+            UriGrants.grantFromIntent(s.uid, data, to.uid, to.pkg.name);   // ActivityRecord.sendResult: the result's Uri grants
             r.add(new android.app.ResultInfo(s.resultWho, s.requestCode, code, data));
             ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(s.resultTo, r));
             try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + s.ai.name + " to " + to.ai.name + " (request " + s.requestCode + ")"); }

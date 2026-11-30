@@ -20,6 +20,7 @@ public interface IPackageManager extends IInterface {
     ParceledListSlice queryIntentReceivers(Intent intent, String resolvedType, long flags, int userId) throws RemoteException;
     ResolveInfo resolveService(Intent intent, String resolvedType, long flags, int userId) throws RemoteException;
     ParceledListSlice queryIntentServices(Intent intent, String resolvedType, long flags, int userId) throws RemoteException;
+    ParceledListSlice queryIntentContentProviders(Intent intent, String resolvedType, long flags, int userId) throws RemoteException;
     boolean hasSystemFeature(String name, int version) throws RemoteException;
     void notifyPackageUse(String packageName, int reason) throws RemoteException;
     int checkPermission(String permName, String pkgName, int userId) throws RemoteException;

@@ -4,7 +4,7 @@
 # with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
-#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
 W=${WEGC_W:-1280} H=${WEGC_H:-800}
@@ -21,6 +21,14 @@ echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
 if [ "$WEGC_WEBVIEW" = 1 ]; then
   mkdir -p $WEGC_REG/com.android.webview; cp -a --reflink=auto $T/webview/webview.apk $WEGC_REG/com.android.webview/base.apk
   echo "com.android.webview 10050" >> $WEGC_REG/packages.conf
+fi
+# WEGC_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
+# dialogs: PermissionController), platform-signed as framework-res
+if [ "$WEGC_SYSAPPS" = 1 ]; then
+  for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
+           "com.android.permissioncontroller PermissionController 10062"; do
+    read -r sp sa su <<< "$e"; mkdir -p $WEGC_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $WEGC_REG/$sp/base.apk; echo "$sp $su" >> $WEGC_REG/packages.conf
+  done
 fi
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland

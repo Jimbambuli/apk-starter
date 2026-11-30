@@ -2,6 +2,11 @@ package android.app;
 import android.os.*;
 public interface IActivityManager extends IInterface {
     int checkPermission(String permission, int pid, int uid) throws RemoteException;
+    int getCurrentUserId() throws RemoteException;
+    void unstableProviderDied(android.os.IBinder connection) throws RemoteException;
+    void frozenBinderTransactionDetected(int debugPid, int code, int flags, int err) throws RemoteException;
+    int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode, int userId, android.os.IBinder callerToken) throws RemoteException;
+    int[] checkUriPermissions(java.util.List<android.net.Uri> uris, int pid, int uid, int mode, int userId, android.os.IBinder callerToken) throws RemoteException;
     int checkPermissionForDevice(String permission, int pid, int uid, int deviceId) throws RemoteException;
     void attachApplication(IApplicationThread app, long startSeq) throws RemoteException;
     void finishAttachApplication(long startSeq, long timestampApplicationOnCreateNs) throws RemoteException;

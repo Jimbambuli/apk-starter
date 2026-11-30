@@ -35,8 +35,27 @@ final class Content extends android.content.IContentService.Stub {
         String a = x.uri.toString(), b = u.toString();
         return b.equals(a) || (x.desc && b.startsWith(a.endsWith("/") ? a : a + "/")) || a.startsWith(b.endsWith("/") ? b : b + "/");
     }
+    /** As ContentService.putCache/getCache (CACHE_CONTENT holders, e.g. DocumentsUI's roots): values per (package, key
+     *  Uri); a change notified for a Uri drops the entries whose key starts with it (invalidateCacheLocked). User 0. */
+    final java.util.Map<android.util.Pair<String, Uri>, android.os.Bundle> cache = new java.util.HashMap<>();
+    void enforceCache(String pkg) {
+        int uid = Binder.getCallingUid();
+        if (Am.checkComponentPermission(android.Manifest.permission.CACHE_CONTENT, Binder.getCallingPid(), uid, 0, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) throw new SecurityException("ContentService: uid " + uid + " lacks CACHE_CONTENT");
+        Pm.Pkg k = Broker.pm.forUid(uid);
+        if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+    }
+    public void putCache(String pkg, Uri key, android.os.Bundle value, int user) {
+        enforceCache(pkg);
+        synchronized (cache) { if (value != null) cache.put(android.util.Pair.create(pkg, key), value); else cache.remove(android.util.Pair.create(pkg, key)); }
+    }
+    public android.os.Bundle getCache(String pkg, Uri key, int user) {
+        enforceCache(pkg);
+        synchronized (cache) { return cache.get(android.util.Pair.create(pkg, key)); }
+    }
     public void notifyChange(Uri[] uris, IContentObserver from, boolean self, int flags, int user, int sdk, String pkg) {
         Broker.who("content.notifyChange");
+        synchronized (cache) { for (Uri u : uris) cache.keySet().removeIf(k -> k.second != null && k.second.toString().startsWith(u.toString())); }
         for (Obs x : obs) {
             if (x.user != user && x.user != -1 && user != -1) continue;   // UserHandle.USER_ALL = -1
             boolean me = from != null && x.o.asBinder() == from.asBinder();

@@ -53,9 +53,9 @@ if [ -n "$WEGC_BIO" ]; then
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
   fi
 fi
-# SQLite and CursorWindow (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
+# SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
-[ "$role" = app ] || [ "$role" = broker ] && CORE=$CORE,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
+[ "$role" = app ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps $R/storage
     ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
@@ -97,6 +97,13 @@ case $role in
         --bind $R/storage /storage/emulated/0)   # shared storage (StorageManager "mount"), all apps
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
     [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
+    # idmaps of the static resource overlays (Pm.staticOverlays), as /data/resource-cache on Android
+    [ -d $R/broker/resource-cache ] && ex+=(--ro-bind $R/broker/resource-cache /data/resource-cache)
+    # the AOSP system apps' APKs (file picker, storage provider, permission dialogs) are readable by every app, as
+    # system APKs on Android (DocumentsUI loads a provider's label and icon from its APK)
+    for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller; do
+      [ -d $WEGC_REG/$s ] && [ $pkg != $s ] && ex+=(--ro-bind $WEGC_REG/$s /data/app/$s)
+    done
     # the WebView provider's APK and libraries are readable by every app, as system APKs on Android
     if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then
       ex+=(--ro-bind $WEGC_REG/$WV /data/app/$WV)

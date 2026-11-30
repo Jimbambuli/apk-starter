@@ -41,6 +41,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
     final Map<String, PermissionInfo> platformInfo = new HashMap<>();
     final Map<String, com.android.internal.pm.pkg.component.ParsedPermissionGroup> platformGroups = new HashMap<>();
+    android.content.pm.SigningDetails platformSigner;   // framework-res.apk's certificate (the platform key of the AOSP build)
 
     /** Signature spoofing for microG, as microG-enabled ROMs have it (lineageos4microg signature_spoofing_patches; LineageOS
      *  ComputerEngine.generateFakeSignature): the permission is a runtime (dangerous) permission of the platform there. */
@@ -64,6 +65,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                         android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(), new File("/system/framework/framework-res.apk"),
                         0, Collections.emptyList(), false, new ParseCallback());
         if (fw.isError()) throw new IllegalStateException("framework-res: " + fw.getErrorMessage());
+        android.content.pm.parsing.result.ParseResult<android.content.pm.SigningDetails> fs = android.util.apk.ApkSignatureVerifier.verify(
+                android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(), "/system/framework/framework-res.apk",
+                android.content.pm.SigningDetails.SignatureSchemeVersion.JAR);
+        if (fs.isError()) throw new IllegalStateException("framework-res signature: " + fs.getErrorMessage());
+        platformSigner = fs.getResult();
         for (com.android.internal.pm.pkg.component.ParsedPermission p : fw.getResult().getPermissions())
             platform.put(p.getName(), p.getProtectionLevel());
         protectedBroadcasts.addAll(fw.getResult().getProtectedBroadcasts());
@@ -106,6 +112,35 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
                     + k.p.activities.size() + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
         }
+        staticOverlays();
+    }
+
+    /**
+     * Static runtime resource overlays of the system image (/system/product/overlay), as OverlayManagerService with
+     * idmap2d enables them: for each overlay whose target is installed, the unchanged idmap2 writes the idmap to
+     * /data/resource-cache (path as ResourcesManager.overlayPathToIdmapPath; box.sh shows it to apps read-only) with
+     * the policies of its partition (product, public), and the target's ApplicationInfo.overlayPaths names the overlay.
+     */
+    void staticOverlays() {
+        File[] l = new File("/system/product/overlay").listFiles();
+        if (l == null) return;
+        for (File f : l) {
+            if (!f.getName().endsWith(".apk")) continue;
+            try {
+                PackageParser.Package o = new PackageParser().parsePackage(f, 0);
+                Pkg t = o.mOverlayTarget == null ? null : byName.get(o.mOverlayTarget);
+                if (t == null || !o.mOverlayIsStatic) continue;
+                String idmap = "/data/resource-cache/" + f.getPath().substring(1).replace('/', '@') + "@idmap";
+                new File("/data/resource-cache").mkdirs();
+                Process p = new ProcessBuilder(System.getenv("WEGC_A") + "/bin/idmap2", "create", "--target-apk-path",
+                        t.p.applicationInfo.sourceDir, "--overlay-apk-path", f.getPath(), "--idmap-path", idmap,
+                        "--policy", "public", "--policy", "product").redirectErrorStream(true).start();
+                String out = new String(p.getInputStream().readAllBytes()).trim();
+                if (p.waitFor() != 0) { D.log("broker: overlay " + f + ": idmap2 failed: " + out); continue; }
+                t.p.applicationInfo.overlayPaths = new String[] {f.getPath()};
+                D.log("broker: static overlay " + o.packageName + " on " + t.name + " (" + o.mOverlayTargetName + "), idmap " + idmap);
+            } catch (Exception e) { D.log("broker: overlay " + f + ": " + e); }
+        }
     }
 
     /**
@@ -147,8 +182,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     /**
      * Install-time state as PermissionManagerService derives it from the protection level (framework-res manifest):
-     * normal -> granted; dangerous (runtime) -> the user's decision (registry); signature/internal -> only if the app
-     * defines the permission itself (we hold no platform signature); unknown permission -> not granted.
+     * normal -> granted; dangerous (runtime) -> the user's decision (registry); signature -> if the app is signed with
+     * the platform certificate (framework-res.apk's: the unchanged AOSP apps of the same build, e.g. DocumentsUI) or
+     * defines the permission itself; internal and others -> not granted; unknown permission -> not granted.
      */
     boolean grantedAtInstall(Pkg k, String perm, Map<String, Boolean> runtime) {
         Integer level = platform.get(perm);
@@ -160,6 +196,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 // no decision in the registry: FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs)
                 if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
                 return Boolean.TRUE.equals(runtime.get(perm));
+            case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
+                return platformSigner != null && k.p.mSigningDetails.signatures != null
+                        && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures()));
             default: return false;
         }
     }
@@ -294,12 +333,17 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (x.className.equals(cn.getClassName())) return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
+    /** android:enabled with the package's own setting (setComponentEnabledSetting), as PackageUserState.isEnabled. */
+    boolean enabled(PackageParser.Provider x) {
+        int st = enabledStates.getOrDefault(new ComponentName(x.info.packageName, x.className), PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && x.info.enabled);
+    }
     /** As ComponentResolver.queryProvider: the provider whose android:authorities list contains the authority. */
     public android.content.pm.ProviderInfo resolveContentProvider(String auth, long flags, int userId) {
         flags = updateFlags(flags);
         Broker.who("package.resolveContentProvider");
         for (Pkg k : byName.values()) for (PackageParser.Provider x : k.p.providers)
-            if (x.info.authority != null && java.util.Arrays.asList(x.info.authority.split(";")).contains(auth))
+            if (x.info.authority != null && enabled(x) && java.util.Arrays.asList(x.info.authority.split(";")).contains(auth))
                 return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
@@ -307,6 +351,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     java.util.List<android.content.pm.ProviderInfo> providersFor(Pkg k, String proc) {
         java.util.List<android.content.pm.ProviderInfo> l = new java.util.ArrayList<>();
         for (PackageParser.Provider x : k.p.providers) {
+            if (!enabled(x)) continue;   // AMS generateApplicationProvidersLocked: enabled components only
             android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x,
                     (int) updateFlags(PackageManager.GET_SHARED_LIBRARY_FILES | PackageManager.GET_URI_PERMISSION_PATTERNS),
                     FrameworkPackageUserState.DEFAULT, 0);
@@ -400,6 +445,19 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return new ParceledListSlice<>(queryServices(intent, type, flags, userId));
     }
 
+    /** Providers with a matching intent filter (as ComponentResolver.queryProviders: DocumentsUI finds the
+     *  DOCUMENTS_PROVIDER roots), by priority. */
+    public ParceledListSlice queryIntentContentProviders(Intent intent, String type, long flags, int userId) {
+        Broker.who("package.queryIntentContentProviders");
+        long f = updateFlags(flags);
+        java.util.function.Function<Pkg, List<PackageParser.Provider>> on = k -> { List<PackageParser.Provider> l = new ArrayList<>(); for (PackageParser.Provider x : k.p.providers) if (enabled(x)) l.add(x); return l; };
+        return new ParceledListSlice<>(match(intent, type, f, on, (x, fi) -> {
+            ResolveInfo ri = new ResolveInfo();
+            ri.providerInfo = PackageParser.generateProviderInfo(x, (int) f, FrameworkPackageUserState.DEFAULT, userId);
+            if (fi != null) { ri.priority = fi.getPriority(); if ((f & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = fi; }
+            return ri;
+        }));
+    }
     /** Manifest receivers matching the intent (as ComponentResolver.queryReceivers), by priority. */
     List<ResolveInfo> queryReceivers(Intent intent, String type, long flags, int userId) {
         long f = updateFlags(flags);
