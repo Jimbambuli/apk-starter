@@ -1,6 +1,9 @@
 /* LD_PRELOAD for app processes in a Flatpak sub-sandbox: the portal cannot give a process its own uid (no user
  * namespace with a mapping of our choice), so getuid() & co. report the app's Android uid from WEGC_UID, as the user
- * namespace of broker/box.sh does outside Flatpak. Only what Process.myUid()/Os.getuid() read. */
+ * namespace of broker/box.sh does outside Flatpak. Only what Process.myUid()/Os.getuid() read, and chown to that uid
+ * (ContextImpl.ensurePrivateDirExists: files are the user's, owned by "the app" as far as the app can tell). */
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -18,3 +21,23 @@ uid_t getuid(void) { return (uid_t)wegc_id(); }
 uid_t geteuid(void) { return (uid_t)wegc_id(); }
 gid_t getgid(void) { return (gid_t)wegc_id(); }
 gid_t getegid(void) { return (gid_t)wegc_id(); }
+
+/* a chown to the app's own uid/gid (or -1) changes nothing here; anything else goes to the real call */
+static int32_t own(uid_t u, gid_t g) {
+    return (u == (uid_t)-1 || u == (uid_t)wegc_id()) && (g == (gid_t)-1 || g == (gid_t)wegc_id());
+}
+int chown(const char *p, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(const char *, uid_t, gid_t) = (int (*)(const char *, uid_t, gid_t))dlsym(RTLD_NEXT, "chown");
+    return f(p, u, g);
+}
+int lchown(const char *p, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(const char *, uid_t, gid_t) = (int (*)(const char *, uid_t, gid_t))dlsym(RTLD_NEXT, "lchown");
+    return f(p, u, g);
+}
+int fchown(int fd, uid_t u, gid_t g) {
+    if (own(u, g)) return 0;
+    int (*f)(int, uid_t, gid_t) = (int (*)(int, uid_t, gid_t))dlsym(RTLD_NEXT, "fchown");
+    return f(fd, u, g);
+}
