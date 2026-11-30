@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Drive one broker-started app through the compositor (fakein: org_kde_kwin_fake_input). Window geometry from KWin
-scripting (D-Bus), view positions from the window layer's dump (HOOKS/views.txt).
+scripting (D-Bus), view positions from the window layer's dump of the app process (HOOKS/views-PACKAGE.txt).
 usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   click:TEXT[=>LOGPATTERN]  click the (last) view showing TEXT; PASS if LOGPATTERN (regex) appears in APPLOG afterwards
   type:STRING[=>LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
@@ -13,9 +13,10 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
   rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
+  app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
-O, LOG, HK, FAKEIN, RC = sys.argv[1:6]
+O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
 nscript = [0]
 def log_len(): return os.path.getsize(LOG)
 def wait_log(pat, since, t=6.0):
@@ -47,9 +48,9 @@ def geometry():
         time.sleep(0.05)
     return []
 def dump():
-    v = HK + "/views.txt"
+    v = HK + "/views-%s.txt" % RC
     old = os.path.getmtime(v) if os.path.exists(v) else 0
-    open(HK + "/dump", "w").close()
+    open(HK + "/dump-" + RC, "w").close()
     for _ in range(100):
         if os.path.exists(v) and os.path.getmtime(v) != old: break
         time.sleep(0.03)
@@ -83,13 +84,17 @@ SHIFTED = {"+": 13, "*": 9}
 res = []
 def step(name, ok): res.append(ok); print(("PASS " if ok else "FAIL ") + name, flush=True)
 def main():
+    global RC, LOG
     mon = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='org.wegc.Drive'"], stdout=open(MON, "w"), stderr=subprocess.DEVNULL)
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
         arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "tapxy", "scroll") else (arg, "", "")
         since = log_len()
-        if kind == "click":
+        if kind == "app":
+            RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
+            step(a, os.path.exists(LOG))
+        elif kind == "click":
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
