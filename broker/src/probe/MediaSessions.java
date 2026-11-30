@@ -190,6 +190,9 @@ final class MediaSessions extends ISessionManager.Stub {
     static final class S extends ISession.Stub {
         final Rec r;
         S(Rec r) { this.r = r; }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
         public void sendEvent(String event, Bundle data) { r.notify(c -> c.onEvent(event, data)); }
         public ISessionController getController() { return r.controller; }
         public void setFlags(int f) { r.flags = f; }
@@ -233,6 +236,9 @@ final class MediaSessions extends ISessionManager.Stub {
     static final class C extends ISessionController.Stub {
         final Rec r;
         C(Rec r) { this.r = r; }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
         static int pid() { return Binder.getCallingPid(); }
         static int uid() { return Binder.getCallingUid(); }
         public void sendCommand(String p, String command, Bundle args, ResultReceiver cb) throws RemoteException { r.cb.onCommand(p, pid(), uid(), command, args, cb); }

@@ -1,0 +1,111 @@
+package org.wegc.mod;
+
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.ServiceConnection;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.Process;
+import android.os.RemoteException;
+import android.os.SystemClock;
+
+/** Broker life cycle test (broker/modules.sh): extra "url" is the command; results as "MOD ..." lines. */
+public class Main extends Activity {
+    static int starts;
+    static void log(String s) { System.err.println("MOD " + s); }
+    static String pkg;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        pkg = getPackageName();
+        String cmd = getIntent().getStringExtra("url");
+        log(pkg + " pid " + Process.myPid() + " start " + ++starts + " cmd " + cmd);
+        if (cmd == null) cmd = "";
+        for (String c : cmd.split(",")) switch (c) {
+            case "death": death(); break;
+            case "bind": bind(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc"), false); break;
+            case "rem": bind(new ComponentName(pkg, "org.wegc.mod.Rem"), false); break;
+            case "sm": sm(); break;
+            case "net": net(); break;
+            case "svc": startService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Svc"))); break;
+            case "alarm": alarm(40000); break;
+            case "finish": new Handler().postDelayed(this::finish, 500); break;
+            default: break;
+        }
+    }
+
+    void bind(ComponentName cn, boolean die) {
+        Context app = getApplicationContext();   // outlives the activity
+        boolean ok = app.bindService(new Intent().setComponent(cn), new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) {
+                log("connected " + n.getPackageName());
+                if (!die) return;
+                try {
+                    s.linkToDeath(() -> log("binderDied alive " + s.isBinderAlive()), 0);
+                    Parcel d = Parcel.obtain();
+                    s.transact(IBinder.FIRST_CALL_TRANSACTION, d, null, IBinder.FLAG_ONEWAY);
+                } catch (RemoteException e) { log("death: " + e); }
+            }
+            @Override public void onServiceDisconnected(ComponentName n) { log("disconnected " + n.getPackageName()); }
+        }, BIND_AUTO_CREATE);
+        if (!ok) log("not bound " + cn);
+    }
+    void death() { bind(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc"), true); }
+
+    /** Calls the service manager and the system does not implement: an answer, and the system survives. */
+    void sm() {
+        try {
+            Class<?> c = Class.forName("android.os.ServiceManager");
+            java.lang.reflect.Method g = c.getDeclaredMethod("getIServiceManager");
+            g.setAccessible(true);
+            Object sm = g.invoke(null);
+            for (String m : new String[] {"registerForNotifications", "unregisterForNotifications", "getDeclaredInstances", "getConnectionInfo", "getServiceDebugInfo"})
+                for (java.lang.reflect.Method x : Class.forName("android.os.IServiceManager").getMethods()) if (x.getName().equals(m)) {
+                    try { log("sm " + m + " -> " + x.invoke(sm, new Object[x.getParameterCount()])); }
+                    catch (java.lang.reflect.InvocationTargetException e) { log("sm " + m + " -> " + e.getCause().getClass().getSimpleName()); }
+                }
+            log("sm none " + c.getDeclaredMethod("getService", String.class).invoke(null, "org.wegc.none"));
+            String[] l = (String[]) c.getDeclaredMethod("listServices").invoke(null);
+            log("sm list " + l.length + " connectivity " + java.util.Arrays.asList(l).contains("connectivity"));
+            // the same service asked for by many threads at once: one object
+            java.util.Set<IBinder> s = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+            Thread[] t = new Thread[8];
+            for (int i = 0; i < t.length; i++) (t[i] = new Thread(() -> {
+                try { s.add((IBinder) c.getDeclaredMethod("checkService", String.class).invoke(null, "usagestats")); } catch (ReflectiveOperationException e) { log("sm " + e); }
+            })).start();
+            for (Thread x : t) x.join();
+            log("sm race objects " + s.size());
+        } catch (Exception e) { log("sm: " + e); }
+    }
+
+    void net() {
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                NetworkInfo n = i.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK_INFO);
+                log("net " + (isInitialStickyBroadcast() ? "sticky" : "change") + " type " + i.getIntExtra(ConnectivityManager.EXTRA_NETWORK_TYPE, -1)
+                        + " " + (n == null ? null : n.getState()) + " none " + i.getBooleanExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, false));
+            }
+        };
+        registerReceiver(r, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+    }
+
+    void alarm(long ms) {
+        PendingIntent p = PendingIntent.getBroadcast(this, 1, new Intent(this, Alarm.class), PendingIntent.FLAG_IMMUTABLE);
+        getSystemService(AlarmManager.class).setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ms, p);
+        getSystemService(AlarmManager.class).setExact(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ms + 1000, PendingIntent.getBroadcast(this, 2, new Intent(this, Alarm.class).setAction("rtc"), PendingIntent.FLAG_IMMUTABLE));
+        log("alarm set");
+    }
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); log("saved"); }
+    @Override protected void onDestroy() { log("destroyed"); super.onDestroy(); }
+}
+
