@@ -102,6 +102,10 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
         }
     }
 
+    /** The grants of uri to uid that are not persistable end (the target is done with them). */
+    static void end(int uid, Uri u) {
+        synchronized (GRANTS) { GRANTS.removeIf(g -> g.uid == uid && g.uri.equals(u) && g.persistable == 0); }
+    }
     static Grant find(int uid, Uri u, boolean prefix) {
         for (Grant g : GRANTS) if (g.uid == uid && g.uri.equals(u) && g.prefix == prefix) return g;
         return null;

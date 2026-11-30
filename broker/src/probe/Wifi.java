@@ -43,7 +43,32 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
     final List<IWifiStateChangedListener> stateListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     final Map<IBinder, String> multicast = new java.util.concurrent.ConcurrentHashMap<>();
 
-    Wifi() { self = this; host.start(this); }
+    Wifi() { self = this; }
+
+    // ---- the host side is there while a process of an app uses Wi-Fi (calls, or a receiver of its broadcasts)
+    final Set<Integer> users = new HashSet<>();   // uids
+    static final Set<String> ACTIONS = Set.of(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION, WifiManager.WIFI_STATE_CHANGED_ACTION);
+    static Wifi service() { return (Wifi) Broker.service("wifi"); }
+    synchronized void use(int uid) {
+        if (uid < android.os.Process.FIRST_APPLICATION_UID || !users.add(uid) || users.size() > 1) return;   // the shell's processes are not followed
+        D.log("broker: wifi: first user uid " + uid);
+        long id = Binder.clearCallingIdentity();
+        try { host.start(this); changed(); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** Am.processDied: the last process of uid ended. */
+    static void gone(int uid) {
+        Wifi w = self;
+        if (w != null) synchronized (w) {
+            if (!w.users.remove(uid) || !w.users.isEmpty()) return;
+            D.log("broker: wifi: no users");
+            w.host.stop();
+            w.state = -1; w.cache.clear(); w.filled = false;
+        }
+    }
+    /** BroadcastQueue: a receiver is registered (the sticky state is there before it is asked). */
+    static void receiver(android.content.IntentFilter f, int uid) {
+        for (String a : ACTIONS) if (f.hasAction(a)) { service().use(uid); return; }
+    }
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -55,8 +80,8 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         if (!granted(p, Binder.getCallingUid()))
             throw new SecurityException("WifiService: Neither user " + Binder.getCallingUid() + " nor current process has " + p + ".");
     }
-    static void enforceAccess() { enforce(Manifest.permission.ACCESS_WIFI_STATE); }
-    static void enforceChange() { enforce(Manifest.permission.CHANGE_WIFI_STATE); }
+    void enforceAccess() { enforce(Manifest.permission.ACCESS_WIFI_STATE); use(Binder.getCallingUid()); }
+    void enforceChange() { enforce(Manifest.permission.CHANGE_WIFI_STATE); use(Binder.getCallingUid()); }
     static int targetSdk(int uid) { Pm.Pkg k = Broker.pm.forUid(uid); return k == null ? Build.VERSION_CODES.CUR_DEVELOPMENT : k.p.applicationInfo.targetSdkVersion; }
     static void checkPackage(int uid, String pkg) {
         if (Broker.appOps.checkPackage(uid, pkg) != AppOpsManager.MODE_ALLOWED && !(uid == android.os.Process.SHELL_UID && "com.android.shell".equals(pkg)))
@@ -66,7 +91,7 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
     static String noScanAccess(int uid, String pkg) {
         if (granted(Manifest.permission.NETWORK_SETTINGS, uid) || granted(Manifest.permission.NETWORK_SETUP_WIZARD, uid)) return null;
         boolean on;
-        try { on = android.location.ILocationManager.Stub.asInterface(Broker.SERVICES.get("location")).isLocationEnabledForUser(0); }
+        try { on = android.location.ILocationManager.Stub.asInterface(Broker.service("location")).isLocationEnabledForUser(0); }
         catch (RemoteException | RuntimeException e) { on = false; }
         if (!on) return "Location mode is disabled for the device";
         boolean fine = granted(Manifest.permission.ACCESS_FINE_LOCATION, uid) && Broker.appOps.checkOperation(AppOpsManager.OP_FINE_LOCATION, uid, pkg) == AppOpsManager.MODE_ALLOWED;
@@ -174,8 +199,6 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         broadcast(i, true);
         for (IWifiStateChangedListener l : stateListeners) try { l.onWifiStateChanged(); } catch (RemoteException e) { stateListeners.remove(l); }
     }
-    /** Once the broker can broadcast: the sticky state the system has sent at boot. */
-    void ready() { state = -1; changed(); }
     public void addWifiStateChangedListener(IWifiStateChangedListener l) { enforceAccess(); stateListeners.add(l); }
     public void removeWifiStateChangedListener(IWifiStateChangedListener l) { enforceAccess(); stateListeners.removeIf(x -> x.asBinder() == l.asBinder()); }
 
@@ -186,8 +209,12 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         checkPackage(uid, pkg);
         return host.enabled() ? redacted(host.connectionInfo(), uid, pkg, true) : new WifiInfo();
     }
-    /** The network's TransportInfo (ConnectivityService), not redacted. */
-    WifiInfo transportInfo() { return host.enabled() ? host.connectionInfo() : null; }
+    /** The network's TransportInfo for an app (ConnectivityService), not redacted. */
+    static WifiInfo transportInfo(int uid) {
+        Wifi w = service();
+        w.use(uid);
+        return w.host.enabled() ? w.host.connectionInfo() : null;
+    }
     public Network getCurrentNetwork() { enforceAccess(); Connectivity c = Connectivity.self; return c.cur != null && "wifi".equals(c.cur.transport) ? c.net : null; }
     /** WifiServiceImpl.getDhcpInfo from the network's addresses (NetworkManager's lease data is not asked). */
     public DhcpInfo getDhcpInfo(String pkg) {

@@ -2,13 +2,13 @@ package probe;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The desktop's D-Bus (system and session bus) for the broker's hardware bridges, through GDBus (broker/jni/dbus_jni.c,
- * types there). Signals, name changes and calls to exported objects run in order on one thread ("dbus").
+ * types there). A bridge opens a connection when an app first needs it and closes it when none does any more; with the
+ * last one the GLib threads end. Signals, name changes and calls to exported objects run in order on one thread ("dbus",
+ * ends when idle).
  */
 final class Dbus {
     /** A value of D-Bus type v with a type that the Java class does not say (uint32, object paths, arrays ...). */
@@ -26,34 +26,29 @@ final class Dbus {
     interface Method { Object[] call(String path, String itf, String method, Object[] args) throws Exception; }
 
     static final String PROPS = "org.freedesktop.DBus.Properties";
-    static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "dbus"); t.setDaemon(true); return t; });
+    static final java.util.concurrent.ThreadPoolExecutor EXEC = new java.util.concurrent.ThreadPoolExecutor(1, 1, 10, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "dbus"); t.setDaemon(true); return t; });
+    static { EXEC.allowCoreThreadTimeOut(true); }
     static final Map<Integer, Object> HANDLERS = new ConcurrentHashMap<>();
     static final Map<Integer, Integer> SUBS = new ConcurrentHashMap<>();
     static final AtomicInteger ids = new AtomicInteger();
-    static final Dbus[] BUS = new Dbus[2];
     static boolean loaded;
 
     final long c;
+    final java.util.Set<Integer> mine = ConcurrentHashMap.newKeySet();   // handlers of this connection
     Dbus(long c) { this.c = c; }
 
-    /** The bus, or null if there is none (no socket in the sandbox, no daemon). */
-    static synchronized Dbus bus(boolean system) {
-        int i = system ? 0 : 1;
-        if (BUS[i] != null) return BUS[i];
-        try {
-            if (!loaded) { System.loadLibrary("wegc_dbus"); loaded = true; }
-            BUS[i] = new Dbus(nConnect(system));
-        } catch (Throwable e) { D.log("broker: no " + (system ? "system" : "session") + " bus: " + e); }
-        return BUS[i];
+    /** A new connection; throws if there is no such bus (no socket in the sandbox, no daemon). */
+    static synchronized Dbus open(boolean system) throws Error {
+        if (!loaded) { System.loadLibrary("wegc_dbus"); loaded = true; }
+        return new Dbus(nConnect(system));
     }
-    /** A connection of its own on the session bus (an object path that others of this process export too). */
-    static Dbus connectSession() {
-        if (session() == null) return null;
-        try { return new Dbus(nConnect(false)); } catch (Error e) { D.log("broker: no session bus: " + e); return null; }
+    void close() {
+        for (int id : mine) { HANDLERS.remove(id); SUBS.remove(id); }
+        nClose(c);
     }
-    void close() { nClose(c); }
-    static Dbus system() { return bus(true); }
-    static Dbus session() { return bus(false); }
+    static Dbus system() throws Error { return open(true); }
+    static Dbus session() throws Error { return open(false); }
     static final boolean FLATPAK = new java.io.File("/.flatpak-info").exists();
 
     Object[] call(String dest, String path, String itf, String method, String sig, Object... args) throws Error {
@@ -73,6 +68,7 @@ final class Dbus {
     /** null for path/itf/member: any. Returns a handle for unsubscribe. */
     int subscribe(String sender, String path, String itf, String member, Signal h) {
         int id = ids.incrementAndGet();
+        mine.add(id);
         HANDLERS.put(id, h);
         SUBS.put(id, nSubscribe(c, id, sender, path, itf, member));
         return id;
@@ -81,15 +77,18 @@ final class Dbus {
         Integer s = SUBS.remove(id);
         if (s != null) nUnsubscribe(c, s);
         HANDLERS.remove(id);
+        mine.remove(id);
     }
     /** Called once with the current state, then on every change; start: an activatable service is started. */
     void watch(String name, boolean start, Name h) {
         int id = ids.incrementAndGet();
+        mine.add(id);
         HANDLERS.put(id, h);
         nWatch(c, id, name, start);
     }
     void export(String path, String xml, Method h) throws Error {
         int id = ids.incrementAndGet();
+        mine.add(id);
         HANDLERS.put(id, h);
         nExport(c, id, path, xml);
     }
@@ -116,7 +115,9 @@ final class Dbus {
     static void onCall(int id, long inv, String path, String itf, String member, Object args) {
         EXEC.execute(() -> {
             try {
-                Object[] r = ((Method) HANDLERS.get(id)).call(path, itf, member, (Object[]) args);
+                Method h = (Method) HANDLERS.get(id);
+                if (h == null) return;   // closed meanwhile
+                Object[] r = h.call(path, itf, member, (Object[]) args);
                 nReply(inv, (String) r[0], java.util.Arrays.copyOfRange(r, 1, r.length));
             } catch (Error e) { nError(inv, e.name, String.valueOf(e.getMessage())); }
             catch (Throwable e) { D.log("broker: dbus call " + itf + "." + member + ": " + e); nError(inv, "org.freedesktop.DBus.Error.Failed", String.valueOf(e)); }

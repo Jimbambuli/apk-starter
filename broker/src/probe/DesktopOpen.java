@@ -33,10 +33,11 @@ final class DesktopOpen {
         t.start();
     }
 
-    static Dbus bus() {
+    /** A portal request on a connection of its own, closed with the answer. */
+    static void request(String itf, String method, String sig, Object[] args, Map<String, Object> o, String what) throws Dbus.Error {
         Dbus b = Dbus.session();
-        if (b == null) throw new IllegalStateException("no session bus");
-        return b;
+        try { Portal.request(b, itf, method, sig, args, o, (r, m) -> { done(what, r); b.close(); }); }
+        catch (Dbus.Error e) { b.close(); throw e; }
     }
     static void done(String what, long response) { D.log("broker: desktop open: " + what + (response == 0 ? " done" : response == 1 ? " cancelled" : " ended")); }
 
@@ -45,7 +46,7 @@ final class DesktopOpen {
         if (u == null) throw new IllegalArgumentException("no data");
         if (!"content".equals(u.getScheme())) {
             D.log("broker: desktop open: OpenURI " + u.getScheme() + " link from uid " + uid);
-            Portal.request(bus(), ITF, "OpenURI", "ssa{sv}", new Object[] {"", u.toString()}, (r, m) -> done("link", r));
+            request(ITF, "OpenURI", "ssa{sv}", new Object[] {"", u.toString()}, new HashMap<>(), "link");
             return;
         }
         File f = copy(u);
@@ -53,7 +54,7 @@ final class DesktopOpen {
         try (ParcelFileDescriptor p = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) {
             Map<String, Object> o = new HashMap<>();
             o.put("ask", true);
-            Portal.request(bus(), ITF, "OpenFile", "sha{sv}", new Object[] {"", p.getFd()}, o, (r, m) -> done("file", r));
+            request(ITF, "OpenFile", "sha{sv}", new Object[] {"", p.getFd()}, o, "file");
         }
     }
 
@@ -79,7 +80,7 @@ final class DesktopOpen {
         for (Uri u : streams) { ParcelFileDescriptor p = ParcelFileDescriptor.open(copy(u), ParcelFileDescriptor.MODE_READ_ONLY); files.add(p); fds.add(p.getFd()); }
         if (!fds.isEmpty()) o.put("attachment_fds", new Dbus.Var("ah", fds));
         D.log("broker: desktop open: ComposeEmail with " + fds.size() + " attachment(s) from uid " + uid);
-        try { Portal.request(bus(), "org.freedesktop.portal.Email", "ComposeEmail", "sa{sv}", new Object[] {""}, o, (r, m) -> done("e-mail", r)); }
+        try { request("org.freedesktop.portal.Email", "ComposeEmail", "sa{sv}", new Object[] {""}, o, "e-mail"); }
         finally { for (ParcelFileDescriptor p : files) p.close(); }
     }
 
@@ -113,7 +114,7 @@ final class DesktopOpen {
         File f = new File(dir, name);
         try (ParcelFileDescriptor in = p.openFile(src, u, "r", null); FileInputStream is = new FileInputStream(in.getFileDescriptor()); FileOutputStream os = new FileOutputStream(f)) {
             is.transferTo(os);
-        }
+        } finally { UriGrants.end(me.uid, u); }
         return f;
     }
 }

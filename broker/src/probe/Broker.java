@@ -19,6 +19,22 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class Broker {
     static final Map<String, IBinder> SERVICES = new ConcurrentHashMap<>();
+    /** Services made when they are first looked up. */
+    static final Map<String, java.util.function.Supplier<IBinder>> LAZY = new ConcurrentHashMap<>();
+    static IBinder service(String n) {
+        IBinder b = SERVICES.get(n);
+        java.util.function.Supplier<IBinder> s = b == null ? LAZY.get(n) : null;
+        if (s == null) return b;
+        long id = Binder.clearCallingIdentity();
+        try {
+            synchronized (s) {
+                b = SERVICES.get(n);
+                if (b == null) try { SERVICES.put(n, b = s.get()); D.log("broker: service " + n + " created"); }
+                catch (Throwable e) { D.log("broker: no service " + n + ": " + android.util.Log.getStackTraceString(e)); LAZY.remove(n); }
+                return b;
+            }
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
     static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     static final PermissionEnforcer ENF = new PermissionEnforcer() {};
     static Pm pm;
@@ -45,11 +61,11 @@ final class Broker {
     }
 
     static final class Sm extends android.os.IServiceManager.Stub {
-        public IBinder getService(String n) { who("servicemanager.getService"); return SERVICES.get(n); }
+        public IBinder getService(String n) { who("servicemanager.getService"); return service(n); }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
             who("servicemanager.getService2");
-            IBinder b = SERVICES.get(n);
+            IBinder b = service(n);
             if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
             android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
             w.service = b; // null = not found, as servicemanager answers
@@ -59,7 +75,7 @@ final class Broker {
         public void addService(String n, IBinder b, boolean iso, int prio) {
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
-        public String[] listServices(int prio) { return SERVICES.keySet().toArray(new String[0]); }
+        public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); return s.toArray(new String[0]); }
         public boolean isDeclared(String n) { return false; }
     }
 
@@ -235,6 +251,7 @@ final class Broker {
         android.app.PropertyInvalidatedCache.disableForTestMode();
         pm = new Pm(); Am.pm = pm;
         sm = new Sm(); Broker.sockDir = sockDir;
+        HostHardware.PROBE.start();
         SERVICES.put("activity", new Am.Ams());
         SERVICES.put("activity_task", new Am.Atm());
         rt = new RuntimePermissions(pm);
@@ -249,7 +266,6 @@ final class Broker {
         SERVICES.put("audio", new Audio());
         SERVICES.put("statusbar", new StatusBar());
         SERVICES.put("uimode", new Services.UiMode());
-        SERVICES.put("wifi", new Wifi());                 // before connectivity: the Wi-Fi network's TransportInfo
         SERVICES.put("connectivity", new Connectivity());
         SERVICES.put("textservices", new Services.TextServices());
         SERVICES.put("mount", new Services.Storage());
@@ -264,7 +280,6 @@ final class Broker {
         SERVICES.put("search", new Services.Search());
         try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         SERVICES.put("input", Input.start());
-        SERVICES.put("vibrator_manager", new Vibrations.Manager());
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
         SERVICES.put("power", new Services.Power());
@@ -272,9 +287,13 @@ final class Broker {
         SERVICES.put("safety_center", new Services.SafetyCenter());
         SERVICES.put("batteryproperties", new Services.BatteryProperties());
         SERVICES.put("batterystats", new Services.BatteryStats());
-        SERVICES.put("sensorservice", new Sensors());
-        SERVICES.put("platform_compat", new Services.Compat());
-        SERVICES.put("media_session", new MediaSessions());
+        LAZY.put("platform_compat", Services.Compat::new);
+        LAZY.put("usagestats", Services.Usage::new);
+        LAZY.put("media_session", MediaSessions::new);
+        LAZY.put("sensorservice", Sensors::new);
+        LAZY.put("vibrator_manager", Vibrations.Manager::new);
+        LAZY.put("wifi", Wifi::new);
+        LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
@@ -285,11 +304,8 @@ final class Broker {
         rt.load();
         pm.preferred.load();
         Am.settings = SettingsStore.create(ctx);
-        DesktopLocation place = new DesktopLocation();
         Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
-        try { SERVICES.put("location", WegcLocation.start(ctx, place)); } catch (Throwable e) { D.log("broker: no location service: " + android.util.Log.getStackTraceString(e)); }
-        Wifi.self.ready();
         try {
             Class.forName("com.android.server.am.ActivityManagerService");
             D.log("broker: services.jar ActivityManagerService loaded and initialized");

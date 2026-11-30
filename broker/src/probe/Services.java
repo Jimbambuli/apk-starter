@@ -119,6 +119,9 @@ final class Services {
      *  AOSP default limits (15 per activity, 10 updates per 24 h interval, icons 96 dp). */
     static final class Shortcuts extends android.content.pm.IShortcutService.Stub {
         final java.util.Map<String, java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo>> dyn = new java.util.HashMap<>();
+        /** ShortcutService.getShareTargets: no share targets (sharing shortcuts) published */
+        public android.content.pm.ParceledListSlice getShareTargets(String pkg, android.content.IntentFilter filter, int userId) { return android.content.pm.ParceledListSlice.emptyList(); }
+        public boolean hasShareTargets(String pkg, String checked, int userId) { return false; }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -576,6 +579,26 @@ final class Services {
         }
         @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
         @Override public void reportChangeByUid(long id, int uid) { enforce(); }
+    }
+
+    /** UsageStatsService ("usagestats") without recorded usage: queries are empty, every app is in the active bucket. */
+    static final class Usage extends android.app.usage.IUsageStatsManager.Stub {
+        Usage() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static android.content.pm.ParceledListSlice none() { return android.content.pm.ParceledListSlice.emptyList(); }
+        @Override public android.content.pm.ParceledListSlice queryUsageStats(int bucket, long begin, long end, String pkg, int user) { return none(); }
+        @Override public android.content.pm.ParceledListSlice queryConfigurationStats(int bucket, long begin, long end, String pkg) { return none(); }
+        @Override public android.content.pm.ParceledListSlice queryEventStats(int bucket, long begin, long end, String pkg) { return none(); }
+        @Override public android.app.usage.UsageEvents queryEvents(long begin, long end, String pkg) { return null; }   // UsageStatsManager: empty events
+        @Override public android.app.usage.UsageEvents queryEventsForPackage(long begin, long end, String pkg) { return null; }
+        @Override public boolean isAppStandbyEnabled() { return false; }
+        @Override public boolean isAppInactive(String pkg, int user, String caller) { return false; }
+        @Override public void reportChooserSelection(String pkg, int user, String type, String[] annotations, String action) {}
+        @Override public int getAppStandbyBucket(String pkg, String caller, int user) { return android.app.usage.UsageStatsManager.STANDBY_BUCKET_ACTIVE; }
+        @Override public void reportUserInteraction(String pkg, int user) {}
+        @Override public void reportUserInteractionWithBundle(String pkg, int user, android.os.PersistableBundle b) {}
     }
 
     /** AccountManagerService of a device without accounts and without authenticators (no account types installed):

@@ -16,6 +16,7 @@ public interface IActivityClientController extends IInterface {
     int getRequestedOrientation(IBinder token) throws RemoteException;
     int getTaskForActivity(IBinder token, boolean onlyRoot) throws RemoteException;
     String getCallingPackage(IBinder token) throws RemoteException;
+    String getLaunchedFromPackage(IBinder token) throws RemoteException;
     int getLaunchedFromUid(IBinder token) throws RemoteException;
     void setTaskDescription(IBinder token, ActivityManager.TaskDescription td) throws RemoteException;
     void setRecentsScreenshotEnabled(android.os.IBinder token, boolean enabled) throws android.os.RemoteException;
