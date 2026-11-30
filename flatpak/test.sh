@@ -11,21 +11,22 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
 export WEGC_BOX="bash $F/fprun.sh" WEGC_HWUI_RENDERER=skiagl
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin on test host offers it only so)
+G=$F/../broker   # the test scripts of this checkout (TREE: their apps and tools)
 CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }
 for c in "$@"; do case $c in
-  calc) bash $T/broker/gui.sh $T $O/calc $CALC com.marktka.calculatorYou 10200 "" > $O/calc.txt 2>&1; res $? calc;;
-  wiki) WEGC_WEBVIEW=1 WEGC_AM_URL=https://en.wikipedia.org/ bash $T/broker/gui.sh $T $O/wiki $T/broker/web.apk org.wegc.web 10123 "" \
+  calc) bash $G/gui.sh $T $O/calc $CALC com.marktka.calculatorYou 10200 "" > $O/calc.txt 2>&1; res $? calc;;
+  wiki) WEGC_WEBVIEW=1 WEGC_AM_URL=https://en.wikipedia.org/ bash $G/gui.sh $T $O/wiki $T/broker/web.apk org.wegc.web 10123 "" \
       "waitlog:WEB TARGET link" shot:loaded "scroll:6=>WEB scroll" "scroll:-12" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>WEB page_finished" wait:2 \
       shot:article "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:android=>INPUT android" shot:typed > $O/wiki.txt 2>&1 \
       && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/wiki/broker.log; res $? wiki;;
-  notify) bash $T/broker/gui.sh $T $O/notify $T/broker/hello.apk org.wegc.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
+  notify) bash $G/gui.sh $T $O/notify $T/broker/hello.apk org.wegc.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
       "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
       "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O/notify.txt 2>&1 \
       && grep -q 'HELLO native x86_64 via snprintf add 42' $O/notify/app.log; res $? notify;;
-  arm64) bash $T/broker/gui.sh $T $O/arm64 $T/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" "click:Vulkan=>HELLO vulkan .* 30 frames" > $O/arm64.txt 2>&1 \
+  arm64) bash $G/gui.sh $T $O/arm64 $T/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" "click:Vulkan=>HELLO vulkan .* 30 frames" > $O/arm64.txt 2>&1 \
       && grep -q 'HELLO native arm64 via snprintf add 42' $O/arm64/app.log; res $? arm64;;
-  sound) bash $T/broker/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
+  sound) SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $G/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
   starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
