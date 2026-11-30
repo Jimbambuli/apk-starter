@@ -1,5 +1,5 @@
 # Our own broker (Vermittler): Android system services over RPC binder with the unchanged AIDL stubs of framework.jar,
-# plus its sandbox launcher (box.sh), smoke test and the test app org.wegc.hello (hello.apk).
+# plus its sandbox launcher (box.sh), the command line apk-starter, smoke tests and the test apps (hello.apk ...).
 # broker/stubs only shadow AIDL interfaces for javac and are not put into the dex.
 DEPS="aosp"
 AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
@@ -128,8 +128,18 @@ build() {
   $AAPT2 link --manifest $R/broker/web/AndroidManifest.xml -I $S/android.jar -A $R/broker/web/assets -o $W/web.apk
   (cd $W/wdex && $JDK/bin/jar -u -M -f $W/web.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/web.apk
+  # split test app (org.wegc.split): base + language split (aapt2 --split), the base requires it; public SDK only
+  mkdir -p $W/xcls $W/xdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xcls $(find $R/broker/splittest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xdex $(find $W/xcls -name '*.class')
+  $AAPT2 compile --dir $R/broker/splittest/res -o $W/xres.zip
+  $AAPT2 link --manifest $R/broker/splittest/AndroidManifest.xml -I $S/android.jar -o $W/split.apk --split $W/split_de.apk:de $W/xres.zip
+  (cd $W/xdex && $JDK/bin/jar -u -M -f $W/split.apk classes.dex)
+  for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
+  mv $W/split.apk $W/split_de.apk $OUT/
   mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/input.sh $R/broker/uinput.py $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

@@ -3,6 +3,7 @@
 scripting (D-Bus), view positions from the window layer's dump of the app process (HOOKS/views-PACKAGE.txt).
 usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   click:TEXT[=>LOGPATTERN]  click the (last) view showing TEXT; PASS if LOGPATTERN (regex) appears in APPLOG afterwards
+  dclick:TEXT[=>LOGPATTERN] the same with a double click
   type:STRING[=>LOGPATTERN] type ASCII letters/digits/space/.+-*/= via evdev keys
   see:TEXT                 PASS if a view shows TEXT   dump: list views with text
   notify-click:SUMMARY[=>LOGPATTERN]  wait for a notification SUMMARY (notifyd.py, OUTDIR/notify.log), click it
@@ -31,7 +32,7 @@ def kwin_js(js):
     nscript[0] += 1
     p = "%s/kwin-script-%d.js" % (O, nscript[0]); open(p, "w").write(js)
     out = subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting",
-                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:wegc%d" % nscript[0]], capture_output=True, text=True).stdout
+                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:wegc%d_%d" % (os.getpid(), nscript[0])], capture_output=True, text=True).stdout
     m = re.search(r"int32 (-?\d+)", out)
     if m and int(m.group(1)) >= 0:
         subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting/Script" + m.group(1),
@@ -91,7 +92,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -99,6 +100,11 @@ def main():
         elif kind == "click":
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
+            step(a, p is not None and (not pat or wait_log(pat, since)))
+        elif kind == "dclick":   # double click (DocumentsUI with a mouse: a click selects, a double click opens)
+            p = target(arg)
+            if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "40", "btn", "272", "0",
+                                  "sleep", "60", "btn", "272", "1", "sleep", "40", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
         elif kind == "scale":
             ok = subprocess.run(["kscreen-doctor", "output.1.scale." + arg], capture_output=True).returncode == 0

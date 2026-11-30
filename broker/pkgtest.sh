@@ -1,0 +1,32 @@
+# Smoke test "pkg" (sourced by pkg.sh, run with LANG=de_CH.UTF-8): the command line installs the split test app as one
+# session (base + language split; the base alone is refused: it requires its splits), lists it, writes its desktop
+# entry (Name and Name[de], icon); the entry's Exec starts it (label from the split, the desktop's language); the
+# command line uninstalls it (entry, icon, data gone). Results in $O/summary.txt.
+ok=0
+chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi; }
+E=$DATA/applications/io.github.Jimbambuli.ApkStarter.org.wegc.split.desktop
+I=$DATA/icons/hicolor/256x256/apps/io.github.Jimbambuli.ApkStarter.org.wegc.split.png
+$CLI install $T/broker/split.apk > $O/install-base.txt 2>&1
+$CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install.txt 2>&1
+$CLI list > $O/list.txt 2>&1
+cp $E $O/entry.desktop 2>/dev/null; cp $I $O/icon.png 2>/dev/null
+desktop_exec org.wegc.split > $O/start.txt 2>&1
+waitlog $APPS/org.wegc.split.log 'TIME first_frame' 90 > /dev/null
+waitlog $APPS/org.wegc.split.log 'SPLIT label' 10 > /dev/null
+spectacle -b -n -f -o $O/shot-split.png > /dev/null 2>&1
+cp $APPS/org.wegc.split.log $O/app.log 2>/dev/null
+$CLI uninstall org.wegc.split > $O/uninstall.txt 2>&1
+$CLI list > $O/list-after.txt 2>&1
+{
+chk "base alone refused (required split missing)" "grep -q 'Failure \[INSTALL_FAILED_MISSING_SPLIT' $O/install-base.txt"
+chk "base + split installed in one session" "grep -qx Success $O/install.txt"
+chk "listed" "grep -q '^org.wegc.split 1.0 (1) uid 1' $O/list.txt"
+chk "desktop entry: Name, Name[de] from the split, Exec start, StartupWMClass" "grep -qx 'Name=Split test' $O/entry.desktop && grep -qx 'Name\[de\]=Teilungstest' $O/entry.desktop && grep -q '^Exec=.*apk-starter start org.wegc.split$' $O/entry.desktop && grep -qx 'StartupWMClass=org.wegc.split' $O/entry.desktop"
+chk "icon written (PNG)" "grep -qx 'Icon=io.github.Jimbambuli.ApkStarter.org.wegc.split' $O/entry.desktop && head -c 8 $O/icon.png | grep -q PNG"
+chk "started by the entry: first frame" "grep -q 'TIME first_frame' $O/app.log"
+chk "label from the language split, desktop language de-CH" "grep -q 'SPLIT label Teilungstest locale \[de_CH.*splits \[config.de\]' $O/app.log"
+chk "uninstalled" "grep -qx Success $O/uninstall.txt && ! grep -q '^org.wegc.split ' $O/list-after.txt"
+chk "entry, icon and data removed" "[ ! -e $E ] && [ ! -e $I ] && [ ! -e $APPS/org.wegc.split ]"
+} > $O/summary.txt
+cat $O/summary.txt
+[ $ok = 0 ]
