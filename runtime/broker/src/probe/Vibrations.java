@@ -207,6 +207,7 @@ final class Vibrations {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         static int device() {
+            Broker.service("input");
             for (android.view.InputDevice d : Input.devices) if (d.getSources() == 0 && Input.nVibratorIds(d.getId()).length > 0) return d.getId();
             return -1;
         }

@@ -338,6 +338,7 @@ final class Modes {
         s.setRepeatingRequest(b.build(), null, h);
         Thread.sleep(1500);
         log("holding " + id + " frames " + n.get());
+        Thread.sleep(500);   // cam.sh counts the streams now
         if (what == 1) a.runOnUiThread(a::finish);
         if (what == 2) a.startService(new Intent(a, Other.class));
         if (what == 5) {

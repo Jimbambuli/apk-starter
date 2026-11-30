@@ -17,11 +17,11 @@
 # $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME), the entry that starts it with the
 # desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
 set -e
-T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}
+T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export WEGC_TREE=$T   # for the broker command, which runs the resolved $WEGC_B/apk-starter
 D=${XDG_DATA_HOME:-$HOME/.local/share}
 W=${WEGC_HOME:-$D/wegc}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
-export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own) WEGC_WV=$(readlink -f $T/webview)
 export WEGC_RUN=$W/run WEGC_REG=$W/reg
 STARTER=io.github.jimbambuli.apkstarter
 mkdir -p $W/reg $W/run
@@ -43,7 +43,11 @@ seed() {
     read -r pkg apk uid <<< "$line"
     [ -f "$apk" ] || continue
     mkdir -p $W/reg/$pkg
-    cmp -s "$apk" $W/reg/$pkg/base.apk || cp "$apk" $W/reg/$pkg/base.apk
+    case $apk in
+      # 330 MB: not copied (box.sh WEGC_WV: the tree's directory at this path in the sandboxes)
+      */webview.apk) [ -L $W/reg/$pkg/base.apk ] || { rm -f $W/reg/$pkg/base.apk; ln -s /system/webview/webview.apk $W/reg/$pkg/base.apk; };;
+      *) cmp -s "$apk" $W/reg/$pkg/base.apk || cp "$apk" $W/reg/$pkg/base.apk;;
+    esac
     if ! grep -q "^$pkg " $conf; then
       while awk -v u=$uid '$2 == u {f=1} END {exit !f}' $conf; do uid=$((uid+1)); done   # a uid no package has
       echo "$pkg $uid priv" >> $conf
@@ -112,6 +116,8 @@ run_broker() {
   for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
   bash $WEGC_B/box.sh broker || true   # waited for: its sandbox ends with this process
+  # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
+  grep -q 'broker: serving /' $W/broker.log || { v=${WEGC_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
 }
 
 # one that hangs: the processes that hold its lock (fd 7), and all in its sandbox with them. In a Flatpak they are in another

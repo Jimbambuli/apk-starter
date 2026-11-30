@@ -35,12 +35,25 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     Input() { super(Broker.ENF); }
 
-    /** Starts the reader (its own thread), once at broker start, if the sandbox has /dev/input (box.sh: WEGC_INPUT). */
+    private static final java.io.File DEV = new java.io.File("/dev/input");   // if the sandbox has it (box.sh: WEGC_INPUT)
+    private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(DEV,
+            android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB) {
+        @Override public void onEvent(int event, String path) { devices(); }
+    };
     static Input start() {
-        if (!new java.io.File("/dev/input").isDirectory()) { D.log("broker: input: no /dev/input, no input devices"); return I; }
+        if (DEV.isDirectory()) { PLUGGED.startWatching(); devices(); }
+        else D.log("broker: input: no /dev/input, no input devices");
+        return I;
+    }
+    /** Starts the reader (its own thread) with the first device this user may read (game controllers, as the desktop sets
+     *  their nodes' rights when they are plugged in; not its keyboards and pointers). */
+    private static boolean reads;
+    private static synchronized void devices() {
+        String[] l = reads ? null : DEV.list((d, n) -> n.startsWith("event") && new java.io.File(d, n).canRead());
+        if (l == null || l.length == 0) return;
+        reads = true;
         try { System.loadLibrary("wegc_input"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
-        return I;
     }
     static native void nStart();
     static native void nVibrate(int deviceId, long[] pattern, int[] ids, int[][] amplitudes, int repeat, int token);
@@ -78,7 +91,7 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         java.util.Objects.requireNonNull(keyCodes, "keyCodes must not be null");
         java.util.Objects.requireNonNull(keyExists, "keyExists must not be null");
         if (keyExists.length < keyCodes.length) throw new IllegalArgumentException("keyExists must be at least as large as keyCodes");
-        return nHasKeys(deviceId, sourceMask, keyCodes, keyExists);
+        return devices.length > 0 && nHasKeys(deviceId, sourceMask, keyCodes, keyExists);
     }
     public void registerInputDevicesChangedListener(IInputDevicesChangedListener l) {
         if (l == null) throw new IllegalArgumentException("listener must not be null");
@@ -96,9 +109,9 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         return true;
     }
 
-    // ---- vibrators, lights, battery of a device (Vibrations)
-    public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); Vibrations.vibrate(device, e, token); }
-    public void vibrateCombined(int device, android.os.CombinedVibration v, IBinder token) { Broker.who("input.vibrateCombined"); Vibrations.vibrateCombined(device, v, token); }
+    // ---- vibrators, lights, battery of a device (Vibrations); a device is there only when the reader is (natives)
+    public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); if (getInputDevice(device) != null) Vibrations.vibrate(device, e, token); }
+    public void vibrateCombined(int device, android.os.CombinedVibration v, IBinder token) { Broker.who("input.vibrateCombined"); if (getInputDevice(device) != null) Vibrations.vibrateCombined(device, v, token); }
     public void cancelVibrate(int device, IBinder token) { Vibrations.cancel(device, token); }
     public int[] getVibratorIds(int device) { return getInputDevice(device) == null ? new int[0] : nVibratorIds(device); }
     public boolean isVibrating(int device) { return getInputDevice(device) != null && nIsVibrating(device); }
@@ -108,10 +121,11 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         return getInputDevice(device) == null ? new java.util.ArrayList<>() : Vibrations.lights(device);
     }
     public android.hardware.lights.LightState getLightState(int device, int light) {
+        if (getInputDevice(device) == null) return new android.hardware.lights.LightState(0, 0);
         return new android.hardware.lights.LightState(nGetLight(device, light, false), nGetLight(device, light, true));
     }
-    public void setLightStates(int device, int[] ids, android.hardware.lights.LightState[] states, IBinder token) { Vibrations.set(device, ids, states, token); }
-    public void openLightSession(int device, String pkg, IBinder token) throws RemoteException { Vibrations.open(device, token); }
+    public void setLightStates(int device, int[] ids, android.hardware.lights.LightState[] states, IBinder token) { if (getInputDevice(device) != null) Vibrations.set(device, ids, states, token); }
+    public void openLightSession(int device, String pkg, IBinder token) throws RemoteException { if (getInputDevice(device) != null) Vibrations.open(device, token); }
     public void closeLightSession(int device, IBinder token) { Vibrations.close(device, token); }
     public android.hardware.input.IInputDeviceBatteryState getBatteryState(int device) {
         if (getInputDevice(device) != null) return Vibrations.battery(device);

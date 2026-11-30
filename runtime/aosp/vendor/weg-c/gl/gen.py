@@ -17,7 +17,7 @@ own = {'eglGetDisplay', 'eglCreateWindowSurface', 'eglCreatePlatformWindowSurfac
        'eglInitialize', 'eglTerminate', 'eglGetProcAddress', 'eglQueryString', 'eglGetError', 'eglChooseConfig',
        'eglGetConfigAttrib', 'eglCreatePbufferSurface', 'eglDestroySurface', 'eglMakeCurrent', 'eglReleaseThread',
        'eglQuerySurface', 'eglSwapInterval', 'eglSwapBuffers', 'eglSwapBuffersWithDamageKHR', 'eglSwapBuffersWithDamageEXT',
-       'eglPresentationTimeANDROID', 'eglGetNativeClientBufferANDROID', 'eglCreateImage', 'eglCreateImageKHR'}
+       'eglSetDamageRegionKHR', 'eglPresentationTimeANDROID', 'eglGetNativeClientBufferANDROID', 'eglCreateImage', 'eglCreateImageKHR'}
 seen, out = set(own), []
 for kind, f in files:
     for ret, name, args in pat[kind].findall(open(f'{inc}/{f}').read()):

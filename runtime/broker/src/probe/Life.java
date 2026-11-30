@@ -20,7 +20,7 @@ final class Life {
     private static volatile boolean leaving;
 
     /** flock(LOCK_EX | LOCK_NB) on the file: its descriptor, or -1 */
-    private static native int nLock(String path);
+    static native int nLock(String path);
 
     static void changed() { schedule(0); }
     private static void schedule(long ms) {
@@ -65,6 +65,7 @@ final class Life {
         synchronized (LOCK) { next = null; }
         long now = SystemClock.uptimeMillis(), wait = Long.MAX_VALUE;
         Set<Am.Start> busy = busy();
+        ((Jobs) Broker.SERVICES.get("jobscheduler")).batchesChanged();
         for (Am.Start s : Am.ATTACHED.values()) {
             if (busy.contains(s) || s.codePkg != null) { s.idleSince = 0; continue; }   // isolated: ended with their service
             if (s.idleSince == 0) s.idleSince = now;

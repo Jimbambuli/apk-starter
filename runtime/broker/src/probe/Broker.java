@@ -290,34 +290,34 @@ final class Broker {
         rt = new RuntimePermissions(pm);
         SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
-        SERVICES.put("role", new Roles());                // RoleManager: no roles granted (see Roles)
-        SERVICES.put("ecm_enhanced_confirmation", new Services.Ecm());
-        SERVICES.put("device_policy", new Services.DevicePolicy());
+        LAZY.put("role", Roles::new);                // RoleManager: no roles granted (see Roles)
+        LAZY.put("ecm_enhanced_confirmation", Services.Ecm::new);
+        LAZY.put("device_policy", Services.DevicePolicy::new);
         SERVICES.put("package", pm);
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
-        SERVICES.put("audio", new Audio());
-        SERVICES.put("statusbar", new StatusBar());
-        SERVICES.put("uimode", new Services.UiMode());
-        SERVICES.put("textservices", new Services.TextServices());
+        LAZY.put("audio", Audio::new);
+        LAZY.put("statusbar", StatusBar::new);
+        LAZY.put("uimode", Services.UiMode::new);
+        LAZY.put("textservices", Services.TextServices::new);
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("uri_grants", new UriGrants());
-        SERVICES.put("overlay", new Services.Overlays());
+        LAZY.put("overlay", Services.Overlays::new);
         SERVICES.put("appops", appOps = new AppOps());
-        SERVICES.put("shortcut", new Services.Shortcuts());
+        LAZY.put("shortcut", Services.Shortcuts::new);
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
         SERVICES.put("jobscheduler", new Jobs());
-        SERVICES.put("appwidget", new Scheduling.Widgets());
-        SERVICES.put("search", new Services.Search());
-        SERVICES.put("input", Input.start());
+        LAZY.put("appwidget", Scheduling.Widgets::new);
+        LAZY.put("search", Services.Search::new);
+        LAZY.put("input", Input::start);
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
-        SERVICES.put("webviewupdate", new Services.WebViewUpdate());
-        SERVICES.put("power", new Services.Power());
-        SERVICES.put("thermalservice", new Services.Thermal());
-        SERVICES.put("safety_center", new Services.SafetyCenter());
-        SERVICES.put("batteryproperties", new Services.BatteryProperties());
-        SERVICES.put("batterystats", new Services.BatteryStats());
+        LAZY.put("webviewupdate", Services.WebViewUpdate::new);
+        LAZY.put("power", Services.Power::new);
+        LAZY.put("thermalservice", Services.Thermal::new);
+        LAZY.put("safety_center", Services.SafetyCenter::new);
+        LAZY.put("batteryproperties", Services.BatteryProperties::new);
+        LAZY.put("batterystats", Services.BatteryStats::new);
         LAZY.put("connectivity", Connectivity::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
         LAZY.put("platform_compat", Services.Compat::new);
@@ -331,7 +331,7 @@ final class Broker {
         LAZY.put(Bluetooth.SERVICE, () -> HostHardware.bluez() ? new Bluetooth() : null);
         Bluetooth.Events.put(EVENTS);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
-        SERVICES.put("account", new Services.Accounts());
+        LAZY.put("account", Services.Accounts::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
@@ -343,18 +343,12 @@ final class Broker {
         Am.settings = SettingsStore.create(ctx);
         Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
-        try {
-            Class.forName("com.android.server.am.ActivityManagerService");
-            D.log("broker: services.jar ActivityManagerService loaded and initialized");
-        } catch (Throwable e) {
-            Am.useAms = false;
-            D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
-        }
         boolean boot = Schedule.restore();
+        Dexopt.start();
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
-        BroadcastQueue.stoppedAtBoot = pm.byName.values().stream().filter(k -> !k.started).map(k -> k.name).toArray(String[]::new);
+        BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
         Autostart.start();
