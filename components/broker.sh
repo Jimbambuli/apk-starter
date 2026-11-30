@@ -72,6 +72,14 @@ build() {
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
     $(pkg-config --cflags libavformat libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c $W/camera_metadata.o \
     -l:libpipewire-0.3.so.0 $(pkg-config --libs libavformat libavcodec libswscale libavutil) -lpthread
+  # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
+  # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
+  local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
+  cp $R/broker/jni/{audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,audio_stream.h,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
+  for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
+      libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
+    cp -rL ${d#*:} $FS/inc/${d%%:*}; done
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
   # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audio/libwegc_media (registered when the app starts)

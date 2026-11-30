@@ -1,0 +1,41 @@
+#!/bin/bash
+# test-starter.sh TREE OUTDIR APK : in a private headless KWin session the Flatpak's command line (apk-starter) starts
+#   the broker and the starter app; the starter installs APK picked in DocumentsUI (LANG de_CH, as runtime S1's probe);
+#   a second instance of the command line starts the installed app through the running broker. OUTDIR/summary.txt
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$(readlink -f $3); F=$(cd $(dirname $0) && pwd -P)
+RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null
+mkdir -p $RUN/xdg $RUN/home/.config $O/hooks; chmod 700 $RUN/xdg; rm -f $O/*.log $O/shot-*.png $O/drive*.txt
+export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
+export XDG_CACHE_HOME=$RUN/home/.cache LANG=de_CH.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks
+mkdir -p $WEGC_HOME/run/storage/Download; cp $APK $WEGC_HOME/run/storage/Download/
+PKG=${FP_PKG:-com.marktka.calculatorYou}
+cat > $RUN/inner.sh <<IN
+KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 &
+KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
+export WAYLAND_DISPLAY=wegc
+python3 -I $T/broker/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 & NP=\$!
+CLI="env FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh"
+APPS=$WEGC_HOME/run/apps ST=io.github.jimbambuli.apkstarter B=$WEGC_HOME/broker.log
+drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O \$APPS/\$p.log $O/hooks $T/own/bin/fakein \$p "\$@"; }
+waitlog() { for i in \$(seq \$(( \${3:-60} * 10 ))); do grep -qaE "\$2" "\$1" 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2 in \$1"; return 1; }
+s=\$(date +%s%N); \$CLI > $O/cli-start.txt 2>&1 & CP=\$!
+waitlog \$APPS/\$ST.log 'TIME first_frame' 120; echo "starter_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" > $O/times.txt; sleep 4
+drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documentsui shot:2-dateiwahl "click:Root-Verzeichnis anzeigen" wait:2 \
+  "click:Interner Speicher" wait:4 "dclick:Download" wait:4 shot:3-download "dclick:${APK##*/}" > $O/drive1.txt 2>&1
+waitlog \$B "installed $PKG uid" 60
+drive \$ST wait:3 shot:4-installiert dump > $O/drive2.txt 2>&1
+\$CLI list > $O/list.txt 2>&1
+s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
+waitlog \$APPS/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
+spectacle -b -n -f -o $O/shot-5-gestartet.png > /dev/null 2>&1
+kill \$CP; wait \$CP; kill \$KP \$NP; wait
+IN
+nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
+B=$WEGC_HOME/broker.log; R=$O/summary.txt; : > $R; ok=0
+chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1; fi; }
+chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/io.github.jimbambuli.apkstarter.log"
+chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
+chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
+chk "listed by a second instance" "grep -q '^$PKG ' $O/list.txt"
+chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/$PKG.log"
+cat $R $O/times.txt; [ $ok = 0 ]
