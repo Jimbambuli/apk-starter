@@ -11,7 +11,7 @@ unset WEGC_A WEGC_S WEGC_B WEGC_J WEGC_N WEGC_BIO WEGC_DGT WEGC_TREE WEGC_BOX WE
 SB=$WEGC_SYSTEM_BUS PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE
 D="$WEGC_RUN $WEGC_REG"   # in one mount, as in the app's own data dir (box-flatpak.sh makes hard links between them)
 [ -n "$WEGC_REG" ] && [ "$(dirname "$WEGC_RUN")" = "$(dirname "$WEGC_REG")" ] && D=$(dirname "$WEGC_REG")
-for p in $D "$WEGC_OUT" "$WEGC_DESKTOP_DATA" "$WEGC_HOME" $FP_FILESYSTEMS; do [ -d "$p" ] && a+=("--filesystem=$p"); done
+for p in $D "$WEGC_OUT" "$WEGC_DESKTOP_DATA" "$WEGC_HOME" "$WEGC_DEXOPT" $FP_FILESYSTEMS; do [ -d "$p" ] && a+=("--filesystem=$p"); done
 [ -n "$SB" ] && export DBUS_SYSTEM_BUS_ADDRESS=$SB
 [ -n "$PS" ] && export PULSE_SERVER=unix:$PS
 has() { dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:$1 2>/dev/null | grep -q 'boolean true'; }
