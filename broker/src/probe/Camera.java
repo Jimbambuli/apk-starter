@@ -1084,6 +1084,8 @@ final class Camera {
             android.opengl.GLES20.glVertexAttribPointer(loc, 2, android.opengl.GLES20.GL_FLOAT, false, 0, quad);
             android.opengl.GLES20.glDrawArrays(android.opengl.GLES20.GL_TRIANGLE_STRIP, 0, 4);
             boolean ok = android.opengl.EGL14.eglSwapBuffers(dpy, es);
+            // not current on the stream's thread between frames: release() may destroy the surface for good, another camera draws there next
+            android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
             if (frames++ == 0) D.log("app: camera preview into a SurfaceView by GL: " + w[0] + "x" + h[0] + " swap " + ok);
             return ok;
         }
