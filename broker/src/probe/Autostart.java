@@ -19,25 +19,23 @@ import java.util.concurrent.TimeUnit;
  * alarm or a job of a package that gets BOOT_COMPLETED, where Android's apps set theirs again; it has to stand for DELAY_MS
  * (a job that runs at once needs no session start). The entry goes when the broker ends because nothing is left.
  * WEGC_AUTOSTART: the desktop's autostart directory, or "portal" (a Flatpak: the Background portal, first asked when the
- * first reason is there, never again after a no); unset: none.
+ * first reason is there, never again after a no); unset: none. Persisted jobs come back by themselves (Schedule).
  */
 final class Autostart {
     static final long DELAY_MS = 10000;
     static final String ITF = "org.freedesktop.portal.Background";
     private static final String MODE = System.getenv("WEGC_AUTOSTART");
     private static final boolean PORTAL = "portal".equals(MODE);
-    private static final Path SYS = Paths.get("/data/system"), STANDS = SYS.resolve("stands"), ENTRY = SYS.resolve("autostart-entry"), REFUSED = SYS.resolve("autostart-refused");
-    /** The last broker ended (the session, the machine, stop, a new version) while something stood. */
-    static volatile boolean interrupted;
-    private static boolean on, checking, asked;   // this class; asked: by this broker
+    private static final Path SYS = Paths.get("/data/system"), ENTRY = SYS.resolve("autostart-entry"), REFUSED = SYS.resolve("autostart-refused");
+    private static boolean checking, asked;   // this class; asked: by this broker
 
     static void start() {
-        interrupted = on = Files.exists(STANDS);
-        if (on || System.getenv("WEGC_BOOT") != null) BroadcastQueue.bootCompleted();   // perhaps no window will be idle
+        if (Files.exists(ENTRY) || System.getenv("WEGC_BOOT") != null) BroadcastQueue.bootCompleted();   // perhaps no window will be idle
     }
 
     static boolean stands() {
         Set<String> p = new HashSet<>();
+        if (((Jobs) Broker.SERVICES.get("jobscheduler")).persisted()) return true;
         ((Scheduling.Alarms) Broker.SERVICES.get("alarm")).packages(p);
         ((Jobs) Broker.SERVICES.get("jobscheduler")).packages(p);
         for (String n : p) {
@@ -50,22 +48,18 @@ final class Autostart {
 
     /** An alarm or a job was set. */
     static synchronized void changed() {
-        if (checking || on && (asked || Files.exists(ENTRY))) return;
+        if (checking || asked || Files.exists(ENTRY)) return;
         checking = true;
         Scheduling.TIMER.schedule(() -> {
             boolean s = stands();
-            boolean ask;
-            synchronized (Autostart.class) { checking = false; if (!s) return; ask = !asked && !Files.exists(ENTRY); on = asked = true; }
-            mark(STANDS, true);
-            if (ask) new Thread(() -> set(true), "autostart").start();   // D-Bus may be slow
+            synchronized (Autostart.class) { checking = false; if (!s) return; asked = true; }
+            new Thread(() -> set(true), "autostart").start();   // D-Bus may be slow
         }, DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
     /** The broker ends. */
     static void ending() {
-        if (stands()) return;   // a new version takes over (Life.leave)
-        mark(STANDS, false);
-        if (Files.exists(ENTRY)) set(false);
+        if (Files.exists(ENTRY) && !stands()) set(false);   // stands: a new version takes over (Life.leave)
     }
 
     private static void mark(Path p, boolean v) {
