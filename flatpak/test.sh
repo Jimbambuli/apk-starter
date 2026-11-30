@@ -9,6 +9,8 @@
 #   iso      isolated processes: what they reach (broker/iso.sh; with Landlock if this kernel has it)
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
+#   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
+#   texture  TextureView/SurfaceTexture (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
@@ -33,6 +35,8 @@ for c in "$@"; do case $c in
   iso) ISO_MODES=kernel bash $G/iso.sh $T $O/iso > $O/iso.txt 2>&1; res $? iso;;
   camera) bash $F/camera.sh $T $O/camera > $O/camera.txt 2>&1; res $? camera;;
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
+  bt) bash $G/bt.sh $T $O/bt > $O/bt.txt 2>&1; res $? bt;;
+  texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
   starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
