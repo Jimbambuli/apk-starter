@@ -12,6 +12,7 @@ public interface IUserManager extends IInterface {
     String getProfileType(int userId) throws RemoteException;
     int[] getProfileIds(int userId, boolean enabledOnly) throws RemoteException;
     boolean isQuietModeEnabled(int userId) throws RemoteException;
+    boolean isRestricted(int userId) throws RemoteException;
     android.content.pm.UserProperties getUserPropertiesCopy(int userId) throws RemoteException;
     java.util.List<android.content.pm.UserInfo> getProfiles(int userId, boolean enabledOnly) throws RemoteException;
     abstract class Stub extends Binder implements IUserManager {
