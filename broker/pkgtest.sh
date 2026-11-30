@@ -1,7 +1,8 @@
 # Smoke test "pkg" (sourced by pkg.sh, run with LANG=de_CH.UTF-8): the command line installs the split test app as one
 # session (base + language split; the base alone is refused: it requires its splits), lists it, writes its desktop
 # entry (Name and Name[de], icon); the entry's Exec starts it (label from the split, the desktop's language); the
-# command line uninstalls it (entry, icon, data gone). Results in $O/summary.txt.
+# command line uninstalls it (entry, icon, data gone). The shell's debugging commands on the running app (apk-starter
+# shell: dumpsys activity top, cmd window dump-visible-window-views, input). Results in $O/summary.txt.
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.org.wegc.split.desktop
@@ -14,6 +15,10 @@ desktop_exec org.wegc.split > $O/start.txt 2>&1
 waitlog $APPS/org.wegc.split.log 'TIME first_frame' 90 > /dev/null
 waitlog $APPS/org.wegc.split.log 'SPLIT label' 10 > /dev/null
 spectacle -b -n -f -o $O/shot-split.png > /dev/null 2>&1
+$CLI shell dumpsys activity top > $O/top.txt 2>&1
+$CLI shell cmd window dump-visible-window-views > $O/views.zip 2> $O/views.err
+$CLI shell input tap 10 12 > $O/input.txt 2>&1; $CLI shell input keyevent A >> $O/input.txt 2>&1
+waitlog $APPS/org.wegc.split.log 'INPUT device .*KEYCODE_A' 10 > /dev/null; cp $APPS/org.wegc.split.log $O/app-shell.log 2>/dev/null
 cp $APPS/org.wegc.split.log $O/app.log 2>/dev/null
 $CLI uninstall org.wegc.split > $O/uninstall.txt 2>&1
 $CLI list > $O/list-after.txt 2>&1
@@ -25,6 +30,9 @@ chk "desktop entry: Name, Name[de] from the split, Exec start, StartupWMClass" "
 chk "icon written (PNG)" "grep -qx 'Icon=io.github.Jimbambuli.ApkStarter.org.wegc.split' $O/entry.desktop && head -c 8 $O/icon.png | grep -q PNG"
 chk "started by the entry: first frame" "grep -q 'TIME first_frame' $O/app.log"
 chk "label from the language split, desktop language de-CH" "grep -q 'SPLIT label Teilungstest locale \[de_CH.*splits \[config.de\]' $O/app.log"
+chk "shell: dumpsys activity top (the app's own dump, view hierarchy)" "grep -q '^  ACTIVITY org.wegc.split/' $O/top.txt && grep -q 'View Hierarchy:' $O/top.txt"
+chk "shell: cmd window dump-visible-window-views (encoded views of its window)" "unzip -l $O/views.zip | grep -q ' org.wegc.split/' && unzip -p $O/views.zip | grep -qa DecorView"
+chk "shell: input tap/keyevent reach the app's window" "grep -q 'INPUT device 0 -> 1(toplevel.*ACTION_DOWN.*x\\[0\\]=10.0, y\\[0\\]=12.0' $O/app-shell.log && grep -q 'INPUT device .*KEYCODE_A' $O/app-shell.log"
 chk "uninstalled" "grep -qx Success $O/uninstall.txt && ! grep -q '^org.wegc.split ' $O/list-after.txt"
 chk "entry, icon and data removed" "[ ! -e $E ] && [ ! -e $I ] && [ ! -e $APPS/org.wegc.split ]"
 } > $O/summary.txt

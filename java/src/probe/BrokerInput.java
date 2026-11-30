@@ -28,10 +28,33 @@ final class BrokerInput {
         }
     };
 
+    static WindowLayer.Wnd touchTarget;   // the window of the current touch gesture (from its ACTION_DOWN)
+
     static void dispatch(InputEvent e) {
         WindowLayer.Wnd w = WindowLayer.focused;
+        // touches (the shell's `input tap`): as InputDispatcher, to the window at the point in the focused task, in that
+        // window's coordinates (the event's are the task's: its toplevel is the display stand-in), the whole gesture
+        if (e instanceof android.view.MotionEvent && ((android.view.MotionEvent) e).isFromSource(InputDevice.SOURCE_CLASS_POINTER) && w != null) {
+            android.view.MotionEvent m = (android.view.MotionEvent) e;
+            if (m.getActionMasked() == android.view.MotionEvent.ACTION_DOWN || touchTarget == null) touchTarget = touched(w.task, m.getX(), m.getY());
+            w = touchTarget;
+            if (m.getActionMasked() == android.view.MotionEvent.ACTION_UP || m.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) touchTarget = null;
+            if (w != null) m.offsetLocation(-w.frame.left, -w.frame.top);
+        }
         A3.log("INPUT device " + e.getDeviceId() + " -> " + (w == null ? "no focused window" : w.name()) + ": " + e);
         if (w != null && w.vri != null) w.vri.dispatchInputEvent(e);
+    }
+
+    /** The top-most touchable window of the task at x, y (task pixels), or a touch-modal one above it (it gets the
+     *  touches outside its frame too, as without FLAG_NOT_TOUCH_MODAL on Android). */
+    static WindowLayer.Wnd touched(WindowLayer.Task t, float x, float y) {
+        for (int i = t.stack.size() - 1; i >= 0; i--) {
+            WindowLayer.Wnd w = t.stack.get(i);
+            int f = w.attrs.flags;
+            if (!w.visible || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
+            if (w.frame.contains((int) x, (int) y) || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0) return w;
+        }
+        return t.root;
     }
 
     /** probe.D, after the broker connection: its "input" service. */

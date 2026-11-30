@@ -4,6 +4,7 @@ public interface IInputManager extends android.os.IInterface {
     int[] getInputDeviceIds() throws android.os.RemoteException;
     boolean hasKeys(int deviceId, int sourceMask, int[] keyCodes, boolean[] keyExists) throws android.os.RemoteException;
     void registerInputDevicesChangedListener(IInputDevicesChangedListener listener) throws android.os.RemoteException;
+    boolean injectInputEvent(android.view.InputEvent ev, int mode) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements IInputManager {
         public Stub() {}
         public Stub(android.os.PermissionEnforcer e) {}

@@ -76,6 +76,17 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         listeners.add(l);
     }
 
+    /** InputManagerService.injectInputEvent (the shell's `input`; INJECT_EVENTS: shell and system uids): to the
+     *  focused window as the reader's events. The window's coordinates are the display's here (an app window is its
+     *  own display stand-in). Modes are not waited for: delivery is oneway. */
+    public boolean injectInputEvent(InputEvent e, int mode) {
+        int u = Binder.getCallingUid();
+        if (u != android.os.Process.SHELL_UID && u != android.os.Process.SYSTEM_UID && u != android.os.Process.ROOT_UID)
+            throw new SecurityException("Injecting input events requires the caller (uid " + u + ") to have the INJECT_EVENTS permission.");
+        deliver(e);
+        return true;
+    }
+
     // ---- from libwegc_input (reader thread)
     static android.view.KeyCharacterMap kcm(byte[] b) {
         Parcel p = Parcel.obtain();

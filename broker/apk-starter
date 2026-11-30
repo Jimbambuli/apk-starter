@@ -6,6 +6,7 @@
 #        apk-starter install FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
 #        apk-starter list | uninstall PACKAGE | stop (end the broker and its apps) | debug [PACKAGE]
+#        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
 # The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
 # PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), the camera (WEGC_PIPEWIRE:
@@ -85,6 +86,7 @@ case $1 in
     sizes=(); for p in "${parts[@]}"; do sizes+=($(stat -c %s "$p")); done
     cat "${parts[@]}" | cmd install "${sizes[@]}";;
   uninstall) start_broker; cmd uninstall "$2";;
+  shell) start_broker; shift; cmd "$@";;
   list) start_broker; cmd list;;
   stop)
     if running; then pkill -f "probe.D broker /data/app $W/run/sock" || true   # its apps end with it (box.sh)
@@ -95,5 +97,5 @@ case $1 in
     echo "apps: logs in $W/run/apps/PACKAGE.log; data in $W/run/apps/PACKAGE/"
     [ -n "$2" ] && [ -f $W/run/apps/$2.log ] && { echo "--- $W/run/apps/$2.log (end)"; tail -20 $W/run/apps/$2.log; }
     echo "more detail: Debug in the starter app's settings of the app; recordings for a report: apk-starter-debug";;
-  *) sed -n '5,9p' "$0" | sed 's/^# \?//'; exit 2;;
+  *) sed -n '5,10p' "$0" | sed 's/^# \?//'; exit 2;;
 esac

@@ -18,6 +18,10 @@ import java.util.concurrent.TimeUnit;
  *   install SIZE...   the APK parts one after the other on stdin (as `pm install -S SIZE`), one session: base + splits
  *   uninstall PACKAGE | list | start PACKAGE
  * Prints Success / Failure [MESSAGE] as pm does; exit code 0 on success.
+ * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
+ *   dumpsys SERVICE [ARGS]   Binder.dump of the broker's service (e.g. activity top, window windows)
+ *   cmd SERVICE ARGS...      Binder.shellCommand of the broker's service (e.g. window dump-visible-window-views)
+ *   input tap X Y | input swipe X1 Y1 X2 Y2 [MS] | input keyevent KEY...   InputManager.injectInputEvent (InputShellCommand)
  */
 final class Shell {
     static void log(String s) { System.out.println(s); System.out.flush(); }
@@ -88,9 +92,67 @@ final class Shell {
                 log(r >= 0 ? "Starting: " + launch.getComponent().flattenToShortString() : "Error: startActivity " + r);
                 return r >= 0 ? 0 : 1;
             }
+            case "dumpsys": case "cmd": {
+                // the broker's own service list (this process's ServiceManager answers "window" with a local stand-in)
+                android.os.IBinder b = a.length < 2 ? null : D.brokerSm.checkService(a[1]);
+                if (b == null) { log("Can't find service: " + (a.length < 2 ? "" : a[1])); return 1; }
+                String[] args = java.util.Arrays.copyOfRange(a, 2, a.length);
+                if (a[0].equals("dumpsys")) { b.dump(java.io.FileDescriptor.out, args); return 0; }
+                final int[] res = {-1};
+                java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                b.shellCommand(java.io.FileDescriptor.in, java.io.FileDescriptor.out, java.io.FileDescriptor.err, args, null,
+                        new android.os.ResultReceiver(null) { @Override protected void onReceiveResult(int code, android.os.Bundle d) { res[0] = code; done.countDown(); } });
+                done.await(60, TimeUnit.SECONDS);
+                return res[0];
+            }
+            case "input": return input(a);
             default:
-                log("usage: install SIZE... (APKs on stdin) | uninstall PACKAGE | list | start PACKAGE");
+                log("usage: install SIZE... (APKs on stdin) | uninstall PACKAGE | list | start PACKAGE | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
                 return 2;
         }
+    }
+
+    /** As InputShellCommand (touchscreen taps/swipes, key events), injected with INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH. */
+    static int input(String[] a) throws Exception {
+        android.hardware.input.IInputManager im = android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input"));
+        String c = a.length < 2 ? "" : a[1];
+        long now = android.os.SystemClock.uptimeMillis();
+        switch (c) {
+            case "tap": case "swipe": {
+                float x1 = Float.parseFloat(a[2]), y1 = Float.parseFloat(a[3]);
+                float x2 = c.equals("tap") ? x1 : Float.parseFloat(a[4]), y2 = c.equals("tap") ? y1 : Float.parseFloat(a[5]);
+                long ms = c.equals("tap") ? 0 : a.length > 6 ? Long.parseLong(a[6]) : 300;
+                motion(im, android.view.MotionEvent.ACTION_DOWN, now, now, x1, y1);
+                for (long t = now + 10; t < now + ms; t += 10) { Thread.sleep(10); float f = (t - now) / (float) ms;
+                    motion(im, android.view.MotionEvent.ACTION_MOVE, now, t, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f); }
+                motion(im, android.view.MotionEvent.ACTION_UP, now, now + ms, x2, y2);
+                return 0;
+            }
+            case "keyevent":
+                for (int i = 2; i < a.length; i++) {
+                    int k = a[i].matches("\\d+") ? Integer.parseInt(a[i]) : android.view.KeyEvent.keyCodeFromString(a[i]);
+                    if (k == android.view.KeyEvent.KEYCODE_UNKNOWN) { log("Error: unknown key " + a[i]); return 1; }
+                    for (int act : new int[] {android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP}) {
+                        long t = android.os.SystemClock.uptimeMillis();
+                        im.injectInputEvent(new android.view.KeyEvent(t, t, act, k, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0,
+                                android.view.InputDevice.SOURCE_KEYBOARD), 2);
+                    }
+                }
+                return 0;
+            default:
+                log("usage: input tap X Y | input swipe X1 Y1 X2 Y2 [MS] | input keyevent KEY...");
+                return 2;
+        }
+    }
+
+    static void motion(android.hardware.input.IInputManager im, int action, long down, long t, float x, float y) throws Exception {
+        android.view.MotionEvent.PointerProperties[] pp = {new android.view.MotionEvent.PointerProperties()};
+        pp[0].id = 0; pp[0].toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+        android.view.MotionEvent.PointerCoords[] pc = {new android.view.MotionEvent.PointerCoords()};
+        pc[0].x = x; pc[0].y = y; pc[0].pressure = 1f; pc[0].size = 1f;
+        android.view.MotionEvent e = android.view.MotionEvent.obtain(down, t, action, 1, pp, pc, 0, 0, 1f, 1f, 0, 0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        im.injectInputEvent(e, 2);   // InputEventInjectionSync.WAIT_FOR_FINISHED
+        e.recycle();
     }
 }
