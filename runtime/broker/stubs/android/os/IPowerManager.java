@@ -15,8 +15,10 @@ public interface IPowerManager extends android.os.IInterface {
     PowerSaveState getPowerSaveState(int serviceType) throws RemoteException;
     boolean isDeviceIdleMode() throws RemoteException;
     boolean isLightDeviceIdleMode() throws RemoteException;
+    void shutdown(boolean confirm, String reason, boolean wait) throws RemoteException;
     abstract class Stub extends android.os.Binder implements IPowerManager {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
+        public static IPowerManager asInterface(android.os.IBinder obj) { throw new RuntimeException("stub"); }
     }
 }

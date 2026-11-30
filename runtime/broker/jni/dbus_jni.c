@@ -267,8 +267,9 @@ static void nWatch(JNIEnv* e, jclass c, jlong d, jint id, jstring jname, jboolea
 // ---- exported objects (method calls; property access comes as org.freedesktop.DBus.Properties Get/GetAll/Set calls)
 static void methodCb(GDBusConnection* d, const char* sender, const char* path, const char* itf, const char* m, GVariant* p, GDBusMethodInvocation* inv, gpointer id) {
   JNIEnv* e = env();
+  GUnixFDList* fds = g_dbus_message_get_unix_fd_list(g_dbus_method_invocation_get_message(inv));
   (*e)->PushLocalFrame(e, 16);
-  (*e)->CallStaticVoidMethod(e, cDbus, onCall, (jint) GPOINTER_TO_INT(id), (jlong) inv, str(e, path), str(e, itf), str(e, m), toJava(e, p, NULL));
+  (*e)->CallStaticVoidMethod(e, cDbus, onCall, (jint) GPOINTER_TO_INT(id), (jlong) inv, str(e, path), str(e, itf), str(e, m), toJava(e, p, fds));
   check(e);
   (*e)->PopLocalFrame(e, NULL);
 }
@@ -285,6 +286,7 @@ static jint nExport(JNIEnv* e, jclass c, jlong d, jint id, jstring jpath, jstrin
   if (err) throwErr(e, err);
   return last;
 }
+static void nUnexport(JNIEnv* e, jclass c, jlong d, jint reg) { g_dbus_connection_unregister_object((GDBusConnection*) d, reg); }
 static void nReply(JNIEnv* e, jclass c, jlong inv, jstring sig, jobjectArray args) {
   g_dbus_method_invocation_return_value((GDBusMethodInvocation*) inv, params(e, sig, args));
 }
@@ -331,7 +333,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* v, void* r) {
     {"nCall", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;I)Ljava/lang/Object;", nCall},
     {"nSubscribe", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", nSubscribe},
     {"nUnsubscribe", "(JI)V", nUnsubscribe}, {"nWatch", "(JILjava/lang/String;Z)V", nWatch},
-    {"nExport", "(JILjava/lang/String;Ljava/lang/String;)I", nExport}, {"nReply", "(JLjava/lang/String;[Ljava/lang/Object;)V", nReply},
+    {"nExport", "(JILjava/lang/String;Ljava/lang/String;)I", nExport}, {"nUnexport", "(JI)V", nUnexport}, {"nReply", "(JLjava/lang/String;[Ljava/lang/Object;)V", nReply},
     {"nError", "(JLjava/lang/String;Ljava/lang/String;)V", nError},
     {"nEmit", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", nEmit}};
   return (*e)->RegisterNatives(e, cDbus, M, sizeof M / sizeof *M) ? JNI_ERR : JNI_VERSION_1_6;

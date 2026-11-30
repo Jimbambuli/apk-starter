@@ -39,6 +39,7 @@ public class Main extends Activity {
             case "net": net(); break;
             case "svc": startService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Svc"))); break;
             case "alarm": alarm(40000); break;
+            case "job": Job.set(this); break;
             case "finish": new Handler().postDelayed(this::finish, 500); break;
             default: break;
         }
