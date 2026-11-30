@@ -39,9 +39,9 @@ final class Am {
         int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
         // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
         // with the code, the process name for bindApplication (proc is then a unique key)
-        android.content.pm.ApplicationInfo appInfo; String codePkg, procName;
-        Process process;
-        Zygote.Z zygote;       // the app's zygote it was forked from (null: started on its own, box.sh app/isolated)
+        android.content.pm.ApplicationInfo appInfo; String codePkg, procName, preload;   // preload: ZygotePreload class (useAppZygote)
+        Zygote.Z zygote;       // the app's zygote it is forked from (null: not asked yet)
+        volatile boolean killed;   // not wanted any more (Zygote.kill)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
@@ -218,7 +218,7 @@ final class Am {
                 D.log("broker: attachApplication seq " + seq + " from pid " + pid + " uid " + uid + " (cleared: uid "
                         + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ")");
                 if (s == null || s.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
-                if (s.zygote != null && s.codePkg != null) new File(Zygote.dir(s.zygote.uid) + "/iso/" + uid + ".sock").delete();   // connected: no one else
+                if (s.codePkg != null) new File(Zygote.dir(s.zygote.uid) + "/iso/" + uid + ".sock").delete();   // connected: no one else
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
                 Configuration cfg = config();
@@ -632,9 +632,10 @@ final class Am {
                     s = new Start();
                     s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = r.pkg; s.proc = key; s.procName = r.proc;
                     s.uid = NEXT_ISOLATED.getAndIncrement(); s.appInfo = r.si.applicationInfo; s.codePkg = r.si.packageName;
+                    if ((r.si.flags & android.content.pm.ServiceInfo.FLAG_USE_APP_ZYGOTE) != 0) s.preload = r.si.applicationInfo.zygotePreloadName;
                     ISOLATED_OWNER.put(s.uid, r.si.applicationInfo.uid);
                     PENDING.put(s.seq, s); STARTING.put(key, s);
-                    try { if (!Zygote.on()) Broker.serveUid(s.uid); startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                    startProcess(s);
                     D.log("broker: isolated process " + r.proc + " uid " + s.uid + " for " + r.name.flattenToShortString()
                             + " (code " + s.codePkg + ", seq " + s.seq + ")");
                 }
@@ -654,11 +655,10 @@ final class Am {
             for (Start x : STARTED.values()) if (x.proc.equals(key)) s = x;
             if (s != null) STARTED.remove(s.seq);
         }
-        if (s != null && s.zygote != null) { Zygote.kill(s); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
-        else if (s != null && s.process != null) { s.process.destroy(); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
+        if (s != null) { Zygote.kill(s); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
     }
     static final Map<Long, Start> STARTED = new ConcurrentHashMap<>();   // isolated processes (to end them)
-    /** Every process started for a package (app and isolated), to end them all (forceStop). */
+    /** The zygotes started for a package; all its processes end with them (forceStop). */
     static final Map<String, java.util.List<Process>> OF_PACKAGE = new ConcurrentHashMap<>();
 
     /**
@@ -828,7 +828,7 @@ final class Am {
             if (PROCS.containsKey(s.proc) || STARTING.containsKey(s.proc)) where = "process " + s.proc;
             else {   // a new process with this activity (attachApplication launches it)
                 PENDING.put(s.seq, s); STARTING.put(s.proc, s);
-                try { startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+                startProcess(s);
                 where = "new process seq " + s.seq;
                 if (started != null) started[1] = s;
                 s = null;
@@ -839,66 +839,16 @@ final class Am {
         return ActivityManager.START_SUCCESS;
     }
 
-    /** Pids of app processes: each app has its own pid namespace (it does not see the host's processes) in which it is
-     *  this process (unique, as Android pids are). Never the broker's own pid (checkComponentPermission: MY_PID).
-     *  In a Flatpak small pids: there an app reaches its pid by using up the ones below it (box-flatpak.sh, pidburn). */
-    static final java.util.concurrent.atomic.AtomicInteger NEXT_PID = new java.util.concurrent.atomic.AtomicInteger(
-            new File("/.flatpak-info").exists() ? 100 : 4000);
-    static int nextPid() {
-        int p;
-        while ((p = NEXT_PID.getAndIncrement()) == android.os.Process.myPid()) {}
-        return p;
-    }
-
     /** Starts app processes: the parent-death signal of an app sandbox (box.sh) refers to the thread that forked it. */
     static final java.util.concurrent.ExecutorService LAUNCHER =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "process-launcher"));
 
-    /** New app process: forked from the app's zygote (probe.Zygote), else its own sandbox with the app's uid, its socket
-     *  and data dir, own pid namespace (broker/box.sh app). */
-    static void startProcess(Start s) throws java.io.IOException {
-        String run = System.getenv("WEGC_RUN");
-        s.pid = nextPid();
-        if (Zygote.on()) {
-            Zygote.fork(s, s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name);
-            if (s.codePkg != null) STARTED.put(s.seq, s);
-            return;
-        }
-        ProcessBuilder pb = s.codePkg != null
-                ? new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "isolated", s.codePkg,
-                        String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid))
-                : new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "app", s.pkg.name,
-                        String.valueOf(s.uid), String.valueOf(s.seq), String.valueOf(s.pid));
-        // network only with INTERNET (as the inet group on Android); used by the Flatpak sub-sandbox (box-flatpak.sh)
-        if (s.codePkg == null && s.pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
-        else pb.environment().remove("WEGC_APP_NET");
-        String logName = s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name;   // isolated: own log next to the app's
-        // appended: a package's second process (e.g. a crash reporter) must not overwrite the first one's log
-        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + logName + ".log")));
-        // the app's Wayland connection through the broker's proxy, so the broker sees the keyboard focus itself (WlFocus)
-        long[] wl = new long[1];
-        String wd = s.codePkg == null ? WlFocus.start(s.uid, s.pid, wl) : null;
-        if (wd != null) pb.environment().put("WAYLAND_DISPLAY", wd);
-        // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
-        // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
-        if (s.codePkg == null && s.pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
-        else pb.environment().remove("WEGC_ALL_APKS");
-        try {
-            s.process = LAUNCHER.submit(() -> pb.start()).get();
-            OF_PACKAGE.computeIfAbsent(s.pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(s.process);
-            // the end of the process (libcore's Process has no onExit): no new Wayland connections, records cleaned up
-            Process pr = s.process;
-            Thread t = new Thread(() -> {
-                int code;
-                try { code = pr.waitFor(); } catch (InterruptedException e) { return; }
-                if (wl[0] != 0) WlFocus.stop(wl[0]);
-                processDied(s, code);
-            }, "process-end-" + s.pid);
-            t.setDaemon(true); t.start();
-            if (s.codePkg != null) STARTED.put(s.seq, s);
-        }
-        catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
-        catch (java.util.concurrent.ExecutionException e) { throw new java.io.IOException(e.getCause()); }
+    /** New app process, forked from the app's zygote (probe.Zygote). Its pid is that of the app's own pid namespace (it does
+     *  not see the host's processes), unique among the apps as Android pids are and never the broker's own
+     *  (checkComponentPermission: MY_PID); known once it is forked. */
+    static void startProcess(Start s) {
+        if (s.codePkg != null) STARTED.put(s.seq, s);
+        Zygote.fork(s, s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name);   // isolated: own log next to the app's
     }
 
     /**
@@ -915,8 +865,6 @@ final class Am {
             }
             STARTING.remove(s.proc, s); PENDING.remove(s.seq);
             TOKENS.values().removeIf(x -> { boolean m = x == s || (x.uid == s.uid && x.proc.equals(s.proc)); if (m) gone.add(x); return m; });
-            java.util.List<Process> l = OF_PACKAGE.get(s.pkg.name);
-            if (l != null) l.remove(s.process);
         }
         if (ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid)) Wifi.gone(s.uid);
         s.died = true;

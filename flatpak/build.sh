@@ -6,7 +6,7 @@ set -e
 T=$(readlink -f $1); WK=$(mkdir -p $2 && readlink -f $2); BR=${3:-master}; F=$(cd $(dirname $0) && pwd -P); ID=io.github.Jimbambuli.ApkStarter
 for d in art system broker java own webview bionic digitalis data; do [ -d $T/$d ] && [ ! -L $T/$d ] || { echo "tree: $d missing or a symlink"; exit 2; }; done
 S=$WK/stage; mkdir -p $S/src
-cp $F/$ID.yml $F/$ID.metainfo.xml $S/; cp $F/src/mkroot.sh $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/wegc-box.sh $F/../broker/jni/wegcuid.c $F/../broker/jni/pidburn.c $S/src/
+cp $F/$ID.yml $F/$ID.metainfo.xml $S/; cp $F/src/mkroot.sh $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/wegc-box.sh $S/src/
 ln -sfn $T $S/tree
 t=$(date +%s)
 flatpak-builder --user --force-clean $FB_OPTS --default-branch=$BR --repo=$WK/repo --install --state-dir=$WK/state $WK/build $S/$ID.yml

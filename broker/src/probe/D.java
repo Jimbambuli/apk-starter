@@ -108,7 +108,7 @@ public final class D {
         log("am: " + stats(what, t));
     }
 
-    /** What every app process loads before it connects (in an app's zygote: before the fork, as ZygoteInit.preload). */
+    /** What every app process loads before it connects: in the app's zygote, before the fork, as ZygoteInit.preload. */
     static void appPreload() {
         // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
         try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
@@ -120,7 +120,7 @@ public final class D {
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
-    /** A new app process (box.sh app, or forked from the app's zygote after appPreload): broker as ServiceManager, then
+    /** A new app process (forked from the app's zygote after appPreload): broker as ServiceManager, then
      *  the unchanged ActivityThread.main (attachApplication ...). */
     static void app(String seq, long t0) throws Throwable {
         if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
@@ -129,7 +129,8 @@ public final class D {
             Local.uiLocal = ui.getMethod("local", String.class);
         }
         connect(1);
-        if (Zygote.seal) Zygote.nSeal();
+        if (Zygote.seal) Zygote.nSeal();   // an isolated process: from here on confined (before any foreign code)
+        Zygote.attachDebugger();
         if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
             java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
             bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
@@ -141,13 +142,14 @@ public final class D {
         // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
         java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
         ci.setAccessible(true); ci.invoke(null);
+        Zygote.preload();
         log("app: ActivityThread.main seq " + seq + " after " + ms(t0) + " ms");
         Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + seq});
     }
 
     /**
      * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
-     *        | D app SEQ (started by the broker) | D zygote UID (the app's zygote, started by the broker; probe.Zygote)
+     *        | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -157,14 +159,8 @@ public final class D {
             return;
         }
         if (a[0].equals("zygote")) {   // the app's zygote (box.sh zygote): returns in each process forked from it
-            String[] seq = Zygote.main(Integer.parseInt(a[1]), t0);
-            app(seq[0], System.nanoTime());
-            return;
-        }
-        if (a[0].equals("app")) {
-            init(false);
-            appPreload();
-            app(a[1], t0);
+            String seq = Zygote.main(a[1], Integer.parseInt(a[2]), t0);
+            app(seq, System.nanoTime());
             return;
         }
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)

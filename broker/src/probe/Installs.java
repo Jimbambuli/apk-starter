@@ -427,7 +427,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         try { pm.saveConf(); } catch (IOException e) { D.log("broker: packages.conf not written: " + e); }
         delete(new File(pm.reg, name));
         delete(new File("/data/app-lib/" + name));
-        delete(new File(System.getenv("WEGC_RUN") + "/apps/" + name));   // the app's data dirs (box.sh app)
+        delete(new File(System.getenv("WEGC_RUN") + "/apps/" + name));   // the app's data dirs (box.sh zygote)
+        delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
         new File(System.getenv("WEGC_RUN") + "/sock/" + k.uid + ".sock").delete();
         Broker.keystore.forgetUid(k.uid);
         Broker.rt.forget(name);

@@ -1,7 +1,7 @@
 /*
  * libwegc_wlfocus.so: the broker's own view of which app has the desktop's keyboard focus (InputDispatcher's focused
  * window), without believing the app. Each app process gets its Wayland connection through this proxy in the broker
- * (Am.startProcess: WAYLAND_DISPLAY = a socket of this library next to the compositor's). Bytes and file descriptors
+ * (Zygote.forkNow: WAYLAND_DISPLAY = a socket of this library next to the compositor's). Bytes and file descriptors
  * pass unchanged in both directions (one thread per direction, so a slow side never blocks the other); the proxy only
  * reads along: requests wl_display.get_registry, wl_registry.bind("wl_seat"), wl_seat.get_keyboard name the
  * connection's wl_keyboard objects, the compositor's events wl_keyboard.enter/leave tell whether the connection has the

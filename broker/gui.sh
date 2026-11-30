@@ -7,6 +7,7 @@
 #   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_EXTRA: another installed app (below).
 #   env WEGC_GUI_HELPER: command run beside the broker on the session bus (a fake desktop service; output helper.log).
 #   env WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
@@ -27,6 +28,10 @@ echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
 if [ "$WEGC_WEBVIEW" = 1 ]; then
   mkdir -p $WEGC_REG/com.android.webview; cp -a --reflink=auto $T/webview/webview.apk $WEGC_REG/com.android.webview/base.apk
   echo "com.android.webview 10050" >> $WEGC_REG/packages.conf
+fi
+# WEGC_EXTRA="APK PACKAGE UID": another app installed (not started)
+if [ -n "$WEGC_EXTRA" ]; then
+  read -r xa xp xu <<< "$WEGC_EXTRA"; mkdir -p $WEGC_REG/$xp; cp $xa $WEGC_REG/$xp/base.apk; echo "$xp $xu" >> $WEGC_REG/packages.conf
 fi
 # WEGC_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
 # dialogs: PermissionController), platform-signed as framework-res
