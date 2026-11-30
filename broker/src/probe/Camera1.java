@@ -19,8 +19,8 @@ import java.util.WeakHashMap;
 /**
  * android.hardware.Camera (the unchanged class; its natives come here, jni/camera1_jni.c) on the camera2 provider of this
  * process (Camera.Device), where Android has Camera2Client in the camera service (api1/Camera2Client, client2/Parameters):
- * the same states, parameters and messages for a fixed-focus external camera without flash and zoom (facing FRONT, so the
- * preview is mirrored, as CameraProviderManager/Camera2Client do). Opening goes through the camera service like camera2's
+ * the same states, parameters and messages for a fixed-focus camera without flash and zoom (the
+ * preview of a front camera is mirrored, as Camera2Client does). Opening goes through the camera service like camera2's
  * (CAMERA, one client per camera, uid policy). The camera streams in the preview's size; a larger picture restarts the
  * stream for the picture (Camera2Client's slow JPEG mode).
  * Not built: SurfaceTexture previews (the host has no SurfaceTexture: only the callbacks run), GPS tags, thumbnails.
@@ -82,7 +82,7 @@ final class Camera1 {
     final Object ref;   // the Camera's weak reference (postEventFromNative)
     Camera.Device dev; Camera.Hal hal; String id;
     final LinkedHashMap<String, String> params = new LinkedHashMap<>();
-    Surface preview, record, callbackSurface; int rw, rh;
+    Surface preview, texture, record, callbackSurface; int rw, rh;   // texture: preview, if it is a SurfaceTexture's
     boolean previewing, oneShot, manual, running; int displayOrientation, streamW, streamH, skip;
     boolean shoot;   // the next frame is the picture
     final ArrayDeque<byte[]> buffers = new ArrayDeque<>();
@@ -128,6 +128,17 @@ final class Camera1 {
         synchronized (this) { previewing = false; }
         dev.sink(null);
         dev.disconnect();
+        synchronized (this) { if (texture != null) texture.release(); preview = texture = null; }
+    }
+    boolean front() { return hal.facing == CameraMetadata.LENS_FACING_FRONT; }
+    /** Parameters::degToTransform. */
+    int transform() {
+        switch (displayOrientation) {
+            case 90: return front() ? Camera.FLIP_H | Camera.ROT_90 : Camera.ROT_90;
+            case 180: return front() ? Camera.FLIP_V : Camera.ROT_180;
+            case 270: return front() ? Camera.FLIP_V | Camera.ROT_90 : Camera.ROT_270;
+            default: return front() ? Camera.FLIP_H : 0;
+        }
     }
 
     // ---- Parameters::initialize
@@ -209,8 +220,11 @@ final class Camera1 {
         switch (op) {
             case "setPreviewSurface": synchronized (this) { preview = (Surface) o; } return null;
             case "setPreviewTexture":
-                if (o != null) D.log("app: camera1: no SurfaceTexture preview on this host (callbacks only)");
-                synchronized (this) { preview = null; } return null;
+                synchronized (this) {
+                    if (texture != null) texture.release();
+                    preview = texture = o != null ? new Surface((android.graphics.SurfaceTexture) o) : null;
+                }
+                return null;
             case "setPreviewCallbackSurface": synchronized (this) { callbackSurface = (Surface) o; } return null;
             case "startPreview": {
                 synchronized (this) { if (previewing) return null; previewing = true; shoot = false; }
@@ -291,9 +305,9 @@ final class Camera1 {
             byte[] jpeg = Camera.nJpeg(pw, pic[0], pic[1], q, rot);
             event(MSG_COMPRESSED, 0, 0, jpeg);
         }
-        if (pre && p != null && p.isValid()) { if (Camera.nIsEglWindow(p)) dev.gl.draw(pw, p, ts, displayOrientation, true); else Camera.nDeliver(pw, p, 90, 0, 0, ts); }
-        if (pre && cbs != null && cbs.isValid()) Camera.nDeliver(pw, cbs, 90, 0, 0, ts);
-        if (rec != null) Camera.nDeliver(pw, rec, 90, 0, 0, ts);
+        if (pre && p != null && p.isValid()) { if (Camera.nIsEglWindow(p)) dev.gl.draw(pw, p, ts, displayOrientation, front()); else Camera.nDeliverSized(pw, p, z[0], z[1], transform(), ts); }
+        if (pre && cbs != null && cbs.isValid()) Camera.nDeliver(pw, cbs, 90, 0, 0, 0, ts);
+        if (rec != null) Camera.nDeliver(pw, rec, 90, 0, 0, 0, ts);
         if (cb) {
             int need = fmt == NV21 ? z[0] * z[1] + (z[0] + 1) / 2 * ((z[1] + 1) / 2) * 2
                     : ((z[0] + 15) & ~15) * z[1] + (((((z[0] + 15) & ~15) / 2) + 15) & ~15) * z[1];

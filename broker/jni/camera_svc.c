@@ -297,7 +297,13 @@ static void on_node_param(void *data, int seq, uint32_t id, uint32_t index, uint
         }
     }
 }
-static const struct pw_node_events node_events = { PW_VERSION_NODE_EVENTS, .param = on_node_param };
+static void on_node_info(void *data, const struct pw_node_info *info) {
+    struct node *n = data;
+    if (!(info->change_mask & PW_NODE_CHANGE_MASK_PROPS)) return;
+    const char *l = info->props ? spa_dict_lookup(info->props, "api.libcamera.location") : NULL;
+    snprintf(n->location, sizeof n->location, "%s", l ? l : "");
+}
+static const struct pw_node_events node_events = { PW_VERSION_NODE_EVENTS, .info = on_node_info, .param = on_node_param };
 
 static void changed(struct cam *c) { if (c->watcher) c->change_seq = pw_core_sync(c->core, PW_ID_CORE, c->seq); }
 
@@ -394,7 +400,7 @@ static jlong pwOpen(JNIEnv *e, jclass k, jint fd, jobject watcher) {
     return (jlong)(intptr_t)c;
 }
 
-/* the cameras: "id\tserial\tname\tw h num den subtype format;..." */
+/* the cameras: "id\tserial\tname\tw h num den subtype format;...\tlocation" */
 static jobjectArray pwNodes(JNIEnv *e, jclass k, jlong h) {
     (void)k;
     struct cam *c = (struct cam *)(intptr_t)h;
@@ -412,6 +418,7 @@ static jobjectArray pwNodes(JNIEnv *e, jclass k, jlong h) {
         char *s = malloc(size); int l = snprintf(s, size, "%u\t%s\t%s\t", nd->id, nd->serial, nd->name);
         for (int m = 0; m < nd->n_modes; m++)
             l += snprintf(s + l, size - l, "%d %d %d %d %u %u;", nd->modes[m].w, nd->modes[m].h, nd->modes[m].num, nd->modes[m].den, nd->modes[m].subtype, nd->modes[m].format);
+        snprintf(s + l, size - l, "\t%s", nd->location);
         (*e)->SetObjectArrayElement(e, out, j++, (*e)->NewStringUTF(e, s));
         free(s);
     }
