@@ -1,8 +1,8 @@
 /*
  * libwegc_media: the video/codec side of an app process (Weg C layer 4 "Video: FFmpeg/VA-API as the codec layer").
  * Natives of the unchanged android.media.MediaCodec, MediaCodecList, MediaExtractor, MediaMuxer (registered by
- * JNI_OnLoad when the app starts, as libwegc_audio does for AudioTrack/MediaPlayer), and the video sink MediaPlayer
- * (libwegc_audio) uses for its picture.
+ * JNI_OnLoad when the app first uses one: audio_sys.c), and the video sink MediaPlayer
+ * (libwegc_player) uses for its picture.
  *   media_c2.c     codec component in the shape of Codec2's C2Component (config, queue work, flush, drain, output
  *                  blocks to a listener), backed by FFmpeg; video decoders use VA-API when the process has the GPU
  *   media_render.c output to an app Surface: its native EGL window (host android::Surface of the window layer) with
@@ -87,7 +87,7 @@ void rn_close(Renderer *r);
 void *surface_window(JNIEnv *e, jobject surface);   /* ANativeWindow* of an android.view.Surface (referenced), or NULL */
 void window_unref(void *anw);
 
-/* ---- video sink of MediaPlayer (libwegc_audio): decodes a stream's packets and shows them on its clock ---- */
+/* ---- video sink of MediaPlayer (libwegc_player): decodes a stream's packets and shows them on its clock ---- */
 typedef struct VideoSink VideoSink;
 typedef int64_t (*clock_fn)(void *u);   /* media time in us of the player's clock */
 VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock_fn clock, void *clock_u);

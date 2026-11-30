@@ -8,7 +8,7 @@
  * and the same shader converts YUV to RGB (BT.601/709, limited/full range from the frame). Frames wait for their
  * presentation time (MediaCodec.releaseOutputBuffer(index, timestampNs)); a few frames are read back (glReadPixels) and
  * logged, which the media smoke test checks against the test pattern.
- * Also here: VideoSink, the picture of MediaPlayer (libwegc_audio): decodes a stream's packets with a codec component
+ * Also here: VideoSink, the picture of MediaPlayer (libwegc_player): decodes a stream's packets with a codec component
  * and shows each frame when the player's clock (audio position) reaches it.
  */
 #include "media.h"

@@ -10,6 +10,7 @@
 # (another process opens it), stay (closed while the app runs), die (the app is killed), noaudio (RECORD_AUDIO denied).
 # usage: cam.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{granted,denied}/{broker.log,app.log,...}, summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2)
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER:-skiagl} LANG=C.UTF-8

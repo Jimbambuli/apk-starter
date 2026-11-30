@@ -46,6 +46,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean neverForLocation;                      // likewise
         boolean noAbi;       // has native code, none for this device
         String kept;         // uninstalled, its data kept (DELETE_KEEP_DATA): "VERSION:SIGNER,..."; p is null then
+        boolean notLoaded;   // likewise (kept), for this broker: its files are not what was installed
     }
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
@@ -119,7 +120,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                         android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(), new File("/system/framework/framework-res.apk"),
                         0, Collections.emptyList(), false, new ParseCallback());
         if (fw.isError()) throw new IllegalStateException("framework-res: " + fw.getErrorMessage());
-        android.content.pm.parsing.result.ParseResult<android.content.pm.SigningDetails> fs = android.util.apk.ApkSignatureVerifier.verify(
+        // of the system image: its certificates, as PackageManagerService scans the system partition (Signers)
+        android.content.pm.parsing.result.ParseResult<android.content.pm.SigningDetails> fs = android.util.apk.ApkSignatureVerifier.unsafeGetCertsWithoutVerification(
                 android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(), "/system/framework/framework-res.apk",
                 android.content.pm.SigningDetails.SignatureSchemeVersion.JAR);
         if (fs.isError()) throw new IllegalStateException("framework-res signature: " + fs.getErrorMessage());
@@ -164,7 +166,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 }
             }
             if (k.kept != null) { kept.put(k.name, k); continue; }
-            scan(k);
+            try { scan(k, false); }
+            catch (Exception e) {   // not what was installed
+                if (k.priv) throw e;
+                D.log("broker: " + k.name + " not loaded: " + e);
+                k.kept = Signers.kept(k.name); k.notLoaded = true; k.p = null; kept.put(k.name, k);
+                continue;
+            }
             names.put(k.name, k); uids.put(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
                     + k.p.activities.size() + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + (k.priv ? " privileged" : "")
@@ -176,14 +184,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     /**
      * As PackageManagerService's scan of an installed package dir (/data/app/PACKAGE: base.apk and split_*.apk, parsed
-     * as one cluster by the unchanged PackageParser, certificates verified, splits signed as the base): paths, uid, data
+     * as one cluster by the unchanged PackageParser, certificates of Signers, splits signed as the base): paths, uid, data
      * dirs, native libraries (base and splits), install-time permission state.
      */
-    void scan(Pkg k) throws Exception {
+    void scan(Pkg k, boolean fresh) throws Exception {
         String dir = reg + "/" + k.name, apk = dir + "/base.apk";
         k.p = new PackageParser().parsePackage(new File(dir), 0);
         if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
-        PackageParser.collectCertificates(k.p, false); // verified as at install (unsigned APK: PackageParserException)
+        Signers.collect(k, fresh);
         // what PackageManagerService sets at install (scan): paths, uid, data dir
         k.p.setApplicationInfoCodePath(dir); k.p.setApplicationInfoBaseCodePath(apk);
         k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
@@ -197,6 +205,17 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, k.runtime)) k.granted.add(r);
     }
 
+    /** What parsing APKs left: their ApkAssets keep them mapped until they are finalized (no other garbage collection may come
+     *  for long). A moment later, not while an app starts. */
+    static void collectGarbage() {
+        Zygote.IDLE.schedule(() -> {
+            if (Dexopt.startedLately()) { collectGarbage(); return; }
+            long t = System.nanoTime();
+            System.gc();
+            D.log("broker: garbage of the package parser collected (" + D.ms(t) + " ms)");
+        }, 2000, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
     /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
     synchronized void saveConf() throws java.io.IOException {
         StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
@@ -207,7 +226,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (k.abi != null) sb.append(" abi=").append(k.abi);
             if (k.priv) sb.append(" priv");
             if (k.started) sb.append(" started");
-            if (k.kept != null) sb.append(" kept=").append(k.kept);
+            if (k.kept != null && !k.notLoaded) sb.append(" kept=").append(k.kept);
             if (k.installer != null) sb.append(" installer=").append(k.installer);
             if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
             sb.append('\n');

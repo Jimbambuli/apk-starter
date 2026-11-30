@@ -1,7 +1,7 @@
 /*
  * Java side of libwegc_media: natives of the unchanged android.media.MediaCodec, MediaCodecList, MediaExtractor and
- * MediaMuxer (framework.jar as built), registered one by one in JNI_OnLoad (D.java loads the library when an app
- * starts). Codecs are the components of media_c2.c; MediaExtractor and MediaMuxer are libavformat with Android's
+ * MediaMuxer (framework.jar as built), registered one by one in JNI_OnLoad (audio_sys.c loads the library when an app
+ * first uses one). Codecs are the components of media_c2.c; MediaExtractor and MediaMuxer are libavformat with Android's
  * bitstream conventions (H.264/HEVC Annex B with SPS/PPS as csd-0/csd-1, AAC raw with the AudioSpecificConfig).
  * Not built: MediaCodec block model (LinearBlock/HardwareBuffer), persistent input surfaces, Image access
  * (getInputImage/getOutputImage return null), crypto/descrambler, tunneling, vendor parameters, frame-rendered events;

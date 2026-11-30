@@ -11,6 +11,7 @@
 # WEGC_PIPEWIRE). env: WEGC_STARTER_APK (the starter app), WEGC_HWUI_RENDERER, LANG are passed on.
 # usage: pkg.sh TREE OUTDIR SCRIPT    exit status of SCRIPT; at the end the broker is stopped (apk-starter stop)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); S=$(readlink -f $3)
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 W=${WEGC_W:-1280} H=${WEGC_H:-800}
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null
 mkdir -p $RUN/xdg $RUN/home/.config $O/hooks; chmod 700 $RUN/xdg

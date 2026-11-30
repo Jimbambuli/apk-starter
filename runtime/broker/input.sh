@@ -8,6 +8,7 @@
 # usage: input.sh TREE OUTDIR    exit 0 if every expected line is in the app/broker logs (OUTDIR/summary.txt)
 trap "" PIPE   # the uinput helper may have ended (its time limit) before "quit"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker)
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 for d in $O/dev $O/sys; do [ -d $d ] && weg $d > /dev/null; done
 mkdir -p $O/dev/input; rm -f $O/ctl $O/nodes $O/summary.txt
 mkfifo $O/ctl

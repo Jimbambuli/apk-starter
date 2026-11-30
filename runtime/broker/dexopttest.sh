@@ -17,7 +17,7 @@ p=$(grep -o 'broker pid [0-9]*' $BL | grep -o '[0-9]*'); cp $BL $O/broker-1.log
 for i in $(seq 50); do [ -e $DX/.tmp-*/x86_64/boot.oat ] && break; sleep 0.1; done
 ls -d $DX/.tmp-* > $O/tmp-killed.txt 2>&1; kill -9 $p; sleep 1; procs boot.art > $O/left-killed.txt; flock -n $WEGC_HOME/broker.lock true && echo gone >> $O/left-killed.txt
 # 2 the next one makes it, and the packages' code
-$CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; waitlog $BL "dexopt: $P speed, 2 files" 120; ls -A $DX > $O/dx-2.txt; end 2
+$CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; waitlog $BL "dexopt: $P speed, 2 files" 120; ls -A $DX > $O/dx-2.txt; ls -s $DX/*/fontmap > $O/fontmap.txt 2>&1; end 2
 ls $OAT/x86_64 > $O/oat-2.txt; K=$(ls $DX | grep -E '^[0-9a-f]{32}$')
 # 3 with both
 $CLI list > /dev/null; run 3; maps 3; end 3
@@ -77,6 +77,7 @@ chk "install: compiled before its result" "grep -qx Success $O/install-4.txt && 
 chk "an app without code: verified before its start, compiled later" "grep -q 'dexopt: $P verify, 2 files' $O/broker-4b.log && grep -q 'dexopt: $P speed, 2 files' $O/broker-4b.log && [ \$(grep -n 'dexopt: $P verify' $O/broker-4b.log | cut -d: -f1) -lt \$(grep -n 'zygote of $P uid .* launched' $O/broker-4b.log | head -1 | cut -d: -f1) ] && grep 'SPLIT maps app' $O/app-4b.log | grep -q base.vdex"
 for b in odex vdex art; do chk "broken $b: the app starts" "grep -q 'SPLIT maps app' $O/app-5-$b.log"; done
 chk "an image ART dies of: one failed start, then a new image" "grep -q 'did not start' $O/list-5.txt && grep -q '^$P ' $O/list-5b.txt && grep -q 'boot image .* made' $O/broker-5-damaged.log"
+chk "the system font map beside it" "grep -q '^ *[1-9].*/fontmap' $O/fontmap.txt"
 chk "a removed image is made again" "grep -q 'boot image .* made' $O/broker-5-again.log"
 chk "another version: one image, the new one" "[ \$(grep -cE '^[0-9a-f]{32}\$' $O/dx-6.txt) = 1 ] && ! grep -q $K $O/dx-6.txt"
 chk "... all packages again, the app started meanwhile" "[ \"\$(head -1 $O/state-6.txt)\" != \"$OLDSTATE\" ] && grep -qx speed $O/state-6.txt && grep -q 'dexopt: com.android.documentsui speed' $O/broker-6.log"
@@ -87,5 +88,6 @@ chk "... no capabilities, no new privileges, idle" "grep -q 'CapEff: 00000000000
 chk "compiling failed: the app starts, nothing left" "grep -q 'SPLIT maps app' $O/app-7.log && ! grep -q odex $O/app-7.log"
 chk "nothing left after uninstall" "! [ -s $O/left-8.txt ]"
 } > $O/summary.txt
+bash $T/broker/dexruntest.sh $T/broker/dexrun $O/summary.txt 30; grep -q '^FAIL' $O/summary.txt && ok=1
 cat $O/summary.txt
 [ $ok = 0 ]

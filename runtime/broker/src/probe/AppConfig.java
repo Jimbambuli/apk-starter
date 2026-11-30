@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   sdk    the Android version the app sees (Build.VERSION.SDK_INT)      mouse  1: the left mouse button is a finger
  *   debug  debug | full: every start is recorded (Recording)             size   WxH (dp): of its windows; the last one the desktop gave
  *   menu   off: no desktop entry is made when it is installed
+ *   background  1, for the starter itself: the broker stays when nothing is left to do, and starts with the desktop session
  * For the starter app (a system app) and the shell, as a content provider of the system (call()):
  *   get PACKAGE -> the keys, "menu_entry" (boolean; not there: unknown), "preparing" (its code is being compiled), "label"
  *   (the shell cannot read the APK)
@@ -95,7 +96,10 @@ final class AppConfig extends ContentProvider {
     }
     private static final java.util.concurrent.atomic.AtomicBoolean SAVING = new java.util.concurrent.atomic.AtomicBoolean();
 
-    static void check(String key, String v) {
+    /** Android services are kept ready: asked for often (Life), the map is in memory. */
+    static boolean background() { return get(STARTER, "background") != null; }
+
+    static void check(String pkg, String key, String v) {
         boolean ok = v == null;
         if (!ok) switch (key) {
             case "sdk": ok = v.matches("\\d{2}") && Integer.parseInt(v) >= 21 && Integer.parseInt(v) <= android.os.Build.VERSION.SDK_INT; break;
@@ -103,6 +107,7 @@ final class AppConfig extends ContentProvider {
             case "debug": ok = v.equals("debug") || v.equals("full"); break;
             case "size": ok = v.matches("[1-9]\\d{1,3}x[1-9]\\d{1,3}"); break;
             case "menu": ok = v.equals("off"); break;
+            case "background": ok = v.equals("1") && pkg.equals(STARTER); break;
             default: ok = false;
         }
         if (!ok) throw new IllegalArgumentException(key + ": " + v);
@@ -145,7 +150,7 @@ final class AppConfig extends ContentProvider {
             switch (method) {
                 case "get": {
                     Bundle r = new Bundle();
-                    for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu"}) r.putString(n, get(pkg, n));
+                    for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu", "background"}) r.putString(n, get(pkg, n));
                     Boolean e = DesktopEntries.has(pkg);
                     if (e != null) r.putBoolean("menu_entry", e);
                     r.putString("label", k.p.applicationInfo.loadLabel(Am.settings.getContext().getPackageManager()).toString());
@@ -153,10 +158,11 @@ final class AppConfig extends ContentProvider {
                     return r;
                 }
                 case "put": case "once":
-                    for (String n : x.keySet()) check(n, x.getString(n));
+                    for (String n : x.keySet()) check(pkg, n, x.getString(n));
                     for (String n : x.keySet()) {
                         if (method.equals("put")) put(pkg, n, x.getString(n)); else if (x.getString(n) != null) ONCE.put(pkg + " " + n, x.getString(n));
                     }
+                    if (x.containsKey("background")) { Autostart.background(); return null; }
                     // taken over when its processes start: one that only lingers (Life, the zygote) ends now
                     if (method.equals("once") || Am.TOKENS.values().stream().noneMatch(s -> s.uid == k.uid)) Am.stopAndWait(k, "settings");
                     return null;

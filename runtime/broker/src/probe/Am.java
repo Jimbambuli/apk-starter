@@ -265,7 +265,7 @@ final class Am {
                         s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
                         null, null, false, ProviderInfoList.fromList(providers), null, null, null, null, null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(s.pkg.name),
-                        Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, null, sharedMemoryFd,
+                        Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();
