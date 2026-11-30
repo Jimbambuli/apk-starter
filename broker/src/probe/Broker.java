@@ -273,6 +273,7 @@ final class Broker {
         SERVICES.put("batterystats", new Services.BatteryStats());
         SERVICES.put("sensorservice", new Sensors());
         SERVICES.put("platform_compat", new Services.Compat());
+        SERVICES.put("media_session", new MediaSessions());
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)

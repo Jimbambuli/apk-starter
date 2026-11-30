@@ -18,6 +18,8 @@ finish-args:
   # game controllers (EventHub in the broker only)
   - --device=input
   - --talk-name=org.freedesktop.Notifications
+  # media sessions of the apps as players of the desktop
+  - --own-name=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.*
   - --system-talk-name=org.freedesktop.NetworkManager
   # sensors (light, proximity, orientation); the position comes from the location portal
   - --system-talk-name=net.hadess.SensorProxy

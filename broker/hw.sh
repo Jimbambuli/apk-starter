@@ -5,7 +5,7 @@
 trap "" PIPE
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
 [ -d $O/iio ] && weg $O/iio > /dev/null
-mkdir -p $O/iio/iio:device0; rm -f $O/ctl $O/summary.txt $O/sysbus
+mkdir -p $O/iio/iio:device0; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
 ( cd $O/iio/iio:device0; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
 mkfifo $O/ctl
 python3 -I $B/hwfake.py $O/sysbus < $O/ctl > $O/fake.log 2>&1 &
@@ -26,6 +26,13 @@ sh() { bash \$WEGC_B/box.sh am cmd cmd "\$@"; }
 sh location set-location-enabled false; w 'HW location mode changed: enabled false'; w 'wifi results mode changed'
 c fix 48.0 9.0 30; sleep 1; sh location set-location-enabled true; w 'HW location mode changed: enabled true'
 c set /org/freedesktop/NetworkManager org.freedesktop.NetworkManager WirelessEnabled false; w 'HW wifi state changed 1'; c set /org/freedesktop/NetworkManager org.freedesktop.NetworkManager WirelessEnabled true; w 'HW wifi state changed 3'
+P=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.org_wegc_hwtest.instance1; Q=org.mpris.MediaPlayer2.Player
+w 'HW media onSkipToNext'
+m() { gdbus call --session --dest \$P --object-path /org/mpris/MediaPlayer2 --method "\$@" >> $O/mpris.txt 2>&1; }
+m org.freedesktop.DBus.Properties.GetAll org.mpris.MediaPlayer2; m org.freedesktop.DBus.Properties.GetAll \$Q
+m \$Q.Play; w 'HW media onPlay'; w 'HW media controller state 3'; m org.freedesktop.DBus.Properties.Get \$Q PlaybackStatus; m \$Q.PlayPause; w 'HW media onPause'
+m \$Q.Seek 4000000; w 'HW media onSeekTo'; w 'HW media controller state 2 position 10000'; m org.freedesktop.DBus.Properties.Get \$Q Position
+m \$Q.Stop; w 'HW media onStop'; sleep 0.5; m \$Q.Play
 kscreen-doctor output.1.rotation.left; w 'HW display changed 0 rotation [13]'; sleep 1
 kscreen-doctor output.1.rotation.none; sleep 1
 EOF
@@ -67,6 +74,17 @@ if sed -n '/mode changed: enabled false/,/mode changed: enabled true/p' $A | gre
 chk $A 'HW location mode changed: enabled true' "location switched on"
 chk $O/fake.log 'GeoClue2.Client.Stop' "GeoClue session ended"
 chk $N 'HW location denied uid 10150 does not have .*ACCESS_(FINE|COARSE)_LOCATION' "no permission: SecurityException"
+chk $A 'HW media controller title Titel ä state 2 volume [0-9]+' "media session and controller"
+chk $A 'HW media onSkipToNext' "media key to the session"
+chk $O/mpris.txt "'Identity': <'Hwtest'>.*'DesktopEntry': <'io.github.Jimbambuli.ApkStarter.org.wegc.hwtest'>" "MPRIS player"
+chk $O/mpris.txt "'PlaybackStatus': <'Paused'>.*'xesam:title': <'Titel ä'>.*'xesam:artist': <\['Künstlerin'\]>.*'mpris:length': <int64 90000000>.*'mpris:artUrl': <'file://.*'CanGoNext': <true>, 'CanGoPrevious': <false>" "MPRIS state and metadata"
+chk $A 'HW media onPlay' "MPRIS Play"
+chk $O/mpris.txt "<'Playing'>" "MPRIS playing"
+chk $A 'HW media onPause' "MPRIS PlayPause"
+chk $A 'HW media onSeekTo 10000' "MPRIS Seek"
+chk $O/mpris.txt "<int64 10000000>" "MPRIS position"
+chk $O/mpris.txt 'ServiceUnknown|NoReply|was not provided' "player gone with the inactive session"
+if [ "$(file -b --mime-type "$(grep -oE "file://[^']*" $O/mpris.txt | head -1 | sed 's,file://,,')")" = image/png ]; then echo "ok   MPRIS cover"; else echo "FAIL MPRIS cover"; ok=1; fi
 chk $A 'HW wifi info ssid "Weg-C-Netz" bssid 02:11:22:33:44:01 rssi -52 freq 5180 speed 433 mac 02:00:00:00:00:00' "connection info"
 chk $A 'HW wifi results start: .*\[Offenes Netz 02:11:22:33:44:02 -76 2437 \[ESS\] width 2\]' "scan results"
 chk $A 'HW wifi results start: .*\[Weg-C-Netz 02:11:22:33:44:01 -52 5180 \[WPA2-PSK-CCMP-128\]\[RSN-PSK-CCMP-128\]\[ESS\]' "security"
