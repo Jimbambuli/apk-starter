@@ -79,6 +79,7 @@ final class Zygote {
                 // as Zygote.forkAndSpecialize: the runtime's post-fork part; "arm64": the native bridge is initialised for
                 // apps' bionic code (nbshim; on Android the zygote passes the app's ABI when it needs the bridge)
                 postForkChild.invoke(null, 0, false, false, System.getenv("WEGC_BIO") != null ? "arm64" : null);
+                postForkCommon.invoke(null);   // in parent and child, as Zygote.forkAndSpecialize: the daemons start again
                 D.log("zygote: process seq " + w[1] + " pid " + android.os.Process.myPid() + " uid " + android.os.Process.myUid()
                         + (isolated ? " (isolated, code " + w[5] + ")" : "") + " forked, set up in " + D.ms(tc) + " ms (runtime "
                         + D.ms(tn) + " ms)");
