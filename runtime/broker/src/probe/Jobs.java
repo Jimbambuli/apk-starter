@@ -29,14 +29,17 @@ import java.util.concurrent.TimeUnit;
  * 10-minute execution limit stops a job (stopJob). Constraints from the desktop: network (ConnectivityService of the
  * broker, re-checked on every network change), charging = UPower says not on battery (or no UPower);
  * battery-not-low and storage-not-low count as met; device-idle and content triggers never are (not modelled).
- * Jobs outlive the broker (Schedule). Not built: quotas/standby buckets, expedited/user-initiated priority.
+ * Jobs outlive the broker (Schedule). A job of a package that has no window while others have one waits as in
+ * maybeQueueReadyJobsForExecutionLocked (batched, at most BATCH_MS), so that no process of it comes between an app's
+ * start and its work. Not built: quotas/standby buckets, expedited/user-initiated priority.
  */
 final class Jobs extends android.app.job.IJobScheduler.Stub {
-    static final long MAX_RUN_MS = 10 * 60 * 1000;
+    static final long MAX_RUN_MS = 10 * 60 * 1000, BATCH_MS = 31 * 60 * 1000;   // MAX_NON_ACTIVE_JOB_BATCH_DELAY_MS
 
     final class Job {
         int uid, id; String pkg, ns; JobInfo info;
         long earliest, latest, backoffs;       // elapsed realtime ms; latest Long.MAX_VALUE: no deadline
+        long waits;                            // ready since then, batched
         boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; Clock.Timer timer; ScheduledFuture<?> limit;
         String key() { return Jobs.key(uid, ns, id); }
     }
@@ -170,11 +173,22 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         if (j.running || jobs.get(j.key()) != j) return;
         long now = SystemClock.elapsedRealtime();
         boolean deadline = now >= j.latest && !j.info.isPeriodic();
-        if (now >= j.earliest && (constraintsMet(j) || deadline)) { start(j, deadline); return; }
+        boolean ready = now >= j.earliest && constraintsMet(j);
+        if (!ready) j.waits = 0;
+        else if (j.waits == 0) j.waits = now;
+        if (deadline && now >= j.earliest || ready && (now >= j.waits + BATCH_MS || !batched(j))) { j.waits = 0; start(j, deadline); return; }
         if (j.timer != null) j.timer.cancel();
-        long next = now < j.earliest ? j.earliest : j.latest;
+        long next = now < j.earliest ? j.earliest : ready ? Math.min(j.latest, j.waits + BATCH_MS) : j.latest;
         if (next != Long.MAX_VALUE) j.timer = Clock.at(false, next, () -> check(j));
     }
+    private static boolean batched(Job j) {
+        if (j.info.isExpedited() || j.info.isUserInitiated()) return false;
+        boolean others = false;
+        for (Am.Start s : Am.ATTACHED.values()) if (Am.hasActivity(s) || Windows.shown(s.pid)) { if (s.uid == j.uid) return false; others = true; }
+        return others;
+    }
+    /** A process ended, an activity or window went (Life). */
+    synchronized void batchesChanged() { for (Job j : jobs.values()) if (j.waits != 0) Scheduling.TIMER.execute(() -> check(j)); }
     /** Network change (Connectivity): jobs waiting for a network are checked again. */
     synchronized void networkChanged() {
         for (Job j : new ArrayList<>(jobs.values())) if (j.info.getRequiredNetwork() != null) check(j);

@@ -47,7 +47,7 @@ double)
 idle)
   cli list > /dev/null 2>&1; s=$(date +%s); until_ 30 '! runs'; e=$(( $(date +%s)-s )); echo "idle_end_s=$e" >> $O/times.txt
   chk "ends when idle ($e s)" "! runs && [ $e -ge 8 ] && grep -q 'nothing to do' $W/broker.log"; chk "nothing is left" gone
-  cli list > /dev/null 2>&1; box finish; chk "an app's start through the shell" "until_ 20 grep -q 'cmd finish' $L"
+  cli list > /dev/null 2>&1; box finish; chk "an app's start through the shell" "until_ 20 \"grep -q 'cmd finish' $L\""
   chk "ends after the last app" "until_ 70 '! runs'"; chk "nothing is left" gone;;
 guard)   # the internal command started in the caller's own instance: what else runs there survives it
   mkdir -p $RUN/fs/g; cat > $RUN/fs/g.sh <<G
@@ -77,7 +77,7 @@ boot) cli stop > /dev/null 2>&1   # a broker without autostart
   box alarm,finish; chk "asked when an alarm stands" "until_ 25 '[ \$(n True) = 1 ]' && grep -q \"'commandline': \['apk-starter', 'boot'\]\" $O/bg.txt"
   B=$(grep -c 'manifest org.wegc.mod android.intent.action.BOOT' $L)
   flatpak kill ${FP_REF%%//*}; until_ 10 '! runs'; cli boot > $O/boot.txt 2>&1
-  chk "after a hard end: the next broker takes the alarm over" "grep -q 'alarm of $P taken over' $W/broker.log && until_ 45 grep -q \'alarm fired rtc\' $L"
+  chk "after a hard end: the next broker takes the alarm over" "grep -q 'alarm of $P taken over' $W/broker.log && until_ 45 \"grep -q 'alarm fired rtc' $L\""
   chk "no second BOOT_COMPLETED, no window" "sleep 2; [ \$(grep -c 'manifest org.wegc.mod android.intent.action.BOOT' $L) = $B ] && ! grep -q activityResumed $W/broker.log"
   chk "ends when nothing stands, the entry goes" "until_ 80 '! runs' && [ \$(n False) = 1 ]"; chk "nothing is left" gone
   cli list > /dev/null 2>&1; box alarm,finish; until_ 25 '[ $(n True) = 2 ]'; cli stop > /dev/null 2>&1

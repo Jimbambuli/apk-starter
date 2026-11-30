@@ -134,7 +134,7 @@ final class BroadcastQueue {
     }
     static void unsticky(String action) { synchronized (LOCK) { STICKY.remove(action); } }
 
-    static String[] stoppedAtBoot;   // packages never started before this boot
+    static java.util.Set<Integer> startedAtBoot;   // uids whose packages ran before this broker: others, also those installed since, have not seen a boot yet
     private static boolean booted;
     /** Once more in this boot of the machine (another framework.jar). */
     static void bootAgain() { try { java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get("/data/system/boot_id")); } catch (java.io.IOException e) { D.log("broker: boot id: " + e); } }
@@ -153,7 +153,8 @@ final class BroadcastQueue {
             } catch (java.io.IOException e) { D.log("broker: boot id: " + e); return; }
             for (String a : new String[] {Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED})
                 system(new Intent(a).putExtra(Intent.EXTRA_USER_HANDLE, 0).addFlags(Intent.FLAG_RECEIVER_NO_ABORT | Intent.FLAG_RECEIVER_OFFLOAD | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND),
-                        false, Integer.MAX_VALUE, new String[] {android.Manifest.permission.RECEIVE_BOOT_COMPLETED}, stoppedAtBoot);
+                        false, Integer.MAX_VALUE, new String[] {android.Manifest.permission.RECEIVE_BOOT_COMPLETED},
+                        Am.pm.byName.values().stream().filter(k -> !startedAtBoot.contains(k.uid)).map(k -> k.name).toArray(String[]::new));
         });
     }
 

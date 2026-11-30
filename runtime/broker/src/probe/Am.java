@@ -79,7 +79,6 @@ final class Am {
     /** Crashes reported by app processes (handleApplicationCrash) by uid: the latest, for its desktop notification. */
     static final Map<Integer, android.app.ApplicationErrorReport.ParcelableCrashInfo> CRASHED = new ConcurrentHashMap<>();
     static Pm pm;
-    static boolean useAms = true;
     static SettingsStore settings;
     static MediaStoreStandIn media;
     static final Acc ACC = new Acc();
@@ -99,8 +98,10 @@ final class Am {
         sharedMemoryFd = shm.getReadOnlyFileDescriptor();
     }
 
+    /** ActivityManagerService.checkComponentPermission without its denied permissions of a process (installd's
+     *  --denied-permissions, only with instrumentation: none here), so that class and what it loads are not needed. */
     static int checkComponentPermission(String p, int pid, int uid, int deviceId, int owningUid, boolean exported) {
-        if (useAms) return com.android.server.am.ActivityManagerService.checkComponentPermission(p, pid, uid, deviceId, owningUid, exported);
+        if (pid == android.os.Process.myPid()) return PackageManager.PERMISSION_GRANTED;   // MY_PID
         return ActivityManager.checkComponentPermission(p, uid, deviceId, owningUid, exported);
     }
 

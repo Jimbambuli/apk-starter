@@ -476,6 +476,12 @@ EGLBoolean eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface surface, const
     if (Offscreen* o = find(surface)) return swap(o);
     return real(dpy, surface, rects, n);
 }
+// EGL_KHR_partial_update (drivers that have it: Mesa on Intel): a hint, once per frame; Mesa sees no frames of a BufferQueue's
+// producer and would refuse the second one (EGL_BAD_ACCESS)
+EGLBoolean eglSetDamageRegionKHR(EGLDisplay dpy, EGLSurface surface, EGLint* rects, EGLint n) {
+    REAL(eglSetDamageRegionKHR);
+    return find(surface) ? EGL_TRUE : real(dpy, surface, rects, n);
+}
 // EGL_ANDROID_presentation_time: the timestamp of the buffers; a window of the compositor has none
 EGLBoolean eglPresentationTimeANDROID(EGLDisplay, EGLSurface surface, EGLnsecsANDROID time) {
     Offscreen* o = find(surface);
@@ -520,7 +526,7 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
         OWN(eglCreatePlatformWindowSurface), OWN(eglCreatePlatformWindowSurfaceEXT), OWN(eglCreatePbufferSurface),
         OWN(eglChooseConfig), OWN(eglGetConfigAttrib), OWN(eglDestroySurface), OWN(eglMakeCurrent), OWN(eglReleaseThread),
         OWN(eglQuerySurface), OWN(eglSwapInterval), OWN(eglSwapBuffers), OWN(eglSwapBuffersWithDamageKHR), OWN(eglSwapBuffersWithDamageEXT),
-        OWN(eglPresentationTimeANDROID), OWN(eglGetNativeClientBufferANDROID), OWN(eglCreateImage), OWN(eglCreateImageKHR),
+        OWN(eglSetDamageRegionKHR), OWN(eglPresentationTimeANDROID), OWN(eglGetNativeClientBufferANDROID), OWN(eglCreateImage), OWN(eglCreateImageKHR),
         OWN(eglQueryString), OWN(eglGetProcAddress),
     };
 #undef OWN

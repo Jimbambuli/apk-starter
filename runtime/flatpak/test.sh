@@ -10,13 +10,14 @@
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
-#   texture  TextureView/SurfaceTexture (broker/texture.sh)
+#   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
 export WEGC_BOX="bash $F/fprun.sh" WEGC_HWUI_RENDERER=skiagl
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin in a container offers it only so)
 G=$F/../broker   # the test scripts of this checkout (TREE: their apps and tools)
+export WEGC_DEXOPT=$O/dexopt; mkdir -p $O/dexopt   # the boot image the first case makes serves all
 CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }
 for c in "$@"; do case $c in
@@ -37,7 +38,7 @@ for c in "$@"; do case $c in
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
   bt) bash $G/bt.sh $T $O/bt > $O/bt.txt 2>&1; res $? bt;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
-  starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
+  starter) WEGC_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
   l=$(pgrep -c -u $(id -u) -f "probe.D (zygote|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done
