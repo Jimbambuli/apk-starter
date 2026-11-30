@@ -91,6 +91,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   take_slots 1
   T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
   export WEGC_DEXOPT=$LOGD/dexopt
+  export WEGC_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke
   if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; exit 1; fi
@@ -131,6 +132,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O > $O.txt 2>&1; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-bt       # Bluetooth with a fake BlueZ (btfake.py) on a private bus
   if bash $TREE/broker/bt.sh $TREE $O > $O.txt 2>&1; then echo "bt       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "bt       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-dev      # fingerprint, NFC and telephony with fakes (devfake.py) on a private bus
+  if bash $TREE/broker/dev.sh $TREE $O > $O.txt 2>&1; then echo "dev      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dev      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-iso      # isolated processes: what they reach, with and without Landlock
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O > $O.txt 2>&1; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-modules  # what the broker loads for a simple app, module events, life cycle

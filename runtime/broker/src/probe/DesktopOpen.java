@@ -13,7 +13,7 @@ import java.util.*;
 
 /**
  * The activities of the system package "desktop" (broker/desktop): targets of Android's choosers whose intents the broker hands
- * to the desktop instead of starting a process. VIEW: the OpenURI portal (links; files as a copy, the desktop asks which
+ * to the desktop instead of starting a process. VIEW: the OpenURI portal (links, tel: for the dialer; files as a copy, the desktop asks which
  * program), SEND and SENDTO: the e-mail portal. A content Uri is read with the target's rights: a grant of the
  * intent, or what its provider lets every app read.
  */
@@ -21,7 +21,7 @@ final class DesktopOpen {
     static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity", BLUETOOTH = PKG + ".RequestBluetooth", LOGS = PKG + ".Logs";
     static final String ITF = "org.freedesktop.portal.OpenURI";
 
-    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH); }
+    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH) && !ai.name.equals(Biometrics.DIALOG); }
 
     /** Off the caller's thread (providers start, portals ask); failures are logged, the target "activity" was started. */
     static void start(android.content.pm.ActivityInfo ai, Intent intent, String type, int uid) {
@@ -41,9 +41,15 @@ final class DesktopOpen {
     }
     static void done(String what, long response) { D.log("broker: desktop open: " + what + (response == 0 ? " done" : response == 1 ? " cancelled" : " ended")); }
 
+    static void dial(Uri number, int uid) {
+        Thread t = new Thread(() -> { try { open(new Intent(Intent.ACTION_CALL, number), uid); } catch (Exception e) { D.log("broker: desktop dialer: " + e); } }, "desktop-open");
+        t.setDaemon(true);
+        t.start();
+    }
     static void open(Intent intent, int uid) throws Exception {
         Uri u = Intent.ACTION_SEND.equals(intent.getAction()) ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class) : intent.getData();
         if (u == null) throw new IllegalArgumentException("no data");
+        if ("tel".equals(u.getScheme())) u = Uri.parse("tel:" + u.getSchemeSpecificPart());   // dialers take it as it is (+41, not %2B41)
         if (!"content".equals(u.getScheme())) {
             D.log("broker: desktop open: OpenURI " + u.getScheme() + " link from uid " + uid);
             request(ITF, "OpenURI", "ssa{sv}", new Object[] {"", u.toString()}, new HashMap<>(), "link");

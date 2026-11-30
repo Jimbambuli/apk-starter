@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The broker starts with the desktop session (apk-starter boot) while something stands that comes back after a boot: an
- * alarm or a job of a package that gets BOOT_COMPLETED, where Android's apps set theirs again; it has to stand for DELAY_MS
+ * alarm or a job of a package that gets BOOT_COMPLETED, where Android's apps set theirs again, or an app waits for SMS; it has to stand for DELAY_MS
  * (a job that runs at once needs no session start). The entry goes when the broker ends because nothing is left.
  * WEGC_AUTOSTART: the desktop's autostart directory, or "portal" (a Flatpak: the Background portal, first asked when the
  * first reason is there, never again after a no); unset: none. Persisted jobs come back by themselves (Schedule).
@@ -35,7 +35,7 @@ final class Autostart {
 
     static boolean stands() {
         Set<String> p = new HashSet<>();
-        if (((Jobs) Broker.SERVICES.get("jobscheduler")).persisted()) return true;
+        if (((Jobs) Broker.SERVICES.get("jobscheduler")).persisted() || Telephony.waits()) return true;
         ((Scheduling.Alarms) Broker.SERVICES.get("alarm")).packages(p);
         ((Jobs) Broker.SERVICES.get("jobscheduler")).packages(p);
         for (String n : p) {
@@ -46,7 +46,7 @@ final class Autostart {
         return false;
     }
 
-    /** An alarm or a job was set. */
+    /** An alarm or a job was set, or an app waits for SMS. */
     static synchronized void changed() {
         if (checking || asked || Files.exists(ENTRY)) return;
         checking = true;

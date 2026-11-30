@@ -170,7 +170,7 @@ final class BroadcastQueue {
             String[] excludedPackages, boolean ordered, boolean sticky, int uid, int pid, int userId, int maxManifestSdk) {
         intent = new Intent(intent).addFlags(Intent.FLAG_EXCLUDE_STOPPED_PACKAGES);   // "by default broadcasts do not go to stopped apps"
         Pm.Pkg k = Am.pm.forUid(uid);
-        boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.myUid();
+        boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.PHONE_UID || uid == Process.myUid();
         String action = intent.getAction();
         if (!system && action != null && Am.pm.protectedBroadcasts.contains(action))
             throw new SecurityException("Permission Denial: not allowed to send broadcast " + action + " from pid=" + pid + ", uid=" + uid);
