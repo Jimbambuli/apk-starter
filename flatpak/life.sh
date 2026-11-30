@@ -5,7 +5,8 @@
 #            the broker's own instance; portal: stop after flatpak-portal was restarted
 #   update   FP_UPDATE (a command that installs another commit of FP_REF) while an app runs, and while none does
 #   boot     the Background portal (a fake): asked when an alarm stands, entry gone at the end, alarms taken over after a hard end, a boot of the machine, refusal
-T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P); export PARTS=${*:-survive double idle guard portal update boot}
+#   entry    the other way (WEGC_AUTOSTART a directory, as natively): the entry is written and goes
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P); export PARTS=${*:-survive double idle guard portal update boot entry}
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null; mkdir -p $RUN/xdg $RUN/home/.config $RUN/fs; chmod 700 $RUN/xdg; R=$O/summary.txt; : > $R
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config XDG_CACHE_HOME=$RUN/home/.cache
 export LANG=C.UTF-8 WEGC_HOME=$RUN/w T O F R RUN W=$RUN/w WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_AUTOSTART= WEGC_STARTER_APK=/nonexistent
@@ -89,6 +90,9 @@ PY
   cli boot > $O/boot2.txt 2>&1; chk "after a boot of the machine: BOOT_COMPLETED once, the alarm is gone, the entry goes" "until_ 20 '[ \$(grep -c \"manifest org.wegc.mod android.intent.action.BOOT\" $L) = $((B+1)) ]' && ! grep -q 'taken over' $W/broker.log && until_ 80 '! runs' && [ \$(n False) = 2 ]"
   touch $O/refuse; cli list > /dev/null 2>&1; box alarm,finish; chk "refused" "until_ 25 '[ \$(n True) = 3 ]' && sleep 1 && [ -e $W/run/broker/system/autostart-refused ]"; chk "ends" "until_ 130 '! runs'"
   cli list > /dev/null 2>&1; box alarm,finish; sleep 15; chk "never asked again" "[ $(n True) = 3 ] && [ $(n False) = 2 ]"; cli stop > /dev/null 2>&1; kill $BG; find $O/refuse -delete;;
+entry) cli stop > /dev/null 2>&1; mkdir -p $W/as; export WEGC_AUTOSTART=$W/as; e=$W/as/io.github.Jimbambuli.ApkStarter.desktop
+  cli list > /dev/null 2>&1; box alarm,finish; chk "entry written" "until_ 25 '[ -s $e ]' && grep -q '^Exec=/app/wegc/broker/apk-starter boot$' $e"
+  chk "entry gone at the end" "until_ 130 '! runs' && [ ! -e $e ]";;
 esac; done
 kill $PP $KP; wait
 IN
