@@ -82,6 +82,8 @@ case $role in
     ex=(--bind $R $R --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
     [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
+    # the desktop's autostart directory (probe.Autostart), likewise
+    [ -d "$WEGC_AUTOSTART" ] && ex+=(--bind $WEGC_AUTOSTART $WEGC_AUTOSTART)
     args=(broker /data/app $R/sock)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)

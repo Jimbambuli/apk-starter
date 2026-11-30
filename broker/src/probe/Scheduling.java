@@ -64,9 +64,12 @@ final class Scheduling {
                 a.pkg = pkg; a.type = type; a.when = when; a.interval = interval; a.op = op; a.listener = listener; a.clock = clock; a.pid = Binder.getCallingPid();
                 alarms.add(a);
                 arm(a);
+                Autostart.changed();
                 D.log("broker: alarm of " + pkg + " type " + type + " in " + (a.when - now(type)) + " ms" + (interval > 0 ? " every " + interval + " ms" : ""));
             }
         }
+        /** Packages whose alarms are not a listener's (those end with their process). */
+        synchronized void packages(java.util.Set<String> out) { for (Alarm a : alarms) if (a.op != null) out.add(a.pkg); }
         static long now(int type) {
             return rtc(type) ? System.currentTimeMillis() : SystemClock.elapsedRealtime();
         }

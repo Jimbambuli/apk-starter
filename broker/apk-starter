@@ -8,11 +8,14 @@
 #        (the broker ends by itself when nothing is left to do, probe.Life)
 #        apk-starter list | uninstall PACKAGE | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
+#        apk-starter boot                with the desktop session (probe.Autostart): the broker, without a window
+# The broker is never part of the command that starts it: natively a session of its own, in a Flatpak an instance of its
+# own (flatpak-spawn), which outlives the command's instance.
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
 # The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
 # PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), the camera (WEGC_PIPEWIRE:
-# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME); each can be set beforehand
-# (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
+# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME), the entry that starts it with the
+# desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
 set -e
 T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}
 D=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -48,45 +51,85 @@ seed() {
   done
 }
 
+# the installed version: the Flatpak's commit, natively the tree's components
+version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-info; else echo $WEGC_A $WEGC_S $WEGC_B $WEGC_J $WEGC_N; fi; }
+# is this the pid namespace of a Flatpak instance other than the caller's (its pid namespace: $1)?
+own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [ -n "$1" ] && [ "$(readlink /proc/self/ns/pid)" != "$1" ]; }
+
 start_broker() { exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }   # one start at a time
 start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
-  for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && return 0; sleep 0.1; done   # starting, or ending
+  for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
   rm -f $W/run/sock/shell.sock   # of a broker that was killed
+  : > $W/broker.log
+  local bp fs v
+  if [ -f /.flatpak-info ]; then
+    # the new instance has the rights of this one (the portal gives no others), but not every variable of this command:
+    # what the session, Flatpak and the graphics drivers need
+    fs=(--directory=/)
+    for v in $(compgen -e); do case $v in
+      WEGC_*) fs+=("--env=$v=${!v}");;
+      HOME|PATH|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_*|TZ|WAYLAND_DISPLAY|XDG_*|HOST_XDG_*|FLATPAK_*|DBUS_*|PULSE_SERVER|LD_LIBRARY_PATH|container) ;;
+      ALSA_*|GST_*|GI_*|PYTHONUSERBASE|MESA_*|LIBGL_*|GALLIUM_*|LIBVA_*|VK_*|DRI_PRIME|__EGL_*|__GL*|__NV*|__VK_*) ;;
+      *) fs+=("--unset-env=$v");; esac; done
+    setsid flatpak-spawn "${fs[@]}" bash $WEGC_B/apk-starter broker "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
+  else setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
+  fi
+  bp=$!; disown
+  for i in $(seq 300); do
+    # flatpak-spawn only waits for the instance and holds this one open; KILL is not passed on
+    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $W/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
+    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
+    sleep 0.1
+  done
+  [ -f /.flatpak-info ] && kill -9 $bp
+  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; exit 1
+}
+
+# The running broker is of this version. One from before an update ends now if no app has work, else with the last one
+# (false: it is gone).
+current() {
+  [ "$(cat $W/run/version 2>/dev/null)" = "$(version)" ] && return 0
+  if cmd shutdown idle > /dev/null; then
+    exec 9>&-; for i in $(seq 150); do running || break; sleep 0.1; done; exec 9> $W/run/cmd.lock; flock -s 9
+    running || return 1
+  fi
+  echo "apk-starter: APK Starter was updated; until all apps are closed (or: apk-starter stop) the previous version goes on" >&2
+}
+
+# the broker (start_broker): the lock is its own, held as long as it runs
+run_broker() {
   seed
-  local p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
+  local p=${PULSE_SERVER#unix:} v; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
   [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
   [ -d /dev/input ] && export WEGC_INPUT=${WEGC_INPUT-/dev/input}
   [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export WEGC_PIPEWIRE=${WEGC_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
   export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$D} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
+  if [ -f /.flatpak-info ]; then v=portal; else v=${XDG_CONFIG_HOME:-$HOME/.config}/autostart; fi
+  export WEGC_AUTOSTART=${WEGC_AUTOSTART-$v}
+  [ "${WEGC_AUTOSTART#/}" = "$WEGC_AUTOSTART" ] || mkdir -p "$WEGC_AUTOSTART"
   [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
-  for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
-  # the lock is the broker's: held as long as it runs (a second start waits for nothing: flock -n)
-  setsid flock -n $W/broker.lock bash $WEGC_B/box.sh broker > /dev/null 2> $W/broker.log < /dev/null 8>&- 9>&- &
-  BP=$!; local bp=$BP
-  for i in $(seq 300); do
-    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $W/broker.log 2>/dev/null && return 0
-    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
-    sleep 0.1
-  done
-  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; exit 1
+  for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
+  version > $W/run/version
+  [ -f /.flatpak-info ] || exec bash $WEGC_B/box.sh broker
+  bash $WEGC_B/box.sh broker || true
 }
 
 cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
 
-# In a Flatpak the broker and its apps end with the instance that started it (the sandbox ends with its first
-# process): that instance stays while the broker runs after a start, and stops it after any other command
-fpend() { [ -f /.flatpak-info ] && [ -n "$BP" ] || return 0
-  exec 9>&-   # the broker may end
-  if [ "$C1" = start ]; then wait $BP || true; else pkill -f "probe.D broker /data/app $W/run/sock" || true; fi; }
-trap fpend EXIT; C1=${1:-start}; BP=
 case $1 in
+  broker)   # internal
+    exec 7> $W/broker.lock; flock -n 7 || exit 1
+    run_broker
+    # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
+    if own_instance "$2"; then kill -9 -1; fi;;
+  boot) WEGC_BOOT=1 start_broker;;
   ""|start) start_broker; cmd start ${2:-$STARTER};;
   install)
     shift; [ $# -gt 0 ] || { echo "usage: apk-starter install FILE..." >&2; exit 2; }
     start_broker
     tmp=$(mktemp -d $W/run/install.XXXXXX); parts=()
-    trap 'rm -r --one-file-system "$tmp"; fpend' EXIT
+    trap 'rm -r --one-file-system "$tmp"' EXIT
     for f in "$@"; do
       [ -f "$f" ] || { echo "apk-starter: $f: no such file" >&2; exit 1; }
       # a bundle: its *.apk members are the parts (bundletool .apks, APKPure .xapk, APKMirror .apkm)
@@ -101,13 +144,14 @@ case $1 in
   shell) start_broker; shift; cmd "$@";;
   list) start_broker; cmd list;;
   stop)
-    if running; then pkill -f "probe.D broker /data/app $W/run/sock" || true   # its apps end with it (box.sh)
-      for i in $(seq 50); do running || break; sleep 0.1; done; fi
+    exec 8> $W/start.lock; flock 8   # not while one starts
+    if running; then cmd shutdown > /dev/null || true   # its apps end with it (box.sh)
+      for i in $(seq 100); do running || break; sleep 0.1; done; fi
     running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
   debug)
     echo "broker: $(running && echo running || echo 'not running'); log $W/broker.log"
     echo "apps: logs in $W/run/apps/PACKAGE.log; data in $W/run/apps/PACKAGE/"
     [ -n "$2" ] && [ -f $W/run/apps/$2.log ] && { echo "--- $W/run/apps/$2.log (end)"; tail -20 $W/run/apps/$2.log; }
     echo "more detail: Debug in the starter app's settings of the app; recordings for a report: apk-starter-debug";;
-  *) sed -n '5,10p' "$0" | sed 's/^# \?//'; exit 2;;
+  *) sed -n '5,11p' "$0" | sed 's/^# \?//'; exit 2;;
 esac

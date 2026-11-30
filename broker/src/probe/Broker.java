@@ -340,6 +340,7 @@ final class Broker {
                 + " ready " + D.ms(t0) + " ms");
         BroadcastQueue.stoppedAtBoot = pm.byName.values().stream().filter(k -> !k.started).map(k -> k.name).toArray(String[]::new);
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
+        Autostart.start();
         Life.changed();
         while (true) Thread.sleep(Long.MAX_VALUE);
     }
