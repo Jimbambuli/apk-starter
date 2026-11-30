@@ -1,6 +1,7 @@
 # Libraries the AppImage takes from the host instead of bundling them (make-appdir.py; fnmatch patterns of sonames).
 # Base: the C library and the compiler's runtime; the host's are at least as new (glibc >= 2.41 is required anyway).
 ld-linux-x86-64.so.2
+ld-linux-aarch64.so.1
 libc.so.6
 libm.so.6
 libdl.so.2

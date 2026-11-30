@@ -13,6 +13,10 @@ squashfs-root) everything runs from the tree this file is in.
 
 Then the environment of a native build (as bin/apk-starter sets it for an installation by native/meson.build) and of
 the bundled libraries; data and menu entries as a native build has them, the Flatpak's stay apart (README).
+The self-contained AppImage (make-appdir.py --self-contained) runs on a system without glibc: its programs start with
+the bundled loader, and the starter with the bundled bubblewrap in a mount namespace of its own: /usr from the AppImage,
+the rest from the host. /apprun.py there runs this file again to set the environment; in it, the file $APPIMAGE is a
+script that does the same, so menu-entry commands and ATL's call-backs start the starter inside that namespace.
   apprun.py [ARGS...]           start the starter
   apprun.py --watch MOUNT PID   (internal) end the squashfuse process PID when nothing uses MOUNT any more
 """
@@ -35,6 +39,13 @@ CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.
             "/etc/ssl/cert.pem")
 # variables this file changes: their values from outside the AppImage are kept for a nested start
 SAVED = ("PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS")
+LOADER = "usr/share/apk-starter-loader"     # make-appdir.py: the loader and the library directories (self-contained)
+# directories of the host that the mount namespace of the self-contained AppImage has at the same place, and files and
+# directories of the host's /etc (as links, so that a replaced file is seen)
+HOST_DIRS = ("home", "root", "run", "tmp", "var", "media", "mnt", "opt", "srv", "proc", "sys")
+HOST_ETC = ("passwd", "group", "hosts", "hostname", "host.conf", "machine-id", "resolv.conf", "services", "ssl", "pki",
+            "ca-certificates")
+HOST_SHARE = ("icons", "themes", "mime", "applications", "sounds")
 WATCH_FIRST_S, WATCH_EVERY_S, WATCH_IDLE_ROUNDS = 30, 15, 2
 
 
@@ -57,6 +68,17 @@ def build_id(tree: str) -> str:
     with open(os.path.join(tree, "usr/share/apk-starter-appimage.id"), "rb") as f:
         info += f.read()
     return hashlib.sha256(info).hexdigest()[:12]
+
+
+def command(top: str, program: str) -> list[str]:
+    """PROGRAM (relative to the tree TOP) as a command: through the bundled loader in the self-contained AppImage."""
+    try:
+        with open(os.path.join(top, LOADER), encoding="utf-8") as f:
+            ld, *libs = f.read().split()
+    except OSError:
+        return [os.path.join(top, program)]
+    return [os.path.join(top, ld), "--library-path", ":".join(os.path.join(top, d) for d in libs),
+            os.path.join(top, program)]
 
 
 def is_tree(path: str, bid: str) -> bool:
@@ -86,6 +108,9 @@ def squashfuse(here: str, base: str, bid: str) -> str:
         with open(os.path.join(here, "usr/lib/squashfuse.libs"), encoding="utf-8") as f:
             for name in f.read().split():
                 shutil.copy2(os.path.join(here, "usr/lib", name), tmp)
+        if os.path.isfile(os.path.join(here, LOADER)):
+            with open(os.path.join(here, LOADER), encoding="utf-8") as f:
+                os.symlink(os.path.basename(f.read().split()[0]), os.path.join(tmp, "loader"))
         try:
             os.rename(tmp, d)
         except OSError:                      # made by another start meanwhile
@@ -97,9 +122,11 @@ def mount(here: str, base: str, bid: str, appimage: str, mp: str) -> subprocess.
     """The AppImage's file system at MP (squashfuse in the foreground of its own session). None without FUSE."""
     os.makedirs(mp, mode=0o700, exist_ok=True)
     tool = squashfuse(here, base, bid)
-    env = dict(os.environ, LD_LIBRARY_PATH=tool)
+    env, cmd = dict(os.environ, LD_LIBRARY_PATH=tool), [os.path.join(tool, "squashfuse")]
+    if os.path.exists(os.path.join(tool, "loader")):
+        env, cmd = dict(os.environ), [os.path.join(tool, "loader"), "--library-path", tool, *cmd]
     try:
-        p = subprocess.Popen([os.path.join(tool, "squashfuse"), "-f", "-o",
+        p = subprocess.Popen([*cmd, "-f", "-o",
                               f"offset={squashfs_offset(appimage)}", appimage, mp], env=env, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
     except OSError:
@@ -133,7 +160,7 @@ def stable_root(here: str, base: str, bid: str) -> str:
                 p.terminate()
             return here
         # the watcher runs from the stable mount too (it does not count itself)
-        subprocess.Popen([os.path.join(mp, "usr/bin/python3"), "-I", os.path.join(mp, "apprun.py"), "--watch", mp,
+        subprocess.Popen([*command(mp, "usr/bin/python3"), "-I", os.path.join(mp, "apprun.py"), "--watch", mp,
                           str(p.pid)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, cwd="/")
@@ -187,6 +214,13 @@ def uses(pid: str, mount: str) -> bool:
         for name in ("cwd", "exe"):
             if os.readlink(f"/proc/{pid}/{name}").startswith(mount + "/"):
                 return True
+        if os.path.isfile(os.path.join(mount, LOADER)) and \
+                os.readlink(f"/proc/{pid}/ns/mnt") != os.readlink("/proc/self/ns/mnt"):
+            # a process of the self-contained AppImage: the mount is in its namespace, at other places
+            st = os.stat(mount)
+            dev = f" {os.major(st.st_dev)}:{os.minor(st.st_dev)} "
+            with open(f"/proc/{pid}/mountinfo", encoding="utf-8", errors="replace") as f:
+                return any(dev in line for line in f)
         with open(f"/proc/{pid}/maps", encoding="utf-8", errors="replace") as f:
             return any(mount + "/" in line for line in f)
     except OSError:
@@ -227,13 +261,51 @@ def ca_file() -> str | None:
     return next((f for f in CA_FILES if os.path.isfile(f)), None)
 
 
+def namespace(root: str) -> list[str]:
+    """The bubblewrap command of the self-contained AppImage in the tree ROOT, without the program to run."""
+    cmd = [*command(root, "usr/bin/bwrap"), "--ro-bind", os.path.join(root, "usr"), "/usr",
+           "--ro-bind", os.path.join(root, "apprun.py"), "/apprun.py", "--dev-bind", "/dev", "/dev"]
+    for d in ("bin", "sbin", "lib", "lib64"):
+        if os.path.isdir(os.path.join(root, "usr", d)):
+            cmd += ["--symlink", f"usr/{d}", f"/{d}"]
+    for d in HOST_DIRS:
+        cmd += ["--bind-try", f"/{d}", f"/{d}"]
+    cmd += ["--ro-bind-try", "/etc", "/host/etc", "--ro-bind-try", "/usr/share/fonts", "/usr/share/fonts"]
+    for d in HOST_SHARE:
+        cmd += ["--ro-bind-try", f"/usr/share/{d}", f"/host/share/{d}"]
+    bundled = os.listdir(os.path.join(root, "etc"))
+    for name in bundled:
+        cmd += ["--ro-bind", os.path.join(root, "etc", name), f"/etc/{name}"]
+    for name in HOST_ETC:
+        if name not in bundled and os.path.lexists(f"/etc/{name}"):
+            cmd += ["--symlink", f"/host/etc/{name}", f"/etc/{name}"]
+    # the name of the time zone is read from this link
+    _, found, zone = os.path.realpath("/etc/localtime").rpartition("zoneinfo/")
+    if found and os.path.isfile(os.path.join(root, "usr/share/zoneinfo", zone)):
+        cmd += ["--symlink", f"/usr/share/zoneinfo/{zone}", "/etc/localtime"]
+    elif os.path.exists("/etc/localtime"):
+        cmd += ["--symlink", "/host/etc/localtime", "/etc/localtime"]
+    program = os.environ["APK_STARTER_PROGRAM"]
+    if os.path.realpath(program).split("/")[1] in HOST_DIRS:
+        cmd += ["--ro-bind", os.path.join(root, "usr/bin/apk-starter-appimage"), program]
+    return [*cmd, "--chdir", "/", "--"]
+
+
 def main() -> None:
     if sys.argv[1:2] == ["--watch"]:
         watch(sys.argv[2], int(sys.argv[3]))
         return
     here = os.path.dirname(os.path.realpath(__file__))
     base, bid = state_dir(), build_id(here)
-    root = stable_root(here, base, bid)
+    contained, inside = os.path.isfile(os.path.join(here, LOADER)), here == "/"
+    root = here if inside else stable_root(here, base, bid)
+    if not inside:
+        # menu entries and ATL's call-backs start the AppImage file again (or AppRun of an extracted tree)
+        os.environ["APK_STARTER_PROGRAM"] = os.environ.get("APPIMAGE") or os.path.join(here, "AppRun")
+    args = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:]]   # the working directory changes
+    if contained and not inside:
+        cmd = [*namespace(root), "/usr/bin/python3", "-I", "/apprun.py", *args]
+        os.execv(cmd[0], cmd)
     prefix = os.path.join(root, BUILD_PREFIX.lstrip("/"))
     env = os.environ
     for var in SAVED:                        # the values from outside, also for a start from inside the AppImage
@@ -253,16 +325,16 @@ def main() -> None:
     env["APK_STARTER_PREFIX"] = prefix
     # own menu entry names (io.github.Jimbambuli.ApkStarter.AppImage.<pkg>.desktop), not those of the Flatpak
     env["APK_STARTER_ENTRY_SUFFIX"] = "AppImage"
-    # menu entries and ATL's call-backs start the AppImage file again (or AppRun of an extracted tree)
-    env["APK_STARTER_PROGRAM"] = env.get("APPIMAGE") or os.path.join(here, "AppRun")
     lib = os.path.join(root, "usr/lib")
     env["PATH"] = ":".join(filter(None, [os.path.join(prefix, "bin"), os.path.join(root, "usr/bin"), outside["PATH"]]))
     env["LD_LIBRARY_PATH"] = ":".join(filter(None, [os.path.join(prefix, "lib"), os.path.join(prefix, "lib/art"), lib,
                                                     outside["LD_LIBRARY_PATH"]]))
     # <prefix>/share as in the Flatpak (/app/share): bionic_translation reads its library overrides from
     # <data dir>/bionic_translation/cfg.d (libc.so of the native bridge, libmediandk.so)
-    env["XDG_DATA_DIRS"] = ":".join([os.path.join(prefix, "share"), os.path.join(root, "usr/share"),
-                                     outside["XDG_DATA_DIRS"] or "/usr/local/share:/usr/share"])
+    data_dirs = outside["XDG_DATA_DIRS"] or "/usr/local/share:/usr/share"
+    if inside:                               # /usr is the AppImage's there
+        data_dirs = ":".join(["/host/share", *(d for d in data_dirs.split(":") if d and not d.startswith("/usr/"))])
+    env["XDG_DATA_DIRS"] = ":".join([os.path.join(prefix, "share"), os.path.join(root, "usr/share"), data_dirs])
     env["GI_TYPELIB_PATH"] = os.path.join(root, "usr/lib/girepository-1.0")
     env["GIO_MODULE_DIR"] = os.path.join(root, "usr/lib/gio/modules")
     # GdkPixbuf's loaders (SVG icons) by absolute path in its cache: written for this mount
@@ -280,7 +352,6 @@ def main() -> None:
         env["BERBERIS_SYSTEM_ROOT"] = bridge_root
     for k in ("PYTHONHOME", "PYTHONPATH"):
         env.pop(k, None)
-    args = [os.path.abspath(a) if os.path.exists(a) else a for a in sys.argv[1:]]   # the working directory changes
     os.chdir(os.path.join(root, "usr"))
     python = os.path.join(root, "usr/bin/python3")
     os.execv(python, [python, os.path.join(prefix, "bin/apk-starter"), *args])
