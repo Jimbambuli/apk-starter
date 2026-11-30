@@ -14,6 +14,7 @@ import configparser
 import hashlib
 import re
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -63,12 +64,12 @@ def read_jars(source: Path) -> list[tuple[str, str, str]]:
     return out
 
 
-def digitalis_source(repo: Path) -> tuple[str, str]:
-    """URL and sha256 of the Digitalis bundle: the archive of the manifest's module «digitalis»."""
+def module_archive(repo: Path, module: str) -> tuple[str, str]:
+    """URL and sha256 of the archive of the manifest's module MODULE (digitalis, vixl)."""
     text = (repo / "io.github.Jimbambuli.ApkStarter.yml").read_text(encoding="utf-8")
-    m = re.search(r"- name: digitalis\n.*?\burl: (\S+)\n\s*sha256: ([0-9a-f]{64})", text, re.S)
+    m = re.search(rf"- name: {module}\n.*?\burl: (\S+)\n\s*sha256: ([0-9a-f]{{64}})", text, re.S)
     if not m:
-        sys.exit("build.py: no archive of the module digitalis in the manifest")
+        sys.exit(f"build.py: no archive of the module {module} in the manifest")
     return m[1], m[2]
 
 
@@ -171,6 +172,28 @@ def build(a: argparse.Namespace) -> None:
         run(["make", f"-j{jobs}"], env, cwd=b)
         run(["make", f"DESTDIR={stage}", "install"], env, cwd=b)
 
+    def do_vixl() -> None:
+        # as the manifest's module «vixl»; its sources one by one, so that they compile in parallel
+        url, sha = module_archive(repo, "vixl")
+        archive = bld / "vixl" / "vixl.tar.gz"
+        fetch_jar(url, sha, archive, source / "jars/vixl.tar.gz")
+        tree = bld / "vixl/tree"
+        shutil.rmtree(tree, ignore_errors=True)
+        tree.mkdir()
+        run(["tar", "-xf", archive, "-C", tree, "--strip-components=1"], env)
+        header = tree / "src/globals-vixl.h"
+        header.write_text("".join(f"#define VIXL_INCLUDE_TARGET_{t}\n" for t in ("A64", "A32", "T32"))
+                          + header.read_text(encoding="utf-8"), encoding="utf-8")
+        run(["sh", "-ec", f"ls src/*.cc src/aarch32/*.cc src/aarch64/*.cc | xargs -P {jobs} -n 1 sh -c 'exec g++ "
+                          "-std=c++17 -O2 -fPIC -DVIXL_CODE_BUFFER_MMAP -Isrc -c -o \"${0%.cc}.o\" \"$0\"'; "
+                          "g++ -shared -o libvixl.so $(find src -name '*.o')"], env, cwd=tree)
+        (sp / "lib").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tree / "libvixl.so", sp / "lib/libvixl.so")
+        for h in (tree / "src").rglob("*.h"):
+            dst = sp / "include/vixl" / h.relative_to(tree / "src")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(h, dst)
+
     def do_art() -> None:
         run(["make", f"-j{jobs}", f"____PREFIX={prefix}", "____LIBDIR=lib"], env, cwd=art)
         # the .pc file was made with the real prefix above; install copies it as it is
@@ -183,7 +206,7 @@ def build(a: argparse.Namespace) -> None:
 
     def do_digitalis() -> None:
         # as the manifest's module «digitalis»: the bundle's system tree in <prefix>/lib/digitalis
-        url, sha = digitalis_source(repo)
+        url, sha = module_archive(repo, "digitalis")
         archive = bld / "digitalis" / url.rsplit("/", 1)[1]
         fetch_jar(url, sha, archive, source / "jars" / archive.name)
         root = sp / "lib/digitalis"
@@ -247,9 +270,12 @@ def build(a: argparse.Namespace) -> None:
     step("bionic_translation", bionic_rev, lambda: meson_component(bionic, bld / "bionic", prefix, stage, env))
     step("libopensles-standalone", opensles_rev,
          lambda: meson_component(opensles, bld / "opensles", prefix, stage, env))
+    if platform.machine() == "aarch64":              # ART's arm code generators and disassembler link it
+        step("vixl", module_archive(repo, "vixl")[1], do_vixl)
+        env["C_INCLUDE_PATH"] = str(sp / "include")     # art's makefiles look for its headers in $C_INCLUDE_PATH/vixl
     step("art_standalone", art_rev, do_art)
     if a.digitalis:
-        step("digitalis", digitalis_source(repo)[1], do_digitalis)
+        step("digitalis", module_archive(repo, "digitalis")[1], do_digitalis)
     step("android_translation_layer", f"{atl_rev} digitalis={a.digitalis}", do_atl)
     step("atl-doctor", f"{doctor_rev} {atl_rev}", do_doctor)
     if a.strip:
