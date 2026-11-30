@@ -1,0 +1,59 @@
+package org.wegc.permtest;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/** Test app (public SDK only): runtime permissions through the system dialog, configuration changes, toasts.
+ *  Every result is a "PT ..." line on stderr. */
+public class Main extends Activity {
+    static final String[] PERMS = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS"};
+    static void log(String s) { System.err.println("PT " + s); }
+    static String cfg(Configuration c) { return "density " + c.densityDpi + " size " + c.screenWidthDp + "x" + c.screenHeightDp + "dp"; }
+    TextView state;
+
+    String checks() {
+        StringBuilder sb = new StringBuilder();
+        for (String p : PERMS) sb.append(p.substring(p.lastIndexOf('.') + 1)).append('=')
+                .append(checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED").append(' ');
+        return sb.toString().trim();
+    }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        log("Main create " + cfg(getResources().getConfiguration()) + (b != null ? " (restored)" : ""));
+        log("check " + checks());
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        state = new TextView(this);
+        state.setText(checks());
+        l.addView(state);
+        Button ask = new Button(this); ask.setText("Ask permissions");
+        ask.setOnClickListener(v -> { log("request"); requestPermissions(PERMS, 7); });
+        l.addView(ask);
+        Button toast = new Button(this); toast.setText("Show toast");
+        toast.setOnClickListener(v -> { log("toast"); Toast.makeText(this, "Hello from a toast", Toast.LENGTH_LONG).show(); });
+        l.addView(toast);
+        Button h = new Button(this); h.setText("Open handles");
+        h.setOnClickListener(v -> startActivity(new Intent(this, Handles.class)));
+        l.addView(h);
+        setContentView(l);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < p.length; i++) sb.append(p[i].substring(p[i].lastIndexOf('.') + 1)).append('=').append(r[i] == 0 ? "GRANTED" : "DENIED").append(' ');
+        log("result " + code + " " + sb.toString().trim());
+        log("check " + checks());
+        state.setText(checks());
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); log("Main configChanged " + cfg(c)); }
+    @Override protected void onDestroy() { super.onDestroy(); log("Main destroy" + (isChangingConfigurations() ? " (changing configurations)" : "")); }
+}

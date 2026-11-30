@@ -111,9 +111,15 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/gdex $(find $W/gcls -name '*.class')
   $AAPT2 link --manifest $R/broker/gamepad/AndroidManifest.xml -I $S/android.jar -o $W/gamepad.apk
   (cd $W/gdex && $JDK/bin/jar -u -M -f $W/gamepad.apk classes.dex)
+  # permission, configuration and toast test app (org.wegc.permtest): public SDK only
+  mkdir -p $W/pcls $W/pdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/pcls $(find $R/broker/permtest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/pdex $(find $W/pcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
+  (cd $W/pdex && $JDK/bin/jar -u -M -f $W/permtest.apk classes.dex)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest gamepad; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest gamepad permtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
@@ -122,7 +128,7 @@ build() {
   $AAPT2 link --manifest $R/broker/web/AndroidManifest.xml -I $S/android.jar -A $R/broker/web/assets -o $W/web.apk
   (cd $W/wdex && $JDK/bin/jar -u -M -f $W/web.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/web.apk
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/web.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
   cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/input.sh $R/broker/uinput.py $R/data/graphics_classes.txt $OUT/
   weg $W > /dev/null
