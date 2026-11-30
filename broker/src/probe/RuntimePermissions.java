@@ -59,6 +59,12 @@ final class RuntimePermissions {
         D.log("broker: runtime permissions: " + n + " entries from " + FILE);
     }
 
+    /** Package removed: its decisions and flags go (PermissionManagerService onPackageRemoved). */
+    synchronized void forget(String pkg) {
+        decided.remove(pkg); flags.remove(pkg);
+        save();
+    }
+
     /** Atomic rewrite (temporary file + rename), as AtomicFile. */
     synchronized void save() {
         StringBuilder sb = new StringBuilder("# PACKAGE PERMISSION granted|denied FLAGS (broker: runtime permission state)\n");

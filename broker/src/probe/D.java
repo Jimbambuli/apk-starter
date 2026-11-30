@@ -102,7 +102,8 @@ public final class D {
     }
 
     /**
-     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D app SEQ (started by the broker)
+     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
+     *        | D app SEQ (started by the broker)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -139,6 +140,12 @@ public final class D {
             log("app: ActivityThread.main seq " + a[1] + " after " + ms(t0) + " ms");
             Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + a[1]});
             return;
+        }
+        if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
+            init(true);
+            connect(1);   // one thread for the broker's calls back (install/uninstall results)
+            int rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
+            System.exit(rc);
         }
         String pkg = a[1];
         int loops = Integer.parseInt(a[2]);

@@ -101,10 +101,33 @@ final class Am {
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
         c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | Configuration.UI_MODE_NIGHT_NO;
-        c.setLocales(android.os.LocaleList.forLanguageTags("en-US"));
+        c.setLocales(desktopLocales());
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         return c;
+    }
+
+    /**
+     * The desktop's languages as the system locale list (Android: persist.sys.locale / the Settings' language list): the
+     * POSIX locale of messages (LC_ALL, LC_MESSAGES, LANG; de_CH.UTF-8 -> de-CH), preceded by GNU LANGUAGE's list
+     * (de_CH:de:en) when one is set; C/POSIX or nothing: en-US.
+     */
+    static android.os.LocaleList desktopLocales() {
+        String v = null;
+        for (String n : new String[] {"LC_ALL", "LC_MESSAGES", "LANG"}) { String e = System.getenv(n); if (e != null && !e.isEmpty()) { v = e; break; } }
+        java.util.List<String> tags = new java.util.ArrayList<>();
+        String base = posixTag(v);
+        String lang = System.getenv("LANGUAGE");
+        if (base != null && lang != null) for (String l : lang.split(":")) { String t = posixTag(l); if (t != null && !tags.contains(t)) tags.add(t); }
+        if (base != null && !tags.contains(base)) tags.add(base);
+        if (tags.isEmpty()) tags.add("en-US");
+        return android.os.LocaleList.forLanguageTags(String.join(",", tags));
+    }
+    static String posixTag(String v) {
+        if (v == null) return null;
+        v = v.replaceAll("[.@].*", "");
+        if (v.isEmpty() || v.equals("C") || v.equals("POSIX")) return null;
+        return v.replace('_', '-');
     }
 
     /** The override configuration of a new activity, as WMS gives an activity in a new freeform task: the task the app's
@@ -392,6 +415,15 @@ final class Am {
             return registerReceiverWithFeature(caller, callerPackage, null, null, receiver, filter, permission, userId, flags);
         }
         public void unregisterReceiver(android.content.IIntentReceiver receiver) { BroadcastQueue.unregister(receiver); }
+        /** AMS keeps it for `am` to watch strict mode violations (StrictMode with penaltyLog of system apps); none watches here */
+        public void registerStrictModeCallback(android.os.IBinder callback) {}
+        /** AMS: a strict mode violation the app reports (penaltyDropBox of system apps on a debuggable build): into the
+         *  broker's log (no DropBox here), once per uid and violation kind */
+        public void handleApplicationStrictModeViolation(android.os.IBinder app, int penaltyMask, android.os.StrictMode.ViolationInfo info) {
+            String what = info == null ? "?" : info.getViolationClass() == null ? "?" : info.getViolationClass().getName();
+            if (Broker.SEEN.add("strictmode/" + android.os.Binder.getCallingUid() + "/" + what))
+                D.log("broker: strict mode violation of uid " + android.os.Binder.getCallingUid() + ": " + what + " (" + (info == null ? "" : info.getViolationDetails()) + ")");
+        }
         public int broadcastIntentWithFeature(IApplicationThread caller, String featureId, Intent intent, String type,
                 android.content.IIntentReceiver resultTo, int resultCode, String resultData, Bundle extras, String[] requiredPermissions,
                 String[] excludedPermissions, String[] excludedPackages, int appOp, Bundle options, boolean serialized, boolean sticky, int userId) {
@@ -544,6 +576,30 @@ final class Am {
         if (s != null && s.process != null) { s.process.destroy(); D.log("broker: isolated process " + r.proc + " uid " + s.uid + " ended"); }
     }
     static final Map<Long, Start> STARTED = new ConcurrentHashMap<>();   // isolated processes (to end them)
+    /** Every process started for a package (app and isolated), to end them all (forceStop). */
+    static final Map<String, java.util.List<Process>> OF_PACKAGE = new ConcurrentHashMap<>();
+
+    /**
+     * ActivityManagerService.forceStopPackage (uninstall, update): the package's processes end, the broker forgets them
+     * and their activities; its windows go with the processes.
+     */
+    static void forceStop(String pkg, String reason) {
+        java.util.List<Process> l;
+        synchronized (PROCS) {
+            l = OF_PACKAGE.remove(pkg);
+            java.util.function.Predicate<Start> of = x -> x.pkg != null && x.pkg.name.equals(pkg);
+            STARTING.values().removeIf(of); PENDING.values().removeIf(of); TOKENS.values().removeIf(of); STARTED.values().removeIf(of);
+            java.util.Set<String> procs = new java.util.HashSet<>();
+            Pm.Pkg k = pm.byName.get(pkg);
+            for (String n : PROCS.keySet()) if (n.equals(pkg) || n.startsWith(pkg + ":") || n.startsWith(pkg + "#")) procs.add(n);
+            if (k != null) for (android.content.pm.PackageParser.Activity a : k.p.activities) procs.add(procName(a.info));
+            for (String n : procs) PROCS.remove(n);
+            PROC_OF_PID.values().removeAll(procs);
+        }
+        int n = 0;
+        if (l != null) for (Process p : l) if (p.isAlive()) { p.destroyForcibly(); n++; }
+        D.log("broker: force stop " + pkg + " (" + reason + "): " + n + " process(es) ended");
+    }
 
     /** Process name of a component (android:process, default the package name, as ProcessList). */
     static String procName(ActivityInfo ai) { return ai.processName != null ? ai.processName : ai.packageName; }
@@ -566,6 +622,10 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
+        /** StrictMode of system apps (initVmDefaults) reports background activity starts it is told about; ATMS has no
+         *  background launch restrictions here, so nothing to report */
+        public boolean registerBackgroundActivityStartCallback(IBinder callback) { return true; }
+        public void unregisterBackgroundActivityStartCallback(IBinder callback) {}
         /** IAppTask objects are not built: no tasks to hand out (CameraManager.getRotationOverride then sees no
          *  camera compat mode, as for an app without a task). */
         public java.util.List<android.os.IBinder> getAppTasks(String pkg) { return new java.util.ArrayList<>(); }
@@ -658,8 +718,13 @@ final class Am {
         long[] wl = new long[1];
         String wd = s.codePkg == null ? WlFocus.start(s.uid, s.pid, wl) : null;
         if (wd != null) pb.environment().put("WAYLAND_DISPLAY", wd);
+        // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
+        // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
+        if (s.codePkg == null && s.pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
+        else pb.environment().remove("WEGC_ALL_APKS");
         try {
             s.process = LAUNCHER.submit(() -> pb.start()).get();
+            OF_PACKAGE.computeIfAbsent(s.pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(s.process);
             if (wl[0] != 0) {   // no new Wayland connections once the process is gone (libcore's Process has no onExit)
                 Process pr = s.process;
                 Thread t = new Thread(() -> { try { pr.waitFor(); } catch (InterruptedException e) { return; } WlFocus.stop(wl[0]); }, "wlfocus-" + s.pid);

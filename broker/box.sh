@@ -1,7 +1,7 @@
 #!/bin/bash
 # One sandbox (bwrap) running host ART + unchanged framework.jar with broker.dex. Started by smoke.sh (broker, am) and
 # by the broker itself (app: one new process per app start, no zygote).
-#   box.sh broker            registry ro at /data/app, shared storage $WEGC_RUN/storage at /storage/emulated/0, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
+#   box.sh broker            registry (rw: installs) at /data/app, shared storage $WEGC_RUN/storage at /storage/emulated/0, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
 #   box.sh isolated CODEPKG UID SEQ PID   isolated service process (android:isolatedProcess, e.g. Chromium's renderers):
 #                            isolated uid, no data dirs, no network, no desktop; only CODEPKG's APK dir ro and its socket
@@ -58,7 +58,10 @@ fi
 [ "$role" = app ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps $R/storage
-    ex=(--bind $R $R --ro-bind $WEGC_REG $WEGC_REG --bind $R/broker /data --ro-bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
+    # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
+    ex=(--bind $R $R --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
+    # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
+    [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
     args=(broker /data/app $R/sock)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
@@ -95,6 +98,8 @@ case $role in
     ex=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --bind $R/sock/$uid.sock /run/wegc/broker.sock
         --bind $R/storage /storage/emulated/0)   # shared storage (StorageManager "mount"), all apps
+    # apps that see every package (the broker sets WEGC_ALL_APKS for QUERY_ALL_PACKAGES): all installed APKs read-only
+    [ -n "$WEGC_ALL_APKS" ] && ex+=(--ro-bind $WEGC_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
     [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
     # idmaps of the static resource overlays (Pm.staticOverlays), as /data/resource-cache on Android
