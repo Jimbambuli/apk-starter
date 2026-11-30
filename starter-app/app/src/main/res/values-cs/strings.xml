@@ -10,6 +10,9 @@
     <string name="sort_started">Naposledy spuštěno</string>
     <string name="get_apps">Získat aplikace (Aurora Store)</string>
     <string name="setup_microg">Nastavit microG…</string>
+    <string name="background_menu">Služby Androidu…</string>
+    <string name="background">Udržovat služby Androidu připravené na pozadí</string>
+    <string name="background_hint">Aplikace se spouštějí rychleji; trvale to vyžaduje o něco více paměti.</string>
     <string name="about">O aplikaci APK Starter</string>
     <string name="about_text">Spouštějte aplikace pro Android na linuxové ploše.\nGPL-3.0-or-later. Tento program je poskytován bez jakékoli záruky.</string>
     <string name="empty">Získejte aplikace přes Aurora Store nebo otevřete soubor APK, spouštějí se jako běžné programy.</string>
