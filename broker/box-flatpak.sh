@@ -11,13 +11,16 @@
 # Separation between apps rests on the mount, pid and net namespaces and Flatpak's seccomp, not on uids (all processes
 # have the user's uid), as in Flatpak itself.
 L=$W/lib   # libwegcuid.so, pidburn (built by the manifest)
+# descriptors that bwrap leaves open in a sub-sandbox (--expose-pids: /run/.userns): not for the app
+[ -n "$IN" ] && for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 5 ] && [ $n != 6 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done
 ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digitalis' fixed paths, AOSP CA store (manifest)
 # spawn FLAG... : this role again in a portal sub-sandbox, the broker socket of uid $uid as fd 5; dies with the
 # launcher thread of the broker (spawn.py: PR_SET_PDEATHSIG, as setpriv --pdeathsig in box.sh)
 spawn() {
   local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 "$@") v
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
-  exec python3 -I $B/spawn.py ${SOCK:-$R/sock/$uid.sock} flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
+  local r=$role; if [ -n "$zyg" ]; then r=zygote; fs+=(--forward-fd=6); export WEGC_CTL=$R/zyg/$uid/cmd.sock; fi   # fd 6: the zygote's control connection
+  exec python3 -I $B/spawn.py ${SOCK:-$R/sock/$uid.sock} flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $r-in "${ARGV[@]}"
 }
 WV=com.android.webview
 case $role in
@@ -86,7 +89,8 @@ case $role in
       "-agentpath:libjdwp.so=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:${WEGC_JDWP_PORT:-8700}")
     # without a desktop too, apps get the native bridge here (the tree is complete): libwvndk on the library path
     [ -z "$GLD" ] && [ -n "$WEGC_BIO" ] && GLD=$WEGC_N/lib:
-    export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4);;
+    export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4)
+    [ -n "$zyg" ] && { args=(zygote $uid); PX=(); NBO+=(-Xzygote); };;
   *) echo "box.sh: role?"; exit 2;;
 esac
 # native bridge (box.sh NB): Digitalis' fixed paths are in /system; bionic code in apps
