@@ -32,7 +32,7 @@ modules:
   - name: tree
     buildsystem: simple
     build-commands:
-      - cp -a art system broker java own webview bionic digitalis data /app/wegc/
+      - mkdir -p /app/wegc && cp -a art system broker java own webview bionic digitalis data /app/wegc/
       - if [ -d starter ]; then cp -a starter /app/wegc/; fi
       # /system of every process: the system dir with Digitalis' fixed paths (lib64, bin, etc/ld.config.arm64.txt), as
       # box.sh binds them; /apex: AOSP's CA store where conscrypt looks

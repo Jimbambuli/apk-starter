@@ -59,7 +59,7 @@ ${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
 for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
-kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
 kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
