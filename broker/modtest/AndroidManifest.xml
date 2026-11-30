@@ -21,6 +21,7 @@
             <intent-filter><action android:name="android.net.conn.CONNECTIVITY_CHANGE" /></intent-filter>
         </receiver>
         <receiver android:name=".Alarm" android:exported="false" />
+        <service android:name=".Job" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".Svc" android:exported="true" />
         <service android:name=".Rem" android:process=":rem" android:exported="false" />
     </application>
