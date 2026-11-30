@@ -123,6 +123,8 @@ static void st_cork(Stream *st, int cork) {
     if (st->nul) { if (cork == st->corked) return; st->nul_base = nul_consumed(st); st->corked = cork; st->nul_t0 = st_now_us(); return; }
     int done = 0;
     pa_threaded_mainloop_lock(ml);
+    st->corked = cork;
+    pa_threaded_mainloop_signal(ml, 0);   /* a blocking read of a stopped record stream ends */
     wait_op(pa_stream_cork(st->s, cork, op_done, &done), &done);
     pa_threaded_mainloop_unlock(ml);
 }
@@ -185,7 +187,7 @@ static long st_read(Stream *st, uint8_t *p, size_t len, int blocking) {
         if (!st->peek) {
             const void *d; size_t n;
             if (pa_stream_peek(st->s, &d, &n) < 0) break;
-            if (n == 0) { if (!blocking) break; pa_threaded_mainloop_wait(ml); continue; }
+            if (n == 0) { if (!blocking || st->corked) break; pa_threaded_mainloop_wait(ml); continue; }
             if (!d) { pa_stream_drop(st->s); continue; }   /* hole */
             st->peek = d; st->peek_len = n; st->peek_off = 0;
         }

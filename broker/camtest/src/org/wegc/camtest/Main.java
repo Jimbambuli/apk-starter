@@ -170,9 +170,13 @@ public class Main extends Activity {
         // video: MediaRecorder with a surface input, the camera's record stream into it
         File mp4 = new File(getExternalFilesDir(null), "clip.mp4");
         MediaRecorder mr = new MediaRecorder(this);
+        mr.setAudioSource(MediaRecorder.AudioSource.CAMCORDER);
         mr.setVideoSource(MediaRecorder.VideoSource.SURFACE);
         mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
         mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+        mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+        mr.setAudioSamplingRate(44100);
+        mr.setAudioEncodingBitRate(96000);
         mr.setVideoSize(640, 480);
         mr.setVideoFrameRate(30);
         mr.setVideoEncodingBitRate(2000000);

@@ -12,7 +12,7 @@
  *     node and fills the app's Surfaces: RGBA (ImageReader, recorder input, CPU surfaces) and BLOB (JPEG, with the
  *     camera3 blob trailer as ImageReader expects it).
  *  4. MediaRecorder: natives of the unchanged class delegate to probe.Recorder; H.264 (FFmpeg: libx264, else
- *     libopenh264) into MP4/3GP/MPEG-TS on the app's file descriptor.
+ *     libopenh264) and AAC (AMR, Opus where FFmpeg has them) into the container on the app's file descriptor.
  */
 #include <jni.h>
 #include <errno.h>
@@ -838,9 +838,11 @@ static jint nRegisterCamera2(JNIEnv *e, jclass k) {
 
 /* ================================================================ 4. MediaRecorder: H.264 into a container on a fd */
 
-struct enc {
-    int fd; AVFormatContext *fmt; AVIOContext *io; AVCodecContext *x; AVStream *st;
+struct enc {   /* one thread feeds video, one audio; the muxer is shared (lock) */
+    int fd; AVFormatContext *fmt; AVIOContext *io; pthread_mutex_t lock;
+    AVCodecContext *x; AVStream *st;   /* video, or NULL */
     struct SwsContext *sws; AVFrame *f; AVPacket *pkt; long frames; int64_t last_pts;
+    AVCodecContext *ax; AVStream *ast; AVFrame *af; AVPacket *apkt; int fill; int64_t samples, apts0;   /* audio, or NULL */
 };
 static int io_write(void *o, const uint8_t *buf, int n) {
     struct enc *s = o; int done = 0;
@@ -852,29 +854,36 @@ static int64_t io_seek(void *o, int64_t off, int whence) {
     if (whence == AVSEEK_SIZE) { struct stat st; return fstat(s->fd, &st) ? -1 : st.st_size; }
     return lseek(s->fd, off, whence & ~AVSEEK_FORCE);
 }
-static int drain(struct enc *s) {
+static int drain(struct enc *s, AVCodecContext *x, AVStream *st, AVPacket *pkt) {
     int r;
-    while ((r = avcodec_receive_packet(s->x, s->pkt)) == 0) {
-        av_packet_rescale_ts(s->pkt, s->x->time_base, s->st->time_base);
-        s->pkt->stream_index = 0;
-        if (av_interleaved_write_frame(s->fmt, s->pkt) < 0) return -1;
+    while ((r = avcodec_receive_packet(x, pkt)) == 0) {
+        av_packet_rescale_ts(pkt, x->time_base, st->time_base);
+        pkt->stream_index = st->index;
+        pthread_mutex_lock(&s->lock);
+        int w = av_interleaved_write_frame(s->fmt, pkt);
+        pthread_mutex_unlock(&s->lock);
+        if (w < 0) return -1;
     }
     return r == AVERROR(EAGAIN) || r == AVERROR_EOF ? 0 : r;
 }
-
-/* container: 1 THREE_GPP, 2 MPEG_4, 8 MPEG_2_TS (MediaRecorder.OutputFormat); bitrate in bit/s */
-static jlong encOpen(JNIEnv *e, jclass k, jint fd, jint container, jint w, jint h, jint fps, jint bitrate) {
-    (void)e; (void)k;
-    const char *mux = container == 1 ? "3gp" : container == 8 ? "mpegts" : "mp4";
+static void enc_free(struct enc *s) {
+    if (s->f) av_frame_free(&s->f);
+    if (s->af) av_frame_free(&s->af);
+    av_packet_free(&s->pkt); av_packet_free(&s->apkt);
+    if (s->x) avcodec_free_context(&s->x);
+    if (s->ax) avcodec_free_context(&s->ax);
+    if (s->io) { av_freep(&s->io->buffer); avio_context_free(&s->io); }
+    if (s->fmt) avformat_free_context(s->fmt);
+    if (s->sws) sws_freeContext(s->sws);
+    pthread_mutex_destroy(&s->lock);
+    close(s->fd);
+    free(s);
+}
+static int open_video(struct enc *s, int w, int h, int fps, int bitrate) {
     const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
     if (!codec) codec = avcodec_find_encoder_by_name("libopenh264");
     if (!codec) codec = avcodec_find_encoder(AV_CODEC_ID_H264);
-    if (!codec) { LOG("no H.264 encoder"); return 0; }
-    struct enc *s = calloc(1, sizeof *s);
-    s->fd = dup(fd);
-    avformat_alloc_output_context2(&s->fmt, NULL, mux, NULL);
-    s->io = avio_alloc_context(av_malloc(65536), 65536, 1, s, NULL, io_write, io_seek);
-    s->fmt->pb = s->io;
+    if (!codec) { LOG("no H.264 encoder"); return -1; }
     s->x = avcodec_alloc_context3(codec);
     s->x->width = w; s->x->height = h; s->x->pix_fmt = AV_PIX_FMT_YUV420P;
     s->x->time_base = (AVRational){1, 1000000};   /* microseconds: the camera's buffer timestamps */
@@ -884,15 +893,54 @@ static jlong encOpen(JNIEnv *e, jclass k, jint fd, jint container, jint w, jint 
     s->x->max_b_frames = 0;
     if (s->fmt->oformat->flags & AVFMT_GLOBALHEADER) s->x->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (!strcmp(codec->name, "libx264")) { av_opt_set(s->x->priv_data, "preset", "veryfast", 0); av_opt_set(s->x->priv_data, "profile", "baseline", 0); }
-    if (avcodec_open2(s->x, codec, NULL) < 0) { LOG("cannot open %s", codec->name); return 0; }
+    if (avcodec_open2(s->x, codec, NULL) < 0) { LOG("cannot open %s", codec->name); return -1; }
     s->st = avformat_new_stream(s->fmt, NULL);
     avcodec_parameters_from_context(s->st->codecpar, s->x);
     s->st->time_base = s->x->time_base;
-    if (avformat_write_header(s->fmt, NULL) < 0) { LOG("cannot write %s header", mux); return 0; }
     s->f = av_frame_alloc(); s->f->format = AV_PIX_FMT_YUV420P; s->f->width = w; s->f->height = h; av_frame_get_buffer(s->f, 32);
-    s->pkt = av_packet_alloc();
+    LOG("recorder: %s %dx%d %d fps %d bit/s", codec->name, w, h, fps, (int)s->x->bit_rate);
+    return 0;
+}
+/* codec: MediaRecorder.AudioEncoder (1 AMR_NB, 2 AMR_WB, 7 OPUS; 3..5 AAC); AMR without an encoder here: AAC where the container takes it */
+static int open_audio(struct enc *s, int acodec, int rate, int channels, int bitrate, const char *mux) {
+    const AVCodec *codec = acodec == 1 ? avcodec_find_encoder(AV_CODEC_ID_AMR_NB) : acodec == 2 ? avcodec_find_encoder(AV_CODEC_ID_AMR_WB)
+        : acodec == 7 ? avcodec_find_encoder_by_name("libopus") : NULL;
+    if (!codec && (acodec == 7 || !strcmp(mux, "amr"))) { LOG("no audio encoder %d", acodec); return -1; }
+    if (!codec) codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
+    if (!codec) { LOG("no AAC encoder"); return -1; }
+    s->ax = avcodec_alloc_context3(codec);
+    s->ax->sample_rate = rate;
+    av_channel_layout_default(&s->ax->ch_layout, channels);
+    s->ax->sample_fmt = codec->id == AV_CODEC_ID_AAC ? AV_SAMPLE_FMT_FLTP : AV_SAMPLE_FMT_S16;
+    s->ax->bit_rate = bitrate > 0 ? bitrate : codec->id == AV_CODEC_ID_AMR_NB ? 12200 : 64000 * channels;
+    s->ax->time_base = (AVRational){1, rate};
+    if (s->fmt->oformat->flags & AVFMT_GLOBALHEADER) s->ax->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    if (avcodec_open2(s->ax, codec, NULL) < 0) { LOG("cannot open %s at %d Hz", codec->name, rate); return -1; }
+    s->ast = avformat_new_stream(s->fmt, NULL);
+    avcodec_parameters_from_context(s->ast->codecpar, s->ax);
+    s->ast->time_base = s->ax->time_base;
+    s->af = av_frame_alloc(); s->af->format = s->ax->sample_fmt; s->af->nb_samples = s->ax->frame_size > 0 ? s->ax->frame_size : 1024;
+    s->af->sample_rate = rate; av_channel_layout_copy(&s->af->ch_layout, &s->ax->ch_layout);
+    av_frame_get_buffer(s->af, 0);
+    s->apts0 = -1;
+    LOG("recorder: %s %d Hz %d channel(s) %d bit/s", codec->name, rate, channels, (int)s->ax->bit_rate);
+    return 0;
+}
+
+/* container: MediaRecorder.OutputFormat; w 0: no video; rate 0: no audio; bit rates in bit/s */
+static jlong encOpen(JNIEnv *e, jclass k, jint fd, jint container, jint w, jint h, jint fps, jint bitrate, jint acodec, jint rate, jint channels, jint abitrate) {
+    (void)e; (void)k;
+    const char *mux = container == 1 ? "3gp" : container == 3 || container == 4 ? "amr" : container == 6 ? "adts" : container == 8 ? "mpegts" : container == 11 ? "ogg" : "mp4";
+    struct enc *s = calloc(1, sizeof *s);
+    s->fd = dup(fd);
+    pthread_mutex_init(&s->lock, NULL);
+    s->pkt = av_packet_alloc(); s->apkt = av_packet_alloc();
     s->last_pts = -1;
-    LOG("recorder: %s %dx%d %d fps %d bit/s, %s", codec->name, w, h, fps, (int)s->x->bit_rate, mux);
+    avformat_alloc_output_context2(&s->fmt, NULL, mux, NULL);
+    s->io = avio_alloc_context(av_malloc(65536), 65536, 1, s, NULL, io_write, io_seek);
+    s->fmt->pb = s->io;
+    if ((w > 0 && open_video(s, w, h, fps, bitrate) < 0) || (rate > 0 && open_audio(s, acodec, rate, channels, abitrate, mux) < 0)
+        || avformat_write_header(s->fmt, NULL) < 0) { LOG("cannot record into %s", mux); enc_free(s); return 0; }
     return (jlong)(intptr_t)s;
 }
 /* one RGBA frame (Image plane of the recorder's input surface); pts in microseconds since the first frame */
@@ -905,29 +953,58 @@ static jint encFrame(JNIEnv *e, jclass k, jlong h, jobject buf, jint stride, jin
     av_frame_make_writable(s->f);
     sws_scale(s->sws, (const uint8_t *const[]){src}, (const int[]){stride}, 0, hh, s->f->data, s->f->linesize);
     s->f->pts = pts; s->last_pts = pts;
-    if (avcodec_send_frame(s->x, s->f) < 0 || drain(s) < 0) return -1;
+    if (avcodec_send_frame(s->x, s->f) < 0 || drain(s, s->x, s->st, s->pkt) < 0) return -1;
     s->frames++;
     return 0;
 }
+static int audio_frame(struct enc *s) {
+    int n = s->fill;
+    if (!n) return 0;
+    int full = s->af->nb_samples;
+    s->af->nb_samples = n;
+    s->af->pts = s->samples;
+    s->samples += n; s->fill = 0;
+    int r = avcodec_send_frame(s->ax, s->af) < 0 || drain(s, s->ax, s->ast, s->apkt) < 0 ? -1 : 0;
+    s->af->nb_samples = full;
+    return r;
+}
+/* PCM 16 bit interleaved, n bytes; pts in microseconds of the first sample ever (then counted); returns the peak (getMaxAmplitude) */
+static jint encAudio(JNIEnv *e, jclass k, jlong h, jbyteArray pcm, jint n, jlong pts) {
+    (void)k;
+    struct enc *s = (struct enc *)(intptr_t)h;
+    int ch = s->ax->ch_layout.nb_channels, peak = 0;
+    if (s->apts0 < 0) { s->apts0 = pts > 0 ? pts : 0; s->samples = av_rescale(s->apts0, s->ax->sample_rate, 1000000); }
+    jbyte *b = (*e)->GetByteArrayElements(e, pcm, NULL);
+    const int16_t *p = (const int16_t *)b;
+    for (int i = 0; i < n / 2 / ch; i++) {
+        if (!s->fill) av_frame_make_writable(s->af);
+        for (int c = 0; c < ch; c++) {
+            int v = p[i * ch + c];
+            if (abs(v) > peak) peak = abs(v);
+            if (s->af->format == AV_SAMPLE_FMT_FLTP) ((float *)s->af->data[c])[s->fill] = v / 32768.f;
+            else ((int16_t *)s->af->data[0])[s->fill * ch + c] = v;
+        }
+        if (++s->fill == s->af->nb_samples && audio_frame(s) < 0) { peak = -1; break; }
+    }
+    (*e)->ReleaseByteArrayElements(e, pcm, b, JNI_ABORT);
+    return peak;
+}
+/* frames of video, else of audio in samples */
 static jlong encClose(JNIEnv *e, jclass k, jlong h) {
     (void)e; (void)k;
     struct enc *s = (struct enc *)(intptr_t)h;
     if (!s) return 0;
-    avcodec_send_frame(s->x, NULL);
-    drain(s);
+    if (s->ax) { audio_frame(s); avcodec_send_frame(s->ax, NULL); drain(s, s->ax, s->ast, s->apkt); }
+    if (s->x) { avcodec_send_frame(s->x, NULL); drain(s, s->x, s->st, s->pkt); }
     av_write_trailer(s->fmt);
     avio_flush(s->io);
-    long n = s->frames;
-    av_frame_free(&s->f); av_packet_free(&s->pkt); avcodec_free_context(&s->x);
-    av_freep(&s->io->buffer); avio_context_free(&s->io); avformat_free_context(s->fmt);
-    if (s->sws) sws_freeContext(s->sws);
-    close(s->fd);
-    free(s);
+    long n = s->x ? s->frames : (long)s->samples;
+    enc_free(s);
     return n;
 }
 static const JNINativeMethod enc_methods[] = {
-    {"nEncOpen", "(IIIIII)J", (void *)encOpen}, {"nEncFrame", "(JLjava/nio/ByteBuffer;IIIJ)I", (void *)encFrame},
-    {"nEncClose", "(J)J", (void *)encClose},
+    {"nEncOpen", "(IIIIIIIIII)J", (void *)encOpen}, {"nEncFrame", "(JLjava/nio/ByteBuffer;IIIJ)I", (void *)encFrame},
+    {"nEncAudio", "(J[BIJ)I", (void *)encAudio}, {"nEncClose", "(J)J", (void *)encClose},
 };
 
 /* MediaRecorder natives -> probe.Recorder.call(recorder, op, int a, int b, long l, Object o) */
@@ -989,7 +1066,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     JNINativeMethod reg = {"nRegisterCamera2", "()I", (void *)nRegisterCamera2};
     if ((*e)->RegisterNatives(e, cam, &reg, 1)) return JNI_ERR;
     jclass rec = (*e)->FindClass(e, "probe/Recorder");
-    if (!rec || (*e)->RegisterNatives(e, rec, enc_methods, 3)) return JNI_ERR;
+    if (!rec || (*e)->RegisterNatives(e, rec, enc_methods, sizeof enc_methods / sizeof *enc_methods)) return JNI_ERR;
     rec_cls = (*e)->NewGlobalRef(e, rec);
     rec_call = (*e)->GetStaticMethodID(e, rec, "call", "(Ljava/lang/Object;Ljava/lang/String;IIJLjava/lang/Object;)Ljava/lang/Object;");
     return JNI_VERSION_1_6;
