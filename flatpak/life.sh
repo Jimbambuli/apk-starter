@@ -10,6 +10,7 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P); export PARTS=${*:-survive double idle guard portal update boot ready entry}
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null; mkdir -p $RUN/xdg $RUN/home/.config $RUN/fs; chmod 700 $RUN/xdg; R=$O/summary.txt; : > $R
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config XDG_CACHE_HOME=$RUN/home/.cache
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # of the instances the portal starts: never the machine's own
 export LANG=C.UTF-8 WEGC_HOME=$RUN/w T O F R RUN W=$RUN/w WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_AUTOSTART= WEGC_STARTER_APK=/nonexistent
 mkdir -p $W; cp $T/broker/mod.apk $W/; cat > $RUN/inner.sh <<'IN'
 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=$!

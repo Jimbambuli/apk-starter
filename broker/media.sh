@@ -9,6 +9,7 @@
 # usage: media.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{app.log,summary.txt,shot.png,out.raw}
 #   MEDIA_PERF=1: also 1080p60 files (10 s H.264 and VP9) for the VA-API vs software measurement (perf lines in app.log)
 T=$(readlink -f $1); O=$2
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
