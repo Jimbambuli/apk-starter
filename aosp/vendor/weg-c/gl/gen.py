@@ -11,10 +11,13 @@ pat = {'EGL': re.compile(r'EGLAPI\s+(.+?)\s*EGLAPIENTRY\s+(\w+)\s*\((.*?)\);', r
 # GLES 1 too: the framework's GL10/GLES10 JNI (GLSurfaceView apps) links against it
 files = [('EGL', 'EGL/egl.h'), ('EGL', 'EGL/eglext.h'), ('GL', 'GLES3/gl32.h'), ('GL', 'GLES2/gl2ext.h'),
          ('GL1', 'GLES/gl.h'), ('GL1', 'GLES/glext.h')]
-# written by hand in android_window.cpp (Android native windows, the default display on the window layer's display,
-# reference-counted eglInitialize/eglTerminate)
+# written by hand in android_window.cpp (Android native windows and buffers, surfaces of a BufferQueue, pbuffers, the
+# default display on the window layer's display, reference-counted eglInitialize/eglTerminate)
 own = {'eglGetDisplay', 'eglCreateWindowSurface', 'eglCreatePlatformWindowSurface', 'eglCreatePlatformWindowSurfaceEXT',
-       'eglInitialize', 'eglTerminate'}
+       'eglInitialize', 'eglTerminate', 'eglGetProcAddress', 'eglQueryString', 'eglGetError', 'eglChooseConfig',
+       'eglGetConfigAttrib', 'eglCreatePbufferSurface', 'eglDestroySurface', 'eglMakeCurrent', 'eglReleaseThread',
+       'eglQuerySurface', 'eglSwapInterval', 'eglSwapBuffers', 'eglSwapBuffersWithDamageKHR', 'eglSwapBuffersWithDamageEXT',
+       'eglPresentationTimeANDROID', 'eglGetNativeClientBufferANDROID', 'eglCreateImage', 'eglCreateImageKHR'}
 seen, out = set(own), []
 for kind, f in files:
     for ret, name, args in pat[kind].findall(open(f'{inc}/{f}').read()):
