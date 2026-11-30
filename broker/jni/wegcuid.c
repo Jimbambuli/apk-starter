@@ -22,9 +22,11 @@ uid_t geteuid(void) { return (uid_t)wegc_id(); }
 gid_t getgid(void) { return (gid_t)wegc_id(); }
 gid_t getegid(void) { return (gid_t)wegc_id(); }
 
-/* a chown to the app's own uid/gid (or -1) changes nothing here; anything else goes to the real call */
+/* a chown to the app's own uid (or -1), with any group (Android's cache/ext gids of the app), changes nothing here:
+ * there are no such groups; anything else goes to the real call */
 static int32_t own(uid_t u, gid_t g) {
-    return (u == (uid_t)-1 || u == (uid_t)wegc_id()) && (g == (gid_t)-1 || g == (gid_t)wegc_id());
+    (void)g;
+    return u == (uid_t)-1 || u == (uid_t)wegc_id();
 }
 int chown(const char *p, uid_t u, gid_t g) {
     if (own(u, g)) return 0;

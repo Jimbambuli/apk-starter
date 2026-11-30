@@ -25,11 +25,11 @@ unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
 if [ "$SYS_SOUND" = pulseaudio ]; then   # machines without PipeWire: a private PulseAudio with the same modules
-  pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no -L "module-native-protocol-unix auth-anonymous=1" > $O/pulseaudio.log 2>&1 & PW1=\$!
+  pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=yes --enable-memfd=no -L "module-native-protocol-unix auth-anonymous=1" > $O/pulseaudio.log 2>&1 & PW1=\$!
 else pipewire > $O/pipewire.log 2>&1 & PW1=\$!; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!; fi
 for i in \$(seq 100); do [ -S $O/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=out rate=48000 channels=1 > /dev/null
-mkfifo $O/mic.fifo
+[ "$SYS_SOUND" = pulseaudio ] || mkfifo $O/mic.fifo   # PulseAudio's module-pipe-source makes it itself
 pactl load-module module-pipe-source source_name=mic file=$O/mic.fifo format=s16le rate=48000 channels=1 > /dev/null
 pactl set-default-sink out; pactl set-default-source mic
 python3 -I -c "
