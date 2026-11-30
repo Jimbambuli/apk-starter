@@ -74,6 +74,7 @@ final class BroadcastQueue {
         if (!exported && !notExported && !onlyProtected && k != null && k.p.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             throw new SecurityException(callerPackage + ": One of RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED should be specified when a receiver isn't being registered exclusively for system broadcasts");
         if (!notExported) exported = true;
+        Wifi.receiver(filter, uid);
         List<Intent> sticky = new ArrayList<>();
         synchronized (LOCK) {
             for (int i = 0; i < filter.countActions(); i++)

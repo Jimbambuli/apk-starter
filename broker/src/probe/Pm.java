@@ -577,9 +577,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      *  external camera (Camera), the WebView if a provider is installed. */
     android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
+        HostHardware.done();
         Sensors.systemFeatures(f);
         Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
-        if (DesktopLocation.there) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
+        if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }
@@ -761,6 +762,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return r0;
     }
     final Preferred preferred = new Preferred();
+    public String getAppPredictionServicePackageName() { return null; }   // config_defaultAppPredictionService: none
+    /** PackageMonitor of the choosers: accepted, packages do not change under an open chooser here (not told of changes). */
+    public void registerPackageMonitorCallback(android.os.IRemoteCallback callback, int userId) {}
+    public void unregisterPackageMonitorCallback(android.os.IRemoteCallback callback) {}
     /** The choosers' "always" (SET_PREFERRED_APPLICATIONS) and "last chosen". */
     static void enforcePreferred() {
         if (Am.checkComponentPermission(android.Manifest.permission.SET_PREFERRED_APPLICATIONS, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true)
@@ -803,6 +808,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         java.util.function.Function<Pkg, List<PackageParser.Provider>> on = k -> { List<PackageParser.Provider> l = new ArrayList<>(); for (PackageParser.Provider x : k.p.providers) if (enabled(x)) l.add(x); return l; };
         return new ParceledListSlice<>(match(intent, type, f, on, (x, fi) -> {
             ResolveInfo ri = new ResolveInfo();
+            ri.userHandle = UserHandle.of(0);
             ri.providerInfo = PackageParser.generateProviderInfo(x, (int) f, FrameworkPackageUserState.DEFAULT, userId);
             if (fi != null) { ri.priority = fi.getPriority(); if ((f & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = fi; }
             return ri;
@@ -818,6 +824,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         long f = updateFlags(flags);
         return match(intent, type, f, k -> k.p.services, (x, fi) -> {
             ResolveInfo ri = new ResolveInfo();
+            ri.userHandle = UserHandle.of(0);
             ri.serviceInfo = PackageParser.generateServiceInfo(x, (int) f, FrameworkPackageUserState.DEFAULT, userId);
             if (fi != null) { ri.priority = fi.getPriority(); if ((f & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = fi; }
             return ri;
@@ -877,6 +884,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     ResolveInfo resolveInfo(PackageParser.Activity a, PackageParser.IntentInfo f, long flags, int userId) {
         ResolveInfo ri = new ResolveInfo();
+        ri.userHandle = UserHandle.of(0);
         ri.activityInfo = PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         if (f != null) {
             if ((flags & PackageManager.GET_RESOLVED_FILTER) != 0) ri.filter = f;

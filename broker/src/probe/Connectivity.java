@@ -72,7 +72,6 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
             for (int c : new int[] {NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING, NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED,
                     NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED, NetworkCapabilities.NET_CAPABILITY_FOREGROUND,
                     NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED, NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED}) b.addCapability(c);
-            if (s.transport.equals("wifi") && Wifi.self != null && Wifi.self.transportInfo() != null) b.setTransportInfo(Wifi.self.transportInfo());
             caps = b.build();
             LinkProperties l = new LinkProperties();
             l.setInterfaceName(s.iface);
@@ -93,8 +92,8 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
     /** The capabilities for a caller (createWithLocationInfoSanitizedIfNecessaryWhenParceled): its view of the Wi-Fi info. */
     static NetworkCapabilities capsFor(NetworkCapabilities c, int uid, String pkg, boolean includeLocation) {
         NetworkCapabilities n = new NetworkCapabilities(c);
-        if (c.getTransportInfo() instanceof android.net.wifi.WifiInfo)
-            n.setTransportInfo(Wifi.redacted((android.net.wifi.WifiInfo) c.getTransportInfo(), uid, pkg, includeLocation));
+        android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? Wifi.transportInfo(uid) : null;
+        if (i != null) n.setTransportInfo(Wifi.redacted(i, uid, pkg, includeLocation));
         return n;
     }
 

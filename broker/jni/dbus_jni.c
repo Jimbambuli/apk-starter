@@ -188,26 +188,38 @@ static JNIEnv* env(void) {   // the GLib thread is a daemon thread of the VM
   return e;
 }
 static void check(JNIEnv* e) { if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); } }
+static GMainLoop* mainLoop;   // runs on a thread of its own while there are connections
+static int connections;
+static GMutex lock;
 static gpointer loop(gpointer p) {
   JNIEnv* e;
   JavaVMAttachArgs a = {JNI_VERSION_1_6, "dbus-signals", NULL};
   (*vm)->AttachCurrentThreadAsDaemon(vm, (void**) &e, &a);
-  g_main_loop_run(g_main_loop_new(NULL, FALSE));
-  return p;
+  g_main_loop_run(p);
+  g_main_loop_unref(p);
+  (*vm)->DetachCurrentThread(vm);
+  return NULL;
 }
 
 static jlong nConnect(JNIEnv* e, jclass c, jboolean system) {
   GError* err = NULL;
-  static gsize started;
-  if (g_once_init_enter(&started)) { g_thread_new("dbus-signals", loop, NULL); g_once_init_leave(&started, 1); }
   char* a = g_dbus_address_get_for_bus_sync(system ? G_BUS_TYPE_SYSTEM : G_BUS_TYPE_SESSION, NULL, &err);
   GDBusConnection* d = a ? g_dbus_connection_new_for_address_sync(a, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT
       | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, &err) : NULL;
   g_free(a);
   if (!d) { throwErr(e, err); return 0; }
+  g_mutex_lock(&lock);
+  if (!connections++) g_thread_unref(g_thread_new("dbus-signals", loop, mainLoop = g_main_loop_new(NULL, FALSE)));
+  g_mutex_unlock(&lock);
   return (jlong) d;
 }
-static void nClose(JNIEnv* e, jclass c, jlong d) { g_dbus_connection_close((GDBusConnection*) d, NULL, NULL, NULL); g_object_unref((GDBusConnection*) d); }
+static void nClose(JNIEnv* e, jclass c, jlong d) {
+  g_dbus_connection_close_sync((GDBusConnection*) d, NULL, NULL);
+  g_object_unref((GDBusConnection*) d);
+  g_mutex_lock(&lock);
+  if (!--connections) g_main_loop_quit(mainLoop);
+  g_mutex_unlock(&lock);
+}
 static jobject nCall(JNIEnv* e, jclass c, jlong d, jstring jdest, jstring jpath, jstring jif, jstring jm, jstring sig, jobjectArray args, jint timeout) {
   GError* err = NULL;
   char *dest = cstr(e, jdest), *path = cstr(e, jpath), *itf = cstr(e, jif), *m = cstr(e, jm);

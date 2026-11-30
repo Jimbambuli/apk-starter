@@ -49,15 +49,14 @@ final class Sensors extends Binder {
     }
 
     final Map<Integer, Source> sources = new LinkedHashMap<>();
-    Dbus bus;
+    Dbus bus;                 // while a proxy sensor is active
+    int claims;
 
     Sensors() {
-        self = this;
         attachInterface(null, DESCRIPTOR);
         File[] devs = new File("/sys/bus/iio/devices").listFiles();
         if (devs != null) { Arrays.sort(devs); for (File d : devs) Iio.probe(d, this); }
-        bus = Dbus.system();
-        if (bus != null) proxy();
+        proxy();
         StringBuilder s = new StringBuilder();
         for (Source x : sources.values()) s.append(" [").append(x.handle).append(' ').append(x.name).append(" type ").append(x.type).append(']');
         D.log("broker: sensors:" + (s.length() == 0 ? " none" : s));
@@ -68,19 +67,22 @@ final class Sensors extends Binder {
         s.type = type; s.name = name; s.vendor = vendor; s.maxRange = max; s.resolution = res; s.handle = sources.size() + 1;
         sources.put(s.handle, s);
     }
-    static Sensors self;
     static void feature(Map<String, android.content.pm.FeatureInfo> f, String name) {
         android.content.pm.FeatureInfo i = new android.content.pm.FeatureInfo();
         i.name = name;
         f.put(name, i);
     }
     /** The features of the sensors there are (a device's /vendor/etc/permissions/android.hardware.sensor.*.xml). */
-    static void systemFeatures(Map<String, android.content.pm.FeatureInfo> f) {
-        if (self == null) return;
+    static Map<String, android.content.pm.FeatureInfo> features;
+    static synchronized void systemFeatures(Map<String, android.content.pm.FeatureInfo> all) {
+        if (features != null) { all.putAll(features); return; }
+        Map<String, android.content.pm.FeatureInfo> f = features = new HashMap<>();
+        Sensors self = new Sensors();   // the list only, nothing is opened
         Object[] t = {Sensor.TYPE_ACCELEROMETER, PackageManager.FEATURE_SENSOR_ACCELEROMETER, Sensor.TYPE_GYROSCOPE, PackageManager.FEATURE_SENSOR_GYROSCOPE,
                 Sensor.TYPE_MAGNETIC_FIELD, PackageManager.FEATURE_SENSOR_COMPASS, Sensor.TYPE_PRESSURE, PackageManager.FEATURE_SENSOR_BAROMETER,
                 Sensor.TYPE_LIGHT, PackageManager.FEATURE_SENSOR_LIGHT, Sensor.TYPE_PROXIMITY, PackageManager.FEATURE_SENSOR_PROXIMITY};
         for (int i = 0; i < t.length; i += 2) if (self.has((Integer) t[i])) feature(f, (String) t[i + 1]);
+        all.putAll(f);
     }
     boolean has(int type) {
         for (Source x : sources.values()) if (x.type == type) return true;
@@ -185,14 +187,25 @@ final class Sensors extends Binder {
         Object value;
         Proxy(String prop, String claim, int flags) { this.prop = prop; this.claim = claim; this.flags = flags; maxDelay = 0; }
         boolean activate() {
-            try {
-                bus.call(PROXY, PROXY_PATH, PROXY, "Claim" + claim, "");
-                value = bus.get(PROXY, PROXY_PATH, PROXY, prop);
-                return true;
-            } catch (Dbus.Error e) { D.log("broker: sensors: Claim" + claim + ": " + e.getMessage()); return false; }
+            synchronized (Sensors.this) {
+                try {
+                    if (claims == 0) connect();
+                    bus.call(PROXY, PROXY_PATH, PROXY, "Claim" + claim, "");
+                    value = bus.get(PROXY, PROXY_PATH, PROXY, prop);
+                    claims++;
+                    return true;
+                } catch (Dbus.Error e) {
+                    D.log("broker: sensors: Claim" + claim + ": " + e.getMessage());
+                    if (claims == 0 && bus != null) { bus.close(); bus = null; }
+                    return false;
+                }
+            }
         }
         void deactivate() {
-            try { bus.call(PROXY, PROXY_PATH, PROXY, "Release" + claim, ""); } catch (Dbus.Error e) { D.log("broker: sensors: Release" + claim + ": " + e.getMessage()); }
+            synchronized (Sensors.this) {
+                try { bus.call(PROXY, PROXY_PATH, PROXY, "Release" + claim, ""); } catch (Dbus.Error e) { D.log("broker: sensors: Release" + claim + ": " + e.getMessage()); }
+                if (--claims == 0) { bus.close(); bus = null; }
+            }
         }
         float[] current() {
             if (value instanceof Double) return new float[] {((Double) value).floatValue()};
@@ -203,16 +216,15 @@ final class Sensors extends Binder {
         }
     }
     void proxy() {
-        Map<String, Object> p;
-        try {
-            p = bus.getAll(PROXY, PROXY_PATH, PROXY);
-        } catch (Dbus.Error e) { return; }   // not installed, or ended because the machine has no sensors
-        if (Boolean.TRUE.equals(p.get("HasAmbientLight")) && !has(Sensor.TYPE_LIGHT))
+        if (HostHardware.light && !has(Sensor.TYPE_LIGHT))
             add(new Proxy("LightLevel", "Light", FLAG_ON_CHANGE), Sensor.TYPE_LIGHT, "Ambient light", "iio-sensor-proxy", 100000, 1);
-        if (Boolean.TRUE.equals(p.get("HasProximity")))
+        if (HostHardware.proximity)
             add(new Proxy("ProximityNear", "Proximity", FLAG_ON_CHANGE | FLAG_WAKE_UP), Sensor.TYPE_PROXIMITY, "Proximity", "iio-sensor-proxy", 5, 5);
-        if (Boolean.TRUE.equals(p.get("HasAccelerometer")))
+        if (HostHardware.orientation)
             add(new Proxy("AccelerometerOrientation", "Accelerometer", FLAG_ON_CHANGE), TYPE_DEVICE_ORIENTATION, "Device orientation", "iio-sensor-proxy", 3, 1);
+    }
+    void connect() throws Dbus.Error {
+        bus = Dbus.system();
         bus.subscribe(PROXY, PROXY_PATH, Dbus.PROPS, "PropertiesChanged", (path, itf, m, a) -> {
             Map<?, ?> ch = (Map<?, ?>) a[1];
             for (Source s : sources.values()) {

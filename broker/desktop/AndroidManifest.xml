@@ -13,7 +13,7 @@
     <application android:label="@string/desktop" android:icon="@drawable/desktop" android:hasCode="false" android:supportsRtl="true">
         <activity android:name="com.android.internal.app.ResolverActivity" android:theme="@*android:style/Theme.DeviceDefault.Resolver"
             android:finishOnCloseSystemDialogs="true" android:excludeFromRecents="true" android:documentLaunchMode="never"
-            android:relinquishTaskIdentity="true" android:exported="false"
+            android:relinquishTaskIdentity="true" android:exported="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden" />
         <activity android:name=".Open" android:label="@string/desktop" android:exported="true">
             <intent-filter>

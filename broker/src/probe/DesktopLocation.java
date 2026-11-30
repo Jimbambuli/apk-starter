@@ -5,7 +5,6 @@ import android.location.LocationRequest;
 import android.os.SystemClock;
 import com.android.server.location.WegcLocation;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,23 +17,12 @@ final class DesktopLocation implements WegcLocation.Host {
             PLOC = "org.freedesktop.portal.Location";
     /** The app's desktop id (GeoClue's agent and the portal ask the user with it). */
     static final String DESKTOP_ID = "io.github.Jimbambuli.ApkStarter";
-    final Dbus bus = Dbus.FLATPAK ? Dbus.session() : Dbus.system();
+    Dbus bus;                        // during a session
     int wanted = -1, running = -1;   // quality of the request; only on the "dbus" thread
     String session;                  // GeoClue client or portal session
     int signal;
 
-    /** GeoClue runs or can be started (its absence: a device without a network location provider); the portal answers itself. */
-    @Override public boolean available() { return there; }
-    static boolean there;   // also the location features (Pm.systemFeatures)
-    DesktopLocation() { there = probe(); }
-    boolean probe() {
-        if (bus == null) return false;
-        if (Dbus.FLATPAK) return true;
-        try {
-            if ((Boolean) bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", GC)[0]) return true;
-            return ((List<?>) bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListActivatableNames", "")[0]).contains(GC);
-        } catch (Dbus.Error e) { return false; }
-    }
+    @Override public boolean available() { return HostHardware.location; }
 
     @Override public void setRequest(int quality) { Dbus.EXEC.execute(() -> { wanted = quality; apply(); }); }
 
@@ -44,7 +32,10 @@ final class DesktopLocation implements WegcLocation.Host {
         running = wanted;
         if (wanted < 0) return;
         D.log("broker: location: desktop session, quality " + wanted);
-        try { if (Dbus.FLATPAK) startPortal(); else startGeoClue(); }
+        try {
+            bus = Dbus.open(!Dbus.FLATPAK);
+            if (Dbus.FLATPAK) startPortal(); else startGeoClue();
+        }
         catch (Dbus.Error e) {
             D.log("broker: location: no position: " + e.getMessage());
             boolean denied = e.name.equals("org.freedesktop.DBus.Error.AccessDenied");
@@ -97,6 +88,7 @@ final class DesktopLocation implements WegcLocation.Host {
             else bus.call(GC, session, GC + ".Client", "Stop", "");
         } catch (Dbus.Error e) { D.log("broker: location: stop: " + e.getMessage()); }
         session = null;
+        if (bus != null) { bus.close(); bus = null; }
     }
 
     /** GeoClue marks an unknown altitude with -DBL_MAX, unknown speed and heading with -1. */

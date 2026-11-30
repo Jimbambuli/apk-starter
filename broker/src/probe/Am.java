@@ -187,6 +187,8 @@ final class Am {
                 tp.go(fd, 10000);
             } catch (java.io.IOException | RemoteException e) { pw.println("    Failure while dumping the activity: " + e); }
         }
+        /** no creator tokens here (intents nested in extras start with the rights of whoever starts them) */
+        public IBinder refreshIntentCreatorToken(Intent intent) { return null; }
         /** UserController.handleIncomingUser with one user */
         public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, boolean requireFull, String name, String pkg) {
             return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
@@ -916,6 +918,7 @@ final class Am {
             java.util.List<Process> l = OF_PACKAGE.get(s.pkg.name);
             if (l != null) l.remove(s.process);
         }
+        if (ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid)) Wifi.gone(s.uid);
         s.died = true;
         for (Start x : gone) x.died = true;
         PUBLISHED.values().removeIf(h -> h.provider == null || !h.provider.asBinder().isBinderAlive());
@@ -982,6 +985,10 @@ final class Am {
         }
         public int getTaskForActivity(IBinder token, boolean onlyRoot) { Start s = TOKENS.get(token); return s == null ? -1 : (int) s.seq; }
         public String getCallingPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
+        /** activity transitions: none on the desktop (its window manager animates) */
+        public void overrideActivityTransition(IBinder token, boolean open, int enter, int exit, int background) {}
+        public void clearOverrideActivityTransition(IBinder token, boolean open) {}
+        public String getLaunchedFromPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots

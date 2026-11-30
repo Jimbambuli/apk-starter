@@ -26,13 +26,13 @@ final class WifiHost {
             NM_DEVICE_STATE_DISCONNECTED = 30, NM_DEVICE_STATE_PREPARE = 40, NM_DEVICE_STATE_NEED_AUTH = 60, NM_DEVICE_STATE_IP_CONFIG = 70,
             NM_DEVICE_STATE_ACTIVATED = 100;
 
-    final Dbus bus = Dbus.system();
+    volatile Dbus bus;        // while apps use Wi-Fi (probe.Wifi)
     volatile String device;   // null: none
     Events events;
 
     void start(Events e) {
         events = e;
-        if (bus == null) return;
+        try { bus = Dbus.system(); } catch (Dbus.Error x) { D.log("broker: wifi: " + x.getMessage()); return; }
         bus.subscribe(NM, NMP, NM, "DeviceAdded", (p, i, m, a) -> find());
         bus.subscribe(NM, NMP, NM, "DeviceRemoved", (p, i, m, a) -> { if (a[0].equals(device)) find(); });
         bus.subscribe(NM, null, Dbus.PROPS, "PropertiesChanged", (p, i, m, a) -> {
@@ -45,8 +45,15 @@ final class WifiHost {
         bus.watch(NM, false, present -> find());
         find();
     }
+    void stop() {
+        Dbus b = bus;
+        bus = null; device = null;
+        if (b != null) b.close();
+    }
     void find() {
         String found = null;
+        Dbus bus = this.bus;
+        if (bus == null) return;
         try {
             for (Object d : (List<?>) bus.call(NM, NMP, NM, "GetDevices", "")[0])
                 if (num(bus.get(NM, (String) d, DEV, "DeviceType")) == 2) { found = (String) d; break; }   // NM_DEVICE_TYPE_WIFI
@@ -59,7 +66,8 @@ final class WifiHost {
     static int num(Object o) { return o instanceof Number ? ((Number) o).intValue() : 0; }
     static int num(Map<String, Object> m, String k) { return num(m.get(k)); }
     Map<String, Object> all(String path, String itf) {
-        try { return path == null ? new HashMap<>() : bus.getAll(NM, path, itf); } catch (Dbus.Error e) { return new HashMap<>(); }
+        Dbus bus = this.bus;
+        try { return path == null || bus == null ? new HashMap<>() : bus.getAll(NM, path, itf); } catch (Dbus.Error e) { return new HashMap<>(); }
     }
 
     /** ActiveModeWarden's state: the radio switch of NetworkManager and a device it can use. */

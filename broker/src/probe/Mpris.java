@@ -49,7 +49,10 @@ final class Mpris {
     static void update(MediaSessions.Rec r) {
         try {
             boolean show = r.active && !r.destroyed && r.state != null && r.state.getState() != PlaybackState.STATE_NONE;
-            if (show && r.mpris == null) { Dbus b = Dbus.connectSession(); if (b != null) r.mpris = new Mpris(r, b); }
+            if (show && r.mpris == null) {
+                Dbus b = Dbus.session();
+                try { r.mpris = new Mpris(r, b); } catch (Dbus.Error e) { b.close(); throw e; }
+            }
             else if (show) r.mpris.changed();
             else if (r.mpris != null) { D.log("broker: mpris: " + r.mpris.name + " gone"); r.mpris.bus.close(); r.mpris = null; }
         } catch (Dbus.Error e) { D.log("broker: mpris: " + e.getMessage()); }
