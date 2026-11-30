@@ -20,7 +20,7 @@ final class Life {
     private static volatile boolean leaving;
 
     /** flock(LOCK_EX | LOCK_NB) on the file: its descriptor, or -1 */
-    private static native int nLock(String path);
+    static native int nLock(String path);
 
     static void changed() { schedule(0); }
     private static void schedule(long ms) {

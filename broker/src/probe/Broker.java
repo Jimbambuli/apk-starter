@@ -351,6 +351,7 @@ final class Broker {
             D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
         }
         boolean boot = Schedule.restore();
+        Dexopt.start();
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");

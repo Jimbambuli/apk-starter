@@ -197,6 +197,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             catch (PackageParser.PackageParserException e) { code[0] = e.error; msg[0] = e.getMessage(); }
             // also Errors (a missing native: UnsatisfiedLinkError): the session ends with a status, the client never waits forever
             catch (Exception | Error e) { code[0] = PackageManager.INSTALL_FAILED_INTERNAL_ERROR; msg[0] = String.valueOf(e); D.log("broker: install: " + android.util.Log.getStackTraceString(e)); }
+            if (code[0] == PackageManager.INSTALL_SUCCEEDED) Dexopt.installed(pm.byName.get(pkgName));
             D.log("broker: session " + id + " of " + installer + " -> " + PackageManager.installStatusToString(code[0], msg[0]) + " (" + D.ms(t0) + " ms)");
             destroyed = true; sessions.remove(id); delete(dir);
             finished(id, code[0] == PackageManager.INSTALL_SUCCEEDED);
