@@ -67,6 +67,21 @@ class Tel implements Main.Cmd {
                 for (int k = 0; k < p.size(); k++) i.add(pi("teil" + k));
                 SmsManager.getDefault().sendMultipartTextMessage("+41791234567", null, p, i, null); return p.size(); }); break;
             case "datasms": t("datasms", () -> { SmsManager.getDefault().sendDataMessage("+41791234567", null, (short) 9, new byte[] {1}, pi("data"), null); return "sent"; }); break;
+            case "inbox": t("inbox", () -> {
+                StringBuilder s = new StringBuilder();
+                try (android.database.Cursor k = a.getContentResolver().query(android.provider.Telephony.Sms.CONTENT_URI, new String[] {"type", "address", "body", "creator"}, null, null, "_id")) {
+                    if (k == null) return null;
+                    while (k.moveToNext()) s.append(k.getInt(0)).append(' ').append(k.getString(1)).append(' ').append(k.getString(2)).append(' ').append(k.getString(3)).append("; ");
+                }
+                return s; }); break;
+            case "threads": t("threads", () -> { try (android.database.Cursor k = a.getContentResolver().query(Uri.parse("content://mms-sms/conversations?simple=true"), null, null, null, null)) { return k == null ? null : k.getCount(); } }); break;
+            case "write": t("write", () -> {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put("address", "+41790000002"); v.put("body", "geschrieben"); v.put("thread_id", android.provider.Telephony.Threads.getOrCreateThreadId(a, "+41790000002"));
+                return a.getContentResolver().insert(android.provider.Telephony.Sms.Inbox.CONTENT_URI, v); }); break;
+            case "role": t("role", () -> { android.app.role.RoleManager r = a.getSystemService(android.app.role.RoleManager.class); return r.isRoleAvailable("android.app.role.SMS") + " " + r.isRoleHeld("android.app.role.SMS") + " " + android.provider.Telephony.Sms.getDefaultSmsPackage(a); }); break;
+            case "grab": t("grab", () -> android.app.role.RoleManager.class.getMethod("addRoleHolderFromController", String.class, String.class).invoke(a.getSystemService(android.app.role.RoleManager.class), "android.app.role.SMS", a.getPackageName())); break;
+            case "askrole": a.runOnUiThread(() -> a.startActivityForResult(a.getSystemService(android.app.role.RoleManager.class).createRequestRoleIntent("android.app.role.SMS"), 7)); break;
             case "call": t("call", () -> { a.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", "+41791234567", null), null); return "placed"; }); break;
             case "incall": t("incall", () -> a.getSystemService(TelecomManager.class).isInCall() + " " + a.getSystemService(TelecomManager.class).getDefaultDialerPackage()); break;
             case "dial": t("dial", () -> { a.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:%2B41791111111"))); return "started"; }); break;

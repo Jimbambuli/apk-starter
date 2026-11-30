@@ -4,7 +4,7 @@
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
 TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -75,9 +75,9 @@ build() {
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
   $cp $PO/system/build.prop $OUT/system/
   # unchanged AOSP system apps (platform-signed with the build's key, as framework-res): file picker (Storage Access
-  # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers
+  # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers, the SMS database
   mkdir -p $OUT/system/priv-app
-  for a in DocumentsUI ExternalStorageProvider PermissionController IntentResolver; do $cp $PO/system/priv-app/$a/$a.apk $OUT/system/priv-app/; done
+  for a in DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider; do $cp $PO/system/priv-app/$a/$a.apk $OUT/system/priv-app/; done
   # device configuration of DocumentsUI (static resource overlay, vendor/weg-c/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/WegcDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)

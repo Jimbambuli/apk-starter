@@ -5,9 +5,10 @@
 #   bioui   the dialog's buttons
 #   nfc     state, reader mode, foreground dispatch, start by the manifest (a package without NFC too), NDEF, polling only with a window
 #   tel     SIM, network, permissions, SMS sent and received (also without a process), calls to the desktop's dialer; telnosim, telnone
+#   telrole the SMS database (AOSP's TelephonyProvider), the default SMS app
 #   none    nothing of it on the bus
 # usage: dev.sh TREE OUTDIR [PART...]   env WEGC_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telnosim telnone none}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telrole telnosim telnone none}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -20,7 +21,8 @@ run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg/$DESK $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2; do mkdir -p $D/reg/org.wegc.dev$n; cp $B/dev$n.apk $D/reg/org.wegc.dev$n/base.apk; done
   cp $B/desktop.apk $D/reg/$DESK/base.apk
-  printf '%s\n' "org.wegc.dev 10170 started $3" "org.wegc.dev2 10171 started $4" "$DESK 10064" > $D/reg/packages.conf
+  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
+  printf '%s\n' "org.wegc.dev 10170 started $3" "org.wegc.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export WEGC_RUN=$D/run WEGC_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -173,6 +175,27 @@ IN
   [ -n "$WEGC_BOX" ] || chk $O/tel/autostart/io.github.Jimbambuli.ApkStarter.desktop 'Exec=.*boot' "the broker starts with the session"
   chk $L 'tel sim = 2' "PIN"
   no $L 'FATAL|FAILED' "no failure"; no $L2 'FATAL|FAILED' "no failure (2)"; no $U 'timeout' "nothing missing"; no $O/tel/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+}
+
+telrole() {
+  run telrole mm "$TEL $P.READ_SMS=granted" "$P.READ_SMS=granted $P.SEND_SMS=granted" <<'IN'
+am "" telrole,telinbox,telwrite,telthreads; has 30 'done telthreads' $L; am 2 telgrab,telrole,telinbox; has 10 'done telinbox' $L2
+mark $L; am "" telsend; more 15 'answer eins' $L; mark $L; am "" telinbox; more 8 'tel inbox' $L
+IN
+  local L=$O/telrole/run/apps/org.wegc.dev.log L2=$O/telrole/run/apps/org.wegc.dev2.log
+  chk $L 'tel role = true false null' "the SMS role is there, nobody holds it"; chk $L 'tel inbox = $' "the SMS database"; chk $L 'tel write = (null|content://sms/inbox/0)' "... written only by the default SMS app"; chk $L 'tel threads = 1' "conversations"
+  chk $L2 'tel inbox = SecurityException' "without READ_SMS"; chk $L2 'tel grab = (InvocationTarget|NoSuchMethod)' "an app cannot take the role"; chk $L2 'tel role = true false null' "... nobody holds it"
+  chk $L 'answer eins result -1' "sent"; chk $L 'tel inbox = 2 \+41791234567 Grüezi € org.wegc.dev; ' "... and stored for an app that is not the default one"
+  no $L 'FATAL|FAILED' "no failure"; no $O/telrole/out.txt 'timeout' "nothing missing"; no $O/telrole/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+  # the user makes it the default SMS app (PermissionController), in a window
+  local D=$O/teldef; mkdir -p $D; mkfifo $D.ctl
+  python3 -I $G/devfake.py $D.bus mm < $D.ctl > $D.log 2>&1 & local FP=$!; exec 9> $D.ctl; sleep 1
+  WEGC_SYSTEM_BUS=unix:path=$D.bus WEGC_SYSAPPS=1 WEGC_AM_URL=telaskrole,12000,telrole,telwrite,telsend,5000,telinbox WEGC_HWUI_RENDERER=skiagl WEGC_GUI_DRIVE="sh -c 'echo sms +41790000009 zugestellt > $D.ctl; sleep 4'" bash $G/gui.sh $T $D $B/dev.apk org.wegc.dev 10170 "$TEL $P.READ_SMS=granted" wait:4 \
+    app:com.android.permissioncontroller shot:role "click:Devtest" wait:1 "click:Set as default" app:org.wegc.dev "waitlog:DEV result 7 -1" "waitlog:done telinbox" > $D.txt 2>&1
+  kill $FP; exec 9>&-
+  chk $D/app.log 'DEV result 7 -1' "REQUEST_ROLE: the user agrees"; chk $D/app.log 'tel role = true true org.wegc.dev' "... the role is held"; chk $D/app.log 'tel write = content://sms/1' "... it may write"
+  chk $D/app.log 'tel inbox = 1 \+41790000002 geschrieben org.wegc.dev; $' "... and stores what it sends itself"; chk $D/app.log 'tel delivered = \+41790000009 zugestellt content://sms/' "SMS_DELIVER"
+  no $D/broker.log 'FATAL' "no failure"
 }
 
 telnosim() {

@@ -395,7 +395,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
     }
 
-    // ---- SmsController, SMSDispatcher
+    // ---- SmsController, SMSDispatcher. The database is AOSP's TelephonyProvider, a package of the system image
     static final String SEND = Manifest.permission.SEND_SMS;
     final class Sms extends ISms.Stub implements Broker.Receives {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -413,29 +413,64 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!persist && !granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("Sending SMS message", Manifest.permission.MODIFY_PHONE_STATE);
             return may(pkg);
         }
+        /** SmsManager without a context says null. */
+        private String name(String pkg) { Pm.Pkg k = pkg == null ? Broker.pm.forUid(Binder.getCallingUid()) : null; return k == null ? pkg : k.name; }
         private boolean may(String pkg) {
-            if (pkg == null && Broker.pm.forUid(Binder.getCallingUid()) != null) pkg = Broker.pm.forUid(Binder.getCallingUid()).name;   // SmsManager without a context
+            pkg = name(pkg);
             if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             return allowed(pkg, "Sending SMS message", SEND);
         }
-        private void send(String to, String text, List<PendingIntent> sent, long messageId, boolean multi) {
+        private void send(String pkg, boolean persist, String to, String text, List<PendingIntent> sent, long messageId, boolean multi) {
+            pkg = name(pkg);
+            String store = persist && pkg != null && !pkg.equals(defaultApp()) ? pkg : null;   // else the app itself stores it
             Modem.State s = st();
-            if (s.radioOff()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_RADIO_OFF, messageId, multi));   // after the app's call has returned
-            else if (!s.registered()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_NO_SERVICE, messageId, multi));
-            else modem.send(to, text, e -> answer(sent, e == null ? Activity.RESULT_OK : SmsManager.RESULT_ERROR_GENERIC_FAILURE, messageId, multi));
+            if (s.radioOff()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_RADIO_OFF, messageId, multi, stored(store, to, text, false)));   // after the app's call has returned
+            else if (!s.registered()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_NO_SERVICE, messageId, multi, stored(store, to, text, false)));
+            else modem.send(to, text, e -> answer(sent, e == null ? Activity.RESULT_OK : SmsManager.RESULT_ERROR_GENERIC_FAILURE, messageId, multi, stored(store, to, text, e == null)));
         }
+        /** SmsTracker.persistSentMessageIfRequired */
+        private Uri stored(String creator, String to, String text, boolean ok) {
+            if (creator == null) return null;
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put("sub_id", Modem.SUB); v.put("address", to); v.put("body", text); v.put("date", System.currentTimeMillis()); v.put("seen", 1); v.put("read", 1); v.put("creator", creator);
+            try {
+                Uri u = Broker.context.getContentResolver().insert(android.provider.Telephony.Sms.Sent.CONTENT_URI, v);
+                if (u != null && !ok) {
+                    v = new android.content.ContentValues();
+                    v.put("type", android.provider.Telephony.Sms.MESSAGE_TYPE_FAILED);
+                    Broker.context.getContentResolver().update(u, v, null, null);
+                }
+                return u;
+            } catch (RuntimeException e) { D.log("broker: phone: sent SMS not stored: " + e); return null; }
+        }
+        /** IccSmsInterfaceManager.sendStoredText: as the default SMS app wrote it. */
+        private void sendStored(String pkg, Uri u, List<PendingIntent> sent, boolean multi) {
+            if (!"sms".equals(u.getAuthority())) throw new IllegalArgumentException("not an SMS: " + u);
+            if (!may(pkg)) return;
+            long id = Binder.clearCallingIdentity();
+            String[] m = null;
+            try (android.database.Cursor c = Broker.context.getContentResolver().query(u, new String[] {"address", "body"}, null, null, null)) {
+                if (c != null && c.moveToFirst()) m = new String[] {c.getString(0), c.getString(1)};
+            } catch (RuntimeException e) { D.log("broker: phone: stored SMS: " + e); }
+            finally { Binder.restoreCallingIdentity(id); }
+            if (m == null || m[0] == null || m[1] == null) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_GENERIC_FAILURE, 0, multi, null));
+            else send(pkg, false, m[0], m[1], sent, 0, multi);
+        }
+        public void sendStoredText(int sub, String pkg, String tag, Uri u, String sc, PendingIntent sent, PendingIntent delivered) { sendStored(pkg, u, Collections.singletonList(sent), false); }
+        public void sendStoredMultipartText(int sub, String pkg, String tag, Uri u, String sc, List<PendingIntent> sent, List<PendingIntent> delivered) { sendStored(pkg, u, sent == null ? List.of() : sent, true); }
         /** SmsTracker.onSent, onFailed */
-        private void answer(List<PendingIntent> sent, int result, long messageId, boolean multi) {
+        private void answer(List<PendingIntent> sent, int result, long messageId, boolean multi, Uri uri) {
             for (int i = 0; i < sent.size(); i++) {
                 if (sent.get(i) == null) continue;
                 Intent f = new Intent().putExtra("format", SmsConstants.FORMAT_3GPP).putExtra("ims", false);
+                if (uri != null) f.putExtra("uri", uri.toString());
                 if (multi && i == sent.size() - 1) f.putExtra("SendNextMsg", true);
                 if (messageId != 0) f.putExtra("MessageId", messageId);
                 try { sent.get(i).send(Broker.context, result, f); } catch (PendingIntent.CanceledException e) { D.log("broker: phone: the sent intent was cancelled"); }
             }
         }
         public void sendTextForSubscriber(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, long messageId) {
-            if (may(persist, pkg)) send(to, text, Collections.singletonList(sent), messageId, false);
+            if (may(persist, pkg)) send(pkg, persist, to, text, Collections.singletonList(sent), messageId, false);
         }
         public void sendTextForSubscriberWithOptions(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, int priority, boolean more, int validity) {
             sendTextForSubscriber(sub, pkg, tag, to, sc, text, sent, delivered, persist, 0);
@@ -444,13 +479,13 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!may(persist, pkg)) return;
             List<PendingIntent> l = new ArrayList<>();
             for (int i = 0; i < parts.size(); i++) l.add(sent != null && i < sent.size() ? sent.get(i) : null);
-            send(to, String.join("", parts), l, messageId, true);   // one object for ModemManager: each part gets its answer
+            send(pkg, persist, to, String.join("", parts), l, messageId, true);   // one object for ModemManager: each part gets its answer
         }
         public void sendMultipartTextForSubscriberWithOptions(int sub, String pkg, String tag, String to, String sc, List<String> parts, List<PendingIntent> sent, List<PendingIntent> delivered, boolean persist, int priority, boolean more, int validity) {
             sendMultipartTextForSubscriber(sub, pkg, tag, to, sc, parts, sent, delivered, persist, 0);
         }
         public void sendDataForSubscriber(int sub, String pkg, String tag, String to, String sc, int port, byte[] data, PendingIntent sent, PendingIntent delivered) {
-            if (may(pkg)) Modem.post(() -> answer(Collections.singletonList(sent), SmsManager.RESULT_ERROR_GENERIC_FAILURE, 0, false));
+            if (may(pkg)) Modem.post(() -> answer(Collections.singletonList(sent), SmsManager.RESULT_ERROR_GENERIC_FAILURE, 0, false, null));
         }
         public int getPreferredSmsSubscription() { return st().subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID; }
         public boolean isSmsSimPickActivityNeeded(int sub) { return false; }
@@ -468,7 +503,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return null; }
         public long getWapMessageSize(String url) { return 0; }
     }
-    /** InboundSmsHandler: SMS_RECEIVED to every receiver. */
+    /** InboundSmsHandler: SMS_DELIVER to the default SMS app (which stores it), SMS_RECEIVED to every receiver. */
     public void sms(Map<String, Object> sms) {
         Intent i = new Intent(android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION).addFlags(Intent.FLAG_RECEIVER_NO_ABORT | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND).putExtra("format", SmsConstants.FORMAT_3GPP);
         try {
@@ -477,6 +512,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
             D.log("broker: phone: SMS received, " + p.length + " part(s)");
         } catch (Exception e) { D.log("broker: phone: received SMS: " + e); return; }
         SubscriptionManager.putPhoneIdAndSubIdExtra(i, Modem.SLOT, Modem.SUB);
+        String app = defaultApp();
+        if (app != null) received(new Intent(i).setAction(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setPackage(app));
+        received(i);
+    }
+    static String defaultApp() { return ((Roles) Broker.service("role")).first(Roles.SMS); }
+    private static void received(Intent i) {
         BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {Manifest.permission.RECEIVE_SMS}, null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0, Integer.MAX_VALUE);
     }
 
