@@ -22,9 +22,9 @@ spawn() {
 WV=com.android.webview
 case $role in
   # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
-  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/storage /storage/emulated
+  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
     [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
-    ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $R/storage /storage/emulated/0
+    ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $R/media/0 /storage/emulated/0
     args=(broker /data/app $R/sock)
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
     [ -n "$WEGC_SYSTEM_BUS" ] && export DBUS_SYSTEM_BUS_ADDRESS=$WEGC_SYSTEM_BUS
@@ -47,7 +47,7 @@ case $role in
       # exposed: the registry and the extracted libraries as a whole (read only), the view in /data/app and
       # /data/app-lib has only the app's own and the system packages. One path per package would hit the portal's
       # limit on passed descriptors (flatpak 1.16: about 12 exposed paths with --forward-fd, then the spawn fails)
-      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/storage --sandbox-expose-path-ro=$WEGC_REG)
+      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/media/0 --sandbox-expose-path-ro=$WEGC_REG)
       mkdir -p $R/broker/app-lib; fs+=(--sandbox-expose-path-ro=$R/broker/app-lib)
       # /data/app: the registry for apps that see every package (WEGC_ALL_APKS from the broker: QUERY_ALL_PACKAGES),
       # else a dir with the own APK dir and the system APKs (symlinks only, replaced when the permission changes)
@@ -74,7 +74,7 @@ case $role in
       spawn "${fs[@]}"
     fi
     mkdir -p /run/wegc /storage/emulated; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
-    ln -sfn $R/storage /storage/emulated/0; unset PIPEWIRE_REMOTE
+    ln -sfn $R/media/0 /storage/emulated/0; unset PIPEWIRE_REMOTE
     # sound: the PulseAudio-protocol socket of share-sound (OpenSL ES and SDL of apps: no PipeWire socket here)
     [ -n "$WEGC_PULSE" ] && export PULSE_SERVER=unix:$WEGC_PULSE SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
     # debugging (WEGC_JDWP=PACKAGE, as box.sh); in an app without network only from inside its sandbox

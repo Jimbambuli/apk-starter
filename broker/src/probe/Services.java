@@ -66,9 +66,13 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** The volume's internal path (VolumeInfo.internalPath, as /data/media on Android): in a Flatpak the real directory
+         *  of the shared storage (box-flatpak.sh: WEGC_RUN/media/0; /storage/emulated/0 is a symlink to it there), so
+         *  that ExternalStorageProvider finds the root of canonical file paths (getMostSpecificRootForPath) */
+        static final String INTERNAL = new java.io.File("/.flatpak-info").exists() ? System.getenv("WEGC_RUN") + "/media" : "/data/media";
         public android.os.storage.StorageVolume[] getVolumeList(int userId, String pkg, int flags) {
             return new android.os.storage.StorageVolume[] { new android.os.storage.StorageVolume("emulated;" + userId,
-                    new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
+                    new java.io.File("/storage/emulated/" + userId), new java.io.File(INTERNAL + "/" + userId), "Internal shared storage",
                     true, false, true, false, false, 0, android.os.UserHandle.of(userId), null, null, android.os.Environment.MEDIA_MOUNTED) };
         }
         /** The same volume as VolumeInfo (ExternalStorageProvider's roots): emulated, primary, mounted for user 0, path
@@ -79,7 +83,7 @@ final class Services {
             v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
                     | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
             v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
-            v.path = "/storage/emulated"; v.internalPath = "/data/media";
+            v.path = "/storage/emulated"; v.internalPath = INTERNAL;
             return new android.os.storage.VolumeInfo[] {v};
         }
         /** Volumes never change state here: listeners are kept by nobody (no events to send). */
