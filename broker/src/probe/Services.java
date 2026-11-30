@@ -68,6 +68,20 @@ final class Services {
                     new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
                     true, false, true, false, false, 0, android.os.UserHandle.of(userId), null, null, android.os.Environment.MEDIA_MOUNTED) };
         }
+        /** The same volume as VolumeInfo (ExternalStorageProvider's roots): emulated, primary, mounted for user 0, path
+         *  /storage/emulated (getPathForUser: /storage/emulated/0, which box.sh binds to the broker's shared storage). */
+        public android.os.storage.VolumeInfo[] getVolumes(int flags) {
+            android.os.storage.VolumeInfo v = new android.os.storage.VolumeInfo(android.os.storage.VolumeInfo.ID_EMULATED_INTERNAL + ";0",
+                    android.os.storage.VolumeInfo.TYPE_EMULATED, null, null);
+            v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
+                    | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
+            v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
+            v.path = "/storage/emulated"; v.internalPath = "/data/media";
+            return new android.os.storage.VolumeInfo[] {v};
+        }
+        /** Volumes never change state here: listeners are kept by nobody (no events to send). */
+        public void registerListener(android.os.storage.IStorageEventListener l) {}
+        public void unregisterListener(android.os.storage.IStorageEventListener l) {}
         public void mkdirs(String pkg, String appPath) {
             int uid = Binder.getCallingUid();
             Pm.Pkg k = Broker.pm.forUid(uid);
@@ -81,6 +95,30 @@ final class Services {
                 throw new SecurityException("Invalid mkdirs path: " + appPath + " does not match calling user id");
             if (!new java.io.File(p).isDirectory() && !new java.io.File(p).mkdirs()) throw new IllegalStateException("Failed to prepare " + appPath);
         }
+    }
+
+    /** AppOpsService: only checkPackage (as AOSP: MODE_ALLOWED if the package belongs to the uid, else MODE_ERRORED; a
+     *  DocumentsProvider checks its caller with it). Operations themselves are not built. */
+    static final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
+        AppOps() { super(Broker.ENF); }   // the generated Stub() asks a Context for the PermissionEnforcer
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public int checkPackage(int uid, String pkg) {
+            int app = android.os.UserHandle.getAppId(uid);
+            if (app == android.os.Process.ROOT_UID || app == android.os.Process.SYSTEM_UID) return android.app.AppOpsManager.MODE_ALLOWED;
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            return k != null && k.name.equals(pkg) ? android.app.AppOpsManager.MODE_ALLOWED : android.app.AppOpsManager.MODE_ERRORED;
+        }
+    }
+
+    /** OverlayManagerService without runtime resource overlays: none installed (DocumentsUI's ThemeOverlayManager asks). */
+    static final class Overlays extends android.content.om.IOverlayManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public java.util.List<android.content.om.OverlayInfo> getOverlayInfosForTarget(String target, int userId) { return new java.util.ArrayList<>(); }
+        public android.content.om.OverlayInfo getOverlayInfo(String pkg, int userId) { return null; }
     }
 
     /** ShortcutService without a launcher that supports pinning: dynamic shortcuts kept per package (memory only),
@@ -140,6 +178,20 @@ final class Services {
         final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannelGroup>> groups = new java.util.HashMap<>();
         final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
         static Notifications INSTANCE;
+        /** Text toasts (SystemUI's ToastUI on Android) are not shown on the desktop yet: logged, the app's callback hears
+         *  shown and, after the toast's duration (2 s / 3.5 s as NotificationManagerService), hidden. */
+        public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
+                int displayId, android.app.ITransientNotificationCallback cb) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            D.log("broker: toast from " + pkg + ": " + text);
+            if (cb != null) {
+                try { cb.onToastShown(); } catch (RemoteException e) { return true; }
+                DesktopNotifications.HANDLER.postDelayed(() -> { try { cb.onToastHidden(); } catch (RemoteException e) {} },
+                        duration == android.widget.Toast.LENGTH_LONG ? 3500 : 2000);
+            }
+            return true;
+        }
         Notifications() {
             super(Broker.ENF);
             INSTANCE = this;

@@ -144,6 +144,16 @@ final class Broker {
         public boolean isDemoUser(int u) { return false; }
         public int getUserSerialNumber(int u) { return u == 0 ? 0 : -1; }
         public String getProfileType(int u) { return ""; }   // user 0 is not a profile (UserManagerService: "" then)
+        /** user 0 is a full system user: the default properties of its type (UserTypeFactory) */
+        public android.content.pm.UserProperties getUserPropertiesCopy(int u) { return new android.content.pm.UserProperties.Builder().build(); }
+        public boolean isQuietModeEnabled(int u) { return false; }   // only profiles have a quiet mode
+        /** one user without profiles: a user's profile group is itself */
+        public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
+        public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {
+            java.util.List<android.content.pm.UserInfo> l = new java.util.ArrayList<>();
+            if (u == 0) l.add(getUserInfo(0));
+            return l;
+        }
     }
 
     static Sm sm; static String sockDir;
@@ -178,6 +188,9 @@ final class Broker {
         SERVICES.put("connectivity", new Connectivity());
         SERVICES.put("textservices", new Services.TextServices());
         SERVICES.put("mount", new Services.Storage());
+        SERVICES.put("uri_grants", new UriGrants());
+        SERVICES.put("overlay", new Services.Overlays());
+        SERVICES.put("appops", new Services.AppOps());
         SERVICES.put("shortcut", new Services.Shortcuts());
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
@@ -195,6 +208,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         Am.settings = SettingsStore.create(ctx);
+        Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
         try {
             Class.forName("com.android.server.am.ActivityManagerService");
