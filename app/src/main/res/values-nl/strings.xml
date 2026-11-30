@@ -10,6 +10,9 @@
     <string name="sort_started">Laatst gestart</string>
     <string name="get_apps">Apps ophalen (Aurora Store)</string>
     <string name="setup_microg">microG instellen…</string>
+    <string name="background_menu">Android-diensten…</string>
+    <string name="background">Android-diensten op de achtergrond gereedhouden</string>
+    <string name="background_hint">Apps starten sneller; gebruikt voortdurend wat meer geheugen.</string>
     <string name="about">Over APK Starter</string>
     <string name="about_text">Voer Android-apps uit op het Linux-bureaublad.\nGPL-3.0-or-later. Dit programma wordt geleverd zonder enige garantie.</string>
     <string name="empty">Haal apps op met Aurora Store of open een APK-bestand, ze starten als gewone programma\'s.</string>

@@ -10,6 +10,9 @@
     <string name="sort_started">Ultimo avvio</string>
     <string name="get_apps">Ottieni app (Aurora Store)</string>
     <string name="setup_microg">Configura microG…</string>
+    <string name="background_menu">Servizi Android…</string>
+    <string name="background">Tieni pronti i servizi Android in background</string>
+    <string name="background_hint">Le app si avviano più rapidamente; richiede sempre un po’ più di memoria.</string>
     <string name="about">Informazioni su APK Starter</string>
     <string name="about_text">Esegui app Android sul desktop Linux.\nGPL-3.0-or-later. Questo programma non offre alcuna garanzia.</string>
     <string name="empty">Scarica app con Aurora Store o apri un file APK: si avviano come normali programmi.</string>

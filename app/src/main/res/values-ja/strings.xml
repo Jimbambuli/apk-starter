@@ -10,6 +10,9 @@
     <string name="sort_started">最終起動</string>
     <string name="get_apps">アプリを入手 (Aurora Store)</string>
     <string name="setup_microg">microG をセットアップ…</string>
+    <string name="background_menu">Android サービス…</string>
+    <string name="background">Android サービスをバックグラウンドで待機させる</string>
+    <string name="background_hint">アプリの起動が速くなりますが、常に少し多くのメモリを使用します。</string>
     <string name="about">APK Starter について</string>
     <string name="about_text">LinuxデスクトップでAndroidアプリを実行します。\nGPL-3.0-or-later。このプログラムには一切の保証がありません。</string>
     <string name="empty">Aurora Store でアプリを入手するか、APK ファイルを開いてください。通常のプログラムと同じように起動します。</string>

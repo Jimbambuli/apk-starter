@@ -10,6 +10,9 @@
     <string name="sort_started">Останній запуск</string>
     <string name="get_apps">Отримати застосунки (Aurora Store)</string>
     <string name="setup_microg">Налаштувати microG…</string>
+    <string name="background_menu">Служби Android…</string>
+    <string name="background">Тримати служби Android напоготові у фоні</string>
+    <string name="background_hint">Програми запускаються швидше; постійно потрібно трохи більше пам’яті.</string>
     <string name="about">Про APK Starter</string>
     <string name="about_text">Запускайте застосунки Android на стільниці Linux.\nGPL-3.0-or-later. Ця програма постачається без жодних гарантій.</string>
     <string name="empty">Отримуйте застосунки через Aurora Store або відкрийте файл APK, вони запускаються як звичайні програми.</string>
