@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fake BlueZ for the Bluetooth smoke test (bt.sh) on its own bus (dbus-daemon, printed as "bus ADDRESS"): adapter hci0, a
 bonded LE device C0:..:01 (heart rate and an own service), a classic device 00:..:02 (SPP, A2DP sink; seen by discovery with
-transport auto), one that appears in the scan (C0:..:03). Every call is printed with its client's number. Commands on stdin:
+transport auto), one and an iBeacon that appear in the scan (C0:..:03, :04). Every call is printed with its client's number. Commands on stdin:
 "set PATH IFACE PROP GVARIANT"; "link PATH true|false"; "reject" (the next pairing); "incoming UUID TEXT" (a peer connects to
 an app's RFCOMM server); "central read|write|notify|desc|offset" (a central uses an app's GATT server); "state" (what
 clients have: discovery, notifications, advertisements, profiles, applications); "die", "back" (the name). usage: btfake.py SOCKET"""
@@ -14,7 +14,7 @@ conn = Gio.DBusConnection.new_for_address_sync(bus.stdout.readline().strip(), Gi
                                                | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 def out(*a): print(*a, flush=True)
 B, A, PROPS, OM = 'org.bluez', '/org/bluez/hci0', 'org.freedesktop.DBus.Properties', 'org.freedesktop.DBus.ObjectManager'
-LE, CL, NEW = A + '/dev_C0_00_00_00_00_01', A + '/dev_00_00_00_00_00_02', A + '/dev_C0_00_00_00_00_03'
+LE, CL, NEW, BEACON = (A + '/dev_' + x for x in ('C0_00_00_00_00_01', '00_00_00_00_00_02', 'C0_00_00_00_00_03', 'C0_00_00_00_00_04'))
 def uuid(x): return '%08x-0000-1000-8000-00805f9b34fb' % x
 OWN = '12345678-0000-4000-8000-00000000000%d'
 def s(x): return GLib.Variant('s', x)
@@ -92,6 +92,7 @@ def tick():
     if discovery:
         changed(LE, B + '.Device1', {'RSSI': GLib.Variant('n', rssi[0])})
         if NEW not in OBJ: add(NEW, {B + '.Device1': device('C0:00:00:00:00:03', 'Fremd', AddressType=s('random'), RSSI=GLib.Variant('n', -80), UUIDs=GLib.Variant('as', [uuid(0x180f)]))})
+        if BEACON not in OBJ: add(BEACON, {B + '.Device1': device('C0:00:00:00:00:04', 'Bake', AddressType=s('random'), RSSI=GLib.Variant('n', -70), UUIDs=GLib.Variant('as', [uuid(0x180d)]), ManufacturerData=V('{uint16 0x4c: <[byte 2, 21, 1]>}'))})
         if any(f.get('Transport') == 'auto' for f in filters.values()): changed(CL, B + '.Device1', {'RSSI': GLib.Variant('n', rssi[0] - 10)})
     for p, x in list(notify.items()):
         if x and p in OBJ: changed(p, B + '.GattCharacteristic1', {'Value': GLib.Variant('ay', bytes([0, 70 - rssi[0] % 2]))})
