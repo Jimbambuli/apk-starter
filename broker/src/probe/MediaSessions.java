@@ -65,7 +65,7 @@ final class MediaSessions extends ISessionManager.Stub {
         }
         MediaController.PlaybackInfo volume() {
             if (remote) return new MediaController.PlaybackInfo(MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE, remoteControl, remoteMax, remoteCurrent, attrs, remoteId);
-            Audio a = (Audio) Broker.SERVICES.get("audio");
+            Audio a = (Audio) Broker.service("audio");
             int s = stream(), max, cur;
             max = a.getStreamMaxVolume(s); cur = a.getStreamVolume(s);
             return new MediaController.PlaybackInfo(MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL, android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE, max, cur, attrs, null);
@@ -182,7 +182,7 @@ final class MediaSessions extends ISessionManager.Stub {
         adjust(op, stream == AudioManager.USE_DEFAULT_STREAM_TYPE ? AudioManager.STREAM_MUSIC : stream, dir, flags);
     }
     static void adjust(String op, int stream, int dir, int flags) {
-        try { ((Audio) Broker.SERVICES.get("audio")).adjustStreamVolume(stream, dir, flags, op); }
+        try { ((Audio) Broker.service("audio")).adjustStreamVolume(stream, dir, flags, op); }
         catch (RuntimeException | AbstractMethodError e) { D.log("broker: media volume: " + e); }
     }
 
@@ -260,7 +260,7 @@ final class MediaSessions extends ISessionManager.Stub {
         }
         public void setVolumeTo(String p, String op, int v, int flags) throws RemoteException {
             if (r.remote) r.cb.onSetVolumeTo(p, pid(), uid(), v);
-            else ((Audio) Broker.SERVICES.get("audio")).setStreamVolume(r.stream(), v, flags, op);
+            else ((Audio) Broker.service("audio")).setStreamVolume(r.stream(), v, flags, op);
         }
         public void prepare(String p) throws RemoteException { r.cb.onPrepare(p, pid(), uid()); }
         public void prepareFromMediaId(String p, String id, Bundle x) throws RemoteException { r.cb.onPrepareFromMediaId(p, pid(), uid(), id, x); }

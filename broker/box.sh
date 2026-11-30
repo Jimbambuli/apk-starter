@@ -19,6 +19,7 @@
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
+#   WEGC_WV (webview component; optional)
 #   WEGC_BIO (bionic_translation), WEGC_DGT (Digitalis) and WEGC_N: app native libraries (bionic, x86_64 or arm64) through
 #   ART's native bridge (native/nbshim.c); Digitalis at its fixed paths /system/lib64, /system/bin, /system/etc/ld.config.arm64.txt
 # Inside a Flatpak (/.flatpak-info) the same roles run without bwrap: box-flatpak.sh (sourced below) puts each app into a
@@ -78,6 +79,8 @@ fi
 # broker for cursors of its providers (settings)
 [ "$role" = zygote ] && CORE=$CORE,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
+# the WebView provider's APK, not copied into the registry (apk-starter seed)
+[ -n "$WEGC_WV" ] && wv=(--ro-bind $WEGC_WV /system/webview --setenv WEGC_WV /system/webview) || wv=()
 # the VM command line of every role (CP, args, NBO: per role)
 vm() { VM=($A/bin/dalvikvm64 -Xmx512m $IMG "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
   -Dcore_native_classes=$CORE -Dgraphics_native_classes=$(cat $B/graphics_classes.txt) -Duse_base_native_hostruntime=false \
@@ -200,5 +203,5 @@ case $role in
 esac
 vm; exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $WEGC_A $A --symlink /system /apex/system --setenv WEGC_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
-  "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
+  "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}"

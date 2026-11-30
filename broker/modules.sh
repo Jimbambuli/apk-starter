@@ -125,7 +125,7 @@ L=$D/w/run/apps/$P.log E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.des
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
 bash $B/apk-starter install $B/mod.apk
 WEGC_AM_URL=alarm,job WEGC_RUN=$D/w/run WEGC_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
-for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E
+for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E; sleep 5; cp \$L $D/app1.log
 V=\$(grep -o 'broker pid [0-9]*' $D/w/broker.log | grep -o '[0-9]*'); cp $D/w/broker.log $D/broker1.log
 kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
 find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null | sed 's/^/left /'
@@ -141,7 +141,8 @@ IN
   local L=$D/w/run/apps/$P.log
   chk "autostart entry with the own configuration directory" "grep -q 'Exec=.*apk-starter.* boot' $D/out.txt && grep -q 'autostart entry $D/home/c/autostart' $D/broker1.log"
   chk "stop ends a broker that hangs" "grep -qE 'stop rc 0 after [5-9] s' $D/out.txt && grep -q 'does not answer, killed' $D/out.txt && ! grep -q '^left' $D/out.txt"
-  chk "another framework.jar: as after a boot (the first is the installation's)" "grep -q 'schedule of another framework' $D/broker2.log && [ \$(grep -c 'manifest $P android.intent.action.BOOT_COMPLETED' $L) = 2 ]"
+  chk "no BOOT_COMPLETED for a package installed since" "grep -q 'job set 1' $D/app1.log && ! grep -q 'android.intent.action.*BOOT_COMPLETED' $D/app1.log"
+  chk "another framework.jar: as after a boot" "grep -q 'schedule of another framework' $D/broker2.log && [ \$(grep -c 'manifest $P android.intent.action.BOOT_COMPLETED' $L) = 1 ]"
   chk "... the alarm is gone" "! grep -q 'alarm fired' $L"
   chk "... the persisted job runs" "grep -q 'job 7 of $P taken over' $D/broker2.log && grep -q 'MOD job ran 7 ä' $L"
   chk "the entry goes when nothing stands" "grep -q 'entry gone' $D/out.txt"
