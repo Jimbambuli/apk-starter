@@ -6,7 +6,9 @@
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
 # Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
 # usage: sys.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{broker.log,app.log,summary.txt,out.raw}
+#   WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   SYS_NM=host: the host's real NetworkManager (read only) instead of the fake, no change checks
+#   SYS_SOUND=pulseaudio: a private PulseAudio instead of PipeWire (machines without PipeWire)
 #   SYS_RECORD=denied: RECORD_AUDIO denied (AudioRecord must stay uninitialized)
 T=$1; O=$2
 [ -d $O ] && weg $O > /dev/null
@@ -22,10 +24,12 @@ export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTI
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
-pipewire > $O/pipewire.log 2>&1 & PW1=\$!; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!
+if [ "$SYS_SOUND" = pulseaudio ]; then   # machines without PipeWire: a private PulseAudio with the same modules
+  pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=yes --enable-memfd=no -L "module-native-protocol-unix auth-anonymous=1" > $O/pulseaudio.log 2>&1 & PW1=\$!
+else pipewire > $O/pipewire.log 2>&1 & PW1=\$!; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!; fi
 for i in \$(seq 100); do [ -S $O/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=out rate=48000 channels=1 > /dev/null
-mkfifo $O/mic.fifo
+[ "$SYS_SOUND" = pulseaudio ] || mkfifo $O/mic.fifo   # PulseAudio's module-pipe-source makes it itself
 pactl load-module module-pipe-source source_name=mic file=$O/mic.fifo format=s16le rate=48000 channels=1 > /dev/null
 pactl set-default-sink out; pactl set-default-source mic
 python3 -I -c "
@@ -41,9 +45,9 @@ if [ "$SYS_NM" != host ]; then
   for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
   export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
 fi
-bash $B/box.sh broker 2> $O/broker.log & BP=\$!
+${WEGC_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-bash $B/box.sh am $P 1 headless 2> $O/am.log
+${WEGC_BOX:-bash $B/box.sh} am $P 1 headless 2> $O/am.log
 AL=$WEGC_RUN/apps/$P.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
 # AAudio (libaaudio of the broker component, as native code of an app would dlopen it): 550 Hz callback, 770 Hz write
@@ -51,7 +55,7 @@ PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio
 # OpenSL ES (libOpenSLES of the broker component): 990 Hz through a buffer queue player
 PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > $O/sles.txt 2>&1
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
-bash $B/box.sh am org.wegc.work 1 headless 2> $O/am-work.log
+${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
 for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done

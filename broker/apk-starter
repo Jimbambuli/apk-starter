@@ -57,7 +57,7 @@ start_broker() {
   for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
   # the lock is the broker's: held as long as it runs (a second start waits for nothing: flock -n)
   setsid flock -n $W/broker.lock bash $WEGC_B/box.sh broker > /dev/null 2> $W/broker.log < /dev/null &
-  local bp=$!
+  BP=$!; local bp=$BP
   for i in $(seq 300); do
     [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving' $W/broker.log 2>/dev/null && return 0
     kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
@@ -68,13 +68,18 @@ start_broker() {
 
 cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
 
+# In a Flatpak the broker and its apps end with the instance that started it (the sandbox ends with its first
+# process): that instance stays while the broker runs after a start, and stops it after any other command
+fpend() { [ -f /.flatpak-info ] && [ -n "$BP" ] || return 0
+  if [ "$C1" = start ]; then wait $BP || true; else pkill -f "probe.D broker /data/app $W/run/sock" || true; fi; }
+trap fpend EXIT; C1=${1:-start}; BP=
 case $1 in
   ""|start) start_broker; cmd start ${2:-$STARTER};;
   install)
     shift; [ $# -gt 0 ] || { echo "usage: apk-starter install FILE..." >&2; exit 2; }
     start_broker
     tmp=$(mktemp -d $W/run/install.XXXXXX); parts=()
-    trap 'rm -r --one-file-system "$tmp"' EXIT
+    trap 'rm -r --one-file-system "$tmp"; fpend' EXIT
     for f in "$@"; do
       [ -f "$f" ] || { echo "apk-starter: $f: no such file" >&2; exit 1; }
       # a bundle: its *.apk members are the parts (bundletool .apks, APKPure .xapk, APKMirror .apkm)

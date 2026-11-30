@@ -66,6 +66,10 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** In a Flatpak the shared storage's real directory (box-flatpak.sh: WEGC_RUN/media/0; /storage/emulated/0 is a
+         *  symlink to it there, so canonical file paths leave /storage): the VolumeInfo path, from which
+         *  ExternalStorageProvider takes its roots (getPathForUser) and matches canonical paths (getMostSpecificRootForPath) */
+        static final String REAL = new java.io.File("/.flatpak-info").exists() ? System.getenv("WEGC_RUN") + "/media" : null;
         public android.os.storage.StorageVolume[] getVolumeList(int userId, String pkg, int flags) {
             return new android.os.storage.StorageVolume[] { new android.os.storage.StorageVolume("emulated;" + userId,
                     new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
@@ -79,7 +83,7 @@ final class Services {
             v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
                     | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
             v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
-            v.path = "/storage/emulated"; v.internalPath = "/data/media";
+            v.path = REAL != null ? REAL : "/storage/emulated"; v.internalPath = "/data/media";
             return new android.os.storage.VolumeInfo[] {v};
         }
         /** Volumes never change state here: listeners are kept by nobody (no events to send). */
