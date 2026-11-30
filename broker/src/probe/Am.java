@@ -46,6 +46,7 @@ final class Am {
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         long resumedAt;       // activityResumed (uptime ms), 0 while paused: "dumpsys activity top" takes the newest
+        volatile boolean died; // its process ended (processDied): the record is gone, as ActivityRecord after appDied
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -59,6 +60,9 @@ final class Am {
     /** Running app processes by process name (ProcessList: one process per name and uid; activities reuse it). */
     static final Map<String, IApplicationThread> PROCS = new ConcurrentHashMap<>();
     static final Map<Integer, String> PROC_OF_PID = new ConcurrentHashMap<>();   // attached processes by pid
+    static final Map<Integer, Start> ATTACHED = new ConcurrentHashMap<>();       // their start records (uid, process name)
+    /** Crashes reported by app processes (handleApplicationCrash) by uid: the latest, for its desktop notification. */
+    static final Map<Integer, android.app.ApplicationErrorReport.ParcelableCrashInfo> CRASHED = new ConcurrentHashMap<>();
     static Pm pm;
     static boolean useAms = true;
     static SettingsStore settings;
@@ -219,7 +223,7 @@ final class Am {
                         Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
-                synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
+                synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); ATTACHED.put(s.pid, s); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
                 if (s.ai != null) launch(thread, s);
                 for (ProcAction a : work) {
                     try { a.run(thread); } catch (RuntimeException e) { D.log("broker: after attach of " + s.proc + ": " + e); }
@@ -348,6 +352,7 @@ final class Am {
         public void handleApplicationCrash(IBinder app, android.app.ApplicationErrorReport.ParcelableCrashInfo c) {
             D.log("broker: CRASH reported by uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ": "
                     + c.exceptionClassName + ": " + c.exceptionMessage + " at " + c.throwClassName + "." + c.throwMethodName + ":" + c.throwLineNumber);
+            if (c != null) CRASHED.put(Binder.getCallingUid(), c);   // shown when the process has ended (processDied)
         }
         public boolean handleApplicationWtf(IBinder app, String tag, boolean system, android.app.ApplicationErrorReport.ParcelableCrashInfo c, int pid) {
             Broker.who("activity.handleApplicationWtf");
@@ -409,6 +414,54 @@ final class Am {
             o.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND; o.importanceReasonCode = 0;
             o.processState = ActivityManager.PROCESS_STATE_TOP;
         }
+        /** ActivityManagerService.isUserAMonkey: no monkey runs and there is no activity controller. */
+        public boolean isUserAMonkey() { return false; }
+        /** ProcessList.getMemoryInfo: the kernel's figures (Process natives: /proc/meminfo) and the thresholds of the
+         *  OOM levels as ProcessList.updateOomLevels computes them for a 64-bit device with more than 700 MB (the top
+         *  values mOomMinFreeHigh, cached levels raised; no minfree overlay configured): FOREGROUND 72 MB, VISIBLE 90 MB,
+         *  SERVICE/HOME/CACHED_MIN (adj <= 900) 216 MB. */
+        public void getMemoryInfo(ActivityManager.MemoryInfo o) {
+            final long kb = 1024, foreground = 73728 * kb, visible = 92160 * kb, cachedMin = 147456 * 3 / 2 * kb;
+            o.advertisedMem = android.os.Process.getAdvertisedMem();
+            o.availMem = android.os.Process.getMemAvailable();
+            o.freeMem = android.os.Process.getMemFree();
+            o.totalMem = android.os.Process.getTotalMemory();
+            o.threshold = cachedMin;   // getMemLevel(HOME_APP_ADJ)
+            o.lowMemory = o.availMem < cachedMin;   // homeAppMem + (cachedAppMem - homeAppMem) / 2, both the same level
+            o.hiddenAppThreshold = cachedMin; o.secondaryServerThreshold = cachedMin;
+            o.visibleAppThreshold = visible; o.foregroundAppThreshold = foreground;
+        }
+        /** ActivityManagerService.getRunningAppProcesses for a caller without GET_TASKS-like rights: its own uid's
+         *  running processes, each in the foreground as getMyMemoryState says (desktop apps are not trimmed). */
+        public java.util.List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
+            int uid = Binder.getCallingUid();
+            if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call getRunningAppProcesses");
+            java.util.List<ActivityManager.RunningAppProcessInfo> l = null;
+            for (Start s : ATTACHED.values()) {
+                if (s.uid != uid || s.died) continue;
+                ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(s.procName != null ? s.procName : s.proc,
+                        s.pid, new String[] {s.pkg.name});
+                i.uid = s.uid; i.lastTrimLevel = 0; i.importanceReasonCode = 0;
+                i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+                i.processState = ActivityManager.PROCESS_STATE_TOP;
+                if (l == null) l = new ArrayList<>();
+                l.add(i);
+            }
+            return l;   // null when none, as ProcessList.getRunningAppProcessesLOSP
+        }
+        /** No start records are kept (AppStartInfoTracker): no history, and a completion listener is never called
+         *  (AOSP: "completion of startup is not guaranteed"). */
+        public android.content.pm.ParceledListSlice<android.app.ApplicationStartInfo> getHistoricalProcessStartReasons(String pkg, int max, int userId) {
+            return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
+        }
+        public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** ProcessList.getProcessesInErrorState: a crashing process ends at once here and none is "not responding": null. */
+        public java.util.List<ActivityManager.ProcessErrorStateInfo> getProcessesInErrorState() { return null; }
+        /** No app ops service: RUN_ANY_IN_BACKGROUND is in its default mode (allowed), so no app is restricted. */
+        public boolean isBackgroundRestricted(String pkg) { return false; }
+        /** One user (0), always running. */
+        public boolean isUserRunning(int userId, int flags) { return userId == 0; }
         /** Report of a transaction to a frozen process (AMS logs it); no process is frozen here. */
         public void frozenBinderTransactionDetected(int debugPid, int code, int flags, int err) {
             D.log("broker: frozenBinderTransactionDetected pid " + debugPid + " code " + code + " flags " + flags + " " + err);
@@ -666,6 +719,40 @@ final class Am {
                 Binder.restoreCallingIdentity(id);
             }
         }
+        /**
+         * ActivityTaskManagerService.startActivityAndWait (am start -W), shell only here: the start, then waiting as
+         * ActivityTaskSupervisor.waitActivityVisibleOrLaunched until the activity is resumed (AOSP: drawn; LAUNCH_STATE_COLD
+         * with a new process, else WARM) or its record is cleaned up because the process ended (LAUNCH_STATE_UNKNOWN, no
+         * time). AOSP waits without limit; here at most 30 s, then timeout.
+         */
+        public android.app.WaitResult startActivityAndWait(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
+                String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, android.app.ProfilerInfo profilerInfo,
+                Bundle options, int userId) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (android.os.UserHandle.getAppId(uid) != android.os.Process.SHELL_UID) throw new SecurityException("startActivityAndWait: shell only");
+            android.app.WaitResult w = new android.app.WaitResult();
+            Start[] st = new Start[2];
+            long t0 = SystemClock.uptimeMillis(), id = Binder.clearCallingIdentity();
+            try { w.result = startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1, null, st); }
+            finally { Binder.restoreCallingIdentity(id); }
+            if (w.result != ActivityManager.START_SUCCESS || st[0] == null) return w;
+            // AOSP's WaitInfo also matches activities the started one launches (its LaunchingState: trampolines)
+            Start shown = null;
+            for (long end = t0 + 30000; SystemClock.uptimeMillis() < end; ) {
+                if (st[0].resumedAt > 0) shown = st[0];
+                else for (Start x : TOKENS.values()) if (x.uid == st[0].uid && x.resumedAt >= t0) shown = x;
+                if (shown != null || st[0].died) break;
+                try { Thread.sleep(50); } catch (InterruptedException e) { break; }
+            }
+            w.who = (shown != null ? shown : st[0]).intent.getComponent();
+            if (shown != null) {
+                w.launchState = st[1] != null ? android.app.WaitResult.LAUNCH_STATE_COLD : android.app.WaitResult.LAUNCH_STATE_WARM;
+                w.totalTime = shown.resumedAt - t0;
+            } else if (st[0].died) {
+                w.launchState = android.app.WaitResult.LAUNCH_STATE_UNKNOWN; w.totalTime = android.app.WaitResult.INVALID_DELAY;
+            } else w.timeout = true;
+            return w;
+        }
     }
 
     /** ActivityStarter for caller uid/pid (an app, or the creator of a PendingIntent): resolve, permission, launch. */
@@ -674,6 +761,11 @@ final class Am {
     }
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source) {
+        return startActivityAs(uid, pid, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode, source, null);
+    }
+    /** started (if not null): [0] the new activity record, [1] non-null if it starts a new process */
+    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
+            IBinder source, Start[] started) {
         long t0 = System.nanoTime();
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
@@ -694,6 +786,7 @@ final class Am {
         Start src = source == null ? null : TOKENS.get(source);
         if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
+        if (started != null) started[0] = s;
         String where;
         synchronized (PROCS) {
             if (PROCS.containsKey(s.proc) || STARTING.containsKey(s.proc)) where = "process " + s.proc;
@@ -701,6 +794,7 @@ final class Am {
                 PENDING.put(s.seq, s); STARTING.put(s.proc, s);
                 try { startProcess(s); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
                 where = "new process seq " + s.seq;
+                if (started != null) started[1] = s;
                 s = null;
             }
         }
@@ -745,15 +839,58 @@ final class Am {
         try {
             s.process = LAUNCHER.submit(() -> pb.start()).get();
             OF_PACKAGE.computeIfAbsent(s.pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(s.process);
-            if (wl[0] != 0) {   // no new Wayland connections once the process is gone (libcore's Process has no onExit)
-                Process pr = s.process;
-                Thread t = new Thread(() -> { try { pr.waitFor(); } catch (InterruptedException e) { return; } WlFocus.stop(wl[0]); }, "wlfocus-" + s.pid);
-                t.setDaemon(true); t.start();
-            }
+            // the end of the process (libcore's Process has no onExit): no new Wayland connections, records cleaned up
+            Process pr = s.process;
+            Thread t = new Thread(() -> {
+                int code;
+                try { code = pr.waitFor(); } catch (InterruptedException e) { return; }
+                if (wl[0] != 0) WlFocus.stop(wl[0]);
+                processDied(s, code);
+            }, "process-end-" + s.pid);
+            t.setDaemon(true); t.start();
             if (s.codePkg != null) STARTED.put(s.seq, s);
         }
         catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
         catch (java.util.concurrent.ExecutionException e) { throw new java.io.IOException(e.getCause()); }
+    }
+
+    /**
+     * As ActivityManagerService.appDiedLocked/handleAppDiedLocked: the process is forgotten (process record, its activity
+     * records, providers it published), so the next start begins a new process. After a crash (handleApplicationCrash)
+     * the user is told as by AppErrors' dialog "APP has stopped" - here as a desktop notification (no SystemUI).
+     */
+    static void processDied(Start s, int exitCode) {
+        java.util.List<Start> gone = new ArrayList<>();
+        synchronized (PROCS) {
+            if (ATTACHED.remove(s.pid, s)) {
+                PROC_OF_PID.remove(s.pid);
+                if (ATTACHED.values().stream().noneMatch(x -> x.proc.equals(s.proc))) PROCS.remove(s.proc);   // not a newer one of that name
+            }
+            STARTING.remove(s.proc, s); PENDING.remove(s.seq);
+            TOKENS.values().removeIf(x -> { boolean m = x == s || (x.uid == s.uid && x.proc.equals(s.proc)); if (m) gone.add(x); return m; });
+            java.util.List<Process> l = OF_PACKAGE.get(s.pkg.name);
+            if (l != null) l.remove(s.process);
+        }
+        s.died = true;
+        for (Start x : gone) x.died = true;
+        PUBLISHED.values().removeIf(h -> h.provider == null || !h.provider.asBinder().isBinderAlive());
+        android.app.ApplicationErrorReport.ParcelableCrashInfo c = CRASHED.remove(s.uid);
+        D.log("broker: process " + s.proc + " pid " + s.pid + " uid " + s.uid + " ended (exit " + exitCode + ")"
+                + (c != null ? " after a crash" : "") + ", " + gone.size() + " activity record(s) removed");
+        if (c != null && s.codePkg == null) crashNotice(s.pkg.name, c);
+    }
+    /** AppErrors' crash dialog text (framework-res aerr_application: "%1$s has stopped") with the exception as body. */
+    static void crashNotice(String pkg, android.app.ApplicationErrorReport.ParcelableCrashInfo c) {
+        DesktopNotifications.HANDLER.post(() -> {
+            try {
+                android.content.Context ctx = D.systemContext();
+                CharSequence label = ctx.createPackageContext(pkg, 0).getApplicationInfo().loadLabel(ctx.getPackageManager());
+                android.app.Notification n = new android.app.Notification.Builder(ctx, "crash")
+                        .setContentTitle(ctx.getString(com.android.internal.R.string.aerr_application, label))
+                        .setContentText(c.exceptionClassName + (c.exceptionMessage != null ? ": " + c.exceptionMessage : "")).build();
+                DesktopNotifications.show("crash|" + pkg, label.toString(), null, n);
+            } catch (Throwable e) { D.log("broker: crash notice for " + pkg + " not shown: " + e); }
+        });
     }
 
     static final class Acc extends android.app.IActivityClientController.Stub {
@@ -803,6 +940,8 @@ final class Am {
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
+        public void setShowWhenLocked(IBinder token, boolean show) {}                  // the desktop's lock screen is not Android's
+        public void reportActivityFullyDrawn(IBinder token, boolean restored) {}       // launch metrics (ActivityMetricsLogger): not kept
         /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
          *  Results to the caller (startActivityForResult) and the task stack are not built. */
         /** ActivityRecord.sendResult of a finishing activity started for a result: ActivityResultItem to the activity
