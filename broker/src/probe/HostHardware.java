@@ -10,9 +10,10 @@ final class HostHardware {
     static final Thread PROBE = new Thread(HostHardware::probe, "host-hardware");
     static void probe() {
         // the portal answers in a Flatpak; outside GeoClue runs or can be started
-        String names = Dbus.FLATPAK ? null : String.valueOf(bus("ListActivatableNames")) + bus("ListNames");
-        location = Dbus.FLATPAK || names.contains("'" + DesktopLocation.GC + "'");
-        if (!Dbus.FLATPAK && !names.contains("'" + Sensors.PROXY + "'")) return;
+        String running = String.valueOf(bus("ListNames"));
+        location = Dbus.FLATPAK || running.contains("'" + DesktopLocation.GC + "'") || String.valueOf(bus("ListActivatableNames")).contains("'" + DesktopLocation.GC + "'");
+        // iio-sensor-proxy runs when there are sensors (udev starts it); it is never started from here
+        if (!running.contains("'" + Sensors.PROXY + "'")) return;
         String p = HostNetwork.gdbus("--system", "--dest", Sensors.PROXY, "--object-path", Sensors.PROXY_PATH, "--method", "org.freedesktop.DBus.Properties.GetAll", Sensors.PROXY);
         light = "true".equals(HostNetwork.prop(p, "HasAmbientLight")); proximity = "true".equals(HostNetwork.prop(p, "HasProximity"));
         orientation = "true".equals(HostNetwork.prop(p, "HasAccelerometer"));
