@@ -1,0 +1,28 @@
+#!/usr/bin/python3 -I
+"""Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail). Calls go to
+stdout (a file by its path as the portal would find it, and its bytes); every request answers 0 (done)."""
+import os
+from gi.repository import Gio, GLib
+XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
+<method name="OpenURI"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
+<method name="OpenFile"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
+<interface name="org.freedesktop.portal.Email">
+<method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>'''
+N = Gio.DBusNodeInfo.new_for_xml(XML)
+n = [0]
+def call(c, sender, path, itf, m, p, inv):
+    a = p.unpack(); fds = inv.get_message().get_unix_fd_list()
+    def f(h):
+        fd = fds.get(h); t = os.readlink('/proc/self/fd/%d' % fd)
+        return '%s same=%s bytes=%s' % (t, os.path.exists(t) and os.path.samestat(os.fstat(fd), os.stat(t)), os.pread(fd, 16, 0))
+    o = a[-1]
+    if 'attachment_fds' in o: o['attachment_fds'] = [f(h) for h in o['attachment_fds']]
+    print(m, f(a[1]) if m == 'OpenFile' else a[1] if m == 'OpenURI' else '', dict(sorted((k, v) for k, v in o.items() if k != 'handle_token')), flush=True)
+    n[0] += 1
+    req = '/org/freedesktop/portal/desktop/request/%s/%s' % (sender[1:].replace('.', '_'), o.get('handle_token', 't%d' % n[0]))
+    inv.return_value(GLib.Variant('(o)', (req,)))
+    c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (0, {})))
+c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, None, None)
+Gio.bus_own_name_on_connection(c, 'org.freedesktop.portal.Desktop', 0, None, None)
+GLib.MainLoop().run()

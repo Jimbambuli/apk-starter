@@ -2,8 +2,8 @@ package org.wegc.gamepad;
 
 import android.app.Activity;
 import android.hardware.input.InputManager;
-import android.os.Bundle;
-import android.os.Handler;
+import android.hardware.lights.*;
+import android.os.*;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -15,6 +15,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
     static final int[] AXES = {MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_RX,
             MotionEvent.AXIS_RY, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y};
     InputManager im;
+    LightsManager.LightsSession session;   // kept: its finalizer closes it
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -22,6 +23,33 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         im = getSystemService(InputManager.class);
         im.registerInputDeviceListener(this, new Handler(getMainLooper()));
         for (int id : im.getInputDeviceIds()) describe("list", InputDevice.getDevice(id));
+        for (int id : im.getInputDeviceIds()) if (InputDevice.getDevice(id) != null && InputDevice.getDevice(id).supportsSource(InputDevice.SOURCE_GAMEPAD)) outputs(InputDevice.getDevice(id));
+        Vibrator v = getSystemService(Vibrator.class);
+        log("system vibrator " + v.hasVibrator() + " amplitude " + v.hasAmplitudeControl());
+        v.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    /** Rumble, lights and battery of a pad (API 31). */
+    void outputs(InputDevice d) {
+        VibratorManager vm = d.getVibratorManager();
+        log("vibrators id " + d.getId() + " " + java.util.Arrays.toString(vm.getVibratorIds()) + " default " + d.getVibrator().hasVibrator() + " amplitude " + d.getVibrator().hasAmplitudeControl());
+        d.getVibrator().vibrate(VibrationEffect.createOneShot(300, 128));
+        LightsManager lm = d.getLightsManager();
+        StringBuilder b = new StringBuilder();
+        LightsManager.LightsSession s = session = lm.openSession();
+        for (Light l : lm.getLights()) {
+            b.append(" [").append(l.getName()).append(" type ").append(l.getType()).append(" rgb ").append(l.hasRgbControl()).append(']');
+            s.requestLights(new LightsRequest.Builder().addLight(l, l.getType() == Light.LIGHT_TYPE_PLAYER_ID ? new LightState.Builder().setPlayerId(2).build()
+                    : new LightState.Builder().setColor(0xffff8000).build()).build());
+        }
+        log("lights" + b);
+        android.hardware.BatteryState bs = d.getBatteryState();
+        log(String.format("battery present %b capacity %.2f status %d", bs.isPresent(), bs.getCapacity(), bs.getStatus()));
+        new Handler().postDelayed(() -> {
+            vm.vibrate(CombinedVibration.startParallel().addVibrator(0, VibrationEffect.createOneShot(200, 255)).addVibrator(1, VibrationEffect.createOneShot(200, 64)).combine());
+            d.getVibrator().vibrate(VibrationEffect.createWaveform(new long[] {500, 100}, 0));   // repeats until cancelled
+            new Handler().postDelayed(() -> { d.getVibrator().cancel(); log("cancelled"); }, 700);
+        }, 600);
     }
 
     static void describe(String what, InputDevice d) {
@@ -37,7 +65,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
                 d.getControllerNumber(), d.isExternal(), d.getKeyboardType(), d.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0], r));
     }
 
-    @Override public void onInputDeviceAdded(int id) { describe("added", InputDevice.getDevice(id)); }
+    @Override public void onInputDeviceAdded(int id) {  describe("added", InputDevice.getDevice(id)); }
     @Override public void onInputDeviceRemoved(int id) { log("removed id " + id); }
     @Override public void onInputDeviceChanged(int id) { log("changed id " + id); }
 

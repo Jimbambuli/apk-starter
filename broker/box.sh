@@ -14,7 +14,7 @@
 #                            which the app is process PID (chosen by the broker, unique as on Android; pidexec; the broker maps
 #                            SO_PEERCRED pids to it, so Binder.getCallingPid() == the app's Process.myPid()), only its socket,
 #                            its APK dir ro at /data/app/PACKAGE, its data dirs at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE
-# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera), WEGC_IIO (sensors, tests)
+# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera), WEGC_SYSFS (tests)
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
@@ -43,7 +43,7 @@ ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PX=(); PD=()
 WV=com.android.webview   # the WebView provider (system package, visible to every app)
 if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   gui=(--ro-bind $WEGC_J $WEGC_J --ro-bind $WEGC_N $WEGC_N)
-  [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
+  [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind ${WEGC_REALSYS:-/sys} /sys)
   [ -n "$WEGC_OUT" ] && gui+=(--bind $WEGC_OUT $WEGC_OUT)
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
@@ -89,8 +89,9 @@ case $role in
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
     sb=${WEGC_SYSTEM_BUS:-unix:path=/run/dbus/system_bus_socket}; sp=${sb#unix:path=}; sp=${sp%%,*}
     [ -S "$sp" ] && ex+=(--bind $sp /run/wegc/system_bus_socket --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/wegc/system_bus_socket)
-    # sensors (probe.Sensors): the kernel's IIO devices in /sys; WEGC_IIO (tests): a directory like /sys/bus/iio/devices instead
-    if [ -n "$WEGC_IIO" ]; then ex+=(--ro-bind $WEGC_IIO $WEGC_IIO); else ex+=(--ro-bind /sys /sys); fi
+    # /sys: the kernel's IIO devices (probe.Sensors), batteries and lights of input devices (EventHub; lights only where the
+    # desktop user may write them); WEGC_SYSFS (tests): a directory in its place (the apps' /sys, the GPU, stays the real one)
+    if [ -n "$WEGC_SYSFS" ]; then gui+=(--bind $WEGC_SYSFS /sys --ro-bind /sys /run/wegc/sys --setenv WEGC_REALSYS /run/wegc/sys); else gui+=(--bind /sys /sys); fi
     # what box.sh app binds into apps has to exist in here too (apps are started from inside this sandbox)
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)
@@ -138,7 +139,7 @@ case $role in
       ex+=(--ro-bind $WEGC_REG/$WV /data/app/$WV)
       [ -d $R/broker/app-lib/$WV ] && ex+=(--ro-bind $R/broker/app-lib/$WV /data/app-lib/$WV)
       # Chromium's GPU thread in the app process needs EGL/GLES (Mesa) also in software draw mode
-      [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys)
+      [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind ${WEGC_REALSYS:-/sys} /sys)
     fi
     args=(app $3)
     [ -n "$zyg" ] && { args=(zygote $uid); mkdir -p $R/zyg/$uid; ex+=(--bind $R/zyg/$uid /run/wegc/zygote); NBO+=(-Xzygote); }

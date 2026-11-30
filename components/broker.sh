@@ -16,10 +16,10 @@ SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
 # libpipewire-0.3.so.0); AOSP's libcamera_metadata (system/media/camera) and window headers from the tree
 PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 CAMMD=$X/system/media/camera
-APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
+APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
-  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$S/android.jar -d $W/cls \
@@ -132,6 +132,12 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/gdex $(find $W/gcls -name '*.class')
   $AAPT2 link --manifest $R/broker/gamepad/AndroidManifest.xml -I $S/android.jar -o $W/gamepad.apk
   (cd $W/gdex && $JDK/bin/jar -u -M -f $W/gamepad.apk classes.dex)
+  # chooser test app (org.wegc.share): public SDK only
+  mkdir -p $W/ocls $W/odex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ocls $(find $R/broker/sharetest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/odex $(find $W/ocls -name '*.class')
+  $AAPT2 link --manifest $R/broker/sharetest/AndroidManifest.xml -I $S/android.jar -o $W/sharetest.apk
+  (cd $W/odex && $JDK/bin/jar -u -M -f $W/sharetest.apk classes.dex)
   # permission, configuration and toast test app (org.wegc.permtest): public SDK only
   mkdir -p $W/pcls $W/pdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/pcls $(find $R/broker/permtest/src -name '*.java')
@@ -153,7 +159,7 @@ build() {
   (cd $W/kapk && $JDK/bin/jar -u -M -f $W/hwtest.apk lib)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest gamepad permtest hwtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest gamepad permtest hwtest sharetest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
@@ -170,10 +176,14 @@ build() {
   $AAPT2 link --manifest $R/broker/splittest/AndroidManifest.xml -I $S/android.jar -o $W/split.apk --split $W/split_de.apk:de $W/xres.zip
   (cd $W/xdex && $JDK/bin/jar -u -M -f $W/split.apk classes.dex)
   for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
+  # system package "desktop" (choosers' desktop targets, the framework's open-with chooser): platform-signed as framework-res
+  $AAPT2 compile --dir $R/broker/desktop/res -o $W/dres.zip
+  $AAPT2 link --manifest $R/broker/desktop/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk -o $OUT/desktop.apk $W/dres.zip
+  $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/spawn.py $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/spawn.py $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

@@ -7,6 +7,7 @@
 #   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
+#   env WEGC_GUI_HELPER: command run beside the broker on the session bus (a fake desktop service; output helper.log).
 #   env WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
@@ -31,9 +32,11 @@ fi
 # dialogs: PermissionController), platform-signed as framework-res
 if [ "$WEGC_SYSAPPS" = 1 ]; then
   for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
-           "com.android.permissioncontroller PermissionController 10062"; do
+           "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063"; do
     read -r sp sa su <<< "$e"; mkdir -p $WEGC_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $WEGC_REG/$sp/base.apk; echo "$sp $su" >> $WEGC_REG/packages.conf
   done
+  mkdir -p $WEGC_REG/io.github.jimbambuli.apkstarter.desktop; cp -a --reflink=auto $T/broker/desktop.apk $WEGC_REG/io.github.jimbambuli.apkstarter.desktop/base.apk
+  echo "io.github.jimbambuli.apkstarter.desktop 10064" >> $WEGC_REG/packages.conf
 fi
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -45,6 +48,7 @@ export WAYLAND_DISPLAY=wegc
 [ -n "$WEGC_SCALE" ] && kscreen-doctor output.1.scale.$WEGC_SCALE > $O/kscreen.log 2>&1   # as the desktop's display settings
 python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
 NP=\$!
+[ -n "$WEGC_GUI_HELPER" ] && { $WEGC_GUI_HELPER > $O/helper.log 2>&1 & HP=\$!; }   # a desktop service of the test
 ${WEGC_BOX:-bash $WEGC_B/box.sh} broker 2> $O/broker.log &
 BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
@@ -54,7 +58,7 @@ sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
 [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
 [ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O $WEGC_RUN/apps/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
 touch $WEGC_OUT/quit; sleep 1
-kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP; wait
+kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP \$HP; wait
 IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null; for f in $WEGC_RUN/apps/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done

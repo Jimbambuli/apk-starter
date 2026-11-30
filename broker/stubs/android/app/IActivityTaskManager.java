@@ -6,6 +6,8 @@ public interface IActivityTaskManager extends IInterface {
             String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, ProfilerInfo profilerInfo,
             Bundle options) throws RemoteException;
     IActivityClientController getActivityClientController() throws RemoteException;
+    int startActivityAsCaller(IApplicationThread caller, String callingPackage, Intent intent, String resolvedType, android.os.IBinder resultTo, String resultWho,
+            int requestCode, int flags, ProfilerInfo profilerInfo, Bundle options, boolean ignoreTargetSecurity, int userId) throws RemoteException;
     WaitResult startActivityAndWait(IApplicationThread caller, String callingPackage, String callingFeatureId, Intent intent,
             String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, ProfilerInfo profilerInfo,
             Bundle options, int userId) throws RemoteException;

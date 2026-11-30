@@ -33,6 +33,8 @@ seed() {
       "com.android.documentsui $T/system/priv-app/DocumentsUI.apk 10060" \
       "com.android.externalstorage $T/system/priv-app/ExternalStorageProvider.apk 10061" \
       "com.android.permissioncontroller $T/system/priv-app/PermissionController.apk 10062" \
+      "com.android.intentresolver $T/system/priv-app/IntentResolver.apk 10063" \
+      "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064" \
       "com.android.webview $T/webview/webview.apk 10050"; do
     read -r pkg apk uid <<< "$line"
     [ -f "$apk" ] || continue

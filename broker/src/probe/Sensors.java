@@ -54,8 +54,7 @@ final class Sensors extends Binder {
     Sensors() {
         self = this;
         attachInterface(null, DESCRIPTOR);
-        String dir = System.getenv("WEGC_IIO");   // tests: a directory like /sys/bus/iio/devices
-        File[] devs = new File(dir != null ? dir : "/sys/bus/iio/devices").listFiles();
+        File[] devs = new File("/sys/bus/iio/devices").listFiles();
         if (devs != null) { Arrays.sort(devs); for (File d : devs) Iio.probe(d, this); }
         bus = Dbus.system();
         if (bus != null) proxy();

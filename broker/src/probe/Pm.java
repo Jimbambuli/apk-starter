@@ -744,7 +744,38 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public ResolveInfo resolveIntent(Intent intent, String type, long flags, int userId) {
         Broker.who("package.resolveIntent");
         List<ResolveInfo> l = query(intent, type, flags, userId);
-        return l.isEmpty() ? null : l.get(0); // several matches: AOSP returns its ResolverActivity (chooser), not built
+        return best(intent, type, flags, l);
+    }
+    /** ResolveIntentHelper.chooseBestActivity: one match, a better first one (priority, default), the user's preferred
+     *  one, else the "open with" chooser (ResolverActivity, in the package "desktop"). */
+    ResolveInfo best(Intent intent, String type, long flags, List<ResolveInfo> l) {
+        if (l.isEmpty()) return null;
+        ResolveInfo r0 = l.get(0);
+        if (l.size() == 1 || intent.getComponent() != null) return r0;
+        ResolveInfo r1 = l.get(1);
+        if (r0.priority != r1.priority || r0.isDefault != r1.isDefault) return r0;
+        ResolveInfo p = preferred.find(intent, type, l);
+        if (p != null) return p;
+        Pkg d = byName.get(DesktopOpen.PKG);
+        if (d != null) for (PackageParser.Activity a : d.p.activities) if (a.className.equals(DesktopOpen.RESOLVER)) return resolveInfo(a, null, updateFlags(flags), 0);
+        return r0;
+    }
+    final Preferred preferred = new Preferred();
+    /** The choosers' "always" (SET_PREFERRED_APPLICATIONS) and "last chosen". */
+    static void enforcePreferred() {
+        if (Am.checkComponentPermission(android.Manifest.permission.SET_PREFERRED_APPLICATIONS, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true)
+                != PackageManager.PERMISSION_GRANTED) throw new SecurityException(android.os.Binder.getCallingUid() + " does not have android.permission.SET_PREFERRED_APPLICATIONS.");
+    }
+    public void addPreferredActivity(android.content.IntentFilter filter, int match, ComponentName[] set, ComponentName activity, int userId, boolean removeExisting) {
+        enforcePreferred();
+        preferred.add(filter, match, set, activity, true);
+    }
+    public void setLastChosenActivity(Intent intent, String type, int flags, android.content.IntentFilter filter, int match, ComponentName activity) { preferred.add(filter, match, null, activity, false); }
+    public ResolveInfo getLastChosenActivity(Intent intent, String type, int flags) { return preferred.last(intent, type, query(intent, type, flags, 0)); }
+    public void clearPackagePreferredActivities(String pkg) {
+        Pkg k = byName.get(pkg);
+        if (k == null || k.uid != android.os.Binder.getCallingUid()) enforcePreferred();
+        preferred.clear(pkg);
     }
     public ParceledListSlice queryIntentActivities(Intent intent, String type, long flags, int userId) {
         Broker.who("package.queryIntentActivities");

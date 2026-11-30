@@ -86,6 +86,9 @@ public final class A3 {
                         BrokerInput.register((android.hardware.input.IInputDevicesChangedListener) args[0], () -> new android.view.InputDevice[] {kbd, mouse, Win.keyboard});
                         return null;
                     }
+                    // vibrators, lights and batteries of the broker's devices
+                    if (name.equals("input") && BrokerInput.FORWARD.contains(m.getName()) && BrokerInput.im() != null)
+                        try { return m.invoke(BrokerInput.im(), args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
                     // probe c: the IME side of InputMethodManager = desktop input method over text-input-v3
                     if (!Win.OFF && name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
                     // probe c: clipboard = Wayland selection
