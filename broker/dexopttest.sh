@@ -26,6 +26,7 @@ $CLI uninstall $P > $O/un-4.txt 2>&1; [ -e $PD ] && echo left || echo gone > $O/
 $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install-4.txt 2>&1; cat $OAT/state > $O/state-4.txt; run 4; end 4
 # 5 broken files: the app starts
 for b in odex vdex; do head -c 4096 /dev/urandom | dd of=$OAT/x86_64/base.$b conv=notrunc status=none; $CLI list > /dev/null; run 5-$b; end 5-$b; done
+head -c 1000000 /dev/urandom | dd of=$DX/$K/x86_64/boot.art bs=4096 seek=100 conv=notrunc status=none; $CLI list > $O/list-5.txt 2>&1; $CLI list > $O/list-5b.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; end 5-damaged
 truncate -s 100000 $DX/$K/x86_64/boot-framework.art; $CLI list > /dev/null; run 5-art; end 5-art
 weg $DX/$K > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; end 5-again
 # 6 another version: the new image, the old one gone; every package again; the app starts meanwhile
@@ -71,6 +72,7 @@ chk "the app cannot write code or image" "[ \$(grep -c 'SPLIT refused' $O/app-3.
 chk "uninstall removes code" "grep -qx gone $O/gone-4.txt"
 chk "install: compiled before its result" "grep -qx Success $O/install-4.txt && grep -qx speed $O/state-4.txt && grep -q 'r-x split_config.de.odex' $O/app-4.log"
 for b in odex vdex art; do chk "broken $b: the app starts" "grep -q 'SPLIT maps app' $O/app-5-$b.log"; done
+chk "an image ART dies of: one failed start, then a new image" "grep -q 'did not start' $O/list-5.txt && grep -q '^$P ' $O/list-5b.txt && grep -q 'boot image .* made' $O/broker-5-damaged.log"
 chk "a removed image is made again" "grep -q 'boot image .* made' $O/broker-5-again.log"
 chk "another version: one image, the new one" "[ \$(grep -cE '^[0-9a-f]{32}\$' $O/dx-6.txt) = 1 ] && ! grep -q $K $O/dx-6.txt"
 chk "... all packages again, the app started meanwhile" "[ \"\$(head -1 $O/state-6.txt)\" != \"$OLDSTATE\" ] && grep -qx speed $O/state-6.txt && grep -q 'dexopt: com.android.documentsui speed' $O/broker-6.log"
