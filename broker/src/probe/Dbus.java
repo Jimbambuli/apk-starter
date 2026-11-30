@@ -24,6 +24,8 @@ final class Dbus {
     interface Name { void changed(boolean present) throws Exception; }
     /** A call to an exported object: returns {signature, result...}. */
     interface Method { Object[] call(String path, String itf, String method, Object[] args) throws Exception; }
+    /** A call that is answered later: with nReply or nError, once. */
+    interface Deferred { void call(long inv, String path, String itf, String method, Object[] args) throws Exception; }
 
     static final String PROPS = "org.freedesktop.DBus.Properties";
     static final java.util.concurrent.ThreadPoolExecutor EXEC = new java.util.concurrent.ThreadPoolExecutor(1, 1, 10, java.util.concurrent.TimeUnit.SECONDS,
@@ -86,11 +88,21 @@ final class Dbus {
         HANDLERS.put(id, h);
         nWatch(c, id, name, start);
     }
-    void export(String path, String xml, Method h) throws Error {
+    int export(String path, String xml, Method h) throws Error { return exported(path, xml, h); }
+    int exportDeferred(String path, String xml, Deferred h) throws Error { return exported(path, xml, h); }
+    /** One interface. Returns a handle for unexport. */
+    private int exported(String path, String xml, Object h) throws Error {
         int id = ids.incrementAndGet();
         mine.add(id);
         HANDLERS.put(id, h);
-        nExport(c, id, path, xml);
+        SUBS.put(id, nExport(c, id, path, xml));
+        return id;
+    }
+    void unexport(int id) {
+        Integer r = SUBS.remove(id);
+        if (r != null) nUnexport(c, r);
+        HANDLERS.remove(id);
+        mine.remove(id);
     }
     void emit(String path, String itf, String member, String sig, Object... args) { nEmit(c, path, itf, member, sig, args); }
     /** RequestName; true if this connection owns it now. */
@@ -115,9 +127,10 @@ final class Dbus {
     static void onCall(int id, long inv, String path, String itf, String member, Object args) {
         EXEC.execute(() -> {
             try {
-                Method h = (Method) HANDLERS.get(id);
-                if (h == null) return;   // closed meanwhile
-                Object[] r = h.call(path, itf, member, (Object[]) args);
+                Object o = HANDLERS.get(id);
+                if (o == null) return;   // closed meanwhile
+                if (o instanceof Deferred) { ((Deferred) o).call(inv, path, itf, member, (Object[]) args); return; }
+                Object[] r = ((Method) o).call(path, itf, member, (Object[]) args);
                 nReply(inv, (String) r[0], java.util.Arrays.copyOfRange(r, 1, r.length));
             } catch (Error e) { nError(inv, e.name, String.valueOf(e.getMessage())); }
             catch (Throwable e) { D.log("broker: dbus call " + itf + "." + member + ": " + e); nError(inv, "org.freedesktop.DBus.Error.Failed", String.valueOf(e)); }
@@ -131,6 +144,7 @@ final class Dbus {
     static native void nUnsubscribe(long c, int sub);
     static native void nWatch(long c, int id, String name, boolean start);
     static native int nExport(long c, int id, String path, String xml) throws Error;
+    static native void nUnexport(long c, int reg);
     static native void nReply(long inv, String sig, Object[] args);
     static native void nError(long inv, String name, String msg);
     static native void nEmit(long c, String path, String itf, String member, String sig, Object[] args);
