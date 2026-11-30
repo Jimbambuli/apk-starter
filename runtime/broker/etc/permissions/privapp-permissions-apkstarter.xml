@@ -5,5 +5,7 @@
     <privapp-permissions package="io.github.jimbambuli.apkstarter">
         <permission name="android.permission.INSTALL_PACKAGES"/>
         <permission name="android.permission.DELETE_PACKAGES"/>
+        <permission name="android.permission.CLEAR_APP_USER_DATA"/>
+        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
     </privapp-permissions>
 </permissions>

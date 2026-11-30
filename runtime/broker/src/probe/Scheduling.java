@@ -125,8 +125,8 @@ final class Scheduling {
             Schedule.changed();
             Life.changed();
         }
-        public synchronized void removeAll(String pkg) {
-            own(pkg);
+        public void removeAll(String pkg) { own(pkg); forget(pkg); }
+        synchronized void forget(String pkg) {
             alarms.removeIf(a -> { boolean m = a.pkg.equals(pkg); if (m) a.f.cancel(); return m; });
             Schedule.changed();
             Life.changed();

@@ -1,0 +1,68 @@
+package probe;
+
+import android.app.usage.StorageStats;
+import android.os.Binder;
+import android.os.Parcel;
+import android.os.RemoteException;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+
+/** StorageStatsService ("storagestats"): the one volume; sizes are counted when asked (no quota). Its own package may ask
+ *  without usage access. */
+final class StorageStatsService extends android.app.usage.IStorageStatsManager.Stub {
+    @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+        try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+    }
+    public boolean isQuotaSupported(String volume, String caller) { return false; }
+    public boolean isReservedSupported(String volume, String caller) { return false; }
+    public long getTotalBytes(String volume, String caller) { return new File("/data").getTotalSpace(); }
+    public long getFreeBytes(String volume, String caller) { return new File("/data").getUsableSpace(); }
+
+    static void enforce(int uid, String caller) {
+        if (Binder.getCallingUid() != uid && !Usage.access(caller))
+            throw new SecurityException("Caller does not have " + android.Manifest.permission.PACKAGE_USAGE_STATS + "; callingPackage=" + caller + ", callingUid=" + Binder.getCallingUid());
+    }
+    public StorageStats queryStatsForPackage(String volume, String pkg, int userId, String caller) {
+        Pm.Pkg k = Broker.pm.byName.get(pkg);
+        enforce(k == null ? -1 : k.uid, caller);
+        if (k == null) throw new android.os.ParcelableException(new android.content.pm.PackageManager.NameNotFoundException(pkg));
+        return stats(k);
+    }
+    public StorageStats queryStatsForUid(String volume, int uid, String caller) {
+        enforce(uid, caller);
+        Pm.Pkg k = Broker.pm.forUid(uid);
+        return k == null ? new StorageStats() : stats(k);
+    }
+
+    static StorageStats stats(Pm.Pkg k) {
+        StorageStats s = new StorageStats();
+        s.packageName = k.name; s.uid = k.uid;
+        s.apkBytes = size(new File(k.p.codePath)); s.libBytes = size(new File("/data/app-lib/" + k.name)); s.codeBytes = s.apkBytes + s.libBytes;
+        File d = Installs.data(k.name);
+        for (String t : new String[] {"ce", "de"}) {
+            s.dataBytes += size(new File(d, t));
+            s.cacheBytes += size(new File(d, t + "/cache")) + size(new File(d, t + "/code_cache"));
+        }
+        for (File e : Installs.external(k.name)) {
+            s.dataBytes += size(e);
+            s.externalCacheBytes += size(new File(e, "cache"));
+        }
+        s.cacheBytes += s.externalCacheBytes;
+        return s;
+    }
+    static long size(File f) {
+        long[] n = {0};
+        try {
+            if (f.exists()) Files.walkFileTree(f.toPath(), new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult visitFile(Path p, BasicFileAttributes a) { if (a.isRegularFile()) n[0] += a.size(); return FileVisitResult.CONTINUE; }
+                @Override public FileVisitResult visitFileFailed(Path p, IOException e) { return FileVisitResult.CONTINUE; }
+            });
+        } catch (IOException e) { /* what could be counted */ }
+        return n[0];
+    }
+}

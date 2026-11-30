@@ -42,6 +42,8 @@ modules:
       # the broker's FFmpeg/PulseAudio/PipeWire libraries against the runtime's libraries
       - sh hostlibs.sh broker/flatpak-src /app/wegc/broker && rm -r /app/wegc/broker/flatpak-src /app/wegc/broker/test
       - install -Dm644 -t /app/share/metainfo io.github.Jimbambuli.ApkStarter.metainfo.xml
+      - install -Dm644 -t /app/share/applications io.github.Jimbambuli.ApkStarter.desktop
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps io.github.Jimbambuli.ApkStarter.svg
       - install -Dm755 wegc-box.sh /app/bin/wegc-box
       - install -Dm755 apk-starter.sh /app/bin/apk-starter
     sources:
@@ -51,3 +53,5 @@ modules:
       - {type: file, path: src/apk-starter.sh}
       - {type: file, path: src/wegc-box.sh}
       - {type: file, path: io.github.Jimbambuli.ApkStarter.metainfo.xml}
+      - {type: file, path: io.github.Jimbambuli.ApkStarter.desktop}
+      - {type: file, path: io.github.Jimbambuli.ApkStarter.svg}

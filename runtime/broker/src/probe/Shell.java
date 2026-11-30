@@ -16,7 +16,13 @@ import java.util.concurrent.TimeUnit;
  * the command line apk-starter (broker/apk-starter): through the same public APIs as any installer, the broker checks
  * as for every caller (the shell holds INSTALL_PACKAGES and DELETE_PACKAGES).
  *   install SIZE...   the APK parts one after the other on stdin (as `pm install -S SIZE`), one session: base + splits
- *   uninstall PACKAGE | list | start PACKAGE
+ *   open SIZE... [-- INTENT-ARGS]   as install, unless this version is installed; then starts it
+ *   remove-all [-k]   every app the user installed
+ *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
+ *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
+ *   grant|revoke PACKAGE PERMISSION
+ *   setup aurora|microg   the starter app, to set it up
+ *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
  *   shutdown [idle]   IPowerManager.shutdown, as `svc power shutdown`: the broker and its apps end; idle: fails if one has work
  * Prints Success / Failure [MESSAGE] as pm does; exit code 0 on success.
  * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
@@ -49,25 +55,55 @@ final class Shell {
         return 1;
     }
 
+    static Context ctx;
     static int run(Context c, String[] a) throws Exception {
+        ctx = c;
         PackageManager pm = c.getPackageManager();
         switch (a.length == 0 ? "" : a[0]) {
-            case "install": {
+            case "install": case "open": {
                 PackageInstaller pi = pm.getPackageInstaller();
                 PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 int id = pi.createSession(p);
+                int parts = 1;
+                while (parts < a.length && !a[parts].equals("--")) parts++;
+                java.io.File tmp = null;
+                if (a[0].equals("open")) {   // the base (it alone parses) names the package: is this version installed?
+                    tmp = new java.io.File("/data/local/tmp/open-" + android.os.Process.myPid());
+                    tmp.mkdirs();
+                    PackageInfo have = null, file = null;
+                    try {
+                        for (int i = 1; i < parts; i++) {
+                            java.io.File f = new java.io.File(tmp, i + ".apk");
+                            copy(System.in, new java.io.FileOutputStream(f), Long.parseLong(a[i]), i);
+                            PackageInfo x = pm.getPackageArchiveInfo(f.getPath(), 0);
+                            if (x != null && file == null) file = x;
+                        }
+                        if (file == null) { log("Failure [INSTALL_PARSE_FAILED_NOT_APK]"); pi.abandonSession(id); return 1; }
+                        try { have = pm.getPackageInfo(file.packageName, 0); } catch (PackageManager.NameNotFoundException e) { /* new */ }
+                        if (have == null || have.getLongVersionCode() != file.getLongVersionCode() || !java.util.Objects.equals(have.versionName, file.versionName)) {
+                            Receiver rc = new Receiver();
+                            try (PackageInstaller.Session s = pi.openSession(id)) {
+                                for (int i = 1; i < parts; i++) try (InputStream in = new java.io.FileInputStream(new java.io.File(tmp, i + ".apk")); OutputStream o = s.openWrite(i + ".apk", 0, Long.parseLong(a[i]))) {
+                                    in.transferTo(o); s.fsync(o);
+                                }
+                                s.commit(rc.sender());
+                            }
+                            int rs = status(rc.result());
+                            if (rs != 0) return rs;
+                        } else pi.abandonSession(id);
+                    } finally {
+                        java.io.File[] l = tmp.listFiles();
+                        if (l != null) for (java.io.File f : l) f.delete();
+                        tmp.delete();
+                    }
+                    return start(pm, file.packageName, null, parts < a.length ? java.util.Arrays.copyOfRange(a, parts + 1, a.length) : new String[0]);
+                }
                 Receiver rc = new Receiver();
                 try (PackageInstaller.Session s = pi.openSession(id)) {
-                    InputStream in = System.in;
-                    byte[] buf = new byte[1 << 16];
                     for (int i = 1; i < a.length; i++) {
                         long left = Long.parseLong(a[i]);
                         try (OutputStream o = s.openWrite(i + ".apk", 0, left)) {
-                            while (left > 0) {
-                                int n = in.read(buf, 0, (int) Math.min(buf.length, left));
-                                if (n < 0) throw new java.io.EOFException("stdin ended " + left + " bytes early (part " + i + ")");
-                                o.write(buf, 0, n); left -= n;
-                            }
+                            copyOpen(System.in, o, left, i);
                             s.fsync(o);
                         }
                     }
@@ -77,34 +113,65 @@ final class Shell {
             }
             case "uninstall": {
                 Receiver rc = new Receiver();
-                pm.getPackageInstaller().uninstall(a[1], rc.sender());
-                return status(rc.result());
+                boolean keep = a[1].equals("-k");
+                String pkg = a[keep ? 2 : 1];
+                pm.getPackageInstaller().uninstall(new android.content.pm.VersionedPackage(pkg, PackageManager.VERSION_CODE_HIGHEST),
+                        keep ? PackageManager.DELETE_KEEP_DATA : 0, rc.sender());
+                int st = status(rc.result());
+                if (st != 0) try { pm.getPackageInfo(pkg, 0); } catch (PackageManager.NameNotFoundException e) { log("Error: not installed: " + pkg); st = 2; }
+                return st;
             }
+            case "remove-all": {
+                int bad = 0;
+                for (PackageInfo i : pm.getInstalledPackages(0)) {
+                    if ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                    log(i.packageName);
+                    bad |= run(c, a.length > 1 ? new String[] {"uninstall", a[1], i.packageName} : new String[] {"uninstall", i.packageName});
+                }
+                return bad == 0 ? 0 : 1;
+            }
+            case "clear": {
+                final int[] ok = {-1};
+                java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                android.app.ActivityManager.getService().clearApplicationUserData(a[1], false, new android.content.pm.IPackageDataObserver.Stub() {
+                    @Override public void onRemoveCompleted(String p, boolean s) { ok[0] = s ? 0 : 1; done.countDown(); }
+                }, 0);
+                done.await(60, TimeUnit.SECONDS);
+                log(ok[0] == 0 ? "Success" : "Failed");
+                return ok[0] == 0 ? 0 : 1;
+            }
+            case "grant": case "revoke": {
+                if (a[0].equals("grant")) pm.grantRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
+                else pm.revokeRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
+                return 0;
+            }
+            case "config": {
+                android.os.Bundle x = new android.os.Bundle();
+                if (a[1].equals("menu")) x.putBoolean("on", a[3].equals("on"));
+                else for (int i = 3; i < a.length; i += 2) x.putString(a[i], i + 1 < a.length ? a[i + 1] : null);
+                android.os.Bundle r;
+                try { r = c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), a[1], a[2], x); }
+                catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 1; }
+                if (r != null) for (String k : new java.util.TreeSet<>(r.keySet())) log(k + "=" + r.get(k));
+                return 0;
+            }
+            case "setup":
+                return launch(new Intent().setClassName(AppConfig.STARTER, AppConfig.STARTER + ".Setup").putExtra("setup", a[1]), AppConfig.STARTER);
             case "list":
+                if (a.length > 1 && a[1].equals("-t")) {   // apk-starter --list: package, label, version
+                    for (PackageInfo i : pm.getInstalledPackages(0)) if ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)
+                        log(i.packageName + "\t" + c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "get", i.packageName, null)
+                                .getString("label").replaceAll("\\s+", " ") + "\t" + i.versionName);
+                    return 0;
+                }
                 for (PackageInfo i : pm.getInstalledPackages(0))
+                    if (a.length < 2 || (i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)   // -3: third party, as pm
                     log(i.packageName + " " + i.versionName + " (" + i.getLongVersionCode() + ") uid " + i.applicationInfo.uid
                             + ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 ? " system" : ""));
                 return 0;
             case "start": {
-                Intent launch = pm.getLaunchIntentForPackage(a[1]);
-                if (launch == null) { log("Error: no launcher activity in " + a[1]); return 1; }
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                // as `am start -W` (ActivityManagerShellCommand): the start and its WaitResult
-                log("Starting: " + launch.getComponent().flattenToShortString());
-                android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
-                        null, null, null, 0, 0, null, null, 0);
-                if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
-                log("Status: " + (w.timeout ? "timeout" : "ok"));
-                log("LaunchState: " + android.app.WaitResult.launchStateToString(w.launchState));
-                if (w.who != null) log("Activity: " + w.who.flattenToShortString());
-                if (w.totalTime >= 0) log("TotalTime: " + w.totalTime);
-                log("Complete");
-                // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown)
-                if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN) {
-                    log("Error: " + a[1] + " stopped before its window was shown (crash: see apk-starter debug " + a[1] + ")");
-                    return 1;
-                }
-                return 0;
+                int d = java.util.Arrays.asList(a).indexOf("--");
+                return start(pm, a[1], d != 2 && a.length > 2 ? a[2] : null, d > 0 ? java.util.Arrays.copyOfRange(a, d + 1, a.length) : new String[0]);
             }
             case "shutdown":
                 try { android.os.IPowerManager.Stub.asInterface(D.brokerSm.checkService("power")).shutdown(false, a.length > 1 ? a[1] : "userrequested", false); }
@@ -125,9 +192,81 @@ final class Shell {
             }
             case "input": return input(a);
             default:
-                log("usage: install SIZE... (APKs on stdin) | uninstall PACKAGE | list | start PACKAGE | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
+                log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
                 return 2;
         }
+    }
+
+    static void copy(InputStream in, OutputStream out, long left, int part) throws java.io.IOException { try (OutputStream o = out) { copyOpen(in, o, left, part); } }
+    static void copyOpen(InputStream in, OutputStream o, long left, int part) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        while (left > 0) {
+            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (n < 0) throw new java.io.EOFException("stdin ended " + left + " bytes early (part " + part + ")");
+            o.write(buf, 0, n); left -= n;
+        }
+    }
+
+    /** The app's launcher activity, or the one that takes the link; args: an intent as am start takes it, for this package. */
+    static int start(PackageManager pm, String pkg, String uri, String[] args) throws Exception {
+        try { pm.getPackageInfo(pkg, 0); } catch (PackageManager.NameNotFoundException e) { log("Error: not installed: " + pkg); return 2; }
+        Intent i;
+        if (uri != null) {
+            i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
+            if (pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) == null) { log("Error: " + pkg + " takes no link " + uri); return 1; }
+        } else i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) { log("Error: no launcher activity in " + pkg); return 1; }
+        if (args.length > 0) {
+            String[] full = new String[args.length + 2];   // -p: for this app
+            full[0] = "-p"; full[1] = pkg; System.arraycopy(args, 0, full, 2, args.length);
+            Intent x;
+            try { x = Intent.parseCommandArgs(new android.os.ShellCommand() {
+                { init(null, java.io.FileDescriptor.in, java.io.FileDescriptor.out, java.io.FileDescriptor.err, full, 0); }
+                @Override public int onCommand(String c) { return 0; }
+                @Override public void onHelp() {}
+            }, null); }
+            catch (RuntimeException | java.net.URISyntaxException e) { log("Error: " + e.getMessage()); return 2; }
+            if (x.getComponent() == null && x.getData() != null && x.getAction() == null) x.setAction(Intent.ACTION_VIEW);
+            if (x.getComponent() == null && x.getAction() != null) i = x.setPackage(pkg);
+            else { i.fillIn(x, Intent.FILL_IN_DATA | Intent.FILL_IN_CATEGORIES); if (x.getComponent() != null) i.setComponent(x.getComponent()); }
+        }
+        return launch(i, pkg);
+    }
+
+    static int launch(Intent launch, String pkg) throws Exception {
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // as `am start -W` (ActivityManagerShellCommand): the start and its WaitResult
+        log("Starting: " + (launch.getComponent() != null ? launch.getComponent().flattenToShortString() : launch.toString()));
+        // what the command line says about this start: --size (kept), --sdk, --debug
+        android.os.Bundle put = new android.os.Bundle(), once = new android.os.Bundle();
+        for (String k : new String[] {"size", "sdk", "debug"}) {
+            String v = System.getenv("WEGC_START_" + k.toUpperCase(java.util.Locale.ROOT));
+            if (v != null && !v.isEmpty()) (k.equals("size") ? put : once).putString(k, v);
+        }
+        android.net.Uri config = android.net.Uri.parse("content://" + AppConfig.AUTH);
+        try {
+            if (!put.isEmpty()) ctx.getContentResolver().call(config, "put", pkg, put);
+            if (!once.isEmpty()) ctx.getContentResolver().call(config, "once", pkg, once);
+        } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
+        android.os.Bundle o = null;
+        String token = System.getenv("WEGC_ACTIVATION");
+        if (token != null && !token.isEmpty()) { o = new android.os.Bundle(); o.putString(Am.ACTIVATION, token); }
+        android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
+                null, null, null, 0, 0, null, o, 0);
+        if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
+        if (w.result == android.app.ActivityManager.START_TASK_TO_FRONT) log("Warning: Activity not started, its current task has been brought to the front");
+        if (w.result == android.app.ActivityManager.START_DELIVERED_TO_TOP) log("Warning: Activity not started, intent has been delivered to currently running top-most instance.");
+        log("Status: " + (w.timeout ? "timeout" : "ok"));
+        log("LaunchState: " + android.app.WaitResult.launchStateToString(w.launchState));
+        if (w.who != null) log("Activity: " + w.who.flattenToShortString());
+        if (w.totalTime >= 0) log("TotalTime: " + w.totalTime);
+        log("Complete");
+        // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown)
+        if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN) {
+            log("Error: " + pkg + " stopped before its window was shown (crash: see apk-starter debug " + pkg + ")");
+            return 1;
+        }
+        return 0;
     }
 
     /** As InputShellCommand (touchscreen taps/swipes, key events), injected with INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH. */

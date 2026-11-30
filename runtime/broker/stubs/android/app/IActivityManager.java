@@ -4,6 +4,7 @@ public interface IActivityManager extends IInterface {
     int checkPermission(String permission, int pid, int uid) throws RemoteException;
     int handleIncomingUser(int callingPid, int callingUid, int userId, boolean allowAll, boolean requireFull, String name, String callerPackage) throws RemoteException;
     int getCurrentUserId() throws RemoteException;
+    boolean clearApplicationUserData(String packageName, boolean keepState, android.content.pm.IPackageDataObserver observer, int userId) throws RemoteException;
     void unstableProviderDied(android.os.IBinder connection) throws RemoteException;
     void frozenBinderTransactionDetected(int debugPid, int code, int flags, int err) throws RemoteException;
     int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode, int userId, android.os.IBinder callerToken) throws RemoteException;

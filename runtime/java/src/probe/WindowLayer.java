@@ -60,10 +60,21 @@ final class WindowLayer {
     static android.os.Handler main;
     static int outW, outH, outScale = 1, outRotation;
 
+    private static Method intCoreSetting;
+    /** The broker's settings for this app (Am.coreSettings). */
+    static int setting(String key, int def) {
+        android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
+        if (at == null) return def;
+        try {
+            if (intCoreSetting == null) { intCoreSetting = android.app.ActivityThread.class.getDeclaredMethod("getIntCoreSetting", String.class, int.class); intCoreSetting.setAccessible(true); }
+            return (Integer) intCoreSetting.invoke(at, key, def);
+        } catch (ReflectiveOperationException e) { return def; }   // no settings: not bound by a broker
+    }
+
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
         final int id; IBinder token; Wnd root;
-        int lw = DEFAULT_W, lh = DEFAULT_H, scale120 = 120, decoMode, states;
+        int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
@@ -652,7 +663,7 @@ final class WindowLayer {
         }
         if (resized) { t.lw = lw; t.lh = lh; }
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
-        if (resized && !first) resizeTask(t);
+        if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
     }
 
     static void scale(int id, int scale120) {
@@ -769,6 +780,7 @@ final class WindowLayer {
         long t = tNs / 1000000;
         if (type == 0) ptrTarget = w;
         if (type == 3 && arg == BTN_MIDDLE && pastePrimary(w, wx, wy)) return;
+        if (setting("wegc_mouse_touch", 0) != 0 && touch(w, type, wx, wy, arg, t)) return;
         int bit = arg == BTN_LEFT ? MotionEvent.BUTTON_PRIMARY : arg == BTN_RIGHT ? MotionEvent.BUTTON_SECONDARY : arg == BTN_MIDDLE ? MotionEvent.BUTTON_TERTIARY : 0;
         switch (type) {
             case 0: send(w, MotionEvent.ACTION_HOVER_ENTER, wx, wy, 0, 0, 0, t, t); break;
@@ -795,6 +807,25 @@ final class WindowLayer {
         }
     }
 
+    /** «Mouse as touch»: the left button is a finger on the touchscreen and nothing hovers; wheel and other buttons stay the mouse's. */
+    static boolean finger;
+    static boolean touch(Wnd w, int type, float x, float y, int arg, long t) {
+        if (finger) {
+            if (type != 2 && !(type == 4 && arg == BTN_LEFT)) return true;
+            send(w, type == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP, x, y, 0, 0, 0, downTime, t);
+            if (type == 4) { finger = false; log("up", w, x, y, arg); main.post(WindowLayer::offerPrimary); }
+            return true;
+        }
+        if (buttons != 0) return false;
+        if (type == 3 && arg == BTN_LEFT) {
+            finger = true; downTime = t;
+            send(w, MotionEvent.ACTION_DOWN, x, y, 0, 0, 0, t, t);
+            log("down", w, x, y, arg);
+            return true;
+        }
+        return type <= 2;   // no hover
+    }
+
     static void log(String what, Wnd w, float x, float y, int arg) {
         A3.log(String.format("INPUT pointer %s btn 0x%x at %.0f,%.0f in %s", what, arg, x, y, w.name()));
     }
@@ -802,12 +833,12 @@ final class WindowLayer {
     static void send(Wnd w, int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
         if (w.vri == null) return;
         MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
-        pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        pp[0].id = 0; pp[0].toolType = finger ? MotionEvent.TOOL_TYPE_FINGER : MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
         pc[0].x = x; pc[0].y = y;
-        pc[0].pressure = btns != 0 || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_BUTTON_RELEASE ? 1f : 0f;
+        pc[0].pressure = finger || btns != 0 || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_BUTTON_RELEASE ? 1f : 0f;
         pc[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
-        MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, A3.MOUSE_ID, 0, InputDevice.SOURCE_MOUSE, 0);
+        MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, finger ? A3.TOUCH_ID : A3.MOUSE_ID, 0, finger ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0) ev.setActionButton(actionButton);
         w.vri.dispatchInputEvent(ev);
     }

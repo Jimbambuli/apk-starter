@@ -191,6 +191,18 @@ build() {
     $R/broker/modtest/AndroidManifest.xml > $W/mod2.xml
   $AAPT2 link --manifest $W/mod2.xml -I $S/android.jar -o $W/mod2.apk
   (cd $W/vdex && $JDK/bin/jar -u -M -f $W/mod.apk classes.dex && $JDK/bin/jar -u -M -f $W/mod2.apk classes.dex)
+  # starts and what the starter may (org.wegc.st, the starter's stand-in: the same dex; broker/startertest.sh): public SDK only.
+  # st2: a newer version; st_arm: native code for armeabi-v7a only; st_key: another signer
+  mkdir -p $W/stcls $W/stdex $W/stapk/lib/armeabi-v7a
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/stcls $(find $R/broker/starttest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/stdex $(find $W/stcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/starttest/AndroidManifest.xml -I $S/android.jar -o $W/st.apk
+  $AAPT2 link --manifest $R/broker/starttest/AndroidManifest.xml -I $S/android.jar --version-code 2 --version-name 2.0 --replace-version -o $W/st2.apk
+  $AAPT2 link --manifest $R/broker/starttest/starter.xml -I $S/android.jar -o $W/ststarter.apk
+  sed 's/package="org.wegc.st"/package="org.wegc.starm"/' $R/broker/starttest/AndroidManifest.xml > $W/starm.xml
+  $AAPT2 link --manifest $W/starm.xml -I $S/android.jar -o $W/st_arm.apk; echo x > $W/stapk/lib/armeabi-v7a/libx.so
+  for a in st st2 ststarter st_arm; do (cd $W/stdex && $JDK/bin/jar -u -M -f $W/$a.apk classes.dex); done; (cd $W/stapk && $JDK/bin/jar -u -M -f $W/st_arm.apk lib)
+  cp $W/st.apk $W/st_key.apk
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
   # Bluetooth test app (broker/bt.sh): org.wegc.bt (neverForLocation), .bt2 (without it), .bt3 (targetSdk 30), the same dex
@@ -203,8 +215,9 @@ build() {
     [ "$n" = 3 ] && sed -i -e 's/Version="36"/Version="30"/' -e 's/ android:maxSdkVersion="30"//' -e '/BLUETOOTH_\(SCAN\|CONNECT\|ADVERTISE\)/d' $W/bt$n.xml
     $AAPT2 link --manifest $W/bt$n.xml -I $S/android.jar -o $W/bt$n.apk; (cd $W/bdex && $JDK/bin/jar -u -M -f $W/bt$n.apk classes.dex)
   done
-  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest mod mod2 bt bt2 bt3; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest mod mod2 bt bt2 bt3 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
+  $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wcls $(find $R/broker/web/src -name '*.java')
@@ -233,9 +246,9 @@ build() {
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/smoke.sh $R/broker/startertest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

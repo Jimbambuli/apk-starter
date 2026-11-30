@@ -53,6 +53,11 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
         }
     }
 
+    /** removeUriPermissionsForPackage: the package's own grants and those to its providers (also when its data goes). */
+    static void forget(String pkg, int uid) {
+        synchronized (GRANTS) { if (GRANTS.removeIf(g -> g.uid == uid || ownerUid(g.uri) == uid)) save(); }
+    }
+
     /** As UriGrantsManagerService.checkAuthorityGrants: uid holds a grant for a Uri of the authority. */
     static boolean hasAuthorityGrant(int uid, String auth) {
         synchronized (GRANTS) {

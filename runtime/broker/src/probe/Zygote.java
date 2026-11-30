@@ -154,7 +154,7 @@ final class Zygote {
 
     static final class Z {
         final long[] pulse = {0};   // its socket to the sound server (Pulse)
-        int uid, fd = -1; String pkg; Process process;
+        int uid, fd = -1; String pkg, sdk; Process process;
         int starting;   // processes asked for, not forked yet (with BY_UID)
         /** its commands in order, after it is ready (not on Am.LAUNCHER: starting another app's zygote must not wait) */
         final java.util.concurrent.ExecutorService cmd = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -172,7 +172,10 @@ final class Zygote {
         Z z;
         synchronized (BY_UID) {
             z = BY_UID.get(pkg.uid);
-            if (z != null && z.process.isAlive()) { z.starting++; return z; }
+            if (z != null && z.process.isAlive()) {
+                if (!z.children.isEmpty() || z.starting > 0 || java.util.Objects.equals(z.sdk, AppConfig.get(pkg.name, "sdk"))) { z.starting++; return z; }
+                synchronized (z) { if (z.fd >= 0) nSend(z.fd, "quit", -1, -1); }   // another Android version
+            }
             z = new Z(); z.uid = pkg.uid; z.pkg = pkg.name; z.starting = 1;
             Broker.serveUid(pkg.uid);   // the app's way to the broker, as long as it has a zygote
             BY_UID.put(pkg.uid, z);
@@ -197,6 +200,9 @@ final class Zygote {
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
         if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
+        // the Android version it sees (AppConfig)
+        String sdk = z.sdk = AppConfig.sdk(pkg.name);
+        if (sdk != null) pb.environment().put("WEGC_SDK", sdk); else pb.environment().remove("WEGC_SDK");
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");

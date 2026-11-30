@@ -4,7 +4,8 @@
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
 #   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
-#   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall)
+#   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
+#   may and the command line of 0.9.5 (starter)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $WEGC_STORE/<c>-<arch>/<key>/   tree: $WEGC_TREE (symlinks into the store)   logs: $LOGD/
 # Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
@@ -159,5 +160,9 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-pkg
   if LANG=de_CH.UTF-8 WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/pkgtest.sh > $O.txt 2>&1
   then echo "pkg      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pkg      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
+  # what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
+  T0=$(date +%s); O=$LOGD/smoke-starter
+  if WEGC_STARTER_APK=$TREE/broker/ststarter.apk WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/startertest.sh > $O.txt 2>&1
+  then echo "starter  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "starter  FAILED ($O.txt)"; cat $O.txt; exit 1; fi
   release_slots
 fi
