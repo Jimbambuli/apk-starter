@@ -69,7 +69,7 @@ if [ -n "$WEGC_BIO" ]; then
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
-[ "$role" = zygote ] && CORE=$CORE,android.net.LocalSocketImpl
+[ "$role" = zygote ] && CORE=$CORE,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # the VM command line of every role (CP, args, NBO: per role)
 vm() { VM=($A/bin/dalvikvm64 -Xmx512m "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \

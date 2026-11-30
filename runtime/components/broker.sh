@@ -133,6 +133,12 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/cdex $(find $W/ccls -name '*.class')
   $AAPT2 link --manifest $R/broker/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
   (cd $W/cdex && $JDK/bin/jar -u -M -f $W/camtest.apk classes.dex)
+  # TextureView/SurfaceTexture test app (org.wegc.textest): public SDK only
+  mkdir -p $W/tcls $W/tdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/tcls $(find $R/broker/textest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/tdex $(find $W/tcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/textest/AndroidManifest.xml -I $S/android.jar -o $W/textest.apk
+  (cd $W/tdex && $JDK/bin/jar -u -M -f $W/textest.apk classes.dex)
   # input test app (org.wegc.gamepad): public SDK only
   mkdir -p $W/gcls $W/gdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/gcls $(find $R/broker/gamepad/src -name '*.java')
@@ -184,7 +190,7 @@ build() {
   (cd $W/vdex && $JDK/bin/jar -u -M -f $W/mod.apk classes.dex && $JDK/bin/jar -u -M -f $W/mod2.apk classes.dex)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest gamepad permtest hwtest sharetest isotest mod mod2; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest mod mod2; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
@@ -206,9 +212,9 @@ build() {
   $AAPT2 link --manifest $R/broker/desktop/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk -o $OUT/desktop.apk $W/dres.zip
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/mod.apk $W/mod2.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/mod.apk $W/mod2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

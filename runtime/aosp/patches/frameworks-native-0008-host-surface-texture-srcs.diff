@@ -1,0 +1,50 @@
+diff --git a/libs/gui/Android.bp b/libs/gui/Android.bp
+index bf89825..71f36a9 100644
+--- a/libs/gui/Android.bp
++++ b/libs/gui/Android.bp
+@@ -573,3 +573,9 @@ cc_library_static {
+ }
+ 
+ subdirs = ["tests"]
++
++// Weg C: for SurfaceTexture on the host (frameworks/base/libs/hostgraphics)
++filegroup {
++    name: "libgui_syncfeatures_srcs",
++    srcs: ["SyncFeatures.cpp"],
++}
+diff --git a/libs/nativedisplay/Android.bp b/libs/nativedisplay/Android.bp
+index 03f4f39..f99de75 100644
+--- a/libs/nativedisplay/Android.bp
++++ b/libs/nativedisplay/Android.bp
+@@ -90,3 +90,14 @@ cc_library_shared {
+         "libnativehelper_header_only",
+     ],
+ }
++
++// Weg C: SurfaceTexture on the host (frameworks/base/libs/hostgraphics)
++filegroup {
++    name: "libnativedisplay_surfacetexture_srcs",
++    srcs: [
++        "surfacetexture/surface_texture.cpp",
++        "surfacetexture/SurfaceTexture.cpp",
++        "surfacetexture/ImageConsumer.cpp",
++        "surfacetexture/EGLConsumer.cpp",
++    ],
++}
+diff --git a/libs/ui/Android.bp b/libs/ui/Android.bp
+index cb2e232..871bf12 100644
+--- a/libs/ui/Android.bp
++++ b/libs/ui/Android.bp
+@@ -278,3 +278,12 @@ subdirs = [
+     "tests",
+     "tools",
+ ]
++
++// Weg C: fences on the host (frameworks/base/libs/hostgraphics)
++filegroup {
++    name: "libui_fence_srcs",
++    srcs: [
++        "Fence.cpp",
++        "FenceTime.cpp",
++    ],
++}

@@ -26,3 +26,6 @@ art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff
 frameworks/base frameworks-base-0011-host-surface-lock.diff
 frameworks/base frameworks-base-0012-host-buffer-queue-slots-local-socket.diff
+frameworks/base frameworks-base-0013-host-surface-texture.diff
+frameworks/native frameworks-native-0008-host-surface-texture-srcs.diff
+external/skia external-skia-0002-host-ahardwarebuffer.diff

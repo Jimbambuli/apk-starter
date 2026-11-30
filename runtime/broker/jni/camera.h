@@ -59,6 +59,7 @@ struct mode { uint32_t subtype, format; int32_t w, h, num, den; };
 #define MAX_MODES 512
 struct node {
     uint32_t id; char serial[32], name[128];
+    char location[16];   /* libcamera: front, back, external */
     struct mode *modes; int n_modes;
     struct pw_proxy *proxy; struct spa_hook listener;
     int removed;
