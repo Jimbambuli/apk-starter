@@ -1,12 +1,13 @@
 #!/bin/bash
-# Smoke test "dev": fingerprint and NFC on a fake fprintd and neard (devfake.py on its own bus as the system bus), apps org.wegc.dev and .dev2
+# Smoke test "dev": fingerprint, NFC and telephony on a fake fprintd, neard and ModemManager (devfake.py on its own bus as the system bus), apps org.wegc.dev and .dev2
 # (without permissions) in a private headless KWin
 #   bio     capabilities, BiometricPrompt, FingerprintManager, lockout (kept over the broker's end), cancel, an app that ends
 #   bioui   the dialog's buttons
 #   nfc     state, reader mode, foreground dispatch, start by the manifest (a package without NFC too), NDEF, polling only with a window
+#   tel     SIM, network, permissions, SMS sent and received (also without a process), calls to the desktop's dialer; telnosim, telnone
 #   none    nothing of it on the bus
 # usage: dev.sh TREE OUTDIR [PART...]   env WEGC_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc none}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telnosim telnone none}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -30,6 +31,8 @@ python3 -I $G/devfake.py $D/sysbus $2 < $D/ctl > $D/fake.log 2>&1 & FP=\$!
 exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/run/apps/org.wegc.dev.log L2=$D/run/apps/org.wegc.dev2.log
 for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=unix:path=$D/sysbus
+[ -z "$WEGC_BOX" ] && mkdir -p $D/autostart && export WEGC_AUTOSTART=$D/autostart WEGC_CLI=apk-starter
+python3 -I $B/portalfake.py > $D/portal.log 2>&1 & PF=\$!
 broker() { ${WEGC_BOX:-bash $B/box.sh} broker 2>> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { WEGC_AM_URL=\$2 ${WEGC_BOX:-bash $B/box.sh} am org.wegc.dev\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
@@ -40,7 +43,7 @@ more() { for i in \$(seq \$((\$1 * 10))); do tail -n +\$((M + 1)) \$3 | grep -qE
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
 IN
-    cat; echo 'kill $BP 2>/dev/null; wait $BP; kill $FP $KP 2>/dev/null; exec 7>&-; wait'; } > $D/inner.sh
+    cat; echo 'kill $BP 2>/dev/null; wait $BP; kill $FP $KP $PF 2>/dev/null; exec 7>&-; wait'; } > $D/inner.sh
   nice -n 19 ionice -c3 timeout 200 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
 }
 
@@ -135,6 +138,60 @@ IN
   chk $L 'nfc state 1' "ACTION_ADAPTER_STATE_CHANGED off"; chk $L 'nfc state 3' "... on"; chk $U 'on state polling True' "... polls again"
   chk $U 'left state polling False [1-9]' "no polling without a window"
   no $L 'FATAL|FAILED' "no failure"; no $U 'timeout' "nothing missing"; no $O/nfc/broker.log 'UNIMPLEMENTED|FATAL|nfc: .*Exception' "no unimplemented call"
+}
+
+TEL="$P.READ_PHONE_STATE=granted $P.READ_PHONE_NUMBERS=granted $P.SEND_SMS=granted $P.RECEIVE_SMS=granted $P.CALL_PHONE=granted $P.ACCESS_FINE_LOCATION=granted $P.ACCESS_COARSE_LOCATION=granted"
+tel() {
+  run tel mm "$TEL" "" <<'IN'
+sleep 2; c sms +41790000009 vorher; has 10 'received org.wegc.dev pid' $L
+am "" telstate; has 20 'done telstate' $L; am 2 telstate; has 20 'done telstate' $L2
+am "" telwatch; has 8 'subs changed' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
+c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
+c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L
+c fail 1; mark $L; am "" telsend; more 8 'answer eins' $L; c fail 0
+am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
+am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:117' $D/portal.log; has 8 'tel:.41791111111' $D/portal.log
+mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 5 'received' $L
+am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received org.wegc.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
+c modem State 2; c modem UnlockRequired 2; sleep 0.5; mark $L; am "" telstate; more 8 'tel sim =' $L; [ -d $D/autostart ] && has 12 Exec $D/autostart/io.github.Jimbambuli.ApkStarter.desktop
+IN
+  local L=$O/tel/run/apps/org.wegc.dev.log L2=$O/tel/run/apps/org.wegc.dev2.log F=$O/tel/fake.log U=$O/tel/out.txt
+  chk $L 'tel received org.wegc.dev pid .* parts 1 from \+41790000009 at 1796036400000 length 6 sub 1 smsc \+41794999000 text vorher' "SMS starts an app without a process"
+  chk $L 'tel features true true true true false' "features"
+  for x in 'sim = 5' 'icc = true' 'phonetype = 1' 'simop = 22801/Testnetz SIM/ch' 'netop = 22801/Testnetz, Schweiz/ch' 'roaming = false' 'datatype = 13' 'voicetype = 13' 'data = 0' 'service = 0 22801' 'line1 = \+41790000001' 'imei = SecurityException' \
+    'imsi = SecurityException' 'iccid = SecurityException' 'capable = true true true' 'emergency = 1:112 1:117 1:144 1:911' 'is112 = true false' 'callstate = 0' 'count = 1 1' 'privileges = false' 'config = true' 'subs = 1 0 Testnetz SIM 22801 ch num \+41790000001 icc $' 'default = 1 1 1 0 1 1' 'number = \+41790000001' 'smsub = 1 1'; do chk $L "tel $x" "state: $x"; done
+  for x in 'sim = 5' 'simop = 22801' 'datatype = SecurityException' 'service = SecurityException' 'line1 = SecurityException' 'imei = SecurityException' 'emergency = SecurityException' 'subs = SecurityException' 'number = SecurityException' 'cells = SecurityException' 'send = SecurityException' 'call = SecurityException' 'action = SecurityException' 'watchcall = SecurityException'; do chk $L2 "tel $x" "without permission: $x"; done
+  no $L2 'tel (received|cb call)' "... no SMS, no call state"; no $L2 'cb service . Anderes' "... the operator in the service state needs the location"
+  chk $L 'cb service 0 Testnetz, Schweiz roaming true manager Testnetz, Schweiz' "callback: roaming"; chk $L 'cb service 0 Anderes roaming true manager Anderes' "callback: operator, the manager's name too"
+  chk $L 'tel netop = 22801/Anderes/ch' "... and from another activity"; chk $L 'cb call 0' "callback: call state"; chk $L 'cb data 2 13' "callback: data"; chk $L 'listener service 0' "PhoneStateListener"; chk $L 'subs changed 1' "subscriptions listener"
+  chk $L 'answer eins result 4 3gpp' "SMS without a network"; chk $L 'answer eins result 2 3gpp' "SMS without the radio"
+  chk $F "sms Send .* \+41791234567 'Grüezi €'" "SMS sent"; chk $L 'answer eins result -1 3gpp next false' "... answer"; chk $F "sms Send .* '(x{200})'" "long SMS sent"; chk $L 'answer teil0 result -1 3gpp next false' "... answer of the first part"; chk $L 'answer teil1 result -1 3gpp next true' "... and the last"
+  chk $L 'answer data result 1' "data SMS: not with ModemManager"; chk $L 'answer eins result 1 ' "ModemManager fails"
+  chk $O/tel/portal.log 'OpenURI tel:\+41791234567 ' "placeCall: the desktop's dialer"; chk $O/tel/portal.log 'OpenURI tel:\+41791111111 ' "ACTION_DIAL"; chk $O/tel/portal.log 'OpenURI tel:117 ' "ACTION_CALL"; chk $L 'incall = false null' "no calls here"
+  chk $L 'received .* parts 2 from \+41790000009 .* length 240' "long SMS received (7 bit)"; chk $L 'received .* parts 2 from Absender .* text Ελλάδα 😀 ж{80}' "long SMS received (UCS-2, alphanumeric sender)"
+  chk $L 'received org.wegc.dev pid .* text nachher' "after the processes ended"; chk $U 'stays 0' "the connection stays for it"
+  [ -n "$WEGC_BOX" ] || chk $O/tel/autostart/io.github.Jimbambuli.ApkStarter.desktop 'Exec=.*boot' "the broker starts with the session"
+  chk $L 'tel sim = 2' "PIN"
+  no $L 'FATAL|FAILED' "no failure"; no $L2 'FATAL|FAILED' "no failure (2)"; no $U 'timeout' "nothing missing"; no $O/tel/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+}
+
+telnosim() {
+  run telnosim mmnosim "$TEL" "" <<'IN'
+am "" telstate,telsend; has 20 'done telsend' $L; has 8 'answer eins' $L
+IN
+  local L=$O/telnosim/run/apps/org.wegc.dev.log
+  for x in 'features true true true true false' 'sim = 1' 'icc = false' 'simop = //' 'netop = //' 'line1 = null' 'subs = $' 'default = -1 -1 -1' 'answer eins result 32'; do chk $L "tel $x" "no SIM: $x"; done
+  chk $L 'tel emergency = -1:112 -1:911 -1:000' "... emergency numbers"
+  no $L 'FATAL|FAILED' "no failure"; no $O/telnosim/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+}
+
+telnone() {
+  run telnone mmnone "$TEL" "" <<'IN'
+am "" telstate,telsend,telwatch; has 20 'done telwatch' $L; sleep 1
+IN
+  local L=$O/telnone/run/apps/org.wegc.dev.log
+  chk $L 'tel features false false false false false' "no modem: no features"; chk $L 'tel sim = 0' "... SIM unknown"
+  no $O/telnone/broker.log 'phone: first user' "... nothing connected"; no $L 'FATAL|FAILED' "no failure"
 }
 
 none() {

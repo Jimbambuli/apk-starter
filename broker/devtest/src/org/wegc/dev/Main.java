@@ -15,12 +15,13 @@ public class Main extends Activity {
         super.onCreate(b);
         String cmd = getIntent().getStringExtra("url");
         log(getPackageName() + " pid " + Process.myPid() + " cmd " + cmd);
-        Cmd bio = new Bio(this), nfc = new Nfc(this);
+        Cmd bio = new Bio(this), nfc = new Nfc(this), tel = new Tel(this);
         new Thread(() -> {
             for (String c : cmd == null ? new String[0] : cmd.split(",")) {
                 try {
                     if (c.startsWith("bio")) bio.run(c.substring(3));
                     else if (c.startsWith("nfc")) nfc.run(c.substring(3));
+                    else if (c.startsWith("tel")) tel.run(c.substring(3));
                     else if (c.equals("finish")) runOnUiThread(this::finish);
                     else if (c.equals("reach")) for (String f : new String[] {"/run/wegc/system_bus_socket", "/run/dbus/system_bus_socket", "/run/user"}) log("reach " + f + " " + new java.io.File(f).exists());
                     else if (c.equals("kill")) Process.killProcess(Process.myPid());

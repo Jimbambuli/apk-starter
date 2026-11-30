@@ -335,6 +335,9 @@ final class Broker {
         LAZY.put("auth", Biometrics.Auth::new);
         LAZY.put("fingerprint", () -> HostHardware.fingerprint() ? new Biometrics.Fingerprints() : null);
         LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
+        for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry"}) LAZY.put(n, () -> Telephony.service(n));
+        EVENTS.put(android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
+        LAZY.put("telecom", Telephony.Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         LAZY.put("account", Services.Accounts::new);
