@@ -1,0 +1,42 @@
+# APK Starter 0.9.9 (Weg C) as a Flatpak: the assembled tree (bau) under /app/wegc. The broker runs in the app's sandbox,
+# every app in its own portal sub-sandbox (broker/box-flatpak.sh). Same app id as the earlier releases (update in place).
+# Built by flatpak/build.sh from a tree (TREE: art system broker java own webview bionic digitalis data, real files).
+id: io.github.Jimbambuli.ApkStarter
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: wegc-box
+finish-args:
+  - --socket=wayland
+  # GPU (hwui/Skia, Chromium, Vulkan of apps); Mesa from the runtime's GL extension
+  - --device=dri
+  - --socket=pulseaudio
+  # the broker (ConnectivityService) and apps holding INTERNET; apps without it get --no-network
+  - --share=network
+  # game controllers (EventHub in the broker only)
+  - --device=input
+  - --talk-name=org.freedesktop.Notifications
+  - --system-talk-name=org.freedesktop.NetworkManager
+modules:
+  - name: helpers
+    buildsystem: simple
+    build-commands:
+      - gcc -O2 -Wall -shared -fPIC -o libwegcuid.so wegcuid.c
+      - gcc -O2 -Wall -o pidburn pidburn.c
+      - install -Dm755 -t /app/wegc/lib libwegcuid.so pidburn
+    sources:
+      - {type: file, path: src/wegcuid.c}
+      - {type: file, path: src/pidburn.c}
+  - name: tree
+    buildsystem: simple
+    build-commands:
+      - cp -a art system broker java own webview bionic digitalis data /app/wegc/
+      # /system of every process: the system dir with Digitalis' fixed paths (lib64, bin, etc/ld.config.arm64.txt), as
+      # box.sh binds them; /apex: AOSP's CA store where conscrypt looks
+      - sh mkroot.sh /app/wegc
+      - install -Dm644 -t /app/share/metainfo io.github.Jimbambuli.ApkStarter.metainfo.xml
+      - mkdir -p /app/bin && ln -s ../wegc/broker/box.sh /app/bin/wegc-box
+    sources:
+      - {type: dir, path: tree}
+      - {type: file, path: src/mkroot.sh}
+      - {type: file, path: io.github.Jimbambuli.ApkStarter.metainfo.xml}
