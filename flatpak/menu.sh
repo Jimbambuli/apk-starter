@@ -36,6 +36,6 @@ chk "the portal asked: name, icon" "grep -q \"^PrepareInstall Start test bytes b
 chk "entry: Exec with the link, MimeType, no Icon" "grep '^Install .*$ID' $O/portal.log | grep -qF 'Exec=apk-starter --uri %u org.wegc.st\\nMimeType=x-scheme-handler/wegcst;'"
 chk "removed and made again" "grep -q 'menu_entry=false' $O/off.txt && [ \$(grep -c '^Install ' $O/portal.log) = 2 ]"
 chk "a link" "grep -q 'data wegcst://menu' $L"
-chk "an update asks nothing" "grep -qx 'rc 0' $O/update.txt && [ \$(grep -c '^PrepareInstall ' $O/portal.log) = 2 ]"
+chk "an update asks nothing" "grep -qx 'rc 0' $O/update.txt && [ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 2 ]"
 chk "--remove: entry gone" "[ \$(grep -c '^Uninstall .*$ID' $O/portal.log) = 2 ] && [ ! -s $O/list.txt ]"
 cat $R; [ $ok = 0 ]

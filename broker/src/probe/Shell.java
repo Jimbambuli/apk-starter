@@ -160,7 +160,8 @@ final class Shell {
             case "list":
                 if (a.length > 1 && a[1].equals("-t")) {   // apk-starter --list: package, label, version
                     for (PackageInfo i : pm.getInstalledPackages(0)) if ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)
-                        log(i.packageName + "\t" + i.applicationInfo.loadLabel(pm).toString().replaceAll("\\s+", " ") + "\t" + i.versionName);
+                        log(i.packageName + "\t" + c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "get", i.packageName, null)
+                                .getString("label").replaceAll("\\s+", " ") + "\t" + i.versionName);
                     return 0;
                 }
                 for (PackageInfo i : pm.getInstalledPackages(0))
