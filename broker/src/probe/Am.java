@@ -45,6 +45,7 @@ final class Am {
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
+        long resumedAt;       // activityResumed (uptime ms), 0 while paused: "dumpsys activity top" takes the newest
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -162,6 +163,25 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public int checkPermission(String p, int pid, int uid) { return checkPermissionForDevice(p, pid, uid, 0); }
+        /** dumpsys activity top (ActivityTaskManagerService.dumpActivity): the resumed activity's own dump from its
+         *  process (IApplicationThread.dumpActivity: Activity.dump, its view hierarchy), with the header lines of AMS. */
+        @Override protected void dump(java.io.FileDescriptor fd, java.io.PrintWriter pw, String[] args) {
+            Windows.enforceDump();
+            if (args.length == 0 || !args[0].equals("top")) { pw.println("ACTIVITY MANAGER (here only: dumpsys activity top)"); return; }
+            IBinder top = null; Start s = null;
+            for (Map.Entry<IBinder, Start> e : TOKENS.entrySet())
+                if (e.getValue().resumedAt > 0 && (s == null || e.getValue().resumedAt > s.resumedAt)) { top = e.getKey(); s = e.getValue(); }
+            if (s == null) { pw.println("no resumed activity"); return; }
+            pw.println("TASK " + s.pkg.name + " id=" + s.seq + " userId=0");
+            pw.println("  ACTIVITY " + s.ai.packageName + "/" + s.ai.name + " " + Integer.toHexString(System.identityHashCode(top)) + " pid=" + s.pid);
+            pw.flush();
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null) { pw.println("    (no process)"); return; }
+            try (com.android.internal.os.TransferPipe tp = new com.android.internal.os.TransferPipe()) {
+                t.dumpActivity(tp.getWriteFd(), top, "    ", java.util.Arrays.copyOfRange(args, 1, args.length));
+                tp.go(fd, 10000);
+            } catch (java.io.IOException | RemoteException e) { pw.println("    Failure while dumping the activity: " + e); }
+        }
         public int getCurrentUserId() { return 0; }   // one user
         /** Uri grants (UriGrants): what ContentProvider.enforceReadPermission asks after the provider's own permissions. */
         public int checkUriPermission(android.net.Uri uri, int pid, int uid, int mode, int userId, IBinder callerToken) {
@@ -759,9 +779,9 @@ final class Am {
                     + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
         }
         public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); }
-        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); }
+        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) s.resumedAt = SystemClock.uptimeMillis(); }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
-        public void activityPaused(IBinder token) { report("activityPaused", token); }
+        public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) s.resumedAt = 0; }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }

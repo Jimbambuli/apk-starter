@@ -1,0 +1,97 @@
+package probe;
+
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.Process;
+import android.view.IWindow;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * "window" for the shell: the system-wide window list WindowManagerService keeps. Here every app process is the window
+ * manager of its own windows (java/src/probe/WindowLayer) and reports them (java/src/probe/BrokerWindows: the IWindow,
+ * its title, visible). Apps never reach this service by name (their "window" is their window layer, probe.Local).
+ *   dumpsys window [windows]             the windows (as WindowManagerService's "WINDOW MANAGER WINDOWS", short)
+ *   cmd window dump-visible-window-views a zip, one entry per visible window: its views encoded by the app
+ *                                         (IWindow.executeCommand DUMP_ENCODED, as WindowManagerShellCommand)
+ * Both need DUMP (signature|privileged|development: the shell holds it), here the shell and system uids.
+ */
+final class Windows extends Binder {
+    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1;   // BrokerWindows
+    static final class W { IBinder client; String title; int uid, pid; boolean visible; }
+    static final Map<IBinder, W> ALL = new LinkedHashMap<>();
+
+    @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
+        if (code != ADD && code != REMOVE) return super.onTransact(code, d, r, f);
+        IBinder c = d.readStrongBinder();
+        if (c == null) return true;
+        synchronized (ALL) {
+            W w = ALL.get(c);
+            if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) ALL.remove(c); return true; }
+            if (w == null) {
+                w = new W(); w.client = c; w.uid = Binder.getCallingUid(); w.pid = Binder.getCallingPid();
+                try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
+                ALL.put(c, w);
+            } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
+            w.title = d.readString(); w.visible = d.readInt() != 0;
+        }
+        return true;
+    }
+
+    static void enforceDump() {
+        int u = Binder.getCallingUid();
+        if (u != Process.SHELL_UID && u != Process.SYSTEM_UID && u != Process.ROOT_UID)
+            throw new SecurityException("Requires DUMP permission (uid " + u + ")");
+    }
+
+    static ArrayList<W> windows() { synchronized (ALL) { return new ArrayList<>(ALL.values()); } }
+    /** WindowState.getName (the zip entries): hash and title */
+    static String name(W w) { return Integer.toHexString(System.identityHashCode(w.client)) + " " + w.title; }
+
+    @Override protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
+        enforceDump();
+        pw.println("WINDOW MANAGER WINDOWS (dumpsys window windows)");
+        int i = 0;
+        for (W w : windows()) {
+            pw.println("  Window #" + i++ + " " + name(w) + ":");
+            pw.println("    mOwnerUid=" + w.uid + " mSession pid=" + w.pid + " isVisible=" + w.visible);
+        }
+    }
+
+    @Override public void onShellCommand(FileDescriptor in, FileDescriptor out, FileDescriptor err, String[] args,
+            android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+        int rc = 0;
+        try {
+            enforceDump();
+            if (args.length == 1 && args[0].equals("dump-visible-window-views")) dumpViews(out);
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views)"); rc = -1; }
+        } catch (Exception e) {
+            new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
+        }
+        rr.send(rc, null);
+    }
+
+    /** As WindowManagerShellCommand.runDumpVisibleWindowViews: ask all visible windows at once, then write the zip. */
+    static void dumpViews(FileDescriptor out) throws java.io.IOException {
+        ArrayList<android.util.Pair<String, com.android.internal.os.ByteTransferPipe>> req = new ArrayList<>();
+        for (W w : windows()) {
+            if (!w.visible) continue;
+            com.android.internal.os.ByteTransferPipe p = new com.android.internal.os.ByteTransferPipe();
+            try { IWindow.Stub.asInterface(w.client).executeCommand(android.view.ViewDebug.REMOTE_COMMAND_DUMP_ENCODED, null, p.getWriteFd()); req.add(android.util.Pair.create(name(w), p)); }
+            catch (android.os.RemoteException e) { p.kill(); }
+        }
+        // finished, not closed: the fd belongs to Binder's shellCommand (it closes it)
+        java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(out));
+        for (android.util.Pair<String, com.android.internal.os.ByteTransferPipe> e : req) {
+            byte[] data;
+            try { data = e.second.get(); } catch (java.io.IOException x) { continue; }
+            z.putNextEntry(new java.util.zip.ZipEntry(e.first)); z.write(data);
+        }
+        z.finish(); z.flush();
+    }
+}

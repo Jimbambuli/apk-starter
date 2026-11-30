@@ -207,6 +207,7 @@ final class WindowLayer {
         if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
         byClient.put(c.asBinder(), w); byId.put(w.id, w);
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
+        BrokerWindows.report(w, false);
         if (w.role == TOPLEVEL) {
             w.title = title(w);
             if (kept != null) {   // the desktop window stays; the new activity window takes over its surface
@@ -248,6 +249,7 @@ final class WindowLayer {
         w.reqW = rw; w.reqH = rh;
         boolean wasVisible = w.visible;
         w.visible = vis == View.VISIBLE;
+        if (wasVisible != w.visible || attrs != null) BrokerWindows.report(w, false);
         if (w.role == TOPLEVEL) {
             String t = title(w);
             if (!t.equals(w.title)) { w.title = t; Win.nSetTitle(w.id, t); A3.log("WIN " + w.id + " title \"" + t + "\""); }
@@ -384,6 +386,7 @@ final class WindowLayer {
         Wnd w = byClient.remove(client);
         if (w == null) return;
         A3.log("WIN remove " + w.name() + " frames=" + w.frames + " dropped=" + w.dropped);
+        BrokerWindows.report(w, true);
         byId.remove(w.id); bySc.remove(w.sc); byBbq.remove(w.bbq);
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); }
         boolean surf = w.created || w.egl != 0;

@@ -130,6 +130,9 @@ public final class D {
             if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
                 java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
                 bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
+                // ... and its window list (the shell's dumpsys/cmd window): this process's windows are reported there
+                java.lang.reflect.Method bw = Class.forName("probe.BrokerWindows").getDeclaredMethod("connected", IBinder.class);
+                bw.setAccessible(true); bw.invoke(null, brokerSm.checkService("window"));
             }
             // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
             // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
