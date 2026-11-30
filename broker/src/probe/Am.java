@@ -694,6 +694,7 @@ final class Am {
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
+        public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }

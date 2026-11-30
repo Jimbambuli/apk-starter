@@ -4,6 +4,7 @@
 # with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
+#   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
@@ -39,6 +40,7 @@ cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
+[ -n "$WEGC_SCALE" ] && kscreen-doctor output.1.scale.$WEGC_SCALE > $O/kscreen.log 2>&1   # as the desktop's display settings
 python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
 NP=\$!
 bash $WEGC_B/box.sh broker 2> $O/broker.log &
