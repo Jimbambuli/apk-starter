@@ -182,7 +182,7 @@ c back; has 8 'recv STATE_CHANGED 11 12' \$L; n=\$(grep -c 'BT state 12' \$L); a
 c $AD Powered false; sleep 1.5; st off; c $AD Powered true; sleep 1; am "" scan,adv; has 8 'adv started' \$L; st on
 kill \$BP; wait \$BP; kill \$FP; wait \$FP; BL=$O/fail/broker2.log; exec 7>&-
 dbus-daemon --session --nofork --address=unix:path=$O/fail/empty & EP=\$!; sleep 0.5; export WEGC_SYSTEM_BUS=unix:path=$O/fail/empty; broker
-L0=\$(wc -l < \$L); am "" state; has 10 'done state' \$L; sleep 1; tail -n +\$L0 \$L | grep 'BT features' | sed 's/^/none /'; kill \$EP
+L0=\$(wc -l < \$L); am "" state; has 15 'adapter false' \$L; tail -n +\$L0 \$L | grep 'BT features' | sed 's/^/none /'; kill \$EP
 IN
   local D=$O/fail; local L=$D/run/apps/org.wegc.bt.log U=$O/fail/out.txt
   chk $L 'BT kept state 22 0' "BlueZ ends: GATT disconnected"
