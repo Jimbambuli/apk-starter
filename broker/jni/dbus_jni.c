@@ -87,6 +87,7 @@ static jobject toJava(JNIEnv* e, GVariant* v, GUnixFDList* fds) {
 }
 
 static GVariant* fromJava(JNIEnv* e, const GVariantType* t, jobject o);
+static __thread GUnixFDList* outFds;   // the fds (type h) of the call being built
 
 /** a value for type v: Dbus.Var names its type, else by the Java class */
 static GVariant* boxed(JNIEnv* e, jobject o) {
@@ -157,6 +158,7 @@ static GVariant* fromJava(JNIEnv* e, const GVariantType* t, jobject o) {
   switch (c) {
     case 'y': return g_variant_new_byte((guchar) n);
     case 'n': return g_variant_new_int16((gint16) n);
+    case 'h': return g_variant_new_handle(g_unix_fd_list_append(outFds, (int) n, NULL));   // duplicated
     case 'q': return g_variant_new_uint16((guint16) n);
     case 'i': return g_variant_new_int32((gint32) n);
     case 'u': return g_variant_new_uint32((guint32) n);
@@ -210,8 +212,11 @@ static jobject nCall(JNIEnv* e, jclass c, jlong d, jstring jdest, jstring jpath,
   GError* err = NULL;
   char *dest = cstr(e, jdest), *path = cstr(e, jpath), *itf = cstr(e, jif), *m = cstr(e, jm);
   GUnixFDList* fds = NULL;
-  GVariant* r = g_dbus_connection_call_with_unix_fd_list_sync((GDBusConnection*) d, dest, path, itf, m, params(e, sig, args), NULL,
-      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, timeout, NULL, &fds, NULL, &err);
+  outFds = g_unix_fd_list_new();
+  GVariant* a = params(e, sig, args);
+  GVariant* r = g_dbus_connection_call_with_unix_fd_list_sync((GDBusConnection*) d, dest, path, itf, m, a, NULL,
+      G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, timeout, outFds, &fds, NULL, &err);
+  g_clear_object(&outFds);
   g_free(dest); g_free(path); g_free(itf); g_free(m);
   jobject o = NULL;
   if (r) { o = toJava(e, r, fds); g_variant_unref(r); } else throwErr(e, err);

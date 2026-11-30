@@ -730,6 +730,19 @@ final class Am {
                 Binder.restoreCallingIdentity(id);
             }
         }
+        /** ATMS.startActivityAsCaller (the choosers): as the one who started the calling activity. */
+        public int startActivityAsCaller(IApplicationThread caller, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho,
+                int requestCode, int flags, android.app.ProfilerInfo profilerInfo, Bundle options, boolean ignoreTargetSecurity, int userId) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            Start from = resultTo == null ? null : TOKENS.get(resultTo);
+            if (from == null || from.uid != uid) throw new SecurityException("Called without a process token");
+            if (checkComponentPermission(android.Manifest.permission.START_ACTIVITY_AS_CALLER, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("uid " + uid + " does not have android.permission.START_ACTIVITY_AS_CALLER");
+            long id = Binder.clearCallingIdentity();
+            try {
+                return startActivityAs(from.callingUid, -1, from.callingPackage, intent, resolvedType, requestCode >= 0 ? resultTo : null, resultWho, requestCode, resultTo);
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
         /**
          * ActivityTaskManagerService.startActivityAndWait (am start -W), shell only here: the start, then waiting as
          * ActivityTaskSupervisor.waitActivityVisibleOrLaunched until the activity is resumed (AOSP: drawn; LAUNCH_STATE_COLD
@@ -787,6 +800,12 @@ final class Am {
             D.log("broker: startActivity " + ai.name + " denied for uid " + uid);
             return ActivityManager.START_PERMISSION_DENIED;
         }
+        if (DesktopOpen.target(ai)) {   // the desktop's own programs: no activity here
+            UriGrants.grantFromIntent(uid, intent, ai.applicationInfo.uid, ai.packageName);
+            D.log("broker: startActivity " + intent + " from uid " + uid + " -> the desktop");
+            DesktopOpen.start(ai, intent, resolvedType, uid);
+            return ActivityManager.START_SUCCESS;
+        }
         Start s = new Start();
         s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai; s.uid = s.pkg.uid;
         s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
@@ -795,6 +814,10 @@ final class Am {
         // into the task of the calling activity (no FLAG_ACTIVITY_NEW_TASK), in another process: on the desktop its
         // toplevel is a child of the caller's (WindowLayer: xdg-foreign), as Android shows it over the caller in that task
         Start src = source == null ? null : TOKENS.get(source);
+        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0 && s.resultTo == null) {   // ActivityStarter: the source's result goes to its caller from here
+            s.resultTo = src.resultTo; s.resultWho = src.resultWho; s.requestCode = src.requestCode;
+            src.resultTo = null;
+        }
         if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         if (started != null) started[0] = s;

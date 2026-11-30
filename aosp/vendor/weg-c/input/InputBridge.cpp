@@ -147,6 +147,66 @@ jboolean hasKeys(JNIEnv* e, jclass, jint deviceId, jint sourceMask, jintArray ke
     e->ReleaseBooleanArrayElements(outFlags, flags, 0);
     return r ? JNI_TRUE : JNI_FALSE;
 }
+
+// ---- vibrators, lights, battery (the natives of com_android_server_input_InputManagerService.cpp)
+constexpr size_t kChannels = 2, kMaxPattern = 100;
+constexpr std::chrono::milliseconds kMaxDelay = std::chrono::seconds(100);
+
+// amplitudes: one array per vibrator in ids (nativeVibrateCombined), or a single one for all vibrators (nativeVibrate: ids null)
+void vibrate(JNIEnv* e, jclass, jint deviceId, jlongArray jpattern, jintArray jids, jobjectArray jamplitudes, jint repeat, jint token) {
+    const size_t n = e->GetArrayLength(jpattern), channels = e->GetArrayLength(jamplitudes);
+    if (!gReader || n > kMaxPattern || channels > kChannels) return;
+    std::vector<int32_t> ids = jids ? std::vector<int32_t>(channels) : gReader->getVibratorIds(deviceId);
+    if (jids) e->GetIntArrayRegion(jids, 0, channels, ids.data());
+    std::vector<jlong> pattern(n);
+    e->GetLongArrayRegion(jpattern, 0, n, pattern.data());
+    std::vector<std::vector<jint>> amplitudes(channels, std::vector<jint>(n));
+    for (size_t c = 0; c < channels; c++) {
+        jintArray a = static_cast<jintArray>(e->GetObjectArrayElement(jamplitudes, c));
+        if (static_cast<size_t>(e->GetArrayLength(a)) != n) return;
+        e->GetIntArrayRegion(a, 0, n, amplitudes[c].data());
+        e->DeleteLocalRef(a);
+    }
+    VibrationSequence sequence(n);
+    for (size_t i = 0; i < n; i++) {
+        VibrationElement element(kChannels);
+        element.duration = std::min(std::chrono::milliseconds(pattern[i]), kMaxDelay);
+        for (size_t c = 0; c < ids.size(); c++) element.addChannel(ids[c], static_cast<uint8_t>(amplitudes[jids ? c : 0][i]));
+        sequence.addElement(element);
+    }
+    gReader->vibrate(deviceId, sequence, repeat, token);
+}
+void cancelVibrate(JNIEnv*, jclass, jint deviceId, jint token) { if (gReader) gReader->cancelVibrate(deviceId, token); }
+jboolean isVibrating(JNIEnv*, jclass, jint deviceId) { return gReader && gReader->isVibrating(deviceId); }
+jintArray intArray(JNIEnv* e, const std::vector<int32_t>& v) {
+    jintArray a = e->NewIntArray(v.size());
+    e->SetIntArrayRegion(a, 0, v.size(), v.data());
+    return a;
+}
+jintArray vibratorIds(JNIEnv* e, jclass, jint deviceId) { return intArray(e, gReader ? gReader->getVibratorIds(deviceId) : std::vector<int32_t>()); }
+// per light: id, InputDeviceLightType, ordinal, capabilities (BRIGHTNESS 1, RGB 2)
+jintArray lights(JNIEnv* e, jclass, jint deviceId) {
+    std::vector<int32_t> v;
+    if (gReader) for (const auto& l : gReader->getLights(deviceId)) {
+        int32_t caps = (l.capabilityFlags.test(InputDeviceLightCapability::BRIGHTNESS) ? 1 : 0) | (l.capabilityFlags.test(InputDeviceLightCapability::RGB) ? 2 : 0);
+        v.insert(v.end(), {l.id, static_cast<int32_t>(l.type), l.ordinal, caps});
+    }
+    return intArray(e, v);
+}
+jstring lightName(JNIEnv* e, jclass, jint deviceId, jint lightId) {
+    for (const auto& l : gReader->getLights(deviceId)) if (l.id == lightId) return e->NewStringUTF(l.name.c_str());
+    return nullptr;
+}
+void setLight(JNIEnv*, jclass, jint deviceId, jint lightId, jboolean player, jint value) {
+    if (player) gReader->setLightPlayerId(deviceId, lightId, value); else gReader->setLightColor(deviceId, lightId, value);
+}
+jint getLight(JNIEnv*, jclass, jint deviceId, jint lightId, jboolean player) {
+    return (player ? gReader->getLightPlayerId(deviceId, lightId) : gReader->getLightColor(deviceId, lightId)).value_or(0);
+}
+// capacity (percent, -1: none) and BatteryManager status
+jintArray battery(JNIEnv* e, jclass, jint deviceId) {
+    return intArray(e, {gReader ? gReader->getBatteryCapacity(deviceId).value_or(-1) : -1, gReader ? gReader->getBatteryStatus(deviceId).value_or(1) : 1});
+}
 } // namespace
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
@@ -165,7 +225,11 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
                            "Ljava/lang/String;ZZZZIIIZ)V");
     gAddRange = e->GetMethodID(gInputDevice, "addMotionRange", "(IIFFFFF)V");
     if (!gDevices || !gKey || !gMotion || !gKcm || !gCtor || !gAddRange) return JNI_ERR;
-    const JNINativeMethod m[] = {{"nStart", "()V", (void*)start}, {"nHasKeys", "(II[I[Z)Z", (void*)hasKeys}};
-    if (e->RegisterNatives(gInput, m, 2) != 0) return JNI_ERR;
+    const JNINativeMethod m[] = {
+        {"nStart", "()V", (void*)start}, {"nHasKeys", "(II[I[Z)Z", (void*)hasKeys}, {"nVibrate", "(I[J[I[[III)V", (void*)vibrate},
+        {"nCancelVibrate", "(II)V", (void*)cancelVibrate}, {"nIsVibrating", "(I)Z", (void*)isVibrating}, {"nVibratorIds", "(I)[I", (void*)vibratorIds},
+        {"nLights", "(I)[I", (void*)lights}, {"nLightName", "(II)Ljava/lang/String;", (void*)lightName}, {"nSetLight", "(IIZI)V", (void*)setLight},
+        {"nGetLight", "(IIZ)I", (void*)getLight}, {"nBattery", "(I)[I", (void*)battery}};
+    if (e->RegisterNatives(gInput, m, sizeof(m) / sizeof(*m)) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

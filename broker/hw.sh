@@ -1,23 +1,22 @@
 #!/bin/bash
-# Smoke test "hw": the hardware bridges with fake services (hwfake.py on its own bus as the system bus, a fake IIO
-# directory) and org.wegc.hwtest in gui.sh (private headless KWin, whose output is turned meanwhile).
+# Smoke test "hw": the hardware bridges with fake services (hwfake.py on its own bus as the system bus, a fake /sys) and org.wegc.hwtest in gui.sh (private headless KWin, whose output is turned meanwhile).
 # usage: hw.sh TREE OUTDIR    exit 0 if every expected line is in the logs (OUTDIR/summary.txt)
 trap "" PIPE
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
-[ -d $O/iio ] && weg $O/iio > /dev/null
-mkdir -p $O/iio/iio:device0; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
-( cd $O/iio/iio:device0; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
+[ -d $O/sys ] && weg $O/sys > /dev/null
+IIO=$O/sys/bus/iio/devices/iio:device0; mkdir -p $IIO; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
+( cd $IIO; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
 mkfifo $O/ctl
 python3 -I $B/hwfake.py $O/sysbus < $O/ctl > $O/fake.log 2>&1 &
 FP=$!
 exec 7> $O/ctl
 for i in $(seq 100); do grep -q 'bus ready' $O/fake.log && break; sleep 0.05; done
-export WEGC_SYSTEM_BUS=unix:path=$O/sysbus WEGC_IIO=$O/iio
+export WEGC_SYSTEM_BUS=unix:path=$O/sysbus WEGC_SYSFS=$O/sys
 cat > $O/drive.sh <<EOF
 L=\$2; c() { echo "\$*" > $O/ctl; }
 w() { for i in \$(seq 80); do grep -qE "\$1" \$L && return; sleep 0.1; done; echo "timeout: \$1"; }
 w 'HW event 5 120'; c set /net/hadess/SensorProxy net.hadess.SensorProxy LightLevel 300.5; w 'HW event 5 300.5'
-echo 500 > $O/iio/iio:device0/in_accel_x_raw; w 'HW event 1 -4.90'
+echo 500 > $IIO/in_accel_x_raw; w 'HW event 1 -4.90'
 w 'HW ndk event'
 c set /net/hadess/SensorProxy net.hadess.SensorProxy ProximityNear true; w 'HW unregistered'
 w 'HW location network'; c fix 47.0 8.0 30; w 'HW location network 47.0'

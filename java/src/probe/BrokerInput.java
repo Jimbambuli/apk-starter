@@ -71,6 +71,11 @@ final class BrokerInput {
         finally { p.recycle(); }
     }
 
+    /** Calls about a device that go to the broker as they are. */
+    static final java.util.Set<String> FORWARD = java.util.Set.of("vibrate", "vibrateCombined", "cancelVibrate", "getVibratorIds", "isVibrating",
+            "registerVibratorStateListener", "unregisterVibratorStateListener", "getBatteryState", "registerBatteryListener", "unregisterBatteryListener",
+            "getLights", "getLightState", "setLightStates", "openLightSession", "closeLightSession");
+
     static IInputManager im() { return broker == null ? null : IInputManager.Stub.asInterface(broker); }
 
     /** getInputDeviceIds: the local devices, then the broker's (its own virtual keyboard -1 is the local one here). */

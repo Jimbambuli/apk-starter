@@ -20,7 +20,7 @@ import android.view.MotionEvent;
  * along in the broker), and only that app gets each KeyEvent/MotionEvent; an app's own FOCUS transaction only names
  * its event receiver.
  * Keyboards and pointers of the desktop reach apps through the compositor (Wayland), not through this reader.
- * Not built: key repeat by the dispatcher, interceptKeyBeforeQueueing policy, vibrators, lights, batteries, sensors.
+ * Vibrators, lights and batteries: Vibrations. Not built: key repeat by the dispatcher, interceptKeyBeforeQueueing policy, sensors.
  */
 final class Input extends android.hardware.input.IInputManager.Stub {
     /** Window layer of an app (java/src/probe/BrokerInput): strong binder (event receiver), int 1 = focused / 0 = lost
@@ -43,6 +43,15 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         return I;
     }
     static native void nStart();
+    static native void nVibrate(int deviceId, long[] pattern, int[] ids, int[][] amplitudes, int repeat, int token);
+    static native void nCancelVibrate(int deviceId, int token);
+    static native boolean nIsVibrating(int deviceId);
+    static native int[] nVibratorIds(int deviceId);
+    static native int[] nLights(int deviceId);
+    static native String nLightName(int deviceId, int lightId);
+    static native void nSetLight(int deviceId, int lightId, boolean player, int value);
+    static native int nGetLight(int deviceId, int lightId, boolean player);
+    static native int[] nBattery(int deviceId);
     static native boolean nHasKeys(int deviceId, int sourceMask, int[] keyCodes, boolean[] keyExists);
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -86,6 +95,35 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         deliver(e);
         return true;
     }
+
+    // ---- vibrators, lights, battery of a device (Vibrations)
+    public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); Vibrations.vibrate(device, e, token); }
+    public void vibrateCombined(int device, android.os.CombinedVibration v, IBinder token) { Broker.who("input.vibrateCombined"); Vibrations.vibrateCombined(device, v, token); }
+    public void cancelVibrate(int device, IBinder token) { Vibrations.cancel(device, token); }
+    public int[] getVibratorIds(int device) { return getInputDevice(device) == null ? new int[0] : nVibratorIds(device); }
+    public boolean isVibrating(int device) { return getInputDevice(device) != null && nIsVibrating(device); }
+    public boolean registerVibratorStateListener(int device, android.os.IVibratorStateListener l) { return false; }
+    public boolean unregisterVibratorStateListener(int device, android.os.IVibratorStateListener l) { return false; }
+    public java.util.List<android.hardware.lights.Light> getLights(int device) {
+        return getInputDevice(device) == null ? new java.util.ArrayList<>() : Vibrations.lights(device);
+    }
+    public android.hardware.lights.LightState getLightState(int device, int light) {
+        return new android.hardware.lights.LightState(nGetLight(device, light, false), nGetLight(device, light, true));
+    }
+    public void setLightStates(int device, int[] ids, android.hardware.lights.LightState[] states, IBinder token) { Vibrations.set(device, ids, states, token); }
+    public void openLightSession(int device, String pkg, IBinder token) throws RemoteException { Vibrations.open(device, token); }
+    public void closeLightSession(int device, IBinder token) { Vibrations.close(device, token); }
+    public android.hardware.input.IInputDeviceBatteryState getBatteryState(int device) {
+        if (getInputDevice(device) != null) return Vibrations.battery(device);
+        android.hardware.input.IInputDeviceBatteryState s = new android.hardware.input.IInputDeviceBatteryState();   // the desktop's keyboard, pointer
+        s.deviceId = device; s.status = android.os.BatteryManager.BATTERY_STATUS_UNKNOWN; s.capacity = Float.NaN;
+        return s;
+    }
+    public void registerBatteryListener(int device, android.hardware.input.IInputDeviceBatteryListener l) throws RemoteException {
+        if (getInputDevice(device) == null) throw new IllegalArgumentException("Device " + device + " does not exist");
+        Vibrations.addBattery(device, l);
+    }
+    public void unregisterBatteryListener(int device, android.hardware.input.IInputDeviceBatteryListener l) { Vibrations.removeBattery(device, l); }
 
     // ---- from libwegc_input (reader thread)
     static android.view.KeyCharacterMap kcm(byte[] b) {

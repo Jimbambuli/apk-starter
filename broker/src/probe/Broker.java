@@ -264,6 +264,7 @@ final class Broker {
         SERVICES.put("search", new Services.Search());
         try { SERVICES.put("media.camera", new Camera.Service()); } catch (Throwable e) { D.log("broker: no camera service: " + e); }
         SERVICES.put("input", Input.start());
+        SERVICES.put("vibrator_manager", new Vibrations.Manager());
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
         SERVICES.put("power", new Services.Power());
@@ -282,6 +283,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
+        pm.preferred.load();
         Am.settings = SettingsStore.create(ctx);
         DesktopLocation place = new DesktopLocation();
         Am.media = MediaStoreStandIn.create(ctx);
