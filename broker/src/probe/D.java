@@ -116,18 +116,23 @@ public final class D {
 
     /** What every app process loads before it connects: in the app's zygote, before the fork, as ZygoteInit.preload. */
     static void appPreload() {
-        // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
-        try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
-        // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
-        try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
+        // AudioSystem's natives, and what loads those of AudioTrack/AudioRecord, MediaPlayer and the codecs on first use (audio_sys.c)
+        try { System.loadLibrary("wegc_audiosys"); } catch (Throwable e) { log("app: no audio: " + e); }
         Camera1.install();   // android.hardware.Camera's natives
         // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
+    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media), when an app first uses one (called by audio_sys.c). */
+    static void load(String lib) {
+        long t = System.nanoTime();
+        System.loadLibrary(lib);
+        log("app: lib" + lib + " on first use (" + (System.nanoTime() - t) / 1000 + " us)");
+    }
+
     private static boolean recorder;
     /** Camera stream and MediaRecorder (libwegc_camera), when an app first uses either (called by MediaRecorder's native_init
-     *  in audio_jni.c too). */
+     *     *  in audio_sys.c too). */
     static synchronized void recorder() {
         if (recorder) return;
         recorder = true;

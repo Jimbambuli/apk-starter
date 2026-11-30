@@ -21,6 +21,7 @@ loaded() {
     bash $B/gui.sh $T $O/loaded $B/mod.apk org.wegc.mod 10140 "" wait:3 > $O/loaded.txt 2>&1
   cat $O/loaded/drive-extra.txt >> $O/loaded.txt 2>/dev/null
   grep '^FAIL' $O/loaded/drive-extra.txt | sed 's/^FAIL/FAIL loaded:/' >> $O/summary.txt
+  chk "an app without sound or codecs has none of their libraries" "grep -qF 'MOD media libraries []' $O/loaded/app.log"
   chk "loaded" "grep -q '^modules ok' $O/loaded.txt"
 }
 

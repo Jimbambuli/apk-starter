@@ -5,7 +5,8 @@ set -e
 S=$1 D=$2; I=$S/inc; J="-I$I/jni"
 AV="libavformat libavcodec libswresample libswscale libavutil"
 NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)= -I$I/nativewindow -I$I/nativebase -I$I/libcutils -I$I/libsystem -I$I/arect"
-cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -o $D/libwegc_audio.so $S/jni/audio_jni.c $(pkg-config --libs libpulse $AV) -lpthread
+cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse) -L$D -o $D/libwegc_audio.so $S/jni/audio_jni.c -lwegc_audiosys $(pkg-config --libs libpulse) -lpthread
+cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -L$D -o $D/libwegc_player.so $S/jni/player_jni.c -lwegc_audiosys $(pkg-config --libs libpulse $AV) -lpthread -ldl
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -o $D/libsoundpool.so $S/jni/soundpool.c $(pkg-config --libs libpulse $AV) -lpthread
 cc -O2 -shared -fPIC -Wall $J $NW $(pkg-config --cflags $AV libva libdrm egl glesv2) -Wl,-soname,libwegc_media.so -o $D/libwegc_media.so \
   $S/jni/media_c2.c $S/jni/media_render.c $S/jni/media_jni.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl

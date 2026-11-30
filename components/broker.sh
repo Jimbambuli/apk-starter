@@ -49,10 +49,13 @@ build() {
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
   cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c   # getuid() of isolated processes, of all in a Flatpak
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
-  # audio client side of app processes: PulseAudio protocol (PipeWire), FFmpeg for MediaPlayer
+  # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio
+  # protocol: PipeWire), MediaPlayer (with FFmpeg)
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
-    -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -Wl,-soname,libwegc_audiosys.so -o $OUT/libwegc_audiosys.so $R/broker/jni/audio_sys.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc -L$OUT -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c -lwegc_audiosys -l:libpulse.so.0 -lpthread
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) -L$OUT \
+    -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl
   # SoundPool (SoundPool.<clinit> loads "soundpool"): its natives on the same sound streams, samples decoded by FFmpeg
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
@@ -93,14 +96,14 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
     cp -rL ${d#*:} $FS/inc/${d%%:*}; done
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
-  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audio/libwegc_media (registered when the app starts)
+  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_media
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only
