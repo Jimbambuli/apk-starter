@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<component type="console-application">
+<component type="desktop-application">
   <id>io.github.Jimbambuli.ApkStarter</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
@@ -8,6 +8,7 @@
   <description>
     <p>Runs Android apps with the unchanged Android framework, each app in its own sandbox and its own window.</p>
   </description>
+  <launchable type="desktop-id">io.github.Jimbambuli.ApkStarter.desktop</launchable>
   <provides><binary>apk-starter</binary></provides>
   <releases>
     <release version="0.9.9" date="2026-12-02"/>
