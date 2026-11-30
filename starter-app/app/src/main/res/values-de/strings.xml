@@ -50,7 +50,7 @@
     <string name="cannot_install">%1$s kann nicht installiert werden: %2$s</string>
     <string name="missing_split">%1$s braucht weitere Teile (Split-APKs), die fehlen. Die vollständige App installieren (.apks, .xapk, .apkm oder alle Teildateien zusammen).</string>
     <string name="uninstall_q">%1$s deinstallieren?</string>
-    <string name="uninstall_text">Die App und ihre Daten werden entfernt.</string>
+    <string name="uninstall_text">Die App und ihr Menüeintrag werden entfernt. Schliessen Sie die App vorher.</string>
     <string name="uninstall_ok">Deinstallieren</string>
     <string name="uninstalled_app">%1$s deinstalliert</string>
     <string name="cannot_uninstall">%1$s kann nicht deinstalliert werden: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (übersetzt)</string>
     <string name="also_contains">%1$s (enthält auch %2$s)</string>
     <string name="not_supported">Nicht unterstützt (%1$s)</string>
+    <string name="microg_offer_q">Diese App nutzt Google-Dienste. microG einrichten?</string>
+    <string name="microg_offer_text">Google-Dienste für Apps (Push-Nachrichten, Anmeldung). Aus dem offiziellen microG-Repository geladen und geprüft.</string>
+    <string name="uninstall_purge">Auch App-Daten löschen</string>
+    <string name="close">Schliessen</string>
+    <string name="open_logs">Protokollordner öffnen</string>
+    <string name="cannot_open_logs">Protokollordner kann nicht geöffnet werden</string>
+    <string name="crashed">%1$s wurde unerwartet beendet.</string>
+    <string name="exit_10">Exit-Code 10: Absturz (eine Ausnahme, die die App nicht abgefangen hat)</string>
+    <string name="exit_other">Exit-Code %1$d: die App hat sich selbst mit diesem Code beendet</string>
+    <string name="sig_segv">SIGSEGV: Speicherfehler</string>
+    <string name="sig_abrt">SIGABRT: Abbruch durch die Laufzeit oder eine Bibliothek</string>
+    <string name="sig_kill">SIGKILL: vom System beendet (zu wenig Speicher?)</string>
+    <string name="sig_other">Signal %1$d</string>
 </resources>

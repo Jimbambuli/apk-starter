@@ -50,7 +50,7 @@
     <string name="cannot_install">Cannot install %1$s: %2$s</string>
     <string name="missing_split">%1$s needs additional parts (split APKs) that are missing. Install the complete app (.apks, .xapk, .apkm or all split files together).</string>
     <string name="uninstall_q">Uninstall %1$s?</string>
-    <string name="uninstall_text">The app and its data are removed.</string>
+    <string name="uninstall_text">The app and its menu entry are removed. Close the app first.</string>
     <string name="uninstall_ok">Uninstall</string>
     <string name="uninstalled_app">%1$s uninstalled</string>
     <string name="cannot_uninstall">Cannot uninstall %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (translated)</string>
     <string name="also_contains">%1$s (also contains %2$s)</string>
     <string name="not_supported">Not supported (%1$s)</string>
+    <string name="microg_offer_q">This app uses Google services. Set up microG?</string>
+    <string name="microg_offer_text">Google services for apps (push messages, sign-in). Downloaded from the official microG repository and checked.</string>
+    <string name="uninstall_purge">Also delete app data</string>
+    <string name="close">Close</string>
+    <string name="open_logs">Open log folder</string>
+    <string name="cannot_open_logs">Cannot open the log folder</string>
+    <string name="crashed">%1$s ended unexpectedly.</string>
+    <string name="exit_10">Exit code 10: crash (an exception the app did not catch)</string>
+    <string name="exit_other">Exit code %1$d: the app ended itself with this code</string>
+    <string name="sig_segv">SIGSEGV: memory error</string>
+    <string name="sig_abrt">SIGABRT: aborted by the runtime or a library</string>
+    <string name="sig_kill">SIGKILL: ended by the system (too little memory?)</string>
+    <string name="sig_other">Signal %1$d</string>
 </resources>
