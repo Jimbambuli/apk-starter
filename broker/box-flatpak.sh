@@ -81,7 +81,7 @@ case $role in
 esac
 # native bridge (box.sh NB): Digitalis' fixed paths are in /system; bionic code in apps
 if [ -n "$WEGC_BIO" ]; then
-  [ -n "$WEGC_DGT" ] && export NB_LIB=/system/lib64/libberberis_arm64.so BERBERIS_FLAGS=glibc-host-thread-id-handoff
+  [ -n "$WEGC_DGT" ] && [ "$WEGC_APP_ABI" = arm64-v8a ] && export NB_LIB=/system/lib64/libberberis_arm64.so BERBERIS_FLAGS=glibc-host-thread-id-handoff
   [ "$role" = zygote ] && [ -n "$WEGC_N" ] && export XDG_DATA_DIRS=$WEGC_BIO/share:${XDG_DATA_DIRS:-/usr/share} \
     BIONIC_LD_LIBRARY_PATH=/system/lib64:/data/app-lib/$WV/x86_64 LINKER_DIE_AT_RUNTIME=1 WEGC_BIONIC=1
 fi

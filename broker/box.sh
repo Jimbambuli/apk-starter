@@ -53,8 +53,9 @@ if [ -n "$WEGC_BIO" ]; then
   NB=(--ro-bind $WEGC_BIO $WEGC_BIO)
   if [ -n "$WEGC_DGT" ]; then
     NB+=(--ro-bind $WEGC_DGT $WEGC_DGT --ro-bind $WEGC_DGT/system/lib64 /system/lib64 --ro-bind $WEGC_DGT/system/bin /system/bin
-         --ro-bind $WEGC_DGT/system/etc/ld.config.arm64.txt /system/etc/ld.config.arm64.txt
-         --setenv NB_LIB /system/lib64/libberberis_arm64.so --setenv BERBERIS_FLAGS glibc-host-thread-id-handoff)
+         --ro-bind $WEGC_DGT/system/etc/ld.config.arm64.txt /system/etc/ld.config.arm64.txt)
+    # only for an app with arm64 libraries (from the broker), as Android's zygote starts the bridge only for those
+    [ "$WEGC_APP_ABI" = arm64-v8a ] && NB+=(--setenv NB_LIB /system/lib64/libberberis_arm64.so --setenv BERBERIS_FLAGS glibc-host-thread-id-handoff)
   fi
   if [ "$role" = zygote ] && [ -n "$WEGC_N" ]; then
     # XDG_DATA_DIRS: our bionic map first, then the default (the Vulkan loader finds the ICDs there)

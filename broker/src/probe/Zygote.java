@@ -140,12 +140,14 @@ final class Zygote {
         ((android.app.ZygotePreload) Class.forName(preload, true, cl).getConstructor().newInstance()).doPreload(ai);
     }
 
-    /** In a child forked for the debugged package (WEGC_JDWP=PACKAGE): the process waits here for a Java debugger
-     *  (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700); its further processes (:remote) do not wait. */
-    static void attachDebugger() throws Exception {
+    /** In a child forked for the debugged package (WEGC_JDWP=PACKAGE): its first process waits here for a Java debugger
+     *  (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700), as after "am set-debug-app -w"; the port is then taken. */
+    static void attachDebugger() {
         if (seal || !appPkg.equals(System.getenv("WEGC_JDWP"))) return;
         String port = System.getenv("WEGC_JDWP_PORT");
-        android.os.Debug.attachJvmtiAgent("libjdwp.so", "transport=dt_socket,server=y,suspend=y,address=127.0.0.1:" + (port == null ? "8700" : port), null);
+        try { android.os.Debug.attachJvmtiAgent("libjdwp.so", "transport=dt_socket,server=y,suspend=n,address=127.0.0.1:" + (port == null ? "8700" : port), null); }
+        catch (java.io.IOException e) { D.log("app: no debugger: " + e); return; }
+        android.os.Debug.waitForDebugger();
     }
 
     // ---- the broker's side ----
@@ -187,6 +189,9 @@ final class Zygote {
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
         if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
+        // Digitalis only for an app with arm64 libraries
+        String abi = pkg.p.applicationInfo.primaryCpuAbi;
+        if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");
         // network only with INTERNET (as the inet group on Android)
         if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
         else pb.environment().remove("WEGC_APP_NET");
