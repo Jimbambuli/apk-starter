@@ -7,6 +7,7 @@
  * Components (names as Codec2's c2.android.* ones, own vendor part):
  *   c2.wegc.vaapi.<x>.decoder  VA-API (hardware, listed only for profiles the VA driver decodes)
  *   c2.wegc.<x>.decoder        FFmpeg software
+ *   c2.wegc.vaapi.avc.encoder  VA-API (hardware, listed only if the VA driver encodes H.264)
  *   c2.wegc.<x>.encoder        FFmpeg software (avc: libx264 or OpenH264, aac)
  * Decoders take Android's bitstream forms: H.264/HEVC Annex B with SPS/PPS as csd or BUFFER_FLAG_CODEC_CONFIG buffers,
  * AAC raw with the AudioSpecificConfig as csd-0, Opus with OpusHead. Video output: VAAPI frames (Surface mode), else
@@ -56,7 +57,7 @@ enum AVCodecID codec_of_mime(const char *m) {
 
 static AVBufferRef *va_dev;   /* the process's VA-API device (render node), NULL without GPU */
 static pthread_once_t va_once = PTHREAD_ONCE_INIT;
-static VAProfile va_profiles[64]; static int va_nprofiles;
+static VAProfile va_profiles[64]; static int va_nprofiles, va_avc_enc;
 static void va_probe(void) {
     if (getenv("WEGC_MEDIA_NO_VAAPI")) return;
     if (av_hwdevice_ctx_create(&va_dev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) < 0) { va_dev = NULL; MLOG("VA-API: no device"); return; }
@@ -66,6 +67,7 @@ static void va_probe(void) {
     for (int i = 0; i < n && i < 64; i++) {
         VAEntrypoint ep[16]; int ne = 0;
         if (vaQueryConfigEntrypoints(dpy, all[i], ep, &ne) != VA_STATUS_SUCCESS) continue;
+        for (int j = 0; j < ne; j++) if (all[i] == VAProfileH264High && (ep[j] == VAEntrypointEncSlice || ep[j] == VAEntrypointEncSliceLP)) va_avc_enc = 1;
         for (int j = 0; j < ne; j++) if (ep[j] == VAEntrypointVLD) { va_profiles[va_nprofiles++] = all[i]; break; }
     }
     MLOG("VA-API: %s, %d decode profiles", vaQueryVendorString(dpy), va_nprofiles);
@@ -96,6 +98,8 @@ static void build_list(void) {
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (avcodec_find_decoder(kinds[i].id))
             descs[ndescs++] = (C2Desc){dup_name("c2.wegc.", kinds[i].tag, ".decoder"), kinds[i].mime, kinds[i].id, 0, kinds[i].video, 0};
+    if (va_dev && va_avc_enc && avcodec_find_encoder_by_name("h264_vaapi"))
+        descs[ndescs++] = (C2Desc){"c2.wegc.vaapi.avc.encoder", "video/avc", AV_CODEC_ID_H264, 1, 1, 1};
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (find_encoder(kinds[i].id))
             descs[ndescs++] = (C2Desc){dup_name("c2.wegc.", kinds[i].tag, ".encoder"), kinds[i].mime, kinds[i].id, 1, kinds[i].video, 0};
@@ -174,7 +178,7 @@ static int open_decoder(C2Component *c) {
 }
 
 static int open_encoder(C2Component *c) {
-    const AVCodec *codec = find_encoder(c->d->id);
+    const AVCodec *codec = c->d->hw ? avcodec_find_encoder_by_name("h264_vaapi") : find_encoder(c->d->id);
     if (!codec) return -1;
     AVCodecContext *x = c->ctx = avcodec_alloc_context3(codec);
     x->time_base = (AVRational){1, 1000000};
@@ -194,6 +198,15 @@ static int open_encoder(C2Component *c) {
             av_opt_set(x->priv_data, "profile", prof == 8 ? "high" : prof == 2 ? "main" : "baseline", 0);
         }
         c->color = fmt_int(&c->cfg, "color-format", COLOR_YUV420Flexible);
+        if (c->d->hw) {
+            x->pix_fmt = AV_PIX_FMT_VAAPI;
+            x->profile = prof == 8 ? AV_PROFILE_H264_HIGH : prof == 2 ? AV_PROFILE_H264_MAIN : AV_PROFILE_H264_CONSTRAINED_BASELINE;
+            av_opt_set(x->priv_data, "async_depth", "1", 0);   /* every frame's packet at once, as the software encoder's zerolatency */
+            x->hw_frames_ctx = av_hwframe_ctx_alloc(va_dev);
+            AVHWFramesContext *h = (AVHWFramesContext *)x->hw_frames_ctx->data;
+            h->format = AV_PIX_FMT_VAAPI; h->sw_format = AV_PIX_FMT_NV12; h->width = x->width; h->height = x->height; h->initial_pool_size = 8;
+            if (av_hwframe_ctx_init(x->hw_frames_ctx) < 0) { MLOG("%s: no VA-API surfaces", c->d->name); return -1; }
+        }
     } else {
         x->sample_rate = fmt_int(&c->cfg, "sample-rate", 44100);
         av_channel_layout_default(&x->ch_layout, fmt_int(&c->cfg, "channel-count", 1));
@@ -206,7 +219,7 @@ static int open_encoder(C2Component *c) {
         swr_alloc_set_opts2(&c->swr, &x->ch_layout, AV_SAMPLE_FMT_FLTP, x->sample_rate, &in, AV_SAMPLE_FMT_S16, x->sample_rate, 0, NULL);
         swr_init(c->swr);
     }
-    c->opened = 1; c->path = "software";
+    c->opened = 1; c->path = c->d->hw ? "vaapi" : "software";
     MLOG("%s: encoder %s open %dx%d %d bit/s", c->d->name, codec->name, x->width, x->height, (int)x->bit_rate);
     /* output format with csd, then the parameter sets as the first (CODEC_CONFIG) output */
     Fmt o = {0};
@@ -335,15 +348,20 @@ static void encode(C2Component *c, Work *w) {
     if (c->d->video) {
         if (w->size > 0) {
             AVFrame *f = c->fr; av_frame_unref(f);
-            f->format = AV_PIX_FMT_YUV420P; f->width = x->width; f->height = x->height;
+            enum AVPixelFormat in = c->color == COLOR_YUV420SemiPlanar ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P, want = c->d->hw ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+            f->format = want; f->width = x->width; f->height = x->height;
             av_frame_get_buffer(f, 0);
             uint8_t *src[4]; int ls[4];
-            int nv12 = c->color == COLOR_YUV420SemiPlanar;
-            av_image_fill_arrays(src, ls, w->data, nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P, x->width, x->height, 1);
-            if (!nv12) av_image_copy(f->data, f->linesize, (const uint8_t **)src, ls, AV_PIX_FMT_YUV420P, x->width, x->height);
+            av_image_fill_arrays(src, ls, w->data, in, x->width, x->height, 1);
+            if (in == want) av_image_copy(f->data, f->linesize, (const uint8_t **)src, ls, want, x->width, x->height);
             else {
-                struct SwsContext *s = sws_getContext(x->width, x->height, AV_PIX_FMT_NV12, x->width, x->height, AV_PIX_FMT_YUV420P, SWS_POINT, NULL, NULL, NULL);
+                struct SwsContext *s = sws_getContext(x->width, x->height, in, x->width, x->height, want, SWS_POINT, NULL, NULL, NULL);
                 sws_scale(s, (const uint8_t *const *)src, ls, 0, x->height, f->data, f->linesize); sws_freeContext(s);
+            }
+            if (c->d->hw) {
+                AVFrame *hf = av_frame_alloc();
+                if (av_hwframe_get_buffer(x->hw_frames_ctx, hf, 0) < 0 || av_hwframe_transfer_data(hf, f, 0) < 0) { av_frame_free(&hf); c->l.on_error(c->l.u, -1); return; }
+                av_frame_unref(f); av_frame_move_ref(f, hf); av_frame_free(&hf);
             }
             f->pts = w->pts;
             if (c->force_key) { f->pict_type = AV_PICTURE_TYPE_I; c->force_key = 0; } else f->pict_type = AV_PICTURE_TYPE_NONE;
@@ -466,6 +484,7 @@ int c2_queue(C2Component *c, int slot, const uint8_t *data, int size, int64_t pt
     pthread_mutex_unlock(&c->m);
     return 0;
 }
+int c2_pending(C2Component *c) { pthread_mutex_lock(&c->m); int n = c->qn; pthread_mutex_unlock(&c->m); return n; }
 void c2_request_sync(C2Component *c) { c->force_key = 1; }
 static void drop_queue(C2Component *c) {
     while (c->qn) { free(c->q[c->qhead].data); c->qhead = (c->qhead + 1) % QCAP; c->qn--; }

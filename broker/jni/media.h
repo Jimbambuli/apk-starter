@@ -74,6 +74,7 @@ void c2_flush(C2Component *c);   /* drops queued work and decoder state; outputs
 void c2_stop(C2Component *c);
 void c2_release(C2Component *c);
 const char *c2_path(C2Component *c);
+int c2_pending(C2Component *c);   /* queued work */
 void c2_request_sync(C2Component *c);   /* encoder: next frame a key frame (PARAMETER_KEY_REQUEST_SYNC_FRAME) */   /* "vaapi" or "software" once the decoder is open */
 
 /* ---- output to a Surface ---- */

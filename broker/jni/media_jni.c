@@ -3,7 +3,7 @@
  * MediaMuxer (framework.jar as built), registered one by one in JNI_OnLoad (D.java loads the library when an app
  * starts). Codecs are the components of media_c2.c; MediaExtractor and MediaMuxer are libavformat with Android's
  * bitstream conventions (H.264/HEVC Annex B with SPS/PPS as csd-0/csd-1, AAC raw with the AudioSpecificConfig).
- * Not built: MediaCodec block model (LinearBlock/HardwareBuffer), input surfaces (createInputSurface), Image access
+ * Not built: MediaCodec block model (LinearBlock/HardwareBuffer), persistent input surfaces, Image access
  * (getInputImage/getOutputImage return null), crypto/descrambler, tunneling, vendor parameters, frame-rendered events;
  * MediaExtractor with MediaDataSource/MediaCas, crypto info, audio presentations; MediaMuxer HEIF output.
  */
@@ -15,6 +15,8 @@
 #include <unistd.h>
 #include <libavcodec/bsf.h>
 #include <libavutil/display.h>
+#include <libavutil/imgutils.h>
+#include <libswscale/swscale.h>
 
 JavaVM *media_jvm;
 static __thread int attached_here;   /* our own threads attach on their first callback and detach before they end */
@@ -224,7 +226,7 @@ static jobject ml_caps(JNIEnv *e, jclass cl, jint i, jstring type) {
     }
     if (d->video) {
         cf[ncf++] = 0x7F420888; cf[ncf++] = 19; cf[ncf++] = 21;
-        if (!d->encoder) cf[ncf++] = 0x7F000789;   /* COLOR_FormatSurface */
+        cf[ncf++] = 0x7F000789;   /* COLOR_FormatSurface */
         int big = d->hw || (!d->encoder && d->id == AV_CODEC_ID_H264);
         fmt_set_str(&info, "size-range", big ? "2x2-4096x4096" : d->encoder ? "16x16-2048x2048" : "2x2-2048x2048");
         fmt_set_str(&info, "alignment", d->id == AV_CODEC_ID_H264 ? "2x2" : "1x1");
@@ -466,10 +468,17 @@ static void codec_drop_surface(Codec *k) {
     if (k->rn) { rn_close(k->rn); k->rn = NULL; }
     if (k->anw) { window_unref(k->anw); k->anw = NULL; }
 }
-static void mc_stop(JNIEnv *e, jobject t) { Codec *k = CODEC(e, t); if (!k) return; codec_quiesce(k, 1); k->configured = 0; codec_drop_surface(k); }
+static jclass c_input;   /* probe.InputSurface */
+static void input_close(JNIEnv *e, jobject t) {   /* its thread feeds the codec: ends first (on_output must not block it meanwhile) */
+    Codec *k = CODEC(e, t);
+    if (!c_input || !k || !k->d->encoder) return;
+    (*e)->CallStaticVoidMethod(e, c_input, (*e)->GetStaticMethodID(e, c_input, "close", "(Ljava/lang/Object;)V"), t);
+}
+static void mc_stop(JNIEnv *e, jobject t) { Codec *k = CODEC(e, t); if (!k) return; input_close(e, t); codec_quiesce(k, 1); k->configured = 0; codec_drop_surface(k); }
 static void mc_reset(JNIEnv *e, jobject t) { mc_stop(e, t); }
 static void mc_release(JNIEnv *e, jobject t) {
     Codec *k = CODEC(e, t); if (!k) return;
+    input_close(e, t);
     set_long(e, t, "mNativeContext", 0);
     codec_quiesce(k, 1); codec_drop_surface(k);
     c2_release(k->c);
@@ -545,7 +554,10 @@ static void mc_release_output(JNIEnv *e, jobject t, jint index, jboolean render,
     if (f && render && k->rn) { rn_queue(k->rn, f, update_pts ? time_ns : 0); k->rendered++; }
     else if (f) av_frame_free(&f);
 }
-static void mc_eos(JNIEnv *e, jobject t) { throw(e, "java/lang/IllegalStateException", "no input surface"); (void)t; }
+static void mc_eos(JNIEnv *e, jobject t) {
+    if (!c_input || !(*e)->CallStaticBooleanMethod(e, c_input, (*e)->GetStaticMethodID(e, c_input, "end", "(Ljava/lang/Object;)Z"), t))
+        throw(e, "java/lang/IllegalStateException", "no input surface");
+}
 static jobject mc_get_format(JNIEnv *e, jobject t, jboolean input) {
     Codec *k = CODEC(e, t); if (!k || !k->configured) { throw(e, "java/lang/IllegalStateException", NULL); return NULL; }
     pthread_mutex_lock(&k->m);
@@ -612,7 +624,28 @@ static void mc_nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; 
 static void mc_nop_ii(JNIEnv *e, jobject t, jint a, jint b) { (void)e; (void)t; (void)a; (void)b; }
 static void mc_unsupported(JNIEnv *e, jobject t) { (void)t; throw(e, "java/lang/IllegalStateException", "not supported"); }
 static void mc_unsupported_o(JNIEnv *e, jobject t, jobject o) { (void)t; (void)o; throw(e, "java/lang/IllegalStateException", "not supported"); }
-static jobject mc_input_surface(JNIEnv *e, jobject t) { (void)t; throw(e, "java/lang/IllegalStateException", "input surfaces are not supported"); return NULL; }
+/* input surface: probe.InputSurface (an ImageReader's Surface, its frames come back through nFeed on its thread) */
+static jobject mc_input_surface(JNIEnv *e, jobject t) {
+    Codec *k = CODEC(e, t);
+    if (!k || !k->configured || k->started || !k->d->encoder || !k->d->video || !c_input) { throw(e, "java/lang/IllegalStateException", "createInputSurface: not a configured video encoder"); return NULL; }
+    return (*e)->CallStaticObjectMethod(e, c_input, (*e)->GetStaticMethodID(e, c_input, "create", "(Ljava/lang/Object;JII)Landroid/view/Surface;"),
+        t, (jlong)(intptr_t)k, (jint)fmt_int(&k->in_fmt, "width", 0), (jint)fmt_int(&k->in_fmt, "height", 0));
+}
+static jboolean in_feed(JNIEnv *e, jclass c, jlong h, jobject buf, jint stride, jint w, jint hh, jlong pts) {
+    (void)c; Codec *k = (Codec *)(intptr_t)h;
+    const uint8_t *src = (*e)->GetDirectBufferAddress(e, buf);
+    if (!k->started || c2_pending(k->c) > 2) return JNI_FALSE;
+    int ow = fmt_int(&k->in_fmt, "width", 0), oh = fmt_int(&k->in_fmt, "height", 0), size = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, ow, oh, 1);
+    uint8_t *out = malloc(size), *dst[4]; int ls[4];
+    av_image_fill_arrays(dst, ls, out, AV_PIX_FMT_YUV420P, ow, oh, 1);
+    struct SwsContext *s = sws_getContext(w, hh, AV_PIX_FMT_RGBA, ow, oh, AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
+    sws_scale(s, (const uint8_t *const[]){src}, (const int[]){stride}, 0, hh, dst, ls);
+    sws_freeContext(s);
+    c2_queue(k->c, -1, out, size, pts, 0);
+    free(out);
+    return JNI_TRUE;
+}
+static void in_eos(JNIEnv *e, jclass c, jlong h) { (void)e; (void)c; c2_queue(((Codec *)(intptr_t)h)->c, -1, NULL, 0, 0, C2_FLAG_EOS); }
 static const JNINativeMethod codec_methods[] = {
     {"native_init", "()V", mc_init}, {"native_setup", "(Ljava/lang/String;ZZII)V", mc_setup},
     {"native_finalize", "()V", mc_release}, {"native_release", "()V", mc_release}, {"native_reset", "()V", mc_reset},
@@ -1043,5 +1076,11 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     reg(e, "android/media/MediaCodec", codec_methods, sizeof codec_methods / sizeof *codec_methods);
     reg(e, "android/media/MediaExtractor", extractor_methods, sizeof extractor_methods / sizeof *extractor_methods);
     reg(e, "android/media/MediaMuxer", muxer_methods, sizeof muxer_methods / sizeof *muxer_methods);
+    jclass in = (*e)->FindClass(e, "probe/InputSurface");
+    if (in) {
+        static const JNINativeMethod im[] = {{"nFeed", "(JLjava/nio/ByteBuffer;IIIJ)Z", (void *)in_feed}, {"nEos", "(J)V", (void *)in_eos}};
+        c_input = (*e)->NewGlobalRef(e, in);
+        (*e)->RegisterNatives(e, in, im, 2);
+    } else (*e)->ExceptionClear(e);
     return JNI_VERSION_1_6;
 }
