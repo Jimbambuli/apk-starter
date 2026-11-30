@@ -16,6 +16,7 @@ ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digi
 spawn() {
   local sock=$1 ctl=$2 v; shift 2
   local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 "$@")
+  [ $ctl != - ] && fs+=(--forward-fd=6)
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
   exec $B/spawn $sock $ctl flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
 }

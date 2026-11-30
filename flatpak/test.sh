@@ -6,6 +6,7 @@
 #   notify   org.wegc.hello: typing, click, notification and its click (as bau's app smoke)
 #   arm64    org.wegc.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
 #   sound    broker/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
+#   iso      isolated processes: what they reach (broker/iso.sh; with Landlock if this kernel has it)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
@@ -27,7 +28,8 @@ for c in "$@"; do case $c in
   arm64) bash $G/gui.sh $T $O/arm64 $T/broker/hello.apk org.wegc.hello 10123 "abi=arm64-v8a" "click:Vulkan=>HELLO vulkan .* 30 frames" > $O/arm64.txt 2>&1 \
       && grep -q 'HELLO native arm64 via snprintf add 42' $O/arm64/app.log; res $? arm64;;
   sound) SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $G/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
+  iso) ISO_MODES=kernel bash $G/iso.sh $T $O/iso > $O/iso.txt 2>&1; res $? iso;;
   starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
-  l=$(pgrep -c -u $(id -u) -f "probe.D (app|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done
+  l=$(pgrep -c -u $(id -u) -f "probe.D (zygote|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done
