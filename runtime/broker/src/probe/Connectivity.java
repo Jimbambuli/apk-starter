@@ -1,5 +1,6 @@
 package probe;
 
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.IpPrefix;
@@ -12,13 +13,16 @@ import android.net.NetworkRequest;
 import android.net.RouteInfo;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.Parcel;
 import android.os.RemoteException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -27,23 +31,77 @@ import java.util.concurrent.TimeUnit;
  * connection changes; capabilities follow NetworkManager (transport, VALIDATED from its connectivity check, NOT_METERED,
  * CAPTIVE_PORTAL); NetworkRequests are matched with canBeSatisfiedBy, default-network callbacks follow the default
  * network; callbacks are Messages to the request's Messenger as in callCallbackForRequest (bundle: NetworkRequest,
- * Network, NetworkCapabilities, LinkProperties). Not modelled: several networks at once, per-uid blocking, VPN
- * ownership, PendingIntent requests, NetworkAgents.
+ * Network, NetworkCapabilities, LinkProperties); CONNECTIVITY_ACTION as LegacyTypeTracker. The host's network is followed
+ * while someone uses it (an app's calls, requests or receivers, a job waiting for a network). Not modelled: several
+ * networks at once, per-uid blocking, VPN ownership, PendingIntent requests, NetworkAgents.
  */
-final class Connectivity extends android.net.IConnectivityManager.Stub {
+final class Connectivity extends android.net.IConnectivityManager.Stub implements Broker.Receives, Broker.Died {
     static final int NONE = 0, LISTEN = 1, TRACK_DEFAULT = 2, REQUEST = 3, TRACK_SYSTEM_DEFAULT = 5;   // NetworkRequest.Type
     static final class Req {
-        NetworkRequest r; Messenger m; int type, uid; String pkg; boolean location; Network on;   // location: FLAG_INCLUDE_LOCATION_INFO
+        NetworkRequest r; Messenger m; int type, uid, pid; String pkg; boolean location; Network on;   // location: FLAG_INCLUDE_LOCATION_INFO
         java.util.concurrent.ScheduledFuture<?> timeout;
     }
     final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger(1);
     final List<Req> reqs = new ArrayList<>();
     final HostNetwork host = new HostNetwork();
     int nextNetId = 100;
-    Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State cur;
+    /** The state as the callers see it. */
+    static final class Snap {
+        Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State host;
+        boolean is(Network n) { return n != null && n.equals(net); }
+        NetworkInfo info() {
+            if (net == null) return null;
+            boolean wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+            int type = wifi ? ConnectivityManager.TYPE_WIFI : cell ? ConnectivityManager.TYPE_MOBILE : ConnectivityManager.TYPE_ETHERNET;
+            NetworkInfo i = new NetworkInfo(type, 0, wifi ? "WIFI" : cell ? "MOBILE" : "ETHERNET", "");
+            i.setIsAvailable(true);
+            i.setRoaming(false);
+            i.setDetailedState(NetworkInfo.DetailedState.CONNECTED, null, null);
+            return i;
+        }
+        NetworkInfo info(int type) { NetworkInfo i = info(); return i != null && i.getType() == type ? i : null; }
+    }
+    volatile Snap cur = new Snap();
 
-    static Connectivity self;
-    Connectivity() { self = this; host.start(this::update); synchronized (this) { apply(host.state); } }
+    Connectivity() { Broker.ON_PROCESS_DIED.add(this); }
+    static Connectivity service() { return (Connectivity) Broker.service("connectivity"); }
+
+    // ---- the host side is there while someone uses it: a uid, or who in the broker
+    final Set<Object> users = new HashSet<>();   // its own lock, never taken with this one held
+    boolean started;                             // with users
+    void use(Object who) {
+        synchronized (users) {
+            users.add(who);
+            if (started) return;
+            long t0 = System.nanoTime();
+            long id = Binder.clearCallingIdentity();
+            try {
+                host.start(this::update);
+                synchronized (this) { if (apply(host.state)) broadcast(cur.info(), null); }
+            } finally { Binder.restoreCallingIdentity(id); }
+            started = true;
+            D.log("broker: net: first user " + who + ", network read in " + D.ms(t0) + " ms");
+        }
+    }
+    void done(Object who) {
+        synchronized (users) {
+            if (!users.remove(who) || !users.isEmpty()) return;
+            D.log("broker: net: no users");
+            host.stop();
+            started = false;
+            synchronized (this) { cur = new Snap(); }
+            BroadcastQueue.unsticky(ConnectivityManager.CONNECTIVITY_ACTION);
+        }
+    }
+    public void processDied(int uid, int pid, boolean last) {
+        synchronized (this) { reqs.removeIf(q -> { boolean m = q.pid == pid; if (m && q.timeout != null) q.timeout.cancel(false); return m; }); }
+        if (last) done(uid);
+    }
+    public void receiver(String action, int uid) { use(uid); }
+    Snap state() { enforceAccess(); use(Binder.getCallingUid()); return cur; }
+    /** For the broker's own modules, for the calling app. */
+    HostNetwork.State host() { use(Binder.getCallingUid()); return cur.host; }
+    Network wifiNetwork() { use(Binder.getCallingUid()); Snap s = cur; return s.host != null && "wifi".equals(s.host.transport) ? s.net : null; }
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -56,10 +114,12 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
 
     /** New host state: network objects for it (state lock held). Returns whether the network itself changed. */
     boolean apply(HostNetwork.State s) {
-        boolean newNet = s.transport != null && (cur == null || !s.same(cur) || net == null);
-        if (s.transport == null) { net = null; caps = null; lp = null; }
+        Snap n = new Snap();
+        n.host = s; n.net = cur.net;
+        boolean newNet = s.transport != null && (n.net == null || !s.same(cur.host));
+        if (s.transport == null) n.net = null;
         else {
-            if (newNet) net = new Network(nextNetId++);
+            if (newNet) n.net = new Network(nextNetId++);
             NetworkCapabilities.Builder b = new NetworkCapabilities.Builder();
             b.addTransportType(s.transport.equals("wifi") ? NetworkCapabilities.TRANSPORT_WIFI : s.transport.equals("cellular") ? NetworkCapabilities.TRANSPORT_CELLULAR
                     : s.transport.equals("bluetooth") ? NetworkCapabilities.TRANSPORT_BLUETOOTH : s.transport.equals("vpn") ? NetworkCapabilities.TRANSPORT_VPN
@@ -72,7 +132,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
             for (int c : new int[] {NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING, NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED,
                     NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED, NetworkCapabilities.NET_CAPABILITY_FOREGROUND,
                     NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED, NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED}) b.addCapability(c);
-            caps = b.build();
+            n.caps = b.build();
             LinkProperties l = new LinkProperties();
             l.setInterfaceName(s.iface);
             if (s.mtu > 0) l.setMtu(s.mtu);
@@ -83,9 +143,9 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
                 if (s.gateway6 != null) l.addRoute(new RouteInfo(new IpPrefix("::/0"), InetAddress.getByName(s.gateway6), s.iface));
             } catch (java.net.UnknownHostException e) { D.log("broker: net address: " + e); }   // numeric only, no lookup
             if (!s.domains.isEmpty()) l.setDomains(String.join(" ", s.domains));
-            lp = l;
+            n.lp = l;
         }
-        cur = s;
+        cur = n;
         return newNet;
     }
 
@@ -98,18 +158,42 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
     }
 
     /** HostNetwork listener: callbacks to every request whose satisfier changed (ConnectivityService.rematchAllNetworks). */
-    synchronized void update(HostNetwork.State s) {
-        Network old = net;
-        boolean newNet = apply(s);
-        for (Req q : new ArrayList<>(reqs)) match(q, old, newNet);
-        if (Jobs.self != null) Scheduling.TIMER.execute(Jobs.self::networkChanged);   // not under this lock (Jobs locks then reads us)
+    void update(HostNetwork.State s) {
+        synchronized (this) {
+            Snap old = cur;
+            boolean newNet = apply(s);
+            for (Req q : new ArrayList<>(reqs)) match(q, newNet);
+            if (old.net != null && !old.net.equals(cur.net)) broadcast(cur.info(), old.info());
+            else if (newNet) broadcast(cur.info(), null);
+        }
+        IBinder jobs = Broker.SERVICES.get("jobscheduler");
+        if (jobs != null) Scheduling.TIMER.execute(((Jobs) jobs)::networkChanged);
+    }
+    /** LegacyTypeTracker/sendLegacyNetworkBroadcast: the old network's type is disconnected, then the new one's connected
+     *  (the same type again: only its latest state). */
+    void broadcast(NetworkInfo now, NetworkInfo gone) {
+        if (gone != null) {
+            gone.setDetailedState(NetworkInfo.DetailedState.DISCONNECTED, null, null);
+            Intent i = intent(gone);
+            if (now != null) i.putExtra("otherNetwork", now);   // EXTRA_OTHER_NETWORK_INFO
+            else i.putExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, true);
+            BroadcastQueue.system(i, true, android.os.Build.VERSION_CODES.M);
+        }
+        if (now != null) BroadcastQueue.system(intent(now), true, android.os.Build.VERSION_CODES.M);
+    }
+    Intent intent(NetworkInfo i) {
+        NetworkCapabilities c = cur.caps;
+        return new Intent(ConnectivityManager.CONNECTIVITY_ACTION).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS)
+                .putExtra(ConnectivityManager.EXTRA_NETWORK_INFO, i).putExtra(ConnectivityManager.EXTRA_NETWORK_TYPE, i.getType())
+                .putExtra("inetCondition", c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 100 : 0);   // EXTRA_INET_CONDITION
     }
     boolean satisfies(Req q) {
-        if (net == null) return false;
-        return q.type == TRACK_DEFAULT || q.type == TRACK_SYSTEM_DEFAULT || q.r.canBeSatisfiedBy(caps);
+        if (cur.net == null) return false;
+        return q.type == TRACK_DEFAULT || q.type == TRACK_SYSTEM_DEFAULT || q.r.canBeSatisfiedBy(cur.caps);
     }
     /** Sends what changed for q: LOST (old network gone or no longer matching), AVAILABLE (new), CAP/IP_CHANGED (same). */
-    void match(Req q, Network old, boolean newNet) {
+    void match(Req q, boolean newNet) {
+        Network net = cur.net;
         boolean sat = satisfies(q);
         if (q.on != null && (!sat || newNet)) {
             // a default-network callback is told about the new default instead (no LOST while a successor exists)
@@ -127,6 +211,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
         }
     }
     void send(Req q, int what, Network n, boolean all, int arg1) {
+        NetworkCapabilities caps = cur.caps; LinkProperties lp = cur.lp;
         if (q.m == null) return;
         Bundle b = new Bundle();
         b.putParcelable(NetworkRequest.class.getSimpleName(), q.r);
@@ -139,37 +224,25 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
         catch (RemoteException e) { D.log("broker: net callback to uid " + q.uid + ": " + e + ", request dropped"); reqs.remove(q); }
     }
 
-    NetworkInfo info() {
-        if (net == null) return null;
-        boolean wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
-        int type = wifi ? ConnectivityManager.TYPE_WIFI : cell ? ConnectivityManager.TYPE_MOBILE : ConnectivityManager.TYPE_ETHERNET;
-        NetworkInfo i = new NetworkInfo(type, 0, wifi ? "WIFI" : cell ? "MOBILE" : "ETHERNET", "");
-        i.setIsAvailable(true);
-        i.setRoaming(false);
-        i.setDetailedState(NetworkInfo.DetailedState.CONNECTED, null, null);
-        return i;
-    }
-    boolean isNet(Network n) { return n != null && n.equals(net); }
-
-    public synchronized Network getActiveNetwork() { enforceAccess(); return net; }
-    public synchronized Network getActiveNetworkForUid(int uid, boolean ib) { enforceAccess(); return net; }
-    public synchronized NetworkInfo getActiveNetworkInfo() { enforceAccess(); return info(); }
-    public synchronized NetworkInfo getActiveNetworkInfoForUid(int uid, boolean ib) { enforceAccess(); return info(); }
-    public synchronized NetworkInfo getNetworkInfo(int type) { enforceAccess(); NetworkInfo i = info(); return i != null && i.getType() == type ? i : null; }
-    public synchronized NetworkInfo getNetworkInfoForUid(Network n, int uid, boolean ib) { enforceAccess(); return isNet(n) ? info() : null; }
-    public synchronized NetworkInfo[] getAllNetworkInfo() { enforceAccess(); return net == null ? new NetworkInfo[0] : new NetworkInfo[] {info()}; }
-    public synchronized Network getNetworkForType(int type) { enforceAccess(); NetworkInfo i = info(); return i != null && i.getType() == type ? net : null; }
-    public synchronized Network[] getAllNetworks() { enforceAccess(); return net == null ? new Network[0] : new Network[] {net}; }
-    public synchronized LinkProperties getActiveLinkProperties() { enforceAccess(); return lp == null ? null : new LinkProperties(lp); }
-    public synchronized LinkProperties getLinkPropertiesForType(int type) { enforceAccess(); return getNetworkForType(type) == null ? null : new LinkProperties(lp); }
-    public synchronized LinkProperties getLinkProperties(Network n) { enforceAccess(); return isNet(n) ? new LinkProperties(lp) : null; }
-    public synchronized NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { enforceAccess(); return isNet(n) ? capsFor(caps, Binder.getCallingUid(), pkg, false) : null; }
-    public synchronized NetworkCapabilities[] getDefaultNetworkCapabilitiesForUser(int user, String pkg, String tag) {
-        enforceAccess(); return caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(caps, Binder.getCallingUid(), pkg, false)};
+    public Network getActiveNetwork() { return state().net; }
+    public Network getActiveNetworkForUid(int uid, boolean ib) { return state().net; }
+    public NetworkInfo getActiveNetworkInfo() { return state().info(); }
+    public NetworkInfo getActiveNetworkInfoForUid(int uid, boolean ib) { return state().info(); }
+    public NetworkInfo getNetworkInfo(int type) { return state().info(type); }
+    public NetworkInfo getNetworkInfoForUid(Network n, int uid, boolean ib) { Snap s = state(); return s.is(n) ? s.info() : null; }
+    public NetworkInfo[] getAllNetworkInfo() { Snap s = state(); return s.net == null ? new NetworkInfo[0] : new NetworkInfo[] {s.info()}; }
+    public Network getNetworkForType(int type) { Snap s = state(); return s.info(type) != null ? s.net : null; }
+    public Network[] getAllNetworks() { Snap s = state(); return s.net == null ? new Network[0] : new Network[] {s.net}; }
+    public LinkProperties getActiveLinkProperties() { Snap s = state(); return s.lp == null ? null : new LinkProperties(s.lp); }
+    public LinkProperties getLinkPropertiesForType(int type) { Snap s = state(); return s.info(type) == null ? null : new LinkProperties(s.lp); }
+    public LinkProperties getLinkProperties(Network n) { Snap s = state(); return s.is(n) ? new LinkProperties(s.lp) : null; }
+    public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { Snap s = state(); return s.is(n) ? capsFor(s.caps, Binder.getCallingUid(), pkg, false) : null; }
+    public NetworkCapabilities[] getDefaultNetworkCapabilitiesForUser(int user, String pkg, String tag) {
+        Snap s = state(); return s.caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(s.caps, Binder.getCallingUid(), pkg, false)};
     }
     /** As ConnectivityService (NetworkPolicyManager.isNetworkMetered): no network counts as metered. */
-    public synchronized boolean isActiveNetworkMetered() { enforceAccess(); return caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED); }
-    public boolean isDefaultNetworkActive() { return net != null; }
+    public boolean isActiveNetworkMetered() { Snap s = state(); return s.caps == null || !s.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED); }
+    public boolean isDefaultNetworkActive() { use(Binder.getCallingUid()); return cur.net != null; }
     public android.net.ProxyInfo getGlobalProxy() { return null; }
     public android.net.ProxyInfo getProxyForNetwork(Network n) { return null; }
     public void reportNetworkConnectivity(Network n, boolean has) { Broker.who("connectivity.reportNetworkConnectivity"); }
@@ -186,14 +259,16 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
                     .newInstance(new NetworkCapabilities(nc), legacy, ids.getAndIncrement(), ty);
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
-    synchronized NetworkRequest register(NetworkCapabilities nc, int legacy, int type, Messenger m, int timeoutMs, String pkg, int flags) {
+    NetworkRequest register(NetworkCapabilities nc, int legacy, int type, Messenger m, int timeoutMs, String pkg, int flags) {
+        enforceAccess();
+        use(Binder.getCallingUid());
         Req q = new Req();
         q.pkg = pkg; q.location = (flags & ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) != 0;
         q.r = request(nc != null ? nc : new NetworkCapabilities(), legacy, type);
-        q.m = m; q.type = type; q.uid = Binder.getCallingUid();
-        reqs.add(q);
+        q.m = m; q.type = type; q.uid = Binder.getCallingUid(); q.pid = Binder.getCallingPid();
+        synchronized (this) { reqs.add(q); }
         // the first callbacks after the client has stored the request (its handler waits for sCallbacks)
-        Scheduling.TIMER.execute(() -> { synchronized (Connectivity.this) { if (reqs.contains(q)) match(q, null, false); } });
+        Scheduling.TIMER.execute(() -> { synchronized (Connectivity.this) { if (reqs.contains(q)) match(q, false); } });
         if (timeoutMs > 0) q.timeout = Scheduling.TIMER.schedule(() -> {
             synchronized (Connectivity.this) { if (q.on == null && reqs.remove(q)) send(q, ConnectivityManager.CALLBACK_UNAVAIL, null, false, 0); }
         }, timeoutMs, TimeUnit.MILLISECONDS);
@@ -202,11 +277,9 @@ final class Connectivity extends android.net.IConnectivityManager.Stub {
     }
     public NetworkRequest requestNetwork(int uid, NetworkCapabilities nc, int reqType, Messenger m, int timeout, android.os.IBinder b,
             int legacy, int flags, String pkg, String tag, int declared) {
-        enforceAccess();
         return register(nc, legacy, reqType, m, timeout, pkg, flags);
     }
     public NetworkRequest listenForNetwork(NetworkCapabilities nc, Messenger m, android.os.IBinder b, int flags, String pkg, String tag, int declared) {
-        enforceAccess();
         return register(nc, -1, LISTEN, m, 0, pkg, flags);   // ConnectivityManager.TYPE_NONE (hidden)
     }
     public synchronized void releaseNetworkRequest(NetworkRequest r) {

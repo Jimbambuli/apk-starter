@@ -43,7 +43,7 @@ final class BroadcastQueue {
     /** BroadcastRecord. */
     static final class Br {
         Intent intent; String resolvedType, callerPackage; int callingUid, callingPid, userId;
-        boolean ordered, sticky; String[] requiredPermissions, excludedPermissions, excludedPackages;
+        boolean ordered, sticky; /* the sticky state for a new receiver */ int maxManifestSdk; String[] requiredPermissions, excludedPermissions, excludedPackages;
         IIntentReceiver resultTo; IApplicationThread callerApp;
         int resultCode; String resultData; Bundle resultExtras; boolean aborted;
         final List<Object> receivers = new ArrayList<>();   // Bf or ResolveInfo, in delivery order
@@ -74,7 +74,7 @@ final class BroadcastQueue {
         if (!exported && !notExported && !onlyProtected && k != null && k.p.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             throw new SecurityException(callerPackage + ": One of RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED should be specified when a receiver isn't being registered exclusively for system broadcasts");
         if (!notExported) exported = true;
-        Wifi.receiver(filter, uid);
+        for (int i = 0; i < filter.countActions(); i++) Broker.receiver(filter.getAction(i), uid);   // the module that sends it (sticky state first)
         List<Intent> sticky = new ArrayList<>();
         synchronized (LOCK) {
             if (filter.hasAction(Intent.ACTION_BATTERY_CHANGED)) STICKY.put(Intent.ACTION_BATTERY_CHANGED, List.of(Services.BatteryProperties.changed()));
@@ -106,11 +106,66 @@ final class BroadcastQueue {
         }
     }
 
-    /** AMS.broadcastIntentLocked: ActivityManager.BROADCAST_SUCCESS or throws as AMS. */
+    /** Life: one of the process' receivers runs. */
+    static boolean receiving(Am.Start s) {
+        synchronized (LOCK) {
+            for (Br r : ACTIVE) {
+                Rl rl = r.waitingFor == null ? null : REGISTERED.get(r.waitingFor);
+                if (r.waitingFor == s.thread || rl != null && rl.app.asBinder() == s.thread) return true;
+            }
+            return false;
+        }
+    }
+    /** An ended process receives nothing any more; what waited for it goes on. */
+    static void processDied(Am.Start s) {
+        synchronized (LOCK) {
+            for (Rl rl : new ArrayList<>(REGISTERED.values())) if (rl.pid == s.pid) unregister(rl.receiver);
+            for (Br r : ACTIVE) if (s.thread != null && r.waitingFor == s.thread) { r.waitingFor = null; Q.execute(() -> dispatch(r)); }
+        }
+    }
+
+    /** A broadcast of the system; maxManifestSdk: BroadcastOptions.setMaxManifestReceiverApiLevel. */
+    static void system(Intent intent, boolean sticky, int maxManifestSdk) { system(intent, sticky, maxManifestSdk, null, null); }
+    static void system(Intent intent, boolean sticky, int maxManifestSdk, String[] permissions, String[] excludedPackages) {
+        long id = android.os.Binder.clearCallingIdentity();
+        try {
+            broadcast(null, intent, null, null, 0, null, null, permissions, null, excludedPackages, false, sticky, Process.SYSTEM_UID, Process.myPid(), 0, maxManifestSdk);
+        } finally { android.os.Binder.restoreCallingIdentity(id); }
+    }
+    static void unsticky(String action) { synchronized (LOCK) { STICKY.remove(action); } }
+
+    static String[] stoppedAtBoot;   // packages never started before this boot
+    private static boolean booted;
+    /** ActivityManagerService.finishBooting (at the first idle activity) / UserController: LOCKED_BOOT_COMPLETED and
+     *  BOOT_COMPLETED, once per boot of the machine (not of the broker). */
+    static synchronized void bootCompleted() {
+        if (booted) return;
+        booted = true;
+        Q.execute(() -> {
+            try {
+                java.nio.file.Path last = java.nio.file.Paths.get("/data/system/boot_id");
+                byte[] id = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/proc/sys/kernel/random/boot_id"));
+                if (java.nio.file.Files.exists(last) && java.util.Arrays.equals(id, java.nio.file.Files.readAllBytes(last))) return;
+                java.nio.file.Files.createDirectories(last.getParent());
+                java.nio.file.Files.write(last, id);
+            } catch (java.io.IOException e) { D.log("broker: boot id: " + e); return; }
+            for (String a : new String[] {Intent.ACTION_LOCKED_BOOT_COMPLETED, Intent.ACTION_BOOT_COMPLETED})
+                system(new Intent(a).putExtra(Intent.EXTRA_USER_HANDLE, 0).addFlags(Intent.FLAG_RECEIVER_NO_ABORT | Intent.FLAG_RECEIVER_OFFLOAD | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND),
+                        false, Integer.MAX_VALUE, new String[] {android.Manifest.permission.RECEIVE_BOOT_COMPLETED}, stoppedAtBoot);
+        });
+    }
+
     static int broadcast(IApplicationThread caller, Intent intent, String type, IIntentReceiver resultTo, int resultCode,
             String resultData, Bundle extras, String[] requiredPermissions, String[] excludedPermissions,
             String[] excludedPackages, boolean ordered, boolean sticky, int uid, int pid, int userId) {
-        intent = new Intent(intent);
+        return broadcast(caller, intent, type, resultTo, resultCode, resultData, extras, requiredPermissions, excludedPermissions,
+                excludedPackages, ordered, sticky, uid, pid, userId, Integer.MAX_VALUE);
+    }
+    /** AMS.broadcastIntentLocked: ActivityManager.BROADCAST_SUCCESS or throws as AMS. */
+    static int broadcast(IApplicationThread caller, Intent intent, String type, IIntentReceiver resultTo, int resultCode,
+            String resultData, Bundle extras, String[] requiredPermissions, String[] excludedPermissions,
+            String[] excludedPackages, boolean ordered, boolean sticky, int uid, int pid, int userId, int maxManifestSdk) {
+        intent = new Intent(intent).addFlags(Intent.FLAG_EXCLUDE_STOPPED_PACKAGES);   // "by default broadcasts do not go to stopped apps"
         Pm.Pkg k = Am.pm.forUid(uid);
         boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.myUid();
         String action = intent.getAction();
@@ -131,7 +186,7 @@ final class BroadcastQueue {
         }
         Br r = new Br();
         r.intent = intent; r.resolvedType = type; r.callerPackage = k != null ? k.name : null; r.callingUid = uid; r.callingPid = pid;
-        r.userId = userId; r.ordered = ordered; r.sticky = sticky; r.requiredPermissions = requiredPermissions;
+        r.userId = userId; r.ordered = ordered; r.maxManifestSdk = maxManifestSdk; r.requiredPermissions = requiredPermissions;
         r.excludedPermissions = excludedPermissions; r.excludedPackages = excludedPackages; r.resultTo = resultTo; r.callerApp = caller;
         r.resultCode = resultCode; r.resultData = resultData; r.resultExtras = extras;
         // registered receivers (by priority), then manifest receivers (by priority); AMS merges both by priority for
@@ -146,7 +201,10 @@ final class BroadcastQueue {
             }
         }
         if ((intent.getFlags() & Intent.FLAG_RECEIVER_REGISTERED_ONLY) == 0)
-            r.receivers.addAll(Am.pm.queryReceivers(intent, type, PackageManager.GET_SHARED_LIBRARY_FILES, userId));
+            for (ResolveInfo ri : Am.pm.queryReceivers(intent, type, PackageManager.GET_SHARED_LIBRARY_FILES, userId)) {
+                Pm.Pkg t = Am.pm.byName.get(ri.activityInfo.packageName);
+                if (intent.getComponent() != null || !intent.isExcludingStopped() || t != null && t.started) r.receivers.add(ri);
+            }
         D.log("broker: broadcast " + intent + (ordered ? " ordered" : "") + (sticky ? " sticky" : "") + " from uid " + uid + " -> "
                 + r.receivers.size() + " candidate receiver(s)");
         Q.execute(() -> dispatch(r));
@@ -169,6 +227,7 @@ final class BroadcastQueue {
         ActivityInfo ai = ((ResolveInfo) o).activityInfo;
         if (Am.checkComponentPermission(ai.permission, r.callingPid, r.callingUid, 0, ai.applicationInfo.uid, ai.exported)
                 != PackageManager.PERMISSION_GRANTED) return true;
+        if (ai.applicationInfo.targetSdkVersion > r.maxManifestSdk) return true;
         // BroadcastQueue: implicit broadcasts do not start manifest receivers of apps targeting O or later
         Intent in = r.intent;
         if (in.getComponent() == null && in.getPackage() == null && (in.getFlags() & Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND) == 0
@@ -225,6 +284,7 @@ final class BroadcastQueue {
                 }
             }
             ACTIVE.remove(r);
+            Life.changed();
             if (r.resultTo != null && r.callerApp != null) {   // final result to the sender (sendOrderedBroadcast)
                 try {
                     r.callerApp.scheduleRegisteredReceiver(r.resultTo, new Intent(r.intent), r.resultCode, r.resultData, r.resultExtras,

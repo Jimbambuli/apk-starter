@@ -128,7 +128,7 @@ final class WifiHost {
         info.setCurrentSecurityType(securityType(ap));
         if (state >= NM_DEVICE_STATE_IP_CONFIG) {
             info.setNetworkId(0);   // the one network known here is the active connection
-            HostNetwork.State s = Connectivity.self == null ? null : Connectivity.self.cur;
+            HostNetwork.State s = Connectivity.service().host();
             if (s != null && "wifi".equals(s.transport)) {
                 info.setMeteredHint(s.metered);
                 for (String[] a : s.addrs) if (a[0].indexOf(':') < 0)

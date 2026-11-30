@@ -1,0 +1,57 @@
+#!/usr/bin/python3 -I
+"""What the broker has loaded while a simple app runs, against the list below (modules.sh, run on the app's session bus).
+usage: modcheck.py OUTDIR APPLOG   (gui.sh's WEGC_GUI_DRIVE); prints FAIL lines for anything not listed
+A module of the broker opens nothing before it is used: no library, thread, process or D-Bus connection."""
+import os, re, sys, time
+from gi.repository import Gio, GLib
+
+out = sys.argv[1]
+SERVICES = {'platform_compat', 'connectivity'}   # made on demand for the app (every app asks connectivity for the proxy)
+LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl'}   # our own libraries in the broker
+NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc_camsvc')
+THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',
+           'FileObserver', 'process reaper', 'process-launche', 'zygote-cmd', 'zygote-10140', 'zygote-idle', 'broadcast'}
+# what still starts with the broker and is to become a module
+LIBS |= {'libwegc_input'}; THREADS |= {'InputReader', 'notifications'}
+PROCS = set()   # helper processes (the app's sandbox apart)
+
+run = open(out + '/broker.log', errors='replace').read()
+vm = int(re.search(r'broker pid (\d+)', run).group(1))
+time.sleep(2)
+bad = []
+made = set(re.findall(r'broker: service (\S+) created', run))
+print('services', sorted(made))
+bad += ['service ' + s for s in sorted(made - SERVICES)]
+libs = {os.path.basename(l.split()[-1]) for l in open('/proc/%d/maps' % vm) if '.so' in l}
+own = {l.split('.so')[0] for l in libs if l.startswith(('libwegc', 'libprobe'))}
+print('own libraries', sorted(own), 'all', len(libs))
+bad += ['library ' + l for l in sorted(own - LIBS)] + ['library ' + l for l in sorted(libs) if l.startswith(NOLIBS)]
+th = [open('/proc/%d/task/%s/comm' % (vm, t)).read().strip() for t in os.listdir('/proc/%d/task' % vm)]
+print('threads', len(th), sorted(set(th)))
+bad += ['thread ' + t for t in sorted(set(th)) if t not in THREADS and not re.match(r'(binder|rpc|Thread-)', t) ]
+bad += ['thread ' + t for t in sorted(set(th)) if t.startswith('rpc-accept-') and t != 'rpc-accept-2000']
+kids = {}
+for p in filter(str.isdigit, os.listdir('/proc')):
+    try:
+        if int(re.search(r'^PPid:\s+(\d+)', open('/proc/%s/status' % p).read(), re.M).group(1)) == vm:
+            kids[int(p)] = open('/proc/%s/cmdline' % p).read().replace('\0', ' ')
+    except OSError: pass
+print('children', [c[:60] for c in kids.values()])
+bad += ['process ' + c[:80] for c in kids.values() if c.split()[0].split('/')[-1] not in PROCS and 'box.sh zygote' not in c and not c.startswith(('bwrap', '/usr/bin/bwrap')) and 'spawn' not in c.split()[0]]
+for name, kind in (('session', Gio.BusType.SESSION), ('system', Gio.BusType.SYSTEM)):
+    try: c = Gio.bus_get_sync(kind, None)
+    except GLib.Error as e: print(name, 'bus:', e.message); continue
+    call = lambda m, a, t: c.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', m, a, GLib.VariantType(t), 0, 2000, None)
+    n = 0
+    for b in call('ListNames', None, '(as)')[0]:
+        if not b.startswith(':'): continue
+        try:
+            if call('GetConnectionUnixProcessID', GLib.Variant('(s)', (b,)), '(u)')[0] in {vm, *kids}: n += 1
+        except GLib.Error: pass
+    print(name, 'bus connections', n)
+    if n: bad.append('%d %s bus connection(s)' % (n, name))
+socks = sorted(os.listdir(out + '/run/b/sock'))
+print('sockets', socks)
+bad += ['socket ' + s for s in socks if s not in ('shell.sock', '10140.sock')]
+for b in bad: print('FAIL', b)
+print('modules', 'FAILED' if bad else 'ok')

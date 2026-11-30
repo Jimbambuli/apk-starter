@@ -8,8 +8,11 @@ final class Rpc {
      */
     static native android.os.IBinder connect(String socketPath, int peerUid, int incomingThreads);
     /**
-     * Serves root (a Java Binder) on the socket with up to maxThreads threads per session; blocks. Every caller on
-     * this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid (SO_PEERCRED).
+     * Serves root (a Java Binder) on the socket with up to maxThreads threads per session; listens when it returns (false:
+     * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid
+     * (SO_PEERCRED).
      */
-    static native void serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
+    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
+    /** Ends serving: the socket is gone when it returns, its sessions end. */
+    static native void stop(String socketPath);
 }

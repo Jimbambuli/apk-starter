@@ -49,6 +49,9 @@ final class PendingIntents {
         final Key key; final int uid; boolean canceled;
         final java.util.List<com.android.internal.os.IResultReceiver> cancelListeners = new java.util.ArrayList<>();
         Pir(Key k, int uid) { key = k; this.uid = uid; }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
         /** IIntentSender.send (oneway; IntentSender.sendIntent). */
         @Override public void send(int code, Intent intent, String resolvedType, IBinder allowlistToken, IIntentReceiver finishedReceiver,
                 String requiredPermission, Bundle options) {

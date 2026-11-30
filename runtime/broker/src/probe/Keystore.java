@@ -562,6 +562,9 @@ final class Keystore extends IKeystoreService.Stub {
     // ---- IKeystoreOperation ----
     abstract static class Op extends IKeystoreOperation.Stub {
         int uid; boolean done;
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
         @Override public int getInterfaceVersion() { return IKeystoreOperation.VERSION; }
         @Override public String getInterfaceHash() { return IKeystoreOperation.HASH; }
         void check() {

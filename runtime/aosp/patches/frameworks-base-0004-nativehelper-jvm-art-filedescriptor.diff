@@ -1,8 +1,6 @@
-diff --git a/libs/nativehelper_jvm/JniConstants.c b/libs/nativehelper_jvm/JniConstants.c
-index ca58f61..7186bab 100644
 --- a/libs/nativehelper_jvm/JniConstants.c
 +++ b/libs/nativehelper_jvm/JniConstants.c
-@@ -110,6 +110,11 @@ static jfieldID FindField(JNIEnv* env, jclass cls,
+@@ -110,12 +110,17 @@
      } else {
          field = (*env)->GetFieldID(env, cls, name, signature);
      }
@@ -14,3 +12,10 @@ index ca58f61..7186bab 100644
      LOG_ALWAYS_FATAL_IF(field == NULL, "Field not found: %s:%s", name, signature);
      return field;
  }
+ 
+ static pthread_once_t g_initialized = PTHREAD_ONCE_INIT;
+-static JNIEnv* g_init_env;
++static __thread JNIEnv* g_init_env;  // per thread: two threads may come here at once, the one in pthread_once must not use the other's
+ 
+ static void InitializeConstants() {
+     // Initialize cached classes.

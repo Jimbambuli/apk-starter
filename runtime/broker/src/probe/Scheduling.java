@@ -11,8 +11,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 
 /** AlarmManager ("alarm") and AppWidgetService ("appwidget") of the broker (JobScheduler: Jobs). */
 final class Scheduling {
@@ -31,16 +29,21 @@ final class Scheduling {
     /**
      * AlarmManagerService: alarms fire their PendingIntent (as its creator, EXTRA_ALARM_COUNT) or IAlarmListener at the
      * trigger time (RTC: wall clock, ELAPSED: since boot), repeating ones again after their interval. Batching/windows,
-     * doze and wake-ups are not modelled (the desktop does not suspend the broker); exact alarms need USE_EXACT_ALARM or a
+     * doze and wake-ups are not modelled (an alarm due while the desktop was suspended fires when it resumes, Clock); exact alarms need USE_EXACT_ALARM or a
      * requested SCHEDULE_EXACT_ALARM (its app op is taken as allowed).
      */
     static final class Alarms extends android.app.IAlarmManager.Stub {
         static final class Alarm {
             String pkg; int type; long when, interval; PendingIntent op; android.app.IAlarmListener listener;
-            AlarmManager.AlarmClockInfo clock; ScheduledFuture<?> f; int count;
+            AlarmManager.AlarmClockInfo clock; Clock.Timer f; int count, pid;   // pid: the listener's process
         }
         final List<Alarm> alarms = new ArrayList<>();
-        Alarms() { super(Broker.ENF); }
+        Alarms() {
+            super(Broker.ENF);
+            Broker.PENDING.add(() -> { synchronized (this) { return alarms.stream().anyMatch(a -> Broker.pm.byName.containsKey(a.pkg)); } });
+            // AlarmManagerService.mListenerDeathRecipient
+            Broker.ON_PROCESS_DIED.add((uid, pid, last) -> { synchronized (this) { alarms.removeIf(a -> { boolean m = a.listener != null && a.pid == pid; if (m) a.f.cancel(); return m; }); } });
+        }
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -58,22 +61,24 @@ final class Scheduling {
             synchronized (this) {
                 remove(op, listener);
                 Alarm a = new Alarm();
-                a.pkg = pkg; a.type = type; a.when = when; a.interval = interval; a.op = op; a.listener = listener; a.clock = clock;
+                a.pkg = pkg; a.type = type; a.when = when; a.interval = interval; a.op = op; a.listener = listener; a.clock = clock; a.pid = Binder.getCallingPid();
                 alarms.add(a);
                 arm(a);
                 D.log("broker: alarm of " + pkg + " type " + type + " in " + (a.when - now(type)) + " ms" + (interval > 0 ? " every " + interval + " ms" : ""));
             }
         }
         static long now(int type) {
-            return type == AlarmManager.RTC || type == AlarmManager.RTC_WAKEUP ? System.currentTimeMillis() : SystemClock.elapsedRealtime();
+            return rtc(type) ? System.currentTimeMillis() : SystemClock.elapsedRealtime();
         }
-        void arm(Alarm a) { a.f = TIMER.schedule(() -> fire(a), Math.max(0, a.when - now(a.type)), TimeUnit.MILLISECONDS); }
+        void arm(Alarm a) { a.f = Clock.at(rtc(a.type), a.when, () -> fire(a)); }
+        static boolean rtc(int type) { return type == AlarmManager.RTC || type == AlarmManager.RTC_WAKEUP; }
         void fire(Alarm a) {
             synchronized (this) {
                 if (!alarms.contains(a)) return;
                 if (a.interval > 0) { a.when += a.interval * Math.max(1, (now(a.type) - a.when) / a.interval + 1); arm(a); }
                 else alarms.remove(a);
             }
+            if (a.interval <= 0) Life.changed();
             try {
                 if (a.op != null) {
                     PendingIntents.Pir r = PendingIntents.pir(a.op.getTarget());
@@ -86,11 +91,13 @@ final class Scheduling {
                     : l != null && a.listener != null && a.listener.asBinder() == l.asBinder();
         }
         public synchronized void remove(PendingIntent op, android.app.IAlarmListener l) {
-            alarms.removeIf(a -> { boolean m = same(a, op, l); if (m) a.f.cancel(false); return m; });
+            alarms.removeIf(a -> { boolean m = same(a, op, l); if (m) a.f.cancel(); return m; });
+            Life.changed();
         }
         public synchronized void removeAll(String pkg) {
             own(pkg);
-            alarms.removeIf(a -> { boolean m = a.pkg.equals(pkg); if (m) a.f.cancel(false); return m; });
+            alarms.removeIf(a -> { boolean m = a.pkg.equals(pkg); if (m) a.f.cancel(); return m; });
+            Life.changed();
         }
         public synchronized AlarmManager.AlarmClockInfo getNextAlarmClock(int userId) {
             AlarmManager.AlarmClockInfo n = null;

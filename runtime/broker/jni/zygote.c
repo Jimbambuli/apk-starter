@@ -24,11 +24,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "seal.h"
@@ -263,4 +266,23 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait,
 JNIEXPORT void JNICALL Java_probe_Zygote_nSeal(JNIEnv* env, jclass c) {
     if (seal_seccomp() != 0) die("seccomp");
     if (seal_landlock_abi() < 1) fprintf(stderr, "zygote: isolated process without Landlock (not in this kernel): it can read what its app can\n");
+}
+
+// ---- the broker's timers and end (probe.Clock, probe.Life) ----
+
+JNIEXPORT jint JNICALL Java_probe_Clock_nTimer(JNIEnv* env, jclass c, jboolean rtc) {
+    return timerfd_create(rtc ? CLOCK_REALTIME : CLOCK_BOOTTIME, TFD_CLOEXEC | TFD_NONBLOCK);
+}
+
+JNIEXPORT void JNICALL Java_probe_Clock_nArm(JNIEnv* env, jclass c, jint fd, jboolean rtc, jlong ms) {
+    struct itimerspec t = {.it_value = {.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000}};
+    if (timerfd_settime(fd, TFD_TIMER_ABSTIME | (rtc ? TFD_TIMER_CANCEL_ON_SET : 0), &t, NULL) != 0) perror("clock: timerfd_settime");
+}
+
+JNIEXPORT jint JNICALL Java_probe_Life_nLock(JNIEnv* env, jclass c, jstring path) {
+    const char* p = (*env)->GetStringUTFChars(env, path, NULL);
+    int32_t fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); fd = -1; }
+    return fd;
 }

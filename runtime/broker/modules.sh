@@ -1,0 +1,117 @@
+#!/bin/bash
+# Broker modules and life cycle on an assembled tree:
+#   loaded  org.wegc.mod with its window (a simple app): what the broker has loaded (modcheck.py), another installed package too
+#   events  service manager answers, linkToDeath between apps, CONNECTIVITY_ACTION, BOOT_COMPLETED once per boot and not for
+#           a package never started, a process with an activity (and one it is bound to) stays
+#   end     processes without work end, an alarm keeps the broker and starts its app again, then the broker ends and leaves
+#           nothing; a command of apk-starter alone: the broker ends after it
+# usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli}
+[ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
+chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fi >> $O/summary.txt; }
+P=org.wegc.mod
+
+loaded() {
+  mkdir -p $O/noinput
+  WEGC_INPUT=$O/noinput WEGC_EXTRA="$B/mod2.apk org.wegc.mod2 10141" WEGC_GUI_DRIVE="python3 -I $B/modcheck.py" WEGC_HWUI_RENDERER=skiagl \
+    bash $B/gui.sh $T $O/loaded $B/mod.apk org.wegc.mod 10140 "" wait:3 > $O/loaded.txt 2>&1
+  cat $O/loaded/drive-extra.txt >> $O/loaded.txt 2>/dev/null
+  grep '^FAIL' $O/loaded/drive-extra.txt | sed 's/^FAIL/FAIL loaded:/' >> $O/summary.txt
+  chk "loaded" "grep -q '^modules ok' $O/loaded.txt"
+}
+
+# one broker in a headless KWin with a fake NetworkManager: run NAME, body follows on stdin ($D its directory, am CMD, has SECONDS PATTERN FILE)
+run() {
+  local D=$O/$1; mkdir -p $D/run $D/reg/$P $D/reg/${P}2 $D/home $D/xdg; chmod 700 $D/xdg
+  cp $B/mod.apk $D/reg/$P/base.apk; cp $B/mod2.apk $D/reg/${P}2/base.apk
+  printf '%s\n' "$P 10140 started" "${P}2 10141" > $D/reg/packages.conf
+  { cat <<IN
+D=$D; B=$B; export WEGC_RUN=$D/run WEGC_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
+kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
+for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
+python3 -I $B/nmfake.py $D/nm.ctl > $D/nmfake.log 2>&1 & NM=\$!
+for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
+export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
+L=$D/run/apps/$P.log L2=$D/run/apps/${P}2.log
+start() { bash $B/box.sh broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
+  for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
+am() { WEGC_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
+has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+IN
+    cat; echo 'kill $BP 2>/dev/null; wait $BP; kill $NM $KP 2>/dev/null; wait'; } > $D/inner.sh
+  nice -n 19 ionice -c3 timeout 200 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+}
+
+events() {
+  run events <<'IN'
+start broker
+am sm,net,rem; has 20 'MOD connected org.wegc.mod$' $L
+has 10 'manifest org.wegc.mod android.intent.action.BOOT' $L
+echo none > $D/nm.ctl; has 8 'MOD net change .*DISCONNECTED' $L
+echo ethernet > $D/nm.ctl; has 8 'MOD net change .*[0-9] CONNECTED' $L
+am death; has 10 'MOD disconnected' $L
+echo none > $D/nm.ctl; has 8 'manifest org.wegc.mod2 android.net' $L2
+sleep 36
+kill $BP; wait $BP
+start broker2; am none; has 10 'cmd none' $L; sleep 3
+IN
+  local L=$O/events/run/apps/$P.log L2=$O/events/run/apps/${P}2.log BL=$O/events/broker.log
+  chk "unimplemented service manager calls are answered" "[ \$(grep -c 'MOD sm .*UnsupportedOperationException' $L) -ge 4 ]"
+  chk "no such service: null" "grep -q 'MOD sm none null' $L"
+  chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
+  chk "first use by many threads: one object" "grep -q 'MOD sm race objects 1$' $L"
+  chk "linkToDeath between apps" "grep -q 'MOD binderDied alive false' $L"
+  chk "onServiceDisconnected" "grep -q 'MOD disconnected org.wegc.mod2' $L"
+  chk "CONNECTIVITY_ACTION sticky" "grep -q 'MOD net sticky type 9 CONNECTED none false' $L"
+  chk "CONNECTIVITY_ACTION lost" "grep -q 'MOD net change type 9 DISCONNECTED none true' $L"
+  chk "CONNECTIVITY_ACTION back" "grep -q 'MOD net change type 9 CONNECTED none false' $L"
+  chk "CONNECTIVITY_ACTION in the manifest only up to API 23" "grep -q 'manifest org.wegc.mod2 android.net' $L2 && ! grep -q 'manifest org.wegc.mod android.net' $L"
+  chk "LOCKED_BOOT_COMPLETED, BOOT_COMPLETED" "grep -o 'manifest org.wegc.mod android.intent.action.*BOOT_COMPLETED' $L | head -2 | tr '\n' ' ' | grep -q 'LOCKED_BOOT_COMPLETED .*action.BOOT_COMPLETED'"
+  chk "once per boot" "[ \$(grep -c 'manifest org.wegc.mod android.intent.action.BOOT' $L) = 1 ]"
+  chk "not for a package never started" "! grep -q 'manifest org.wegc.mod2 .*BOOT' $L2"
+  chk "a process with an activity, and one bound by it, stay" "! grep -qE 'process org.wegc.mod(:rem)? pid .* ended' $BL"
+  chk "the broker survived" "! grep -qi 'FATAL\|abort' $BL && grep -q 'broker: serving /' $O/events/broker2.log && grep -c 'cmd ' $L | grep -q 3"
+}
+
+end() {
+  run end <<'IN'
+start broker
+am bind,alarm,finish; has 10 'MOD connected' $L
+has 60 'alarm fired rtc' $L; echo "alarm $?"
+for i in $(seq 700); do kill -0 $BP 2>/dev/null || break; sleep 0.1; done
+kill -0 $BP 2>/dev/null && echo "broker still runs" || { wait $BP; echo "broker ended rc $?"; }
+pgrep -af "$D/" | grep -v "inner.sh\|nmfake\|nm.ctl\|dbus\|pgrep\|kwin" | sed 's/^/left process /'
+find $D/run/sock $D/run/zyg $D/run/pulse $D/xdg -mindepth 1 2>/dev/null | grep -v '/xdg/wegc\(.lock\)\?$\|/dbus\|/bus$\|/xdg/[^/]*kwin\|ICE' | sed 's/^/left file /'
+grep -F "$D/" /proc/self/mountinfo | sed 's/^/left mount /'
+IN
+  local BL=$O/end/broker.log L=$O/end/run/apps/$P.log
+  chk "a process without work ends" "[ \$(grep -c 'process org.wegc.mod pid .* ended' $BL) = 2 ]"
+  chk "what only such a process is bound to ends" "grep -q 'process org.wegc.mod2 pid .* ended' $BL"
+  chk "the zygotes end" "[ \$(grep -c 'zygote of .* ended (exit 0)' $BL) -ge 3 ]"
+  chk "alarms keep the broker and start the app" "grep -q 'alarm fired null' $L && grep -q 'alarm fired rtc' $L && [ \$(grep -c 'zygote of org.wegc.mod uid .* launched' $BL) = 2 ]"
+  chk "the broker ends" "grep -q 'broker ended rc 0' $O/end/out.txt"
+  chk "nothing is left" "! grep -q '^left' $O/end/out.txt"
+}
+
+cli() {
+  local D=$O/cli; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
+  cat > $D/inner.sh <<IN
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=/nonexistent
+unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER
+bash $B/apk-starter list > $D/list.txt 2>&1; t=\$(date +%s)
+while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done
+echo "ended after \$((\$(date +%s) - t)) s"
+ls $D/w/run/sock | sed 's/^/left /'
+bash $B/apk-starter list > $D/list2.txt 2>&1; echo "again rc \$?"; bash $B/apk-starter stop
+IN
+  timeout 100 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+  chk "the broker ends after a command" "grep -qE 'ended after ([89]|1[0-9]) s' $D/out.txt && ! grep -q '^left' $D/out.txt"
+  chk "and starts again" "grep -q 'again rc 0' $D/out.txt && cmp -s $D/list.txt $D/list2.txt"
+}
+
+for p in $PARTS; do $p & done; wait
+cat $O/summary.txt
+! grep -q '^FAIL' $O/summary.txt
