@@ -1,5 +1,5 @@
-"""make-appdir.py APPDIR SOURCE BUILD_ID: turn the native build installed in APPDIR/usr/lib/apk-starter (build.sh) into
-the AppDir of the AppImage, on Debian 13 (x86_64), with the files of this system:
+"""make-appdir.py [--self-contained] APPDIR SOURCE BUILD_ID: turn the native build installed in APPDIR/usr/lib/apk-starter (build.sh) into
+the AppDir of the AppImage, on Debian 13 (x86_64, aarch64), with the files of this system:
 - Python (interpreter, standard library, PyGObject) and the typelibs, squashfuse, GIO's TLS module, GdkPixbuf's loaders, GSettings
   schemas, the Adwaita icon theme, WebKitGTK's helper processes;
 - every library these and the native build need, except those of the host (excludelist), into APPDIR/usr/lib, with
@@ -7,7 +7,11 @@ the AppDir of the AppImage, on Debian 13 (x86_64), with the files of this system
 - RUNPATHs into the build prefix become $ORIGIN-relative (the AppImage is mounted somewhere else on every start);
 - WebKitGTK's compiled-in directory of its helper processes, which no variable changes, becomes ././/lib/... (same
   length), relative to <AppDir>/usr, the working directory apprun.py sets;
-- AppRun, apprun.py, desktop entry and icon at the top."""
+- AppRun, apprun.py, desktop entry and icon at the top.
+--self-contained: for systems without a glibc (musl: Alpine, postmarketOS). Nothing comes from the host: the C library,
+Mesa, the sound and font libraries with their modules and configuration are in the AppDir too, at Debian's places, and
+apprun.py starts the starter with the bundled bubblewrap in a file system whose /usr is the AppDir's. So the paths
+compiled in stay as they are."""
 import fnmatch
 import os
 import re
@@ -19,10 +23,20 @@ from pathlib import Path
 
 PREFIX = "/usr/lib/apk-starter"
 APP_ID = "io.github.Jimbambuli.ApkStarter"
-MULTIARCH = "/usr/lib/x86_64-linux-gnu"
+MULTIARCH = "/usr/lib/" + sysconfig.get_config_var("MULTIARCH")
 WEBKIT_OLD = f"{MULTIARCH}/webkitgtk-6.0".encode()
 WEBKIT_NEW = b"././" + WEBKIT_OLD[len(b"/usr"):]       # ././/lib/...: same length, relative to <AppDir>/usr
 assert len(WEBKIT_NEW) == len(WEBKIT_OLD)
+# --self-contained: these Debian packages are in the AppDir as a whole (without documentation): what programs load by
+# themselves, so that ldd does not show it, or read. coreutils, dash, grep, sed: for apps that run shell commands.
+WHOLE_PACKAGES = """libc6 libc-bin tzdata bubblewrap dash coreutils grep sed
+ libegl1 libegl-mesa0 libgl1 libgles2 libglx0 libglx-mesa0 libglvnd0 libgbm1 libgl1-mesa-dri mesa-libgallium
+ mesa-vulkan-drivers libvulkan1 libdrm-common
+ libasound2-data libasound2-plugins libpulse0 libpipewire-0.3-common libpipewire-0.3-modules libspa-0.2-modules
+ fontconfig-config fonts-dejavu-core""".split()
+# the locales of the starter's languages (glibc finds no translations in an unknown locale)
+LOCALES = """de_AT de_CH de_DE en_GB en_US es_ES fr_CH fr_FR it_CH it_IT ja_JP ko_KR nl_NL pl_PL pt_BR pt_PT ru_RU
+ tr_TR uk_UA zh_CN zh_TW cs_CZ sv_SE""".split()
 NOT_ELF = (".oat", ".odex", ".vdex", ".art", ".py", ".pyc", ".jar", ".apk", ".typelib")
 
 
@@ -57,7 +71,7 @@ def runtime_files(a: Path) -> None:
     copy(sysconfig.get_path("stdlib"), a / f"usr/lib/{ver}")
     copy("/usr/lib/python3/dist-packages/gi", a / "usr/lib/python3/dist-packages/gi")
     copy(f"{MULTIARCH}/girepository-1.0", a / "usr/lib/girepository-1.0")
-    copy(f"{MULTIARCH}/webkitgtk-6.0", a / f"usr/lib/x86_64-linux-gnu/webkitgtk-6.0")
+    copy(f"{MULTIARCH}/webkitgtk-6.0", a / f"{MULTIARCH[1:]}/webkitgtk-6.0")
     copy(f"{MULTIARCH}/gio/modules/libgiognutls.so", a / "usr/lib/gio/modules/libgiognutls.so")
     loaders = a / "usr/lib/gdk-pixbuf-2.0/loaders"
     for f in Path(f"{MULTIARCH}/gdk-pixbuf-2.0/2.10.0/loaders").glob("*.so"):
@@ -112,13 +126,13 @@ def bundle_libraries(a: Path, patterns: list[str]) -> list[str]:
     return sorted(set(seen.values()))
 
 
-def copyrights(a: Path, sources: list[str]) -> None:
+def copyrights(a: Path, sources: list[str], packages: list[str] = ()) -> None:
     """The Debian copyright file of each package a bundled file comes from."""
     files = sources + [f"/usr/bin/python{sys.version_info[0]}.{sys.version_info[1]}",
                        "/usr/lib/python3/dist-packages/gi/__init__.py", f"{MULTIARCH}/gio/modules/libgiognutls.so",
                        f"{MULTIARCH}/webkitgtk-6.0", f"{MULTIARCH}/gdk-pixbuf-2.0/2.10.0/loaders",
                        "/usr/share/icons/Adwaita/index.theme", "/usr/bin/squashfuse", "/usr/share/glib-2.0/schemas/org.gtk.gtk4.Settings.FileChooser.gschema.xml"]
-    pkgs = set()
+    pkgs = set(packages)
     for f in files:
         r = subprocess.run(["dpkg", "-S", f], capture_output=True, text=True)
         if r.returncode == 0:
@@ -150,8 +164,9 @@ def relative_rpaths(a: Path) -> None:
 def squashfuse_libs(a: Path) -> None:
     """The bundled libraries squashfuse needs: apprun.py copies them with it out of the AppImage."""
     out = subprocess.run(["ldd", a / "usr/bin/squashfuse"], capture_output=True, text=True,
-                         env=dict(os.environ, LD_LIBRARY_PATH=str(a / "usr/lib"))).stdout
-    names = sorted(m[1] for m in re.finditer(r"^\s*(\S+) => (\S+)", out, re.M) if m[2].startswith(str(a)))
+                         env=dict(os.environ, LD_LIBRARY_PATH=f"{a}/usr/lib:{a}{MULTIARCH}")).stdout
+    names = sorted(m[2] for m in re.finditer(r"^\s*(\S+) => (\S+)", out, re.M) if m[2].startswith(str(a)))
+    names = [os.path.relpath(n, a / "usr/lib") for n in names]
     (a / "usr/lib/squashfuse.libs").write_text("\n".join(names) + "\n", encoding="utf-8")
     log(f"squashfuse needs from the AppImage: {' '.join(names)}")
 
@@ -186,15 +201,61 @@ def top_files(a: Path, src: Path, build_id: str) -> None:
     (a / "usr/share/apk-starter-appimage.id").write_text(build_id + "\n", encoding="utf-8")
 
 
+def whole_packages(a: Path) -> None:
+    for pkg in WHOLE_PACKAGES:
+        for line in subprocess.run(["dpkg", "-L", pkg], capture_output=True, text=True, check=True).stdout.splitlines():
+            f = Path(line)
+            if f.is_dir() or not line.startswith(("/usr/", "/etc/", "/lib", "/bin/", "/sbin/")) or \
+                    line.startswith(("/usr/share/doc", "/usr/share/man", "/usr/share/lintian", "/usr/share/locale",
+                                     "/etc/apparmor", "/etc/default", "/etc/ld.so")):
+                continue
+            # /lib, /bin, /sbin are links into /usr
+            dst = a / os.path.realpath(f.parent).lstrip("/") / f.name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.is_symlink() and not dst.exists():
+                shutil.copy2(f, dst, follow_symlinks=False)
+    log(f"{len(WHOLE_PACKAGES)} whole packages")
+    (a / "usr/lib/locale").mkdir(parents=True, exist_ok=True)
+    for loc in LOCALES:
+        subprocess.run(["localedef", f"--prefix={a}", "-i", loc, "-f", "UTF-8", f"{loc}.UTF-8"], check=True)
+    for path, text in (("etc/nsswitch.conf", "passwd: files\ngroup: files\nhosts: files dns\n"),
+                       ("etc/asound.conf", "pcm.!default { type pulse }\nctl.!default { type pulse }\n")):
+        (a / path).write_text(text, encoding="utf-8")
+    # what apprun.py mounts the host's over must exist
+    (a / "usr/share/fonts").mkdir(parents=True, exist_ok=True)
+    nested = a / "usr/bin/apk-starter-appimage"
+    nested.write_text('#!/bin/sh\nexec /usr/bin/python3 -I /apprun.py "$@"\n', encoding="utf-8")
+    nested.chmod(0o755)
+
+
+def loader(a: Path) -> None:
+    """The dynamic loader's place in the AppDir: AppRun and apprun.py start programs with it outside of the mount
+    namespace. Its presence says that this is the self-contained AppImage."""
+    interp = subprocess.run(["patchelf", "--print-interpreter", a / "usr/bin/python3"], capture_output=True, text=True,
+                            check=True).stdout.strip()
+    real = os.path.realpath(interp).lstrip("/")
+    (a / "usr/share/apk-starter-loader").write_text(f"{real} usr/lib {MULTIARCH[1:]}\n", encoding="utf-8")
+    with open(a / "usr/lib/squashfuse.libs", "a", encoding="utf-8") as f:
+        f.write(os.path.relpath(real, "usr/lib") + "\n")
+
+
 def main() -> None:
-    a, src, build_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    argv = [x for x in sys.argv[1:] if x != "--self-contained"]
+    contained = len(argv) < len(sys.argv) - 1
+    a, src, build_id = Path(argv[0]), Path(argv[1]), argv[2]
     patterns = [line.strip() for line in (src / "packaging/appimage/excludelist").read_text().splitlines()
                 if line.strip() and not line.startswith("#")]
     runtime_files(a)
-    relative_rpaths(a)
-    copyrights(a, bundle_libraries(a, patterns))
-    squashfuse_libs(a)
-    webkit_dir(a)
+    if contained:
+        whole_packages(a)
+        copyrights(a, bundle_libraries(a, []), WHOLE_PACKAGES)
+        squashfuse_libs(a)
+        loader(a)
+    else:
+        relative_rpaths(a)
+        copyrights(a, bundle_libraries(a, patterns))
+        squashfuse_libs(a)
+        webkit_dir(a)
     top_files(a, src, build_id)
 
 
