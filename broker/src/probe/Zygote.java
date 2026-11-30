@@ -141,9 +141,9 @@ final class Zygote {
         return z;
     }
     static void connect(Z z, String d, long t0) throws java.io.IOException {
-        for (int i = 0; i < 600 && z.fd < 0 && z.process.isAlive(); i++) {
+        for (int i = 0; i < 3000 && z.fd < 0 && z.process.isAlive(); i++) {
             if (new File(d + "/cmd.sock").exists()) z.fd = nConnect(d + "/cmd.sock");
-            if (z.fd < 0) try { Thread.sleep(10); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+            if (z.fd < 0) try { Thread.sleep(2); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
         }
         if (z.fd < 0) { z.process.destroyForcibly(); throw new java.io.IOException("zygote of " + z.pkg + " did not start"); }
         D.log("broker: zygote of " + z.pkg + " uid " + z.uid + " pid " + z.pid + " ready in " + D.ms(t0) + " ms");
