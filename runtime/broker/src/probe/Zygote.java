@@ -184,6 +184,17 @@ final class Zygote {
         catch (java.io.IOException e) { gone(z); throw e; }
         return z;
     }
+    /** An app that is about to be started: its zygote meanwhile. Not one without code: that is verified first (Dexopt.starting). */
+    static void expect(Pm.Pkg pkg) {
+        if (!Dexopt.hasCode(pkg)) return;
+        Am.LAUNCHER.execute(() -> {
+            try {
+                Z z = of(pkg);
+                synchronized (BY_UID) { z.starting--; }
+                IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.io.IOException e) { D.log("broker: " + e); }
+        });
+    }
     private static void start(Z z, Pm.Pkg pkg) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
         new File(d + "/iso").mkdirs();

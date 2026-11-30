@@ -12,6 +12,7 @@
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
 #   dev      fingerprint, NFC and telephony with fakes, likewise (broker/dev.sh)
 #   menu     desktop entries through the DynamicLauncher portal (a fake one), the command line of 0.9.5 (menu.sh)
+#   sign     whose APKs are verified when (broker/signtest.sh)
 #   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
@@ -39,6 +40,7 @@ for c in "$@"; do case $c in
   camera) bash $F/camera.sh $T $O/camera > $O/camera.txt 2>&1; res $? camera;;
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
   menu) bash $F/menu.sh $T $O/menu > $O/menu.txt 2>&1; res $? menu;;
+  sign) bash $F/sign.sh $T $O/sign > $O/sign.txt 2>&1; res $? sign;;
   bt) bash $G/bt.sh $T $O/bt > $O/bt.txt 2>&1; res $? bt;;
   dev) bash $G/dev.sh $T $O/dev > $O/dev.txt 2>&1; res $? dev;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;

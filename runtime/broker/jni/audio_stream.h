@@ -1,6 +1,6 @@
 /*
  * Sound streams of an app process on the desktop's sound server (PulseAudio protocol; PipeWire's pipewire-pulse), shared
- * by the AudioTrack/AudioRecord/MediaPlayer natives (audio_jni.c) and AAudio (aaudio.c): one threaded main loop and
+ * by the AudioTrack/AudioRecord (audio_jni.c), MediaPlayer (player_jni.c) and AAudio (aaudio.c): one threaded main loop and
  * context per library, streams start corked (AudioTrack/AAudio start them), blocking writes wait for room, positions
  * are frames written minus the server's latency. Included once per library (static functions).
  */

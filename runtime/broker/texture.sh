@@ -6,6 +6,7 @@
 # usage: texture.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{app.log,summary.txt,shot.png,gl.mp4}
 #   TEX_PERF=1: instead 1080p60 H.264 on a SurfaceView and on a TextureView (lines "TEX perf" in app.log)
 T=$(readlink -f $1); O=$2
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)

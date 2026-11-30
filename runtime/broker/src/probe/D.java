@@ -81,6 +81,15 @@ public final class D {
     /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
     static final String SOCK = "/run/wegc/broker.sock";
 
+    /** The shell client of the command that started the broker (apk-starter): until that one listens, or failed. */
+    static void await() throws InterruptedException {
+        if (System.getenv("WEGC_WAIT") == null) return;
+        for (int i = 0; i < 6000 && !new java.io.File(SOCK).exists(); i++) {
+            if (new java.io.File("/data/failed").exists()) System.exit(1);
+            Thread.sleep(5);
+        }
+    }
+
     static android.os.IServiceManager brokerSm;
     static void connect(int incomingThreads) throws Throwable {
         long tc = System.nanoTime();
@@ -116,18 +125,23 @@ public final class D {
 
     /** What every app process loads before it connects: in the app's zygote, before the fork, as ZygoteInit.preload. */
     static void appPreload() {
-        // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
-        try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
-        // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
-        try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
+        // AudioSystem's natives, and what loads those of AudioTrack/AudioRecord, MediaPlayer and the codecs on first use (audio_sys.c)
+        try { System.loadLibrary("wegc_audiosys"); } catch (Throwable e) { log("app: no audio: " + e); }
         Camera1.install();   // android.hardware.Camera's natives
         // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
+    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media), when an app first uses one (called by audio_sys.c). */
+    static void load(String lib) {
+        long t = System.nanoTime();
+        System.loadLibrary(lib);
+        log("app: lib" + lib + " on first use (" + (System.nanoTime() - t) / 1000 + " us)");
+    }
+
     private static boolean recorder;
     /** Camera stream and MediaRecorder (libwegc_camera), when an app first uses either (called by MediaRecorder's native_init
-     *  in audio_jni.c too). */
+     *     *  in audio_sys.c too). */
     static synchronized void recorder() {
         if (recorder) return;
         recorder = true;
@@ -163,7 +177,7 @@ public final class D {
 
     /**
      * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
-     *        | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
+     *        | D fonts FILE (the system font map; FontMap) | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -177,8 +191,14 @@ public final class D {
             app(seq, System.nanoTime());
             return;
         }
+        if (a[0].equals("fonts")) {   // box.sh bootimage
+            init(false);
+            FontMap.make(a[1]);
+            System.exit(0);
+        }
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
             init(true);
+            await();
             connect(1);   // one thread for the broker's calls back (install/uninstall results)
             int rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
             System.exit(rc);

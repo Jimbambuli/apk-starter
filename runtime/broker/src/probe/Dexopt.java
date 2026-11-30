@@ -209,6 +209,7 @@ final class Dexopt {
         synchronized (QUEUE) { WANTED.remove(k.name); }
     }
 
+    static boolean hasCode(Pm.Pkg k) { return image && state(k) != null; }
     /** A process of the package is about to start: the rest stops for a moment; code that is missing is verified first. */
     static void starting(Pm.Pkg k, Runnable then) {
         lastStart = android.os.SystemClock.uptimeMillis();
@@ -225,6 +226,7 @@ final class Dexopt {
         }, "dexopt-start").start();
     }
 
+    static boolean startedLately() { return !Am.STARTING.isEmpty() || android.os.SystemClock.uptimeMillis() - lastStart < START_MS; }
     private static int run(String pkg, String... a) throws IOException { return run(pkg, List.of(a), List.of()); }
     /** One dex2oat (box.sh), stopped while apps start unless it is for that start: its exit code. */
     private static int run(String pkg, List<String> a, List<String> more) throws IOException {
@@ -238,7 +240,7 @@ final class Dexopt {
         try {
             boolean paused = false;
             while (!p.waitFor(200, TimeUnit.MILLISECONDS)) {
-                boolean busy = !now && (!Am.STARTING.isEmpty() || android.os.SystemClock.uptimeMillis() - lastStart < START_MS);
+                boolean busy = !now && startedLately();
                 if (busy != paused) { try { ctl.write(busy ? 'p' : 'c'); ctl.flush(); } catch (IOException e) { } paused = busy; }   // it just ended
             }
         } catch (InterruptedException e) { return -1; }

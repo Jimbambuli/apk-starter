@@ -10,24 +10,26 @@
 # Separation between apps rests on the mount, pid and net namespaces and Flatpak's seccomp, not on uids (all processes
 # have the user's uid), as in Flatpak itself.
 # descriptors that bwrap leaves open in a sub-sandbox (--expose-pids: /run/.userns): not for the app
+[ -z "$IN" ] || echo >&200   # it began (spawn --retry)
 [ -n "$IN" ] && [ $role != dexopt ] && for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 5 ] && [ $n != 6 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done
 ln -sfn $W/root/system /system; ln -sfn $W/root/apex /apex   # /system with Digitalis' fixed paths, AOSP CA store (manifest)
 # The portal (flatpak-portal.c) numbers the descriptors it adds (exposed paths) from the highest one forwarded upwards, over
 # others it has meanwhile opened there (its --env-fd: "Not an open file descriptor", depending on what else it has open);
-# with a high one forwarded too, they cannot meet.
+# with a high one forwarded too, they cannot meet. It is the one on which the sandbox says that it began (jni/spawn.c --retry)
 HIGH=--forward-fd=200
 # spawn SOCK CTL FLAG... : this role again in a portal sub-sandbox (jni/spawn.c: fd 5, fd 6; dies with the broker)
 spawn() {
-  local sock=$1 ctl=$2 v; shift 2; exec 200< /dev/null
-  local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 $HIGH "$@")
+  local sock=$1 ctl=$2 v; shift 2
+  local fs=(--sandbox --watch-bus --expose-pids $HIGH "$@")
+  [ $sock != - ] && fs+=(--forward-fd=5)
   [ $ctl != - ] && fs+=(--forward-fd=6)
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
-  exec $B/spawn $sock $ctl flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
+  exec $B/spawn $sock $ctl --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
 }
 WV=com.android.webview
 case $role in
   # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
-  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
+  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/shell $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
     # what every app reads, under one path (ro: the idmaps, the boot image)
     mkdir -p $R/ro/resource-cache; [ -L $R/broker/resource-cache ] || [ ! -d $R/broker/resource-cache ] || find $R/broker/resource-cache -xdev -depth -delete
@@ -41,8 +43,8 @@ case $role in
   # the shell client in its own sub-sandbox too: the broker's sandbox root (its /data) is shared by every process
   # started in the same Flatpak instance (apk-starter runs it there)
   am) GCP=
-    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn $R/sock/shell.sock - --no-network --sandbox-expose-path=$R/shell ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi
-    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
+    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn - - --no-network --sandbox-expose-path=$R/shell ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi
+    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /data/broker.sock /run/wegc/broker.sock
     export WEGC_UID=2000 LD_PRELOAD=$B/libwegcuid.so; args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg v=$R/view/$1
     if [ -z "$IN" ]; then ARGV=("$@")
@@ -93,7 +95,7 @@ case $role in
     if [ -z "$IN" ]; then
       for i in "${FDS[@]}"; do fs+=(--forward-fd=$i); done
       for v in $(compgen -e | grep '^WEGC_'); do fs+=("--env=$v=${!v}"); done
-      exec 200< /dev/null flatpak-spawn --sandbox --watch-bus --no-network $HIGH "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
+      exec $B/spawn - - --retry flatpak-spawn --sandbox --watch-bus --no-network $HIGH "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
     fi
     mkdir -p /run/wegc; ln -sfn $t $BI; exec 200<&-
     exec env -i "${DENV[@]}" $B/dexrun $mode "${DEX[@]}";;
