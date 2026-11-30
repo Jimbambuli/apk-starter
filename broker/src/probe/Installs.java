@@ -55,7 +55,10 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
                 r.run();
             }, "package-installer"));
 
-    Installs(Pm pm) { super(Broker.ENF); this.pm = pm; }
+    Installs(Pm pm) {
+        super(Broker.ENF); this.pm = pm;
+        Broker.PENDING.add(() -> sessions.values().stream().anyMatch(s -> s.committed));   // an install runs
+    }
 
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -271,7 +274,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             long now = System.currentTimeMillis();
             k.installer = installer; k.firstInstall = old != null ? old.firstInstall : now; k.lastUpdate = now;
             k.abi = params.abiOverride;
-            if (old != null) { k.runtime = old.runtime; k.priv = old.priv; }
+            if (old != null) { k.runtime = old.runtime; k.priv = old.priv; k.started = old.started; }
             try { pm.scan(k); }
             catch (Exception e) {   // not installable after all: nothing of it stays (an update: the old one is gone too)
                 delete(dest); if (old != null) { pm.unpublish(old); pm.saveConf(); }
@@ -280,7 +283,6 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             pm.publish(k);
             Broker.rt.load();   // runtime decisions kept over an update (runtime-permissions.txt)
             pm.saveConf();
-            if (old == null) Broker.serveNewUid(k.uid);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode
                     + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + " by " + installer + (old != null ? " (update)" : ""));
             Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid);
@@ -429,7 +431,6 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         delete(new File("/data/app-lib/" + name));
         delete(new File(System.getenv("WEGC_RUN") + "/apps/" + name));   // the app's data dirs (box.sh zygote)
         delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
-        new File(System.getenv("WEGC_RUN") + "/sock/" + k.uid + ".sock").delete();
         Broker.keystore.forgetUid(k.uid);
         Broker.rt.forget(name);
         DesktopEntries.removed(name);

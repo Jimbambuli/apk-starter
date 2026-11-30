@@ -5,6 +5,7 @@
 # usage: apk-starter                     the starter app
 #        apk-starter install FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
+#        (the broker ends by itself when nothing is left to do, probe.Life)
 #        apk-starter list | uninstall PACKAGE | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
@@ -47,8 +48,11 @@ seed() {
   done
 }
 
-start_broker() {
-  running && return 0
+start_broker() { exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }   # one start at a time
+start_broker_locked() {
+  exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
+  for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && return 0; sleep 0.1; done   # starting, or ending
+  rm -f $W/run/sock/shell.sock   # of a broker that was killed
   seed
   local p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
   [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
@@ -58,10 +62,10 @@ start_broker() {
   [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
   for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
   # the lock is the broker's: held as long as it runs (a second start waits for nothing: flock -n)
-  setsid flock -n $W/broker.lock bash $WEGC_B/box.sh broker > /dev/null 2> $W/broker.log < /dev/null &
+  setsid flock -n $W/broker.lock bash $WEGC_B/box.sh broker > /dev/null 2> $W/broker.log < /dev/null 8>&- 9>&- &
   BP=$!; local bp=$BP
   for i in $(seq 300); do
-    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving' $W/broker.log 2>/dev/null && return 0
+    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $W/broker.log 2>/dev/null && return 0
     kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
     sleep 0.1
   done
@@ -73,6 +77,7 @@ cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.lo
 # In a Flatpak the broker and its apps end with the instance that started it (the sandbox ends with its first
 # process): that instance stays while the broker runs after a start, and stops it after any other command
 fpend() { [ -f /.flatpak-info ] && [ -n "$BP" ] || return 0
+  exec 9>&-   # the broker may end
   if [ "$C1" = start ]; then wait $BP || true; else pkill -f "probe.D broker /data/app $W/run/sock" || true; fi; }
 trap fpend EXIT; C1=${1:-start}; BP=
 case $1 in

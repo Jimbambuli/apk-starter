@@ -47,7 +47,39 @@ final class ActiveServices {
     }
     /** ConnectionRecord. */
     static final class Conn {
-        IServiceConnection conn; Sr sr; Bind b; long flags; int uid;
+        IServiceConnection conn; Sr sr; Bind b; long flags; int uid, pid;
+    }
+
+    /** Life: a started service runs in the process, or the system is bound to one (a job). */
+    static boolean works(Am.Start s) {
+        synchronized (LOCK) {
+            for (Sr r : SERVICES.values()) if (in(r, s) && (r.startRequested || r.bindings.values().stream().anyMatch(b -> b.conns.stream().anyMatch(c -> c.pid == android.os.Process.myPid())))) return true;
+            return false;
+        }
+    }
+    /** Life: one of these processes is bound to a service in the process. */
+    static boolean used(Am.Start s, java.util.Set<Am.Start> by) {
+        synchronized (LOCK) {
+            for (Sr r : SERVICES.values()) if (in(r, s)) for (Bind b : r.bindings.values()) for (Conn c : b.conns) for (Am.Start x : by) if (x.pid == c.pid) return true;
+            return false;
+        }
+    }
+    static boolean in(Sr r, Am.Start s) { return r.app != null && r.app.asBinder() == s.thread; }
+
+    /** killServicesLocked: the bindings of an ended process are gone, its services too (they are not restarted here). */
+    static void processDied(Am.Start s) {
+        synchronized (LOCK) {
+            for (Sr r : new ArrayList<>(SERVICES.values())) {
+                if (in(r, s)) {
+                    r.app = null; r.created = r.startRequested = false;
+                    for (Bind b : r.bindings.values()) { b.requested = b.received = false; b.binder = null; }
+                }
+                boolean mine = false;
+                for (Bind b : r.bindings.values()) mine |= b.conns.removeIf(c -> c.pid == s.pid);
+                if (mine || r.app == null && !r.created) bringDownIfNeeded(r);
+            }
+            CONNS.values().removeIf(l -> { l.removeIf(c -> c.pid == s.pid); return l.isEmpty(); });
+        }
     }
 
     static final Object LOCK = new Object();
@@ -169,7 +201,7 @@ final class ActiveServices {
             Intent.FilterComparison fc = new Intent.FilterComparison(new Intent(service));
             Bind b = r.bindings.get(fc);
             if (b == null) { b = new Bind(); b.intent = fc.getIntent(); r.bindings.put(fc, b); }
-            Conn c = new Conn(); c.conn = conn; c.sr = r; c.b = b; c.flags = flags; c.uid = uid;
+            Conn c = new Conn(); c.conn = conn; c.sr = r; c.b = b; c.flags = flags; c.uid = uid; c.pid = pid;
             b.conns.add(c);
             CONNS.computeIfAbsent(conn.asBinder(), k -> new ArrayList<>()).add(c);
             D.log("broker: bindService " + r.name.flattenToShortString() + " from uid " + uid + " flags 0x" + Long.toHexString(flags));
@@ -262,6 +294,7 @@ final class ActiveServices {
         }
         r.created = false;
         D.log("broker: service " + r.name.flattenToShortString() + " stopped");
+        Life.changed();
         if (r.isolated) Am.endIsolatedProcess(r);   // AOSP: an isolated process without services is killed
     }
 }

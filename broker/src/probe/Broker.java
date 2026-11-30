@@ -19,7 +19,12 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class Broker {
     static final Map<String, IBinder> SERVICES = new ConcurrentHashMap<>();
-    /** Services made when they are first looked up. */
+    /**
+     * Modules: services made when they are first looked up (or an event of theirs is wanted, EVENTS). A module is one AIDL
+     * stub class and one line here; its constructor opens nothing (no library, thread, process, D-Bus) and looks up no
+     * other service; what it opens on use it closes after its last user (ON_PROCESS_DIED); other modules only through
+     * service(). A supplier that gives null: the desktop does not have it, "no such service".
+     */
     static final Map<String, java.util.function.Supplier<IBinder>> LAZY = new ConcurrentHashMap<>();
     static IBinder service(String n) {
         IBinder b = SERVICES.get(n);
@@ -29,11 +34,40 @@ final class Broker {
         try {
             synchronized (s) {
                 b = SERVICES.get(n);
-                if (b == null) try { SERVICES.put(n, b = s.get()); D.log("broker: service " + n + " created"); }
+                if (b != null || LAZY.get(n) != s) return b;   // made, or failed, meanwhile
+                try { b = s.get(); }
                 catch (Throwable e) { D.log("broker: no service " + n + ": " + android.util.Log.getStackTraceString(e)); LAZY.remove(n); }
+                if (b != null) { SERVICES.put(n, b); D.log("broker: service " + n + " created"); }
                 return b;
             }
         } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** Module hook: a process of uid ended (last: no other of that uid is left). */
+    interface Died { void processDied(int uid, int pid, boolean last); }
+    static final List<Died> ON_PROCESS_DIED = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** What may still come without any app running (alarms, jobs ...): the broker stays while one says so (Life). A module
+     *  calls Life.changed() when its answer changes. */
+    static final List<java.util.function.BooleanSupplier> PENDING = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Broadcasts a module sends: the module is made when a receiver for one of them is registered, or declared in the
+     *  manifest of a package (up to maxTarget, holding permission) that was started once, and hears of it. */
+    static final class Event {
+        final String service, permission; final int maxTarget;
+        Event(String service, String permission, int maxTarget) { this.service = service; this.permission = permission; this.maxTarget = maxTarget; }
+    }
+    interface Receives { void receiver(String action, int uid); }
+    static final Map<String, Event> EVENTS = new HashMap<>();
+    static void receiver(String action, int uid) {
+        Event e = EVENTS.get(action);
+        IBinder b = e == null ? null : service(e.service);
+        if (b instanceof Receives) ((Receives) b).receiver(action, uid);
+    }
+    /** The manifest receivers of a package for EVENTS (at start, and when a package is first started). */
+    static void manifestReceivers(Pm.Pkg k) {
+        if (!k.started) return;
+        for (android.content.pm.PackageParser.Activity a : k.p.receivers) for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents)
+            for (Map.Entry<String, Event> e : EVENTS.entrySet())
+                if (i.hasAction(e.getKey()) && k.p.applicationInfo.targetSdkVersion <= e.getValue().maxTarget
+                        && (e.getValue().permission == null || k.granted.contains(e.getValue().permission))) receiver(e.getKey(), k.uid);
     }
     static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     static final PermissionEnforcer ENF = new PermissionEnforcer() {};
@@ -61,6 +95,9 @@ final class Broker {
     }
 
     static final class Sm extends android.os.IServiceManager.Stub {
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
+        }
         public IBinder getService(String n) { who("servicemanager.getService"); return service(n); }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
@@ -208,32 +245,15 @@ final class Broker {
     }
 
     static Sm sm; static String sockDir;
-    /** A socket for a uid that starts later (isolated processes), ready when this returns. */
-    static void serveUid(int uid) throws java.io.IOException {
-        java.nio.file.Path p = Paths.get(sockDir, uid + ".sock");
-        if (Files.exists(p)) return;
-        serve(p.toString(), sm, uid);
-        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
-    }
+    /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
+    static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
+    static void stopUid(int uid) { Rpc.stop(sockDir + "/" + uid + ".sock"); }
 
-    /** A socket for an isolated uid in its app's zygote directory (probe.Zygote), ready when this returns. */
+    /** A socket for the uid (an isolated one: in its app's zygote directory, probe.Zygote), listening when this returns. */
     static void serveAt(String path, int uid) throws java.io.IOException {
-        java.nio.file.Path p = Paths.get(path);
-        if (Files.exists(p)) return;
-        serve(path, sm, uid);
-        for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
-    }
-
-    /** The socket of a newly installed package's uid (Installs), served before its first process starts. */
-    static void serveNewUid(int uid) throws java.io.IOException {
-        Files.deleteIfExists(Paths.get(sockDir, uid + ".sock"));
-        serveUid(uid);
-    }
-
-    static void serve(String sock, Sm sm, int uid) {
-        Thread t = new Thread(() -> Rpc.serve(sock, sm, 4, uid), "rpc-accept-" + uid);
-        t.setDaemon(true);
-        t.start();
+        Rpc.stop(path);
+        Files.deleteIfExists(Paths.get(path));   // left by a broker that was killed
+        if (!Rpc.serve(path, sm, 4, uid)) throw new java.io.IOException("cannot listen on " + path);
     }
 
     /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */
@@ -266,7 +286,6 @@ final class Broker {
         SERVICES.put("audio", new Audio());
         SERVICES.put("statusbar", new StatusBar());
         SERVICES.put("uimode", new Services.UiMode());
-        SERVICES.put("connectivity", new Connectivity());
         SERVICES.put("textservices", new Services.TextServices());
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("uri_grants", new UriGrants());
@@ -286,6 +305,8 @@ final class Broker {
         SERVICES.put("safety_center", new Services.SafetyCenter());
         SERVICES.put("batteryproperties", new Services.BatteryProperties());
         SERVICES.put("batterystats", new Services.BatteryStats());
+        LAZY.put("connectivity", Connectivity::new);
+        EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
         LAZY.put("platform_compat", Services.Compat::new);
         LAZY.put("media.camera", Camera.Service::new);
         LAZY.put("usagestats", Services.Usage::new);
@@ -293,6 +314,7 @@ final class Broker {
         LAZY.put("sensorservice", Sensors::new);
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
         LAZY.put("wifi", Wifi::new);
+        for (String a : Wifi.ACTIONS) EVENTS.put(a, new Event("wifi", null, 0));   // not for manifest receivers alone
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
@@ -313,11 +335,12 @@ final class Broker {
             Am.useAms = false;
             D.log("broker: ActivityManagerService not usable (" + e + "), using ActivityManager.checkComponentPermission");
         }
-        for (Pm.Pkg k : pm.byName.values()) { Files.deleteIfExists(Paths.get(sockDir, k.uid + ".sock")); serve(sockDir + "/" + k.uid + ".sock", sm, k.uid); }
-        Files.deleteIfExists(Paths.get(sockDir, "shell.sock"));
-        serve(sockDir + "/shell.sock", sm, Process.SHELL_UID);
+        serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
+        BroadcastQueue.stoppedAtBoot = pm.byName.values().stream().filter(k -> !k.started).map(k -> k.name).toArray(String[]::new);
+        for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
+        Life.changed();
         while (true) Thread.sleep(Long.MAX_VALUE);
     }
 }

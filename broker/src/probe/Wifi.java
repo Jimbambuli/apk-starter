@@ -31,7 +31,7 @@ import java.util.*;
  * Without a Wi-Fi device: Wi-Fi that is switched off (FEATURE_WIFI, WIFI_STATE_DISABLED, no results), as 0.9.5 (product
  * decision: apps crash without a WifiManager). Saved networks, suggestions, hotspot, P2P, locks' power saving: none.
  */
-final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.Events {
+final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.Events, Broker.Receives, Broker.Died {
     static final int WINDOW_MS = 120 * 1000, MAX_SCANS = 4;   // ScanRequestProxy: foreground apps
     static Wifi self;
     final WifiHost host = new WifiHost();
@@ -43,7 +43,7 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
     final List<IWifiStateChangedListener> stateListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     final Map<IBinder, String> multicast = new java.util.concurrent.ConcurrentHashMap<>();
 
-    Wifi() { self = this; }
+    Wifi() { self = this; Broker.ON_PROCESS_DIED.add(this); }
 
     // ---- the host side is there while a process of an app uses Wi-Fi (calls, or a receiver of its broadcasts)
     final Set<Integer> users = new HashSet<>();   // uids
@@ -55,20 +55,14 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         long id = Binder.clearCallingIdentity();
         try { host.start(this); changed(); } finally { Binder.restoreCallingIdentity(id); }
     }
-    /** Am.processDied: the last process of uid ended. */
-    static void gone(int uid) {
-        Wifi w = self;
-        if (w != null) synchronized (w) {
-            if (!w.users.remove(uid) || !w.users.isEmpty()) return;
-            D.log("broker: wifi: no users");
-            w.host.stop();
-            w.state = -1; w.cache.clear(); w.filled = false;
-        }
+    public synchronized void processDied(int uid, int pid, boolean last) {
+        if (!last || !users.remove(uid) || !users.isEmpty()) return;
+        D.log("broker: wifi: no users");
+        host.stop();
+        state = -1; cache.clear(); filled = false;
     }
-    /** BroadcastQueue: a receiver is registered (the sticky state is there before it is asked). */
-    static void receiver(android.content.IntentFilter f, int uid) {
-        for (String a : ACTIONS) if (f.hasAction(a)) { service().use(uid); return; }
-    }
+    /** A receiver is registered (the sticky state is there before it is asked). */
+    public void receiver(String action, int uid) { use(uid); }
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -215,12 +209,12 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         w.use(uid);
         return w.host.enabled() ? w.host.connectionInfo() : null;
     }
-    public Network getCurrentNetwork() { enforceAccess(); Connectivity c = Connectivity.self; return c.cur != null && "wifi".equals(c.cur.transport) ? c.net : null; }
+    public Network getCurrentNetwork() { enforceAccess(); return Connectivity.service().wifiNetwork(); }
     /** WifiServiceImpl.getDhcpInfo from the network's addresses (NetworkManager's lease data is not asked). */
     public DhcpInfo getDhcpInfo(String pkg) {
         enforceAccess();
         DhcpInfo d = new DhcpInfo();
-        HostNetwork.State s = Connectivity.self.cur;
+        HostNetwork.State s = Connectivity.service().host();
         if (s == null || !"wifi".equals(s.transport)) return d;
         for (String[] a : s.addrs) if (a[0].indexOf(':') < 0) {
             d.ipAddress = htl(a[0]);

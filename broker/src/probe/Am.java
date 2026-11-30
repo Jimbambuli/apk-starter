@@ -41,6 +41,8 @@ final class Am {
         // with the code, the process name for bindApplication (proc is then a unique key)
         android.content.pm.ApplicationInfo appInfo; String codePkg, procName, preload;   // preload: ZygotePreload class (useAppZygote)
         Zygote.Z zygote;       // the app's zygote it is forked from (null: not asked yet)
+        IBinder thread;        // the application thread of its process (an activity's too)
+        long idleSince;        // without work since (Life), 0: has work
         volatile boolean killed;   // not wanted any more (Zygote.kill)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
@@ -55,6 +57,17 @@ final class Am {
     interface ProcAction { void run(IApplicationThread t) throws RemoteException; }
     /** Published content providers by authority (ActivityManagerService: ProviderMap of ContentProviderRecords). */
     static final Map<String, android.app.ContentProviderHolder> PUBLISHED = new ConcurrentHashMap<>();
+    /** Who published them (application thread), and who uses them (ContentProviderConnection). */
+    static final Map<String, IBinder> PUBLISHER = new ConcurrentHashMap<>();
+    static final class ProviderUse extends Binder {
+        final int pid; final String auth; int stable, unstable;
+        ProviderUse(int pid, String auth, boolean stable) { this.pid = pid; this.auth = auth; if (stable) this.stable = 1; else unstable = 1; }
+    }
+    static final java.util.Set<ProviderUse> PROVIDER_USES = ConcurrentHashMap.newKeySet();
+    static boolean hasActivity(Start s) { return TOKENS.values().stream().anyMatch(x -> x.thread == s.thread); }
+    static boolean providerUsed(Start s, java.util.Set<Start> by) {
+        return PROVIDER_USES.stream().anyMatch(u -> PUBLISHER.get(u.auth) == s.thread && by.stream().anyMatch(x -> x.pid == u.pid));
+    }
     static final Map<String, Start> STARTING = new ConcurrentHashMap<>();   // processes started, not yet attached
     static final AtomicLong SEQ = new AtomicLong(1);
     static final Map<Long, Start> PENDING = new ConcurrentHashMap<>();
@@ -232,11 +245,13 @@ final class Am {
                         Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
+                s.thread = thread.asBinder();
                 synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); ATTACHED.put(s.pid, s); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
                 if (s.ai != null) launch(thread, s);
                 for (ProcAction a : work) {
                     try { a.run(thread); } catch (RuntimeException e) { D.log("broker: after attach of " + s.proc + ": " + e); }
                 }
+                Life.changed();
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
@@ -275,7 +290,10 @@ final class Am {
                 android.app.ContentProviderHolder h = published(pi);
                 if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
                 android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
-                r.provider = h.provider; r.connection = new Binder();
+                r.provider = h.provider;
+                ProviderUse u = new ProviderUse(pid, pi.authority.split(";")[0], stable);   // another process: its host stays meanwhile
+                if (caller != null) PROVIDER_USES.add(u);
+                r.connection = u;
                 D.log("broker: getContentProvider " + auth + " for uid " + uid + " -> " + pi.packageName);
                 return r;
             } catch (java.io.IOException e) {
@@ -347,15 +365,27 @@ final class Am {
             synchronized (PUBLISHED) {
                 for (android.app.ContentProviderHolder h : providers) {
                     if (h == null || h.info == null || h.provider == null) continue;
-                    for (String a : h.info.authority.split(";")) PUBLISHED.put(a, h);
+                    for (String a : h.info.authority.split(";")) { PUBLISHER.put(a, caller.asBinder()); PUBLISHED.put(a, h); }
                     D.log("broker: published provider " + h.info.authority + " (" + h.info.name + ") from uid " + Binder.getCallingUid());
                 }
                 PUBLISHED.notifyAll();
             }
         }
-        // provider reference counts (process lifetime): the broker does not stop provider processes
-        public boolean refContentProvider(IBinder connection, int stable, int unstable) { return true; }
-        public void removeContentProvider(IBinder connection, boolean stable) {}
+        // provider reference counts (Life)
+        public boolean refContentProvider(IBinder connection, int stable, int unstable) {
+            if (connection instanceof ProviderUse) synchronized (connection) { ((ProviderUse) connection).stable += stable; ((ProviderUse) connection).unstable += unstable; }
+            return true;
+        }
+        public void removeContentProvider(IBinder connection, boolean stable) {
+            if (!(connection instanceof ProviderUse)) return;
+            ProviderUse u = (ProviderUse) connection;
+            synchronized (u) {
+                if (stable) u.stable--; else u.unstable--;
+                if (u.stable > 0 || u.unstable > 0) return;
+            }
+            PROVIDER_USES.remove(u);
+            Life.changed();
+        }
         public void finishAttachApplication(long seq, long ts) { Broker.who("activity.finishAttachApplication"); }
         /** Crash/WTF reports of app processes (AMS: dropbox + dialog): logged with the caller identity. */
         public void handleApplicationCrash(IBinder app, android.app.ApplicationErrorReport.ParcelableCrashInfo c) {
@@ -611,6 +641,7 @@ final class Am {
                 return;
             }
         }
+        for (Start x : ATTACHED.values()) if (x.thread == t.asBinder()) x.idleSince = 0;   // before its next look (Life)
         try { a.run(t); } catch (RemoteException e) {
             D.log("broker: process " + proc + " gone (" + e + "), starting it again");
             synchronized (PROCS) { PROCS.remove(proc, t); PROC_OF_PID.values().remove(proc); }
@@ -650,6 +681,20 @@ final class Am {
             }
         }
         try { a.run(t); } catch (RemoteException e) { D.log("broker: isolated process " + key + " gone: " + e); }
+    }
+
+    /** A process without work ends (Life): from here on it is not handed out any more; work that came just before counts. */
+    static void endIdle(Start s) {
+        synchronized (PROCS) {
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null || t.asBinder() != s.thread) return;   // on its way
+            PROCS.remove(s.proc);
+        }
+        if (Life.busy().contains(s)) synchronized (PROCS) {
+            if (!PROCS.containsKey(s.proc) && !STARTING.containsKey(s.proc)) { PROCS.put(s.proc, IApplicationThread.Stub.asInterface(s.thread)); s.idleSince = 0; return; }
+        }
+        D.log("broker: process " + s.proc + " pid " + s.pid + " has no work");
+        Zygote.kill(s);
     }
 
     /** The isolated process of a service that was brought down ends (AOSP: ProcessList kills it when it hosts nothing). */
@@ -695,6 +740,7 @@ final class Am {
     /** LaunchActivityItem + ResumeActivityItem for a new activity record in a running process. */
     static void launch(IApplicationThread thread, Start s) throws RemoteException {
         IBinder token = new Binder();
+        s.thread = thread.asBinder();
         TOKENS.put(token, s);
         ClientTransaction t = new ClientTransaction(thread);
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
@@ -855,6 +901,7 @@ final class Am {
     static void startProcess(Start s) {
         if (s.codePkg != null) STARTED.put(s.seq, s);
         Zygote.fork(s, s.codePkg != null ? s.pkg.name + "." + s.uid : s.pkg.name);   // isolated: own log next to the app's
+        if (!s.pkg.started) Zygote.IDLE.execute(() -> pm.started(s.pkg));
     }
 
     /**
@@ -870,14 +917,19 @@ final class Am {
                 if (ATTACHED.values().stream().noneMatch(x -> x.proc.equals(s.proc))) PROCS.remove(s.proc);   // not a newer one of that name
             }
             STARTING.remove(s.proc, s); PENDING.remove(s.seq);
-            TOKENS.values().removeIf(x -> { boolean m = x == s || (x.uid == s.uid && x.proc.equals(s.proc)); if (m) gone.add(x); return m; });
+            TOKENS.values().removeIf(x -> { boolean m = x == s || (s.thread != null && x.thread == s.thread); if (m) gone.add(x); return m; });
         }
-        if (ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid)) Wifi.gone(s.uid);
-        IBinder cam = Broker.SERVICES.get("media.camera");
-        if (cam != null) ((Camera.Service) cam).processDied(s.pid);
         s.died = true;
         for (Start x : gone) x.died = true;
-        PUBLISHED.values().removeIf(h -> h.provider == null || !h.provider.asBinder().isBinderAlive());
+        if (s.thread != null) PUBLISHER.entrySet().removeIf(e -> { boolean m = e.getValue() == s.thread; if (m) PUBLISHED.remove(e.getKey()); return m; });
+        if (s.pid > 0) {
+            PROVIDER_USES.removeIf(u -> u.pid == s.pid);
+            BroadcastQueue.processDied(s);
+            ActiveServices.processDied(s);
+            boolean last = ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid);
+            for (Broker.Died d : Broker.ON_PROCESS_DIED) try { d.processDied(s.uid, s.pid, last); } catch (RuntimeException e) { D.log("broker: " + android.util.Log.getStackTraceString(e)); }
+        }
+        Life.changed();
         android.app.ApplicationErrorReport.ParcelableCrashInfo c = CRASHED.remove(s.uid);
         D.log("broker: process " + s.proc + " pid " + s.pid + " uid " + s.uid + " ended (exit " + exitCode + ")"
                 + (c != null ? " after a crash" : "") + ", " + gone.size() + " activity record(s) removed");
@@ -935,7 +987,7 @@ final class Am {
             D.log("broker: " + what + " " + (s == null ? "?" : s.ai.name + " " + D.ms(s.t0) + " ms after startActivity")
                     + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
         }
-        public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); }
+        public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); BroadcastQueue.bootCompleted(); }
         public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = false; } }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); } }
@@ -990,6 +1042,7 @@ final class Am {
             if (t == null) return false;
             report("finishActivity", token);
             Start gone = TOKENS.remove(token);
+            Life.changed();
             if (gone != null && !gone.paused) LAST_ACTIVE.put(gone.uid, SystemClock.elapsedRealtime());   // finished from the foreground
             ClientTransaction ct = new ClientTransaction(t);
             ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, true));

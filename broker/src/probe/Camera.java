@@ -320,7 +320,7 @@ final class Camera {
     static CaptureResultExtras noExtras() { return new CaptureResultExtras(-1, -1, -1, -1, -1, 0, -1, null, -1, -1, -1, false, 0); }
 
     // ------------------------------------------------------------------------------------- broker: CameraService
-    static final class Service extends ICameraService.Stub {
+    static final class Service extends ICameraService.Stub implements Broker.Died {
         private long pw;   // the connection: open while an app listens for cameras or has one open, or is asking
         private final Map<Integer, IBinder> providers = new HashMap<>();   // by app pid
         private final Map<IBinder, ICameraServiceListener> listeners = new HashMap<>();
@@ -330,7 +330,7 @@ final class Camera {
         private boolean portalRefused;
         private java.util.concurrent.ScheduledFuture<?> idle;
 
-        Service() { load(); }
+        Service() { load(); Broker.ON_PROCESS_DIED.add(this); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             if (code == REGISTER_PROVIDER || code == RELEASED) {
                 d.enforceInterface("android.hardware.ICameraService");
@@ -373,8 +373,7 @@ final class Camera {
             }
             changed();
         }
-        /** Am: a process ended. */
-        void processDied(int pid) {
+        public void processDied(int uid, int pid, boolean last) {
             ArrayList<String> mine = new ArrayList<>();
             synchronized (this) {
                 providers.remove(pid);
@@ -675,6 +674,9 @@ final class Camera {
 
     /** One open camera: ICameraDeviceUser as CameraDeviceClient/Camera3Device answer it, frames from PipeWire. */
     static final class Device extends ICameraDeviceUser.Stub {
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
         static final class Req { final int id; final CaptureRequest[] list; int next; Req(int id, CaptureRequest[] l) { this.id = id; list = l; } }
         final ICameraDeviceCallbacks cb; final String id; final long pw; final Node node; final Hal hal;
         final ExecutorService cbx = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "camera-callbacks"); t.setDaemon(true); return t; });
