@@ -161,13 +161,19 @@ public class Main extends Activity {
                 + (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED));
         if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); am.abandonAudioFocusRequest(fr); return; }
         rec.startRecording();
-        short[] in = new short[rate];
+        // 1.5 s read; analysed: 1 s from the first sound (a capture stream may begin with silence: PipeWire gives 4096
+        // zero frames before the source's first, also to parec)
+        short[] in = new short[rate * 3 / 2];
         int got = 0;
         while (got < in.length) { int r = rec.read(in, got, in.length - got); if (r <= 0) { log("audio record read " + r); break; } got += r; }
         rec.stop(); rec.release();
+        int lead = 0;
+        while (lead < got && in[lead] == 0) lead++;
+        int end = Math.min(got, lead + rate);
         double sum = 0; int zc = 0;
-        for (int i = 0; i < got; i++) { sum += (double) in[i] * in[i]; if (i > 0 && (in[i - 1] < 0) != (in[i] < 0)) zc++; }
-        log("audio record got " + got + " rms " + Math.round(Math.sqrt(sum / Math.max(1, got))) + " zero-crossings " + zc);
+        for (int i = lead; i < end; i++) { sum += (double) in[i] * in[i]; if (i > lead && (in[i - 1] < 0) != (in[i] < 0)) zc++; }
+        log("audio record lead silence " + lead + " frames");
+        log("audio record got " + (end - lead) + " rms " + Math.round(Math.sqrt(sum / Math.max(1, end - lead))) + " zero-crossings " + zc);
         am.abandonAudioFocusRequest(fr);
     }
 

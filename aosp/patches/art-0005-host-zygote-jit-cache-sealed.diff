@@ -1,0 +1,34 @@
+--- a/runtime/jit/jit_memory_region.cc
++++ b/runtime/jit/jit_memory_region.cc
+@@ -564,10 +564,9 @@
+ #else
+ 
+ int JitMemoryRegion::CreateZygoteMemory(size_t capacity, std::string* error_msg) {
+-  // To simplify host building, we don't rely on the latest memfd features.
+-  LOG(WARNING) << "Returning un-sealable region on non-bionic";
++  // Weg C: host zygotes fork apps and isolated processes; sealed as on bionic (ProtectZygoteMemory).
+   static const char* kRegionName = "/jit-zygote-cache";
+-  int fd = art::memfd_create(kRegionName, 0);
++  int fd = art::memfd_create(kRegionName, MFD_ALLOW_SEALING);
+   if (fd == -1) {
+     std::ostringstream oss;
+     oss << "Failed to create zygote mapping: " << strerror(errno);
+@@ -583,8 +582,16 @@
+   return fd;
+ }
+ 
+-bool JitMemoryRegion::ProtectZygoteMemory([[maybe_unused]] int fd,
+-                                          [[maybe_unused]] std::string* error_msg) {
++bool JitMemoryRegion::ProtectZygoteMemory(int fd, std::string* error_msg) {
++  // Values of linux/fcntl.h and linux/memfd.h (the host sysroot is older).
++  constexpr int kAddSeals = 1033;
++  constexpr int kSeals = 0x0001 | 0x0002 | 0x0004 | 0x0010;  // SEAL | SHRINK | GROW | FUTURE_WRITE
++  if (fcntl(fd, kAddSeals, kSeals) == -1) {
++    std::ostringstream oss;
++    oss << "Failed to protect zygote mapping: " << strerror(errno);
++    *error_msg = oss.str();
++    return false;
++  }
+   return true;
+ }
+ 

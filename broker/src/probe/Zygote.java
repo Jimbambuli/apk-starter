@@ -49,6 +49,7 @@ final class Zygote {
         int l = nListen(DIR + "/cmd.sock");
         D.log("zygote: uid " + uid + " ready after " + D.ms(t0) + " ms, rss_kb=" + D.rssKb());
         int c = nAccept(l);
+        nClose(l); new File(DIR + "/cmd.sock").delete();   // the broker is its only peer, ever
         int[] got = new int[1];
         Map<Integer, Integer> pidOf = new java.util.HashMap<>();   // our child (an isolated process' init) -> the broker's pid
         while (true) {
@@ -69,9 +70,9 @@ final class Zygote {
             int pid = Integer.parseInt(w[2]);
             boolean isolated = w[3].equals("isolated");
             preFork.invoke(null);
-            String bad = nCheckFds(new int[] {l, c, got[0]});
-            int child = bad != null ? -1 : isolated ? nForkIsolated(pid, Integer.parseInt(w[4]), w[5], new int[] {l, c})
-                    : nForkApp(pid, new int[] {l, c});
+            String bad = nCheckFds(new int[] {c, got[0]});
+            int child = bad != null ? -1 : isolated ? nForkIsolated(pid, Integer.parseInt(w[4]), w[5], new int[] {c})
+                    : nForkApp(pid, new int[] {c});
             if (child == 0) {
                 long tc = System.nanoTime();
                 nChild(got[0], isolated || w[6].equals("-") ? null : w[6]);
