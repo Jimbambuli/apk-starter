@@ -10,7 +10,7 @@
 #                            at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE, WAYLAND_DISPLAY: the directory of the app's
 #                            compositor proxies. Isolated processes (android:isolatedProcess, e.g. Chromium's renderers) are
 #                            confined further inside it (jni/seal.h)
-#   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (probe.Dexopt): writes DIR, sees nothing else of the user
+#   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (probe.Dexopt), and the font map: writes DIR, sees nothing else of the user
 #   box.sh dexopt PACKAGE FILE FILTER mode N [FILE...]   the broker's dex2oat for one APK (FILE.apk; those before it in the
 #                            class loader after N): reads the APKs and writes the .tmp- files through descriptors, has no
 #                            network and no writable path (the APK is untrusted input of a C++ parser)
@@ -95,7 +95,7 @@ BOOT=(--image=$BI/$ISA/boot.art --oat-file=$BI/$ISA/boot.oat --base=0x70000000 -
   --abort-on-hard-verifier-error --compiler-filter=speed-profile --profile-file=$A/boot.prof)
 SERV=(--dex-file=/system/framework/services.jar --dex-location=/system/framework/services.jar --class-loader-context='PCL[]' --compiler-filter=verify
   --boot-image=$BI/boot.art --oat-file=$BI/$ISA/system@framework@services.jar@classes.dex)
-KEY=${WEGC_DEXKEY:-$(sha256sum <<< "$(cat $WEGC_A/key) ${D2O[*]} ${BOOT[*]} ${SERV[*]}" | cut -c1-32)}
+KEY=${WEGC_DEXKEY:-$(sha256sum <<< "$(cat $WEGC_A/key) ${D2O[*]} ${BOOT[*]} ${SERV[*]} fonts 1" | cut -c1-32)}
 [ -d $DX/$KEY ] && IMG=-Ximage:$BI/boot.art && ex=(--ro-bind $DX/$KEY $BI)
 if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as descriptors 10...
   pkg=$1 f=$2 filter=$3 mode=$4 n=$5 d=$WEGC_REG/$1; shift 5; ctx=$(printf %s.apk: "$@") cfd= FDS=(10 11 12); [ $# -gt 0 ] || ctx=
@@ -106,8 +106,11 @@ if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as des
     ${cfd:+--class-loader-context-fds=${cfd#:}} --compiler-filter=$filter)
 elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   for j in ${BCP//:/ } ${FW//:/ }; do d+=(--dex-file=$j --dex-location=$j); done
-  DEX=(/bin/bash -c '"${@:2:$1}" && exec "${@:$1+2}"' bootimage)
-  a=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}"); DEX+=(${#a[@]} "${a[@]}" $A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}")
+  a=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}") b=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}")
+  # then the system font map (probe.FontMap): without it apps load the fonts themselves
+  GCP= GLD= NBO=() IMG=-Ximage:$BI/boot.art args=(fonts $BI/fontmap); vm
+  DEX=(/bin/bash -c '"${@:3:$1}" && "${@:$1+3:$2}" && { "${@:$1+$2+3}" || true; }' bootimage ${#a[@]} ${#b[@]} "${a[@]}" "${b[@]}"
+    /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
 fi
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
@@ -193,7 +196,7 @@ case $role in
     # only the compositor socket of the desktop
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY /run/wegc/xdg/$WAYLAND_DISPLAY --setenv XDG_RUNTIME_DIR /run/wegc/xdg);;
   bootimage|dexopt)
-    if [ $role = bootimage ]; then ex=(--bind $1 $BI); else ex=(--ro-bind $DX/$KEY $BI); fi
+    if [ $role = bootimage ]; then ex=(--bind $1 $BI --ro-bind $B $B); else ex=(--ro-bind $DX/$KEY $BI); fi
     for n in null zero random urandom; do DEV+=(--dev-bind /dev/$n /dev/$n); done
     exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
       --symlink usr/lib /lib --symlink usr/bin /bin --proc /proc --tmpfs /dev "${DEV[@]:2}" --ro-bind $WEGC_A $A --ro-bind $S /system \

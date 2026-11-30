@@ -22,6 +22,9 @@ loaded() {
   cat $O/loaded/drive-extra.txt >> $O/loaded.txt 2>/dev/null
   grep '^FAIL' $O/loaded/drive-extra.txt | sed 's/^FAIL/FAIL loaded:/' >> $O/summary.txt
   chk "an app without sound or codecs has none of their libraries" "grep -qF 'MOD media libraries []' $O/loaded/app.log"
+  chk "... few fonts open, all of them there" "grep -q 'MOD fonts few glyphs true true true true true serif true mono true cjk true' $O/loaded/app.log"
+  chk "... the system font map is nobody's to write" "grep -q 'MOD font map refused' $O/loaded/app.log"
+  chk "SharedMemory" "grep -q 'MOD shared memory 4096 7 read only true' $O/loaded/app.log"
   chk "loaded" "grep -q '^modules ok' $O/loaded.txt"
 }
 

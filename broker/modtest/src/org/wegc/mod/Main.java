@@ -32,6 +32,38 @@ public class Main extends Activity {
                 if (m.matches(".*/lib(av(codec|format|util)|sw(scale|resample)|x26[45]|pulse|wegc_(audio|player|media|camera))[.-].*")) l.add(m.substring(m.lastIndexOf('/') + 1));
         } catch (java.io.IOException e) { l.add(e.toString()); }
         log("media libraries " + l);
+        fonts();
+    }
+    /** The system font map: few fonts open, all there (CJK is opened when it is asked for), nobody writes it. */
+    static void fonts() {
+        android.graphics.Paint p = new android.graphics.Paint();
+        int before = mapped("");
+        String g = "";
+        for (String c : new String[] {"\u6f22", "\ud83d\ude00", "\u0639", "\u0e01", "a"}) g += p.hasGlyph(c) + " ";
+        p.setTypeface(android.graphics.Typeface.SERIF); float serif = p.measureText("Wegc iii");
+        p.setTypeface(android.graphics.Typeface.MONOSPACE); float mono = p.measureText("iii") - p.measureText("WWW");
+        log("fonts " + (before <= 12 ? "few" : "many " + before) + " glyphs " + g + "serif " + (serif > 0) + " mono " + (mono == 0) + " cjk " + (mapped("CJK") > 0));
+        String r = "no map";
+        java.io.File[] l = new java.io.File("/proc/self/fd").listFiles();
+        for (java.io.File f : l == null ? new java.io.File[0] : l) {
+            try { if (!android.system.Os.readlink(f.getPath()).contains("memfd:fontMap")) continue; } catch (android.system.ErrnoException e) { continue; }
+            r = "refused";
+            try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(f, "rw")) { a.write(1); r = "WRITTEN"; } catch (java.io.IOException e) { }
+            try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(f, "rw")) { a.setLength(1); r = "CUT"; } catch (java.io.IOException e) { }
+        }
+        log("font map " + r);
+        try (android.os.SharedMemory m = android.os.SharedMemory.create("mod", 4096)) {   // as any app's
+            m.mapReadWrite().put(0, (byte) 7);
+            boolean ro = m.setProtect(android.system.OsConstants.PROT_READ);
+            try { m.mapReadWrite(); ro = false; } catch (android.system.ErrnoException e) { }
+            log("shared memory " + m.getSize() + " " + m.mapReadOnly().get(0) + " read only " + ro);
+        } catch (android.system.ErrnoException e) { log("shared memory " + e); }
+    }
+    static int mapped(String what) {
+        java.util.Set<String> l = new java.util.TreeSet<>();
+        try { for (String m : java.nio.file.Files.readAllLines(java.nio.file.Paths.get("/proc/self/maps"))) if (m.contains("/system/fonts/") && m.contains(what)) l.add(m.substring(m.lastIndexOf('/'))); }
+        catch (java.io.IOException e) { return -1; }
+        return l.size();
     }
 
     @Override protected void onCreate(Bundle b) {
