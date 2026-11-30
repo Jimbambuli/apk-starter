@@ -4,6 +4,7 @@
 # with the window layer (Wayland socket only). appdrive.py then clicks/types through the compositor. A test notification
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
+#   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
@@ -12,7 +13,8 @@ export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(rea
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
 export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
-for d in $RUN $WEGC_OUT; do [ -d $d ] && weg $d > /dev/null; done
+if [ "$WEGC_KEEP" = 1 ]; then CLEAR="$RUN/xdg $RUN/reg $WEGC_RUN/sock $WEGC_OUT"; else CLEAR="$RUN $WEGC_OUT"; fi
+for d in $CLEAR; do [ -d $d ] && weg $d > /dev/null; done
 mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk

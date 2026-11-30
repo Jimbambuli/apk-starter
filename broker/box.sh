@@ -113,6 +113,9 @@ case $role in
     fi
     args=(app $3)
     ex+=(--unsetenv PIPEWIRE_REMOTE)
+    # debugging (WEGC_JDWP=PACKAGE): that app waits for a Java debugger (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700)
+    [ -n "$WEGC_JDWP" ] && [ "$WEGC_JDWP" = "$pkg" ] && JDWP=(-Xplugin:libopenjdkjvmti.so
+      "-agentpath:libjdwp.so=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:${WEGC_JDWP_PORT:-8700}")
     # own pid namespace: bwrap without devpts (--dev would need a nested user namespace, which does not own the pid
     # namespace, and clone3 set_tid needs CAP_SYS_ADMIN there); pidexec drops the capability before the app starts
     DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom tty; do DEV+=(--dev-bind /dev/$n /dev/$n); done
@@ -138,6 +141,6 @@ exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $A $A --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
   "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
-  "${PX[@]}" $A/bin/dalvikvm64 -Xmx512m "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
+  "${PX[@]}" $A/bin/dalvikvm64 -Xmx512m "${NBO[@]}" "${JDWP[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
   -Dcore_native_classes=$CORE -Dgraphics_native_classes=$(cat $B/graphics_classes.txt) -Duse_base_native_hostruntime=false \
   -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US probe.D "${args[@]}"
