@@ -7,3 +7,4 @@ for e in $S/*; do n=${e##*/}; case $n in etc) ;; lib64|bin) [ -d $D ] || ln -s $
 for e in $S/etc/*; do ln -s $e $R/etc/; done
 if [ -d $D ]; then cp -a $D/lib64 $D/bin $R/; rm -f $R/etc/ld.config.arm64.txt; cp $D/etc/ld.config.arm64.txt $R/etc/; fi
 ln -s $W/broker/cacerts $W/root/apex/com.android.conscrypt/cacerts
+ln -s $W/art $W/root/apex/com.android.art   # ART at its path in every installation (box.sh A)

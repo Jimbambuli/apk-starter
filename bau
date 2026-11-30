@@ -1,7 +1,7 @@
 #!/bin/bash
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
-#   smoke tests (x86_64): demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
+#   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
 #   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall)
@@ -87,8 +87,11 @@ for c in $COMPONENTS; do echo "$c ${KEY[$c]}"; done > $TREE/components.txt
 echo "tree     $TREE"
 
 if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
-  T0=$(date +%s); O=$LOGD/smoke
   take_slots 1
+  T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
+  export WEGC_DEXOPT=$LOGD/dexopt
+  if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke
   if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-gpu      # the same demo drive on the GPU path (hwui SkiaGL on Mesa EGL/Wayland)
   if WEGC_HWUI_RENDERER=skiagl $TREE/run.sh $O; then echo "gpu      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gpu      FAILED ($O/art.log)"; exit 1; fi

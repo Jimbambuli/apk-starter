@@ -274,26 +274,25 @@ final class Zygote {
 
     /** New process of the app from its zygote (Am.startProcess): its log, its Wayland proxy. Done on Am.LAUNCHER, so the
      *  caller (holding Am.PROCS) does not wait for a zygote to start; a failure ends the process record as its death would. */
-    static void fork(Am.Start s, String logName) {
-        Am.LAUNCHER.execute(() -> {
-            Z z;
-            try { z = of(s.pkg); }
-            catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); return; }
-            s.zygote = z;
-            try {
-                z.cmd.execute(() -> {
-                    try { forkNow(z, s, logName); }
-                    catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); }
-                    finally {
-                        synchronized (BY_UID) { z.starting--; }
-                        if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);   // no fork
-                    }
-                });
-            } catch (java.util.concurrent.RejectedExecutionException e) {   // the zygote just ended
-                D.log("broker: process " + s.proc + " seq " + s.seq + " not started: zygote of " + s.pkg.name + " ended");
-                Am.processDied(s, -1);
-            }
-        });
+    static void fork(Am.Start s, String logName) { Dexopt.starting(s.pkg, () -> Am.LAUNCHER.execute(() -> launch(s, logName))); }
+    private static void launch(Am.Start s, String logName) {
+        Z z;
+        try { z = of(s.pkg); }
+        catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); return; }
+        s.zygote = z;
+        try {
+            z.cmd.execute(() -> {
+                try { forkNow(z, s, logName); }
+                catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); }
+                finally {
+                    synchronized (BY_UID) { z.starting--; }
+                    if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);   // no fork
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {   // the zygote just ended
+            D.log("broker: process " + s.proc + " seq " + s.seq + " not started: zygote of " + s.pkg.name + " ended");
+            Am.processDied(s, -1);
+        }
     }
     static void forkNow(Z z, Am.Start s, String logName) throws java.io.IOException {
         if (z.fd < 0) throw new java.io.IOException("zygote of " + s.pkg.name + " is not running");

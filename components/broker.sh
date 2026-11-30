@@ -42,6 +42,7 @@ build() {
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
   mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
+  cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
   cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c   # getuid() of isolated processes, of all in a Flatpak
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # audio client side of app processes: PulseAudio protocol (PipeWire), FFmpeg for MediaPlayer
@@ -218,6 +219,10 @@ build() {
   $AAPT2 compile --dir $R/broker/splittest/res -o $W/xres.zip
   $AAPT2 link --manifest $R/broker/splittest/AndroidManifest.xml -I $S/android.jar -o $W/split.apk --split $W/split_de.apk:de $W/xres.zip
   (cd $W/xdex && $JDK/bin/jar -u -M -f $W/split.apk classes.dex)
+  mkdir -p $W/xfcls $W/xfdex   # the split has code, too (dexopt)
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xfcls $(find $R/broker/splittest/feature -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xfdex $(find $W/xfcls -name '*.class')
+  (cd $W/xfdex && $JDK/bin/jar -u -M -f $W/split_de.apk classes.dex)
   for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # system package "desktop" (choosers' desktop targets, the framework's open-with chooser): platform-signed as framework-res
   $AAPT2 compile --dir $R/broker/desktop/res -o $W/dres.zip
@@ -230,7 +235,7 @@ build() {
   mv $W/split.apk $W/split_de.apk $OUT/
   mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

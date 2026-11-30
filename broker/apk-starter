@@ -17,7 +17,7 @@
 # $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME), the entry that starts it with the
 # desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
 set -e
-T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}
+T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export WEGC_TREE=$T   # for the broker command, which runs the resolved $WEGC_B/apk-starter
 D=${XDG_DATA_HOME:-$HOME/.local/share}
 W=${WEGC_HOME:-$D/wegc}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
