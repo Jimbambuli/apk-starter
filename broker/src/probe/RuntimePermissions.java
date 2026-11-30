@@ -48,10 +48,11 @@ final class RuntimePermissions {
                 String[] f = l.trim().split("\\s+");
                 if (f.length != 4 || f[0].startsWith("#")) continue;
                 Pm.Pkg k = pm.byName.get(f[0]);
-                if (k == null || !k.p.requestedPermissions.contains(f[1])) continue;   // uninstalled, or no longer requested
+                if (k == null ? !pm.kept.containsKey(f[0]) : !k.p.requestedPermissions.contains(f[1])) continue;   // uninstalled, or no longer requested
                 boolean g = f[2].equals("granted");
                 decided.computeIfAbsent(f[0], x -> new HashMap<>()).put(f[1], g);
                 flags.computeIfAbsent(f[0], x -> new HashMap<>()).put(f[1], Integer.parseInt(f[3]));
+                if (k == null) continue;   // its data is kept
                 if (g) k.granted.add(f[1]); else k.granted.remove(f[1]);
                 n++;
             }
@@ -65,17 +66,28 @@ final class RuntimePermissions {
         save();
     }
 
+    /** PermissionManagerService.resetRuntimePermissions: as after the install. */
+    void reset(Pm.Pkg k) {
+        synchronized (this) {
+            decided.remove(k.name); flags.remove(k.name);
+            for (String r : k.p.requestedPermissions)
+                if (isRuntime(pm.permissionInfo(r, 0))) { if (pm.grantedAtInstall(k, r, k.runtime)) k.granted.add(r); else k.granted.remove(r); }
+        }
+        save();
+        notifyUid(k.uid);
+    }
+
     /** Atomic rewrite (temporary file + rename), as AtomicFile. */
     synchronized void save() {
         StringBuilder sb = new StringBuilder("# PACKAGE PERMISSION granted|denied FLAGS (broker: runtime permission state)\n");
         Set<String> pkgs = new TreeSet<>(decided.keySet()); pkgs.addAll(flags.keySet());
         for (String p : pkgs) {
             Pm.Pkg k = pm.byName.get(p);
-            if (k == null) continue;
+            if (k == null && !pm.kept.containsKey(p)) continue;
             Set<String> perms = new TreeSet<>(decided.getOrDefault(p, Collections.emptyMap()).keySet());
             perms.addAll(flags.getOrDefault(p, Collections.emptyMap()).keySet());
             for (String perm : perms)
-                sb.append(p).append(' ').append(perm).append(' ').append(k.granted.contains(perm) ? "granted" : "denied").append(' ')
+                sb.append(p).append(' ').append(perm).append(' ').append((k != null ? k.granted.contains(perm) : decided.getOrDefault(p, Collections.emptyMap()).getOrDefault(perm, false)) ? "granted" : "denied").append(' ')
                         .append(flags(p, perm)).append('\n');
         }
         try {
@@ -123,6 +135,8 @@ final class RuntimePermissions {
         D.log("broker: " + (grant ? "granted " : "revoked ") + perm + " to " + pkg + " uid " + k.uid + " by uid " + Binder.getCallingUid()
                 + (changed ? "" : " (unchanged)"));
         if (changed) notifyUid(k.uid);
+        // PermissionService: a process that had a runtime permission does not live on without it
+        if (changed && !grant) Zygote.IDLE.execute(() -> Am.killUid(k.uid, "permissions revoked"));
     }
 
     /** PermissionService.updatePermissionFlags: the caller needs GRANT or REVOKE_RUNTIME_PERMISSIONS; system flags only

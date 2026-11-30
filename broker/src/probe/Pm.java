@@ -44,10 +44,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         long firstInstall, lastUpdate;
         com.android.server.pm.PackageProperty props;   // its manifest <property> tags (properties(), on first use)
         boolean neverForLocation;                      // likewise
+        boolean noAbi;       // has native code, none for this device
+        String kept;         // uninstalled, its data kept (DELETE_KEEP_DATA): "VERSION:SIGNER,..."; p is null then
     }
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
     volatile Map<Integer, Pkg> byUid = new HashMap<>();
+    /** Uninstalled with their data kept (DELETE_KEEP_DATA): uid, signers and permission decisions wait for a reinstall. */
+    final Map<String, Pkg> kept = new java.util.concurrent.ConcurrentHashMap<>();
     String reg;   // the registry as the broker sees it (/data/app)
     final Map<String, Integer> platform = new HashMap<>(); // permission -> protection level (framework-res)
     final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
@@ -153,11 +157,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     case "abi": k.abi = p[1]; break;   // as `pm install --abi`
                     case "priv": k.priv = true; break;
                     case "started": k.started = true; break;
+                    case "kept": k.kept = p[1]; break;
                     case "installer": k.installer = p[1]; break;
                     case "time": k.firstInstall = Long.parseLong(p[1].split(",")[0]); k.lastUpdate = Long.parseLong(p[1].split(",")[1]); break;
                     default: k.runtime.put(p[0], p[1].equals("granted"));
                 }
             }
+            if (k.kept != null) { kept.put(k.name, k); continue; }
             scan(k);
             names.put(k.name, k); uids.put(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
@@ -193,13 +199,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
     synchronized void saveConf() throws java.io.IOException {
-        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] (broker)\n");
-        for (Pkg k : byName.values()) {
+        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
+        List<Pkg> all = new ArrayList<>(byName.values()); all.addAll(kept.values());
+        for (Pkg k : all) {
             sb.append(k.name).append(' ').append(k.uid);
             for (Map.Entry<String, Boolean> e : new TreeMap<>(k.runtime).entrySet()) sb.append(' ').append(e.getKey()).append(e.getValue() ? "=granted" : "=denied");
             if (k.abi != null) sb.append(" abi=").append(k.abi);
             if (k.priv) sb.append(" priv");
             if (k.started) sb.append(" started");
+            if (k.kept != null) sb.append(" kept=").append(k.kept);
             if (k.installer != null) sb.append(" installer=").append(k.installer);
             if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
             sb.append('\n');
@@ -310,7 +318,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             String abi = null;
             for (String a : abiOverride != null ? new String[] {abiOverride} : Build.SUPPORTED_64_BIT_ABIS)
                 if (libs.containsKey(a)) { abi = a; break; }
-            if (abi == null) { D.log("broker: " + k.name + " has native code only for " + libs.keySet() + " (supported " + Arrays.toString(Build.SUPPORTED_64_BIT_ABIS) + ")"); return; }
+            if (abi == null) { k.noAbi = true; D.log("broker: " + k.name + " has native code only for " + libs.keySet() + " (supported " + Arrays.toString(Build.SUPPORTED_64_BIT_ABIS) + ")"); return; }
             String isa, root = "/data/app-lib/" + k.name;
             try { isa = (String) Class.forName("dalvik.system.VMRuntime").getMethod("getInstructionSet", String.class).invoke(null, abi); } // not in the SDK jars
             catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
@@ -355,7 +363,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     if (privapp.getOrDefault(k.name, Collections.emptySet()).contains(perm)) return true;
                     D.log("broker: privileged permission " + perm + " for " + k.name + " not in privapp-permissions allowlist");
                 }
-                return false;
+                // PROTECTION_FLAG_INSTALLER: the required installer package, here the starter
+                return (level & PermissionInfo.PROTECTION_FLAG_INSTALLER) != 0 && k.priv && k.name.equals(AppConfig.STARTER);
             default: return false;
         }
     }
@@ -503,6 +512,12 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         flags = updateFlags(flags);
         Broker.who("package.getApplicationInfo");
         Pkg k = byName.get(pkg);
+        if (k == null && "android".equals(pkg)) {   // the platform package: labels of its permission groups
+            ApplicationInfo p = com.android.internal.pm.parsing.PackageInfoCommonUtils.generate(platformPkg, 0, userId).applicationInfo;
+            p.uid = android.os.Process.SYSTEM_UID;
+            p.sourceDir = p.publicSourceDir = "/system/framework/framework-res.apk";
+            return p;
+        }
         return k == null ? null : PackageParser.generateApplicationInfo(k.p, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
     }
     public ActivityInfo getActivityInfo(ComponentName cn, long flags, int userId) {
@@ -590,7 +605,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** The shell (uid 2000, package com.android.shell) holds the permissions its manifest requests
      *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed); here those `pm`/`am` need. */
     static final Set<String> SHELL_PERMISSIONS = Set.of(android.Manifest.permission.INSTALL_PACKAGES,
-            android.Manifest.permission.DELETE_PACKAGES, android.Manifest.permission.WRITE_SECURE_SETTINGS);
+            android.Manifest.permission.DELETE_PACKAGES, android.Manifest.permission.WRITE_SECURE_SETTINGS,
+            android.Manifest.permission.GRANT_RUNTIME_PERMISSIONS, android.Manifest.permission.REVOKE_RUNTIME_PERMISSIONS,
+            android.Manifest.permission.CLEAR_APP_USER_DATA, android.Manifest.permission.PACKAGE_USAGE_STATS);
     /** System features (PackageManagerService: from /system/etc/permissions): a touchscreen as the configuration says
      *  (Am.config: TOUCHSCREEN_FINGER; apps are made for touch, the desktop's pointer comes as mouse events) and faketouch,
      *  as handheld_core_hardware.xml without the multitouch levels (VLC takes a device without a touchscreen for a TV), an
