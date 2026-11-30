@@ -1,0 +1,24 @@
+--- a/libutils/Threads.cpp
++++ b/libutils/Threads.cpp
+@@ -316,6 +316,21 @@
+ 
+     if (setpriority(PRIO_PROCESS, tid, pri) < 0) {
+         rc = INVALID_OPERATION;
++        if (errno == EACCES || errno == EPERM) {
++            // Without the RLIMIT_NICE that Android's init gives every process (desktop: usually 0), the kernel refuses
++            // a priority below the current one: use the nearest allowed priority (>= pri) instead of failing.
++            int saved = errno;
++            errno = 0;
++            int current = getpriority(PRIO_PROCESS, tid);
++            struct rlimit rl = {};
++            if (errno == 0 && getrlimit(RLIMIT_NICE, &rl) == 0) {
++                int floor = 20 - (int)(rl.rlim_cur < 40 ? rl.rlim_cur : 40);   // lowest niceness RLIMIT_NICE allows
++                int lowest = current < floor ? current : floor;
++                int allowed = pri > lowest ? pri : lowest;
++                if (allowed == current || setpriority(PRIO_PROCESS, tid, allowed) == 0) rc = 0;
++            }
++            errno = rc == 0 ? 0 : saved;
++        }
+     } else {
+         errno = 0;
+     }

@@ -1,0 +1,75 @@
+#!/bin/bash
+# Smoke test "input": game controllers through the broker's EventHub/InputReader to the focused app (org.wegc.gamepad).
+# Two uinput pads (uinput.py, visible system-wide, so clearly named and destroyed at the end, at most 60 s):
+#   0 "wegc test gamepad" 045e:028e (Xbox 360: Vendor_045e_Product_028e.kl), 1 "wegc test gamepad generic" 1209:7a77 (Generic.kl).
+# The broker's /dev/input is a private directory with symlinks to just these nodes (box.sh WEGC_INPUT, WEGC_INPUT_NODES):
+# it never sees the desktop's input devices. Pad 0 is there at the start, pad 1 is plugged in and out while the app runs
+# (EventHub's inotify on /dev/input). The app runs in gui.sh (private headless KWin, focused window).
+# usage: input.sh TREE OUTDIR    exit 0 if every expected line is in the app/broker logs (OUTDIR/summary.txt)
+trap "" PIPE   # the uinput helper may have ended (its time limit) before "quit"
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker)
+for d in $O/dev $O/sys; do [ -d $d ] && weg $d > /dev/null; done
+mkdir -p $O/dev/input; rm -f $O/ctl $O/nodes $O/summary.txt
+mkfifo $O/ctl
+python3 -I $B/uinput.py $O/nodes "wegc test gamepad:045e:028e" "wegc test gamepad generic:1209:7a77" "wegc test vibra:1209:7a78" < $O/ctl > $O/uinput.log 2>&1 &
+UP=$!
+exec 7> $O/ctl
+for i in $(seq 100); do [ -s $O/nodes ] && break; kill -0 $UP 2>/dev/null || break; sleep 0.05; done
+read -r _ N0 < <(sed -n 1p $O/nodes); read -r _ N1 < <(sed -n 2p $O/nodes); read -r _ N2 < <(sed -n 3p $O/nodes)
+if [ -z "$N1" ]; then echo "input: no uinput devices"; cat $O/uinput.log; exit 1; fi
+ln -s /run/wegc/evdev/${N2##*/} $O/dev/input/event-wegc2   # first: the reader numbers from the last one, pad 0 is id 2
+ln -s /run/wegc/evdev/${N0##*/} $O/dev/input/event-wegc0
+# pad 0 in a fake /sys: the device's directory has a battery (power_supply) and two lights (leds: player id, RGB)
+D=$O/sys/devices/pad0; mkdir -p $D/input/input0/event0 $D/power_supply/pad-battery $O/sys/dev/char
+echo 57 > $D/power_supply/pad-battery/capacity; echo Discharging > $D/power_supply/pad-battery/status; echo Device > $D/power_supply/pad-battery/scope; echo Battery > $D/power_supply/pad-battery/type
+for l in pad0:white:player{1,2,3,4} pad0:rgb:indicator; do mkdir -p $D/leds/$l; echo 0 > $D/leds/$l/brightness; echo 255 > $D/leds/$l/max_brightness; done
+echo "red green blue" > $D/leds/pad0:rgb:indicator/multi_index; echo "0 0 0" > $D/leds/pad0:rgb:indicator/multi_intensity
+ln -s ../../devices/pad0/input/input0/event0 $O/sys/dev/char/$(( 16#$(stat -c %t $N0) )):$(( 16#$(stat -c %T $N0) ))
+export WEGC_INPUT=$O/dev/input WEGC_INPUT_NODES="$N0 $N1 $N2" WEGC_SYSFS=$O/sys
+# while the app runs (gui.sh, after its first frame): hotplug and events
+cat > $O/drive.sh <<EOF
+L=\$2; c() { echo "\$*" > $O/ctl; sleep 0.15; }
+w() { for i in \$(seq 50); do grep -q "\$1" \$L && return; sleep 0.1; done; echo "timeout: \$1"; }
+w 'PAD list.*wegc test gamepad"'
+ln -s /run/wegc/evdev/${N1##*/} $O/dev/input/event-wegc1; w 'PAD added'
+c 0 key 304 1; c 0 key 304 0; c 0 abs 0 32767; c 0 abs 0 0; c 0 abs 2 255; c 0 abs 2 0; c 0 abs 3 -32768; c 0 abs 3 0
+c 0 abs 16 1; c 0 abs 16 0
+c 1 key 304 1; c 1 key 304 0; c 1 abs 2 255; c 1 abs 2 0; c 1 abs 3 -32768; c 1 abs 3 0
+w 'PAD cancelled'; sleep 0.5
+(cd $D/leds; echo player \$(cat pad0:white:player{1,2,3,4}/brightness | tr '\\n' ' ') rgb \$(cat pad0:rgb:indicator/multi_intensity) \$(cat pad0:rgb:indicator/brightness)) > $O/leds.txt
+sleep 0.5; rm $O/dev/input/event-wegc1; w 'PAD removed'
+EOF
+WEGC_GUI_DRIVE="bash $O/drive.sh" bash $B/gui.sh $T $O/gui $B/gamepad.apk org.wegc.gamepad 10130 "" > $O/gui.txt 2>&1
+echo quit >&7; exec 7>&-; wait $UP; cat $O/uinput.log
+A=$O/gui/app.log BL=$O/gui/broker.log; ok=0
+chk() { local f=$1; shift; if grep -qE "$1" $f; then echo "ok   $2"; else echo "FAIL $2   ($1)"; ok=1; fi; }
+{
+chk $BL 'input: devices .*\[2 "wegc test gamepad" 045e:028e' "broker InputReader: pad 0 (id 2)"
+chk $BL 'wlfocus: uid 10130 got the keyboard' "focus as the broker sees it (the compositor's wl_keyboard.enter on the app's connection)"
+chk $A 'PAD list id 2 "wegc test gamepad" 045e:028e desc [0-9a-f]{40} sources 0x1000511 gamepad=true joystick=true controller 1 external true kbdtype 1 A=true' "device list: Xbox pad"
+chk $A 'PAD list id 2 .* X\[-1.000..1.000 flat 0.1250 fuzz 0.0005\]' "Xbox X range: flat 4096 from its .kl"
+chk $A 'PAD list id 2 .* LTRIGGER\[0.000..1.000 flat 0.0000' "Xbox ABS_Z as LTRIGGER 0..1"
+chk $A 'PAD added id 4 "wegc test gamepad generic" 1209:7a77 .* controller 2 .* X\[-1.000..1.000 flat 0.0039' "hotplug added: generic pad (Generic.kl, flat from evdev)"
+chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 2 source 0x501 flags 0x8' "key BUTTON_A down (gamepad source, FLAG_FROM_SYSTEM)"
+chk $A 'PAD key up KEYCODE_BUTTON_A scan 304 dev 2' "key BUTTON_A up"
+chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 X=1.000' "joystick X=1.0 (normalised)"
+chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*LTRIGGER=1.000' "Xbox ABS_Z -> LTRIGGER 1.0"
+chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010( .*)? Z=-1.000' "Xbox ABS_RX -> Z -1.0"
+chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*HAT_X=1.000' "HAT_X 1.0"
+chk $A 'PAD key down KEYCODE_DPAD_RIGHT' "DPAD_RIGHT synthesised by ViewRootImpl from the joystick"
+chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 4' "generic pad BUTTON_A"
+chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010( .*)? Z=1.000' "generic ABS_Z -> Z 1.0"
+chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010 .*RX=-1.000' "generic ABS_RX -> RX -1.0"
+chk $A 'PAD removed id 4' "hotplug removed"
+chk $A 'PAD vibrators id 2 \[0, 1\] default true amplitude true' "rumble: two vibrators"
+chk $O/uinput.log 'ff 0 strong 32768 weak 32768 ms 300' "rumble: one shot with amplitude 128"
+chk $O/uinput.log 'ff 0 strong 65280 weak 16384 ms 200' "rumble: stereo (strong, weak)"
+chk $O/uinput.log 'ff 0 stop' "rumble: cancel"
+chk $A 'PAD lights ( \\[[^]]*type 1000[12] [^]]*\\])*' "lights: player id and RGB"
+chk $A 'PAD battery present true capacity 0.57 status 3' "battery"
+chk $O/leds.txt 'player 025500 rgb 255 128 0 255' "lights set"
+chk $A 'PAD system vibrator true amplitude true' "a device that only vibrates is the system vibrator"
+chk $O/uinput.log 'ff 2 strong 49152 weak 49152 ms 120' "system vibrator vibrates"
+} > $O/summary.txt
+cat $O/summary.txt
+exit $ok

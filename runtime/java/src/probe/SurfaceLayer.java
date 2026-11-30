@@ -1,0 +1,130 @@
+package probe;
+
+import android.view.Surface;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * SurfaceControls that are not windows, as SurfaceFlinger keeps them for a SurfaceView: a container layer (child of the
+ * window's SurfaceControl: position, relative layer, shown/hidden) and its BLAST layer (child of the container: the
+ * BLASTBufferQueue the app's GL/Vulkan/video draws into). Each BLAST layer becomes a wl_subsurface of its window's
+ * wl_surface, at the summed positions, below the window for a negative layer (the window shows it through the hole the
+ * SurfaceView clears) or above it (setZOrderOnTop). GPU path only: the content is a Mesa EGL/Vulkan window on that
+ * subsurface (Gpu.create), so Surface.lockCanvas on a SurfaceView does not work. Transactions are recorded per handle
+ * (wlwin.c scOp) and applied on the main thread, where the window layer talks Wayland.
+ */
+final class SurfaceLayer {
+    static final int CREATE = 0, POS = 1, LAYER = 2, RELLAYER = 3, FLAGS = 4, REPARENT = 5, APPLY = 6, MERGE = 7, CLEAR = 8;
+    static final int SURFACE_HIDDEN = 0x01, HIDDEN = 0x04;   // SurfaceControl: layer flag, Builder flag
+
+    static final class Sc {
+        final long h; long parent; float x, y; int layer; boolean hidden;
+        long bbq; int bw, bh, id, win; long egl; Surface gs; boolean placed; int px, py; boolean below;
+        Sc(long h) { this.h = h; }
+    }
+    static final Map<Long, Sc> scs = new HashMap<>();
+    static final Map<Long, Sc> byBbq = new HashMap<>();
+    static final Map<Long, ArrayList<Runnable>> txs = new HashMap<>();
+
+    static synchronized long op(int op, long tx, long sc, long a, float x, float y) {
+        switch (op) {
+            case CREATE: {
+                long h = WindowLayer.nextSc += 16;
+                Sc s = new Sc(h); s.parent = sc; s.hidden = (a & HIDDEN) != 0; scs.put(h, s);
+                return h;
+            }
+            case POS: record(tx, sc, s -> { s.x = x; s.y = y; }); break;
+            case LAYER: case RELLAYER: record(tx, sc, s -> s.layer = (int) a); break;
+            case FLAGS: {
+                int flags = (int) a, mask = (int) (a >>> 32);
+                if ((mask & SURFACE_HIDDEN) != 0) record(tx, sc, s -> s.hidden = (flags & SURFACE_HIDDEN) != 0);
+                break;
+            }
+            case REPARENT: record(tx, sc, s -> s.parent = a); break;
+            case APPLY: {
+                ArrayList<Runnable> l = txs.remove(tx);
+                if (l != null) { for (Runnable r : l) r.run(); WindowLayer.main.post(SurfaceLayer::sync); }
+                break;
+            }
+            case MERGE: { ArrayList<Runnable> o = txs.remove(a); if (o != null) txs.computeIfAbsent(tx, k -> new ArrayList<>()).addAll(o); break; }
+            case CLEAR: txs.remove(tx); break;
+        }
+        return 0;
+    }
+
+    interface Op { void on(Sc s); }
+    static void record(long tx, long sc, Op o) {
+        if (WindowLayer.bySc.containsKey(sc)) return;   // window surfaces: the window layer places them itself
+        txs.computeIfAbsent(tx, k -> new ArrayList<>()).add(() -> { Sc s = scs.get(sc); if (s != null) o.on(s); });
+    }
+
+    /** BLASTBufferQueue.update for a non-window SurfaceControl; false if sc is not one of ours. */
+    static synchronized boolean bbqUpdate(long bbq, long sc, int w, int h) {
+        Sc s = scs.get(sc);
+        if (s == null) return false;
+        if (s.bbq != bbq) { byBbq.remove(s.bbq); s.bbq = bbq; byBbq.put(bbq, s); }
+        if (s.bw != w || s.bh != h) {
+            A3.log("SURFACE " + Long.toHexString(sc) + " buffer " + w + "x" + h + (s.bw > 0 ? " (was " + s.bw + "x" + s.bh + ")" : ""));
+            s.bw = w; s.bh = h;
+            if (s.egl != 0) Gpu.resize(s.egl, w, h);
+        }
+        WindowLayer.main.post(SurfaceLayer::sync);
+        return true;
+    }
+
+    static synchronized boolean owns(long bbq) { return byBbq.containsKey(bbq); }
+
+    /** BLASTBufferQueue.createSurface: a Mesa EGL window on the layer's wl_subsurface (created now if not yet placed). */
+    static Surface bbqSurface(long bbq) {
+        Sc s;
+        synchronized (SurfaceLayer.class) { s = byBbq.get(bbq); }
+        if (s == null) return null;
+        if (!Gpu.ON) { A3.log("SURFACE " + Long.toHexString(s.h) + ": SurfaceView content needs the GPU path"); return null; }
+        if (s.gs == null) {
+            if (!(Thread.currentThread() == WindowLayer.main.getLooper().getThread())) {
+                java.util.concurrent.FutureTask<Surface> f = new java.util.concurrent.FutureTask<>(() -> bbqSurface(bbq));
+                WindowLayer.main.post(f);
+                try { return f.get(); } catch (Exception e) { throw new RuntimeException(e); }
+            }
+            sync();
+            if (s.id == 0) { A3.log("SURFACE " + Long.toHexString(s.h) + ": no window"); return null; }
+            if (!s.placed) { Win.nSurfaceChild(s.id, s.win, 0, 0, true); Win.nUnmap(s.id); }   // hidden so far: its wl_surface, kept
+            long p = Gpu.create(s.id, Math.max(1, s.bw), Math.max(1, s.bh));
+            if (p == 0) return null;
+            try { s.gs = Gpu.surface(p); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+            s.egl = p;
+            A3.log("SURFACE " + Long.toHexString(s.h) + " EGL window " + s.bw + "x" + s.bh + " on wl_subsurface " + s.id);
+        }
+        return s.gs;
+    }
+
+    /** Main thread: every BLAST layer to its window at its summed position, shown only if all its ancestors are. */
+    static synchronized void sync() {
+        for (Sc s : scs.values()) {
+            if (s.bbq == 0) continue;
+            float x = 0, y = 0; boolean shown = !s.hidden; int layer = 0; long p = s.h; Sc c = s;
+            WindowLayer.Wnd w = null;
+            for (int depth = 0; depth < 16 && c != null; depth++) {
+                x += c.x; y += c.y; shown &= !c.hidden; if (c.layer != 0) layer = c.layer;
+                p = c.parent; w = WindowLayer.bySc.get(p);
+                if (w != null) break;
+                c = scs.get(p);
+            }
+            if (w == null || !w.created) {   // detached (Transaction.remove: reparent to null)
+                if (s.placed) { Win.nUnmap(s.id); s.placed = false; }
+                continue;
+            }
+            if (s.id == 0) s.id = WindowLayer.nextId++;
+            s.win = w.id;
+            int lx = w.task.logical(Math.round(x)), ly = w.task.logical(Math.round(y));
+            boolean below = layer < 0;
+            if (shown && (!s.placed || lx != s.px || ly != s.py || below != s.below)) {
+                Win.nSurfaceChild(s.id, w.id, lx, ly, below);
+                s.placed = true; s.px = lx; s.py = ly; s.below = below;
+                A3.log("SURFACE " + Long.toHexString(s.h) + " on window " + w.id + " at " + lx + "," + ly + (below ? " below" : " above"));
+            } else if (!shown && s.placed) { Win.nUnmap(s.id); s.placed = false; }
+            if (s.bw > 0) Win.nSurfaceChildSize(s.id, w.task.logical(s.bw), w.task.logical(s.bh));
+        }
+    }
+}

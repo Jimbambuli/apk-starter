@@ -1,0 +1,256 @@
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index 6e7806b..aa44e02 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -442,6 +442,11 @@ cc_defaults_for_libandroid_runtime {
+             srcs: [
+                 "platform/host/HostRuntime.cpp",
+                 "platform/host/native_window_jni.cpp",
++                // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
++                // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd); sensors, choreographer and
++                // performance hints without their device services (platform/host/ndk_host.cpp)
++                ":libandroid_ndk_host_srcs",
++                "platform/host/ndk_host.cpp",
+                 // Weg C: GLSurfaceView/EGL14/GLES20 ... of apps (EGL/GLES of libwegc_gl: Mesa)
+                 "platform/host/surface_texture_host.cpp",
+                 "com_google_android_gles_jni_EGLImpl.cpp",
+diff --git a/core/jni/platform/host/ndk_host.cpp b/core/jni/platform/host/ndk_host.cpp
+new file mode 100644
+index 0000000..ce86b6e
+--- /dev/null
++++ b/core/jni/platform/host/ndk_host.cpp
+@@ -0,0 +1,198 @@
++/*
++ * Weg C: the parts of the NDK's libandroid whose AOSP implementation needs a device service (SensorService,
++ * SurfaceFlinger's vsync, the power HAL), for apps on the host. The rest of libandroid (ALooper, AAsset*,
++ * AConfiguration) is AOSP's own frameworks/base/native/android, built into this library.
++ * - ASensorManager: a device without sensors (empty list, no default sensor; event queues work but stay empty).
++ * - AChoreographer: per-thread instance on the thread's Looper (null without one, as AOSP); frame callbacks run on
++ *   a 60 Hz grid of CLOCK_MONOTONIC (no display vsync on the host yet); one frame timeline.
++ * - APerformanceHint: as AOSP without a power HAL (no sessions, preferred rate -1, features unsupported).
++ */
++#include <android/choreographer.h>
++#include <android/looper.h>
++#include <android/performance_hint.h>
++#include <android/sensor.h>
++#include <errno.h>
++#include <jni.h>
++#include <sys/eventfd.h>
++#include <unistd.h>
++#include <utils/Looper.h>
++#include <utils/Timers.h>
++
++#include <mutex>
++#include <vector>
++
++using android::Looper;
++using android::Message;
++using android::MessageHandler;
++using android::sp;
++
++// ---- sensors: none ----
++struct ASensorManager { int unused; };
++struct ASensorEventQueue { sp<Looper> looper; int fd; };
++static ASensorManager sManager;
++static ASensorRef const sNoSensors[1] = {nullptr};
++
++ASensorManager* ASensorManager_getInstance() { return &sManager; }
++ASensorManager* ASensorManager_getInstanceForPackage(const char*) { return &sManager; }
++int ASensorManager_getSensorList(ASensorManager*, ASensorList* list) { if (list) *list = sNoSensors; return 0; }
++ssize_t ASensorManager_getDynamicSensorList(ASensorManager*, ASensorList* list) { if (list) *list = sNoSensors; return 0; }
++ASensor const* ASensorManager_getDefaultSensor(ASensorManager*, int) { return nullptr; }
++ASensor const* ASensorManager_getDefaultSensorEx(ASensorManager*, int, bool) { return nullptr; }
++ASensorEventQueue* ASensorManager_createEventQueue(ASensorManager*, ALooper* looper, int ident, ALooper_callbackFunc cb, void* data) {
++    if (!looper) return nullptr;
++    auto* q = new ASensorEventQueue{sp<Looper>::fromExisting(reinterpret_cast<Looper*>(looper)), eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
++    q->looper->addFd(q->fd, ident, ALOOPER_EVENT_INPUT, reinterpret_cast<android::Looper_callbackFunc>(cb), data);
++    return q;
++}
++int ASensorManager_destroyEventQueue(ASensorManager*, ASensorEventQueue* q) {
++    if (!q) return -EINVAL;
++    q->looper->removeFd(q->fd); close(q->fd); delete q;
++    return 0;
++}
++int ASensorManager_createSharedMemoryDirectChannel(ASensorManager*, int, size_t) { return -EINVAL; }
++int ASensorManager_createHardwareBufferDirectChannel(ASensorManager*, AHardwareBuffer const*, size_t) { return -EINVAL; }
++void ASensorManager_destroyDirectChannel(ASensorManager*, int) {}
++int ASensorManager_configureDirectReport(ASensorManager*, ASensor const*, int, int) { return -EINVAL; }
++// a sensor can only be invalid here (there are none): AOSP's answers for a null sensor
++int ASensorEventQueue_registerSensor(ASensorEventQueue*, ASensor const*, int32_t, int64_t) { return -EINVAL; }
++int ASensorEventQueue_enableSensor(ASensorEventQueue*, ASensor const*) { return -EINVAL; }
++int ASensorEventQueue_disableSensor(ASensorEventQueue*, ASensor const*) { return -EINVAL; }
++int ASensorEventQueue_setEventRate(ASensorEventQueue*, ASensor const*, int32_t) { return -EINVAL; }
++int ASensorEventQueue_hasEvents(ASensorEventQueue* q) { return q ? 0 : -EINVAL; }
++ssize_t ASensorEventQueue_getEvents(ASensorEventQueue* q, ASensorEvent*, size_t) { return q ? 0 : -EINVAL; }
++int ASensorEventQueue_requestAdditionalInfoEvents(ASensorEventQueue* q, bool) { return q ? 0 : -EINVAL; }
++const char* ASensor_getName(ASensor const*) { return nullptr; }
++const char* ASensor_getVendor(ASensor const*) { return nullptr; }
++int ASensor_getType(ASensor const*) { return ASENSOR_TYPE_INVALID; }
++float ASensor_getResolution(ASensor const*) { return ASENSOR_RESOLUTION_INVALID; }
++int ASensor_getMinDelay(ASensor const*) { return ASENSOR_DELAY_INVALID; }
++int ASensor_getFifoMaxEventCount(ASensor const*) { return ASENSOR_FIFO_COUNT_INVALID; }
++int ASensor_getFifoReservedEventCount(ASensor const*) { return ASENSOR_FIFO_COUNT_INVALID; }
++const char* ASensor_getStringType(ASensor const*) { return nullptr; }
++int ASensor_getReportingMode(ASensor const*) { return AREPORTING_MODE_INVALID; }
++bool ASensor_isWakeUpSensor(ASensor const*) { return false; }
++bool ASensor_isDirectChannelTypeSupported(ASensor const*, int) { return false; }
++int ASensor_getHighestDirectReportRateLevel(ASensor const*) { return ASENSOR_DIRECT_RATE_STOP; }
++int ASensor_getHandle(ASensor const*) { return ASENSOR_INVALID; }
++
++// ---- choreographer: frame callbacks on the thread's Looper, 60 Hz grid ----
++static constexpr nsecs_t kPeriod = 16666667;
++struct AChoreographerFrameCallbackData { int64_t frameTime, vsyncId, expected, deadline; };
++namespace {
++struct Callback { int kind; void* fn; void* data; nsecs_t due; };   // kind 0 long, 1 int64, 2 vsync
++struct RateCallback { AChoreographer_refreshRateCallback fn; void* data; };
++}
++struct AChoreographer : public MessageHandler {
++    sp<Looper> looper; std::mutex mu; std::vector<Callback> cbs; std::vector<RateCallback> rates; bool scheduled = false; int64_t vsyncId = 0;
++    static nsecs_t grid(nsecs_t t) { return (t + kPeriod - 1) / kPeriod * kPeriod; }
++    void post(int kind, void* fn, void* data, nsecs_t delay) {
++        std::lock_guard<std::mutex> l(mu);
++        cbs.push_back({kind, fn, data, systemTime(SYSTEM_TIME_MONOTONIC) + delay});
++        scheduleLocked();
++    }
++    void scheduleLocked() {
++        if (scheduled || cbs.empty()) return;
++        nsecs_t due = cbs[0].due;
++        for (auto& c : cbs) due = std::min(due, c.due);
++        scheduled = true;
++        looper->sendMessageAtTime(grid(due), sp<MessageHandler>::fromExisting(this), Message(0));
++    }
++    void handleMessage(const Message&) override {
++        nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC), frame = now / kPeriod * kPeriod;
++        std::vector<Callback> run;
++        {
++            std::lock_guard<std::mutex> l(mu);
++            scheduled = false;
++            for (auto i = cbs.begin(); i != cbs.end();) if (i->due <= now) { run.push_back(*i); i = cbs.erase(i); } else ++i;
++            scheduleLocked();
++        }
++        AChoreographerFrameCallbackData d{frame, ++vsyncId, frame + 2 * kPeriod, frame + kPeriod};
++        for (auto& c : run) {
++            if (c.kind == 0) reinterpret_cast<AChoreographer_frameCallback>(c.fn)(static_cast<long>(frame), c.data);
++            else if (c.kind == 1) reinterpret_cast<AChoreographer_frameCallback64>(c.fn)(frame, c.data);
++            else reinterpret_cast<AChoreographer_vsyncCallback>(c.fn)(&d, c.data);
++        }
++    }
++};
++AChoreographer* AChoreographer_getInstance() {
++    static thread_local sp<AChoreographer> instance;
++    if (!instance) {
++        sp<Looper> l = Looper::getForThread();
++        if (!l) return nullptr;
++        instance = sp<AChoreographer>::make();
++        instance->looper = l;
++    }
++    return instance.get();
++}
++void AChoreographer_postFrameCallback(AChoreographer* c, AChoreographer_frameCallback cb, void* data) {
++    c->post(0, reinterpret_cast<void*>(cb), data, 0);
++}
++void AChoreographer_postFrameCallbackDelayed(AChoreographer* c, AChoreographer_frameCallback cb, void* data, long ms) {
++    c->post(0, reinterpret_cast<void*>(cb), data, ms2ns(ms));
++}
++void AChoreographer_postFrameCallback64(AChoreographer* c, AChoreographer_frameCallback64 cb, void* data) {
++    c->post(1, reinterpret_cast<void*>(cb), data, 0);
++}
++void AChoreographer_postFrameCallbackDelayed64(AChoreographer* c, AChoreographer_frameCallback64 cb, void* data, uint32_t ms) {
++    c->post(1, reinterpret_cast<void*>(cb), data, ms2ns(ms));
++}
++void AChoreographer_postVsyncCallback(AChoreographer* c, AChoreographer_vsyncCallback cb, void* data) {
++    c->post(2, reinterpret_cast<void*>(cb), data, 0);
++}
++void AChoreographer_registerRefreshRateCallback(AChoreographer* c, AChoreographer_refreshRateCallback cb, void* data) {
++    std::lock_guard<std::mutex> l(c->mu);
++    for (auto& r : c->rates) if (r.fn == cb && r.data == data) return;
++    c->rates.push_back({cb, data});   // the rate never changes here, so it is never called
++}
++void AChoreographer_unregisterRefreshRateCallback(AChoreographer* c, AChoreographer_refreshRateCallback cb, void* data) {
++    std::lock_guard<std::mutex> l(c->mu);
++    for (auto i = c->rates.begin(); i != c->rates.end(); ++i) if (i->fn == cb && i->data == data) { c->rates.erase(i); return; }
++}
++int64_t AChoreographerFrameCallbackData_getFrameTimeNanos(const AChoreographerFrameCallbackData* d) { return d->frameTime; }
++size_t AChoreographerFrameCallbackData_getFrameTimelinesLength(const AChoreographerFrameCallbackData*) { return 1; }
++size_t AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex(const AChoreographerFrameCallbackData*) { return 0; }
++AVsyncId AChoreographerFrameCallbackData_getFrameTimelineVsyncId(const AChoreographerFrameCallbackData* d, size_t) { return d->vsyncId; }
++int64_t AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(const AChoreographerFrameCallbackData* d, size_t) {
++    return d->expected;
++}
++int64_t AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(const AChoreographerFrameCallbackData* d, size_t) { return d->deadline; }
++
++// ---- performance hints: no power HAL ----
++struct APerformanceHintManager { int unused; };
++struct AWorkDuration { int64_t start, total, cpu, gpu; };
++struct ASessionCreationConfig { int unused; };
++static APerformanceHintManager sHint;
++APerformanceHintManager* APerformanceHint_getManager() { return &sHint; }
++APerformanceHintSession* APerformanceHint_createSession(APerformanceHintManager*, const int32_t*, size_t, int64_t) { return nullptr; }
++int APerformanceHint_createSessionUsingConfig(APerformanceHintManager*, ASessionCreationConfig*, APerformanceHintSession** out) {
++    if (out) *out = nullptr;
++    return ENOTSUP;
++}
++APerformanceHintSession* APerformanceHint_borrowSessionFromJava(JNIEnv*, jobject) { return nullptr; }
++int64_t APerformanceHint_getPreferredUpdateRateNanos(APerformanceHintManager*) { return -1; }
++int APerformanceHint_getMaxGraphicsPipelineThreadsCount(APerformanceHintManager*) { return 0; }
++bool APerformanceHint_isFeatureSupported(APerformanceHintFeature) { return false; }
++int APerformanceHint_updateTargetWorkDuration(APerformanceHintSession*, int64_t) { return EINVAL; }
++int APerformanceHint_reportActualWorkDuration(APerformanceHintSession*, int64_t) { return EINVAL; }
++int APerformanceHint_reportActualWorkDuration2(APerformanceHintSession*, AWorkDuration*) { return EINVAL; }
++void APerformanceHint_closeSession(APerformanceHintSession*) {}
++int APerformanceHint_setThreads(APerformanceHintSession*, const pid_t*, size_t) { return EINVAL; }
++int APerformanceHint_setPreferPowerEfficiency(APerformanceHintSession*, bool) { return EINVAL; }
++int APerformanceHint_notifyWorkloadIncrease(APerformanceHintSession*, bool, bool, const char*) { return EINVAL; }
++int APerformanceHint_notifyWorkloadReset(APerformanceHintSession*, bool, bool, const char*) { return EINVAL; }
++int APerformanceHint_notifyWorkloadSpike(APerformanceHintSession*, bool, bool, const char*) { return EINVAL; }
++int APerformanceHint_setNativeSurfaces(APerformanceHintSession*, ANativeWindow**, size_t, ASurfaceControl**, size_t) { return EINVAL; }
++AWorkDuration* AWorkDuration_create() { return new AWorkDuration{}; }
++void AWorkDuration_release(AWorkDuration* w) { delete w; }
++void AWorkDuration_setWorkPeriodStartTimestampNanos(AWorkDuration* w, int64_t v) { w->start = v; }
++void AWorkDuration_setActualTotalDurationNanos(AWorkDuration* w, int64_t v) { w->total = v; }
++void AWorkDuration_setActualCpuDurationNanos(AWorkDuration* w, int64_t v) { w->cpu = v; }
++void AWorkDuration_setActualGpuDurationNanos(AWorkDuration* w, int64_t v) { w->gpu = v; }
++ASessionCreationConfig* ASessionCreationConfig_create() { return new ASessionCreationConfig{}; }
++void ASessionCreationConfig_release(ASessionCreationConfig* c) { delete c; }
++void ASessionCreationConfig_setTids(ASessionCreationConfig*, const pid_t*, size_t) {}
++void ASessionCreationConfig_setTargetWorkDurationNanos(ASessionCreationConfig*, int64_t) {}
++void ASessionCreationConfig_setPreferPowerEfficiency(ASessionCreationConfig*, bool) {}
++void ASessionCreationConfig_setGraphicsPipeline(ASessionCreationConfig*, bool) {}
++void ASessionCreationConfig_setNativeSurfaces(ASessionCreationConfig*, ANativeWindow**, size_t, ASurfaceControl**, size_t) {}
++void ASessionCreationConfig_setUseAutoTiming(ASessionCreationConfig*, bool, bool) {}
+diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
+index 03e231a..fded233 100644
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -19,4 +19,13 @@
+     # symbols needed for the JNI operations
+     JNI_OnLoad;
+     ANativeWindow*;
++    # Weg C: the NDK's libandroid (frameworks/base/native/android, platform/host/ndk_host.cpp)
++    ALooper_*;
++    AAsset*;
++    AConfiguration_*;
++    ASensor*;
++    AChoreographer*;
++    APerformanceHint_*;
++    AWorkDuration_*;
++    ASessionCreationConfig_*;
+     # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
+diff --git a/native/android/Android.bp b/native/android/Android.bp
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -215,3 +215,14 @@ filegroup {
+     ],
+     path: "aidl",
+ }
++
++// Weg C: the parts of libandroid that run unchanged on the host, built into the host libandroid_runtime
++// (core/jni, platform/host): ALooper on utils/Looper, AAsset* on androidfw, AConfiguration
++filegroup {
++    name: "libandroid_ndk_host_srcs",
++    srcs: [
++        "looper.cpp",
++        "asset_manager.cpp",
++        "configuration.cpp",
++    ],
++}

@@ -1,0 +1,627 @@
+package probe;
+
+import android.content.pm.PackageManager;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+
+/**
+ * System services that every Android device has, answering as AOSP does on a device without the hardware or the
+ * optional component (so getSystemService does not return null and apps do not fail on the first call).
+ * Unlisted methods: not implemented (logged once).
+ */
+final class Services {
+    /** UiModeManagerService with AOSP defaults: normal mode type, config_defaultNightMode 1 (no), config_lockDayNightMode
+     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), contrast 0, force invert off. No car mode, no projection. */
+    static final class UiMode extends android.app.IUiModeManager.Stub {
+        int night = android.app.UiModeManager.MODE_NIGHT_NO;
+        UiMode() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public void addCallback(android.app.IUiModeManagerCallback cb, int userId) {}   // the values never change here
+        public void removeCallback(android.app.IUiModeManagerCallback cb, int userId) {}
+        public int getCurrentModeType(int displayId) { return android.content.res.Configuration.UI_MODE_TYPE_NORMAL; }
+        public synchronized void setNightMode(int mode) {
+            if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_DAY_NIGHT_MODE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) { D.log("broker: uimode: Night mode locked, requires MODIFY_DAY_NIGHT_MODE permission"); return; }
+            night = mode;   // not applied to running configurations (not built)
+        }
+        public synchronized int getNightMode(int displayId) { return night; }
+        public void setApplicationNightMode(int mode) { Broker.who("uimode.setApplicationNightMode"); }   // per-app override: not applied yet
+        public boolean isUiModeLocked() { return false; }
+        public boolean isNightModeLocked() { return true; }
+        public int getActiveProjectionTypes() { return 0; }
+        public java.util.List<String> getProjectingPackages(int type) { return new java.util.ArrayList<>(); }
+        public float getContrast(int userId) { return 0f; }
+        public int getForceInvertState(int userId) { return android.app.UiModeManager.FORCE_INVERT_TYPE_OFF; }
+        public int getForceInvertOverrideState(int userId, String pkg) { return 0; }
+    }
+
+    /** TextServicesManagerService with no spell checker installed (AOSP default setting: spell checker enabled). */
+    static final class TextServices extends com.android.internal.textservice.ITextServicesManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.view.textservice.SpellCheckerInfo getCurrentSpellChecker(int u, String locale) { return null; }
+        public android.view.textservice.SpellCheckerSubtype getCurrentSpellCheckerSubtype(int u, boolean implicit) { return null; }
+        public void getSpellCheckerService(int u, String sci, String locale, com.android.internal.textservice.ITextServicesSessionListener ts,
+                com.android.internal.textservice.ISpellCheckerSessionListener sc, android.os.Bundle b, int attrs) {}   // unknown id: no answer, as AOSP
+        public void finishSpellCheckerService(int u, com.android.internal.textservice.ISpellCheckerSessionListener l) {}
+        public boolean isSpellCheckerEnabled(int u) { return true; }
+        public android.view.textservice.SpellCheckerInfo[] getEnabledSpellCheckers(int u) { return new android.view.textservice.SpellCheckerInfo[0]; }
+    }
+
+    /** StorageManagerService: the primary emulated shared storage of user 0 (/storage/emulated/0, mounted), app
+     *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). Scoped storage (FUSE) is not
+     *  built: every app sees the whole shared storage. No other volumes. */
+    static final class Storage extends android.os.storage.IStorageManager.Stub {
+        static final java.util.regex.Pattern KNOWN_APP_DIR_PATHS = java.util.regex.Pattern.compile(
+                "(?i)(^/storage/[^/]+/(?:([0-9]+)/)?Android/(?:data|media|obb|sandbox)/)([^/]+)(/.*)?");
+        Storage() { super(Broker.ENF); }
+        /** StorageManagerService: credential-encrypted storage of the one user (0, always unlocked: the desktop session);
+         *  StrictMode of system apps asks on access to /data/user/0 */
+        public boolean isCeStorageUnlocked(int userId) { return userId == 0; }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        /** In a Flatpak the shared storage's real directory (box-flatpak.sh: WEGC_RUN/media/0; /storage/emulated/0 is a
+         *  symlink to it there, so canonical file paths leave /storage): the VolumeInfo path, from which
+         *  ExternalStorageProvider takes its roots (getPathForUser) and matches canonical paths (getMostSpecificRootForPath) */
+        static final String REAL = new java.io.File("/.flatpak-info").exists() ? System.getenv("WEGC_RUN") + "/media" : null;
+        public android.os.storage.StorageVolume[] getVolumeList(int userId, String pkg, int flags) {
+            return new android.os.storage.StorageVolume[] { new android.os.storage.StorageVolume("emulated;" + userId,
+                    new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
+                    true, false, true, false, false, 0, android.os.UserHandle.of(userId), null, null, android.os.Environment.MEDIA_MOUNTED) };
+        }
+        /** The same volume as VolumeInfo (ExternalStorageProvider's roots): emulated, primary, mounted for user 0, path
+         *  /storage/emulated (getPathForUser: /storage/emulated/0, which box.sh binds to the broker's shared storage). */
+        public android.os.storage.VolumeInfo[] getVolumes(int flags) {
+            android.os.storage.VolumeInfo v = new android.os.storage.VolumeInfo(android.os.storage.VolumeInfo.ID_EMULATED_INTERNAL + ";0",
+                    android.os.storage.VolumeInfo.TYPE_EMULATED, null, null);
+            v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
+                    | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
+            v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
+            v.path = REAL != null ? REAL : "/storage/emulated"; v.internalPath = "/data/media";
+            return new android.os.storage.VolumeInfo[] {v};
+        }
+        /** Volumes never change state here: listeners are kept by nobody (no events to send). */
+        public void registerListener(android.os.storage.IStorageEventListener l) {}
+        public void unregisterListener(android.os.storage.IStorageEventListener l) {}
+        public void mkdirs(String pkg, String appPath) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+            String p = new java.io.File(appPath).getAbsolutePath();   // as AOSP getCanonicalFile (no symlinks here)
+            if (!p.endsWith("/")) p += "/";
+            java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(p);
+            if (!m.matches()) throw new SecurityException("Invalid mkdirs path: " + appPath + " is not a known app path.");
+            if (!m.group(3).equals(pkg)) throw new SecurityException("Invalid mkdirs path: " + appPath + " does not contain calling package " + pkg);
+            if (m.group(2) != null && !m.group(2).equals(Integer.toString(android.os.UserHandle.getUserId(uid))))
+                throw new SecurityException("Invalid mkdirs path: " + appPath + " does not match calling user id");
+            if (!new java.io.File(p).isDirectory() && !new java.io.File(p).mkdirs()) throw new IllegalStateException("Failed to prepare " + appPath);
+        }
+    }
+
+    /** AppOpsService: only checkPackage (as AOSP: MODE_ALLOWED if the package belongs to the uid, else MODE_ERRORED; a
+     *  DocumentsProvider checks its caller with it). Operations themselves are not built. */
+    /** OverlayManagerService without runtime resource overlays: none installed (DocumentsUI's ThemeOverlayManager asks). */
+    static final class Overlays extends android.content.om.IOverlayManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public java.util.List<android.content.om.OverlayInfo> getOverlayInfosForTarget(String target, int userId) { return new java.util.ArrayList<>(); }
+        public android.content.om.OverlayInfo getOverlayInfo(String pkg, int userId) { return null; }
+    }
+
+    /** ShortcutService without a launcher that supports pinning: dynamic shortcuts kept per package (memory only),
+     *  AOSP default limits (15 per activity, 10 updates per 24 h interval, icons 96 dp). */
+    static final class Shortcuts extends android.content.pm.IShortcutService.Stub {
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo>> dyn = new java.util.HashMap<>();
+        /** ShortcutService.getShareTargets: no share targets (sharing shortcuts) published */
+        public android.content.pm.ParceledListSlice getShareTargets(String pkg, android.content.IntentFilter filter, int userId) { return android.content.pm.ParceledListSlice.emptyList(); }
+        public boolean hasShareTargets(String pkg, String checked, int userId) { return false; }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Calling package name mismatch");
+            return dyn.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+        }
+        @SuppressWarnings("unchecked")
+        static java.util.List<android.content.pm.ShortcutInfo> list(android.content.pm.ParceledListSlice l) { return l == null ? new java.util.ArrayList<>() : l.getList(); }
+        public boolean setDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { m.clear(); for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
+            return true;
+        }
+        public boolean addDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
+            return true;
+        }
+        public void pushDynamicShortcut(String pkg, android.content.pm.ShortcutInfo si, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.put(si.getId(), si); } }
+        public void removeDynamicShortcuts(String pkg, java.util.List<String> ids, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.keySet().removeAll(ids); } }
+        public void removeLongLivedShortcuts(String pkg, java.util.List<String> ids, int u) { removeDynamicShortcuts(pkg, ids, u); }
+        public void removeAllDynamicShortcuts(String pkg, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.clear(); } }
+        public boolean updateShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) if (m.containsKey(si.getId())) m.put(si.getId(), si); }
+            return true;
+        }
+        public android.content.pm.ParceledListSlice getShortcuts(String pkg, int matchFlags, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            synchronized (this) {
+                return new android.content.pm.ParceledListSlice<>((matchFlags & android.content.pm.ShortcutManager.FLAG_MATCH_DYNAMIC) != 0
+                        ? new java.util.ArrayList<>(m.values()) : new java.util.ArrayList<android.content.pm.ShortcutInfo>());
+            }
+        }
+        public boolean requestPinShortcut(String pkg, android.content.pm.ShortcutInfo si, android.content.IntentSender r, int u) { return false; }
+        public boolean isRequestPinItemSupported(int user, int type) { return false; }
+        public int getMaxShortcutCountPerActivity(String pkg, int u) { return 15; }
+        public int getRemainingCallCount(String pkg, int u) { return 10; }
+        public long getRateLimitResetTime(String pkg, int u) { return System.currentTimeMillis() + 24L * 3600 * 1000; }
+        public int getIconMaxDimensions(String pkg, int u) { return 96 * 320 / 160; }   // 96 dp at the broker's 320 dpi
+        public void reportShortcutUsed(String pkg, String id, int u) {}
+    }
+
+    /** NotificationManagerService without a notification shade: channels and groups per package (memory only), posted
+     *  notifications are kept as active (getAppActiveNotifications) and logged, not shown (desktop bridge not built).
+     *  Posting needs POST_NOTIFICATIONS for targetSdk 33+ (otherwise dropped, as AOSP). No zen mode, no bubbles. */
+    static final class Notifications extends android.app.INotificationManager.Stub {
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannel>> channels = new java.util.HashMap<>();
+        final java.util.Map<String, java.util.LinkedHashMap<String, android.app.NotificationChannelGroup>> groups = new java.util.HashMap<>();
+        final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
+        static Notifications INSTANCE;
+        /** Text toasts of the system's (SystemUI's ToastUI on Android): there is no SystemUI here, so apps show text toasts
+         *  themselves (bindApplication disables CHANGE_TEXT_TOASTS_IN_THE_SYSTEM, see Am.DISABLED_COMPAT_CHANGES) and
+         *  come through enqueueToast. Should one arrive anyway: logged, the callback hears shown and hidden. */
+        public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
+                int displayId, android.app.ITransientNotificationCallback cb) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            D.log("broker: text toast from " + pkg + " (not shown): " + text);
+            if (cb != null) {
+                try { cb.onToastShown(); } catch (RemoteException e) { return true; }
+                DesktopNotifications.HANDLER.postDelayed(() -> { try { cb.onToastHidden(); } catch (RemoteException e) {} }, toastMs(duration));
+            }
+            return true;
+        }
+        static long toastMs(int duration) { return duration == android.widget.Toast.LENGTH_LONG ? 3500 : 2000; }   // NMS LONG_DELAY / SHORT_DELAY
+
+        /** NotificationManagerService's toast queue: one toast at a time; the app's ITransientNotification shows it in a
+         *  window of its own (TYPE_TOAST with the window token given here; the window layer puts it into the app's
+         *  task) and hides it after its duration; at most 5 queued per package (MAX_PACKAGE_TOASTS). */
+        static final class ToastRecord {
+            String pkg; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+        }
+        final java.util.List<ToastRecord> toasts = new java.util.ArrayList<>();
+        public boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification cb, int duration, boolean isUiContext, int displayId) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (token == null || cb == null) return false;
+            synchronized (toasts) {
+                for (ToastRecord r : toasts) if (r.token == token) { r.duration = duration; return true; }   // update in place
+                if (toasts.stream().filter(r -> r.pkg.equals(pkg)).count() >= 5) { D.log("broker: toast from " + pkg + " dropped (5 queued)"); return false; }
+                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.token = token; r.cb = cb; r.duration = duration;
+                toasts.add(r);
+                if (toasts.size() == 1) showToast(r);
+            }
+            return true;
+        }
+        /** caller holds toasts */
+        void showToast(ToastRecord r) {
+            try { r.cb.show(r.windowToken); D.log("broker: toast of " + r.pkg + " shown for " + toastMs(r.duration) + " ms"); }
+            catch (RemoteException e) { toasts.remove(r); if (!toasts.isEmpty()) showToast(toasts.get(0)); return; }
+            DesktopNotifications.HANDLER.postDelayed(() -> cancel(r), toastMs(r.duration));
+        }
+        void cancel(ToastRecord r) {
+            synchronized (toasts) {
+                int i = toasts.indexOf(r);
+                if (i < 0) return;
+                toasts.remove(i);
+                if (i == 0) {
+                    try { r.cb.hide(); } catch (RemoteException e) { /* gone */ }
+                    if (!toasts.isEmpty()) showToast(toasts.get(0));
+                }
+            }
+        }
+        public void cancelToast(String pkg, android.os.IBinder token) {
+            ToastRecord f = null;
+            synchronized (toasts) { for (ToastRecord r : toasts) if (r.token == token && r.pkg.equals(pkg)) f = r; }
+            if (f != null) cancel(f);
+        }
+        public void finishToken(String pkg, android.os.IBinder token) {}   // window tokens are not registered with a WMS here
+
+        Notifications() {
+            super(Broker.ENF);
+            INSTANCE = this;
+            DesktopNotifications.onClick = this::clicked;
+            DesktopNotifications.onClosed = k -> { synchronized (this) { active.remove(k); } };
+        }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static Pm.Pkg own(String pkg) {   // NotificationManagerService.checkCallerIsSystemOrSameApp
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (k == null || !k.name.equals(pkg)))
+                throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());
+            return k != null && k.name.equals(pkg) ? k : Broker.pm.byName.get(pkg);
+        }
+        static int UserHandleAppId() { return android.os.UserHandle.getAppId(Binder.getCallingUid()); }
+        static <T extends android.os.Parcelable> android.content.pm.ParceledListSlice<T> slice(java.util.Collection<T> c) { return new android.content.pm.ParceledListSlice<>(new java.util.ArrayList<>(c)); }
+        @SuppressWarnings("unchecked") static <T> java.util.List<T> list(android.content.pm.ParceledListSlice l) { return l == null ? new java.util.ArrayList<>() : l.getList(); }
+        public synchronized void createNotificationChannels(String pkg, android.content.pm.ParceledListSlice l) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+            for (Object o : list(l)) { android.app.NotificationChannel c = (android.app.NotificationChannel) o; m.putIfAbsent(c.getId(), c); }
+        }
+        public synchronized void createNotificationChannelGroups(String pkg, android.content.pm.ParceledListSlice l) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannelGroup> m = groups.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
+            for (Object o : list(l)) { android.app.NotificationChannelGroup g = (android.app.NotificationChannelGroup) o; m.put(g.getId(), g); }
+        }
+        public synchronized android.app.NotificationChannel getNotificationChannel(String callingPkg, int u, String pkg, String id) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg); return m == null ? null : m.get(id);
+        }
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannels(String callingPkg, String pkg, int u) {
+            own(pkg); java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg);
+            return slice(m == null ? new java.util.ArrayList<android.app.NotificationChannel>() : m.values());
+        }
+        public synchronized void deleteNotificationChannel(String pkg, String id) { own(pkg); if (channels.containsKey(pkg)) channels.get(pkg).remove(id); }
+        public synchronized void deleteNotificationChannelGroup(String pkg, String id) { own(pkg); if (groups.containsKey(pkg)) groups.get(pkg).remove(id); }
+        public synchronized android.app.NotificationChannelGroup getNotificationChannelGroup(String pkg, String id) {
+            own(pkg); return groups.containsKey(pkg) ? groups.get(pkg).get(id) : null;
+        }
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannelGroups(String pkg) {
+            own(pkg); return slice(groups.containsKey(pkg) ? groups.get(pkg).values() : new java.util.ArrayList<android.app.NotificationChannelGroup>());
+        }
+        public boolean areNotificationsEnabledForPackage(String pkg, int uid) {
+            Pm.Pkg k = Broker.pm.byName.get(pkg);
+            if (k == null) return false;
+            return k.p.applicationInfo.targetSdkVersion < 33 || k.granted.contains(android.Manifest.permission.POST_NOTIFICATIONS);
+        }
+        public boolean areNotificationsEnabled(String pkg) { own(pkg); return areNotificationsEnabledForPackage(pkg, Binder.getCallingUid()); }
+        public void enqueueNotificationWithTag(String pkg, String opPkg, String tag, int id, android.app.Notification n, int u) {
+            own(pkg);
+            if (!areNotificationsEnabledForPackage(pkg, Binder.getCallingUid())) { D.log("broker: notification of " + pkg + " id " + id + " dropped (notifications disabled)"); return; }
+            long ident = Binder.clearCallingIdentity();
+            try { post(pkg, Broker.pm.byName.get(pkg).uid, tag, id, n); } finally { Binder.restoreCallingIdentity(ident); }
+        }
+        /** NotificationManagerService.enqueueNotificationInternal (also for foreground services): kept and shown on the desktop. */
+        static void post(String pkg, int uid, String tag, int id, android.app.Notification n) {
+            String key = pkg + "|" + tag + "|" + id;
+            synchronized (INSTANCE) {
+                INSTANCE.active.put(key, new android.service.notification.StatusBarNotification(pkg, pkg, id, tag, uid, 0, n,
+                        android.os.UserHandle.of(0), null, System.currentTimeMillis()));
+            }
+            CharSequence title = n.extras != null ? n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) : null;
+            D.log("broker: notification of " + pkg + " id " + id + " \"" + title + "\"");
+            DesktopNotifications.HANDLER.post(() -> {   // resources (label, icon) need a Looper thread; gdbus does not block the app
+                Pm.Pkg k = Broker.pm.byName.get(pkg);
+                CharSequence label = k.p.applicationInfo.nonLocalizedLabel != null ? k.p.applicationInfo.nonLocalizedLabel : pkg;
+                try { label = D.systemContext().createPackageContext(pkg, 0).getApplicationInfo().loadLabel(D.systemContext().getPackageManager()); }
+                catch (Throwable e) { /* package label not loadable: package name */ }
+                DesktopNotifications.show(key, label.toString(), DesktopNotifications.icon(key, pkg, n), n);
+            });
+        }
+        /** Click on the desktop notification: its contentIntent as the creator; FLAG_AUTO_CANCEL removes it (NotificationManagerService). */
+        void clicked(String key) {
+            android.service.notification.StatusBarNotification sbn;
+            synchronized (this) { sbn = active.get(key); }
+            if (sbn == null) return;
+            android.app.Notification n = sbn.getNotification();
+            D.log("broker: notification " + key + " clicked");
+            PendingIntents.Pir r = n.contentIntent != null ? PendingIntents.pir(n.contentIntent.getTarget()) : null;
+            if (r != null) r.sendInner(0, null, null, null, null, null);
+            if ((n.flags & android.app.Notification.FLAG_AUTO_CANCEL) != 0) {
+                synchronized (this) { active.remove(key); }
+                DesktopNotifications.close(key);
+            }
+        }
+        public void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int u) {
+            own(pkg); synchronized (this) { active.remove(pkg + "|" + tag + "|" + id); }
+            DesktopNotifications.HANDLER.post(() -> DesktopNotifications.close(pkg + "|" + tag + "|" + id));
+        }
+        public void cancelAllNotifications(String pkg, int u) {
+            own(pkg);
+            java.util.List<String> keys = new java.util.ArrayList<>();
+            synchronized (this) { for (String k : active.keySet()) if (k.startsWith(pkg + "|")) keys.add(k); active.keySet().removeAll(keys); }
+            DesktopNotifications.HANDLER.post(() -> { for (String k : keys) DesktopNotifications.close(k); });
+        }
+        public synchronized android.content.pm.ParceledListSlice getAppActiveNotifications(String pkg, int u) {
+            own(pkg); java.util.List<android.service.notification.StatusBarNotification> l = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<String, android.service.notification.StatusBarNotification> e : active.entrySet()) if (e.getKey().startsWith(pkg + "|")) l.add(e.getValue());
+            return slice(l);
+        }
+        /** NotificationManagerService (PreferencesHelper): the package's groups without their channels; NotificationManager
+         *  .getNotificationChannelGroups puts the channels from getNotificationChannels into them. */
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannelGroupsWithoutChannels(String pkg) {
+            own(pkg);
+            java.util.List<android.app.NotificationChannelGroup> l = new java.util.ArrayList<>();
+            if (groups.containsKey(pkg)) for (android.app.NotificationChannelGroup g : groups.get(pkg).values()) {
+                android.app.NotificationChannelGroup c = g.clone(); c.setChannels(new java.util.ArrayList<>()); l.add(c);
+            }
+            return slice(l);
+        }
+        /** NotificationManagerService.getPackageImportance: DEFAULT if the package may post notifications, else NONE. */
+        public int getPackageImportance(String pkg) {
+            own(pkg);
+            return areNotificationsEnabledForPackage(pkg, Binder.getCallingUid()) ? android.app.NotificationManager.IMPORTANCE_DEFAULT
+                    : android.app.NotificationManager.IMPORTANCE_NONE;
+        }
+        /** checkUseFullScreenIntentPermission: always before Android 10, else the (install-time) USE_FULL_SCREEN_INTENT. */
+        public boolean canUseFullScreenIntent(android.content.AttributionSource a) {
+            Pm.Pkg k = own(a.getPackageName());
+            return k != null && (k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.Q
+                    || k.granted.contains(android.Manifest.permission.USE_FULL_SCREEN_INTENT));
+        }
+        /** No notification listeners, delegates or suspended (paused) packages here. */
+        public boolean isNotificationListenerAccessGranted(android.content.ComponentName listener) { own(listener.getPackageName()); return false; }
+        /** NotificationManagerService.setNotificationDelegate (PreferencesHelper): kept for the broker's lifetime. */
+        final java.util.Map<String, String> delegates = new java.util.concurrent.ConcurrentHashMap<>();
+        public void setNotificationDelegate(String callingPkg, String delegate) {
+            own(callingPkg);
+            if (delegate == null) delegates.remove(callingPkg);
+            else if (Broker.pm.byName.containsKey(delegate)) delegates.put(callingPkg, delegate);
+        }
+        public String getNotificationDelegate(String callingPkg) { own(callingPkg); return delegates.get(callingPkg); }
+        public boolean isPackagePaused(String pkg) { own(pkg); return false; }
+        public boolean areBubblesAllowed(String pkg) { return false; }
+        public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
+        public void silenceNotificationSound() {}
+        public int getZenMode() { return android.provider.Settings.Global.ZEN_MODE_OFF; }
+        public boolean isNotificationPolicyAccessGranted(String pkg) { return false; }
+        public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int u) { return false; }
+    }
+
+    /**
+     * SearchManagerService: an activity's searchable configuration (meta-data android.app.searchable, read as Searchables
+     * does); no global or web search activity is installed.
+     */
+    /**
+     * EnhancedConfirmationManager ("ecm_enhanced_confirmation", permission module): restricted settings (SMS and call-log
+     * permissions, accessibility, notification listeners ...) of apps from untrusted install sources. Not built: the user
+     * picked every APK in the starter, there is no store to trust, so no package is guarded (as for a pre-installed or
+     * allow-listed package; EnhancedConfirmationService.isPackageEcmGuarded) and there is nothing to clear.
+     */
+    static final class Ecm extends android.app.ecm.IEnhancedConfirmationManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public boolean isRestricted(String pkg, String setting, int userId) { return false; }
+        public String getRestrictionReason(String pkg, String setting, int userId) { return null; }
+        public void clearRestriction(String pkg, int userId) {}
+        public boolean isClearRestrictionAllowed(String pkg, int userId) { return false; }
+        public void setClearRestrictionAllowed(String pkg, int userId) {}
+    }
+
+    /** DevicePolicyManager ("device_policy"): an unmanaged device, no device or profile owner, no admins; the permission
+     *  policy is the default (prompt the user), no grant state set by a policy. */
+    static final class DevicePolicy extends android.app.admin.IDevicePolicyManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public int getPermissionPolicy(android.content.ComponentName admin) { return android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT; }
+        /** DevicePolicyResourcesManager: no admin replaced a string, the caller uses its default */
+        public android.app.admin.ParcelableResource getString(String stringId) { return null; }
+        public int getPermissionGrantState(android.content.ComponentName admin, String caller, String pkg, String perm) {
+            return android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+        }
+    }
+
+    static final class Search extends android.app.ISearchManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.app.SearchableInfo getSearchableInfo(android.content.ComponentName cn) {
+            Broker.who("search.getSearchableInfo");
+            if (cn == null) return null;
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ActivityInfo ai = Broker.pm.getActivityInfo(cn, android.content.pm.PackageManager.GET_META_DATA, 0);
+                return ai == null ? null : android.app.SearchableInfo.getActivityMetaData(D.systemContext(), ai, 0);
+            } catch (Throwable e) {
+                D.log("broker: searchable of " + cn + ": " + e);
+                return null;
+            } finally {
+                Binder.restoreCallingIdentity(id);
+            }
+        }
+        public java.util.List<android.app.SearchableInfo> getSearchablesInGlobalSearch() { return new java.util.ArrayList<>(); }
+        public java.util.List<android.content.pm.ResolveInfo> getGlobalSearchActivities() { return new java.util.ArrayList<>(); }
+        public android.content.ComponentName getGlobalSearchActivity() { return null; }
+        public android.content.ComponentName getWebSearchActivity() { return null; }
+    }
+
+    /**
+     * WebViewUpdateService ("webviewupdate"): the provider is the installed package of framework-res
+     * config_webview_packages (AOSP: com.android.webview); no relro files (WebViewLibraryLoader loads without them),
+     * no provider switching (Settings / developer options).
+     */
+    static final class WebViewUpdate extends android.webkit.IWebViewUpdateService.Stub {
+        static final String PROVIDER = "com.android.webview";
+        // WebViewUpdateServiceImpl2.PACKAGE_FLAGS
+        static final long FLAGS = PackageManager.GET_META_DATA | PackageManager.GET_SIGNATURES | PackageManager.GET_SHARED_LIBRARY_FILES
+                | PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        android.content.pm.PackageInfo current() {
+            return Am.pm.byName.containsKey(PROVIDER) ? Am.pm.getPackageInfo(PROVIDER, FLAGS, 0) : null;
+        }
+        android.webkit.WebViewProviderInfo info() {
+            android.content.pm.PackageInfo pi = current();
+            return pi == null ? null : new android.webkit.WebViewProviderInfo(PROVIDER, "Android WebView", true, false, null);
+        }
+        public void notifyRelroCreationCompleted() {}
+        public android.webkit.WebViewProviderResponse waitForAndGetProvider() {
+            android.content.pm.PackageInfo pi = current();
+            return new android.webkit.WebViewProviderResponse(pi, pi != null ? android.webkit.WebViewFactory.LIBLOAD_SUCCESS
+                    : android.webkit.WebViewFactory.LIBLOAD_FAILED_LISTING_WEBVIEW_PACKAGES);
+        }
+        public String changeProviderAndSetting(String p) { return current() == null ? "" : PROVIDER; }
+        public android.webkit.WebViewProviderInfo[] getValidWebViewPackages() { return getAllWebViewPackages(); }
+        public android.webkit.WebViewProviderInfo[] getAllWebViewPackages() {
+            android.webkit.WebViewProviderInfo i = info();
+            return i == null ? new android.webkit.WebViewProviderInfo[0] : new android.webkit.WebViewProviderInfo[] {i};
+        }
+        public String getCurrentWebViewPackageName() { return current() == null ? null : PROVIDER; }
+        public android.content.pm.PackageInfo getCurrentWebViewPackage() { return current(); }
+        public android.webkit.WebViewProviderInfo getDefaultWebViewPackage() { return info(); }
+    }
+
+    /**
+     * PowerManager ("power"): the desktop is always interactive, never in battery saver or device idle (Doze).
+     * Wake locks are kept per binder as PowerManagerService does (WAKE_LOCK permission enforced); they do not keep
+     * the desktop's screen on (not built: idle inhibition).
+     */
+    static final class Power extends android.os.IPowerManager.Stub {
+        final java.util.Map<IBinder, String> locks = new java.util.concurrent.ConcurrentHashMap<>();
+        Power() { super(); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        void wakeLock(IBinder lock, String tag) {
+            Broker.who("power.acquireWakeLock");
+            if (Am.checkComponentPermission(android.Manifest.permission.WAKE_LOCK, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Neither user " + Binder.getCallingUid() + " nor current process has android.permission.WAKE_LOCK.");
+            java.util.Objects.requireNonNull(lock, "lock must not be null");
+            locks.put(lock, Binder.getCallingUid() + " " + tag);
+        }
+        @Override public void acquireWakeLock(IBinder lock, int flags, String tag, String pkg, android.os.WorkSource ws, String historyTag,
+                int displayId, android.os.IWakeLockCallback cb) { wakeLock(lock, tag); }
+        @Override public void acquireWakeLockAsync(IBinder lock, int flags, String tag, String pkg, android.os.WorkSource ws, String historyTag) { wakeLock(lock, tag); }
+        @Override public void releaseWakeLock(IBinder lock, int flags) { locks.remove(lock); }
+        @Override public void releaseWakeLockAsync(IBinder lock, int flags) { locks.remove(lock); }
+        @Override public void updateWakeLockUidsAsync(IBinder lock, int[] uids) {}
+        @Override public void updateWakeLockWorkSource(IBinder lock, android.os.WorkSource ws, String historyTag) {}
+        @Override public boolean isWakeLockLevelSupported(int level) { return true; }
+        @Override public boolean isWakeLockLevelSupportedWithDisplayId(int level, int displayId) { return true; }
+        @Override public boolean isInteractive() { return true; }
+        @Override public boolean isDisplayInteractive(int displayId) { return true; }
+        @Override public boolean isPowerSaveMode() { return false; }
+        @Override public android.os.PowerSaveState getPowerSaveState(int type) {
+            return new android.os.PowerSaveState.Builder().setBatterySaverEnabled(false).setGlobalBatterySaverEnabled(false)
+                    .setLocationMode(android.os.PowerManager.LOCATION_MODE_NO_CHANGE).setSoundTriggerMode(android.os.PowerManager.SOUND_TRIGGER_MODE_ALL_ENABLED)
+                    .setBrightnessFactor(0.5f).build();
+        }
+        @Override public boolean isDeviceIdleMode() { return false; }
+        @Override public boolean isLightDeviceIdleMode() { return false; }
+    }
+
+    /** ThermalService ("thermalservice"): no thermal HAL, so status NONE and no temperatures; listeners are accepted and,
+     *  as with a status that never changes, called once with the current status (as ThermalManagerService on register). */
+    static final class Thermal extends android.os.IThermalService.Stub {
+        Thermal() { super(); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        @Override public boolean registerThermalStatusListener(android.os.IThermalStatusListener l) {
+            try { l.onStatusChange(android.os.Temperature.THROTTLING_NONE); } catch (RemoteException e) { return false; }
+            return true;
+        }
+        @Override public boolean unregisterThermalStatusListener(android.os.IThermalStatusListener l) { return true; }
+        @Override public boolean registerThermalEventListener(android.os.IThermalEventListener l) { return true; }
+        @Override public boolean unregisterThermalEventListener(android.os.IThermalEventListener l) { return true; }
+        @Override public int getCurrentThermalStatus() { return android.os.Temperature.THROTTLING_NONE; }
+        @Override public android.os.Temperature[] getCurrentTemperatures() { return new android.os.Temperature[0]; }
+        @Override public float getThermalHeadroom(int seconds) { return Float.NaN; }   // no data (as without a HAL)
+        @Override public float[] getThermalHeadroomThresholds() { return new float[0]; }
+    }
+
+    /** SafetyCenterService of the permission module (always published from Android 13): Safety Center is not enabled
+     *  here (no SafetyCenter UI and sources), so PermissionController's privacy sources stay inactive. */
+    static final class SafetyCenter extends android.safetycenter.ISafetyCenterManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public boolean isSafetyCenterEnabled() { return false; }
+    }
+
+    /** BatteryService/healthd on a device without a battery: no battery property is supported (BatteryManager then
+     *  answers Integer.MIN_VALUE / Long.MIN_VALUE, as for an unsupported property). */
+    static final class BatteryProperties extends android.os.IBatteryPropertiesRegistrar.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public int getProperty(int id, android.os.BatteryProperty prop) { return -19; }   // -ENODEV: not supported
+        public void scheduleUpdate() {}
+    }
+    /** BatteryStatsService ("batterystats"): present, as BatteryManager needs it; no statistics are kept. */
+    static final class BatteryStats extends com.android.internal.app.IBatteryStats.Stub {
+        BatteryStats() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+    }
+
+    /**
+     * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges): a change is enabled unless it is
+     * gated by the target SDK of the caller; the gated ones known here are LocationManagerService's (@EnabledAfter R).
+     */
+    static final class Compat extends com.android.internal.compat.IPlatformCompat.Stub {
+        static final java.util.Set<Long> AFTER_R = java.util.Set.of(168936375L, 171317480L, 169887240L, 73144566L, 144027538L);
+        Compat() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static void enforce() {
+            if (Am.checkComponentPermission(android.Manifest.permission.LOG_COMPAT_CHANGE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) throw new SecurityException("Access denied, requires: android.permission.LOG_COMPAT_CHANGE");
+        }
+        static boolean enabled(long id, int targetSdk) { return !AFTER_R.contains(id) || targetSdk > android.os.Build.VERSION_CODES.R; }
+        @Override public boolean isChangeEnabledByUid(long id, int uid) {
+            enforce();
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            return k == null || enabled(id, k.p.applicationInfo.targetSdkVersion);
+        }
+        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
+        @Override public void reportChangeByUid(long id, int uid) { enforce(); }
+    }
+
+    /** UsageStatsService ("usagestats") without recorded usage: queries are empty, every app is in the active bucket. */
+    static final class Usage extends android.app.usage.IUsageStatsManager.Stub {
+        Usage() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static android.content.pm.ParceledListSlice none() { return android.content.pm.ParceledListSlice.emptyList(); }
+        @Override public android.content.pm.ParceledListSlice queryUsageStats(int bucket, long begin, long end, String pkg, int user) { return none(); }
+        @Override public android.content.pm.ParceledListSlice queryConfigurationStats(int bucket, long begin, long end, String pkg) { return none(); }
+        @Override public android.content.pm.ParceledListSlice queryEventStats(int bucket, long begin, long end, String pkg) { return none(); }
+        @Override public android.app.usage.UsageEvents queryEvents(long begin, long end, String pkg) { return null; }   // UsageStatsManager: empty events
+        @Override public android.app.usage.UsageEvents queryEventsForPackage(long begin, long end, String pkg) { return null; }
+        @Override public boolean isAppStandbyEnabled() { return false; }
+        @Override public boolean isAppInactive(String pkg, int user, String caller) { return false; }
+        @Override public void reportChooserSelection(String pkg, int user, String type, String[] annotations, String action) {}
+        @Override public int getAppStandbyBucket(String pkg, String caller, int user) { return android.app.usage.UsageStatsManager.STANDBY_BUCKET_ACTIVE; }
+        @Override public void reportUserInteraction(String pkg, int user) {}
+        @Override public void reportUserInteractionWithBundle(String pkg, int user, android.os.PersistableBundle b) {}
+    }
+
+    /** AccountManagerService of a device without accounts and without authenticators (no account types installed):
+     *  every query is empty; listeners are accepted (no account ever changes). */
+    static final class Accounts extends android.accounts.IAccountManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.accounts.AuthenticatorDescription[] getAuthenticatorTypes(int userId) { return new android.accounts.AuthenticatorDescription[0]; }
+        public android.accounts.Account[] getAccountsForPackage(String pkg, int uid, String op) { return new android.accounts.Account[0]; }
+        public android.accounts.Account[] getAccountsByTypeForPackage(String type, String pkg, String op) { return new android.accounts.Account[0]; }
+        public android.accounts.Account[] getAccountsAsUser(String type, int userId, String op) { return new android.accounts.Account[0]; }
+        /** AccountManagerService.getAccountsByFeatures: no account of any type, so the result is an empty list. */
+        public void getAccountsByFeatures(android.accounts.IAccountManagerResponse response, String type, String[] features, String op)
+                throws RemoteException {
+            if (response == null) throw new IllegalArgumentException("response is null");
+            if (type == null) throw new IllegalArgumentException("accountType is null");
+            android.os.Bundle b = new android.os.Bundle();
+            b.putParcelableArray(android.accounts.AccountManager.KEY_ACCOUNTS, new android.accounts.Account[0]);
+            response.onResult(b);
+        }
+        public java.util.Map getAccountsAndVisibilityForPackage(String pkg, String type) { return new java.util.HashMap<>(); }
+        public void registerAccountListener(String[] types, String op) {}
+        public void unregisterAccountListener(String[] types, String op) {}
+    }
+}

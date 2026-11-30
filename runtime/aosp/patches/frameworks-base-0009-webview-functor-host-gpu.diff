@@ -1,0 +1,301 @@
+diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
+index 03e231a..88ba590 100644
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -21,6 +21,14 @@
+     ANativeWindow*;
+     # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
+     hwui_host_set_egl_display;
++    # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
++    _ZN7android10uirenderer*WebViewFunctor_*;
++    _ZN11GraphicsJNI15getNativeCanvas*;
++    _ZN18SkCanvasStateUtils18ReleaseCanvasState*;
++    _ZNK12SkColorSpace*;
++    _ZN12SkColorSpace*;
++    # Weg C: RPC binder default session for Parcels (frameworks-native-0004), set by libprobe_d_rt
++    _ZN7android6Parcel20setDefaultRpcSession*;
+ 
+     # symbols needed to link with layoutlib_jni
+     __android_log*;
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index c3319a0..0b9275d 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -714,7 +714,9 @@ cc_defaults {
+                 "platform/host/renderthread/RenderThread.cpp",
+                 "platform/host/ProfileDataContainer.cpp",
+                 "platform/host/Readback.cpp",
+-                "platform/host/WebViewFunctorManager.cpp",
++                // Weg C: WebView draw functors on the host GPU pipeline (GL); surface control parts are Android only
++                "WebViewFunctorManager.cpp",
++                "pipeline/skia/GLFunctorDrawable.cpp",
+                 // Weg C: SkiaOpenGLPipeline on the host (Mesa EGL), selected with WEGC_HWUI_RENDERER=skiagl
+                 "pipeline/skia/SkiaGpuPipeline.cpp",
+                 "pipeline/skia/SkiaOpenGLPipeline.cpp",
+diff --git a/libs/hwui/WebViewFunctorManager.cpp b/libs/hwui/WebViewFunctorManager.cpp
+index 7e1eb70..5379265 100644
+--- a/libs/hwui/WebViewFunctorManager.cpp
++++ b/libs/hwui/WebViewFunctorManager.cpp
+@@ -16,7 +16,9 @@
+ 
+ #include "WebViewFunctorManager.h"
+ 
++#ifdef __ANDROID__
+ #include <gui/SurfaceComposerClient.h>
++#endif
+ #include <log/log.h>
+ #include <private/hwui/WebViewFunctor.h>
+ #include <utils/Trace.h>
+@@ -63,6 +65,12 @@ RenderMode WebViewFunctor_queryPlatformRenderMode() {
+     switch (pipelineType) {
+         case RenderPipelineType::SkiaGL:
+             return RenderMode::OpenGL_ES;
++#ifndef __ANDROID__
++        // Weg C host: the CPU pipeline creates GL functors too (WebView creates one per instance); they draw nothing
++        // there (GLFunctorDrawable on a canvas without GPU context), WebViews need a software layer on that pipeline
++        case RenderPipelineType::SkiaCpu:
++            return RenderMode::OpenGL_ES;
++#endif
+         case RenderPipelineType::SkiaVulkan:
+             return RenderMode::Vulkan;
+         default:
+@@ -106,9 +114,11 @@ WebViewFunctor::~WebViewFunctor() {
+     destroyContext();
+ 
+     ATRACE_NAME("WebViewFunctor::onDestroy");
++#ifdef __ANDROID__
+     if (mSurfaceControl) {
+         removeOverlays();
+     }
++#endif
+     mCallbacks.onDestroyed(mFunctor, mData);
+ }
+ 
+@@ -119,12 +129,17 @@ void WebViewFunctor::sync(const WebViewSyncData& syncData) const {
+ 
+ void WebViewFunctor::onRemovedFromTree() {
+     ATRACE_NAME("WebViewFunctor::onRemovedFromTree");
++#ifdef __ANDROID__
+     if (mSurfaceControl) {
+         removeOverlays();
+     }
++#endif
+ }
+ 
+ bool WebViewFunctor::prepareRootSurfaceControl() {
++#ifndef __ANDROID__
++    return false;  // Weg C host: no SurfaceFlinger, no overlays (OverlaysMode::Disabled)
++#else
+     if (!Properties::enableWebViewOverlays) return false;
+ 
+     renderthread::CanvasContext* activeContext = renderthread::CanvasContext::getActiveContext();
+@@ -140,6 +155,7 @@ bool WebViewFunctor::prepareRootSurfaceControl() {
+     }
+ 
+     return true;
++#endif
+ }
+ 
+ void WebViewFunctor::drawGl(const DrawGlInfo& drawInfo) {
+@@ -209,13 +225,18 @@ void WebViewFunctor::destroyContext() {
+ void WebViewFunctor::removeOverlays() {
+     ScopedCurrentFunctor currentFunctor(this);
+     mCallbacks.removeOverlays(mFunctor, mData, currentFunctor.mergeTransaction);
++#ifdef __ANDROID__
+     if (mSurfaceControl) {
+         reparentSurfaceControl(nullptr);
+         mSurfaceControl = nullptr;
+     }
++#endif
+ }
+ 
+ ASurfaceControl* WebViewFunctor::getSurfaceControl() {
++#ifndef __ANDROID__
++    return nullptr;  // Weg C host: no SurfaceFlinger
++#else
+     ATRACE_NAME("WebViewFunctor::getSurfaceControl");
+     if (mSurfaceControl != nullptr) {
+         return reinterpret_cast<ASurfaceControl*>(mSurfaceControl.get());
+@@ -240,9 +261,11 @@ ASurfaceControl* WebViewFunctor::getSurfaceControl() {
+     SurfaceComposerClient::Transaction transaction;
+     transaction.setLayer(mSurfaceControl, -1).show(mSurfaceControl).apply();
+     return reinterpret_cast<ASurfaceControl*>(mSurfaceControl.get());
++#endif
+ }
+ 
+ void WebViewFunctor::mergeTransaction(ASurfaceTransaction* transaction) {
++#ifdef __ANDROID__  // Weg C host: no SurfaceFlinger (overlays are disabled)
+     ATRACE_NAME("WebViewFunctor::mergeTransaction");
+     if (transaction == nullptr) return;
+     bool done = false;
+@@ -254,9 +277,11 @@ void WebViewFunctor::mergeTransaction(ASurfaceTransaction* transaction) {
+     if (!done) {
+         reinterpret_cast<SurfaceComposerClient::Transaction*>(transaction)->apply();
+     }
++#endif
+ }
+ 
+ void WebViewFunctor::reparentSurfaceControl(ASurfaceControl* parent) {
++#ifdef __ANDROID__  // Weg C host: no SurfaceFlinger (overlays are disabled)
+     ATRACE_NAME("WebViewFunctor::reparentSurfaceControl");
+     if (mSurfaceControl == nullptr) return;
+ 
+@@ -264,6 +289,7 @@ void WebViewFunctor::reparentSurfaceControl(ASurfaceControl* parent) {
+     transaction.reparent(mSurfaceControl, sp<SurfaceControl>::fromExisting(
+                                                   reinterpret_cast<SurfaceControl*>(parent)));
+     mergeTransaction(reinterpret_cast<ASurfaceTransaction*>(&transaction));
++#endif
+ }
+ 
+ void WebViewFunctor::reportRenderingThreads(const pid_t* thread_ids, size_t size) {
+diff --git a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
+index 4c52641..83158dd 100644
+--- a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
++++ b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
+@@ -41,8 +41,10 @@
+ #include "RenderNode.h"
+ #include "pipeline/skia/AnimatedDrawables.h"
+ #include "pipeline/skia/BackdropFilterDrawable.h"
+-#ifdef __ANDROID__ // Layoutlib does not support GL, Vulcan etc.
++#if defined(__ANDROID__) || defined(HWUI_HOST_GPU) // Layoutlib does not support GL, Vulcan etc.
+ #include "pipeline/skia/GLFunctorDrawable.h"
++#endif
++#ifdef __ANDROID__
+ #include "pipeline/skia/VkFunctorDrawable.h"
+ #include "pipeline/skia/VkInteropFunctorDrawable.h"
+ #endif
+@@ -189,13 +191,17 @@ void SkiaRecordingCanvas::drawRenderNode(uirenderer::RenderNode* renderNode) {
+ }
+ 
+ void SkiaRecordingCanvas::drawWebViewFunctor(int functor) {
+-#ifdef __ANDROID__ // Layoutlib does not support GL, Vulcan etc.
++#if defined(__ANDROID__) || defined(HWUI_HOST_GPU) // Layoutlib does not support GL, Vulcan etc.
+     FunctorDrawable* functorDrawable;
++#ifdef __ANDROID__
+     if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaVulkan) {
+         functorDrawable = mDisplayList->allocateDrawable<VkFunctorDrawable>(functor, asSkCanvas());
+     } else {
+         functorDrawable = mDisplayList->allocateDrawable<GLFunctorDrawable>(functor, asSkCanvas());
+     }
++#else  // Weg C host GPU pipeline: GL only
++    functorDrawable = mDisplayList->allocateDrawable<GLFunctorDrawable>(functor, asSkCanvas());
++#endif
+     mDisplayList->mChildFunctors.push_back(functorDrawable);
+     mRecorder.drawWebView(functorDrawable);
+ #endif
+diff --git a/native/webview/plat_support/Android.bp b/native/webview/plat_support/Android.bp
+index 2e94e84..8208f1e 100644
+--- a/native/webview/plat_support/Android.bp
++++ b/native/webview/plat_support/Android.bp
+@@ -78,3 +78,47 @@ cc_library_shared {
+     // To remove warnings from skia header files
+     cflags: ["-Wno-unused-parameter"],
+ }
++
++// Weg C: the same library for the host (hwui, GraphicsJNI and Skia live in the host libandroid_runtime; no
++// GraphicBuffer there). Installed under the device name (stem), which the WebView provider loads.
++cc_library_host_shared {
++    name: "libwebviewchromium_plat_support_host",
++    stem: "libwebviewchromium_plat_support",
++    srcs: [
++        "draw_functor.cpp",
++        "draw_gl_functor.cpp",
++        "functor_utils.cpp",
++        "jni_entry_point.cpp",
++        "graphics_utils.cpp",
++    ],
++    header_libs: ["libhwui_internal_headers", "libnativehelper_header_only", "libnativewindow_headers", "vulkan_headers"],
++    // hwui, GraphicsJNI and Skia are called in libandroid_runtime (its export list); Skia's headers as libskia exports them
++    include_dirs: [
++        "external/skia",
++        "external/skia/linux",
++        "external/skia/client_utils/android",
++        "external/skia/include/android",
++        "external/skia/include/codec",
++        "external/skia/include/config",
++        "external/skia/include/core",
++        "external/skia/include/docs",
++        "external/skia/include/effects",
++        "external/skia/include/encode",
++        "external/skia/include/gpu",
++        "external/skia/include/pathops",
++        "external/skia/include/ports",
++        "external/skia/include/svg",
++        "external/skia/include/utils",
++        "external/skia/include/utils/mac",
++        "external/skia/modules/skottie/include",
++        "external/skia/modules/skparagraph/include",
++        "external/skia/modules/skshaper/include",
++        "external/skia/modules/svg/include",
++    ],
++    static_libs: ["libandroidfw", "libminikin", "libutils", "libcutils", "libbase", "libui-types"],
++    shared_libs: ["libandroid_runtime", "liblog"],
++    compile_multilib: "64",
++    stl: "libc++_static",
++    // bionic's availability macro used by the NDK headers (android/surface_control.h)
++    cflags: ["-Wno-unused-parameter", "-D__INTRODUCED_IN(x)="],
++}
+diff --git a/native/webview/plat_support/draw_functor.cpp b/native/webview/plat_support/draw_functor.cpp
+index 5d3e24c..e4cc761 100644
+--- a/native/webview/plat_support/draw_functor.cpp
++++ b/native/webview/plat_support/draw_functor.cpp
+@@ -21,8 +21,8 @@
+ #include <utils/Log.h>
+ 
+ #define NELEM(x) ((int) (sizeof(x) / sizeof((x)[0])))
+-#define COMPILE_ASSERT(expr, err) \
+-__unused static const char (err)[(expr) ? 1 : -1] = "";
++// Weg C: static_assert instead of bionic's __unused (glibc uses that name for struct members)
++#define COMPILE_ASSERT(expr, err) static_assert(expr, #err)
+ 
+ namespace android {
+ namespace {
+diff --git a/native/webview/plat_support/draw_gl_functor.cpp b/native/webview/plat_support/draw_gl_functor.cpp
+index be36b67..f09d198 100644
+--- a/native/webview/plat_support/draw_gl_functor.cpp
++++ b/native/webview/plat_support/draw_gl_functor.cpp
+@@ -29,8 +29,8 @@
+ #include "functor_utils.h"
+ 
+ #define NELEM(x) ((int) (sizeof(x) / sizeof((x)[0])))
+-#define COMPILE_ASSERT(expr, err) \
+-__unused static const char (err)[(expr) ? 1 : -1] = "";
++// Weg C: static_assert instead of bionic's __unused (glibc uses that name for struct members)
++#define COMPILE_ASSERT(expr, err) static_assert(expr, #err)
+ 
+ namespace android {
+ namespace {
+diff --git a/native/webview/plat_support/graphics_utils.cpp b/native/webview/plat_support/graphics_utils.cpp
+index 8d7a59e..e9bdbd1 100644
+--- a/native/webview/plat_support/graphics_utils.cpp
++++ b/native/webview/plat_support/graphics_utils.cpp
+@@ -26,7 +26,9 @@
+ #include <jni.h>
+ #include <utils/Log.h>
+ #include "GraphicsJNI.h"
++#ifdef __ANDROID__
+ #include "graphic_buffer_impl.h"
++#endif
+ #include "SkCanvasStateUtils.h"
+ 
+ #define NELEM(x) ((int) (sizeof(x) / sizeof((x)[0])))
+@@ -78,14 +80,19 @@ jlong GetDrawSWFunctionTable(JNIEnv* env, jclass) {
+ }
+ 
+ jlong GetDrawGLFunctionTable(JNIEnv* env, jclass) {
++#ifndef __ANDROID__
++  return 0;  // Weg C host: no GraphicBuffer (the table is for the GL functor of WebViews before Android Q)
++#endif
+   static AwDrawGLFunctionTable function_table;
+   function_table.version = kAwDrawGLFunctionTableVersion;
++#ifdef __ANDROID__
+   function_table.create_graphic_buffer = &GraphicBufferImpl::Create;
+   function_table.release_graphic_buffer = &GraphicBufferImpl::Release;
+   function_table.map = &GraphicBufferImpl::MapStatic;
+   function_table.unmap = &GraphicBufferImpl::UnmapStatic;
+   function_table.get_native_buffer = &GraphicBufferImpl::GetNativeBufferStatic;
+   function_table.get_stride = &GraphicBufferImpl::GetStrideStatic;
++#endif
+   return reinterpret_cast<intptr_t>(&function_table);
+ }
+ 

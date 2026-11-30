@@ -1,0 +1,230 @@
+package probe;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Process;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.Arrays;
+
+/**
+ * Entry for broker, shell client ("am") and app processes: each host ART + unchanged framework.jar (+ services.jar in
+ * the broker) in its own sandbox, connected by RPC binder over Unix sockets (broker/box.sh).
+ */
+public final class D {
+    static void log(String s) { System.err.println("D " + s); }
+
+    static long rssKb() {
+        try {
+            for (String l : Files.readAllLines(Paths.get("/proc/self/status")))
+                if (l.startsWith("VmRSS:")) return Long.parseLong(l.replaceAll("[^0-9]", ""));
+        } catch (java.io.IOException e) { }
+        return -1;
+    }
+
+    /** Called from libprobe_d_rt before AndroidRuntime::onStarted (as probe a2): build.prop into system properties. */
+    static void setSystemProperties() throws ReflectiveOperationException {
+        java.lang.reflect.Method set = Class.forName("android.os.SystemProperties").getMethod("set", String.class, String.class);
+        // as the product config of an x86_64 device with Digitalis (digitalis-prebuilts.mk, TARGET_NATIVE_BRIDGE_ABI); 64-bit
+        // only: there is no 32-bit runtime here
+        boolean nb = new java.io.File("/system/lib64/libberberis_arm64.so").exists();
+        java.util.Map<String, String> own = new java.util.LinkedHashMap<>();
+        for (String p : new String[] {"ro.product.cpu.abilist", "ro.product.cpu.abilist64", "ro.system.product.cpu.abilist", "ro.system.product.cpu.abilist64"})
+            own.put(p, nb ? "x86_64,arm64-v8a" : "x86_64");
+        own.put("ro.product.cpu.abilist32", ""); own.put("ro.system.product.cpu.abilist32", "");
+        if (nb) { own.put("ro.dalvik.vm.native.bridge", "libberberis_arm64.so"); own.put("ro.dalvik.vm.isa.arm64", "x86_64"); }
+        try {
+            for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {
+                int e = l.indexOf('=');
+                if (!l.startsWith("#") && e > 0 && !own.containsKey(l.substring(0, e))) set.invoke(null, l.substring(0, e), l.substring(e + 1));
+            }
+        } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
+    }
+
+    static void setServiceManager(Object sm) throws ReflectiveOperationException {
+        java.lang.reflect.Field f = Class.forName("android.os.ServiceManager").getDeclaredField("sServiceManager");
+        f.setAccessible(true); f.set(null, sm);
+    }
+
+    static long ms(long t0) { return (System.nanoTime() - t0) / 1000000; }
+
+    /** JNI registration as in probe a2. The main looper only for broker/shell: ActivityThread.main prepares its own. */
+    static boolean inZygote;   // probe.Zygote
+    static void init(boolean mainLooper) throws Throwable {
+        String[] jni = System.getProperty("core_native_classes").split(",");
+        for (String n : jni) try { Class.forName(n, false, D.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
+        System.loadLibrary("android_runtime");
+        System.loadLibrary("probe_d_rt");
+        System.loadLibrary("wegc_app");
+        System.loadLibrary("wegc_strictjar");   // StrictJarFile: v1 (JAR) signatures of APKs (PackageParser.collectCertificates)
+        // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: WEGC_BIONIC)
+        if (System.getenv("WEGC_BIONIC") != null) System.loadLibrary("wvndk");
+        for (String n : jni) {
+            // in a zygote not FileObserver: its <clinit> starts the ObserverThread (a zygote forks single-threaded); its
+            // processes initialise it on first use
+            if (inZygote && n.equals("android.os.FileObserver")) continue;
+            try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
+        }
+        if (mainLooper) Looper.prepareMainLooper();
+    }
+
+    /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
+    static final String SOCK = "/run/wegc/broker.sock";
+
+    static android.os.IServiceManager brokerSm;
+    static void connect(int incomingThreads) throws Throwable {
+        long tc = System.nanoTime();
+        IBinder root = Rpc.connect(SOCK, Process.SYSTEM_UID, incomingThreads);
+        log("connected in " + (System.nanoTime() - tc) / 1000 + " us, root " + root.getInterfaceDescriptor()
+                + ", Process.myUid " + Process.myUid() + " myPid " + Process.myPid());
+        brokerSm = android.os.IServiceManager.Stub.asInterface(root);
+        setServiceManager(Local.wrap(brokerSm));
+    }
+
+    static Context systemContext() throws Throwable {
+        Class<?> atc = Class.forName("android.app.ActivityThread");
+        java.lang.reflect.Constructor<?> k = atc.getDeclaredConstructor(); k.setAccessible(true);
+        Object at = k.newInstance();
+        java.lang.reflect.Field cur = atc.getDeclaredField("sCurrentActivityThread"); cur.setAccessible(true); cur.set(null, at);
+        java.lang.reflect.Method csc = Class.forName("android.app.ContextImpl").getDeclaredMethod("createSystemContext", atc);
+        csc.setAccessible(true);
+        return (Context) csc.invoke(null, at);
+    }
+
+    static String stats(String what, long[] t) {
+        Arrays.sort(t);
+        int n = t.length;
+        return what + " x" + n + " median " + t[n / 2] / 1000.0 + " us p90 " + t[n * 9 / 10] / 1000.0 + " us p99 "
+                + t[n * 99 / 100] / 1000.0 + " us min " + t[0] / 1000.0 + " us";
+    }
+    interface Call { void run() throws Exception; }
+    static void measure(String what, int loops, Call c) throws Exception {
+        long[] t = new long[loops];
+        for (int i = 0; i < loops; i++) { long s = System.nanoTime(); c.run(); t[i] = System.nanoTime() - s; }
+        log("am: " + stats(what, t));
+    }
+
+    /** What every app process loads before it connects: in the app's zygote, before the fork, as ZygoteInit.preload. */
+    static void appPreload() {
+        // audio client side (AudioTrack/AudioRecord/MediaPlayer natives on the desktop's sound server)
+        try { System.loadLibrary("wegc_audio"); } catch (Throwable e) { log("app: no audio: " + e); }
+        // codec side (MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives: FFmpeg, VA-API, Surface output)
+        try { System.loadLibrary("wegc_media"); } catch (Throwable e) { log("app: no media: " + e); }
+        // camera provider and MediaRecorder (libwegc_camera; camera2 natives when "media.camera" is first looked up)
+        try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
+        // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
+        android.security.keystore2.AndroidKeyStoreProvider.install();
+    }
+
+    /** A new app process (forked from the app's zygote after appPreload): broker as ServiceManager, then
+     *  the unchanged ActivityThread.main (attachApplication ...). */
+    static void app(String seq, long t0) throws Throwable {
+        if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
+            Class<?> ui = Class.forName("probe.AppUi");
+            ui.getMethod("setup").invoke(null);
+            Local.uiLocal = ui.getMethod("local", String.class);
+        }
+        connect(1);
+        if (Zygote.seal) Zygote.nSeal();   // an isolated process: from here on confined (before any foreign code)
+        Zygote.attachDebugger();
+        if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
+            java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
+            bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));
+            // ... and its window list (the shell's dumpsys/cmd window): this process's windows are reported there
+            java.lang.reflect.Method bw = Class.forName("probe.BrokerWindows").getDeclaredMethod("connected", IBinder.class);
+            bw.setAccessible(true); bw.invoke(null, brokerSm.checkService("window"));
+        }
+        // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
+        // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
+        java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
+        ci.setAccessible(true); ci.invoke(null);
+        Zygote.preload();
+        log("app: ActivityThread.main seq " + seq + " after " + ms(t0) + " ms");
+        Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + seq});
+    }
+
+    /**
+     * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
+     *        | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
+     */
+    public static void main(String[] a) throws Throwable {
+        long t0 = System.nanoTime();
+        if (a[0].equals("broker")) {
+            init(true);
+            Broker.run(a[1], a[2], t0);
+            return;
+        }
+        if (a[0].equals("zygote")) {   // the app's zygote (box.sh zygote): returns in each process forked from it
+            String seq = Zygote.main(a[1], Integer.parseInt(a[2]), t0);
+            app(seq, System.nanoTime());
+            return;
+        }
+        if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
+            init(true);
+            connect(1);   // one thread for the broker's calls back (install/uninstall results)
+            int rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
+            System.exit(rc);
+        }
+        String pkg = a[1];
+        int loops = Integer.parseInt(a[2]);
+        init(true);
+        connect(0);
+        Context c = systemContext();
+        PackageManager pm = c.getPackageManager();
+        PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS | PackageManager.GET_ACTIVITIES);
+        StringBuilder acts = new StringBuilder();
+        for (android.content.pm.ActivityInfo ai : pi.activities) acts.append(ai.name).append(ai.exported ? "(exported) " : " ");
+        log("am: getPackageInfo " + pi.packageName + " v" + pi.getLongVersionCode() + " uid " + pi.applicationInfo.uid
+                + " sourceDir " + pi.applicationInfo.sourceDir + " activities " + acts.toString().trim()
+                + " requested " + Arrays.toString(pi.requestedPermissions) + " flags " + Arrays.toString(pi.requestedPermissionsFlags));
+        try { pm.getPackageInfo("org.example.missing", 0); log("am: getPackageInfo(missing) returned (unexpected)"); }
+        catch (PackageManager.NameNotFoundException e) { log("am: getPackageInfo(missing) -> NameNotFoundException"); }
+        android.content.Intent main = new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+        StringBuilder q = new StringBuilder();
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(main, 0)) q.append(ri.activityInfo.packageName).append('/').append(ri.activityInfo.name).append(' ');
+        log("am: queryIntentActivities(MAIN/LAUNCHER) -> " + q.toString().trim());
+        android.content.Intent launch = pm.getLaunchIntentForPackage(pkg);
+        if (a.length > 3 && a[3].equals("headless")) launch.putExtra("org.wegc.headless", true); // test app: no views without a desktop
+        String url = System.getenv("WEGC_AM_URL");   // as `am start --es url ...` (WebView test app)
+        if (url != null) launch.putExtra("url", url);
+        android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
+        log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
+        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})
+            log("am: checkPermission(" + p + ", " + pkg + ") = " + (pm.checkPermission(p, pkg) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED")
+                    + ", IActivityManager.checkPermission(uid " + pi.applicationInfo.uid + ") = "
+                    + (android.app.ActivityManager.getService().checkPermission(p, -1, pi.applicationInfo.uid) == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
+
+        android.app.IActivityManager am = android.app.ActivityManager.getService();
+        int uid = pi.applicationInfo.uid;
+        measure("IActivityManager.checkPermission", loops, () -> am.checkPermission("android.permission.CAMERA", -1, uid));
+        measure("PackageManager.getPackageInfo(GET_PERMISSIONS)", loops, () -> pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS));
+        measure("PackageManager.queryIntentActivities", loops, () -> pm.queryIntentActivities(main, 0));
+        // 4 client threads at once: the broker serves them on several RPC threads (setMaxThreads 4)
+        Thread[] th = new Thread[4];
+        long[][] tt = new long[4][loops];
+        long tp = System.nanoTime();
+        for (int k = 0; k < 4; k++) {
+            final int kk = k;
+            th[k] = new Thread(() -> {
+                try { for (int i = 0; i < loops; i++) { long s = System.nanoTime(); am.checkPermission("android.permission.CAMERA", -1, uid); tt[kk][i] = System.nanoTime() - s; } }
+                catch (Exception e) { log("am: thread " + kk + ": " + e); }
+            });
+            th[k].start();
+        }
+        for (Thread t : th) t.join();
+        long[] all = new long[4 * loops];
+        for (int k = 0; k < 4; k++) System.arraycopy(tt[k], 0, all, k * loops, loops);
+        log("am: 4 threads " + stats("IActivityManager.checkPermission", all) + ", wall " + ms(tp) + " ms");
+
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        long ts = System.nanoTime();
+        int r = android.app.ActivityTaskManager.getService().startActivity(null, "com.android.shell", null, launch, null, null, null, 0, 0, null, null);
+        log("am: startActivity " + launch.getComponent().flattenToShortString() + " -> " + r + " in " + (System.nanoTime() - ts) / 1000 + " us, wall "
+                + System.currentTimeMillis());
+        log("am: done, rss_kb=" + rssKb() + " total " + ms(t0) + " ms");
+    }
+}

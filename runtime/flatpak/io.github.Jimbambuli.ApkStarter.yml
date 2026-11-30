@@ -1,0 +1,51 @@
+# APK Starter 0.9.9 (Weg C) as a Flatpak: the assembled tree (bau) under /app/wegc. The broker runs in the app's sandbox,
+# every app in its own portal sub-sandbox (broker/box-flatpak.sh). Same app id as the earlier releases (update in place).
+# Built by flatpak/build.sh from a tree (TREE: art system broker java own webview bionic digitalis data [starter], real files).
+# Command: apk-starter (broker/apk-starter with the tree /app/wegc); wegc-box: box.sh itself (tests).
+id: io.github.Jimbambuli.ApkStarter
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: apk-starter
+cleanup: [/include, /lib/pkgconfig, /share/man, "*.a", "*.la"]
+finish-args:
+  - --socket=wayland
+  # GPU (hwui/Skia, Chromium, Vulkan of apps); Mesa from the runtime's GL extension
+  - --device=dri
+  - --socket=pulseaudio
+  # the broker (ConnectivityService) and apps holding INTERNET; apps without it get --no-network
+  - --share=network
+  # game controllers (EventHub in the broker only)
+  - --device=input
+  - --talk-name=org.freedesktop.Notifications
+  # media sessions of the apps as players of the desktop
+  - --own-name=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.*
+  - --system-talk-name=org.freedesktop.NetworkManager
+  # sensors (light, proximity, orientation); the position comes from the location portal
+  - --system-talk-name=net.hadess.SensorProxy
+modules:
+  # bionic_translation (bionic/lib) links libbsd, which the runtime does not have
+  - name: libmd
+    sources: [{type: archive, url: 'https://libbsd.freedesktop.org/releases/libmd-1.1.0.tar.xz', sha256: 1bd6aa42275313af3141c7cf2e5b964e8b1fd488025caf2f971f43b00776b332}]
+  - name: libbsd
+    sources: [{type: archive, url: 'https://libbsd.freedesktop.org/releases/libbsd-0.12.2.tar.xz', sha256: b88cc9163d0c652aaf39a99991d974ddba1c3a9711db8f1b5838af2a14731014}]
+  - name: tree
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/wegc && cp -a art system broker java own webview bionic digitalis data /app/wegc/
+      - if [ -d starter ]; then cp -a starter /app/wegc/; fi
+      # /system of every process: the system dir with Digitalis' fixed paths (lib64, bin, etc/ld.config.arm64.txt), as
+      # box.sh binds them; /apex: AOSP's CA store where conscrypt looks
+      - sh mkroot.sh /app/wegc
+      # the broker's FFmpeg/PulseAudio/PipeWire libraries against the runtime's libraries
+      - sh hostlibs.sh broker/flatpak-src /app/wegc/broker && rm -r /app/wegc/broker/flatpak-src /app/wegc/broker/test
+      - install -Dm644 -t /app/share/metainfo io.github.Jimbambuli.ApkStarter.metainfo.xml
+      - install -Dm755 wegc-box.sh /app/bin/wegc-box
+      - install -Dm755 apk-starter.sh /app/bin/apk-starter
+    sources:
+      - {type: dir, path: tree}
+      - {type: file, path: src/mkroot.sh}
+      - {type: file, path: src/hostlibs.sh}
+      - {type: file, path: src/apk-starter.sh}
+      - {type: file, path: src/wegc-box.sh}
+      - {type: file, path: io.github.Jimbambuli.ApkStarter.metainfo.xml}

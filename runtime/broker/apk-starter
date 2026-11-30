@@ -1,0 +1,108 @@
+#!/bin/bash
+# apk-starter: the command line of APK Starter (Weg C), the way in without the Android UI. It starts the broker
+# (Vermittler) when none runs and talks to it as the shell does on Android (box.sh am cmd: probe.Shell, the public
+# PackageInstaller/PackageManager/ActivityTaskManager APIs, the broker checks them as for every caller).
+# usage: apk-starter                     the starter app
+#        apk-starter install FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
+#        apk-starter start PACKAGE       start the app (the desktop entries call this)
+#        apk-starter list | uninstall PACKAGE | stop (end the broker and its apps) | debug [PACKAGE]
+#        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
+# Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
+# The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
+# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), the camera (WEGC_PIPEWIRE:
+# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME); each can be set beforehand
+# (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
+set -e
+T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}
+D=${XDG_DATA_HOME:-$HOME/.local/share}
+W=${WEGC_HOME:-$D/wegc}
+export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
+export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
+export WEGC_RUN=$W/run WEGC_REG=$W/reg
+STARTER=io.github.jimbambuli.apkstarter
+mkdir -p $W/reg $W/run
+
+running() { ! flock -n $W/broker.lock true; }
+
+# the system image's apps in the registry (as /system/priv-app): the starter (WEGC_STARTER_APK or the tree's), file
+# picker and storage provider, permission dialogs, the WebView provider; privileged, fixed uids
+seed() {
+  local conf=$W/reg/packages.conf line pkg apk uid
+  touch $conf
+  for line in "$STARTER ${WEGC_STARTER_APK:-$T/starter/apk-starter.apk} 10070" \
+      "com.android.documentsui $T/system/priv-app/DocumentsUI.apk 10060" \
+      "com.android.externalstorage $T/system/priv-app/ExternalStorageProvider.apk 10061" \
+      "com.android.permissioncontroller $T/system/priv-app/PermissionController.apk 10062" \
+      "com.android.intentresolver $T/system/priv-app/IntentResolver.apk 10063" \
+      "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064" \
+      "com.android.webview $T/webview/webview.apk 10050"; do
+    read -r pkg apk uid <<< "$line"
+    [ -f "$apk" ] || continue
+    mkdir -p $W/reg/$pkg
+    cmp -s "$apk" $W/reg/$pkg/base.apk || cp "$apk" $W/reg/$pkg/base.apk
+    if ! grep -q "^$pkg " $conf; then
+      while awk -v u=$uid '$2 == u {f=1} END {exit !f}' $conf; do uid=$((uid+1)); done   # a uid no package has
+      echo "$pkg $uid priv" >> $conf
+    fi
+  done
+}
+
+start_broker() {
+  running && return 0
+  seed
+  local p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
+  [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
+  [ -d /dev/input ] && export WEGC_INPUT=${WEGC_INPUT-/dev/input}
+  [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export WEGC_PIPEWIRE=${WEGC_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
+  export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$D} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
+  [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
+  for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA; do [ -z "${!v}" ] && unset $v; done
+  # the lock is the broker's: held as long as it runs (a second start waits for nothing: flock -n)
+  setsid flock -n $W/broker.lock bash $WEGC_B/box.sh broker > /dev/null 2> $W/broker.log < /dev/null &
+  BP=$!; local bp=$BP
+  for i in $(seq 300); do
+    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving' $W/broker.log 2>/dev/null && return 0
+    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
+    sleep 0.1
+  done
+  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; exit 1
+}
+
+cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
+
+# In a Flatpak the broker and its apps end with the instance that started it (the sandbox ends with its first
+# process): that instance stays while the broker runs after a start, and stops it after any other command
+fpend() { [ -f /.flatpak-info ] && [ -n "$BP" ] || return 0
+  if [ "$C1" = start ]; then wait $BP || true; else pkill -f "probe.D broker /data/app $W/run/sock" || true; fi; }
+trap fpend EXIT; C1=${1:-start}; BP=
+case $1 in
+  ""|start) start_broker; cmd start ${2:-$STARTER};;
+  install)
+    shift; [ $# -gt 0 ] || { echo "usage: apk-starter install FILE..." >&2; exit 2; }
+    start_broker
+    tmp=$(mktemp -d $W/run/install.XXXXXX); parts=()
+    trap 'rm -r --one-file-system "$tmp"; fpend' EXIT
+    for f in "$@"; do
+      [ -f "$f" ] || { echo "apk-starter: $f: no such file" >&2; exit 1; }
+      # a bundle: its *.apk members are the parts (bundletool .apks, APKPure .xapk, APKMirror .apkm)
+      if [[ ${f,,} =~ \.(apks|xapk|apkm)$ ]] || ! unzip -l "$f" AndroidManifest.xml > /dev/null 2>&1; then
+        d=$tmp/$(basename "$f").d; mkdir -p "$d"; unzip -q -o "$f" '*.apk' -d "$d"
+        while IFS= read -r -d '' a; do parts+=("$a"); done < <(find "$d" -name '*.apk' -type f -print0)
+      else parts+=("$f"); fi
+    done
+    sizes=(); for p in "${parts[@]}"; do sizes+=($(stat -c %s "$p")); done
+    cat "${parts[@]}" | cmd install "${sizes[@]}";;
+  uninstall) start_broker; cmd uninstall "$2";;
+  shell) start_broker; shift; cmd "$@";;
+  list) start_broker; cmd list;;
+  stop)
+    if running; then pkill -f "probe.D broker /data/app $W/run/sock" || true   # its apps end with it (box.sh)
+      for i in $(seq 50); do running || break; sleep 0.1; done; fi
+    running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
+  debug)
+    echo "broker: $(running && echo running || echo 'not running'); log $W/broker.log"
+    echo "apps: logs in $W/run/apps/PACKAGE.log; data in $W/run/apps/PACKAGE/"
+    [ -n "$2" ] && [ -f $W/run/apps/$2.log ] && { echo "--- $W/run/apps/$2.log (end)"; tail -20 $W/run/apps/$2.log; }
+    echo "more detail: Debug in the starter app's settings of the app; recordings for a report: apk-starter-debug";;
+  *) sed -n '5,10p' "$0" | sed 's/^# \?//'; exit 2;;
+esac
