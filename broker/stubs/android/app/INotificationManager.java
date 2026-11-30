@@ -2,6 +2,9 @@ package android.app;
 public interface INotificationManager extends android.os.IInterface {
     void cancelAllNotifications(String pkg, int userId) throws android.os.RemoteException;
     boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext, int displayId, android.app.ITransientNotificationCallback callback) throws android.os.RemoteException;
+    boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification callback, int duration, boolean isUiContext, int displayId) throws android.os.RemoteException;
+    void cancelToast(String pkg, android.os.IBinder token) throws android.os.RemoteException;
+    void finishToken(String pkg, android.os.IBinder token) throws android.os.RemoteException;
     void enqueueNotificationWithTag(String pkg, String opPkg, String tag, int id, Notification notification, int userId) throws android.os.RemoteException;
     void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int userId) throws android.os.RemoteException;
     boolean areNotificationsEnabledForPackage(String pkg, int uid) throws android.os.RemoteException;

@@ -64,6 +64,10 @@ final class Am {
     static MediaStoreStandIn media;
     static final Acc ACC = new Acc();
     static java.io.FileDescriptor sharedMemoryFd;
+    /** Compat changes off for every app (bindApplication's disabled list; PlatformCompat computes it on Android): text
+     *  toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM) need SystemUI, which the desktop does not have:
+     *  apps show their toasts themselves (Toast.TN, ITransientNotification) in their own window, as before Android 11. */
+    static final long[] DISABLED_COMPAT_CHANGES = {147798919L};
 
     /** As ActivityManagerService at start: ApplicationSharedMemory with the system features cache, read-only fd for apps. */
     static void initSharedMemory() throws java.io.IOException {
@@ -169,7 +173,7 @@ final class Am {
                         s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
                         null, null, false, ProviderInfoList.fromList(providers), null, null, null, null, null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(),
-                        Build.UNKNOWN, null, null, new long[0], new long[0], false, null, sharedMemoryFd,
+                        Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, null, sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }

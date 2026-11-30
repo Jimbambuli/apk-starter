@@ -797,6 +797,14 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
 }
+// a surface that takes no pointer input (not-touchable window: toast); applied with its next commit
+static void nNoInput(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w) return;
+    struct wl_region *r = wl_compositor_create_region(comp);
+    wl_surface_set_input_region(w->s, r);
+    wl_region_destroy(r);
+}
 // a one-colour layer (dim behind a dialog / modal input catcher): 1x1 ARGB buffer scaled to lw x lh by the viewport
 static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jint x, jint y, jint lw, jint lh) {
     struct win *w = find_win(id);
@@ -1126,6 +1134,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nDispatch", "()V", (void *)nDispatch},
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
+        {"nNoInput", "(I)V", (void *)nNoInput},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
