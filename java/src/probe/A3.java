@@ -79,7 +79,9 @@ public final class A3 {
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)
-                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, Win.KEYBOARD_ID});
+                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(WindowLayer.setting("wegc_mouse_touch", 0) != 0
+                            ? new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, TOUCH_ID, Win.KEYBOARD_ID}
+                            : new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, Win.KEYBOARD_ID});
                     // the broker's devices (game controllers: EventHub/InputReader there) and their changes
                     if (name.equals("input") && m.getName().equals("hasKeys") && inputDevice((Integer) args[0]) == null) return BrokerInput.hasKeys(args);
                     if (name.equals("input") && m.getName().equals("registerInputDevicesChangedListener")) {
@@ -182,11 +184,12 @@ public final class A3 {
 
     static native byte[] nKcmParcel(String path); // libprobe_a3_rt: KeyCharacterMap::load + writeToParcel
 
-    static android.view.InputDevice kbd, mouse;
+    static android.view.InputDevice kbd, mouse, touch;
+    static final int TOUCH_ID = 0x40000003;   // «Mouse as touch» (WindowLayer.touch)
     static final int MOUSE_ID = 0x40000001;   // local (Wayland) device ids: outside the ids of the broker's InputReader (2, 3, ...)
 
     static android.view.InputDevice inputDevice(int id) {
-        return id == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ? kbd : id == MOUSE_ID ? mouse : id == Win.KEYBOARD_ID ? Win.keyboard : null;
+        return id == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD ? kbd : id == MOUSE_ID ? mouse : id == TOUCH_ID ? touch : id == Win.KEYBOARD_ID ? Win.keyboard : null;
     }
 
     /** What InputReader reports to apps for the virtual keyboard (-1, Virtual.kcm) and one mouse. */
@@ -201,6 +204,8 @@ public final class A3 {
                 .setKeyboardType(android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC).setKeyCharacterMap(kcm).build();
         mouse = new android.view.InputDevice.Builder().setId(MOUSE_ID).setName("wayland-pointer").setDescriptor("wayland-pointer")
                 .setSources(android.view.InputDevice.SOURCE_MOUSE).build();
+        touch = new android.view.InputDevice.Builder().setId(TOUCH_ID).setName("wayland-pointer as touch").setDescriptor("wayland-pointer-touch")
+                .setSources(android.view.InputDevice.SOURCE_TOUCHSCREEN).build();
         log("KeyCharacterMap Virtual.kcm: type=" + kcm.getKeyboardType() + " 'a'=" + (char) kcm.get(android.view.KeyEvent.KEYCODE_A, 0)
                 + " shift+'a'=" + (char) kcm.get(android.view.KeyEvent.KEYCODE_A, android.view.KeyEvent.META_SHIFT_ON));
     }
