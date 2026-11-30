@@ -43,6 +43,8 @@ final class Am {
         Process process;
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
+        IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
+        String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -574,7 +576,8 @@ final class Am {
                 // caller's record; a result is sent when requestCode >= 0)
                 Start from = resultTo == null ? null : TOKENS.get(resultTo);
                 if (from != null && from.uid != uid) from = null;
-                return startActivityAs(uid, pid, callingPackage, intent, resolvedType, from != null && requestCode >= 0 ? resultTo : null, resultWho, requestCode);
+                return startActivityAs(uid, pid, callingPackage, intent, resolvedType, from != null && requestCode >= 0 ? resultTo : null, resultWho, requestCode,
+                        from != null ? resultTo : null);
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
@@ -583,9 +586,10 @@ final class Am {
 
     /** ActivityStarter for caller uid/pid (an app, or the creator of a PendingIntent): resolve, permission, launch. */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
-        return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1);
+        return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1, null);
     }
-    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode) {
+    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
+            IBinder source) {
         long t0 = System.nanoTime();
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
@@ -601,6 +605,10 @@ final class Am {
         s.intent = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
         s.resultTo = resultTo; s.resultWho = resultWho; s.requestCode = requestCode;
+        // into the task of the calling activity (no FLAG_ACTIVITY_NEW_TASK), in another process: on the desktop its
+        // toplevel is a child of the caller's (WindowLayer: xdg-foreign), as Android shows it over the caller in that task
+        Start src = source == null ? null : TOKENS.get(source);
+        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         String where;
         synchronized (PROCS) {
@@ -660,7 +668,17 @@ final class Am {
     }
 
     static final class Acc extends android.app.IActivityClientController.Stub {
+        /** window layer <-> broker (probe.WindowLayer.linkTask): an activity's toplevel handle, its task parent's handle */
+        static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1;
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            if (code == TASK_WINDOW_SET || code == TASK_WINDOW_PARENT) {
+                Start s = TOKENS.get(d.readStrongBinder());
+                if (s != null && s.uid != Binder.getCallingUid()) s = null;   // only for the caller's own activities
+                if (code == TASK_WINDOW_SET) { if (s != null) s.wlHandle = d.readString(); return true; }
+                Start p = s == null || s.taskParent == null ? null : TOKENS.get(s.taskParent);
+                if (r != null) r.writeString(p == null ? null : p.wlHandle);
+                return true;
+            }
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         /** ActivityClientController.overridePendingTransition: the app's custom activity animation for the next transition;

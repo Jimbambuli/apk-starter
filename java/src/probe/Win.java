@@ -18,6 +18,8 @@ public final class Win {
     static native void nDispatch();
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
     static native void nSetTitle(int id, String title);
+    static native String nExport(int id);       // xdg-foreign handle of a toplevel (null: no exporter)
+    static native boolean nSetForeignParent(int id, String handle); // toplevel becomes a child of another client's
     static native int nPopup(int id, int parentId, int x, int y, int lw, int lh, boolean grab);
     static native void nPopupMove(int id, int x, int y, int lw, int lh);
     static native int nSub(int id, int parentId, int x, int y);

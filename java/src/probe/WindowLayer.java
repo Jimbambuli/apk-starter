@@ -199,6 +199,7 @@ final class WindowLayer {
             w.title = title(w);
             Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
             w.created = true;
+            linkTask(w);
             for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) place(l);   // waited for this toplevel
         }
         if (res != null) fill(w, res);
@@ -496,7 +497,7 @@ final class WindowLayer {
         poll(w);
         if (copy == -1) w.dropped++;
         else if (copy >= 0) {
-            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + iw + "x" + ih + " px, shown " + w.task.logical(iw) + "x" + w.task.logical(ih)); }
+            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + iw + "x" + ih + " px, shown " + w.task.logical(iw) + "x" + w.task.logical(ih)); enterAnimationComplete(w); }
         }
         for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
         w.sync.clear();
@@ -509,11 +510,48 @@ final class WindowLayer {
         long t0 = System.nanoTime();
         if (w.created) {
             Win.nGpuWindow(w.id, w.task.logical(w.bw), w.task.logical(w.bh));
-            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh)); }
+            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh)); enterAnimationComplete(w); }
         }
         for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
         w.sync.clear();
         if (w.created && frameListener != null) frameListener.onFrame(w, t0, 0);
+    }
+
+    /**
+     * One task across processes: an activity started over an activity of another process in the same task (e.g. the
+     * permission dialog of PermissionController over the requesting app) is shown by Android over its caller. Here
+     * each process has its own toplevels, so the activity's toplevel becomes a child of the caller's (xdg-foreign: the
+     * caller's process exports its toplevel, the broker knows the task) and the desktop keeps it above that window.
+     */
+    static void linkTask(Wnd w) {
+        IBinder token = w.task.token;
+        if (token == null || !Apps.isActivity(token)) return;
+        try {
+            IBinder acc = android.app.ActivityTaskManager.getService().getActivityClientController().asBinder();
+            String parent = taskWindowCall(acc, TASK_WINDOW_PARENT, token, null);
+            if (parent != null && Win.nSetForeignParent(w.id, parent)) A3.log("WIN " + w.id + " child of the task's window of another process");
+            String h = Win.nExport(w.id);
+            if (h != null) taskWindowCall(acc, TASK_WINDOW_SET, token, h);
+        } catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN " + w.id + " task link: " + e); }   // stand-in services (no broker)
+    }
+    static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1;   // as broker Am.Acc
+    static String taskWindowCall(IBinder acc, int code, IBinder token, String handle) throws android.os.RemoteException {
+        android.os.Parcel d = android.os.Parcel.obtain(acc), r = android.os.Parcel.obtain(acc);   // RPC binder: parcels made for that binder
+        try {
+            d.writeStrongBinder(token);
+            if (handle != null) d.writeString(handle);
+            acc.transact(code, d, r, 0);
+            return code == TASK_WINDOW_PARENT ? r.readString() : null;
+        } finally { d.recycle(); r.recycle(); }
+    }
+
+    /** The activity's window is on screen: WMS tells the activity that its enter transition is over (ActivityRecord
+     *  -> scheduleEnterAnimationComplete; Activity.onEnterAnimationComplete). The desktop has no transition animations,
+     *  so that is the first frame of its toplevel (PermissionController ignores touches until then: tap jacking). */
+    static void enterAnimationComplete(Wnd w) {
+        if (w.role != TOPLEVEL || w.task.token == null || !Apps.isActivity(w.task.token)) return;
+        try { ((android.app.IApplicationThread) android.app.ActivityThread.currentActivityThread().getApplicationThread()).scheduleEnterAnimationComplete(w.task.token); }
+        catch (android.os.RemoteException e) { throw new RuntimeException(e); }
     }
 
     // ---------------------------------------------------------------- toplevel events

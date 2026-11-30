@@ -34,6 +34,8 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
+#include "xdg-foreign-unstable-v2-client-protocol.h"
+#include "xdg-dialog-v1-client-protocol.h"
 
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
@@ -47,6 +49,8 @@ static struct wl_keyboard *keyboard;
 static struct zxdg_decoration_manager_v1 *decoman;
 static struct wp_fractional_scale_manager_v1 *fsman;
 static struct wp_viewporter *vpman;
+static struct zxdg_exporter_v2 *exporter; static struct zxdg_importer_v2 *importer;   // xdg-foreign (dialogs of other app processes)
+static struct xdg_wm_dialog_v1 *dialogman;   // xdg-dialog: such a child is modal
 static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1;
 static int32_t ep = -1, tfd = -1;
 
@@ -56,6 +60,8 @@ struct win {
     int32_t id; uint8_t role, mapped, configured;
     struct wl_surface *s; struct xdg_surface *xs; struct xdg_toplevel *tl; struct xdg_popup *pp; struct wl_subsurface *sub;
     struct zxdg_toplevel_decoration_v1 *deco; struct wp_fractional_scale_v1 *fs; struct wp_viewport *vp;
+    struct zxdg_exported_v2 *exported; char *handle; struct zxdg_imported_v2 *parent; // xdg-foreign: own handle, foreign parent
+    struct xdg_dialog_v1 *dialog;                                                       // modal child of that parent
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
     int32_t vp_w, vp_h; uint8_t kept; // GPU path: viewport size set; role objects gone, wl_surface kept (nUnmap)
@@ -580,6 +586,9 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_decoration_manager_v1")) decoman = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+    else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
+    else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
+    else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
@@ -699,6 +708,39 @@ static void nSetTitle(JNIEnv *env, jclass c, jint id, jstring title) {
     char *t = jdup(env, title); if (t) xdg_toplevel_set_title(w->tl, t); free(t);
     wl_display_flush(dpy);
 }
+// xdg-foreign: a handle other clients (another app process of the same task) can make their toplevel a child of
+static void exp_handle(void *d, struct zxdg_exported_v2 *e, const char *h) { (void)e; struct win *w = d; free(w->handle); w->handle = strdup(h); }
+static const struct zxdg_exported_v2_listener exp_l = {exp_handle};
+static jstring nExport(JNIEnv *env, jclass c, jint id) {
+    (void)c; cur_env = env;
+    struct win *w = find_win(id);
+    if (!w || !w->tl || !exporter) return NULL;
+    if (!w->exported) {
+        w->exported = zxdg_exporter_v2_export_toplevel(exporter, w->s);
+        zxdg_exported_v2_add_listener(w->exported, &exp_l, w);
+        while (!w->handle && wl_display_dispatch(dpy) >= 0) {}
+    }
+    return w->handle ? (*env)->NewStringUTF(env, w->handle) : NULL;
+}
+static void imp_destroyed(void *d, struct zxdg_imported_v2 *i) { struct win *w = d; if (w->parent == i) w->parent = NULL; zxdg_imported_v2_destroy(i); }
+static const struct zxdg_imported_v2_listener imp_l = {imp_destroyed};
+// this toplevel becomes a modal child (dialog) of another client's exported toplevel: the desktop keeps it above that
+// window, which takes no input meanwhile (as the activity covers its caller in the Android task)
+static jboolean nSetForeignParent(JNIEnv *env, jclass c, jint id, jstring handle) {
+    (void)c;
+    struct win *w = find_win(id);
+    if (!w || !w->tl || !importer || !handle) return JNI_FALSE;
+    char *h = jdup(env, handle);
+    if (w->parent) zxdg_imported_v2_destroy(w->parent);
+    w->parent = zxdg_importer_v2_import_toplevel(importer, h);
+    free(h);
+    zxdg_imported_v2_add_listener(w->parent, &imp_l, w);
+    zxdg_imported_v2_set_parent_of(w->parent, w->s);
+    if (dialogman && !w->dialog) { w->dialog = xdg_wm_dialog_v1_get_xdg_dialog(dialogman, w->tl); xdg_dialog_v1_set_modal(w->dialog); }
+    wl_display_flush(dpy);
+    return JNI_TRUE;
+}
+
 static struct xdg_positioner *positioner(int32_t x, int32_t y, int32_t lw, int32_t lh) {
     struct xdg_positioner *p = xdg_wm_base_create_positioner(wm);
     xdg_positioner_set_size(p, lw > 0 ? lw : 1, lh > 0 ? lh : 1);
@@ -815,6 +857,10 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     if (ptr_win == w) ptr_win = NULL;
     if (w->vp) wp_viewport_destroy(w->vp);
     if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
+    if (w->dialog) xdg_dialog_v1_destroy(w->dialog);
+    if (w->exported) zxdg_exported_v2_destroy(w->exported);
+    if (w->parent) zxdg_imported_v2_destroy(w->parent);
+    free(w->handle);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->pp) xdg_popup_destroy(w->pp);
     if (w->tl) xdg_toplevel_destroy(w->tl);
@@ -1079,6 +1125,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nOutput", "()[I", (void *)nOutput},
         {"nDispatch", "()V", (void *)nDispatch},
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
+        {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
+        {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
