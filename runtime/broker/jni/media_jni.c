@@ -985,6 +985,7 @@ static jint mx_add_track(JNIEnv *e, jclass c, jlong h, jobjectArray keys, jobjec
         av_channel_layout_default(&p->ch_layout, fmt_int(&f, "channel-count", 1));
         if (id == AV_CODEC_ID_AAC) p->frame_size = 1024;
     }
+    if (id == AV_CODEC_ID_HEVC && av_codec_get_id(m->fmt->oformat->codec_tag, MKTAG('h', 'v', 'c', '1'))) p->codec_tag = MKTAG('h', 'v', 'c', '1');   /* as MPEG4Writer */
     p->bit_rate = fmt_int(&f, "bitrate", 0);
     int ex = 0;
     for (int i = 0; i < 3; i++) { char k[8]; snprintf(k, sizeof k, "csd-%d", i); const Kv *v = fmt_get(&f, k); if (v && v->type == KV_BUF) ex += v->blen; }

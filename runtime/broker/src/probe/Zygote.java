@@ -153,6 +153,7 @@ final class Zygote {
     // ---- the broker's side ----
 
     static final class Z {
+        final long[] pulse = {0};   // its socket to the sound server (Pulse)
         int uid, fd = -1; String pkg; Process process;
         int starting;   // processes asked for, not forked yet (with BY_UID)
         /** its commands in order, after it is ready (not on Am.LAUNCHER: starting another app's zygote must not wait) */
@@ -192,6 +193,9 @@ final class Zygote {
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");
+        // sound through its own socket (Pulse)
+        String pulse = Pulse.start(pkg.uid, z.pulse);
+        if (pulse != null) pb.environment().put("WEGC_APP_PULSE", pulse); else pb.environment().remove("WEGC_APP_PULSE");
         // network only with INTERNET (as the inet group on Android)
         if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
         else pb.environment().remove("WEGC_APP_NET");
@@ -225,6 +229,7 @@ final class Zygote {
         synchronized (BY_UID) { BY_UID.remove(z.uid, z); }
         synchronized (z) { nClose(z.fd); z.fd = -1; }
         z.forked.offer(-1);
+        if (z.pulse[0] != 0) Pulse.nStop(z.pulse[0]);
         z.cmd.shutdown();
         try { D.log("broker: zygote of " + z.pkg + " ended (exit " + z.process.waitFor() + ")"); } catch (InterruptedException e) { }
         for (Integer p : z.children.keySet()) ended(z, p, 137);

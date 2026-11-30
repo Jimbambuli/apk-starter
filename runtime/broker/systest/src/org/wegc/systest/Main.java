@@ -42,6 +42,7 @@ public class Main extends Activity {
         new Thread(() -> {
             if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
+            try { localSocket(); } catch (Throwable e) { log("localsocket FAILED " + e); e.printStackTrace(); }
             if (st.contains("keystore")) try { keystore(); } catch (Throwable e) { log("keystore FAILED " + e); e.printStackTrace(); }
             log("done");
         }, "systest").start();
@@ -189,6 +190,28 @@ public class Main extends Activity {
     }
 
     /** AndroidKeyStore: keys stay in the broker; a key made in an earlier run (same data dir) is found again. */
+    /** LocalServerSocket/LocalSocket (abstract and file system): data, descriptor, peer credentials. */
+    static void localSocket() throws Exception {
+        android.net.LocalServerSocket ss = new android.net.LocalServerSocket("org.wegc.systest.ls");
+        Thread t = new Thread(() -> {
+            try (android.net.LocalSocket c = new android.net.LocalSocket()) {
+                c.connect(new android.net.LocalSocketAddress("org.wegc.systest.ls"));
+                android.os.ParcelFileDescriptor[] p = android.os.ParcelFileDescriptor.createPipe();
+                p[1].close();
+                c.setFileDescriptorsForSend(new java.io.FileDescriptor[] {p[0].getFileDescriptor()});
+                c.getOutputStream().write("weg c local".getBytes());
+                p[0].close();
+            } catch (Exception e) { log("localsocket client " + e); }
+        });
+        t.start();
+        android.net.LocalSocket a = ss.accept();
+        byte[] b = new byte[64];
+        int n = a.getInputStream().read(b);
+        java.io.FileDescriptor[] f = a.getAncillaryFileDescriptors();
+        log("localsocket got '" + new String(b, 0, n) + "' fds " + (f == null ? 0 : f.length) + " uid ok " + (a.getPeerCredentials().getUid() == android.os.Process.myUid())
+                + " eof " + a.getInputStream().read());
+        a.close(); ss.close(); t.join();
+    }
     static void keystore() throws Exception {
         java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);

@@ -97,7 +97,10 @@ static Stream *st_open(int record, int rate, int channels, int enc, uint32_t buf
     pa_sample_spec ss = { f, rate, channels };
     pa_channel_map map; pa_channel_map_init_auto(&map, channels, PA_CHANNEL_MAP_DEFAULT);
     pa_buffer_attr ba = { (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1 };
-    if (record) ba.fragsize = st->buffer_frames * st->frame / 2;
+    if (record) {   /* what is recorded comes in pieces of 20 ms (AudioFlinger's record period), however large the app's buffer */
+        uint32_t f = st->buffer_frames / 2 < (uint32_t)rate / 50 ? st->buffer_frames / 2 : (uint32_t)rate / 50;
+        ba.fragsize = f * st->frame;
+    }
     else { ba.tlength = st->buffer_frames * st->frame; ba.prebuf = 0; ba.minreq = ba.tlength / 4; }
     pa_threaded_mainloop_lock(ml);
     st->s = pa_stream_new(ctx, name, &ss, &map);

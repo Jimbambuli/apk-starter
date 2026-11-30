@@ -93,6 +93,8 @@ final class SettingsStore extends ContentProvider {
         tmp.renameTo(f);
     }
 
+    String global(String name) { return table(0, "global").getProperty(name); }
+
     /** android_id for API 26+: per (user, calling package), random, kept (AOSP: SSAID). */
     synchronized String ssaid(int user, int uid) {
         Pm.Pkg k = Broker.pm.forUid(uid);

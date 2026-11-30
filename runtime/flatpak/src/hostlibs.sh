@@ -11,6 +11,8 @@ cc -O2 -shared -fPIC -Wall $J $NW $(pkg-config --cflags $AV libva libdrm egl gle
   $S/jni/media_c2.c $S/jni/media_render.c $S/jni/media_jni.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl
 CI="$NW -D__ANDROID_API__=10000 -I$I/cinc -I$I/camera -I$I/camera_private"
 cc -O2 -fPIC -w $CI -c -o camera_metadata.o $S/jni/camera_metadata.c
+cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags libpipewire-0.3) -D_GNU_SOURCE -o $D/libwegc_camsvc.so \
+  $S/jni/camera_svc.c camera_metadata.o $(pkg-config --libs libpipewire-0.3) -lpthread
 cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags libpipewire-0.3 $AV) -D_GNU_SOURCE -o $D/libwegc_camera.so \
-  $S/jni/camera_jni.c camera_metadata.o $(pkg-config --libs libpipewire-0.3 $AV) -lpthread
+  $S/jni/camera_jni.c $(pkg-config --libs libpipewire-0.3 $AV) -lpthread
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags gio-unix-2.0) -o $D/libwegc_dbus.so $S/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)

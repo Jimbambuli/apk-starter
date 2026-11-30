@@ -7,11 +7,12 @@
 #   arm64    org.wegc.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
 #   sound    broker/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
 #   iso      isolated processes: what they reach (broker/iso.sh; with Landlock if this kernel has it)
+#   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
 export WEGC_BOX="bash $F/fprun.sh" WEGC_HWUI_RENDERER=skiagl
-export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin on test host offers it only so)
+export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin in a container offers it only so)
 G=$F/../broker   # the test scripts of this checkout (TREE: their apps and tools)
 CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }
@@ -29,6 +30,7 @@ for c in "$@"; do case $c in
       && grep -q 'HELLO native arm64 via snprintf add 42' $O/arm64/app.log; res $? arm64;;
   sound) SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $G/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
   iso) ISO_MODES=kernel bash $G/iso.sh $T $O/iso > $O/iso.txt 2>&1; res $? iso;;
+  camera) bash $F/camera.sh $T $O/camera > $O/camera.txt 2>&1; res $? camera;;
   starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac

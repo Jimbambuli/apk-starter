@@ -28,6 +28,7 @@ public interface IAudioService extends android.os.IInterface {
     int getRingerModeInternal() throws android.os.RemoteException;
     int getMode() throws android.os.RemoteException;
     boolean isSpeakerphoneOn() throws android.os.RemoteException;
+    boolean isCameraSoundForced() throws android.os.RemoteException;
     boolean isBluetoothScoOn() throws android.os.RemoteException;
     boolean isBluetoothA2dpOn() throws android.os.RemoteException;
     int requestAudioFocus(AudioAttributes aa, int focusReqType, android.os.IBinder cb, IAudioFocusDispatcher fd, String clientId,

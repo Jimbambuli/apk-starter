@@ -547,6 +547,29 @@ final class Services {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public int getProperty(int id, android.os.BatteryProperty prop) { return -19; }   // -ENODEV: not supported
+        /** BatteryService's sticky ACTION_BATTERY_CHANGED, as it is now (no updates are sent): the computer's battery
+         *  (/sys/class/power_supply), or a device without one on mains power. */
+        static android.content.Intent changed() {
+            int level = 100, status = android.os.BatteryManager.BATTERY_STATUS_UNKNOWN; boolean present = false, mains = true;
+            java.io.File[] l = new java.io.File("/sys/class/power_supply").listFiles();
+            for (java.io.File f : l != null ? l : new java.io.File[0]) try {
+                java.nio.file.Path p = f.toPath();
+                if (!java.nio.file.Files.readString(p.resolve("type")).trim().equals("Battery") || !java.nio.file.Files.exists(p.resolve("capacity"))
+                        || (java.nio.file.Files.exists(p.resolve("scope")) && java.nio.file.Files.readString(p.resolve("scope")).trim().equals("Device"))) continue;   // a mouse's
+                level = Integer.parseInt(java.nio.file.Files.readString(p.resolve("capacity")).trim());
+                String s = java.nio.file.Files.readString(p.resolve("status")).trim();
+                present = true; mains = !s.equals("Discharging");
+                status = s.equals("Charging") ? android.os.BatteryManager.BATTERY_STATUS_CHARGING : s.equals("Discharging") ? android.os.BatteryManager.BATTERY_STATUS_DISCHARGING
+                        : s.equals("Full") ? android.os.BatteryManager.BATTERY_STATUS_FULL : s.equals("Not charging") ? android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING : status;
+                break;
+            } catch (java.io.IOException | NumberFormatException e) { /* not a battery */ }
+            return new android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY | android.content.Intent.FLAG_RECEIVER_REPLACE_PENDING)
+                    .putExtra(android.os.BatteryManager.EXTRA_LEVEL, level).putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                    .putExtra(android.os.BatteryManager.EXTRA_STATUS, status).putExtra(android.os.BatteryManager.EXTRA_PRESENT, present)
+                    .putExtra(android.os.BatteryManager.EXTRA_HEALTH, present ? android.os.BatteryManager.BATTERY_HEALTH_GOOD : android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN)
+                    .putExtra(android.os.BatteryManager.EXTRA_PLUGGED, mains ? android.os.BatteryManager.BATTERY_PLUGGED_AC : 0)
+                    .putExtra(android.os.BatteryManager.EXTRA_TECHNOLOGY, "").putExtra(android.os.BatteryManager.EXTRA_BATTERY_LOW, level <= 15 && !mains);
+        }
         public void scheduleUpdate() {}
     }
     /** BatteryStatsService ("batterystats"): present, as BatteryManager needs it; no statistics are kept. */

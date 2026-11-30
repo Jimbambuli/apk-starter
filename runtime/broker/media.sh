@@ -64,7 +64,7 @@ probe() { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read
   echo "REMUX $(probe $M/remux.mp4) sha $(ref $M/remux.mp4)"
   echo "ROT $(ffprobe -v error -show_entries stream_side_data=rotation -of csv=p=0 $M/remux.mp4 2>&1)"
   echo "ENC $(probe $M/enc.mp4)"
-  for k in sw hw; do [ -f $M/in-$k.mp4 ] && echo "IN $k $(probe $M/in-$k.mp4) colors $(for t in 4 14 24; do ffmpeg -v error -i $M/in-$k.mp4 -vf "select=eq(n\\,$t)" -frames:v 1 -f rawvideo -pix_fmt rgb24 - | python3 -I -c "
+  for k in sw hw hevc-sw hevc-hw; do [ -f $M/in-$k.mp4 ] && echo "IN $k $(probe $M/in-$k.mp4) colors $(for t in 4 14 24; do ffmpeg -v error -i $M/in-$k.mp4 -vf "select=eq(n\\,$t)" -frames:v 1 -f rawvideo -pix_fmt rgb24 - | python3 -I -c "
 import sys; d = sys.stdin.buffer.read(); o = (120 * 320 + 160) * 3; print(''.join('1' if v > 128 else '0' for v in d[o:o + 3]), end=' ')"; done)"; done; true; } > $O/files.txt
 python3 -I - $O > $O/check.txt 2>&1 <<'PY'
 import sys, re, numpy as np
@@ -113,6 +113,8 @@ grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC"
   && grep -q "REMUX h264,90,* aac,[0-9]*,* *sha $REF_AVC" $O/files.txt \
   && grep -q "ENC h264,30,* aac,[0-9]" $O/files.txt \
   && grep -q 'IN sw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt \
+  && { ! grep -q 'codec c2.wegc.hevc.encoder' $AL || grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
+  && { ! grep -q 'codec c2.wegc.vaapi.hevc.encoder' $AL || grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && { ! grep -q 'codec c2.wegc.vaapi.avc.encoder' $AL || grep -q 'IN hw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && grep -q '^ROT -90' $O/files.txt \
   && pic 'MEDIA surface c2.wegc.[a-z.]*avc.decoder frames 90' $AL \
