@@ -43,6 +43,8 @@
 
 #define ZDIR "/run/wegc/zygote"
 
+#include "seal.h"
+
 void wegc_log_redirect(int32_t fd);   // app_jni.c: liblog's copy of stderr onto fd
 int32_t wegc_log_fd(void);           // app_jni.c: that copy (-1: none)
 
@@ -118,17 +120,19 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nConnect(JNIEnv* env, jclass c, jstring
 }
 
 // one message; sendFd >= 0 goes along as SCM_RIGHTS. false if the peer is gone
-JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint fd, jstring msg, jint sendFd) {
+JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint fd, jstring msg, jint sendFd, jint sendFd2) {
     const char* m = (*env)->GetStringUTFChars(env, msg, NULL);
     struct iovec io = {(void*)m, strlen(m)};
-    char cbuf[CMSG_SPACE(sizeof(int32_t))];
+    int32_t sf[2] = {sendFd, sendFd2};
+    size_t sn = (sendFd2 >= 0 ? 2 : 1) * sizeof(int32_t);
+    char cbuf[CMSG_SPACE(sizeof sf)];
     struct msghdr h = {.msg_iov = &io, .msg_iovlen = 1};
     if (sendFd >= 0) {
         memset(cbuf, 0, sizeof cbuf);
-        h.msg_control = cbuf; h.msg_controllen = sizeof cbuf;
+        h.msg_control = cbuf; h.msg_controllen = CMSG_SPACE(sn);
         struct cmsghdr* cm = CMSG_FIRSTHDR(&h);
-        cm->cmsg_level = SOL_SOCKET; cm->cmsg_type = SCM_RIGHTS; cm->cmsg_len = CMSG_LEN(sizeof(int32_t));
-        memcpy(CMSG_DATA(cm), &sendFd, sizeof(int32_t));
+        cm->cmsg_level = SOL_SOCKET; cm->cmsg_type = SCM_RIGHTS; cm->cmsg_len = CMSG_LEN(sn);
+        memcpy(CMSG_DATA(cm), sf, sn);
     }
     ssize_t r;
     while ((r = sendmsg(fd, &h, MSG_NOSIGNAL)) < 0 && errno == EINTR) {}
@@ -146,15 +150,15 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nRecv(JNIEnv* env, jclass c, jint fd
     while ((n = recvmsg(fd, &h, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {}
     if (n <= 0) return NULL;
     buf[n] = 0;
-    jint got = -1;
+    jint got[2] = {-1, -1}; int32_t ng = 0;
     for (struct cmsghdr* cm = CMSG_FIRSTHDR(&h); cm != NULL; cm = CMSG_NXTHDR(&h, cm)) {
         if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS) continue;
         int32_t k = (int32_t)((cm->cmsg_len - CMSG_LEN(0)) / sizeof(int32_t));
         int32_t f[4];
         memcpy(f, CMSG_DATA(cm), sizeof(int32_t) * (k > 4 ? 4 : k));
-        for (int32_t i = 0; i < k && i < 4; i++) { if (got < 0) got = f[i]; else close(f[i]); }   // one is expected
+        for (int32_t i = 0; i < k && i < 4; i++) { if (ng < 2) got[ng++] = f[i]; else close(f[i]); }   // the log, an isolated process' socket
     }
-    (*env)->SetIntArrayRegion(env, fdOut, 0, 1, &got);
+    (*env)->SetIntArrayRegion(env, fdOut, 0, 2, got);
     return (*env)->NewStringUTF(env, buf);
 }
 
@@ -376,3 +380,56 @@ JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logF
     bool (*pre)(const char*, const char*) = nb ? (bool (*)(const char*, const char*))dlsym(nb, "PreInitializeNativeBridge") : NULL;
     if (pre == NULL || !pre(".", "arm64")) fprintf(stderr, "zygote child: native bridge not pre-initialised\n");
 }
+
+// ---- in a Flatpak (box-flatpak.sh zygote): every process of the app shares the one portal sub-sandbox of the app ----
+
+JNIEXPORT jint JNICALL Java_probe_Zygote_nOpenPath(JNIEnv* env, jclass c, jstring path) {
+    const char* p = (*env)->GetStringUTFChars(env, path, NULL);
+    int32_t fd = open(p, O_PATH | O_CLOEXEC);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    return fd;
+}
+
+JNIEXPORT void JNICALL Java_probe_Zygote_nWrite(JNIEnv* env, jclass c, jint fd) { if (write(fd, "g", 1) != 1) perror("zygote: go"); }
+JNIEXPORT jint JNICALL Java_probe_Zygote_nPipe(JNIEnv* env, jclass c, jintArray out) {
+    int32_t p[2];
+    if (pipe2(p, O_CLOEXEC) != 0) return -1;
+    (*env)->SetIntArrayRegion(env, out, 0, 2, p);
+    return 0;
+}
+
+// glibc's fork (no clone3 here: Flatpak's seccomp filter; pids as the kernel gives them, the broker learns them before
+// the child runs: it waits on the pipe). sockFd >= 0: an isolated process, with its own broker socket as fd 5 in place of the
+// app's. Not dumpable, as Zygote does for apps: no process of the app reads the others' /proc/PID/fd, mem, environ.
+JNIEXPORT jint JNICALL Java_probe_Zygote_nForkPlain(JNIEnv* env, jclass c, jint wait, jint waitW, jint isoUid, jint sockFd, jstring codePkg, jintArray closeFds) {
+    pid_t p = fork();
+    if (p != 0) { if (p < 0) perror("zygote: fork"); return p < 0 ? -1 : p; }
+    close(waitW);
+    char g;
+    if (read(wait, &g, 1) != 1) _exit(127);
+    close(wait);
+    close_fds(env, closeFds);
+    if (sockFd >= 0) {
+        if (dup2(sockFd, 5) != 5) die("socket");
+        close(sockFd);
+        void (*set)(uint32_t) = (void (*)(uint32_t))dlsym(RTLD_DEFAULT, "wegc_set_uid");
+        if (set == NULL) die("wegc_set_uid");
+        set((uint32_t)isoUid);
+        unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
+        const char* cp = (*env)->GetStringUTFChars(env, codePkg, NULL);
+        char apk[300], lib[300];
+        snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
+        const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
+                            getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
+        if (seal_landlock(ro, sizeof ro / sizeof ro[0]) != 0 && getenv("WEGC_NO_LANDLOCK") == NULL) die("landlock");
+        (*env)->ReleaseStringUTFChars(env, codePkg, cp);
+    }
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable");
+    child_common();
+    return 0;
+}
+
+JNIEXPORT jint JNICALL Java_probe_Zygote_nLandlock(JNIEnv* env, jclass c) { return (jint)seal_landlock_abi(); }
+JNIEXPORT void JNICALL Java_probe_Zygote_nSeal(JNIEnv* env, jclass c) { if (seal_seccomp() != 0) die("seccomp"); }
+
+JNIEXPORT void JNICALL Java_probe_Zygote_nNotDumpable(JNIEnv* env, jclass c) { if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable"); }
