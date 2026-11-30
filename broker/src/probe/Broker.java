@@ -334,6 +334,7 @@ final class Broker {
         Bluetooth.Events.put(EVENTS);
         LAZY.put("auth", Biometrics.Auth::new);
         LAZY.put("fingerprint", () -> HostHardware.fingerprint() ? new Biometrics.Fingerprints() : null);
+        LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         LAZY.put("account", Services.Accounts::new);

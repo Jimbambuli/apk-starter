@@ -1,11 +1,12 @@
 #!/bin/bash
-# Smoke test "dev": fingerprint on a fake fprintd (devfake.py on its own bus as the system bus), apps org.wegc.dev and .dev2
+# Smoke test "dev": fingerprint and NFC on a fake fprintd and neard (devfake.py on its own bus as the system bus), apps org.wegc.dev and .dev2
 # (without permissions) in a private headless KWin
 #   bio     capabilities, BiometricPrompt, FingerprintManager, lockout (kept over the broker's end), cancel, an app that ends
 #   bioui   the dialog's buttons
+#   nfc     state, reader mode, foreground dispatch, start by the manifest (a package without NFC too), NDEF, polling only with a window
 #   none    nothing of it on the bus
 # usage: dev.sh TREE OUTDIR [PART...]   env WEGC_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui none}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc none}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -97,12 +98,52 @@ bioui() {
   chk $O/bioui/app.log 'bio error 10 ' "Escape: cancelled by the user"
 }
 
+nfc() {
+  run nfc neard "" "" <<'IN'
+sleep 1; c nfcstate; sleep 0.5; echo "nobody $(grep '^state' $F | tail -1) $(grep -c 'nfc created' $BL)"
+am "" nfcstate; has 20 'done nfcstate' $L; has 5 'StartPollLoop' $F
+T='{"type":"Type 2","uid":"04a1b2c3","records":[{"Type":"URI","URI":"wegcdev://eins?x=1"},{"Type":"Text","Encoding":"UTF-8","Language":"de","Representation":"Grüezi"}]}'
+c tag $T; has 8 'manifest org.wegc.dev NDEF' $L; sleep 1; has 5 'manifest org.wegc.dev write' $L; am "" nfcagain; has 5 'nfc again' $L; c untag; sleep 1; am "" nfcagain; sleep 1
+c tag '{"records":[{"Type":"URI","URI":"wegcdev2://zwei"}]}'; has 8 'manifest org.wegc.dev2 NDEF' $L2; sleep 0.5; c untag; sleep 1
+c tag '{"type":"Type 4","records":[]}'; has 8 'manifest org.wegc.dev TECH' $L; has 5 'transceive' $L; c untag; sleep 1
+c tag '{"type":"Type 3"}'; has 8 'manifest org.wegc.dev TAG' $L; c untag; sleep 1
+c tag '{"records":[{"Type":"URI","URI":"https://x.invalid/"},{"Type":"AAR","AAR":"org.wegc.dev2"}]}'; has 8 'dev2 pid' $L2; sleep 0.5; c untag; sleep 1
+mark $L; am "" nfcreader; more 8 'done nfcreader' $L; sleep 0.5; c tag $T; has 8 'nfc reader tag' $L; has 5 'reader write' $L; c untag; sleep 1; c tag '{"type":"Type 3","uid":"0555"}'; sleep 1; c untag
+mark $L; am 2 nfcstate,nfcreader,nfcfg; has 8 'done nfcfg' $L2; am "" nfcreaderf; sleep 1.5; c tag '{"type":"Type 3","uid":"0666","records":[{"Type":"MIME","MIME":"text/plain","MIMEPayload":"4142"}]}'; has 8 'reader tag 0666' $L; c untag; sleep 1
+mark $L; am "" nfcreaderoff,nfcfgmime; more 8 'done nfcfgmime' $L; sleep 0.5; c tag '{"uid":"0777","records":[{"Type":"MIME","MIME":"text/plain","MIMEPayload":"4142"}]}'; has 8 'new NDEF' $L; c untag; sleep 1
+c tag $T; more 8 'manifest org.wegc.dev NDEF' $L; c untag; sleep 1
+mark $L; am "" nfcfg,nfcenable; more 8 'done nfcenable' $L; sleep 0.5; c tag '{"uid":"0888"}'; more 8 'new TAG' $L; c untag; sleep 0.5
+mark $L; c power 0; more 5 'nfc state 1' $L; c power 1; more 5 'nfc state 3' $L; sleep 0.5; c nfcstate; sleep 0.5; echo "on $(grep '^state' $F | tail -1)"
+am "" kill; am 2 kill; sleep 2; c nfcstate; sleep 0.5; echo "left $(grep '^state' $F | tail -1) $(grep -c 'nfc: no users' $BL)"
+IN
+  local L=$O/nfc/run/apps/org.wegc.dev.log L2=$O/nfc/run/apps/org.wegc.dev2.log F=$O/nfc/fake.log U=$O/nfc/out.txt
+  chk $U 'nobody state polling False 0' "no app: nothing is loaded, no polling"
+  chk $L 'nfc feature true adapter true' "feature and adapter"; chk $L 'nfc enabled = true' "enabled"; chk $L 'nfc secure = false false' "no secure NFC"
+  chk $L 'manifest org.wegc.dev NDEF_DISCOVERED wegcdev://eins.x=1 null messages 1' "NDEF by the manifest"
+  chk $L 'manifest org.wegc.dev tag 04a1b2c3 \[NfcA, Ndef\] ndef wegcdev://eins.x=1 text/plain:.deGrüezi' "the tag and its message"
+  chk $L 'manifest org.wegc.dev read = wegcdev://eins' "read by connecting"; chk $L 'manifest org.wegc.dev write = (IOException|FormatException)' "no writing"
+  chk $L 'nfc again = NdefMessage' "a tag in the field, from another activity"; chk $L 'nfc again = (TagLost|IOException|SecurityException.*out of date)' "a tag that left"
+  chk $L2 'manifest org.wegc.dev2 NDEF_DISCOVERED wegcdev2://zwei' "another package"
+  chk $L 'manifest org.wegc.dev TECH_DISCOVERED null null messages 0' "tech-list"; chk $L 'transceive = IOException' "no raw access"; chk $L 'nfc timeout 700' "timeout"
+  chk $L 'manifest org.wegc.dev TAG_DISCOVERED' "any tag"
+  chk $L2 'DEV org.wegc.dev2 pid .* cmd null' "Android Application Record"
+  chk $L 'nfc reader tag 04a1b2c3 \[NfcA, Ndef\]' "reader mode"; no $L 'reader tag 0555' "... only the technologies asked for"; chk $L 'reader tag 0666 \[NfcF\] ndef none' "... without the NDEF check"
+  for x in 'exception java.lang.SecurityException: NFC permission required'; do chk $L2 "nfc $x" "without permission"; done
+  no $L2 'nfc (reader|new) ' "... and no tags"
+  chk $L 'nfc new NDEF_DISCOVERED null text/plain messages 1' "foreground dispatch with a filter"; chk $L 'nfc new TAG_DISCOVERED' "... without one"
+  chk $L 'nfc enable = (InvocationTargetException|false)' "enable() is not for apps"
+  chk $L 'nfc state 1' "ACTION_ADAPTER_STATE_CHANGED off"; chk $L 'nfc state 3' "... on"; chk $U 'on state polling True' "... polls again"
+  chk $U 'left state polling False [1-9]' "no polling without a window"
+  no $L 'FATAL|FAILED' "no failure"; no $U 'timeout' "nothing missing"; no $O/nfc/broker.log 'UNIMPLEMENTED|FATAL|nfc: .*Exception' "no unimplemented call"
+}
+
 none() {
   run none "" "" "" <<'IN'
-am "" biocaps,bioprompt,biocredential; has 20 'done biocredential' $L; sleep 1
+am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; sleep 1
 IN
   local L=$O/none/run/apps/org.wegc.dev.log
   chk $L 'bio feature false manager true fingerprint false' "no fprintd: no feature"
+  chk $L 'nfc feature false adapter false' "no neard: no NFC"
   for x in 'strong = 12' 'credential = 11' 'both = 11'; do chk $L "bio can $x" "... canAuthenticate $x"; done
   chk $L 'bio error 12 ' "... prompt"
   no $O/none/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"

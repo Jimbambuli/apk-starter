@@ -10,7 +10,7 @@
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
-#   dev      fingerprint with fakes, likewise (broker/dev.sh)
+#   dev      fingerprint and NFC with fakes, likewise (broker/dev.sh)
 #   menu     desktop entries through the DynamicLauncher portal (a fake one), the command line of 0.9.5 (menu.sh)
 #   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
