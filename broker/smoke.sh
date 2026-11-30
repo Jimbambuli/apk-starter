@@ -7,6 +7,7 @@
 # signatures as apps see them (signed test APKs) and no signature spoofing for org.wegc.hello, which asks for it (not microG).
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
 export WEGC_RUN=$O/run WEGC_REG=$O/reg HOME=$O/run LANG=C.UTF-8

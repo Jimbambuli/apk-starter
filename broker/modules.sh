@@ -11,6 +11,7 @@
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready}
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
@@ -19,8 +20,11 @@ P=org.wegc.mod
 
 loaded() {
   mkdir -p $O/noinput
+  dbus-daemon --session --nofork --nopidfile --address=unix:path=$O/system_bus > /dev/null 2>&1 & local BUS=$!   # in the system bus' place: whether the broker stays connected
+  export WEGC_SYSTEM_BUS=unix:path=$O/system_bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$O/system_bus; sleep 0.3
   WEGC_INPUT=$O/noinput WEGC_EXTRA="$B/mod2.apk org.wegc.mod2 10141" WEGC_GUI_DRIVE="python3 -I $B/modcheck.py" WEGC_HWUI_RENDERER=skiagl \
     bash $B/gui.sh $T $O/loaded $B/mod.apk org.wegc.mod 10140 "" wait:3 > $O/loaded.txt 2>&1
+  kill $BUS
   cat $O/loaded/drive-extra.txt >> $O/loaded.txt 2>/dev/null
   grep '^FAIL' $O/loaded/drive-extra.txt | sed 's/^FAIL/FAIL loaded:/' >> $O/summary.txt
   chk "an app without sound or codecs has none of their libraries" "grep -qF 'MOD media libraries []' $O/loaded/app.log"

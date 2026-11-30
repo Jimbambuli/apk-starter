@@ -11,6 +11,7 @@
 #   SYS_SOUND=pulseaudio: a private PulseAudio instead of PipeWire (machines without PipeWire)
 #   SYS_RECORD=denied: RECORD_AUDIO denied (AudioRecord must stay uninitialized)
 T=$1; O=$2
+export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)

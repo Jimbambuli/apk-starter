@@ -8,11 +8,11 @@
 a=(--user --die-with-parent --command=${FP_COMMAND:-wegc-box})
 # flatpak run passes the environment on: not the host tree's paths (inside: /app/wegc) nor what is translated below
 unset WEGC_A WEGC_S WEGC_B WEGC_J WEGC_N WEGC_BIO WEGC_DGT WEGC_TREE WEGC_BOX WEGC_CLI WEGC_STARTER_APK
-SB=$WEGC_SYSTEM_BUS PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE
+SB=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus} PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE
 D="$WEGC_RUN $WEGC_REG"   # in one mount, as in the app's own data dir (box-flatpak.sh makes hard links between them)
 [ -n "$WEGC_REG" ] && [ "$(dirname "$WEGC_RUN")" = "$(dirname "$WEGC_REG")" ] && D=$(dirname "$WEGC_REG")
 for p in $D "$WEGC_OUT" "$WEGC_DESKTOP_DATA" "$WEGC_HOME" "$WEGC_DEXOPT" $FP_FILESYSTEMS; do [ -d "$p" ] && a+=("--filesystem=$p"); done
-[ -n "$SB" ] && export DBUS_SYSTEM_BUS_ADDRESS=$SB
+export DBUS_SYSTEM_BUS_ADDRESS=$SB
 [ -n "$PS" ] && export PULSE_SERVER=unix:$PS
 has() { dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:$1 2>/dev/null | grep -q 'boolean true'; }
 if { [ "$1" = broker ] || [ -n "$FP_PORTAL" ]; } && ! has org.freedesktop.portal.Flatpak; then
