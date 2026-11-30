@@ -40,10 +40,37 @@ public class Main extends Activity {
         Button toast = new Button(this); toast.setText("Show toast");
         toast.setOnClickListener(v -> { log("toast"); Toast.makeText(this, "Hello from a toast", Toast.LENGTH_LONG).show(); });
         l.addView(toast);
+        Button ks = new Button(this); ks.setText("Keystore");
+        ks.setOnClickListener(v -> keystore());
+        l.addView(ks);
         Button h = new Button(this); h.setText("Open handles");
         h.setOnClickListener(v -> startActivity(new Intent(this, Handles.class)));
         l.addView(h);
         setContentView(l);
+    }
+
+    /** AndroidKeyStore across restarts: first run makes an AES key and stores a ciphertext; later runs decrypt it. */
+    void keystore() {
+        try {
+            java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            android.content.SharedPreferences sp = getSharedPreferences("ks", MODE_PRIVATE);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            if (ks.containsAlias("pt") && sp.contains("ct")) {
+                byte[] iv = android.util.Base64.decode(sp.getString("iv", ""), 0), ct = android.util.Base64.decode(sp.getString("ct", ""), 0);
+                c.init(javax.crypto.Cipher.DECRYPT_MODE, (java.security.Key) ks.getKey("pt", null), new javax.crypto.spec.GCMParameterSpec(128, iv));
+                log("keystore existing key decrypts '" + new String(c.doFinal(ct)) + "'");
+            } else {
+                javax.crypto.KeyGenerator g = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+                g.init(new android.security.keystore.KeyGenParameterSpec.Builder("pt",
+                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+                c.init(javax.crypto.Cipher.ENCRYPT_MODE, g.generateKey());
+                byte[] ct = c.doFinal("kept over a restart".getBytes());
+                sp.edit().putString("iv", android.util.Base64.encodeToString(c.getIV(), 0)).putString("ct", android.util.Base64.encodeToString(ct, 0)).commit();
+                log("keystore new key, ciphertext stored (" + ct.length + " bytes)");
+            }
+        } catch (Exception e) { log("keystore FAIL " + e); }
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {

@@ -16,6 +16,7 @@ export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
 if [ "$WEGC_KEEP" = 1 ]; then CLEAR="$RUN/xdg $RUN/reg $WEGC_RUN/sock $WEGC_OUT"; else CLEAR="$RUN $WEGC_OUT"; fi
 for d in $CLEAR; do [ -d $d ] && weg $d > /dev/null; done
+[ "$WEGC_KEEP" = 1 ] && rm -f $WEGC_RUN/apps/*.log   # the logs of this run only (the apps' data stays)
 mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk
