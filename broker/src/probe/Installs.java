@@ -192,7 +192,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
                 synchronized (INSTALL_LOCK) { installLocked(extras); }
             } catch (PackageManagerException e) { code[0] = e.code; msg[0] = e.getMessage(); }
             catch (PackageParser.PackageParserException e) { code[0] = e.error; msg[0] = e.getMessage(); }
-            catch (Exception e) { code[0] = PackageManager.INSTALL_FAILED_INTERNAL_ERROR; msg[0] = String.valueOf(e); D.log("broker: install: " + android.util.Log.getStackTraceString(e)); }
+            // also Errors (a missing native: UnsatisfiedLinkError): the session ends with a status, the client never waits forever
+            catch (Exception | Error e) { code[0] = PackageManager.INSTALL_FAILED_INTERNAL_ERROR; msg[0] = String.valueOf(e); D.log("broker: install: " + android.util.Log.getStackTraceString(e)); }
             D.log("broker: session " + id + " of " + installer + " -> " + PackageManager.installStatusToString(code[0], msg[0]) + " (" + D.ms(t0) + " ms)");
             destroyed = true; sessions.remove(id); delete(dir);
             finished(id, code[0] == PackageManager.INSTALL_SUCCEEDED);
@@ -405,7 +406,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         WORK.execute(() -> {
             int code;
             String msg = null;
-            synchronized (INSTALL_LOCK) { code = deleteLocked(name, vp.getLongVersionCode()); }
+            try { synchronized (INSTALL_LOCK) { code = deleteLocked(name, vp.getLongVersionCode()); } }
+            catch (Exception | Error e) { code = PackageManager.DELETE_FAILED_INTERNAL_ERROR; msg = String.valueOf(e); D.log("broker: uninstall: " + android.util.Log.getStackTraceString(e)); }
             D.log("broker: uninstall " + name + " -> " + PackageManager.deleteStatusToString(code, msg));
             send(statusReceiver, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name)
                     .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.deleteStatusToPublicStatus(code))

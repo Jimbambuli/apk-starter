@@ -24,6 +24,15 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $W/cls/probe/*.class
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c
+  # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
+  # core_jni_helpers.h, built as the tree builds host code (its clang, libc++) against the tree's libziparchive
+  local CL=$X/prebuilts/clang/host/linux-x86/clang-r563880c SJ=$W/strictjar   # ClangDefaultVersion (build/soong/cc/config/global.go)
+  mkdir -p $SJ; cp $R/broker/jni/strictjar/* $X/frameworks/base/core/jni/android_util_jar_StrictJarFile.cpp $SJ/
+  $CL/bin/clang++ -std=c++20 -O2 -shared -fPIC -Wall -Wno-unknown-attributes -nostdinc++ -isystem $CL/include/c++/v1 \
+    -isystem $CL/include/x86_64-unknown-linux-gnu/c++/v1 -I$SJ -I$X/libnativehelper/include_jni -I$X/libnativehelper/include \
+    -I$X/libnativehelper/include_platform -I$X/libnativehelper/include_platform_header_only -I$X/libnativehelper/header_only_include \
+    -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
+    $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -Wall -o $OUT/pidexec $R/broker/jni/pidexec.c   # app processes: own pid namespace with a chosen pid (box.sh)
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # audio client side of app processes: PulseAudio protocol (PipeWire), FFmpeg for MediaPlayer
