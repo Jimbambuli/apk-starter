@@ -88,7 +88,7 @@ vm() { VM=($A/bin/dalvikvm64 -Xmx512m $IMG "${NBO[@]}" -Xbootclasspath:$BCP$FW -
 # compiled code (probe.Dexopt): the boot image with services.jar's code in DX/KEY, one for each version: KEY changes with
 # ART, the jars and how they are compiled; the apps' code is kept with their APKs, made for a KEY. Relocated (ASLR) in every process
 ISA=x86_64; [ "$(uname -m)" = aarch64 ] && ISA=arm64
-DX=${WEGC_DEXOPT:-$R/dexopt} BI=/run/wegc/boot IMG=
+DX=${WEGC_DEXOPT:-$R/ro/dexopt} BI=/run/wegc/boot IMG=
 D2O=(--runtime-arg -Xms64m --runtime-arg -Xmx512m --runtime-arg -Xbootclasspath:$BCP$FW --runtime-arg -Xbootclasspath-locations:$BCP$FW --instruction-set=$ISA --avoid-storing-invocation)
 # the classes every app uses in the image (data/boot-image-classes.txt), Android's methods compiled
 BOOT=(--image=$BI/$ISA/boot.art --oat-file=$BI/$ISA/boot.oat --base=0x70000000 --host --image-format=uncompressed --force-determinism

@@ -25,6 +25,9 @@ case $role in
   # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
   broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
     [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
+    # what every app reads, under one path (ro: the idmaps, the boot image)
+    mkdir -p $R/ro/resource-cache; [ -L $R/broker/resource-cache ] || [ ! -d $R/broker/resource-cache ] || find $R/broker/resource-cache -xdev -depth -delete
+    ln -sfn $R/ro/resource-cache $R/broker/resource-cache
     mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $R/broker/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA
     ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $R/media/0 /storage/emulated/0
     args=(broker /data/app $R/sock)
@@ -41,7 +44,8 @@ case $role in
     if [ -z "$IN" ]; then ARGV=("$@")
       mkdir -p $d/root/user/0 $d/root/user_de/0 $d/ce $d/de $R/broker/app-lib
       ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
-      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/media/0 ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}); gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
+      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/media/0 --sandbox-expose-path-ro=$R/ro);
+      [ -n "$IMG" ] && [ $DX != $R/ro/dexopt ] && fs+=(--sandbox-expose-path-ro=$DX/$KEY)   # tests gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
       [ -d $WEGC_REG/$WV ] && gpu=1   # Chromium's GPU thread needs EGL/GLES
       # /data/app and /data/app-lib, read only: the registry for apps that see every package (WEGC_ALL_APKS from the broker:
       # QUERY_ALL_PACKAGES), else a directory with the app's own and the system packages (WebView provider, AOSP system
@@ -62,9 +66,8 @@ case $role in
       fi
       for s in app app-lib; do [ -d $d/root/$s ] && [ ! -L $d/root/$s ] && find $d/root/$s -depth -delete; done   # an earlier version's
       ln -sfn $app $d/root/app; ln -sfn $lib $d/root/app-lib
-      fs+=(--sandbox-expose-path-ro=$app --sandbox-expose-path-ro=$lib)
-      # idmaps of the static resource overlays (/data/resource-cache)
-      [ -d $R/broker/resource-cache ] && ln -sfn $R/broker/resource-cache $d/root/resource-cache && fs+=(--sandbox-expose-path-ro=$R/broker/resource-cache)
+      if [ $app = $v/app ]; then fs+=(--sandbox-expose-path-ro=$v); else fs+=(--sandbox-expose-path-ro=$app --sandbox-expose-path-ro=$lib); fi
+      ln -sfn $R/ro/resource-cache $d/root/resource-cache   # idmaps of the static resource overlays
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
       [ ${#gui[@]} -gt 0 ] && fs+=(--sandbox-flag=share-display)   # Wayland only
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)

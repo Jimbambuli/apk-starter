@@ -117,7 +117,7 @@ run_broker() {
   version > $W/run/version
   bash $WEGC_B/box.sh broker || true   # waited for: its sandbox ends with this process
   # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
-  grep -q 'broker: serving /' $W/broker.log || { v=${WEGC_DEXOPT:-$W/run/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
+  grep -q 'broker: serving /' $W/broker.log || { v=${WEGC_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
 }
 
 # one that hangs: the processes that hold its lock (fd 7), and all in its sandbox with them. In a Flatpak they are in another

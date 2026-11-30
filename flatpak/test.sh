@@ -38,7 +38,7 @@ for c in "$@"; do case $c in
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
   bt) bash $G/bt.sh $T $O/bt > $O/bt.txt 2>&1; res $? bt;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
-  starter) bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
+  starter) WEGC_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
   l=$(pgrep -c -u $(id -u) -f "probe.D (zygote|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done
