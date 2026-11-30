@@ -38,9 +38,9 @@ for i in \$(seq 50); do pw-cli ls Node 2>/dev/null | grep -q wegc-testcam && bre
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $RUN/xdg/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc WEGC_PIPEWIRE=$RUN/xdg/pipewire-0 WEGC_PULSE=$RUN/xdg/pulse/native
-bash $WEGC_B/box.sh broker 2> $O/broker.log & BP=\$!
+${WEGC_BOX:-bash $WEGC_B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $RUN/b/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-bash $WEGC_B/box.sh am $P 1 2> $O/am.log
+${WEGC_BOX:-bash $WEGC_B/box.sh} am $P 1 2> $O/am.log
 for i in \$(seq 900); do grep -q 'TEX shot\|TEX FAIL canvas\|TEX done' $RUN/b/apps/$P.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
 for i in \$(seq 1800); do grep -q 'TEX done' $RUN/b/apps/$P.log 2>/dev/null && break; grep -q 'process $P pid .* ended' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
