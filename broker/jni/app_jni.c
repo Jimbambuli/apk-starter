@@ -128,6 +128,7 @@ JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_create
 // mapped read-only by every app in bindApplication). Same role here with a memfd; layout private to this file, used
 // by broker (create/write) and app (map/read) alike.
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -171,6 +172,34 @@ JNIEXPORT jint JNICALL ASM(nativeDupAsReadOnly)(JNIEnv* env, jclass c, jint fd) 
     int ro = open(p, O_RDONLY | O_CLOEXEC);
     if (ro < 0) throwIse(env, "reopen read-only");
     return ro;
+}
+// android.os.SharedMemory (MemoryFile, the font map): the host libandroid_runtime registers no natives for it; as libcutils' ashmem
+// on memfd (ashmem-dev.cpp): protection is only ever taken away, for mappings made from then on
+static int32_t sm_fd(JNIEnv* env, jobject o) { return (*env)->GetIntField(env, o, (*env)->GetFieldID(env, (*env)->GetObjectClass(env, o), "descriptor", "I")); }
+static jobject sm_create(JNIEnv* env, jclass c, jstring name, jint size) {
+    const char* n = name ? (*env)->GetStringUTFChars(env, name, NULL) : NULL;
+    int32_t fd = memfd_create(n ? n : "none", MFD_CLOEXEC | MFD_ALLOW_SEALING), e = errno;
+    if (n) (*env)->ReleaseStringUTFChars(env, name, n);
+    if (fd >= 0 && (ftruncate(fd, size) != 0 || fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != 0)) { e = errno; close(fd); fd = -1; }
+    if (fd < 0) {
+        jclass x = (*env)->FindClass(env, "android/system/ErrnoException");
+        (*env)->Throw(env, (*env)->NewObject(env, x, (*env)->GetMethodID(env, x, "<init>", "(Ljava/lang/String;I)V"), (*env)->NewStringUTF(env, "SharedMemory_create"), e));
+        return NULL;
+    }
+    jclass f = (*env)->FindClass(env, "java/io/FileDescriptor");
+    jobject o = (*env)->NewObject(env, f, (*env)->GetMethodID(env, f, "<init>", "()V"));
+    (*env)->SetIntField(env, o, (*env)->GetFieldID(env, f, "descriptor", "I"), fd);
+    return o;
+}
+static jint sm_size(JNIEnv* env, jclass c, jobject o) {
+    struct stat st;
+    return fstat(sm_fd(env, o), &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 0 ? (jint)(st.st_size > INT32_MAX ? INT32_MAX : st.st_size) : -1;
+}
+static jint sm_prot(JNIEnv* env, jclass c, jobject o, jint prot) {
+    int32_t fd = sm_fd(env, o), seals = fcntl(fd, F_GET_SEALS);
+    if (seals < 0) return errno;
+    if (prot & PROT_WRITE) return seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) ? EINVAL : 0;
+    return seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) || fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) == 0 ? 0 : errno;
 }
 // @CriticalNative: no JNIEnv/jclass
 JNIEXPORT void JNICALL ASM(nativeSetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis)(jlong ptr, jlong v) {
@@ -357,6 +386,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
         "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);
+    const char* SHM = "android/os/SharedMemory";
+    reg(env, SHM, "nCreate", "(Ljava/lang/String;I)Ljava/io/FileDescriptor;", sm_create);
+    reg(env, SHM, "nGetSize", "(Ljava/io/FileDescriptor;)I", sm_size);
+    reg(env, SHM, "nSetProt", "(Ljava/io/FileDescriptor;I)I", sm_prot);
     const char* A = "com/android/internal/os/ApplicationSharedMemory";
     reg(env, A, "nativeCreate", "()I", ASM(nativeCreate));
     reg(env, A, "nativeMap", "(IZ)J", ASM(nativeMap));

@@ -168,7 +168,7 @@ public final class D {
 
     /**
      * usage: D broker REGISTRY SOCKDIR | D am PACKAGE LOOPS [headless] (shell, uid 2000) | D am cmd COMMAND... (shell: Shell)
-     *        | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
+     *        | D fonts FILE (the system font map; FontMap) | D zygote PACKAGE UID (the app's zygote, started by the broker; probe.Zygote)
      */
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
@@ -181,6 +181,11 @@ public final class D {
             String seq = Zygote.main(a[1], Integer.parseInt(a[2]), t0);
             app(seq, System.nanoTime());
             return;
+        }
+        if (a[0].equals("fonts")) {   // box.sh bootimage
+            init(false);
+            FontMap.make(a[1]);
+            System.exit(0);
         }
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
             init(true);
