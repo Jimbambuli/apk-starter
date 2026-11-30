@@ -21,7 +21,9 @@ spawn() {
 }
 WV=com.android.webview
 case $role in
+  # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
   broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/storage /storage/emulated
+    [ -n "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
     ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $R/storage /storage/emulated/0
     args=(broker /data/app $R/sock)
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
@@ -40,13 +42,26 @@ case $role in
     export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4);;
   app) pkg=$1 uid=$2; d=$R/apps/$pkg
     if [ -z "$IN" ]; then ARGV=("$@")
-      mkdir -p $d/root/app $d/root/app-lib $d/root/user/0 $d/root/user_de/0 $d/ce $d/de
-      ln -sfn $WEGC_REG/$pkg $d/root/app/$pkg; ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
-      fs=(--sandbox-expose-path=$d --sandbox-expose-path-ro=$WEGC_REG/$pkg --sandbox-expose-path=$R/storage)
+      mkdir -p $d/root/app-lib $d/root/user/0 $d/root/user_de/0 $d/ce $d/de
+      ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
+      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/storage)
+      # /data/app: the registry for apps that see every package (WEGC_ALL_APKS from the broker: QUERY_ALL_PACKAGES),
+      # else a dir with the own APK dir and the system APKs (symlinks only, replaced when the permission changes)
+      if [ -n "$WEGC_ALL_APKS" ]; then [ -d $d/root/app ] && [ ! -L $d/root/app ] && find $d/root/app -maxdepth 1 -type l -delete && rmdir $d/root/app
+        ln -sfn $WEGC_REG $d/root/app; fs+=(--sandbox-expose-path-ro=$WEGC_REG); apk() { :; }
+      else [ -L $d/root/app ] && rm $d/root/app; mkdir -p $d/root/app
+        apk() { ln -sfn $WEGC_REG/$1 $d/root/app/$1; fs+=(--sandbox-expose-path-ro=$WEGC_REG/$1); }
+      fi
       lib() { [ -d $R/broker/app-lib/$1 ] || return 0; ln -sfn $R/broker/app-lib/$1 $d/root/app-lib/$1; fs+=(--sandbox-expose-path-ro=$R/broker/app-lib/$1); }
-      lib $pkg; gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
+      apk $pkg; lib $pkg; gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
       # the WebView provider is readable by every app (system APK); Chromium's GPU thread needs EGL/GLES
-      if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then ln -sfn $WEGC_REG/$WV $d/root/app/$WV; fs+=(--sandbox-expose-path-ro=$WEGC_REG/$WV); lib $WV; gpu=1; fi
+      if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then apk $WV; lib $WV; gpu=1; fi
+      # the AOSP system apps' APKs (file picker, storage provider, permission dialogs), as box.sh
+      for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller; do
+        [ -d $WEGC_REG/$s ] && [ $pkg != $s ] && apk $s
+      done
+      # idmaps of the static resource overlays (/data/resource-cache)
+      [ -d $R/broker/resource-cache ] && ln -sfn $R/broker/resource-cache $d/root/resource-cache && fs+=(--sandbox-expose-path-ro=$R/broker/resource-cache)
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
       [ ${#gui[@]} -gt 0 ] && fs+=(--sandbox-flag=share-display)   # Wayland only
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)
@@ -58,6 +73,9 @@ case $role in
     ln -sfn $R/storage /storage/emulated/0; unset PIPEWIRE_REMOTE
     # sound: the PulseAudio-protocol socket of share-sound (OpenSL ES and SDL of apps: no PipeWire socket here)
     [ -n "$WEGC_PULSE" ] && export PULSE_SERVER=unix:$WEGC_PULSE SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
+    # debugging (WEGC_JDWP=PACKAGE, as box.sh); in an app without network only from inside its sandbox
+    [ -n "$WEGC_JDWP" ] && [ "$WEGC_JDWP" = "$pkg" ] && JDWP=(-Xplugin:libopenjdkjvmti.so
+      "-agentpath:libjdwp.so=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:${WEGC_JDWP_PORT:-8700}")
     export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4);;
   *) echo "box.sh: role?"; exit 2;;
 esac
