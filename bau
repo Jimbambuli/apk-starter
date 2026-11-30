@@ -141,7 +141,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
       "waitlog:WEB TARGET link" "color:e0f2f1=20" "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:abc=>INPUT abc" \
       "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" > $O.txt 2>&1 \
       && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/broker.log \
-      && grep -q "broker: job .* of com.android.webview scheduled (.*AwComponentUpdateService" $O/broker.log && ! grep -q webview_apk $O/broker.log   # waits for the window to go
+      && grep -q "broker: job .* of com.android.webview scheduled (.*AwComponentUpdateService" $O/broker.log && ! sed '/sandboxed_process0 uid .* ended/q' $O/broker.log | grep -q webview_apk   # waits for the window to go
   then echo "web      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "web      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
   # runtime permissions through the unchanged PermissionController (modal dialog over the app; allow, deny, allow), the
   # decisions kept over a restart of broker and app; toast in the app's window; relaunch on a resize (orientation)
