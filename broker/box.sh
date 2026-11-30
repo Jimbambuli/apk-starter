@@ -114,7 +114,7 @@ fi
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
-  broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/apps $R/storage $DX
+  broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/shell $R/apps $R/storage $DX
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
     ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names

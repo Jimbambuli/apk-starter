@@ -28,7 +28,7 @@ spawn() {
 WV=com.android.webview
 case $role in
   # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
-  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
+  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/shell $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
     # what every app reads, under one path (ro: the idmaps, the boot image)
     mkdir -p $R/ro/resource-cache; [ -L $R/broker/resource-cache ] || [ ! -d $R/broker/resource-cache ] || find $R/broker/resource-cache -xdev -depth -delete
