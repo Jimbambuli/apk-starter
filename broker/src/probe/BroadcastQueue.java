@@ -137,7 +137,7 @@ final class BroadcastQueue {
     static String[] stoppedAtBoot;   // packages never started before this boot
     private static boolean booted;
     /** ActivityManagerService.finishBooting (at the first idle activity) / UserController: LOCKED_BOOT_COMPLETED and
-     *  BOOT_COMPLETED, once per boot of the machine (not of the broker). */
+     *  BOOT_COMPLETED, once per boot of the machine, and after a broker that ended while something stood (Autostart). */
     static synchronized void bootCompleted() {
         if (booted) return;
         booted = true;
@@ -145,7 +145,7 @@ final class BroadcastQueue {
             try {
                 java.nio.file.Path last = java.nio.file.Paths.get("/data/system/boot_id");
                 byte[] id = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("/proc/sys/kernel/random/boot_id"));
-                if (java.nio.file.Files.exists(last) && java.util.Arrays.equals(id, java.nio.file.Files.readAllBytes(last))) return;
+                if (!Autostart.interrupted && java.nio.file.Files.exists(last) && java.util.Arrays.equals(id, java.nio.file.Files.readAllBytes(last))) return;
                 java.nio.file.Files.createDirectories(last.getParent());
                 java.nio.file.Files.write(last, id);
             } catch (java.io.IOException e) { D.log("broker: boot id: " + e); return; }

@@ -44,6 +44,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
 
     Jobs() { super(Broker.ENF); Broker.PENDING.add(this::pending); }
     synchronized boolean pending() { return jobs.values().stream().anyMatch(j -> Broker.pm.byUid.containsKey(j.uid)); }
+    synchronized void packages(java.util.Set<String> out) { for (Job j : jobs.values()) out.add(j.pkg); }
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
@@ -75,6 +76,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
                     + " ms, network " + (job.getRequiredNetwork() != null) + (job.isPeriodic() ? ", every " + job.getIntervalMillis() + " ms" : "") + ")");
             check(j);
         }
+        Autostart.changed();
         return JobScheduler.RESULT_SUCCESS;
     }
     public int enqueue(String ns, JobInfo job, android.app.job.JobWorkItem work) { return schedule(ns, job); }   // work items: not queued

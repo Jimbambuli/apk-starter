@@ -1,13 +1,16 @@
 #!/usr/bin/python3 -I
-"""Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail). Calls go to
-stdout (a file by its path as the portal would find it, and its bytes); every request answers 0 (done)."""
-import os
+"""Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); for
+flatpak/life.sh Background (refused while the file given as argument exists). Calls go to stdout (a file by its path as the
+portal would find it, and its bytes); every other request answers 0 (done)."""
+import os, sys
 from gi.repository import Gio, GLib
 XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
 <method name="OpenURI"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
 <method name="OpenFile"><arg type="s" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Email">
-<method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>'''
+<method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
+<interface name="org.freedesktop.portal.Background">
+<method name="RequestBackground"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>'''
 N = Gio.DBusNodeInfo.new_for_xml(XML)
 n = [0]
 def call(c, sender, path, itf, m, p, inv):
@@ -21,7 +24,9 @@ def call(c, sender, path, itf, m, p, inv):
     n[0] += 1
     req = '/org/freedesktop/portal/desktop/request/%s/%s' % (sender[1:].replace('.', '_'), o.get('handle_token', 't%d' % n[0]))
     inv.return_value(GLib.Variant('(o)', (req,)))
-    c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (0, {})))
+    no = m == 'RequestBackground' and os.path.exists(sys.argv[1])
+    r = {k: GLib.Variant('b', not no and o.get(k, True)) for k in ('background', 'autostart')} if m == 'RequestBackground' else {}
+    c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
 c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, None, None)
 Gio.bus_own_name_on_connection(c, 'org.freedesktop.portal.Desktop', 0, None, None)

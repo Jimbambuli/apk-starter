@@ -9,13 +9,15 @@ import java.util.concurrent.TimeUnit;
  * How long processes live. An app's process without work (Android's cached process, which may be killed at any time) ends
  * after IDLE_MS: no activity, no visible window, no started service, nothing it hosts is used by a process that has work (services bound,
  * providers), no receiver running. The broker ends BROKER_MS after the last app process, unless something may still come
- * (Broker.PENDING). Whatever may change an answer calls changed().
+ * (Broker.PENDING). Whatever may change an answer calls changed(). What stands when it ends otherwise, the next broker
+ * brings back as Android does after a boot (Autostart).
  */
 final class Life {
     static final long IDLE_MS = 30000, BROKER_MS = 10000;
     private static final Object LOCK = new Object();
     private static java.util.concurrent.ScheduledFuture<?> next;
     private static long emptySince;   // on Zygote.IDLE, as all of check()
+    private static volatile boolean leaving;
 
     /** flock(LOCK_EX | LOCK_NB) on the file: its descriptor, or -1 */
     private static native int nLock(String path);
@@ -40,6 +42,17 @@ final class Life {
         return b;
     }
 
+    /** The shell's shutdown: now, with all apps. */
+    static void shutdown() {
+        Zygote.IDLE.schedule(() -> { D.log("broker: shut down"); halt(); }, 100, TimeUnit.MILLISECONDS);   // the caller has its answer
+    }
+    /** For a newer version: as soon as no app has work, whatever may still come, without waiting. */
+    static void leave() {
+        if (!busy().isEmpty() || !Am.PENDING.isEmpty() || !Am.STARTING.isEmpty()) throw new IllegalStateException("apps are running");
+        leaving = true;
+        changed();
+    }
+
     private static void check() {
         synchronized (LOCK) { next = null; }
         long now = SystemClock.uptimeMillis(), wait = Long.MAX_VALUE;
@@ -47,13 +60,13 @@ final class Life {
         for (Am.Start s : Am.ATTACHED.values()) {
             if (busy.contains(s) || s.codePkg != null) { s.idleSince = 0; continue; }   // isolated: ended with their service
             if (s.idleSince == 0) s.idleSince = now;
-            long left = s.idleSince + IDLE_MS - now;
+            long left = leaving ? 0 : s.idleSince + IDLE_MS - now;
             if (left <= 0) Am.endIdle(s); else wait = Math.min(wait, left);
         }
         if (!empty()) emptySince = 0;
         else {
             if (emptySince == 0) emptySince = now;
-            long left = emptySince + BROKER_MS - now;
+            long left = leaving ? 0 : emptySince + BROKER_MS - now;
             if (left <= 0) { end(); left = 1000; }
             wait = Math.min(wait, left);
         }
@@ -62,7 +75,7 @@ final class Life {
 
     static boolean empty() {
         if (!Am.ATTACHED.isEmpty() || !Am.PENDING.isEmpty() || !Am.STARTING.isEmpty() || !Zygote.BY_UID.isEmpty()) return false;
-        for (java.util.function.BooleanSupplier p : Broker.PENDING) if (p.getAsBoolean()) return false;
+        if (!leaving) for (java.util.function.BooleanSupplier p : Broker.PENDING) if (p.getAsBoolean()) return false;
         return true;
     }
 
@@ -72,7 +85,11 @@ final class Life {
         int l = nLock(System.getenv("WEGC_RUN") + "/cmd.lock");
         if (l < 0) return;   // again in a second
         if (!empty()) { Zygote.nClose(l); return; }
+        Autostart.ending();
         D.log("broker: nothing to do, ends");
+        halt();
+    }
+    private static void halt() {
         Rpc.stop(Broker.sockDir + "/shell.sock");
         Runtime.getRuntime().halt(0);
     }
