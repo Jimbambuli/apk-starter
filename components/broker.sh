@@ -5,6 +5,9 @@ DEPS="aosp"
 AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
 # hidden connectivity API (ConnectivityService side): the module's classes as built in the tree (javac only)
 CONN=$X/out/soong/.intermediates/packages/modules/Connectivity/framework/framework-connectivity.impl/android_common_apex31/combined/framework-connectivity.jar
+# hidden location and Wi-Fi API (LocationManagerService's and WifiServiceImpl's side), likewise
+LOCJ=$X/out/soong/.intermediates/frameworks/base/location/framework-location.impl/android_common/combined/framework-location.jar
+WIFIJ=$X/out/soong/.intermediates/packages/modules/Wifi/framework/framework-wifi.impl/android_common_apex31/jarjar/framework-wifi.jar
 # PulseAudio client headers (not installed on the build machine): those of the Flatpak SDK (architecture independent)
 PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 # OpenSL ES: the ATL fork's libopensles-standalone (AOSP wilhelm, SDL audio), source tarball of commit 4f97c5c (fix-r1)
@@ -15,13 +18,13 @@ PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/a
 CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
-  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
-  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
+  (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$S/android.jar -d $W/cls \
-    $(find $R/broker/stubs -name '*.java') $R/broker/src/probe/*.java
-  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $W/cls/probe/*.class
+  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$S/android.jar -d $W/cls \
+    $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
@@ -33,6 +36,7 @@ build() {
     -I$X/libnativehelper/include_platform -I$X/libnativehelper/include_platform_header_only -I$X/libnativehelper/header_only_include \
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
   cc -O2 -Wall -o $OUT/pidexec $R/broker/jni/pidexec.c   # app processes: own pid namespace with a chosen pid (box.sh)
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # audio client side of app processes: PulseAudio protocol (PipeWire), FFmpeg for MediaPlayer
@@ -75,7 +79,7 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,audio_stream.h,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,audio_stream.h,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
@@ -134,9 +138,22 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/pdex $(find $W/pcls -name '*.class')
   $AAPT2 link --manifest $R/broker/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
   (cd $W/pdex && $JDK/bin/jar -u -M -f $W/permtest.apk classes.dex)
+  # hardware test app (org.wegc.hwtest: sensors, location, Wi-Fi ...): public SDK, NDK sensors for x86_64 and arm64
+  mkdir -p $W/kcls $W/kdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/kcls $(find $R/broker/hwtest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/kdex $(find $W/kcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/hwtest/AndroidManifest.xml -I $S/android.jar -o $W/hwtest.apk
+  (cd $W/kdex && $JDK/bin/jar -u -M -f $W/hwtest.apk classes.dex)
+  for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/kapk/lib/$a
+    $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -nostdlibinc -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi \
+      -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni \
+      -isystem $X/frameworks/native/include -isystem $X/frameworks/native/libs/nativewindow/include -isystem $X/frameworks/native/libs/arect/include \
+      -o $W/kapk/lib/$a/libhwtest.so $R/broker/hwtest/jni/hwtest.c -L$W/lib/$t -lc -landroid
+  done
+  (cd $W/kapk && $JDK/bin/jar -u -M -f $W/hwtest.apk lib)
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
   bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  for a in hello prov systest mediatest camtest gamepad permtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest gamepad permtest hwtest; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
@@ -154,9 +171,9 @@ build() {
   (cd $W/xdex && $JDK/bin/jar -u -M -f $W/split.apk classes.dex)
   for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $OUT/
+  mv $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/spawn.py $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/spawn.py $R/broker/smoke.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/nmfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

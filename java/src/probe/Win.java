@@ -14,7 +14,7 @@ import java.nio.file.Paths;
  */
 public final class Win {
     static native int nOpen();                   // returns an epoll fd for the main Looper
-    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale
+    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform
     static native void nDispatch();
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
     static native void nSetTitle(int id, String title);
@@ -142,6 +142,7 @@ public final class Win {
     static void onClose(int id) { WindowLayer.close(id); }
     static void onScale(int id, int scale120) { WindowLayer.scale(id, scale120); }
     static void onPopupConfigure(int id, int w, int h, int x, int y) { A3.log("WIN " + id + " popup configured " + w + "x" + h + " at " + x + "," + y); }
+    static void onOutput() { WindowLayer.outputChanged(); }
     static void onPopupDone(int id) { WindowLayer.popupDone(id); }
     static void onTextInput(String preedit, int pb, int pe, String commit, int delBefore, int delAfter, int serial, int commits, long tNs) {
         keyNs = tNs;

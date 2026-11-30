@@ -1,4 +1,4 @@
-# hostlibs.sh SRC DEST : the broker's libraries that link FFmpeg, PulseAudio or PipeWire, built against the Flatpak
+# hostlibs.sh SRC DEST : the broker's libraries that link GIO, FFmpeg, PulseAudio or PipeWire, built against the Flatpak
 #   runtime (SDK) from SRC = the broker component's flatpak-src (same sources and flags as components/broker.sh), into DEST
 #   (replacing the build machine's: its FFmpeg sonames are not in the runtime)
 set -e
@@ -13,3 +13,4 @@ CI="$NW -D__ANDROID_API__=10000 -I$I/cinc -I$I/camera -I$I/camera_private"
 cc -O2 -fPIC -w $CI -c -o camera_metadata.o $S/jni/camera_metadata.c
 cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags libpipewire-0.3 $AV) -D_GNU_SOURCE -o $D/libwegc_camera.so \
   $S/jni/camera_jni.c camera_metadata.o $(pkg-config --libs libpipewire-0.3 $AV) -lpthread
+cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags gio-unix-2.0) -o $D/libwegc_dbus.so $S/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)

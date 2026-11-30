@@ -118,6 +118,164 @@ int ASharedMemory_setProt(int fd, int prot)
 	return r;
 }
 
+/* ---- ASensorManager (libandroid, android/sensor.h) ----
+ * On the broker's SensorService through probe.SensorClient (broker/src/probe; frameworks/base/native/android/sensor.cpp and
+ * libsensor on a device). Takes precedence over the stubs of the host libandroid_runtime (frameworks-base-0010): this library
+ * is searched first. Events are ASensorEvents on a SOCK_SEQPACKET socket. Without SensorClient (no broker): no sensors. */
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/socket.h>
+typedef struct ALooper ALooper;
+int ALooper_addFd(ALooper *looper, int fd, int ident, int events, int (*cb)(int, int, void *), void *data);
+int ALooper_removeFd(ALooper *looper, int fd);
+struct ASensor { int handle, type, min_delay, flags; float resolution; char *name, *vendor, *string_type; };
+struct ASensorEventQueue { jlong id; int fd; ALooper *looper; };
+typedef struct ASensor ASensor;
+typedef struct ASensorEventQueue ASensorEventQueue;
+static jclass c_sc;
+static ASensor *sensors;
+static ASensor const **sensor_list;
+static int nsensors;
+static pthread_once_t sensors_once = PTHREAD_ONCE_INIT;
+
+static char *jdup(JNIEnv *e, jobjectArray a, int i)
+{
+	jstring s = (*e)->GetObjectArrayElement(e, a, i);
+	const char *c = (*e)->GetStringUTFChars(e, s, NULL);
+	char *r = strdup(c);
+	(*e)->ReleaseStringUTFChars(e, s, c);
+	(*e)->DeleteLocalRef(e, s);
+	return r;
+}
+static void load_sensors(void)
+{
+	JNIEnv *e = env();
+	if (c_sc) {
+		jintArray ji = (*e)->CallStaticObjectMethod(e, c_sc, (*e)->GetStaticMethodID(e, c_sc, "ndkInts", "()[I"));
+		jobjectArray jn = (*e)->CallStaticObjectMethod(e, c_sc, (*e)->GetStaticMethodID(e, c_sc, "ndkNames", "()[Ljava/lang/String;"));
+		nsensors = (*e)->GetArrayLength(e, ji) / 5;
+		sensors = calloc(nsensors + 1, sizeof *sensors);
+		jint *v = (*e)->GetIntArrayElements(e, ji, NULL);
+		for (int i = 0; i < nsensors; i++) {
+			ASensor *s = &sensors[i];
+			s->handle = v[5 * i]; s->type = v[5 * i + 1]; s->min_delay = v[5 * i + 2]; s->flags = v[5 * i + 3];
+			memcpy(&s->resolution, &v[5 * i + 4], 4);
+			s->name = jdup(e, jn, 3 * i); s->vendor = jdup(e, jn, 3 * i + 1); s->string_type = jdup(e, jn, 3 * i + 2);
+		}
+		(*e)->ReleaseIntArrayElements(e, ji, v, JNI_ABORT);
+		(*e)->DeleteLocalRef(e, ji); (*e)->DeleteLocalRef(e, jn);
+	}
+	sensor_list = calloc(nsensors + 1, sizeof *sensor_list);
+	for (int i = 0; i < nsensors; i++)
+		sensor_list[i] = &sensors[i];
+}
+static int sensor_call(const char *m, const char *sig, jlong a, jint b, jint c)
+{
+	JNIEnv *e = env();
+	return (*e)->CallStaticIntMethod(e, c_sc, (*e)->GetStaticMethodID(e, c_sc, m, sig), a, b, c);
+}
+void *ASensorManager_getInstanceForPackage(const char *pkg) { static int instance; return &instance; }
+void *ASensorManager_getInstance(void) { return ASensorManager_getInstanceForPackage(NULL); }
+int ASensorManager_getSensorList(void *m, ASensor const *const **list)
+{
+	if (!m)
+		return -EINVAL;
+	pthread_once(&sensors_once, load_sensors);
+	if (list)
+		*list = sensor_list;
+	return nsensors;
+}
+ssize_t ASensorManager_getDynamicSensorList(void *m, ASensor const *const **list)
+{
+	static ASensor const *none[1];
+	if (!m)
+		return -EINVAL;
+	if (list)
+		*list = none;
+	return 0;
+}
+ASensor const *ASensorManager_getDefaultSensorEx(void *m, int type, _Bool wakeup)
+{
+	pthread_once(&sensors_once, load_sensors);
+	for (int i = 0; m && i < nsensors; i++)
+		if (sensors[i].type == type && (sensors[i].flags & 1) == wakeup)
+			return &sensors[i];
+	return NULL;
+}
+/* SensorManager::getDefaultSensor: the wake-up one for proximity (and the types there are none of), else the other */
+ASensor const *ASensorManager_getDefaultSensor(void *m, int type) { return ASensorManager_getDefaultSensorEx(m, type, type == 8); }
+ASensorEventQueue *ASensorManager_createEventQueue(void *m, ALooper *looper, int ident, int (*cb)(int, int, void *), void *data)
+{
+	JNIEnv *e = env();
+	if (!m || !looper || !c_sc)
+		return NULL;
+	jstring pkg = (*e)->NewStringUTF(e, "");
+	jlong id = (*e)->CallStaticLongMethod(e, c_sc, (*e)->GetStaticMethodID(e, c_sc, "open", "(Ljava/lang/String;)J"), pkg);
+	(*e)->DeleteLocalRef(e, pkg);
+	if (!id)
+		return NULL;
+	ASensorEventQueue *q = calloc(1, sizeof *q);
+	q->id = id; q->looper = looper;
+	q->fd = sensor_call("ndkFd", "(J)I", id, 0, 0);
+	ALooper_addFd(looper, q->fd, ident, 1 /* ALOOPER_EVENT_INPUT */, cb, data);
+	return q;
+}
+int ASensorManager_destroyEventQueue(void *m, ASensorEventQueue *q)
+{
+	if (!m || !q)
+		return -EINVAL;
+	JNIEnv *e = env();
+	ALooper_removeFd(q->looper, q->fd);
+	(*e)->CallStaticVoidMethod(e, c_sc, (*e)->GetStaticMethodID(e, c_sc, "close", "(J)V"), q->id);
+	free(q);
+	return 0;
+}
+int ASensorEventQueue_registerSensor(ASensorEventQueue *q, ASensor const *s, int32_t us, int64_t latency)
+{
+	if (!q || !s || us < 0 || latency < 0)
+		return -EINVAL;
+	return sensor_call("enable", "(JII)I", q->id, s->handle, us);
+}
+int ASensorEventQueue_enableSensor(ASensorEventQueue *q, ASensor const *s)
+{
+	return ASensorEventQueue_registerSensor(q, s, 200000 /* SENSOR_DELAY_NORMAL, as SensorEventQueue::enableSensor */, 0);
+}
+int ASensorEventQueue_setEventRate(ASensorEventQueue *q, ASensor const *s, int32_t us) { return ASensorEventQueue_registerSensor(q, s, us, 0); }
+int ASensorEventQueue_disableSensor(ASensorEventQueue *q, ASensor const *s)
+{
+	return !q || !s ? -EINVAL : sensor_call("disable", "(JI)I", q->id, s->handle, 0);
+}
+int ASensorEventQueue_hasEvents(ASensorEventQueue *q)
+{
+	if (!q)
+		return -EINVAL;
+	struct pollfd p = {q->fd, POLLIN, 0};
+	int n = poll(&p, 1, 0);
+	return n < 0 ? -errno : n && !(p.revents & POLLIN) ? -1 : n;
+}
+ssize_t ASensorEventQueue_getEvents(ASensorEventQueue *q, void *events, size_t count)
+{
+	size_t n = 0;
+	if (!q || !events)
+		return -EINVAL;
+	while (n < count && recv(q->fd, (char *)events + n * 104, 104 /* sizeof(ASensorEvent) */, MSG_DONTWAIT) == 104)
+		n++;
+	return n ? (ssize_t)n : -EAGAIN;
+}
+int ASensorEventQueue_requestAdditionalInfoEvents(ASensorEventQueue *q, _Bool enable) { return q ? 0 : -EINVAL; }
+const char *ASensor_getName(ASensor const *s) { return s ? s->name : NULL; }
+const char *ASensor_getVendor(ASensor const *s) { return s ? s->vendor : NULL; }
+int ASensor_getType(ASensor const *s) { return s ? s->type : -1 /* ASENSOR_TYPE_INVALID */; }
+float ASensor_getResolution(ASensor const *s) { return s ? s->resolution : __builtin_nanf(""); }
+int ASensor_getMinDelay(ASensor const *s) { return s ? s->min_delay : (int)0x80000000 /* ASENSOR_DELAY_INVALID */; }
+int ASensor_getFifoMaxEventCount(ASensor const *s) { return s ? 0 : -1; }
+int ASensor_getFifoReservedEventCount(ASensor const *s) { return s ? 0 : -1; }
+const char *ASensor_getStringType(ASensor const *s) { return s ? s->string_type : NULL; }
+int ASensor_getReportingMode(ASensor const *s) { return s ? s->flags >> 1 & 7 : -1; }
+_Bool ASensor_isWakeUpSensor(ASensor const *s) { return s && (s->flags & 1); }
+int ASensor_getHandle(ASensor const *s) { return s ? s->handle : -1; }
+
 /* ---- android/multinetwork.h (libandroid) ----
  * Chromium resolves names with android_getaddrinfofornetwork (dlsym). One network here (the host's): bionic's
  * getaddrinfo of libc_bio (bionic struct addrinfo layout, freed by the caller with bionic freeaddrinfo). */
@@ -208,6 +366,11 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r)
 	m_to = (*e)->GetMethodID(e, c_bitmap, "copyPixelsToBuffer", "(Ljava/nio/Buffer;)V");
 	m_from = (*e)->GetMethodID(e, c_bitmap, "copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V");
 	m_cfgname = (*e)->GetMethodID(e, (*e)->FindClass(e, "java/lang/Enum"), "name", "()Ljava/lang/String;");
+	jclass sc = (*e)->FindClass(e, "probe/SensorClient");
+	if (sc)
+		c_sc = (*e)->NewGlobalRef(e, sc);
+	else
+		(*e)->ExceptionClear(e);
 	fprintf(stderr, "wvndk: loaded\n");
 	return JNI_VERSION_1_6;
 }

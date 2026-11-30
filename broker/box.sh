@@ -14,7 +14,7 @@
 #                            which the app is process PID (chosen by the broker, unique as on Android; pidexec; the broker maps
 #                            SO_PEERCRED pids to it, so Binder.getCallingPid() == the app's Process.myPid()), only its socket,
 #                            its APK dir ro at /data/app/PACKAGE, its data dirs at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE
-# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera)
+# env: WEGC_A (art), WEGC_S (system), WEGC_B (broker component), WEGC_RUN, WEGC_REG (registry dir), WEGC_PIPEWIRE (camera), WEGC_IIO (sensors, tests)
 #   with a desktop (WAYLAND_DISPLAY, XDG_RUNTIME_DIR): WEGC_J (java component: wegc.dex), WEGC_N (native component:
 #   libwlwin); apps then get the window layer and only the Wayland socket; WEGC_HWUI_RENDERER=skiagl adds /dev/dri, /sys;
 #   WEGC_OUT (optional): test-hook directory of the app (rw)
@@ -89,6 +89,8 @@ case $role in
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
     sb=${WEGC_SYSTEM_BUS:-unix:path=/run/dbus/system_bus_socket}; sp=${sb#unix:path=}; sp=${sp%%,*}
     [ -S "$sp" ] && ex+=(--bind $sp /run/wegc/system_bus_socket --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/wegc/system_bus_socket)
+    # sensors (probe.Sensors): the kernel's IIO devices in /sys; WEGC_IIO (tests): a directory like /sys/bus/iio/devices instead
+    if [ -n "$WEGC_IIO" ]; then ex+=(--ro-bind $WEGC_IIO $WEGC_IIO); else ex+=(--ro-bind /sys /sys); fi
     # what box.sh app binds into apps has to exist in here too (apps are started from inside this sandbox)
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)

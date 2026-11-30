@@ -555,39 +555,27 @@ final class Services {
     }
 
     /**
-     * LocationManagerService without location providers (vorerst ohne Ortung: no GNSS, no network provider; GeoClue is
-     * not connected yet): only the passive provider, which every device has, and the location setting is off (the
-     * settings store has no location_mode). So nothing is ever delivered and the last location is null; providers that
-     * do not exist are rejected as AOSP does.
+     * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges): a change is enabled unless it is
+     * gated by the target SDK of the caller; the gated ones known here are LocationManagerService's (@EnabledAfter R).
      */
-    static final class Location extends android.location.ILocationManager.Stub {
-        Location() { super(Broker.ENF); }
+    static final class Compat extends com.android.internal.compat.IPlatformCompat.Stub {
+        static final java.util.Set<Long> AFTER_R = java.util.Set.of(168936375L, 171317480L, 169887240L, 73144566L, 144027538L);
+        Compat() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        static final String PASSIVE = android.location.LocationManager.PASSIVE_PROVIDER;
-        static void exists(String provider) {
-            if (!PASSIVE.equals(provider)) throw new IllegalArgumentException("provider \"" + provider + "\" does not exist");
+        static void enforce() {
+            if (Am.checkComponentPermission(android.Manifest.permission.LOG_COMPAT_CHANGE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) throw new SecurityException("Access denied, requires: android.permission.LOG_COMPAT_CHANGE");
         }
-        public boolean hasProvider(String provider) { return PASSIVE.equals(provider); }
-        public java.util.List<String> getAllProviders() { return new java.util.ArrayList<>(java.util.List.of(PASSIVE)); }
-        /** LMS.getProviders: providers matching the criteria (passive never matches a criteria), enabled ones if asked. */
-        public java.util.List<String> getProviders(android.location.Criteria c, boolean enabledOnly) {
-            java.util.List<String> l = new java.util.ArrayList<>();
-            if (!enabledOnly && c == null) l.add(PASSIVE);
-            return l;
+        static boolean enabled(long id, int targetSdk) { return !AFTER_R.contains(id) || targetSdk > android.os.Build.VERSION_CODES.R; }
+        @Override public boolean isChangeEnabledByUid(long id, int uid) {
+            enforce();
+            Pm.Pkg k = Broker.pm.forUid(uid);
+            return k == null || enabled(id, k.p.applicationInfo.targetSdkVersion);
         }
-        public String getBestProvider(android.location.Criteria c, boolean enabledOnly) { return null; }
-        public android.location.provider.ProviderProperties getProviderProperties(String provider) { exists(provider); return null; }
-        public boolean isProviderEnabledForUser(String provider, int userId) { return false; }
-        public boolean isLocationEnabledForUser(int userId) { return false; }
-        public android.location.Location getLastLocation(String provider, android.location.LastLocationRequest req, String pkg, String tag) {
-            exists(provider); return null;
-        }
-        /** A request on the (disabled) passive provider is kept by nobody: it would never deliver anything. */
-        public void registerLocationListener(String provider, android.location.LocationRequest req, android.location.ILocationListener l,
-                String pkg, String tag, String id) { exists(provider); }
-        public void unregisterLocationListener(android.location.ILocationListener l) {}
+        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
+        @Override public void reportChangeByUid(long id, int uid) { enforce(); }
     }
 
     /** AccountManagerService of a device without accounts and without authenticators (no account types installed):

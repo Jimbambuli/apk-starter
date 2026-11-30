@@ -21,7 +21,7 @@ import java.util.*;
  * permission controller (holder of MANAGE_APP_OPS_MODES) sets a uid or package mode, which wins as in
  * AppOpsService.checkOperationUnchecked (uid mode first, then the package's). Watchers hear of changes (opChanged).
  * Modes persist in /data/system/appops-modes.txt (AOSP: appops.xml). Not kept: the op history and access times
- * (noteOperation/startOperation only answer the mode), restrictions, attribution chains. MODE_FOREGROUND counts as
+ * (noteOperation/startOperation only answer the mode), attribution chains. MODE_FOREGROUND counts as
  * allowed outside the raw checks: a running desktop app is treated as in the foreground (no process states).
  */
 final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
@@ -56,7 +56,26 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     /** AppOpsService: an op for a package that is not the uid's is ignored (verifyAndGetBypass). */
     int checked(int op, int uid, String pkg, boolean raw) {
         if (pkg != null && checkPackage(uid, pkg) != AppOpsManager.MODE_ALLOWED) return AppOpsManager.MODE_IGNORED;
+        if (restricted(op, pkg)) return AppOpsManager.MODE_IGNORED;
         return raw ? raw(op, uid, pkg) : eval(op, uid, pkg);
+    }
+
+    /** User restrictions (AppOpsService.ClientUserRestrictionState): e.g. the location ops while location is switched off. */
+    final Map<IBinder, Map<Integer, android.os.PackageTagsList>> restrictions = new HashMap<>();   // token -> op -> packages not restricted
+    synchronized boolean restricted(int op, String pkg) {
+        for (Map<Integer, android.os.PackageTagsList> m : restrictions.values())
+            if (m.containsKey(op) && (m.get(op) == null || pkg == null || !m.get(op).includes(pkg))) return true;
+        return false;
+    }
+    public void setUserRestriction(int op, boolean restricted, IBinder token, int userId, android.os.PackageTagsList excluded) {
+        if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID && Binder.getCallingPid() != android.os.Process.myPid()) enforceManage();
+        synchronized (this) {
+            Map<Integer, android.os.PackageTagsList> m = restrictions.computeIfAbsent(token, t -> new HashMap<>());
+            if (restricted == m.containsKey(op) && (!restricted || Objects.equals(m.get(op), excluded))) return;
+            if (restricted) m.put(op, excluded); else m.remove(op);
+        }
+        D.log("broker: appops restriction " + AppOpsManager.opToName(op) + " " + restricted);
+        for (Pm.Pkg k : Broker.pm.byName.values()) notifyChanged(op, k.uid, k.name);
     }
 
     public int checkOperation(int op, int uid, String pkg) { return checked(op, uid, pkg, false); }

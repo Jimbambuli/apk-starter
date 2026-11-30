@@ -34,7 +34,7 @@ enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD =
 typedef struct { uint32_t id; int kind, entered; } Obj;
 typedef struct Conn {
 	int c, s, uid, refs, focused;
-	uint32_t output; int32_t ow, oh, oscale;   /* the first wl_output bound: current mode, scale */
+	uint32_t output; int32_t ow, oh, oscale, oturned;   /* the first wl_output bound: current mode, scale, transform by 90 or 270 */
 	pthread_mutex_t lock;
 	Obj *objs; int nobj, cap;
 	struct Conn *self;
@@ -57,7 +57,7 @@ static void report_output(Conn *k)
 	JNIEnv *e;
 	if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, NULL) != JNI_OK)
 		return;
-	(*e)->CallStaticVoidMethod(e, cls, m_output, k->uid, k->ow, k->oh, k->oscale);
+	(*e)->CallStaticVoidMethod(e, cls, m_output, k->uid, k->oturned ? k->oh : k->ow, k->oturned ? k->ow : k->oh, k->oscale);
 	if ((*e)->ExceptionCheck(e))
 		(*e)->ExceptionClear(e);
 }
@@ -127,7 +127,8 @@ static int message(Dir *d, const uint32_t *w, uint32_t size)
 	} else if (o && o->kind == KIND_KEYBOARD && (op == 1 || op == 2))
 		o->entered = op == 1;   /* wl_keyboard.enter / leave */
 	else if (o && o->kind == KIND_OUTPUT && id == k->output) {
-		if (op == 1 && n >= 6 && (w[2] & 1)) { k->ow = (int32_t)w[3]; k->oh = (int32_t)w[4]; }   /* mode, current */
+		if (op == 0 && n >= 9) k->oturned = w[n - 1] & 1;                                          /* geometry: transform (last) */
+		else if (op == 1 && n >= 6 && (w[2] & 1)) { k->ow = (int32_t)w[3]; k->oh = (int32_t)w[4]; }   /* mode, current */
 		else if (op == 3 && n >= 3) k->oscale = (int32_t)w[2];                                    /* scale */
 		else if (op == 2) return 2;                                                                /* done */
 	}

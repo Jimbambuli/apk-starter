@@ -16,6 +16,7 @@ system lockscreen_sounds_enabled 1
 global window_animation_scale 1.0
 global transition_animation_scale 1.0
 secure adb_enabled 0
+secure location_mode 3
 secure mount_play_not_snd 1
 secure mount_ums_autostart 0
 secure mount_ums_prompt 1
