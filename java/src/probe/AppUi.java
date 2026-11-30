@@ -36,7 +36,7 @@ public final class AppUi {
     /** Local service binder for name, or null if the broker serves it. */
     public static android.os.IBinder local(String name) { return LOCAL.contains(name) ? STANDINS.computeIfAbsent(name, A3.StandIn::new) : null; }
 
-    /** Test hooks in OUT: dump -> views.txt (windows, views), stack -> main thread stack, quit -> exit. */
+    /** Test hooks in OUT: dump-PACKAGE -> views-PACKAGE.txt (windows, views), stack -> main thread stack, quit -> exit. */
     static void hooks() {
         final Thread mainThread = Thread.currentThread();   // ActivityThread.main runs on this thread
         Thread t = new Thread(() -> {
@@ -49,11 +49,12 @@ public final class AppUi {
                         for (StackTraceElement e : mainThread.getStackTrace()) sb.append("    at ").append(e).append('\n');
                         System.err.print(sb);
                     }
-                    if (WindowLayer.main != null && Files.exists(Paths.get(A3.OUT, "dump"))) {
-                        Files.delete(Paths.get(A3.OUT, "dump"));
+                    String pkg = android.app.ActivityThread.currentPackageName();   // several app processes share OUT
+                    if (WindowLayer.main != null && pkg != null && Files.exists(Paths.get(A3.OUT, "dump-" + pkg))) {
+                        Files.delete(Paths.get(A3.OUT, "dump-" + pkg));
                         WindowLayer.main.post(() -> {
-                            try { Files.write(Paths.get(A3.OUT, "views.tmp"), WindowLayer.dump().getBytes());
-                                  Files.move(Paths.get(A3.OUT, "views.tmp"), Paths.get(A3.OUT, "views.txt"), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+                            try { Files.write(Paths.get(A3.OUT, "views-" + pkg + ".tmp"), WindowLayer.dump().getBytes());
+                                  Files.move(Paths.get(A3.OUT, "views-" + pkg + ".tmp"), Paths.get(A3.OUT, "views-" + pkg + ".txt"), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
                             catch (java.io.IOException e) { A3.log("DUMP " + e); }
                         });
                     }
