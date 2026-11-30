@@ -64,12 +64,38 @@ final class Scheduling {
                 a.pkg = pkg; a.type = type; a.when = when; a.interval = interval; a.op = op; a.listener = listener; a.clock = clock; a.pid = Binder.getCallingPid();
                 alarms.add(a);
                 arm(a);
-                Autostart.changed();
+                Schedule.changed();
                 D.log("broker: alarm of " + pkg + " type " + type + " in " + (a.when - now(type)) + " ms" + (interval > 0 ? " every " + interval + " ms" : ""));
             }
         }
         /** Packages whose alarms are not a listener's (those end with their process). */
         synchronized void packages(java.util.Set<String> out) { for (Alarm a : alarms) if (a.op != null) out.add(a.pkg); }
+        /** Schedule: the alarms with a PendingIntent, each in a parcel of its own (one that cannot be marshalled is left out). */
+        synchronized void save(List<byte[]> out) {
+            for (Alarm a : alarms) {
+                PendingIntents.Pir r = a.op == null ? null : PendingIntents.pir(a.op.getTarget());
+                if (r == null || r.key.activity != null) continue;
+                Schedule.marshal(out, "alarm of " + a.pkg, p -> {
+                    p.writeString(a.pkg); p.writeInt(a.type); p.writeLong(a.when); p.writeLong(a.interval); p.writeLong(a.clock == null ? -1 : a.clock.getTriggerTime());
+                    PendingIntents.Key k = r.key;
+                    p.writeInt(k.type); p.writeString(k.pkg); p.writeString(k.who); p.writeInt(k.requestCode); p.writeTypedArray(k.allIntents, 0);
+                    p.writeStringArray(k.allResolvedTypes); p.writeInt(k.flags); p.writeInt(r.uid);
+                });
+            }
+        }
+        void restore(android.os.Parcel p) {
+            Alarm a = new Alarm();
+            a.pkg = p.readString(); a.type = p.readInt(); a.when = p.readLong(); a.interval = p.readLong();
+            long clock = p.readLong();
+            if (clock >= 0) a.clock = new AlarmManager.AlarmClockInfo(clock, null);
+            int type = p.readInt(); String pkg = p.readString(), who = p.readString(); int code = p.readInt();
+            Intent[] in = p.createTypedArray(Intent.CREATOR); String[] types = p.createStringArray(); int flags = p.readInt(), uid = p.readInt();
+            Pm.Pkg k = Broker.pm.byName.get(a.pkg), c = Broker.pm.byName.get(pkg);
+            if (k == null || !k.started || c == null || c.uid != uid) return;   // removed or stopped meanwhile
+            a.op = new PendingIntent(PendingIntents.get(type, pkg, null, who, code, in, types, flags, null, 0, uid));
+            synchronized (this) { alarms.add(a); arm(a); }
+            D.log("broker: alarm of " + a.pkg + " taken over, in " + (a.when - now(a.type)) + " ms");
+        }
         static long now(int type) {
             return rtc(type) ? System.currentTimeMillis() : SystemClock.elapsedRealtime();
         }
@@ -81,6 +107,7 @@ final class Scheduling {
                 if (a.interval > 0) { a.when += a.interval * Math.max(1, (now(a.type) - a.when) / a.interval + 1); arm(a); }
                 else alarms.remove(a);
             }
+            Schedule.changed();
             if (a.interval <= 0) Life.changed();
             try {
                 if (a.op != null) {
@@ -95,11 +122,13 @@ final class Scheduling {
         }
         public synchronized void remove(PendingIntent op, android.app.IAlarmListener l) {
             alarms.removeIf(a -> { boolean m = same(a, op, l); if (m) a.f.cancel(); return m; });
+            Schedule.changed();
             Life.changed();
         }
         public synchronized void removeAll(String pkg) {
             own(pkg);
             alarms.removeIf(a -> { boolean m = a.pkg.equals(pkg); if (m) a.f.cancel(); return m; });
+            Schedule.changed();
             Life.changed();
         }
         public synchronized AlarmManager.AlarmClockInfo getNextAlarmClock(int userId) {

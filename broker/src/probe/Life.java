@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit;
  * after IDLE_MS: no activity, no visible window, no started service, nothing it hosts is used by a process that has work (services bound,
  * providers), no receiver running. The broker ends BROKER_MS after the last app process, unless something may still come
  * (Broker.PENDING). Whatever may change an answer calls changed(). What stands when it ends otherwise, the next broker
- * brings back as Android does after a boot (Autostart).
+ * takes over (Schedule).
  */
 final class Life {
     static final long IDLE_MS = 30000, BROKER_MS = 10000;
@@ -44,7 +44,15 @@ final class Life {
 
     /** The shell's shutdown: now, with all apps. */
     static void shutdown() {
-        Zygote.IDLE.schedule(() -> { D.log("broker: shut down"); halt(); }, 100, TimeUnit.MILLISECONDS);   // the caller has its answer
+        Zygote.IDLE.schedule(() -> {
+            D.log("broker: shut down");
+            Schedule.save();
+            for (Zygote.Z z : Zygote.BY_UID.values()) {   // their processes end with the broker
+                for (Am.Start s : z.children.values()) if (s.codePkg != null) Rpc.stop(Zygote.dir(z.uid) + "/iso/" + s.uid + ".sock");
+                Zygote.gone(z);
+            }
+            halt();
+        }, 100, TimeUnit.MILLISECONDS);   // the caller has its answer
     }
     /** For a newer version: as soon as no app has work, whatever may still come, without waiting. */
     static void leave() {
@@ -86,6 +94,7 @@ final class Life {
         if (l < 0) return;   // again in a second
         if (!empty()) { Zygote.nClose(l); return; }
         Autostart.ending();
+        Schedule.save();
         D.log("broker: nothing to do, ends");
         halt();
     }
