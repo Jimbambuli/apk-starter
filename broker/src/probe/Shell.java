@@ -88,9 +88,22 @@ final class Shell {
                 Intent launch = pm.getLaunchIntentForPackage(a[1]);
                 if (launch == null) { log("Error: no launcher activity in " + a[1]); return 1; }
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                int r = android.app.ActivityTaskManager.getService().startActivity(null, "com.android.shell", null, launch, null, null, null, 0, 0, null, null);
-                log(r >= 0 ? "Starting: " + launch.getComponent().flattenToShortString() : "Error: startActivity " + r);
-                return r >= 0 ? 0 : 1;
+                // as `am start -W` (ActivityManagerShellCommand): the start and its WaitResult
+                log("Starting: " + launch.getComponent().flattenToShortString());
+                android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
+                        null, null, null, 0, 0, null, null, 0);
+                if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
+                log("Status: " + (w.timeout ? "timeout" : "ok"));
+                log("LaunchState: " + android.app.WaitResult.launchStateToString(w.launchState));
+                if (w.who != null) log("Activity: " + w.who.flattenToShortString());
+                if (w.totalTime >= 0) log("TotalTime: " + w.totalTime);
+                log("Complete");
+                // the process ended before its activity was shown (AOSP: the record was cleaned up, launch state unknown)
+                if (!w.timeout && w.launchState == android.app.WaitResult.LAUNCH_STATE_UNKNOWN) {
+                    log("Error: " + a[1] + " stopped before its window was shown (crash: see apk-starter debug " + a[1] + ")");
+                    return 1;
+                }
+                return 0;
             }
             case "dumpsys": case "cmd": {
                 // the broker's own service list (this process's ServiceManager answers "window" with a local stand-in)

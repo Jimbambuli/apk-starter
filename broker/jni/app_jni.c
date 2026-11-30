@@ -39,6 +39,49 @@ JNIEXPORT jlong JNICALL Java_android_os_Process_getElapsedCpuTime(JNIEnv* env, j
     return (jlong)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+// android_util_Process.cpp: signals (Process.killProcess, the crash handler's end of the process, SIGQUIT dumps) and
+// the memory figures of /proc/meminfo (ProcessList.getMemoryInfo); pids are those of the caller's pid namespace
+#include <signal.h>
+#include <sys/syscall.h>
+#include <stdio.h>
+JNIEXPORT void JNICALL Java_android_os_Process_sendSignal(JNIEnv* env, jclass c, jint pid, jint sig) {
+    if (pid > 0) { fprintf(stderr, "wegc_app: Sending signal. PID: %d SIG: %d\n", pid, sig); kill(pid, sig); }
+}
+JNIEXPORT void JNICALL Java_android_os_Process_sendSignalQuiet(JNIEnv* env, jclass c, jint pid, jint sig) {
+    if (pid > 0) kill(pid, sig);
+}
+static void throwErrno(JNIEnv* env, const char* cls, const char* fmt, int a, int b) {
+    char m[160]; snprintf(m, sizeof m, fmt, a, b);
+    (*env)->ThrowNew(env, (*env)->FindClass(env, cls), m);
+}
+JNIEXPORT void JNICALL Java_android_os_Process_sendSignalThrows(JNIEnv* env, jclass c, jint pid, jint sig) {
+    if (pid <= 0) { throwErrno(env, "java/lang/IllegalArgumentException", "Invalid argument: pid(%d)", pid, 0); return; }
+    if (kill(pid, sig) != 0) {
+        if (errno == ESRCH) throwErrno(env, "java/util/NoSuchElementException", "PID %d does not exist", pid, 0);
+        else if (errno == EINVAL) throwErrno(env, "java/lang/IllegalArgumentException", "Invalid argument: sig(%d)", sig, 0);
+        else throwErrno(env, "java/lang/RuntimeException", "Unknown error %d", errno, 0);
+    }
+}
+JNIEXPORT void JNICALL Java_android_os_Process_sendTgSignalThrows(JNIEnv* env, jclass c, jint tgid, jint tid, jint sig) {
+    if (tgid <= 0 || tid <= 0) { throwErrno(env, "java/lang/IllegalArgumentException", "Invalid argument: tgid(%d), tid(%d)", tgid, tid); return; }
+    if (syscall(SYS_tgkill, tgid, tid, sig) != 0) {
+        if (errno == ESRCH) throwErrno(env, "java/util/NoSuchElementException", "TGID %d, TID %d does not exist", tgid, tid);
+        else throwErrno(env, "java/lang/RuntimeException", "Unknown error %d", errno, 0);
+    }
+}
+// android_os_Process_getFreeMemory/getAvailableMemory/getTotalMemory: one /proc/meminfo field in bytes, -1 if absent
+static jlong meminfo(const char* key) {
+    FILE* f = fopen("/proc/meminfo", "re");
+    if (!f) return -1;
+    char l[256]; jlong v = -1; size_t n = strlen(key);
+    while (fgets(l, sizeof l, f)) if (strncmp(l, key, n) == 0 && l[n] == ':') { v = strtoll(l + n + 1, NULL, 10) * 1024; break; }
+    fclose(f);
+    return v;
+}
+JNIEXPORT jlong JNICALL Java_android_os_Process_getMemAvailable(JNIEnv* env, jclass c) { return meminfo("MemAvailable"); }
+JNIEXPORT jlong JNICALL Java_android_os_Process_getMemFree(JNIEnv* env, jclass c) { return meminfo("MemFree"); }
+JNIEXPORT jlong JNICALL Java_android_os_Process_getTotalMemory(JNIEnv* env, jclass c) { return meminfo("MemTotal"); }
+
 // No linker namespaces on the host: success (null = no error message)
 JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace(
         JNIEnv* env, jclass c, jobject loader, jint target, jstring lib, jstring libPermitted, jboolean shared,
@@ -224,6 +267,14 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, P, "setThreadGroup", "(II)V", Java_android_os_Process_setThreadGroup);
     reg(env, P, "setThreadGroupAndCpuset", "(II)V", Java_android_os_Process_setThreadGroupAndCpuset);
     reg(env, P, "getElapsedCpuTime", "()J", Java_android_os_Process_getElapsedCpuTime);
+    reg(env, P, "sendSignal", "(II)V", Java_android_os_Process_sendSignal);
+    reg(env, P, "sendSignalQuiet", "(II)V", Java_android_os_Process_sendSignalQuiet);
+    reg(env, P, "sendSignalThrows", "(II)V", Java_android_os_Process_sendSignalThrows);
+    reg(env, P, "sendTgSignalThrows", "(III)V", Java_android_os_Process_sendTgSignalThrows);
+    reg(env, P, "getFreeMemory", "()J", Java_android_os_Process_getMemAvailable);
+    reg(env, P, "getMemAvailable", "()J", Java_android_os_Process_getMemAvailable);
+    reg(env, P, "getMemFree", "()J", Java_android_os_Process_getMemFree);
+    reg(env, P, "getTotalMemory", "()J", Java_android_os_Process_getTotalMemory);
     reg(env, P, "readProcLines", "(Ljava/lang/String;[Ljava/lang/String;[J)V", Java_android_os_Process_readProcLines);
     reg(env, P, "parseProcLine", "([BII[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_parseProcLine);
     reg(env, P, "readProcFile", "(Ljava/lang/String;[I[Ljava/lang/String;[J[F)Z", Java_android_os_Process_readProcFile);
