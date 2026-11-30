@@ -44,15 +44,19 @@ case $role in
     if [ -z "$IN" ]; then ARGV=("$@")
       mkdir -p $d/root/app-lib $d/root/user/0 $d/root/user_de/0 $d/ce $d/de
       ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
-      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/storage)
+      # exposed: the registry and the extracted libraries as a whole (read only), the view in /data/app and
+      # /data/app-lib has only the app's own and the system packages. One path per package would hit the portal's
+      # limit on passed descriptors (flatpak 1.16: about 12 exposed paths with --forward-fd, then the spawn fails)
+      fs=(--sandbox-expose-path=$d --sandbox-expose-path=$R/storage --sandbox-expose-path-ro=$WEGC_REG)
+      mkdir -p $R/broker/app-lib; fs+=(--sandbox-expose-path-ro=$R/broker/app-lib)
       # /data/app: the registry for apps that see every package (WEGC_ALL_APKS from the broker: QUERY_ALL_PACKAGES),
       # else a dir with the own APK dir and the system APKs (symlinks only, replaced when the permission changes)
       if [ -n "$WEGC_ALL_APKS" ]; then [ -d $d/root/app ] && [ ! -L $d/root/app ] && find $d/root/app -maxdepth 1 -type l -delete && rmdir $d/root/app
-        ln -sfn $WEGC_REG $d/root/app; fs+=(--sandbox-expose-path-ro=$WEGC_REG); apk() { :; }
+        ln -sfn $WEGC_REG $d/root/app; apk() { :; }
       else [ -L $d/root/app ] && rm $d/root/app; mkdir -p $d/root/app
-        apk() { ln -sfn $WEGC_REG/$1 $d/root/app/$1; fs+=(--sandbox-expose-path-ro=$WEGC_REG/$1); }
+        apk() { ln -sfn $WEGC_REG/$1 $d/root/app/$1; }
       fi
-      lib() { [ -d $R/broker/app-lib/$1 ] || return 0; ln -sfn $R/broker/app-lib/$1 $d/root/app-lib/$1; fs+=(--sandbox-expose-path-ro=$R/broker/app-lib/$1); }
+      lib() { [ -d $R/broker/app-lib/$1 ] && ln -sfn $R/broker/app-lib/$1 $d/root/app-lib/$1; return 0; }
       apk $pkg; lib $pkg; gpu=; [ "$WEGC_HWUI_RENDERER" = skiagl ] && gpu=1
       # the WebView provider is readable by every app (system APK); Chromium's GPU thread needs EGL/GLES
       if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then apk $WV; lib $WV; gpu=1; fi
