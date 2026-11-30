@@ -205,6 +205,17 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, k.runtime)) k.granted.add(r);
     }
 
+    /** What parsing APKs left: their ApkAssets keep them mapped until they are finalized (no other garbage collection may come
+     *  for long). A moment later, not while an app starts. */
+    static void collectGarbage() {
+        Zygote.IDLE.schedule(() -> {
+            if (Dexopt.startedLately()) { collectGarbage(); return; }
+            long t = System.nanoTime();
+            System.gc();
+            D.log("broker: garbage of the package parser collected (" + D.ms(t) + " ms)");
+        }, 2000, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
     /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
     synchronized void saveConf() throws java.io.IOException {
         StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
