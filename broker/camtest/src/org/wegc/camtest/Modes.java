@@ -45,6 +45,7 @@ final class Modes {
             case "ask": m.ask(); break;
             case "sizes": m.sizes(); break;
             case "rec": m.recorder(); break;
+            case "hevc": m.record("clip-hevc.mp4", MediaRecorder.VideoEncoder.HEVC, true, null, x -> Thread.sleep(3000)); break;
             case "mic": m.mic(); break;
             case "clip": m.clip(); break;
             case "cam1": m.camera1(); break;

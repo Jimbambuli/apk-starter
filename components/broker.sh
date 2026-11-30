@@ -86,7 +86,7 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do

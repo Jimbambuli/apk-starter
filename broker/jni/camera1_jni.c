@@ -1,6 +1,7 @@
 /*
- * Natives of the unchanged android.hardware.Camera (in libwegc_app: app processes have them from the start, nothing else
- * is loaded for them): every one goes to probe.Camera1.call(camera, name, int a, int b, Object o, Object p).
+ * Natives of the unchanged android.hardware.Camera, CamcorderProfile and CameraProfile (in libwegc_app: app processes have them from the start, nothing else
+ * is loaded for them): the camera's go to probe.Camera1.call(camera, name, int a, int b, Object o, Object p), the profiles'
+ * to probe.Profiles.call(name, camera, quality).
  */
 #include <jni.h>
 #include <stddef.h>
@@ -52,8 +53,29 @@ static const JNINativeMethod methods[] = {
     M(setDisplayOrientation, "(I)V"), M(_enableShutterSound, "(Z)Z"), M(_startFaceDetection, "(I)V"), M(_stopFaceDetection, "()V"),
     M(enableFocusMoveCallback, "(I)V"), M(setAudioRestriction, "(I)V"), M(getAudioRestriction, "()I"),
 };
+static jclass pr;
+static jmethodID pr_call;
+static jobject profile(JNIEnv *e, const char *op, jint camera, jint quality) { return (*e)->CallStaticObjectMethod(e, pr, pr_call, (*e)->NewStringUTF(e, op), camera, quality); }
+static void p_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
+static jobject p_get(JNIEnv *e, jclass c, jint id, jint q) { (void)c; return profile(e, "get", id, q); }
+static jobject p_all(JNIEnv *e, jclass c, jint id, jint q, jboolean adv) { (void)c; (void)adv; return profile(e, "all", id, q); }
+static jboolean p_has(JNIEnv *e, jclass c, jint id, jint q) { (void)c; return bool_(e, profile(e, "has", id, q)); }
+static jint p_levels(JNIEnv *e, jclass c, jint id) { (void)c; return int_(e, profile(e, "quality_levels", id, 0)); }
+static jint p_level(JNIEnv *e, jclass c, jint id, jint i) { (void)c; return int_(e, profile(e, "quality_level", id, i)); }
+static const JNINativeMethod profiles[] = {
+    {"native_init", "()V", (void *)p_init}, {"native_get_camcorder_profile", "(II)Landroid/media/CamcorderProfile;", (void *)p_get},
+    {"native_get_camcorder_profiles", "(IIZ)Landroid/media/EncoderProfiles;", (void *)p_all}, {"native_has_camcorder_profile", "(II)Z", (void *)p_has},
+};
+static const JNINativeMethod image_profiles[] = {
+    {"native_init", "()V", (void *)p_init}, {"native_get_num_image_encoding_quality_levels", "(I)I", (void *)p_levels},
+    {"native_get_image_encoding_quality_level", "(II)I", (void *)p_level},
+};
 JNIEXPORT void JNICALL Java_probe_Camera1_install(JNIEnv *e, jclass k) {
     c1 = (*e)->NewGlobalRef(e, k);
     c1_call = (*e)->GetStaticMethodID(e, k, "call", "(Ljava/lang/Object;Ljava/lang/String;IILjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
     if (c1_call) (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/hardware/Camera"), methods, sizeof methods / sizeof *methods);
+    pr = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/Profiles"));
+    pr_call = (*e)->GetStaticMethodID(e, pr, "call", "(Ljava/lang/String;II)Ljava/lang/Object;");
+    (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/media/CamcorderProfile"), profiles, sizeof profiles / sizeof *profiles);
+    (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/media/CameraProfile"), image_profiles, sizeof image_profiles / sizeof *image_profiles);
 }

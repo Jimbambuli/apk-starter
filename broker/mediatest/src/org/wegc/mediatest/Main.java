@@ -64,7 +64,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     case "encode": encode(DIR + "enc.mp4"); break;
                     case "insurface":
                         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
-                            if (i.isEncoder() && i.getSupportedTypes()[0].equals("video/avc")) inputSurface(i.getName(), DIR + "in-" + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
+                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
+                                inputSurface(i.getName(), t, DIR + "in-" + (t.equals("video/avc") ? "" : "hevc-") + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
                         break;
                     case "surface":   // first decoder (VA-API when listed), the software one (plane upload), VP9
                         if (!waitSurface()) break;
@@ -296,9 +297,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
 
     // ---- encoder with an input surface: 30 frames drawn by Canvas (red, green, blue, 10 each), muxed ----
-    void inputSurface(String codec, String dst) throws Exception {
+    void inputSurface(String codec, String mime, String dst) throws Exception {
         int w = 320, h = 240;
-        MediaFormat f = MediaFormat.createVideoFormat("video/avc", w, h);
+        MediaFormat f = MediaFormat.createVideoFormat(mime, w, h);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); f.setInteger(MediaFormat.KEY_FRAME_RATE, 30); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         MediaCodec c = MediaCodec.createByCodecName(codec);

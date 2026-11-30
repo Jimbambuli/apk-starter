@@ -14,6 +14,7 @@
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
+#include "hevc_params.h"
 
 /* ================================================================ 1. the stream */
 
@@ -371,7 +372,7 @@ static const JNINativeMethod cap_methods[] = {
 struct enc {   /* one thread feeds video, one audio; the muxer is shared (lock) */
     int fd; AVFormatContext *fmt; AVIOContext *io; pthread_mutex_t lock;
     AVCodecContext *x; AVStream *st;   /* video, or NULL */
-    struct SwsContext *sws; AVFrame *f; AVPacket *pkt; long frames; int64_t last_pts, bytes;
+    struct SwsContext *sws; AVFrame *f; AVPacket *pkt; long frames; int64_t last_pts, bytes, max;   /* max: of the file, 0 none */
     AVCodecContext *ax; AVStream *ast; AVFrame *af; AVPacket *apkt; int fill; int64_t samples;   /* audio, or NULL */
 };
 static int io_write(void *o, const uint8_t *buf, int n) {
@@ -384,12 +385,15 @@ static int64_t io_seek(void *o, int64_t off, int whence) {
     if (whence == AVSEEK_SIZE) { struct stat st; return fstat(s->fd, &st) ? -1 : st.st_size; }
     return lseek(s->fd, off, whence & ~AVSEEK_FORCE);
 }
+/* bytes of the file so far: the samples plus the index the muxer still has to write */
+static int64_t file_size(struct enc *s) { return s->bytes + 4096 + s->frames * 20 + (s->ax ? s->samples / s->af->nb_samples * 12 : 0); }
 static int drain(struct enc *s, AVCodecContext *x, AVStream *st, AVPacket *pkt) {
     int r;
     while ((r = avcodec_receive_packet(x, pkt)) == 0) {
         av_packet_rescale_ts(pkt, x->time_base, st->time_base);
         pkt->stream_index = st->index;
         pthread_mutex_lock(&s->lock);
+        if (s->max && file_size(s) + pkt->size > s->max) { pthread_mutex_unlock(&s->lock); av_packet_unref(pkt); continue; }   /* the file is full: what the encoder still has is lost */
         s->bytes += pkt->size;
         int w = av_interleaved_write_frame(s->fmt, pkt);
         pthread_mutex_unlock(&s->lock);
@@ -412,6 +416,8 @@ static void enc_free(struct enc *s) {
 }
 /* MediaCodecList::findMatchingCodecs' order: hardware (VA-API) first, then software; 0, or -1: this one cannot */
 static int try_video(struct enc *s, const char *name, int w, int h, int fps, int bitrate) {
+    uint8_t *params = NULL; int np = 0, probe = !strcmp(name, "hevc_vaapi");
+again:;
     const AVCodec *codec = avcodec_find_encoder_by_name(name);
     if (!codec) return -1;
     int hw = strstr(name, "_vaapi") != NULL;
@@ -438,6 +444,13 @@ static int try_video(struct enc *s, const char *name, int w, int h, int fps, int
     }
     if (dev) av_buffer_unref(&dev);
     if (!ok || avcodec_open2(x, codec, NULL) < 0) { LOG("recorder: %s cannot do %dx%d", name, w, h); avcodec_free_context(&x); return -1; }
+    if (probe) {   /* opened once more: an encoder cannot be rewound */
+        probe = 0;
+        np = hevc_written_params(x, &params);
+        avcodec_free_context(&x);
+        goto again;
+    }
+    if (np) { av_freep(&x->extradata); x->extradata = params; x->extradata_size = np; }
     s->x = x;
     return 0;
 }
@@ -566,17 +579,17 @@ static jlong encClose(JNIEnv *e, jclass k, jlong h) {
     enc_free(s);
     return n;
 }
-/* bytes of the file so far: the samples plus the index the muxer still has to write (setMaxFileSize) */
 static jlong encSize(JNIEnv *e, jclass k, jlong h) {
     (void)e; (void)k;
     struct enc *s = (struct enc *)(intptr_t)h;
     pthread_mutex_lock(&s->lock);
-    jlong n = s->bytes + 4096 + s->frames * 20 + (s->ax ? s->samples / s->af->nb_samples * 12 : 0);
+    jlong n = file_size(s);
     pthread_mutex_unlock(&s->lock);
     return n;
 }
+static void encMax(JNIEnv *e, jclass k, jlong h, jlong max) { (void)e; (void)k; ((struct enc *)(intptr_t)h)->max = max; }   /* setMaxFileSize */
 static const JNINativeMethod enc_methods[] = {
-    {"nEncSize", "(J)J", (void *)encSize},
+    {"nEncSize", "(J)J", (void *)encSize}, {"nEncMax", "(JJ)V", (void *)encMax},
     {"nEncOpen", "(IIIIIIIIIII)J", (void *)encOpen}, {"nEncFrame", "(JLjava/nio/ByteBuffer;IIIJ)I", (void *)encFrame},
     {"nEncAudio", "(J[BIJ)I", (void *)encAudio}, {"nEncClose", "(J)J", (void *)encClose},
 };
