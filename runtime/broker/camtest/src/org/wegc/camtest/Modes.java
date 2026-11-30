@@ -53,6 +53,9 @@ final class Modes {
             case "gone": m.hold(0); break;
             case "idle": m.hold(1); break;
             case "evict": m.hold(2); break;
+            case "two": m.hold(5); break;
+            case "fg": m.foreground(); break;
+            case "list": m.list(); break;
             case "stay": m.hold(3); break;
             case "die": m.hold(4); break;
             default: log("unknown mode " + w);
@@ -315,7 +318,8 @@ final class Modes {
     }
 
     /** Camera held open with a preview: 0 until its end is told (camera gone), 1 the activity finishes (idle uid), 2 another
-     *  process of the app opens it too, 3 is closed later, 4 (killed meanwhile). */
+     *  process of the app opens it too, 3 is closed later, 4 (killed meanwhile), 5 the same webcam's other camera is opened by
+     *  this process (refused) and by another one (evicts). */
     void hold(int what) throws Exception {
         String id = cm.getCameraIdList()[0];
         cm.registerAvailabilityCallback(new CameraManager.AvailabilityCallback() {
@@ -336,6 +340,11 @@ final class Modes {
         log("holding " + id + " frames " + n.get());
         if (what == 1) a.runOnUiThread(a::finish);
         if (what == 2) a.startService(new Intent(a, Other.class));
+        if (what == 5) {
+            try { Cb o = new Cb(); cm.openCamera("1", o, h); o.opened.await(5, TimeUnit.SECONDS); log("other id " + o.end); }
+            catch (Exception e) { log("other id " + e); }
+            a.startService(new Intent(a, Other.class).putExtra("id", "1"));
+        }
         if (what == 3) { Thread.sleep(3000); log("closing"); c.d.close(); r.close(); Thread.sleep(1500); log("closed, still running"); Thread.sleep(1000); return; }
         boolean ended = c.ended.await(20, TimeUnit.SECONDS);
         int at = n.get();
@@ -347,6 +356,47 @@ final class Modes {
         c.d.close(); r.close();
     }
 
+    /** The cameras, camera2's and camera1's, and the profiles for them. */
+    void list() throws Exception {
+        for (String id : cm.getCameraIdList()) {
+            CameraCharacteristics c = cm.getCameraCharacteristics(id);
+            log("id " + id + " facing " + c.get(CameraCharacteristics.LENS_FACING) + " sizes " + Arrays.toString(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP).getOutputSizes(ImageFormat.YUV_420_888)));
+        }
+        for (int i = 0; i < Camera.getNumberOfCameras(); i++) {
+            Camera.CameraInfo ci = new Camera.CameraInfo();
+            Camera.getCameraInfo(i, ci);
+            log("index " + i + " facing " + ci.facing + " orientation " + ci.orientation + " profile 480p " + android.media.CamcorderProfile.hasProfile(i, android.media.CamcorderProfile.QUALITY_480P));
+        }
+        log("default profile 480p " + android.media.CamcorderProfile.hasProfile(android.media.CamcorderProfile.QUALITY_480P) + " concurrent " + cm.getConcurrentCameraIds());
+        android.content.pm.PackageManager p = a.getPackageManager();
+        for (String f : new String[] {"camera", "camera.front", "camera.any", "camera.external"}) log("feature " + f + " " + p.hasSystemFeature("android.hardware." + f));
+    }
+
+    /** "While in use": the activity finishes; the camera ends, the microphone gives silence until the next activity. */
+    static volatile boolean background;
+    void foreground() throws Exception {
+        if (background) return;   // the activity that comes back
+        background = true;
+        Cb c = new Cb();
+        cm.openCamera("0", c, h);
+        c.opened.await(10, TimeUnit.SECONDS);
+        AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, 48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 48000);
+        r.startRecording();
+        short[] b = new short[24000];
+        long left = 0; boolean silent = false, back = false;
+        for (int i = 0; i < 80 && !back; i++) {   // half a second each
+            int n = 0, peak = 0;
+            while (n < b.length) { int k = r.read(b, n, b.length - n); if (k <= 0) break; n += k; }
+            for (int j = 0; j < n; j++) peak = Math.max(peak, Math.abs(b[j]));
+            if (i == 3) { log("fg before peak " + (peak > 1000) + " frames " + n); left = System.nanoTime(); a.runOnUiThread(a::finish); }
+            if (i > 4 && !silent && peak == 0 && n == b.length) { silent = true; log("fg silent after " + (System.nanoTime() - left) / 1000000000 + " s, running on"); }
+            if (silent && peak > 1000) { back = true; log("fg back"); }
+        }
+        c.ended.await(1, TimeUnit.SECONDS);
+        log("fg camera " + c.end);
+        r.release();
+    }
+
     /** Another process of the app that opens the camera. */
     public static class Other extends Service {
         @Override public IBinder onBind(Intent i) { return null; }
@@ -354,7 +404,8 @@ final class Modes {
             HandlerThread t = new HandlerThread("other"); t.start();
             try {
                 CameraManager cm = getSystemService(CameraManager.class);
-                cm.openCamera(cm.getCameraIdList()[0], new CameraDevice.StateCallback() {
+                String cid = i.getStringExtra("id");
+                cm.openCamera(cid != null ? cid : cm.getCameraIdList()[0], new CameraDevice.StateCallback() {
                     public void onOpened(CameraDevice d) { log("other opened " + d.getId()); new Handler(t.getLooper()).postDelayed(() -> { d.close(); log("other closed"); }, 1000); }
                     public void onDisconnected(CameraDevice d) { log("other disconnected"); }
                     public void onError(CameraDevice d, int e) { log("other error " + e); }

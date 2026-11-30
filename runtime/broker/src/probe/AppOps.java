@@ -21,8 +21,9 @@ import java.util.*;
  * permission controller (holder of MANAGE_APP_OPS_MODES) sets a uid or package mode, which wins as in
  * AppOpsService.checkOperationUnchecked (uid mode first, then the package's). Watchers hear of changes (opChanged).
  * Modes persist in /data/system/appops-modes.txt (AOSP: appops.xml). Not kept: the op history and access times
- * (noteOperation/startOperation only answer the mode), attribution chains. MODE_FOREGROUND counts as
- * allowed outside the raw checks: a running desktop app is treated as in the foreground (no process states).
+ * (noteOperation/startOperation only answer the mode), attribution chains. MODE_FOREGROUND of
+ * the camera and the microphone depends on the process state (Am.uidForeground); for other ops it counts as allowed outside
+ * the raw checks: a running desktop app is treated as in the foreground.
  */
 final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     static final String FILE = "/data/system/appops-modes.txt";
@@ -47,11 +48,14 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
         if (u != null && u.containsKey(op)) return u.get(op);
         Map<Integer, Integer> p = pkg == null ? null : pkgModes.get(uid + " " + pkg);
         if (p != null && p.containsKey(op)) return p.get(op);
-        return AppOpsManager.opToDefaultMode(op);
+        // PermissionPolicyService: while in use, without the background permission (which only roles get)
+        return whileInUse(op) && UserHandle.isApp(uid) ? AppOpsManager.MODE_FOREGROUND : AppOpsManager.opToDefaultMode(op);
     }
+    static boolean whileInUse(int op) { return op == AppOpsManager.OP_CAMERA || op == AppOpsManager.OP_RECORD_AUDIO; }
     int eval(int op, int uid, String pkg) {
         int m = raw(op, uid, pkg);
-        return m == AppOpsManager.MODE_FOREGROUND ? AppOpsManager.MODE_ALLOWED : m;
+        if (m != AppOpsManager.MODE_FOREGROUND) return m;
+        return whileInUse(op) && !Am.uidForeground(uid) ? AppOpsManager.MODE_IGNORED : AppOpsManager.MODE_ALLOWED;
     }
     /** AppOpsService: an op for a package that is not the uid's is ignored (verifyAndGetBypass). */
     int checked(int op, int uid, String pkg, boolean raw) {

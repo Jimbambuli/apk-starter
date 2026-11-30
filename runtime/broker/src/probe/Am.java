@@ -944,6 +944,12 @@ final class Am {
         Long t = LAST_ACTIVE.get(uid);
         return uidResumed(uid) || ActiveServices.foreground(uid) || (t != null && SystemClock.elapsedRealtime() - t < backgroundSettleTime());
     }
+    /** OomAdjuster's PROCESS_CAPABILITY_FOREGROUND_CAMERA/_MICROPHONE as AppOpsUidStateTracker sees them: a visible activity or a
+     *  foreground service (any: no service types here), now or within TOP_STATE_SETTLE_TIME/FG_SERVICE_STATE_SETTLE_TIME. */
+    static boolean uidForeground(int uid) {
+        Long t = LAST_ACTIVE.get(uid);
+        return uidResumed(uid) || Windows.shownByUid(uid) || ActiveServices.foreground(uid) || (t != null && SystemClock.elapsedRealtime() - t < 5000);
+    }
     /** The developer settings' activity_manager_constants, as ActivityManagerConstants reads it. */
     static long backgroundSettleTime() {
         String c = settings != null ? settings.global("activity_manager_constants") : null;
