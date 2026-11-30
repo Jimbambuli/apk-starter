@@ -19,7 +19,8 @@ HIGH=--forward-fd=200
 # spawn SOCK CTL FLAG... : this role again in a portal sub-sandbox (jni/spawn.c: fd 5, fd 6; dies with the broker)
 spawn() {
   local sock=$1 ctl=$2 v; shift 2; exec 200< /dev/null
-  local fs=(--sandbox --watch-bus --expose-pids --forward-fd=5 $HIGH "$@")
+  local fs=(--sandbox --watch-bus --expose-pids $HIGH "$@")
+  [ $sock != - ] && fs+=(--forward-fd=5)
   [ $ctl != - ] && fs+=(--forward-fd=6)
   for v in $(compgen -e | grep -E '^(WEGC_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
   exec $B/spawn $sock $ctl flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
@@ -41,8 +42,8 @@ case $role in
   # the shell client in its own sub-sandbox too: the broker's sandbox root (its /data) is shared by every process
   # started in the same Flatpak instance (apk-starter runs it there)
   am) GCP=
-    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn $R/sock/shell.sock - --no-network --sandbox-expose-path=$R/shell ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi
-    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
+    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn - - --no-network --sandbox-expose-path=$R/shell ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi
+    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /data/broker.sock /run/wegc/broker.sock
     export WEGC_UID=2000 LD_PRELOAD=$B/libwegcuid.so; args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg v=$R/view/$1
     if [ -z "$IN" ]; then ARGV=("$@")

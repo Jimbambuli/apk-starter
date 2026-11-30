@@ -81,6 +81,15 @@ public final class D {
     /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
     static final String SOCK = "/run/wegc/broker.sock";
 
+    /** The shell client of the command that started the broker (apk-starter): until that one listens, or failed. */
+    static void await() throws InterruptedException {
+        if (System.getenv("WEGC_WAIT") == null) return;
+        for (int i = 0; i < 6000 && !new java.io.File(SOCK).exists(); i++) {
+            if (new java.io.File("/data/failed").exists()) System.exit(1);
+            Thread.sleep(5);
+        }
+    }
+
     static android.os.IServiceManager brokerSm;
     static void connect(int incomingThreads) throws Throwable {
         long tc = System.nanoTime();
@@ -189,6 +198,7 @@ public final class D {
         }
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
             init(true);
+            await();
             connect(1);   // one thread for the broker's calls back (install/uninstall results)
             int rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
             System.exit(rc);

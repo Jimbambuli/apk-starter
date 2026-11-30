@@ -78,11 +78,15 @@ version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-
 # is this the pid namespace of a Flatpak instance other than the caller's (its pid namespace: $1)?
 own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [ -n "$1" ] && [ "$(readlink /proc/self/ns/pid)" != "$1" ]; }
 
-start_broker() { exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }   # one start at a time
+# one start at a time. A new broker is not waited for: the command's client starts beside it (and waits for it: D.await),
+# WAITER sees that it comes up
+WAITER=
+start_broker() { exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }
+started() { [ -z "$WAITER" ] || wait $WAITER || exit 1; }   # the broker came up
 start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
   for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
-  rm -f $W/run/sock/shell.sock   # of a broker that was killed
+  rm -f $W/run/sock/shell.sock $W/run/shell/broker.sock $W/run/shell/failed   # of a broker that was killed
   : > $W/broker.log
   local bp fs v
   if [ -f /.flatpak-info ]; then
@@ -99,14 +103,20 @@ start_broker_locked() {
   else env -u XDG_ACTIVATION_TOKEN setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $W/broker.log < /dev/null 8>&- 9>&- &
   fi
   bp=$!; disown
+  export WEGC_WAIT=1
+  ( serving_or_failed $bp ) & WAITER=$!   # holds the locks
+}
+serving_or_failed() {
+  local bp=$1
+  mkdir -p $W/run/shell
   for i in $(seq 300); do
     # flatpak-spawn only waits for the instance and holds this one open; KILL is not passed on
     [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $W/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
-    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; exit 1; }
+    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; touch $W/run/shell/failed; exit 1; }
     sleep 0.1
   done
-  [ -f /.flatpak-info ] && kill -9 $bp
-  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; exit 1
+  [ ! -f /.flatpak-info ] || kill -9 $bp
+  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; touch $W/run/shell/failed; exit 1
 }
 
 # The running broker is of this version. One from before an update ends now if no app has work, else with the last one
@@ -228,7 +238,7 @@ options() {
         TELL=1; start_broker; install_files open "$t" -- "$@"
       elif [[ ${t,,} == */* || ${t,,} =~ \.(apk|apks|xapk|apkm)$ ]]; then TELL=1 failed 3 "$t: no such file (in a Flatpak: flatpak run --file-forwarding ... @@ FILE @@)"
       elif [[ $t =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]; then
-        start_broker; start_cmd start "$t" $uri -- "$@"
+        export WEGC_START=$t; start_broker; start_cmd start "$t" $uri -- "$@"
       else wrong "not installed: $t" short; fi;;
   esac
 }
@@ -239,8 +249,8 @@ case $1 in
     run_broker
     # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
     if own_instance "$2"; then kill -9 -1; fi;;
-  boot) WEGC_BOOT=1 start_broker;;
-  ""|start) start_broker; start_cmd start ${2:-$STARTER};;
+  boot) WEGC_BOOT=1 start_broker; started;;
+  ""|start) export WEGC_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
   install) shift; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;
@@ -260,3 +270,4 @@ case $1 in
     echo "recordings with steps, and comparing them: apk-starter-debug";;
   *) options "$@";;
 esac
+started

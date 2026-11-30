@@ -277,6 +277,8 @@ final class Broker {
     }
 
     static Sm sm; static String sockDir;
+    /** The shell's socket where its client sees it (box.sh am: its /data), so that a client can wait for it (D.await). */
+    static final String SHELL = System.getenv("WEGC_RUN") + "/shell/broker.sock";
     static android.content.Context context;   // the system's
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
@@ -367,16 +369,20 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
+        Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("WEGC_START")));   // what the command that started this broker starts
+        if (first != null) Zygote.expect(first);
         pm.preferred.load();
         Am.settings = SettingsStore.create(ctx);
         Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
         boolean boot = Schedule.restore();
         Dexopt.start();
+        BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
+        Files.deleteIfExists(Paths.get(SHELL));
+        Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
-        BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
         Autostart.start();

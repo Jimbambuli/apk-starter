@@ -149,7 +149,7 @@ case $role in
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
     GCP=;;
   am) gui=(); GCP=; mkdir -p $R/shell
-    ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --bind $R/sock/shell.sock /run/wegc/broker.sock)
+    ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --symlink /data/broker.sock /run/wegc/broker.sock)   # the socket may come later (D.await)
     args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
