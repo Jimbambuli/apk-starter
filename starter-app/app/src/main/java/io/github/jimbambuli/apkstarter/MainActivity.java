@@ -5,7 +5,10 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.content.pm.VersionedPackage;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -18,6 +21,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
@@ -35,6 +39,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.slidingpanelayout.widget.SlidingPaneLayout;
 
+import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
@@ -50,7 +55,7 @@ import java.util.concurrent.Executors;
 /** The app list (search, sort) and the details of the selected app: side by side on wide windows, one after the
  *  other on narrow ones (SlidingPaneLayout). */
 public class MainActivity extends AppCompatActivity {
-    private static final int SORT_NAME = 0, SORT_INSTALLED = 1, SORT_STARTED = 2;
+    private static final int SORT_NAME = 0, SORT_STARTED = 1, SORT_INSTALLED = 2, SORT_SIZE = 3;
 
     final ExecutorService work = Executors.newSingleThreadExecutor();
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -64,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
     private String query = "";
     private int sort = SORT_NAME;
     private String selected;
+    private android.content.SharedPreferences remembered;    // what the window remembers: sort order and selected app
     private OnBackPressedCallback closeDetail;
     private final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
     private File setupDir;      // the downloaded setup APKs while they are installed
@@ -75,6 +81,20 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void onReceive(Context c, Intent i) {
             onInstallStatus(i);
+        }
+    };
+
+    /** The broker tells that an app's process ended other than normally (exit code, or the signal that ended it) and
+     *  may hand over a PendingIntent that opens the folder with the app's logs. */
+    static final String ACTION_APP_ENDED = "io.github.jimbambuli.apkstarter.APP_ENDED";
+    static final String EXTRA_PACKAGE = "package", EXTRA_EXIT_CODE = "exit_code", EXTRA_SIGNAL = "signal",
+            EXTRA_OPEN_LOGS = "open_logs";
+
+    private final BroadcastReceiver appEnded = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            crashed(i.getStringExtra(EXTRA_PACKAGE), i.getIntExtra(EXTRA_EXIT_CODE, -1), i.getIntExtra(EXTRA_SIGNAL, 0),
+                    i.getParcelableExtra(EXTRA_OPEN_LOGS, android.app.PendingIntent.class));
         }
     };
 
@@ -92,7 +112,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle state) {
         EdgeToEdge.enable(this);   // status and navigation bar icons follow light/dark
         super.onCreate(state);
-        if (state != null) selected = state.getString("selected");
+        remembered = getSharedPreferences("window-state", MODE_PRIVATE);
+        sort = Math.max(0, Math.min(SORT_SIZE, remembered.getInt("sort", SORT_NAME)));
+        selected = state != null ? state.getString("selected") : remembered.getString("selected", null);
         settings = new AppSettingsStore.Local(this);
         setContentView(R.layout.activity_main);
         panes = findViewById(R.id.panes);
@@ -150,13 +172,14 @@ public class MainActivity extends AppCompatActivity {
         IntentFilter st = new IntentFilter(Installer.ACTION_STATUS);
         st.addAction(ACTION_UNINSTALL_STATUS);
         registerReceiver(installStatus, st, RECEIVER_NOT_EXPORTED);
+        registerReceiver(appEnded, new IntentFilter(ACTION_APP_ENDED), RECEIVER_NOT_EXPORTED);
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
         pf.addAction(Intent.ACTION_PACKAGE_CHANGED);
         pf.addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED);
         pf.addDataScheme("package");
         registerReceiver(packages, pf, RECEIVER_EXPORTED);
-        if (selected != null) panes.openPane();    // recreated (e.g. light/dark switch): details stay open
+        if (state != null && selected != null) panes.openPane();    // recreated (e.g. light/dark switch): details stay open
         handleView(getIntent());
     }
 
@@ -197,6 +220,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         unregisterReceiver(installStatus);
         unregisterReceiver(packages);
+        unregisterReceiver(appEnded);
         work.shutdown();
         super.onDestroy();
     }
@@ -224,6 +248,7 @@ public class MainActivity extends AppCompatActivity {
         shown.sort(switch (sort) {
             case SORT_INSTALLED -> Comparator.comparingLong((Apps.App a) -> -a.info().lastUpdateTime).thenComparing(name);
             case SORT_STARTED -> Comparator.comparingLong((Apps.App a) -> -a.lastStarted()).thenComparing(name);
+            case SORT_SIZE -> Comparator.comparingLong((Apps.App a) -> -Math.max(0, a.size())).thenComparing(name);
             default -> name;
         });
         adapter.set(shown);
@@ -235,6 +260,7 @@ public class MainActivity extends AppCompatActivity {
         for (Apps.App a : all) if (a.pkg().equals(selected)) sel = a;
         if (sel == null && !all.isEmpty() && !panes.isSlideable()) sel = shown.isEmpty() ? null : shown.get(0);
         selected = sel == null ? null : sel.pkg();
+        remembered.edit().putString("selected", selected).apply();
         detail.show(sel);
         if (sel == null && panes.isSlideable()) panes.closePane();
     }
@@ -249,7 +275,7 @@ public class MainActivity extends AppCompatActivity {
     private void menu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
         m.inflate(R.menu.main);
-        int[] ids = {R.id.sort_name, R.id.sort_installed, R.id.sort_started};
+        int[] ids = {R.id.sort_name, R.id.sort_started, R.id.sort_installed, R.id.sort_size};
         m.getMenu().findItem(ids[sort]).setChecked(true);
         m.setOnMenuItemClickListener(this::onMenu);
         m.show();
@@ -257,8 +283,10 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean onMenu(MenuItem item) {
         int id = item.getItemId();
-        if (id == R.id.sort_name || id == R.id.sort_installed || id == R.id.sort_started) {
-            sort = id == R.id.sort_name ? SORT_NAME : id == R.id.sort_installed ? SORT_INSTALLED : SORT_STARTED;
+        if (id == R.id.sort_name || id == R.id.sort_installed || id == R.id.sort_started || id == R.id.sort_size) {
+            sort = id == R.id.sort_name ? SORT_NAME : id == R.id.sort_started ? SORT_STARTED
+                    : id == R.id.sort_installed ? SORT_INSTALLED : SORT_SIZE;
+            remembered.edit().putInt("sort", sort).apply();
             show();
         } else if (id == R.id.get_apps) {
             confirmSetup(R.string.setup_aurora_q, R.string.setup_aurora_text, "Aurora Store", false);
@@ -382,6 +410,8 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /** PackageManager.DELETE_KEEP_DATA (hidden constant, public flag argument of PackageInstaller.uninstall). */
+    private static final int DELETE_KEEP_DATA = 0x1;
     static final String ACTION_UNINSTALL_STATUS = "io.github.jimbambuli.apkstarter.UNINSTALL_STATUS";
 
     /** Uninstall: as the system's installer (DELETE_PACKAGES) after asking here; otherwise the system asks. */
@@ -390,13 +420,23 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
             return;
         }
+        MaterialCheckBox purge = new MaterialCheckBox(this);
+        purge.setText(R.string.uninstall_purge);
+        FrameLayout box = new FrameLayout(this);
+        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(purge);
         new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.uninstall_q, label)).setMessage(R.string.uninstall_text)
+                .setView(box)
                 .setPositiveButton(R.string.uninstall_ok, (d, w) -> {
                     Intent status = new Intent(ACTION_UNINSTALL_STATUS).setPackage(getPackageName())
                             .putExtra(Installer.EXTRA_NAME, label.toString());
                     android.app.PendingIntent p = android.app.PendingIntent.getBroadcast(this, pkg.hashCode(), status,
                             android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
-                    getPackageManager().getPackageInstaller().uninstall(pkg, p.getIntentSender());
+                    // the app's data stays unless asked for (as «apk-starter uninstall» without --purge)
+                    getPackageManager().getPackageInstaller().uninstall(
+                            new VersionedPackage(pkg, PackageManager.VERSION_CODE_HIGHEST),
+                            purge.isChecked() ? 0 : DELETE_KEEP_DATA, p.getIntentSender());
                 })
                 .setNegativeButton(R.string.not_now, null).show();
     }
@@ -412,6 +452,7 @@ public class MainActivity extends AppCompatActivity {
         if (ACTION_UNINSTALL_STATUS.equals(i.getAction())) {
             if (status == PackageInstaller.STATUS_SUCCESS) {
                 message(getString(R.string.uninstalled_app, name));
+                reload();           // an uninstall that keeps the data sends no FULLY_REMOVED
             } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
                 String reason = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                 message(getString(R.string.cannot_uninstall, name, reason == null ? "status " + status : reason));
@@ -430,6 +471,7 @@ public class MainActivity extends AppCompatActivity {
             }
             message(getString(R.string.installed_app, label));
             reload();
+            if (!i.getBooleanExtra(Installer.EXTRA_SETUP, false)) offerMicrog(pkg);
             return;
         }
         String reason = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
@@ -439,6 +481,61 @@ public class MainActivity extends AppCompatActivity {
         } else {
             message(getString(R.string.cannot_install, name, reason == null ? "status " + status : reason));
         }
+    }
+
+    /** Asked once, after a new app built with Google Play Services was installed and microG is missing. */
+    private void offerMicrog(String pkg) {
+        try {
+            PackageInfo p = getPackageManager().getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_META_DATA));
+            boolean gms = p.applicationInfo != null && p.applicationInfo.metaData != null
+                    && p.applicationInfo.metaData.containsKey("com.google.android.gms.version");
+            if (!gms || p.firstInstallTime != p.lastUpdateTime || Setup.MICROG.contains(pkg) || installed(Setup.GMS)) return;
+        } catch (PackageManager.NameNotFoundException e) {
+            return;
+        }
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.microg_offer_q).setMessage(R.string.microg_offer_text)
+                .setNegativeButton(R.string.not_now, null)
+                .setPositiveButton(R.string.set_up, (d, w) -> setup("microG", true)).show();
+    }
+
+    /** What the end of an app means; null for a normal end (exit code 0, or ended by SIGTERM). Android's runtime ends an
+     *  app with an uncaught exception with exit code 10. */
+    String crashMeaning(int exitCode, int signal) {
+        if (signal == 0 && exitCode > 128 && exitCode < 128 + 65) signal = exitCode - 128;
+        if ((signal == 0 && exitCode == 0) || signal == 15) return null;
+        if (signal == 0 && exitCode < 0) return null;       // nothing known about the end
+        if (signal == 0) {
+            return exitCode == 10 ? getString(R.string.exit_10) : getString(R.string.exit_other, exitCode);
+        }
+        switch (signal) {
+            case 11: return getString(R.string.sig_segv);
+            case 6: return getString(R.string.sig_abrt);
+            case 9: return getString(R.string.sig_kill);
+            default: return getString(R.string.sig_other, signal);
+        }
+    }
+
+    private void crashed(String pkg, int exitCode, int signal, android.app.PendingIntent openLogs) {
+        String meaning = crashMeaning(exitCode, signal);
+        if (meaning == null || pkg == null) return;
+        String label = pkg;
+        try {
+            label = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString();
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // the package name stands for the app
+        }
+        MaterialAlertDialogBuilder d = new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.crashed, label))
+                .setMessage(meaning).setNegativeButton(R.string.close, null);
+        if (openLogs != null) {
+            d.setPositiveButton(R.string.open_logs, (x, w) -> {
+                try {
+                    openLogs.send();
+                } catch (android.app.PendingIntent.CanceledException e) {
+                    message(getString(R.string.cannot_open_logs));
+                }
+            });
+        }
+        d.show();
     }
 
     void message(String text) {

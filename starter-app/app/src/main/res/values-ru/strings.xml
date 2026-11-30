@@ -50,7 +50,7 @@
     <string name="cannot_install">Не удалось установить %1$s: %2$s</string>
     <string name="missing_split">Для %1$s нужны дополнительные части (раздельные APK), которых нет. Установите приложение целиком (.apks, .xapk, .apkm или все раздельные файлы вместе).</string>
     <string name="uninstall_q">Удалить %1$s?</string>
-    <string name="uninstall_text">Приложение и его данные будут удалены.</string>
+    <string name="uninstall_text">Приложение и его пункт меню будут удалены. Сначала закройте приложение.</string>
     <string name="uninstall_ok">Удалить</string>
     <string name="uninstalled_app">%1$s удалено</string>
     <string name="cannot_uninstall">Не удалось удалить %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (переведено)</string>
     <string name="also_contains">%1$s (также содержит %2$s)</string>
     <string name="not_supported">Не поддерживается (%1$s)</string>
+    <string name="microg_offer_q">Это приложение использует сервисы Google. Настроить microG?</string>
+    <string name="microg_offer_text">Сервисы Google для приложений (push-уведомления, вход). Загружено из официального репозитория microG и проверено.</string>
+    <string name="uninstall_purge">Также очистить данные приложения</string>
+    <string name="close">Закрыть</string>
+    <string name="open_logs">Открыть папку журналов</string>
+    <string name="cannot_open_logs">Не удалось открыть папку журналов</string>
+    <string name="crashed">%1$s неожиданно завершилось.</string>
+    <string name="exit_10">Код выхода 10: сбой (исключение, которое приложение не перехватило)</string>
+    <string name="exit_other">Код выхода %1$d: приложение само завершилось с этим кодом</string>
+    <string name="sig_segv">SIGSEGV: ошибка памяти</string>
+    <string name="sig_abrt">SIGABRT: прервано средой выполнения или библиотекой</string>
+    <string name="sig_kill">SIGKILL: завершено системой (мало памяти?)</string>
+    <string name="sig_other">Сигнал %1$d</string>
 </resources>

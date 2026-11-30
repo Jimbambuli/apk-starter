@@ -50,7 +50,7 @@
     <string name="cannot_install">No se puede instalar %1$s: %2$s</string>
     <string name="missing_split">%1$s necesita partes adicionales (APK divididos) que faltan. Instala la aplicación completa (.apks, .xapk, .apkm o todos los archivos divididos juntos).</string>
     <string name="uninstall_q">¿Desinstalar %1$s?</string>
-    <string name="uninstall_text">La aplicación y sus datos se eliminan.</string>
+    <string name="uninstall_text">Se eliminan la aplicación y su entrada de menú. Cierre antes la aplicación.</string>
     <string name="uninstall_ok">Desinstalar</string>
     <string name="uninstalled_app">%1$s desinstalada</string>
     <string name="cannot_uninstall">No se puede desinstalar %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (traducido)</string>
     <string name="also_contains">%1$s (también contiene %2$s)</string>
     <string name="not_supported">No compatible (%1$s)</string>
+    <string name="microg_offer_q">Esta app usa servicios de Google. ¿Configurar microG?</string>
+    <string name="microg_offer_text">Servicios de Google para apps (notificaciones push, inicio de sesión). Descargado del repositorio oficial de microG y verificado.</string>
+    <string name="uninstall_purge">Borrar también los datos de la aplicación</string>
+    <string name="close">Cerrar</string>
+    <string name="open_logs">Abrir carpeta de registros</string>
+    <string name="cannot_open_logs">No se puede abrir la carpeta de registros</string>
+    <string name="crashed">%1$s se cerró inesperadamente.</string>
+    <string name="exit_10">Código de salida 10: fallo (una excepción que la app no capturó)</string>
+    <string name="exit_other">Código de salida %1$d: la app se cerró a sí misma con este código</string>
+    <string name="sig_segv">SIGSEGV: error de memoria</string>
+    <string name="sig_abrt">SIGABRT: abortada por el entorno de ejecución o una biblioteca</string>
+    <string name="sig_kill">SIGKILL: terminada por el sistema (¿poca memoria?)</string>
+    <string name="sig_other">Señal %1$d</string>
 </resources>

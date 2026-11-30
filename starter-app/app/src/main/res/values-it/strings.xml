@@ -50,7 +50,7 @@
     <string name="cannot_install">Impossibile installare %1$s: %2$s</string>
     <string name="missing_split">%1$s richiede parti aggiuntive (split APK) che mancano. Installa l\'app completa (.apks, .xapk, .apkm o tutti i file split insieme).</string>
     <string name="uninstall_q">Disinstallare %1$s?</string>
-    <string name="uninstall_text">L\'app e i suoi dati vengono rimossi.</string>
+    <string name="uninstall_text">L’app e la sua voce di menu vengono rimosse. Chiudi prima l’app.</string>
     <string name="uninstall_ok">Disinstalla</string>
     <string name="uninstalled_app">%1$s disinstallata</string>
     <string name="cannot_uninstall">Impossibile disinstallare %1$s: %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (tradotto)</string>
     <string name="also_contains">%1$s (contiene anche %2$s)</string>
     <string name="not_supported">Non supportato (%1$s)</string>
+    <string name="microg_offer_q">Questa app usa i servizi Google. Configurare microG?</string>
+    <string name="microg_offer_text">Servizi Google per le app (notifiche push, accesso). Scaricato dal repository ufficiale di microG e verificato.</string>
+    <string name="uninstall_purge">Elimina anche i dati dell’app</string>
+    <string name="close">Chiudi</string>
+    <string name="open_logs">Apri cartella dei registri</string>
+    <string name="cannot_open_logs">Impossibile aprire la cartella dei registri</string>
+    <string name="crashed">%1$s si è chiusa in modo imprevisto.</string>
+    <string name="exit_10">Codice di uscita 10: arresto anomalo (un’eccezione non gestita dall’app)</string>
+    <string name="exit_other">Codice di uscita %1$d: l’app si è chiusa da sola con questo codice</string>
+    <string name="sig_segv">SIGSEGV: errore di memoria</string>
+    <string name="sig_abrt">SIGABRT: interrotta dal runtime o da una libreria</string>
+    <string name="sig_kill">SIGKILL: terminata dal sistema (memoria insufficiente?)</string>
+    <string name="sig_other">Segnale %1$d</string>
 </resources>

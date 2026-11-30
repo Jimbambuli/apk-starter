@@ -50,7 +50,7 @@
     <string name="cannot_install">Impossible d\'installer %1$s : %2$s</string>
     <string name="missing_split">%1$s a besoin de parties supplémentaires (APK fractionnés) qui sont absentes. Installez l\'application complète (.apks, .xapk, .apkm ou tous les fichiers fractionnés ensemble).</string>
     <string name="uninstall_q">Désinstaller %1$s ?</string>
-    <string name="uninstall_text">L\'application et ses données sont supprimées.</string>
+    <string name="uninstall_text">L’application et son entrée de menu sont supprimées. Fermez d’abord l’application.</string>
     <string name="uninstall_ok">Désinstaller</string>
     <string name="uninstalled_app">%1$s désinstallé</string>
     <string name="cannot_uninstall">Impossible de désinstaller %1$s : %2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s (traduit)</string>
     <string name="also_contains">%1$s (contient aussi %2$s)</string>
     <string name="not_supported">Non pris en charge (%1$s)</string>
+    <string name="microg_offer_q">Cette application utilise les services Google. Configurer microG ?</string>
+    <string name="microg_offer_text">Services Google pour les applications (notifications push, connexion). Téléchargé depuis le dépôt officiel de microG et vérifié.</string>
+    <string name="uninstall_purge">Effacer aussi les données de l’application</string>
+    <string name="close">Fermer</string>
+    <string name="open_logs">Ouvrir le dossier des journaux</string>
+    <string name="cannot_open_logs">Impossible d’ouvrir le dossier des journaux</string>
+    <string name="crashed">%1$s s’est arrêtée de façon inattendue.</string>
+    <string name="exit_10">Code de sortie 10 : plantage (une exception que l’app n’a pas interceptée)</string>
+    <string name="exit_other">Code de sortie %1$d : l’app s’est arrêtée elle-même avec ce code</string>
+    <string name="sig_segv">SIGSEGV : erreur de mémoire</string>
+    <string name="sig_abrt">SIGABRT : interrompue par l’environnement d’exécution ou une bibliothèque</string>
+    <string name="sig_kill">SIGKILL : arrêtée par le système (mémoire insuffisante ?)</string>
+    <string name="sig_other">Signal %1$d</string>
 </resources>

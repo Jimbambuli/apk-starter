@@ -81,10 +81,12 @@ final class DetailPane {
                 a.ui.post(() -> size.setText(bytes < 0 ? a.getString(R.string.unknown) : Formatter.formatShortFileSize(a, bytes)));
             });
         } else {
-            MaterialButton grant = textButton(R.string.usage_access);
-            grant.setOnClickListener(v -> a.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,
-                    Uri.parse("package:" + a.getPackageName()))));
-            root.addView(grant);
+            Intent settingsPage = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + a.getPackageName()));
+            if (settingsPage.resolveActivity(a.getPackageManager()) != null) {      // no button without a page behind it
+                MaterialButton grant = textButton(R.string.usage_access);
+                grant.setOnClickListener(v -> a.startActivity(settingsPage));
+                root.addView(grant);
+            }
         }
         String status = a.getString(ai.enabled ? R.string.status_enabled : R.string.status_disabled);
         if ((ai.flags & ApplicationInfo.FLAG_STOPPED) != 0) status += ", " + a.getString(R.string.status_stopped);

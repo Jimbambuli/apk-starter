@@ -50,7 +50,7 @@
     <string name="cannot_install">无法安装 %1$s：%2$s</string>
     <string name="missing_split">%1$s 需要额外的部分（拆分 APK），但这些部分缺失。请安装完整的应用（.apks、.xapk、.apkm，或同时安装所有拆分文件）。</string>
     <string name="uninstall_q">卸载 %1$s？</string>
-    <string name="uninstall_text">应用及其数据将被删除。</string>
+    <string name="uninstall_text">应用及其菜单项将被删除。请先关闭应用。</string>
     <string name="uninstall_ok">卸载</string>
     <string name="uninstalled_app">已卸载 %1$s</string>
     <string name="cannot_uninstall">无法卸载 %1$s：%2$s</string>
@@ -70,4 +70,17 @@
     <string name="translated">%1$s（已翻译）</string>
     <string name="also_contains">%1$s（还包含 %2$s）</string>
     <string name="not_supported">不支持（%1$s）</string>
+    <string name="microg_offer_q">此应用使用 Google 服务。设置 microG？</string>
+    <string name="microg_offer_text">为应用提供的 Google 服务(推送消息、登录)。从 microG 官方仓库下载并已校验。</string>
+    <string name="uninstall_purge">同时删除应用数据</string>
+    <string name="close">关闭</string>
+    <string name="open_logs">打开日志文件夹</string>
+    <string name="cannot_open_logs">无法打开日志文件夹</string>
+    <string name="crashed">%1$s 意外退出。</string>
+    <string name="exit_10">退出代码 10：崩溃（应用未捕获的异常）</string>
+    <string name="exit_other">退出代码 %1$d：应用以此代码自行退出</string>
+    <string name="sig_segv">SIGSEGV：内存错误</string>
+    <string name="sig_abrt">SIGABRT：被运行时或库中止</string>
+    <string name="sig_kill">SIGKILL：被系统终止（内存不足？）</string>
+    <string name="sig_other">信号 %1$d</string>
 </resources>
