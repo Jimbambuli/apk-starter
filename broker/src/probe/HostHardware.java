@@ -8,6 +8,7 @@ package probe;
 final class HostHardware {
     static boolean location, light, proximity, orientation, bluez /* runs */, bluetooth, bluetoothLe /* it has an adapter */;
     private static boolean fprint /* runs, or can be started */, fingerprint /* it has a reader */;
+    static boolean nfc /* neard has an adapter */;
     static final Thread PROBE = new Thread(HostHardware::probe, "host-hardware");
     static void probe() {
         // the portal answers in a Flatpak; outside GeoClue runs or can be started
@@ -21,6 +22,8 @@ final class HostHardware {
             bluetooth = o.contains("'" + Bluez.ADAPTER + "'");
             bluetoothLe = bluetooth && o.contains("'" + Bluez.ADVERTISING + "'");
         }
+        if (known.contains("'" + Nfc.NEARD + "'"))
+            nfc = String.valueOf(HostNetwork.gdbus("--system", "--dest", Nfc.NEARD, "--object-path", "/", "--method", Nfc.OM + ".GetManagedObjects")).contains("'" + Nfc.ADAPTER + "'");
         // iio-sensor-proxy runs when there are sensors (udev starts it); it is never started from here
         if (!running.contains("'" + Sensors.PROXY + "'")) return;
         String p = HostNetwork.gdbus("--system", "--dest", Sensors.PROXY, "--object-path", Sensors.PROXY_PATH, "--method", "org.freedesktop.DBus.Properties.GetAll", Sensors.PROXY);
@@ -34,5 +37,6 @@ final class HostHardware {
     static boolean bluez() { done(); return bluez || (bus("ListNames") + bus("ListActivatableNames")).contains("'" + Bluez.NAME + "'"); }
     static boolean fprint() { done(); return fprint; }
     static boolean fingerprint() { done(); return fingerprint; }
+    static boolean nfc() { done(); return nfc; }
     static void done() { try { PROBE.join(); } catch (InterruptedException e) { throw new IllegalStateException(e); } }
 }

@@ -1096,9 +1096,9 @@ final class Am {
                     + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
         }
         public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); BroadcastQueue.bootCompleted(); }
-        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = false; UsageLog.event(s, true); if (AppConfig.recorded) Recording.resumed(s); } }
+        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = false; UsageLog.event(s, true); if (AppConfig.recorded) Recording.resumed(s); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
-        public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { UsageLog.event(s, false); s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); } }
+        public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { UsageLog.event(s, false); s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }

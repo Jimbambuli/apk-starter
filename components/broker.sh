@@ -10,6 +10,8 @@ LOCJ=$X/out/soong/.intermediates/frameworks/base/location/framework-location.imp
 WIFIJ=$X/out/soong/.intermediates/packages/modules/Wifi/framework/framework-wifi.impl/android_common_apex31/jarjar/framework-wifi.jar
 # hidden Bluetooth API (BluetoothManagerService's side), likewise
 BTJ=$X/out/soong/.intermediates/packages/modules/Bluetooth/framework/framework-bluetooth.impl/android_common_apex36/combined/framework-bluetooth.jar
+# hidden NFC API (NfcService's side), likewise
+NFCJ=$X/out/soong/.intermediates/packages/modules/Nfc/framework/framework-nfc.impl/android_common_apex36/combined/framework-nfc.jar
 # PulseAudio client headers (not installed on the build machine): those of the Flatpak SDK (architecture independent)
 PULSE_INC=${WEGC_PULSE_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 # OpenSL ES: the ATL fork's libopensles-standalone (AOSP wilhelm, SDL audio), source tarball of commit 4f97c5c (fix-r1)
@@ -21,10 +23,10 @@ CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
 keytext() { hashfiles broker data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
-  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$S/android.jar -d $W/cls \
+  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$S/android.jar -d $W/cls \
     $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
   mv $W/classes.dex $OUT/broker.dex
@@ -183,7 +185,7 @@ build() {
     -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/iapk/lib/x86_64/libiso.so $R/broker/isotest/jni/iso.c
   (cd $W/iapk && $JDK/bin/jar -u -M -f $W/isotest.apk lib)
   # broker modules and life cycle (org.wegc.mod, org.wegc.mod2: the same dex; broker/modules.sh): public SDK only
-  mkdir -p $W/vcls $W/vdex
+  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/broker/devtest/res -o $W/vres.zip
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/broker/modtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 23 --lib $S/android.jar --output $W/vdex $(find $W/vcls -name '*.class')
   $AAPT2 link --manifest $R/broker/modtest/AndroidManifest.xml -I $S/android.jar -o $W/mod.apk
@@ -216,13 +218,13 @@ build() {
     $AAPT2 link --manifest $W/bt$n.xml -I $S/android.jar -o $W/bt$n.apk; (cd $W/bdex && $JDK/bin/jar -u -M -f $W/bt$n.apk classes.dex)
   done
   # devices test app (broker/dev.sh): org.wegc.dev, .dev2 (requests no permissions), the same dex
-  mkdir -p $W/vcls $W/vdex
+  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/broker/devtest/res -o $W/vres.zip
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/broker/devtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/vdex $(find $W/vcls -name '*.class')
   for n in "" 2; do
     sed -e "s/package=\"org.wegc.dev\"/package=\"org.wegc.dev$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.dev.\1/' $R/broker/devtest/AndroidManifest.xml > $W/dev$n.xml
-    [ "$n" = 2 ] && sed -i '/<uses-permission/d' $W/dev$n.xml
-    $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
+    [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
+    $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
   done
   for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest mod mod2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
