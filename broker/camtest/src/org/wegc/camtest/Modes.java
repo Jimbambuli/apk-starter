@@ -43,6 +43,7 @@ final class Modes {
         Modes m = new Modes(a);
         for (String w : new String(java.nio.file.Files.readAllBytes(f.toPath())).trim().split("\\s+")) switch (w) {
             case "ask": m.ask(); break;
+            case "ask0": m.denied(); break;
             case "sizes": m.sizes(); break;
             case "rec": m.recorder(); break;
             case "hevc": m.record("clip-hevc.mp4", MediaRecorder.VideoEncoder.HEVC, true, null, x -> Thread.sleep(3000)); break;
@@ -73,6 +74,12 @@ final class Modes {
         for (int i = 0; i < 600 && (a.checkSelfPermission(p[0]) != 0 || a.checkSelfPermission(p[1]) != 0); i++) Thread.sleep(100);
         log("ask after " + a.checkSelfPermission(p[0]) + " " + a.checkSelfPermission(p[1]));
         Thread.sleep(500);   // the dialog's activity is gone
+    }
+
+    /** Without the permission. */
+    void denied() throws Exception {
+        try { cm.openCamera(cm.getCameraIdList()[0], new Cb(), h); log("FAIL open without permission"); }
+        catch (SecurityException e) { log("open without permission: SecurityException"); }
     }
 
     static class Cb extends CameraDevice.StateCallback {

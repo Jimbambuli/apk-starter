@@ -416,7 +416,7 @@ final class Camera {
             Dbus bus = null;
             try {
                 bus = Dbus.session();
-                try { return remote(bus); } catch (Dbus.Error e) { if (!ask || portalRefused) return -1; }
+                try { return remote(bus); } catch (Dbus.Error e) { if (!ask || portalRefused) { D.log("broker: camera portal: " + e.getMessage()); return -1; } }
                 java.util.concurrent.CountDownLatch l = new java.util.concurrent.CountDownLatch(1);
                 long[] res = {2};
                 Portal.request(bus, CAMERA_PORTAL, "AccessCamera", "a{sv}", new Object[0], (r, m) -> { res[0] = r; l.countDown(); });
@@ -433,7 +433,7 @@ final class Camera {
         private static boolean portalHasCamera() {
             Dbus bus = null;
             try { bus = Dbus.session(); return Boolean.TRUE.equals(bus.get(Portal.NAME, Portal.PATH, CAMERA_PORTAL, "IsCameraPresent")); }
-            catch (Dbus.Error e) { return false; }
+            catch (Dbus.Error e) { D.log("broker: camera portal: " + e.getMessage()); return false; }
             finally { if (bus != null) bus.close(); }
         }
 
@@ -458,7 +458,13 @@ final class Camera {
             if (n == null) throw new ServiceSpecificException(ERROR_ILLEGAL_ARGUMENT, "No camera device with ID \"" + id + "\" currently available");
             return n;
         }
-        private Hal hal(String id) { askPortal(); return ask(m -> new Hal(camera(m, id))); }
+        /** Characteristics. A Flatpak without the user's answer: the portal is asked only for an app that holds CAMERA (Android's
+         *  question comes first); others get what any webcam does, so that they can go on and ask. */
+        private Hal hal(String id) {
+            boolean may = Am.checkComponentPermission(android.Manifest.permission.CAMERA, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            if (may) askPortal();
+            return ask(m -> new Hal(!may && m.containsKey(id) && m.get(id) == null ? Node.parse("0\t\tcamera\t640 480 30 1 0 0;1280 720 30 1 0 0;") : camera(m, id)));
+        }
         private void exists(String id) { ask(m -> { if (!m.containsKey(id)) camera(m, id); return null; }); }
 
         private Map<String, Integer> states() {
