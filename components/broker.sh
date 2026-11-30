@@ -26,7 +26,7 @@ build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$S/android.jar -d $W/cls \
     $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
-  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server/location -name '*.class')
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
