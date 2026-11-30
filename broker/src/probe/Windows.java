@@ -47,6 +47,8 @@ final class Windows extends Binder {
     /** Life: the process shows a window (one without an activity, too). */
     static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 
+    static boolean shownByUid(int uid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.uid == uid); } }
+
     static void enforceDump() {
         int u = Binder.getCallingUid();
         if (u != Process.SHELL_UID && u != Process.SYSTEM_UID && u != Process.ROOT_UID)
