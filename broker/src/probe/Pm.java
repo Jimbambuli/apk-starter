@@ -41,6 +41,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean priv;        // privileged app of the system image (priv-app): FLAG_SYSTEM, PRIVATE_FLAG_PRIVILEGED
         String installer;    // installer of record (InstallSource), null: preinstalled / the shell
         long firstInstall, lastUpdate;
+        com.android.server.pm.PackageProperty props;   // its manifest <property> tags (properties(), on first use)
     }
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
@@ -570,10 +571,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed); here those `pm`/`am` need. */
     static final Set<String> SHELL_PERMISSIONS = Set.of(android.Manifest.permission.INSTALL_PACKAGES,
             android.Manifest.permission.DELETE_PACKAGES);
-    /** System features (PackageManagerService: from /system/etc/permissions): an external camera (Camera), the WebView if a
-     *  provider is installed. */
+    /** System features (PackageManagerService: from /system/etc/permissions): a touchscreen as the configuration says
+     *  (Am.config: TOUCHSCREEN_FINGER; apps are made for touch, the desktop's pointer comes as mouse events) and faketouch,
+     *  as handheld_core_hardware.xml without the multitouch levels (VLC takes a device without a touchscreen for a TV), an
+     *  external camera (Camera), the WebView if a provider is installed. */
     android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
+        for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
+            android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
+        }
         if (byName.containsKey(Services.WebViewUpdate.PROVIDER)) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = PackageManager.FEATURE_WEBVIEW;
             f.put(fi.name, fi);
@@ -596,6 +602,121 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Pkg k = byName.get(pkg);
         return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
+
+    /**
+     * Manifest &lt;property&gt; tags, kept by PackageProperty of services.jar (unchanged) as PMS does: PackageParser, whose
+     * result Pkg keeps, does not read them, so the package is parsed once more with the current parser on first use.
+     */
+    static com.android.server.pm.PackageProperty properties(Pkg k) {
+        synchronized (k) {
+            if (k.props != null) return k.props;
+            com.android.server.pm.PackageProperty pp = new com.android.server.pm.PackageProperty();
+            try {
+                android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> r =
+                        com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(),
+                                new File(k.p.applicationInfo.getCodePath()), 0, Collections.emptyList(), false, new ParseCallback());
+                if (r.isError()) throw new IllegalStateException(r.getErrorMessage());
+                java.lang.reflect.Method add = pp.getClass().getDeclaredMethod("addAllProperties", com.android.server.pm.pkg.AndroidPackage.class);
+                add.setAccessible(true);
+                add.invoke(pp, r.getResult());
+            } catch (Exception e) { D.log("broker: properties of " + k.name + " not read: " + e); }
+            return k.props = pp;
+        }
+    }
+    /** IPackageManagerBase.getPropertyAsUser: the property of the package or its component, null if none. */
+    public PackageManager.Property getPropertyAsUser(String name, String pkg, String className, int userId) {
+        Objects.requireNonNull(name); Objects.requireNonNull(pkg);
+        Pkg k = byName.get(pkg);
+        return k == null ? null : properties(k).getProperty(name, pkg, className);
+    }
+    /** PackageManagerService.queryProperty: the property wherever it is defined at that location type. */
+    public ParceledListSlice<PackageManager.Property> queryProperty(String name, int type) {
+        Objects.requireNonNull(name);
+        List<PackageManager.Property> l = new ArrayList<>();
+        for (Pkg k : byName.values()) { List<PackageManager.Property> r = properties(k).queryProperty(name, type, x -> false); if (r != null) l.addAll(r); }
+        return new ParceledListSlice<>(l);
+    }
+    /** PackageManagerService.isProtectedBroadcast: the &lt;protected-broadcast&gt; actions of framework-res, and AOSP's
+     *  fixed prefixes. */
+    public boolean isProtectedBroadcast(String action) {
+        if (action != null && (action.startsWith("android.net.netmon.lingerExpired") || action.startsWith("com.android.server.sip.SipWakeupTimer")
+                || action.startsWith("com.android.internal.telephony.data-reconnect") || action.startsWith("android.net.netmon.launchCaptivePortalApp")))
+            return true;
+        return protectedBroadcasts.contains(action);
+    }
+    /** The signing details PMS compares: the package's ("android": framework-res'), null if not installed. */
+    SigningDetails signing(String pkg) {
+        if ("android".equals(pkg)) return platformSigner;
+        Pkg k = byName.get(pkg);
+        return k == null ? null : signing(k);
+    }
+    /** PackageParser's signing details as the current class (the one PMS keeps). */
+    static SigningDetails signing(Pkg k) {
+        PackageParser.SigningDetails d = k.p.mSigningDetails;
+        return d == null || d.signatures == null ? null : new SigningDetails(d.signatures, d.signatureSchemeVersion, d.publicKeys, d.pastSigningCertificates);
+    }
+    /** ComputerEngine.checkSignaturesInternal (with the oldest signer of a lineage for pre-rotation callers). */
+    static int compareSigning(SigningDetails a, SigningDetails b) {
+        if (a == null || b == null) return PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
+        int r = com.android.server.pm.PackageManagerServiceUtils.compareSignatures(a, b);
+        if (r == PackageManager.SIGNATURE_MATCH || !(a.hasPastSigningCertificates() || b.hasPastSigningCertificates())) return r;
+        Signature[] x = a.hasPastSigningCertificates() ? new Signature[] {a.getPastSigningCertificates()[0]} : a.getSignatures();
+        Signature[] y = b.hasPastSigningCertificates() ? new Signature[] {b.getPastSigningCertificates()[0]} : b.getSignatures();
+        return com.android.server.pm.PackageManagerServiceUtils.compareSignatures(new SigningDetails(x, SigningDetails.SignatureSchemeVersion.UNKNOWN, null, null),
+                new SigningDetails(y, SigningDetails.SignatureSchemeVersion.UNKNOWN, null, null));
+    }
+    public int checkSignatures(String pkg1, String pkg2, int userId) { return compareSigning(signing(pkg1), signing(pkg2)); }
+    public int checkUidSignatures(int uid1, int uid2) {
+        Pkg a = forUid(uid1), b = forUid(uid2);
+        SigningDetails x = UserHandle.getAppId(uid1) == android.os.Process.SYSTEM_UID ? platformSigner : a == null ? null : signing(a);
+        SigningDetails y = UserHandle.getAppId(uid2) == android.os.Process.SYSTEM_UID ? platformSigner : b == null ? null : signing(b);
+        return compareSigning(x, y);
+    }
+    /** ComputerEngine.hasSigningCertificate / hasUidSigningCertificate: raw X.509 or its SHA-256. */
+    static boolean hasCert(SigningDetails d, byte[] cert, int type) {
+        if (d == null) return false;
+        switch (type) {
+            case PackageManager.CERT_INPUT_RAW_X509: return d.hasCertificate(cert);
+            case PackageManager.CERT_INPUT_SHA256: return d.hasSha256Certificate(cert);
+            default: return false;
+        }
+    }
+    public boolean hasSigningCertificate(String pkg, byte[] cert, int type) { return hasCert(signing(pkg), cert, type); }
+    public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { Pkg k = forUid(uid); return k != null && hasCert(signing(k), cert, type); }
+    /** ComputerEngine.getTargetSdkVersion: -1 for an unknown package. */
+    public int getTargetSdkVersion(String pkg) { Pkg k = byName.get(pkg); return k == null ? -1 : k.p.applicationInfo.targetSdkVersion; }
+    /** Application enabled state: never changed here (setApplicationEnabledSetting not built), so the default. */
+    public int getApplicationEnabledSetting(String pkg, int userId) {
+        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+    }
+    /** No safe mode boot, no suspended packages, no device admin. */
+    public boolean isSafeMode() { return false; }
+    public boolean isPackageSuspendedForUser(String pkg, int userId) {
+        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown target package: " + pkg);
+        return false;
+    }
+    /** PMS.canRequestPackageInstalls: needs REQUEST_INSTALL_PACKAGES (from API 26) and the user's "install unknown apps"
+     *  app op, which is in its default mode (not allowed) as long as there is no app ops service to set it. */
+    public boolean canRequestPackageInstalls(String pkg, int userId) {
+        Pkg k = byName.get(pkg);
+        if (k == null || UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
+            throw new SecurityException("Calling uid " + android.os.Binder.getCallingUid() + " does not own package " + pkg);
+        return false;
+    }
+    /** PMS.getAppMetadataSource (GET_APP_METADATA): no app metadata (safety labels) is kept, so its source is unknown. */
+    public int getAppMetadataSource(String pkg, int userId) {
+        if (Am.checkComponentPermission(android.Manifest.permission.GET_APP_METADATA, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true)
+                != PackageManager.PERMISSION_GRANTED) throw new SecurityException("getAppMetadataSource requires GET_APP_METADATA");
+        if (!byName.containsKey(pkg)) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException(pkg));
+        return PackageManager.APP_METADATA_SOURCE_UNKNOWN;
+    }
+    /** PMS.getAppMetadataFd: no app metadata file is kept (see getAppMetadataSource): null. */
+    public android.os.ParcelFileDescriptor getAppMetadataFd(String pkg, int userId) { getAppMetadataSource(pkg, userId); return null; }
+    /** Auto revoke of unused permissions is not built: no package is exempt (allowlisted) from it either. */
+    public boolean isAutoRevokeWhitelisted(String pkg) { return false; }
+    /** InstallSource reason: unknown (the user's own install), as for `pm install` and installers without a reason. */
+    public int getInstallReason(String pkg, int userId) { return PackageManager.INSTALL_REASON_UNKNOWN; }
 
     /** Dex usage reports (PackageDexUsage for background dexopt): not used, there is no dexopt service. */
     public void notifyDexLoad(String pkg, Map<String, String> classLoaderContextMap, String loaderIsa) {}

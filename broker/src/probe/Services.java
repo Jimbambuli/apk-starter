@@ -327,6 +327,39 @@ final class Services {
             for (java.util.Map.Entry<String, android.service.notification.StatusBarNotification> e : active.entrySet()) if (e.getKey().startsWith(pkg + "|")) l.add(e.getValue());
             return slice(l);
         }
+        /** NotificationManagerService (PreferencesHelper): the package's groups without their channels; NotificationManager
+         *  .getNotificationChannelGroups puts the channels from getNotificationChannels into them. */
+        public synchronized android.content.pm.ParceledListSlice getNotificationChannelGroupsWithoutChannels(String pkg) {
+            own(pkg);
+            java.util.List<android.app.NotificationChannelGroup> l = new java.util.ArrayList<>();
+            if (groups.containsKey(pkg)) for (android.app.NotificationChannelGroup g : groups.get(pkg).values()) {
+                android.app.NotificationChannelGroup c = g.clone(); c.setChannels(new java.util.ArrayList<>()); l.add(c);
+            }
+            return slice(l);
+        }
+        /** NotificationManagerService.getPackageImportance: DEFAULT if the package may post notifications, else NONE. */
+        public int getPackageImportance(String pkg) {
+            own(pkg);
+            return areNotificationsEnabledForPackage(pkg, Binder.getCallingUid()) ? android.app.NotificationManager.IMPORTANCE_DEFAULT
+                    : android.app.NotificationManager.IMPORTANCE_NONE;
+        }
+        /** checkUseFullScreenIntentPermission: always before Android 10, else the (install-time) USE_FULL_SCREEN_INTENT. */
+        public boolean canUseFullScreenIntent(android.content.AttributionSource a) {
+            Pm.Pkg k = own(a.getPackageName());
+            return k != null && (k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.Q
+                    || k.granted.contains(android.Manifest.permission.USE_FULL_SCREEN_INTENT));
+        }
+        /** No notification listeners, delegates or suspended (paused) packages here. */
+        public boolean isNotificationListenerAccessGranted(android.content.ComponentName listener) { own(listener.getPackageName()); return false; }
+        /** NotificationManagerService.setNotificationDelegate (PreferencesHelper): kept for the broker's lifetime. */
+        final java.util.Map<String, String> delegates = new java.util.concurrent.ConcurrentHashMap<>();
+        public void setNotificationDelegate(String callingPkg, String delegate) {
+            own(callingPkg);
+            if (delegate == null) delegates.remove(callingPkg);
+            else if (Broker.pm.byName.containsKey(delegate)) delegates.put(callingPkg, delegate);
+        }
+        public String getNotificationDelegate(String callingPkg) { own(callingPkg); return delegates.get(callingPkg); }
+        public boolean isPackagePaused(String pkg) { own(pkg); return false; }
         public boolean areBubblesAllowed(String pkg) { return false; }
         public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
         public void silenceNotificationSound() {}
@@ -489,5 +522,91 @@ final class Services {
         @Override public android.os.Temperature[] getCurrentTemperatures() { return new android.os.Temperature[0]; }
         @Override public float getThermalHeadroom(int seconds) { return Float.NaN; }   // no data (as without a HAL)
         @Override public float[] getThermalHeadroomThresholds() { return new float[0]; }
+    }
+
+    /** SafetyCenterService of the permission module (always published from Android 13): Safety Center is not enabled
+     *  here (no SafetyCenter UI and sources), so PermissionController's privacy sources stay inactive. */
+    static final class SafetyCenter extends android.safetycenter.ISafetyCenterManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public boolean isSafetyCenterEnabled() { return false; }
+    }
+
+    /** BatteryService/healthd on a device without a battery: no battery property is supported (BatteryManager then
+     *  answers Integer.MIN_VALUE / Long.MIN_VALUE, as for an unsupported property). */
+    static final class BatteryProperties extends android.os.IBatteryPropertiesRegistrar.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public int getProperty(int id, android.os.BatteryProperty prop) { return -19; }   // -ENODEV: not supported
+        public void scheduleUpdate() {}
+    }
+    /** BatteryStatsService ("batterystats"): present, as BatteryManager needs it; no statistics are kept. */
+    static final class BatteryStats extends com.android.internal.app.IBatteryStats.Stub {
+        BatteryStats() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+    }
+
+    /**
+     * LocationManagerService without location providers (vorerst ohne Ortung: no GNSS, no network provider; GeoClue is
+     * not connected yet): only the passive provider, which every device has, and the location setting is off (the
+     * settings store has no location_mode). So nothing is ever delivered and the last location is null; providers that
+     * do not exist are rejected as AOSP does.
+     */
+    static final class Location extends android.location.ILocationManager.Stub {
+        Location() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static final String PASSIVE = android.location.LocationManager.PASSIVE_PROVIDER;
+        static void exists(String provider) {
+            if (!PASSIVE.equals(provider)) throw new IllegalArgumentException("provider \"" + provider + "\" does not exist");
+        }
+        public boolean hasProvider(String provider) { return PASSIVE.equals(provider); }
+        public java.util.List<String> getAllProviders() { return new java.util.ArrayList<>(java.util.List.of(PASSIVE)); }
+        /** LMS.getProviders: providers matching the criteria (passive never matches a criteria), enabled ones if asked. */
+        public java.util.List<String> getProviders(android.location.Criteria c, boolean enabledOnly) {
+            java.util.List<String> l = new java.util.ArrayList<>();
+            if (!enabledOnly && c == null) l.add(PASSIVE);
+            return l;
+        }
+        public String getBestProvider(android.location.Criteria c, boolean enabledOnly) { return null; }
+        public android.location.provider.ProviderProperties getProviderProperties(String provider) { exists(provider); return null; }
+        public boolean isProviderEnabledForUser(String provider, int userId) { return false; }
+        public boolean isLocationEnabledForUser(int userId) { return false; }
+        public android.location.Location getLastLocation(String provider, android.location.LastLocationRequest req, String pkg, String tag) {
+            exists(provider); return null;
+        }
+        /** A request on the (disabled) passive provider is kept by nobody: it would never deliver anything. */
+        public void registerLocationListener(String provider, android.location.LocationRequest req, android.location.ILocationListener l,
+                String pkg, String tag, String id) { exists(provider); }
+        public void unregisterLocationListener(android.location.ILocationListener l) {}
+    }
+
+    /** AccountManagerService of a device without accounts and without authenticators (no account types installed):
+     *  every query is empty; listeners are accepted (no account ever changes). */
+    static final class Accounts extends android.accounts.IAccountManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public android.accounts.AuthenticatorDescription[] getAuthenticatorTypes(int userId) { return new android.accounts.AuthenticatorDescription[0]; }
+        public android.accounts.Account[] getAccountsForPackage(String pkg, int uid, String op) { return new android.accounts.Account[0]; }
+        public android.accounts.Account[] getAccountsByTypeForPackage(String type, String pkg, String op) { return new android.accounts.Account[0]; }
+        public android.accounts.Account[] getAccountsAsUser(String type, int userId, String op) { return new android.accounts.Account[0]; }
+        /** AccountManagerService.getAccountsByFeatures: no account of any type, so the result is an empty list. */
+        public void getAccountsByFeatures(android.accounts.IAccountManagerResponse response, String type, String[] features, String op)
+                throws RemoteException {
+            if (response == null) throw new IllegalArgumentException("response is null");
+            if (type == null) throw new IllegalArgumentException("accountType is null");
+            android.os.Bundle b = new android.os.Bundle();
+            b.putParcelableArray(android.accounts.AccountManager.KEY_ACCOUNTS, new android.accounts.Account[0]);
+            response.onResult(b);
+        }
+        public java.util.Map getAccountsAndVisibilityForPackage(String pkg, String type) { return new java.util.HashMap<>(); }
+        public void registerAccountListener(String[] types, String op) {}
+        public void unregisterAccountListener(String[] types, String op) {}
     }
 }

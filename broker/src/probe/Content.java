@@ -67,4 +67,21 @@ final class Content extends android.content.IContentService.Stub {
             catch (RemoteException e) { obs.remove(x); }   // dead observer
         }
     }
+
+    // Sync (SyncManager) without accounts and sync adapters: nothing syncs, the master switch has its default (on)
+    static void readSync() { need(android.Manifest.permission.READ_SYNC_SETTINGS); }
+    static void need(String p) {
+        if (Am.checkComponentPermission(p, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) throw new SecurityException("uid " + android.os.Binder.getCallingUid() + " needs " + p);
+    }
+    public void addStatusChangeListener(int mask, android.content.ISyncStatusObserver callback) {}   // the status never changes
+    public void removeStatusChangeListener(android.content.ISyncStatusObserver callback) {}
+    public android.content.SyncAdapterType[] getSyncAdapterTypes() { return new android.content.SyncAdapterType[0]; }
+    public android.content.SyncAdapterType[] getSyncAdapterTypesAsUser(int userId) { return new android.content.SyncAdapterType[0]; }
+    public boolean getMasterSyncAutomatically() { readSync(); return true; }
+    public boolean getSyncAutomatically(android.accounts.Account account, String provider) { readSync(); return false; }
+    public int getIsSyncable(android.accounts.Account account, String provider) { readSync(); return 0; }
+    public boolean isSyncActive(android.accounts.Account account, String authority, android.content.ComponentName cn) { need(android.Manifest.permission.READ_SYNC_STATS); return false; }
+    public boolean isSyncPending(android.accounts.Account account, String authority, android.content.ComponentName cn) { need(android.Manifest.permission.READ_SYNC_STATS); return false; }
+    public void requestSync(android.accounts.Account account, String authority, android.os.Bundle extras, String callingPackage) {}   // no adapter
 }

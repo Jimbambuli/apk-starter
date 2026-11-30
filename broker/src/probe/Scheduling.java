@@ -128,5 +128,13 @@ final class Scheduling {
         }
         public android.appwidget.AppWidgetProviderInfo getAppWidgetInfo(String pkg, int id) { return null; }
         public boolean isRequestPinAppWidgetSupported() { return false; }
+        /** AppWidgetServiceImpl.computeMaximumWidgetBitmapMemory: 1.5 screens of 4 bytes per pixel (the display stand-in of
+         *  Am.config, the desktop's output). */
+        public int getMaxBitmapMemory() {
+            android.graphics.Rect b = Am.config().windowConfiguration.getBounds();
+            return 6 * b.width() * b.height();
+        }
+        /** No widget providers are bound here (no host), so there is no provider state to keep. */
+        public void notifyProviderInheritance(android.content.ComponentName[] names) {}
     }
 }
