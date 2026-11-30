@@ -147,7 +147,9 @@ public class MainActivity extends AppCompatActivity {
         });
         panes.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updateBack());
 
-        registerReceiver(installStatus, new IntentFilter(Installer.ACTION_STATUS), RECEIVER_NOT_EXPORTED);
+        IntentFilter st = new IntentFilter(Installer.ACTION_STATUS);
+        st.addAction(ACTION_UNINSTALL_STATUS);
+        registerReceiver(installStatus, st, RECEIVER_NOT_EXPORTED);
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
         pf.addAction(Intent.ACTION_PACKAGE_CHANGED);
@@ -380,12 +382,40 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    static final String ACTION_UNINSTALL_STATUS = "io.github.jimbambuli.apkstarter.UNINSTALL_STATUS";
+
+    /** Uninstall: as the system's installer (DELETE_PACKAGES) after asking here; otherwise the system asks. */
+    void uninstall(String pkg, CharSequence label) {
+        if (checkSelfPermission(android.Manifest.permission.DELETE_PACKAGES) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
+            return;
+        }
+        new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.uninstall_q, label)).setMessage(R.string.uninstall_text)
+                .setPositiveButton(R.string.uninstall_ok, (d, w) -> {
+                    Intent status = new Intent(ACTION_UNINSTALL_STATUS).setPackage(getPackageName())
+                            .putExtra(Installer.EXTRA_NAME, label.toString());
+                    android.app.PendingIntent p = android.app.PendingIntent.getBroadcast(this, pkg.hashCode(), status,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
+                    getPackageManager().getPackageInstaller().uninstall(pkg, p.getIntentSender());
+                })
+                .setNegativeButton(R.string.not_now, null).show();
+    }
+
     private void onInstallStatus(Intent i) {
         int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         String name = i.getStringExtra(Installer.EXTRA_NAME);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
             if (confirm != null) startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+        if (ACTION_UNINSTALL_STATUS.equals(i.getAction())) {
+            if (status == PackageInstaller.STATUS_SUCCESS) {
+                message(getString(R.string.uninstalled_app, name));
+            } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                String reason = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                message(getString(R.string.cannot_uninstall, name, reason == null ? "status " + status : reason));
+            }
             return;
         }
         if (i.getBooleanExtra(Installer.EXTRA_SETUP, false)) ui.post(this::commitNextSetup);
