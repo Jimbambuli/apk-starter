@@ -209,6 +209,7 @@ final class Dexopt {
         synchronized (QUEUE) { WANTED.remove(k.name); }
     }
 
+    static boolean hasCode(Pm.Pkg k) { return image && state(k) != null; }
     /** A process of the package is about to start: the rest stops for a moment; code that is missing is verified first. */
     static void starting(Pm.Pkg k, Runnable then) {
         lastStart = android.os.SystemClock.uptimeMillis();

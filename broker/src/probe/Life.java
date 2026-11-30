@@ -100,6 +100,7 @@ final class Life {
         halt();
     }
     private static void halt() {
+        new java.io.File(Broker.SHELL).delete();
         Rpc.stop(Broker.sockDir + "/shell.sock");
         Runtime.getRuntime().halt(0);
     }
