@@ -129,6 +129,7 @@ public final class D {
             Local.uiLocal = ui.getMethod("local", String.class);
         }
         connect(1);
+        if (Zygote.seal) Zygote.nSeal();
         if (Local.uiLocal != null) {   // window layer: the broker's InputManagerService (game controllers, focus)
             java.lang.reflect.Method bi = Class.forName("probe.BrokerInput").getDeclaredMethod("connected", IBinder.class);
             bi.setAccessible(true); bi.invoke(null, brokerSm.checkService("input"));

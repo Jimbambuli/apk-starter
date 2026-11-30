@@ -12,8 +12,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+static int32_t cached = -1;
+void wegc_set_uid(uint32_t u) { cached = (int32_t)u; }   /* an isolated process forked from the zygote */
 static uint32_t wegc_id(void) {
-    static int32_t cached = -1;
     if (cached < 0) {
         const char *s = getenv("WEGC_UID");
         cached = s != NULL ? (int32_t)strtoul(s, NULL, 10) : 0;

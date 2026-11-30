@@ -30,7 +30,7 @@ if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   [ -d $W/bionic ] && export WEGC_BIO=${WEGC_BIO:-$W/bionic}; [ -d $W/digitalis ] && export WEGC_DGT=${WEGC_DGT:-$W/digitalis}
   # the sound socket of --socket=pulseaudio (the user's Flatpak permission)
   if [ -z "$WEGC_PULSE" ]; then p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native; [ -S "$p" ] && export WEGC_PULSE=$p; fi
-  case $role in app-in|isolated-in|am-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
+  case $role in app-in|isolated-in|am-in|zygote-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
 fi
 A=$WEGC_A S=$WEGC_S B=$WEGC_B R=$WEGC_RUN
 zyg=; [ "$role" = zygote ] && { zyg=1; role=app; }   # the app's sandbox
