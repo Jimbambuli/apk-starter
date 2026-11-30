@@ -25,18 +25,27 @@ import java.nio.file.Paths;
 import java.util.*;
 
 /**
- * PackageManager ("package") over an on-disk registry: REG/packages.conf ("PACKAGE UID [PERMISSION=granted|denied]...")
- * and REG/PACKAGE/base.apk, seen by broker and apps as /data/app. APKs and framework-res.apk are parsed with the
+ * PackageManager ("package") over an on-disk registry: REG/packages.conf ("PACKAGE UID [PERMISSION=granted|denied]
+ * [abi=ABI] [priv] [installer=PACKAGE]...") and REG/PACKAGE/base.apk + split_NAME.apk, seen by broker and apps as
+ * /data/app. "priv": a privileged app of the system image (/system/priv-app). Installs and uninstalls at run time go
+ * through the PackageInstaller (Installs), which rewrites packages.conf. APKs and framework-res.apk are parsed with the
  * unchanged PackageParser of framework.jar; PackageInfo/ApplicationInfo/ActivityInfo come from its generate* methods,
  * intent matching from IntentFilter.match.
  */
 final class Pm extends android.content.pm.IPackageManager.Stub {
     static final class Pkg {
         String name; int uid; PackageParser.Package p;
-        final Set<String> granted = new HashSet<>();
+        final Set<String> granted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        Map<String, Boolean> runtime = new HashMap<>();   // packages.conf decisions (as `pm install -g` / the test's)
+        String abi;          // `pm install --abi`
+        boolean priv;        // privileged app of the system image (priv-app): FLAG_SYSTEM, PRIVATE_FLAG_PRIVILEGED
+        String installer;    // installer of record (InstallSource), null: preinstalled / the shell
+        long firstInstall, lastUpdate;
     }
-    final Map<String, Pkg> byName = new LinkedHashMap<>();
-    final Map<Integer, Pkg> byUid = new HashMap<>();
+    /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
+    volatile Map<String, Pkg> byName = new LinkedHashMap<>();
+    volatile Map<Integer, Pkg> byUid = new HashMap<>();
+    String reg;   // the registry as the broker sees it (/data/app)
     final Map<String, Integer> platform = new HashMap<>(); // permission -> protection level (framework-res)
     final Set<String> protectedBroadcasts = new HashSet<>(); // <protected-broadcast> of framework-res (only the system sends them)
     final Map<String, PermissionInfo> platformInfo = new HashMap<>();
@@ -125,33 +134,112 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (com.android.internal.pm.pkg.component.ParsedPermissionGroup g : fw.getResult().getPermissionGroups())
             platformGroups.put(g.getName(), g);
         D.log("broker: " + platform.size() + " platform permissions from framework-res.apk in " + D.ms(t) + " ms");
-        for (String l : Files.readAllLines(Paths.get(reg, "packages.conf"))) {
+        this.reg = reg;
+        privappAllowlist();
+        Installs.cleanStaging(reg);
+        java.nio.file.Path conf = Paths.get(reg, "packages.conf");
+        Map<String, Pkg> names = new LinkedHashMap<>(); Map<Integer, Pkg> uids = new HashMap<>();
+        for (String l : Files.exists(conf) ? Files.readAllLines(conf) : List.<String>of()) {
             String[] f = l.trim().split("\\s+");
             if (f.length < 2 || f[0].startsWith("#")) continue;
             t = System.nanoTime();
             Pkg k = new Pkg(); k.name = f[0]; k.uid = Integer.parseInt(f[1]);
-            Map<String, Boolean> runtime = new HashMap<>(); String abi = null;
             for (int i = 2; i < f.length; i++) {
-                String[] p = f[i].split("=");
-                if (p[0].equals("abi")) abi = p[1]; else runtime.put(p[0], p[1].equals("granted")); // abi: as `pm install --abi`
+                String[] p = f[i].split("=", 2);
+                switch (p[0]) {
+                    case "abi": k.abi = p[1]; break;   // as `pm install --abi`
+                    case "priv": k.priv = true; break;
+                    case "installer": k.installer = p[1]; break;
+                    case "time": k.firstInstall = Long.parseLong(p[1].split(",")[0]); k.lastUpdate = Long.parseLong(p[1].split(",")[1]); break;
+                    default: k.runtime.put(p[0], p[1].equals("granted"));
+                }
             }
-            String dir = "/data/app/" + k.name, apk = dir + "/base.apk";
-            k.p = new PackageParser().parsePackage(new File(apk), 0);
-            if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
-            PackageParser.collectCertificates(k.p, false); // verified as at install (unsigned APK: PackageParserException)
-            // what PackageManagerService sets at install (scan): paths, uid, data dir
-            k.p.setApplicationInfoCodePath(dir); k.p.setApplicationInfoBaseCodePath(apk);
-            k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
-            ApplicationInfo ai = k.p.applicationInfo;
-            ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
-            ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
-            installNativeLibraries(k, apk, abi);
-            for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, runtime)) k.granted.add(r);
-            byName.put(k.name, k); byUid.put(k.uid, k);
+            scan(k);
+            names.put(k.name, k); uids.put(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
-                    + k.p.activities.size() + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
+                    + k.p.activities.size() + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + (k.priv ? " privileged" : "")
+                    + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
         }
+        byName = names; byUid = uids;
         staticOverlays();
+    }
+
+    /**
+     * As PackageManagerService's scan of an installed package dir (/data/app/PACKAGE: base.apk and split_*.apk, parsed
+     * as one cluster by the unchanged PackageParser, certificates verified, splits signed as the base): paths, uid, data
+     * dirs, native libraries (base and splits), install-time permission state.
+     */
+    void scan(Pkg k) throws Exception {
+        String dir = reg + "/" + k.name, apk = dir + "/base.apk";
+        k.p = new PackageParser().parsePackage(new File(dir), 0);
+        if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
+        PackageParser.collectCertificates(k.p, false); // verified as at install (unsigned APK: PackageParserException)
+        // what PackageManagerService sets at install (scan): paths, uid, data dir
+        k.p.setApplicationInfoCodePath(dir); k.p.setApplicationInfoBaseCodePath(apk);
+        k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
+        if (k.p.splitCodePaths != null) { k.p.setApplicationInfoSplitCodePaths(k.p.splitCodePaths); k.p.setApplicationInfoSplitResourcePaths(k.p.splitCodePaths); }
+        ApplicationInfo ai = k.p.applicationInfo;
+        ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
+        ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
+        if (k.priv) { ai.flags |= ApplicationInfo.FLAG_SYSTEM; ai.privateFlags |= ApplicationInfo.PRIVATE_FLAG_PRIVILEGED; }
+        installNativeLibraries(k, k.abi);
+        k.granted.clear();
+        for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, k.runtime)) k.granted.add(r);
+    }
+
+    /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
+    synchronized void saveConf() throws java.io.IOException {
+        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [installer=PACKAGE] [time=FIRST,LAST] (broker)\n");
+        for (Pkg k : byName.values()) {
+            sb.append(k.name).append(' ').append(k.uid);
+            for (Map.Entry<String, Boolean> e : new TreeMap<>(k.runtime).entrySet()) sb.append(' ').append(e.getKey()).append(e.getValue() ? "=granted" : "=denied");
+            if (k.abi != null) sb.append(" abi=").append(k.abi);
+            if (k.priv) sb.append(" priv");
+            if (k.installer != null) sb.append(" installer=").append(k.installer);
+            if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
+            sb.append('\n');
+        }
+        java.nio.file.Path f = Paths.get(reg, "packages.conf"), t = Paths.get(reg, "packages.conf.tmp");
+        Files.write(t, sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    /** Adds or replaces a package (copy on write of both maps). */
+    synchronized void publish(Pkg k) {
+        Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
+        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        u.put(k.uid, k);
+        byName = n; byUid = u;
+    }
+    synchronized void unpublish(Pkg k) {
+        Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
+        n.remove(k.name); u.remove(k.uid);
+        byName = n; byUid = u;
+    }
+
+    /**
+     * SystemConfig's privapp-permissions: the signature|privileged permissions each privileged app may get (AOSP
+     * /system/etc/permissions/privapp-permissions-*.xml; with ro.control_privapp_permissions=enforce nothing else).
+     * Here the broker component's etc/permissions (the starter as the system's installer).
+     */
+    final Map<String, Set<String>> privapp = new HashMap<>();
+    void privappAllowlist() {
+        File[] l = new File(System.getenv("WEGC_B") + "/etc/permissions").listFiles();
+        if (l == null) return;
+        for (File f : l) {
+            if (!f.getName().startsWith("privapp-permissions") || !f.getName().endsWith(".xml")) continue;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser(); x.setInput(in, "UTF-8");
+                String pkg = null;
+                for (int e; (e = x.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ) {
+                    if (e != org.xmlpull.v1.XmlPullParser.START_TAG) continue;
+                    if (x.getName().equals("privapp-permissions")) pkg = x.getAttributeValue(null, "package");
+                    else if (x.getName().equals("permission") && pkg != null)
+                        privapp.computeIfAbsent(pkg, p -> new HashSet<>()).add(x.getAttributeValue(null, "name"));
+                }
+            } catch (Exception e) { D.log("broker: " + f + " not read: " + e); }
+        }
+        D.log("broker: privapp-permissions " + privapp);
     }
 
     /**
@@ -186,16 +274,24 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      * Native libraries as PackageManagerService installs them (PackageAbiHelperImpl.derivePackageAbi, NativeLibraryHelper):
      * the first ABI of Build.SUPPORTED_64_BIT_ABIS (x86_64, then arm64-v8a through the native bridge) the APK has libraries
      * for, or the one given at install (`pm install --abi`); its lib/ABI/*.so copied into the package's native library dir.
-     * That is /data/app-lib/PACKAGE/ISA (the registry is read-only); box.sh shows it to the app at the same path.
+     * That is /data/app-lib/PACKAGE/ISA (as on Android: outside the code dir); box.sh shows it to the app at the same path.
      * Libraries are always extracted: the bionic linkers here cannot map them from inside the APK (extractNativeLibs=false).
      */
-    void installNativeLibraries(Pkg k, String apk, String abiOverride) throws java.io.IOException {
-        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(apk)) {
+    void installNativeLibraries(Pkg k, String abiOverride) throws java.io.IOException {
+        List<String> apks = new ArrayList<>(); apks.add(k.p.baseCodePath);
+        if (k.p.splitCodePaths != null) apks.addAll(Arrays.asList(k.p.splitCodePaths));   // ABI splits (config.x86_64.apk)
+        List<java.util.zip.ZipFile> zips = new ArrayList<>();
+        try {
             Map<String, List<java.util.zip.ZipEntry>> libs = new HashMap<>();
-            for (Enumeration<? extends java.util.zip.ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
-                java.util.zip.ZipEntry en = e.nextElement(); String[] n = en.getName().split("/");
-                if (n.length == 3 && n[0].equals("lib") && n[2].endsWith(".so") && !en.isDirectory())
-                    libs.computeIfAbsent(n[1], x -> new ArrayList<>()).add(en);
+            Map<java.util.zip.ZipEntry, java.util.zip.ZipFile> from = new HashMap<>();
+            for (String apk : apks) {
+                java.util.zip.ZipFile z = new java.util.zip.ZipFile(apk); zips.add(z);
+                for (Enumeration<? extends java.util.zip.ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
+                    java.util.zip.ZipEntry en = e.nextElement(); String[] n = en.getName().split("/");
+                    if (n.length == 3 && n[0].equals("lib") && n[2].endsWith(".so") && !en.isDirectory()) {
+                        libs.computeIfAbsent(n[1], x -> new ArrayList<>()).add(en); from.put(en, z);
+                    }
+                }
             }
             if (libs.isEmpty()) return;
             String abi = null;
@@ -209,14 +305,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             long t = System.nanoTime(); int copied = 0;
             for (java.util.zip.ZipEntry en : libs.get(abi)) {
                 File o = new File(d, en.getName().substring(en.getName().lastIndexOf('/') + 1));
-                if (o.length() == en.getSize() && o.lastModified() >= new File(apk).lastModified()) continue;
-                try (java.io.InputStream in = z.getInputStream(en)) { Files.copy(in, o.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
+                if (o.length() == en.getSize() && o.lastModified() >= new File(from.get(en).getName()).lastModified()) continue;
+                try (java.io.InputStream in = from.get(en).getInputStream(en)) { Files.copy(in, o.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); }
                 copied++;
             }
             ApplicationInfo ai = k.p.applicationInfo;
             ai.primaryCpuAbi = abi; ai.nativeLibraryRootDir = root; ai.nativeLibraryRootRequiresIsa = true; ai.nativeLibraryDir = d.getPath();
             D.log("broker: " + k.name + " native libraries " + abi + " -> " + d + " (" + libs.get(abi).size() + ", copied " + copied + " in " + D.ms(t) + " ms)");
-        }
+        } finally { for (java.util.zip.ZipFile z : zips) z.close(); }
     }
 
     /**
@@ -236,8 +332,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
-                return platformSigner != null && k.p.mSigningDetails.signatures != null
-                        && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures()));
+                if (platformSigner != null && k.p.mSigningDetails.signatures != null
+                        && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures())))
+                    return true;
+                // shouldGrantPermissionByProtectionFlags: privileged permissions for privileged apps on the allowlist only
+                if ((level & PermissionInfo.PROTECTION_FLAG_PRIVILEGED) != 0 && k.priv) {
+                    if (privapp.getOrDefault(k.name, Collections.emptySet()).contains(perm)) return true;
+                    D.log("broker: privileged permission " + perm + " for " + k.name + " not in privapp-permissions allowlist");
+                }
+                return false;
             default: return false;
         }
     }
@@ -306,8 +409,29 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             return i;
         }
         if (k == null) return null; // ApplicationPackageManager -> NameNotFoundException
-        return mayFakeSignature(k, PackageParser.generatePackageInfo(k.p, null, (int) flags, 0, 0, k.granted, FrameworkPackageUserState.DEFAULT, userId));
+        return packageInfo(k, flags, userId);
     }
+    /** PMS.getInstalledPackages: every installed package (no package visibility filtering here; QUERY_ALL_PACKAGES). */
+    public ParceledListSlice<PackageInfo> getInstalledPackages(long flags, int userId) {
+        Broker.who("package.getInstalledPackages");
+        List<PackageInfo> l = new ArrayList<>();
+        for (Pkg k : byName.values()) l.add(packageInfo(k, flags, userId));
+        return new ParceledListSlice<>(l);
+    }
+    public ParceledListSlice<ApplicationInfo> getInstalledApplications(long flags, int userId) {
+        Broker.who("package.getInstalledApplications");
+        List<ApplicationInfo> l = new ArrayList<>();
+        for (Pkg k : byName.values()) l.add(PackageParser.generateApplicationInfo(k.p, (int) updateFlags(flags), FrameworkPackageUserState.DEFAULT, userId));
+        return new ParceledListSlice<>(l);
+    }
+    /** PackageInfo with the install times of the package (PackageSetting firstInstallTime/lastUpdateTime). */
+    PackageInfo packageInfo(Pkg k, long flags, int userId) {
+        PackageInfo pi = mayFakeSignature(k, PackageParser.generatePackageInfo(k.p, null, (int) updateFlags(flags), k.firstInstall, k.lastUpdate, k.granted, FrameworkPackageUserState.DEFAULT, userId));
+        return pi;
+    }
+    final Installs installs = new Installs(this);
+    public android.content.pm.IPackageInstaller getPackageInstaller() { return installs; }
+
     /** PermissionManagerService.getPermissionInfo: a permission of the platform or of an installed app, else null. */
     PermissionInfo permissionInfo(String name, int flags) {
         PermissionInfo i = platformInfo.get(name);
@@ -433,13 +557,19 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** As PMS for packages without a recorded installer (preinstalled / installed by the shell): null; unknown package:
      *  IllegalArgumentException. */
     public String getInstallerPackageName(String pkg) {
-        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
-        return null;
+        Pkg k = byName.get(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return k.installer;
     }
     public android.content.pm.InstallSourceInfo getInstallSourceInfo(String pkg, int userId) {
-        if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
-        return new android.content.pm.InstallSourceInfo(null, null, null, null);
+        Pkg k = byName.get(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return new android.content.pm.InstallSourceInfo(k.installer, null, null, k.installer);
     }
+    /** The shell (uid 2000, package com.android.shell) holds the permissions its manifest requests
+     *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed); here those `pm`/`am` need. */
+    static final Set<String> SHELL_PERMISSIONS = Set.of(android.Manifest.permission.INSTALL_PACKAGES,
+            android.Manifest.permission.DELETE_PACKAGES);
     /** System features (PackageManagerService: from /system/etc/permissions): an external camera (Camera), the WebView if a
      *  provider is installed. */
     android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
@@ -462,6 +592,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");
+        if ("com.android.shell".equals(pkg)) return SHELL_PERMISSIONS.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         Pkg k = byName.get(pkg);
         return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }

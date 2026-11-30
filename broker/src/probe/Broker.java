@@ -4,6 +4,7 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.PermissionEnforcer;
 import android.os.Process;
+import android.os.UserHandle;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
@@ -20,6 +21,8 @@ final class Broker {
     static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     static final PermissionEnforcer ENF = new PermissionEnforcer() {};
     static Pm pm;
+    static RuntimePermissions rt;
+    static Keystore keystore;
 
     /** Logs the first call of each kind per caller uid, and every new serving thread. */
     static void who(String what) {
@@ -81,6 +84,8 @@ final class Broker {
         }
         public int checkUidPermission(int uid, String p, int deviceId) {
             who("permissionmgr.checkUidPermission");
+            if (UserHandle.getAppId(uid) == Process.SHELL_UID)
+                return Pm.SHELL_PERMISSIONS.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
             Pm.Pkg k = pm.forUid(uid);
             return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
@@ -183,6 +188,12 @@ final class Broker {
         for (int i = 0; i < 200 && !Files.exists(p); i++) try { Thread.sleep(5); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
     }
 
+    /** The socket of a newly installed package's uid (Installs), served before its first process starts. */
+    static void serveNewUid(int uid) throws java.io.IOException {
+        Files.deleteIfExists(Paths.get(sockDir, uid + ".sock"));
+        serveUid(uid);
+    }
+
     static void serve(String sock, Sm sm, int uid) {
         Thread t = new Thread(() -> Rpc.serve(sock, sm, 4, uid), "rpc-accept-" + uid);
         t.setDaemon(true);
@@ -195,7 +206,7 @@ final class Broker {
         sm = new Sm(); Broker.sockDir = sockDir;
         SERVICES.put("activity", new Am.Ams());
         SERVICES.put("activity_task", new Am.Atm());
-        RuntimePermissions rt = new RuntimePermissions(pm);
+        rt = new RuntimePermissions(pm);
         SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
         SERVICES.put("role", new Roles());                // RoleManager: no roles granted (see Roles)
@@ -224,7 +235,7 @@ final class Broker {
         SERVICES.put("webviewupdate", new Services.WebViewUpdate());
         SERVICES.put("power", new Services.Power());
         SERVICES.put("thermalservice", new Services.Thermal());
-        SERVICES.put(Keystore.NAME, new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
+        SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");

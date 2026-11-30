@@ -60,6 +60,9 @@ final class Services {
         static final java.util.regex.Pattern KNOWN_APP_DIR_PATHS = java.util.regex.Pattern.compile(
                 "(?i)(^/storage/[^/]+/(?:([0-9]+)/)?Android/(?:data|media|obb|sandbox)/)([^/]+)(/.*)?");
         Storage() { super(Broker.ENF); }
+        /** StorageManagerService: credential-encrypted storage of the one user (0, always unlocked: the desktop session);
+         *  StrictMode of system apps asks on access to /data/user/0 */
+        public boolean isCeStorageUnlocked(int userId) { return userId == 0; }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -360,6 +363,8 @@ final class Services {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public int getPermissionPolicy(android.content.ComponentName admin) { return android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT; }
+        /** DevicePolicyResourcesManager: no admin replaced a string, the caller uses its default */
+        public android.app.admin.ParcelableResource getString(String stringId) { return null; }
         public int getPermissionGrantState(android.content.ComponentName admin, String caller, String pkg, String perm) {
             return android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
         }
