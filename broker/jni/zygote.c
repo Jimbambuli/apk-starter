@@ -51,6 +51,29 @@ static void drop_caps(void) {
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) die("no_new_privs");
 }
 
+// Bluetooth only through the broker: no such sockets (an app with INTERNET is in the host's network namespace), also not with io_uring
+static void no_bluetooth(void) {
+    struct sock_filter f[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+#if defined(__x86_64__)
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+#else
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+#endif
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+#if defined(__x86_64__)
+        BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),   // x32
+#endif
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_setup, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_BLUETOOTH, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EAFNOSUPPORT),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+    struct sock_fprog p = {sizeof f / sizeof f[0], f};
+    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p, 0, 0) != 0) die("seccomp");
+}
+
 static void close_fds(JNIEnv* env, jintArray fds) {
     jint n = (*env)->GetArrayLength(env, fds);
     jint* f = (*env)->GetIntArrayElements(env, fds, NULL);
@@ -244,6 +267,7 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait,
     close(wait);
     close_fds(env, closeFds);
     drop_caps();
+    no_bluetooth();
     if (prctl(PR_SET_DUMPABLE, debug && sockFd < 0, 0, 0, 0) != 0) die("dumpable");
     if (sockFd < 0) return 0;
     if (dup2(sockFd, 5) != 5) die("socket");
