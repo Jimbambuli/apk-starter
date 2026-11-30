@@ -12,7 +12,7 @@
     <string name="setup_microg">microG einrichten…</string>
     <string name="about">Über APK Starter</string>
     <string name="about_text">Android-Apps auf dem Linux-Desktop ausführen.\nGPL-3.0-or-later. Für dieses Programm besteht keinerlei Garantie.</string>
-    <string name="empty">Apps mit Aurora Store holen oder eine APK-Datei öffnen – sie starten wie normale Programme.</string>
+    <string name="empty">Apps mit Aurora Store holen oder eine APK-Datei öffnen, sie starten wie normale Programme.</string>
     <string name="empty_drop">Oder eine APK-Datei in dieses Fenster ziehen oder sie im Dateimanager mit APK Starter öffnen.</string>
     <string name="no_match">Keine App passt.</string>
     <string name="start">Starten</string>
