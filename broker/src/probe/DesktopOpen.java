@@ -18,10 +18,10 @@ import java.util.*;
  * intent, or what its provider lets every app read.
  */
 final class DesktopOpen {
-    static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity";
+    static final String PKG = "io.github.jimbambuli.apkstarter.desktop", RESOLVER = "com.android.internal.app.ResolverActivity", BLUETOOTH = PKG + ".RequestBluetooth";
     static final String ITF = "org.freedesktop.portal.OpenURI";
 
-    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER); }
+    static boolean target(android.content.pm.ActivityInfo ai) { return ai.packageName.equals(PKG) && !ai.name.equals(RESOLVER) && !ai.name.equals(BLUETOOTH); }
 
     /** Off the caller's thread (providers start, portals ask); failures are logged, the target "activity" was started. */
     static void start(android.content.pm.ActivityInfo ai, Intent intent, String type, int uid) {

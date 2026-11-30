@@ -64,10 +64,18 @@ final class Broker {
     /** The manifest receivers of a package for EVENTS (at start, and when a package is first started). */
     static void manifestReceivers(Pm.Pkg k) {
         if (!k.started) return;
-        for (android.content.pm.PackageParser.Activity a : k.p.receivers) for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents)
-            for (Map.Entry<String, Event> e : EVENTS.entrySet())
-                if (i.hasAction(e.getKey()) && k.p.applicationInfo.targetSdkVersion <= e.getValue().maxTarget
-                        && (e.getValue().permission == null || k.granted.contains(e.getValue().permission))) receiver(e.getKey(), k.uid);
+        for (Map.Entry<String, Event> e : EVENTS.entrySet()) if (declares(k, e)) receiver(e.getKey(), k.uid);
+    }
+    private static boolean declares(Pm.Pkg k, Map.Entry<String, Event> e) {
+        if (k.p.applicationInfo.targetSdkVersion > e.getValue().maxTarget || e.getValue().permission != null && !k.granted.contains(e.getValue().permission)) return false;
+        for (android.content.pm.PackageParser.Activity a : k.p.receivers) for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) if (i.hasAction(e.getKey())) return true;
+        return false;
+    }
+    /** A manifest receiver of the uid's package waits for events of the service. */
+    static boolean declares(int uid, String service) {
+        Pm.Pkg k = pm.forUid(uid);
+        if (k != null && k.started) for (Map.Entry<String, Event> e : EVENTS.entrySet()) if (e.getValue().service.equals(service) && declares(k, e)) return true;
+        return false;
     }
     static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
     static final PermissionEnforcer ENF = new PermissionEnforcer() {};
@@ -145,8 +153,13 @@ final class Broker {
             return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
         }
-        /** SystemConfig split permissions (permission added for old targetSdk): none configured. */
-        public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() { return new ArrayList<>(); }
+        /** SystemConfig split permissions (permission added for old targetSdk, etc/permissions/platform.xml): Bluetooth's. */
+        public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() {
+            java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> l = new ArrayList<>();
+            for (String old : new String[] {android.Manifest.permission.BLUETOOTH, android.Manifest.permission.BLUETOOTH_ADMIN})
+                l.add(new android.content.pm.permission.SplitPermissionInfoParcelable(old, List.of(Bluetooth.SCAN, Bluetooth.CONNECT, Bluetooth.ADVERTISE), android.os.Build.VERSION_CODES.S));
+            return l;
+        }
         public android.content.pm.PermissionInfo getPermissionInfo(String name, String opPkg, int flags) {
             who("permissionmgr.getPermissionInfo");
             return pm.permissionInfo(name, flags);
@@ -315,6 +328,8 @@ final class Broker {
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
         LAZY.put("wifi", Wifi::new);
         for (String a : Wifi.ACTIONS) EVENTS.put(a, new Event("wifi", null, 0));   // not for manifest receivers alone
+        LAZY.put(Bluetooth.SERVICE, () -> { HostHardware.done(); return HostHardware.bluez ? new Bluetooth() : null; });
+        Bluetooth.events(EVENTS);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         SERVICES.put("account", new Services.Accounts());
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
