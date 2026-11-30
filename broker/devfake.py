@@ -156,5 +156,6 @@ def stdin():
         if w: GLib.idle_add(do)
     GLib.idle_add(loop.quit)
 threading.Thread(target=stdin, daemon=True).start()
-loop.run()
-bus.terminate()
+GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)
+try: loop.run()
+finally: bus.terminate()
