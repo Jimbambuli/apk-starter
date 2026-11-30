@@ -76,6 +76,8 @@ case $role in
     # debugging (WEGC_JDWP=PACKAGE, as box.sh); in an app without network only from inside its sandbox
     [ -n "$WEGC_JDWP" ] && [ "$WEGC_JDWP" = "$pkg" ] && JDWP=(-Xplugin:libopenjdkjvmti.so
       "-agentpath:libjdwp.so=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:${WEGC_JDWP_PORT:-8700}")
+    # without a desktop too, apps get the native bridge here (the tree is complete): libwvndk on the library path
+    [ -z "$GLD" ] && [ -n "$WEGC_BIO" ] && GLD=$WEGC_N/lib:
     export WEGC_UID=$uid LD_PRELOAD=$L/libwegcuid.so; args=(app $3); PX=($L/pidburn $4);;
   *) echo "box.sh: role?"; exit 2;;
 esac
