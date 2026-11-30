@@ -12,7 +12,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
                            page's element positions the test app logs)
   scroll:N[@X,Y][=>LOGPATTERN]  N mouse wheel steps down (negative: up) at the window centre (or window pixel X,Y)
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
-  rss:                     RSS/VmHWM of every app process (dalvikvm "probe.D app"), from /proc of the host
+  rss:                     RSS/VmHWM, PSS/USS (smaps_rollup) of every process (dalvikvm "probe.D") of this run, from /proc of the host; their smaps in OUTDIR/smaps-NSPID-N.txt
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
   app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
   scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
@@ -21,6 +21,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
 nscript = [0]
+nrss = [0]
 def log_len(): return os.path.getsize(LOG)
 def wait_log(pat, since, t=6.0):
     end = time.time() + t
@@ -173,6 +174,7 @@ def main():
                 step(a, 100.0 * n / total >= float(pct))
             except (OSError, ImportError) as e: print("color: %s" % e, flush=True); step(a, False)
         elif kind == "rss":
+            nrss[0] += 1
             for pid in os.listdir("/proc"):
                 if not pid.isdigit(): continue
                 try:
@@ -183,6 +185,9 @@ def main():
                     nspid = st.get("NSpid", "").split()[-1] if st.get("NSpid") else pid
                     print("RSS pid %s (ns %s) uid %s rss %s hwm %s args %s" % (pid, nspid, st["Uid"].split()[0], st["VmRSS"].strip(),
                           st["VmHWM"].strip(), b" ".join(cmd[cmd.index(b"probe.D"):]).decode()), flush=True)
+                    r = dict((l.split(":")[0], int(l.split()[1])) for l in open("/proc/%s/smaps_rollup" % pid) if l.split()[-1] == "kB")
+                    print("MEM pid %s (ns %s) pss %d uss %d kB" % (pid, nspid, r["Pss"], r["Private_Clean"] + r["Private_Dirty"]), flush=True)
+                    if r["Rss"] > 20000: open("%s/smaps-%s-%d.txt" % (O, nspid, nrss[0]), "w").write(open("/proc/%s/smaps" % pid).read())
                 except (OSError, KeyError, ValueError): pass
             step(a, True)
         elif kind == "key":
