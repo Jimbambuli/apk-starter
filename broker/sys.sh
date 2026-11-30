@@ -19,6 +19,8 @@ B=$WEGC_B P=org.wegc.systest
 mkdir -p $WEGC_RUN $WEGC_REG/$P $WEGC_REG/org.wegc.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
 cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/base.apk
 printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131" > $WEGC_REG/packages.conf
+# the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
+mkdir -p $WEGC_RUN/broker/system; echo "uid 10130 android:record_audio 0" > $WEGC_RUN/broker/system/appops-modes.txt
 cat > $O/inner.sh <<IN
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY

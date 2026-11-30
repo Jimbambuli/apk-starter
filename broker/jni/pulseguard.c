@@ -5,7 +5,9 @@
  * unchanged with their descriptors (memfd memory stays shared, only references pass here), control packets are let
  * through by this list:
  *   CREATE_RECORD_STREAM  only with RECORD_AUDIO at that moment (probe.Pulse.mayRecord, as AudioFlinger's recordingAllowed)
- *                         and only from the default source, not a device by name or index, nor another stream's monitor
+ *                         and only from the default source, not a device by name or index, nor another stream's monitor;
+ *                         the broker mutes the stream in the server while the app may not record (SET_SOURCE_OUTPUT_MUTE
+ *                         put between the app's commands, its answer kept from the app, which cannot unmute)
  *   playback, upload and the app's own streams, server/sink/source information: yes
  *   everything else (modules, cards, other clients' streams, default devices): answered with PA_ERR_ACCESS
  * Two threads per connection (one per direction), one listening thread, all only while an app runs or has sound open.
@@ -29,12 +31,20 @@
 
 static JavaVM *jvm;
 static jclass cls;
-static jmethodID m_may;
+static jmethodID m_may, m_recording;
 
 enum { MAXFD = 8, HEAD = 20, MAXCTL = 1 << 16, CHUNK = 16384 };
-enum { CMD_ERROR = 0, CMD_CREATE_RECORD_STREAM = 5, CMD_ENABLE_SRBCHANNEL = 101, CMD_DISABLE_SRBCHANNEL = 102, ERR_ACCESS = 1 };
+enum { CMD_ERROR = 0, CMD_REPLY = 2, CMD_CREATE_RECORD_STREAM = 5, CMD_DELETE_RECORD_STREAM = 6,
+       CMD_SET_SOURCE_OUTPUT_MUTE = 99, CMD_ENABLE_SRBCHANNEL = 101, CMD_DISABLE_SRBCHANNEL = 102, ERR_ACCESS = 1, MAXREC = 16, TAG = 0x57000000 /* of our own commands */ };
 
-struct conn { int c, s, uid, refs; pthread_mutex_t refl, down; };   /* down: a frame to the client at a time */
+struct rec { uint32_t tag, channel, index; int state, muted, tries; };   /* state: 0 free, 1 asked for (tag), 2 there */
+struct conn {
+	int c, s, uid, refs; pthread_mutex_t refl, down, up;   /* down, up: a frame to the client, to the server at a time */
+	struct rec rec[MAXREC];   /* with conns_l */
+	struct conn *next;
+};
+static struct conn *conns;
+static pthread_mutex_t conns_l = PTHREAD_MUTEX_INITIALIZER;
 struct dir { struct conn *k; int from, to, up, nfd, fds[MAXFD]; };
 struct listener { int lfd, ev, uid; char path[108], up[108]; };
 
@@ -198,6 +208,96 @@ static int refuse(struct conn *k, uint32_t tag)
 	return r;
 }
 
+/* ---- record streams */
+/* a control packet of the app: a record stream asked for or deleted; -1: one that could not be muted */
+static int rec_up(struct conn *k, struct ts t)
+{
+	uint32_t cmd, tag, ch;
+	if (get_u32(&t, &cmd) || get_u32(&t, &tag) || (cmd != CMD_CREATE_RECORD_STREAM && cmd != CMD_DELETE_RECORD_STREAM))
+		return 0;
+	int del = cmd == CMD_DELETE_RECORD_STREAM, found = 0;
+	if ((del && get_u32(&t, &ch)) || (tag & 0xff000000) == TAG)
+		return -1;
+	pthread_mutex_lock(&conns_l);
+	for (int i = 0; i < MAXREC; i++) {
+		struct rec *r = &k->rec[i];
+		if (del ? r->state == 2 && r->channel == ch : r->state == 0) {
+			*r = (struct rec){.tag = tag, .state = !del};
+			found = 1;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&conns_l);
+	return del || found ? 0 : -1;
+}
+/* a control packet of the server; 1: the answer to a command of ours */
+static int rec_down(struct conn *k, struct ts t)
+{
+	uint32_t cmd, tag, ch, index;
+	int made = 0;
+	if (get_u32(&t, &cmd) || get_u32(&t, &tag) || (cmd != CMD_REPLY && cmd != CMD_ERROR))
+		return 0;
+	if ((tag & 0xff000000) == TAG)
+		return 1;
+	pthread_mutex_lock(&conns_l);
+	for (int i = 0; i < MAXREC; i++) {
+		struct rec *r = &k->rec[i];
+		if (r->state != 1 || r->tag != tag)
+			continue;
+		if (cmd == CMD_REPLY && !get_u32(&t, &ch) && !get_u32(&t, &index)) {
+			r->channel = ch; r->index = index; r->state = made = 2;
+		} else
+			r->state = 0;
+		break;
+	}
+	pthread_mutex_unlock(&conns_l);
+	JNIEnv *e;
+	if (made && (*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, NULL) == JNI_OK) {
+		(*e)->CallStaticVoidMethod(e, cls, m_recording);
+		if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);
+	}
+	return 0;
+}
+static int live(struct conn *k) { for (int i = 0; i < MAXREC; i++) if (k->rec[i].state == 2) return 1; return 0; }
+static jintArray nRecording(JNIEnv *e, jclass c)
+{
+	(void)c;
+	jint u[256]; int n = 0;
+	pthread_mutex_lock(&conns_l);
+	for (struct conn *k = conns; k && n < 256; k = k->next) if (live(k)) u[n++] = k->uid;
+	pthread_mutex_unlock(&conns_l);
+	jintArray a = (*e)->NewIntArray(e, n);
+	if (a) (*e)->SetIntArrayRegion(e, a, 0, n, u);
+	return a;
+}
+static void nMute(JNIEnv *e, jclass c, jint uid, jboolean on)
+{
+	(void)e; (void)c;
+	pthread_mutex_lock(&conns_l);
+	for (struct conn *k = conns; k; k = k->next)
+		for (int i = 0; i < MAXREC && k->uid == uid; i++) {
+			struct rec *r = &k->rec[i];
+			if (r->state != 2 || r->muted == !!on)
+				continue;
+			uint8_t f[HEAD + 16];
+			uint32_t h[5] = {htonl(16), UINT32_MAX, 0, 0, 0}, v[3] = {htonl(CMD_SET_SOURCE_OUTPUT_MUTE), htonl(TAG | (uint32_t)i), htonl(r->index)};
+			memcpy(f, h, HEAD);
+			for (int j = 0; j < 3; j++) { f[HEAD + 5 * j] = 'L'; memcpy(f + HEAD + 5 * j + 1, &v[j], 4); }
+			f[HEAD + 15] = on ? '1' : '0';
+			if (pthread_mutex_trylock(&k->up)) {   /* the app is sending; again in a second, but not for ever */
+				if (on && ++r->tries > 3)
+					shutdown(k->s, SHUT_RDWR);
+				continue;
+			}
+			if (!write_all(k->s, f, sizeof f, NULL, 0)) {
+				r->muted = !!on;
+				fprintf(stderr, "pulse: uid %d recording %s\n", uid, on ? "silent" : "on");
+			}
+			pthread_mutex_unlock(&k->up);
+		}
+	pthread_mutex_unlock(&conns_l);
+}
+
 static int frame(struct dir *d, uint8_t *buf)
 {
 	struct conn *k = d->k;
@@ -216,12 +316,16 @@ static int frame(struct dir *d, uint8_t *buf)
 			a = allowed(k->uid, buf + HEAD, len, &tag);
 		else if (len >= 5 && buf[HEAD] == 'L' && be32(buf + HEAD + 1) == CMD_ENABLE_SRBCHANNEL)
 			a = -1;
+		else if (rec_down(k, (struct ts){buf + HEAD, buf + HEAD + len}))
+			a = -1;
 		if (a == -2)
 			return -1;
 		if (a <= 0) { drop_fds(d); return a == 0 ? refuse(k, tag) : 0; }
+		if (d->up && rec_up(k, (struct ts){buf + HEAD, buf + HEAD + len}))
+			return -1;
 	}
 	int r;
-	if (!d->up) pthread_mutex_lock(&k->down);
+	pthread_mutex_lock(d->up ? &k->up : &k->down);
 	r = write_all(d->to, buf, HEAD + (control ? len : 0), d->fds, d->nfd);
 	drop_fds(d);
 	for (uint32_t left = control ? 0 : len; left && !r; ) {
@@ -230,7 +334,7 @@ static int frame(struct dir *d, uint8_t *buf)
 		drop_fds(d);
 		left -= n;
 	}
-	if (!d->up) pthread_mutex_unlock(&k->down);
+	pthread_mutex_unlock(d->up ? &k->up : &k->down);
 	return r;
 }
 
@@ -248,7 +352,14 @@ static void *pump(void *arg)
 	pthread_mutex_lock(&k->refl);
 	int last = --k->refs == 0;
 	pthread_mutex_unlock(&k->refl);
-	if (last) { close(k->c); close(k->s); free(k); }
+	if (last) {
+		pthread_mutex_lock(&conns_l);
+		struct conn **q = &conns;
+		while (*q != k) q = &(*q)->next;
+		*q = k->next;
+		pthread_mutex_unlock(&conns_l);
+		close(k->c); close(k->s); free(k);
+	}
 	JNIEnv *e;
 	if ((*jvm)->GetEnv(jvm, (void **)&e, JNI_VERSION_1_6) == JNI_OK)
 		(*jvm)->DetachCurrentThread(jvm);
@@ -283,7 +394,11 @@ static void *acceptor(void *arg)
 		if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "pulse: %s: %s\n", l->up, strerror(errno)); close(c); if (s >= 0) close(s); continue; }
 		struct conn *k = calloc(1, sizeof *k);
 		k->c = c; k->s = s; k->uid = l->uid; k->refs = 2;
-		pthread_mutex_init(&k->refl, NULL); pthread_mutex_init(&k->down, NULL);
+		pthread_mutex_init(&k->refl, NULL); pthread_mutex_init(&k->down, NULL); pthread_mutex_init(&k->up, NULL);
+		pthread_mutex_lock(&conns_l);
+		k->next = conns;
+		conns = k;
+		pthread_mutex_unlock(&conns_l);
 		struct dir *up = calloc(1, sizeof *up), *down = calloc(1, sizeof *down);
 		up->k = down->k = k;
 		up->from = c; up->to = s; up->up = 1;
@@ -340,6 +455,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *r)
 		return -1;
 	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/Pulse"));
 	m_may = (*e)->GetStaticMethodID(e, cls, "mayRecord", "(I)Z");
-	static const JNINativeMethod m[] = {{"nStart", "(Ljava/lang/String;Ljava/lang/String;I)J", (void *)nStart}, {"nStop", "(J)V", (void *)nStop}};
-	return (*e)->RegisterNatives(e, cls, m, 2) ? -1 : JNI_VERSION_1_6;
+	m_recording = (*e)->GetStaticMethodID(e, cls, "recording", "()V");
+	static const JNINativeMethod m[] = {{"nRecording", "()[I", (void *)nRecording}, {"nMute", "(IZ)V", (void *)nMute}, {"nStart", "(Ljava/lang/String;Ljava/lang/String;I)J", (void *)nStart}, {"nStop", "(J)V", (void *)nStop}};
+	return (*e)->RegisterNatives(e, cls, m, 4) ? -1 : JNI_VERSION_1_6;
 }

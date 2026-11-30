@@ -4,6 +4,7 @@
 # pipewiresink as media.class Video/Source, media.role Camera), a private headless KWin, the broker with that PipeWire
 # (WEGC_PIPEWIRE) and org.wegc.camtest (Camera2 preview, JPEG still, MediaRecorder clip with sound from a test microphone). Run three times:
 # CAMERA granted (all checks), a camera that gives MJPEG as USB webcams do, and denied (openCamera must throw SecurityException as with CameraService's ERROR_PERMISSION_DENIED).
+# The webcam is camera 0 (back) and 1 (front); list/list2: one and two cameras, two: both of one webcam, fg: "while in use".
 # More runs (camtest's Modes): sizes/mic/rec/cam1 (YUV_420_888, Exif, AudioRecord, recorder limits and pause, HEVC, camera1), clip (sound and
 # picture in step: flash and beep once a second), gone (the camera goes and comes back), idle (the activity finishes), evict
 # (another process opens it), stay (closed while the app runs), die (the app is killed), noaudio (RECORD_AUDIO denied).
@@ -24,7 +25,7 @@ run() {   # run NAME PERMISSION CAPS [MODE] [RECORD_AUDIO]: one broker + app run
   echo "$PKG 10140 android.permission.CAMERA=$2 android.permission.RECORD_AUDIO=${5:-granted}" > $RUN/reg/packages.conf
   [ -n "$4" ] && mkdir -p $RUN/b/storage/Android/data/$PKG/files && echo "$4" > $RUN/b/storage/Android/data/$PKG/files/mode
   # the idle time of background uids (ActivityManagerConstants) short
-  mkdir -p $RUN/b/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time=2000</entry></properties>' > $RUN/b/broker/system/users/0/settings_global.xml
+  mkdir -p $RUN/b/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time='${SETTLE:-2000}'</entry></properties>' > $RUN/b/broker/system/users/0/settings_global.xml
   echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $RUN/home/.config/wireplumber/wireplumber.conf.d/90-wegc.conf
   cat > $RUN/inner.sh <<IN
@@ -36,6 +37,7 @@ for i in \$(seq 100); do [ -S $RUN/xdg/pipewire-0 ] && break; sleep 0.1; done
 CAMSINK='pipewiresink mode=provide client-name=wegc-testcam stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam,node.description=Weg-C-Testkamera'
 cam() { gst-launch-1.0 -q $SRC ! $3 ! \$CAMSINK >> $D/gst.log 2>&1 & GP=\$!; }
 [ "$4" = clip ] || cam
+[ -n "$CAM2" ] && { gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=YUY2,width=320,height=240,framerate=30/1 ! \${CAMSINK//wegc-testcam/wegc-testcam2} >> $D/gst.log 2>&1 & GP2=\$!; }
 for i in \$(seq 100); do [ -S $RUN/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=wegc-testmic > /dev/null; pactl set-default-sink wegc-testmic; pactl set-default-source wegc-testmic.monitor
 if [ "$4" = clip ]; then   # flash and beep once a second, from one clock
@@ -68,6 +70,7 @@ guard() { (
 case "$4" in
   gone) until_log 'CAM holding' 600; streams holding; kill \$GP; until_log 'CAM held' 300; sleep 1; cam;;
   idle|evict) until_log 'CAM holding' 600; streams holding; until_log 'CAM held' 300; sleep 1; streams after;;
+  fg) until_log 'CAM fg silent' 300; until_log 'CAM state error' 50; bash $WEGC_B/box.sh am $PKG 2 2>> $D/am.log; until_log 'CAM fg camera' 300;;
   stay) until_log 'CAM holding' 600; streams holding; guard; until_log 'CAM closed, still' 300; streams after;;
   die) until_log 'CAM holding' 600; streams holding
     for p in \$(pgrep -f "[p]robe.D zygote $PKG"); do [[ \$(cat /proc/\$p/comm) = *wegc.camte* ]] && kill -9 \$p; done
@@ -79,7 +82,7 @@ for i in \$(seq 900); do grep -q 'CAM done' $RUN/b/apps/$PKG.log 2>/dev/null && 
 pw-cli ls Node > $D/nodes.txt 2>&1
 touch $D/hooks/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
-kill \$KP \$GP \$GM \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
+kill \$KP \$GP \$GP2 \$GM \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
   nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
   cp $RUN/b/apps/$PKG.log $D/app.log 2>/dev/null
@@ -90,19 +93,21 @@ ffmpeg -v error -y -f lavfi -i "color=black:s=640x480:r=30,drawbox=c=white:t=fil
 run granted granted $Y; run denied denied $Y; run mjpg granted "video/x-raw,width=640,height=480,framerate=30/1 ! jpegenc ! image/jpeg"
 run modes granted $Y "sizes mic rec cam1"; WEGC_MEDIA_NO_VAAPI=1 run nova granted $Y hevc; run noaudio granted $Y "mic clip" denied; run cam1denied denied $Y cam1
 run clip granted $Y clip
-for m in gone idle evict stay die; do run $m granted $Y $m; done
+for m in gone idle evict two stay die; do run $m granted $Y $m; done
+SETTLE=60000 run fg granted $Y fg
+run list granted $Y list; CAM2=1 run list2 granted $Y list
 run nomic granted $Y stay denied
 G=$O/granted; S=$O/summary.txt; : > $S
 ok=1
 chk() { if grep -qE "$2" $3; then echo "CAM ok   $1: $(grep -oE "$2" $3 | head -1 | cut -c1-200)" >> $S; else echo "CAM FAIL $1" >> $S; ok=0; fi; }
-chk ids 'CAM feature camera.any true ids \[100\]' $G/app.log
-chk characteristics 'CAM characteristics level 4 facing 2 jpeg \[640x480.*' $G/app.log
+chk ids 'CAM feature camera.any true ids \[0, 1\]' $G/app.log
+chk characteristics 'CAM characteristics level 4 facing 1 jpeg \[640x480.*' $G/app.log
 chk restricted 'camera remote: [1-9] objects visible, 1 camera' $G/app.log
-chk opened 'CAM opened 100' $G/app.log
+chk opened 'CAM opened 0' $G/app.log
 chk preview 'CAM preview results [0-9]+ .* pattern ok' $G/app.log
 chk jpeg 'CAM jpeg [0-9]+ bytes image 640x480 .* decoded 640x480 bars 111 110 011 010 101 100 001 pattern ok' $G/app.log
 chk recorded 'CAM recorded [0-9]+ ms frames [0-9]+ .* bytes [1-9][0-9]*' $G/app.log
-chk denied 'CAM open denied SecurityException: Caller "org.wegc.camtest" .* cannot open camera "100" without camera permission' $O/denied/app.log
+chk denied 'CAM open denied SecurityException: Caller "org.wegc.camtest" .* cannot open camera "0" without camera permission' $O/denied/app.log
 chk mjpg 'CAM preview results [0-9]+ .* pattern ok' $O/mjpg/app.log
 chk mjpg-jpeg 'CAM jpeg [0-9]+ bytes image 640x480 .* pattern ok' $O/mjpg/app.log
 # the clip's sound: an AAC track with the test microphone's 660 Hz (zero crossings of its second second)
@@ -202,11 +207,28 @@ chk guard-play 'GUARD play 0' $O/nomic/guard.txt
 # the camera goes, is taken, is given back
 chk gone 'CAM held (disconnected|error 4) frames after 0 ids \[\]' $O/gone/app.log
 chk gone-device 'CAM device CameraAccessException|CAM device IllegalStateException' $O/gone/app.log
-chk gone-back 'CAM ids later \[10[0-9]\]' $O/gone/app.log
+chk gone-back 'CAM ids later \[0, 1\]' $O/gone/app.log
 chk idle 'CAM held error 3 frames after 0 ids' $O/idle/app.log
 chk evict 'CAM held disconnected frames after 0 ids' $O/evict/app.log
-chk evict-other 'CAM other opened 100' $O/evict/app.log
-chk unavailable 'CAM unavailable 100' $O/stay/app.log
+chk evict-other 'CAM other opened 0' $O/evict/app.log
+chk unavailable 'CAM unavailable 0' $O/stay/app.log
+chk two-refused 'CAM other id .*CameraAccessException.*\(5\).*Too many cameras|CAM other id .*MAX_CAMERAS|CAM other id error 2' $O/two/app.log
+chk two-evicted 'CAM held disconnected frames after 0 ids' $O/two/app.log
+chk two-other 'CAM other opened 1' $O/two/app.log
+chk fg-before 'CAM fg before peak true frames 24000' $O/fg/app.log
+chk fg-silent 'CAM fg silent after [5-7] s, running on' $O/fg/app.log
+chk fg-back 'CAM fg back' $O/fg/app.log
+chk fg-camera 'CAM fg camera error 3' $O/fg/app.log
+chk fg-reason 'camera 0 taken from org.wegc.camtest .* not in the foreground' $O/fg/broker.log
+chk list-back 'CAM id 0 facing 1 sizes \[640x480\]' $O/list/app.log
+chk list-front 'CAM id 1 facing 0 sizes \[640x480\]' $O/list/app.log
+chk list-cam1 'CAM index 0 facing 0 orientation 0 profile 480p true' $O/list/app.log
+chk list-cam1-front 'CAM index 1 facing 1 orientation 0 profile 480p true' $O/list/app.log
+chk list-profile 'CAM default profile 480p true concurrent (\[\]|\{\})' $O/list/app.log
+for f in camera camera.front camera.any; do chk feature-$f "CAM feature $f true" $O/list/app.log; done
+chk list2-back 'CAM id 0 facing 1 sizes \[(640x480|320x240)\]' $O/list2/app.log
+chk list2-front 'CAM id 1 facing 0 sizes \[(640x480|320x240)\]' $O/list2/app.log
+[ "$(grep -oE 'CAM id [01] .*' $O/list2/app.log | grep -oE 'sizes.*' | sort -u | wc -l)" = 2 ] && echo "CAM ok   list2-nodes" >> $S || { echo "CAM FAIL list2-nodes" >> $S; ok=0; }
 chk died 'process org.wegc.camtest pid .* ended .exit 137' $O/die/broker.log
 for m in idle evict stay die; do chk $m-streaming 'STREAMS holding 1' $O/$m/streams.txt; chk $m-released 'STREAMS after 0' $O/$m/streams.txt; done
 chk surfaceview 'CAM surfaceview ready' $G/app.log
