@@ -27,7 +27,7 @@ import java.util.Map;
  * (registerReceiverWithFeature, IApplicationThread.scheduleRegisteredReceiver) and manifest receivers
  * (PackageManager receivers, scheduleReceiverList in the receiver's process, started on demand), permission checks
  * both ways, RECEIVER_EXPORTED/NOT_EXPORTED, protected broadcasts, the implicit-broadcast limit for manifest receivers
- * (targetSdk >= 26), ordered delivery with results (finishReceiver, resultTo) and sticky broadcasts. Not built: app ops,
+ * (targetSdk >= 26), ordered delivery with results (finishReceiver, resultTo) and sticky broadcasts. Not built:
  * delivery groups/deferral, ANR timeouts (a receiver that never finishes is passed over after 10 s), background states.
  */
 final class BroadcastQueue {
@@ -235,9 +235,15 @@ final class BroadcastQueue {
         return !receiverHolds(r, ai.applicationInfo.uid, ai.packageName);
     }
 
+    /** The app op of a required permission (BroadcastQueue.noteOpForManifestReceiver). */
+    private static boolean opAllowed(String p, int uid, String pkg) {
+        int op = android.app.AppOpsManager.permissionToOpCode(p);
+        return op == android.app.AppOpsManager.OP_NONE || !android.os.UserHandle.isApp(uid) || Broker.appOps.checkOperation(op, uid, pkg) == android.app.AppOpsManager.MODE_ALLOWED;
+    }
+
     static boolean receiverHolds(Br r, int uid, String pkg) {
         if (r.requiredPermissions != null) for (String p : r.requiredPermissions)
-            if (Am.checkComponentPermission(p, -1, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) return false;
+            if (Am.checkComponentPermission(p, -1, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED || !opAllowed(p, uid, pkg)) return false;
         if (r.excludedPermissions != null) for (String p : r.excludedPermissions)
             if (Am.checkComponentPermission(p, -1, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED) return false;
         if (r.excludedPackages != null) for (String p : r.excludedPackages) if (p.equals(pkg)) return false;
