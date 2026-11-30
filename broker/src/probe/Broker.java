@@ -147,6 +147,7 @@ final class Broker {
         /** user 0 is a full system user: the default properties of its type (UserTypeFactory) */
         public android.content.pm.UserProperties getUserPropertiesCopy(int u) { return new android.content.pm.UserProperties.Builder().build(); }
         public boolean isQuietModeEnabled(int u) { return false; }   // only profiles have a quiet mode
+        public boolean isRestricted(int u) { return false; }   // user 0 is a full user, not a restricted profile
         /** one user without profiles: a user's profile group is itself */
         public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
         public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {
