@@ -6,4 +6,9 @@ ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 fd = os.open(sys.argv[1], os.O_PATH)
 os.dup2(fd, 5, inheritable=True)
 os.close(fd)
+if "WEGC_CTL" in os.environ:  # an app's zygote: its control connection on fd 6 (the broker listens)
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    s.connect(os.environ["WEGC_CTL"])
+    os.dup2(s.detach(), 6, inheritable=True)
 os.execvp(sys.argv[2], sys.argv[2:])
