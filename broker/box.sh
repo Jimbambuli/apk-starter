@@ -195,7 +195,7 @@ case $role in
   bootimage|dexopt)
     if [ $role = bootimage ]; then ex=(--bind $1 $BI); else ex=(--ro-bind $DX/$KEY $BI); fi
     for n in null zero random urandom; do DEV+=(--dev-bind /dev/$n /dev/$n); done
-    exec bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
+    exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
       --symlink usr/lib /lib --symlink usr/bin /bin --proc /proc --tmpfs /dev "${DEV[@]:2}" --ro-bind $WEGC_A $A --ro-bind $S /system \
       --ro-bind $B/dexrun /run/wegc/dexrun "${ex[@]}" --remount-ro /dev --remount-ro / \
       /usr/bin/env -i "${DENV[@]}" /run/wegc/dexrun $mode "${DEX[@]}";;
