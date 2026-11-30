@@ -24,7 +24,7 @@ run() {   # run NAME ABI ("": the kernel's)
   [ "$abi" = 0 ] && may="$MAY $NOLL"
   for l in $(sed -n 's/^ISO try \(.*\)=OPEN$/\1/p' $o-iso.txt); do n=; for e in $may; do [[ $l =~ ^$e$ ]] && n=1; done; [ -n "$n" ] || bad="$bad $l"; done
   chk "$1: no way out but the known ones${bad:+, open:$bad}" "[ -z '$bad' ] && grep -q 'ISO done' $o-iso.txt && ! grep -q FAILED $o-iso.txt"
-  chk "$1: what it needs works" "grep -q 'need-apk-read=true' $o-iso.txt && grep -q 'need-memfd=true need-pair=true need-kill-own=true' $o-iso.txt"
+  chk "$1: what it needs works" "grep -q 'need-apk-read=true' $o-iso.txt && grep -q 'need-memfd=true need-pair=true need-kill-own=true' $o-iso.txt && grep -q 'need-codecs=true' $o-iso.txt"
   chk "$1: the app's file is as it was" "grep -q 'ISO secret 6 dir .secret.' $o-iso.txt"
   chk "$1: its descriptors" "grep -q 'ISO try fds' $o-iso.txt && ! sed -n 's/^ISO try fds //p' $o-iso.txt | tr ' ' '\n' | grep -vE '^$|^.deleted.$|->.*(\.99[0-9]{3}\.log|/iso/99[0-9]{3}\.sock|\.jar|(/data/app|/view/org.wegc.isotest/app)/org.wegc.isotest/base.apk|framework-res.apk)$' | grep -q ."
   chk "$1: own uids, answers as itself" "grep -qE 'ISO .Iso:a answered from uid 99[0-9]{3} ' $o-iso.txt && grep -qE 'ISO .Iso:b answered from uid 99[0-9]{3} ' $o-iso.txt && [ \$(grep -oE 'answered from uid 99[0-9]{3}' $o-iso.txt | sort -u | wc -l) = 3 ]"
