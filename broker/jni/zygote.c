@@ -25,6 +25,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -220,11 +221,21 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nCheckFds(JNIEnv* env, jclass c, jin
         snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
         if (readlink(p, l, sizeof l - 1) < 0) continue;
         int32_t fl = fcntl(fd, F_GETFL);
+        struct stat st;   // never a directory: ".." from it leads out of an isolated process' root
+        if (fstat(fd, &st) != 0 || S_ISDIR(st.st_mode)) { snprintf(bad, sizeof bad, "fd %d -> %s (directory)", fd, l); break; }
         if ((fl & O_ACCMODE) == O_RDONLY && l[0] == '/')
             for (size_t i = 0; i < sizeof ro / sizeof ro[0] && !ok; i++) ok = ro[i] != NULL && strncmp(l, ro[i], strlen(ro[i])) == 0;
         if (!ok) snprintf(bad, sizeof bad, "fd %d -> %s (flags 0x%x)", fd, l, fl);
     }
     if (d) closedir(d);
+    // ... and no shared mapping a child inherits may be or become writable ("sh mw" without "dc", MADV_DONTFORK)
+    FILE* f = bad[0] == 0 ? fopen("/proc/self/smaps", "re") : NULL;
+    char line[600], map[600] = {0};
+    while (f != NULL && bad[0] == 0 && fgets(line, sizeof line, f) != NULL) {
+        if (strncmp(line, "VmFlags:", 8) != 0) { if (strchr(line, '-') != NULL && strstr(line, "kB") == NULL) snprintf(map, sizeof map, "%s", line); continue; }
+        if (strstr(line, " sh") && strstr(line, " mw") && !strstr(line, " dc")) snprintf(bad, sizeof bad, "shared writable mapping %s", map);
+    }
+    if (f) fclose(f);
     (*env)->ReleaseIntArrayElements(env, allowed, al, JNI_ABORT);
     return bad[0] ? (*env)->NewStringUTF(env, bad) : NULL;
 }
@@ -367,6 +378,6 @@ JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logF
     }
     if (getenv("WEGC_BIO") == NULL) return;
     void* nb = dlopen("libnativebridge.so", RTLD_NOW | RTLD_NOLOAD);   // libart's (loaded locally by libnativehelper)
-    int (*pre)(const char*, const char*) = nb ? (int (*)(const char*, const char*))dlsym(nb, "PreInitializeNativeBridge") : NULL;
+    bool (*pre)(const char*, const char*) = nb ? (bool (*)(const char*, const char*))dlsym(nb, "PreInitializeNativeBridge") : NULL;
     if (pre == NULL || !pre(".", "arm64")) fprintf(stderr, "zygote child: native bridge not pre-initialised\n");
 }

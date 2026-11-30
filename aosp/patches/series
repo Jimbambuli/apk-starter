@@ -13,6 +13,7 @@ frameworks/native frameworks-native-0002-rpc-binder-serving-call.diff
 frameworks/native frameworks-native-0003-rpc-binder-forward-foreign-binders.diff
 frameworks/native frameworks-native-0004-inputreader-wegc-host.diff
 frameworks/native frameworks-native-0005-rpc-binder-default-session-parcels.diff
+frameworks/native frameworks-native-0006-rpc-binder-copy-of-received-parcel.diff
 external/skia external-skia-0001-host-ganesh-gl.diff
 art art-0001-host-i18n-data-unchanged.diff
 art art-0002-thread-niceness-within-rlimit.diff
@@ -21,3 +22,4 @@ system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
 build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0001-thread-priority-within-rlimit.diff
 art art-0004-host-zygote-no-boot-classpath-verification.diff
+art art-0005-host-zygote-jit-cache-sealed.diff

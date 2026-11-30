@@ -212,6 +212,7 @@ final class Am {
                 D.log("broker: attachApplication seq " + seq + " from pid " + pid + " uid " + uid + " (cleared: uid "
                         + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ")");
                 if (s == null || s.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
+                if (s.zygote != null && s.codePkg != null) new File(Zygote.dir(s.zygote.uid) + "/iso/" + uid + ".sock").delete();   // connected: no one else
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
                 Configuration cfg = config();
