@@ -2,9 +2,12 @@ package com.android.internal.telephony;
 import android.telephony.*;
 import java.util.*;
 import android.app.PendingIntent;
+import android.net.Uri;
 import android.os.Bundle;
 public interface ISms extends android.os.IInterface {
     void receiver(String action, int uid) throws android.os.RemoteException;
+    void sendStoredText(int sub, String pkg, String tag, Uri u, String sc, PendingIntent sent, PendingIntent delivered) throws android.os.RemoteException;
+    void sendStoredMultipartText(int sub, String pkg, String tag, Uri u, String sc, List<PendingIntent> sent, List<PendingIntent> delivered) throws android.os.RemoteException;
     void sendTextForSubscriber(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, long messageId) throws android.os.RemoteException;
     void sendTextForSubscriberWithOptions(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, int priority, boolean more, int validity) throws android.os.RemoteException;
     void sendMultipartTextForSubscriber(int sub, String pkg, String tag, String to, String sc, List<String> parts, List<PendingIntent> sent, List<PendingIntent> delivered, boolean persist, long messageId) throws android.os.RemoteException;

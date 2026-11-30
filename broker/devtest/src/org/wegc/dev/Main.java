@@ -31,5 +31,6 @@ public class Main extends Activity {
             }
         }).start();
     }
+    @Override protected void onActivityResult(int q, int r, android.content.Intent i) { log("result " + q + " " + r); }
     @Override protected void onNewIntent(android.content.Intent i) { if (i.getAction() != null) Nfc.intent("new", i); }
 }

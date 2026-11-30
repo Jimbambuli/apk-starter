@@ -186,6 +186,17 @@ final class Broker {
             who("permissionmgr.updatePermissionFlags"); rt.updateFlags(pkg, p, mask, values, userId);
         }
         public void updatePermissionFlagsForAllApps(int mask, int values, int userId) { rt.updateFlagsForAllApps(mask, values, userId); }
+        /** Installers allowlist all restricted permissions, unless they say otherwise (SessionParams). */
+        public List<String> getAllowlistedRestrictedPermissions(String pkg, int flags, int userId) {
+            Pm.Pkg k = pm.byName.get(pkg);
+            List<String> l = new ArrayList<>();
+            if (k != null) for (String p : k.p.requestedPermissions) {
+                android.content.pm.PermissionInfo i = pm.permissionInfo(p, 0);
+                if (i != null && i.isRestricted()) l.add(p);
+            }
+            return l;
+        }
+        public boolean addAllowlistedRestrictedPermission(String pkg, String p, int flags, int userId) { return getAllowlistedRestrictedPermissions(pkg, flags, userId).contains(p); }
         public boolean shouldShowRequestPermissionRationale(String pkg, String p, int deviceId, int userId) { return rt.shouldShowRationale(pkg, p, userId); }
         public void addOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.addListener(l); }
         public void removeOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.removeListener(l); }
@@ -193,7 +204,7 @@ final class Broker {
 
     /**
      * PermissionChecker ("permission_checker", PermissionManagerService.PermissionCheckerService): every attribution of
-     * the chain must hold the permission (checkComponentPermission: root/system uids have all). No app ops service: every
+     * the chain, but the data source itself, must hold the permission (checkComponentPermission: root/system uids have all). No app ops service: every
      * op is in its default mode (allowed), so a held runtime permission is GRANTED, never SOFT_DENIED.
      */
     static final class PermChecker extends android.permission.IPermissionChecker.Stub {
@@ -201,12 +212,20 @@ final class Broker {
                 boolean startDataDelivery, boolean fromDatasource, int attributedOp) {
             who("permission_checker.checkPermission");
             Objects.requireNonNull(p); Objects.requireNonNull(s);
-            for (android.content.AttributionSource a = new android.content.AttributionSource(s); a != null; a = a.getNext())
-                if (Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            for (android.content.AttributionSource a = new android.content.AttributionSource(s), first = a; a != null; a = a.getNext())
+                if (!(fromDatasource && a == first) && Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                     return PERMISSION_HARD_DENIED;
             return PERMISSION_GRANTED;
         }
+        /** PermissionCheckerService.checkOp: the app ops of those a source acts for (of itself, if it acts for none). */
         public int checkOp(int op, android.content.AttributionSourceState s, String msg, boolean forDataDelivery, boolean startDataDelivery) {
+            android.content.AttributionSource a = new android.content.AttributionSource(s);
+            do {
+                if (a.getNext() != null) a = a.getNext();
+                int m = UserHandle.isApp(a.getUid()) ? appOps.checkOperation(op, a.getUid(), a.getPackageName()) : android.app.AppOpsManager.MODE_ALLOWED;
+                if (m == android.app.AppOpsManager.MODE_ERRORED) return PERMISSION_HARD_DENIED;
+                if (m == android.app.AppOpsManager.MODE_IGNORED) return PERMISSION_SOFT_DENIED;
+            } while (a.getNext() != null);
             return PERMISSION_GRANTED;
         }
         public void finishDataDelivery(int op, android.content.AttributionSourceState s, boolean fromDatasource) {}
@@ -291,7 +310,7 @@ final class Broker {
         rt = new RuntimePermissions(pm);
         SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
-        LAZY.put("role", Roles::new);                // RoleManager: no roles granted (see Roles)
+        LAZY.put("role", Roles::new);                // RoleManager: the SMS role (see Roles)
         LAZY.put("ecm_enhanced_confirmation", Services.Ecm::new);
         LAZY.put("device_policy", Services.DevicePolicy::new);
         SERVICES.put("package", pm);
@@ -336,7 +355,7 @@ final class Broker {
         LAZY.put("fingerprint", () -> HostHardware.fingerprint() ? new Biometrics.Fingerprints() : null);
         LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
         for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry"}) LAZY.put(n, () -> Telephony.service(n));
-        EVENTS.put(android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
+        for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
         LAZY.put("telecom", Telephony.Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
