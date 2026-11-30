@@ -34,13 +34,15 @@ final class Apps {
     private Apps() {
     }
 
-    record App(String pkg, String label, Drawable icon, PackageInfo info, long lastStarted) {
+    record App(String pkg, String label, Drawable icon, PackageInfo info, long lastStarted, long size) {
     }
 
-    /** The apps the user installed (not the system's), with their last start (0 = never or no usage access). */
+    /** The apps the user installed (not the system's), with their last start (0 = never or no usage access) and the
+     *  size of their data (-1 = unknown). */
     static List<App> load(Context c) {
         PackageManager pm = c.getPackageManager();
-        Map<String, UsageStats> usage = usageAccess(c) ? c.getSystemService(UsageStatsManager.class)
+        boolean access = usageAccess(c);
+        Map<String, UsageStats> usage = access ? c.getSystemService(UsageStatsManager.class)
                 .queryAndAggregateUsageStats(0, System.currentTimeMillis()) : Map.of();
         List<App> out = new ArrayList<>();
         for (PackageInfo p : pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS))) {
@@ -50,15 +52,19 @@ final class Apps {
             }
             UsageStats u = usage.get(p.packageName);
             out.add(new App(p.packageName, ai.loadLabel(pm).toString(), ai.loadIcon(pm), p,
-                    u == null ? 0 : u.getLastTimeUsed()));
+                    u == null ? 0 : u.getLastTimeUsed(), access ? dataBytes(c, p.packageName) : -1));
         }
         return out;
     }
 
-    /** Usage access (PACKAGE_USAGE_STATS, granted by the user in the system settings): data size and last start. */
+    /** Usage access (PACKAGE_USAGE_STATS): data size and last start. Granted by the user in the system settings, or
+     *  by the system to a privileged app (the op then stays at its default and the permission decides, as
+     *  UsageStatsService does). */
     static boolean usageAccess(Context c) {
-        return c.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
+        int mode = c.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(), c.getPackageName());
+        return mode == AppOpsManager.MODE_ALLOWED || (mode == AppOpsManager.MODE_DEFAULT
+                && c.checkSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED);
     }
 
     /** Bytes of the app's data (StorageStats.getDataBytes, cache included), or -1 without usage access. */
