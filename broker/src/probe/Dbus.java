@@ -46,6 +46,12 @@ final class Dbus {
         } catch (Throwable e) { D.log("broker: no " + (system ? "system" : "session") + " bus: " + e); }
         return BUS[i];
     }
+    /** A connection of its own on the session bus (an object path that others of this process export too). */
+    static Dbus connectSession() {
+        if (session() == null) return null;
+        try { return new Dbus(nConnect(false)); } catch (Error e) { D.log("broker: no session bus: " + e); return null; }
+    }
+    void close() { nClose(c); }
     static Dbus system() { return bus(true); }
     static Dbus session() { return bus(false); }
     static final boolean FLATPAK = new java.io.File("/.flatpak-info").exists();
@@ -117,7 +123,8 @@ final class Dbus {
         });
     }
 
-    static native long nConnect(boolean system);
+    static native long nConnect(boolean system) throws Error;
+    static native void nClose(long c);
     static native Object nCall(long c, String dest, String path, String itf, String method, String sig, Object[] args, int timeout) throws Error;
     static native int nSubscribe(long c, int id, String sender, String path, String itf, String member);
     static native void nUnsubscribe(long c, int sub);

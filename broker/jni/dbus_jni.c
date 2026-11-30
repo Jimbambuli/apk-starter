@@ -205,6 +205,7 @@ static jlong nConnect(JNIEnv* e, jclass c, jboolean system) {
   if (!d) { throwErr(e, err); return 0; }
   return (jlong) d;
 }
+static void nClose(JNIEnv* e, jclass c, jlong d) { g_dbus_connection_close((GDBusConnection*) d, NULL, NULL, NULL); g_object_unref((GDBusConnection*) d); }
 static jobject nCall(JNIEnv* e, jclass c, jlong d, jstring jdest, jstring jpath, jstring jif, jstring jm, jstring sig, jobjectArray args, jint timeout) {
   GError* err = NULL;
   char *dest = cstr(e, jdest), *path = cstr(e, jpath), *itf = cstr(e, jif), *m = cstr(e, jm);
@@ -309,7 +310,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* v, void* r) {
   onCall = (*e)->GetStaticMethodID(e, cDbus, "onCall", "(IJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V");
   onName = (*e)->GetStaticMethodID(e, cDbus, "onName", "(IZ)V");
   static const JNINativeMethod M[] = {
-    {"nConnect", "(Z)J", nConnect},
+    {"nConnect", "(Z)J", nConnect}, {"nClose", "(J)V", nClose},
     {"nCall", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;I)Ljava/lang/Object;", nCall},
     {"nSubscribe", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", nSubscribe},
     {"nUnsubscribe", "(JI)V", nUnsubscribe}, {"nWatch", "(JILjava/lang/String;Z)V", nWatch},
