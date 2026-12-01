@@ -34,6 +34,7 @@ shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: t
 shared_library('media_jni', 'empty.c', install: true)
 # NDK libraries of apps without a Weg C implementation yet (data/bionic-wegc.cfg maps their names here)
 shared_library('wegc_ndk_stub', 'empty.c', install: true)
+shared_library('wegc_maxal', 'maxal.c', install: true)   # libOpenMAXAL: no engine
 # libvulkan.so of apps: the system loader + Android's WSI (VK_KHR_android_surface on Wayland, vulkan_android.c); needs the
 # ANativeWindow headers of the AOSP tree (option aosp)
 vulkan = dependency('vulkan')
@@ -62,6 +63,8 @@ endif
 cbio = cc.find_library('c_bio', dirs: get_option('biolib'), required: false)
 art = get_option('android_runtime')
 if cbio.found() and art.length() > 0
+  # libc of bionic code: what libc_bio and glibc lack, and the calls with a sigset_t
+  shared_library('wegc_c', 'bionic_c.c', dependencies: cbio, install: true)
   shared_library('wvndk', 'wvndk.c', include_directories: jni, dependencies: cbio, install: true,
     link_args: ['-L' + art[0], '-Wl,--push-state,--no-as-needed', '-landroid_runtime', '-Wl,--pop-state'])
 endif
