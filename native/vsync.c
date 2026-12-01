@@ -93,7 +93,7 @@ static void ask_frame(struct surf *x, int64_t ts) {
         wl_callback_add_listener(x->cb, &frame_l, x);
         x->drawn = 0; x->asked = ts;
     }
-    if (pres && !x->fb) {
+    if (pres && !x->fb && (stats[1] < 8 || stats[0] % 16 == 0)) {   // each is a wake-up of the main thread, too
         x->fb = wp_presentation_feedback(pres, x->s);
         wp_presentation_feedback_add_listener(x->fb, &fb_l, x);
     }
