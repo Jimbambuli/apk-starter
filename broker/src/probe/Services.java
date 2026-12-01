@@ -560,6 +560,44 @@ final class Services {
         @Override public void exitIdle(String reason) { enforce(android.Manifest.permission.DEVICE_POWER); }
     }
 
+    /** DomainVerificationManagerStub ("domain_verification"): no verification agent and no choice of hosts, so web links are
+     *  the desktop browser's and no host of a package is verified or selected. */
+    static final class DomainVerification extends android.content.pm.verify.domain.IDomainVerificationManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        /** DomainVerificationService.getDomainVerificationUserState: the hosts as DomainVerificationCollector.collectAllWebDomains. */
+        @Override public android.content.pm.verify.domain.DomainVerificationUserState getDomainVerificationUserState(String pkg, int userId) {
+            int uid = Binder.getCallingUid();
+            if (userId != android.os.UserHandle.getUserId(uid)) throw new SecurityException("Caller is not allowed to edit other users");
+            Pm.Pkg k = Broker.pm.byName.get(pkg);
+            if (k == null)
+                throw new android.os.ServiceSpecificException(android.content.pm.verify.domain.DomainVerificationManager.INTERNAL_ERROR_NAME_NOT_FOUND, "Package " + pkg + " unavailable");
+            java.util.Map<String, Integer> hosts = new android.util.ArrayMap<>();
+            for (android.content.pm.PackageParser.Activity a : k.p.activities) for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) {
+                if (!i.hasCategory(android.content.Intent.CATEGORY_DEFAULT) || !i.handlesWebUris(false)) continue;
+                for (int n = 0; n < i.countDataAuthorities(); n++) {
+                    String h = i.getDataAuthority(n).getHost();
+                    if (HOST.matcher(h).matches()) hosts.put(h, android.content.pm.verify.domain.DomainVerificationUserState.DOMAIN_STATE_NONE);
+                }
+            }
+            return new android.content.pm.verify.domain.DomainVerificationUserState(java.util.UUID.nameUUIDFromBytes((pkg + k.uid).getBytes()), pkg,
+                    android.os.UserHandle.of(userId), true, hosts);
+        }
+        static final java.util.regex.Pattern HOST = java.util.regex.Pattern.compile("(\\*\\.)?" + android.util.Patterns.DOMAIN_NAME.pattern());
+        /** What verification agents and the Settings app do (DomainVerificationEnforcer). */
+        static UnsupportedOperationException no(String p) { DeviceIdle.enforce(p); return new UnsupportedOperationException("no domain verification"); }
+        static final String AGENT = android.Manifest.permission.DOMAIN_VERIFICATION_AGENT, SELECT = android.Manifest.permission.UPDATE_DOMAIN_VERIFICATION_USER_SELECTION;
+        @Override public java.util.List<String> queryValidVerificationPackageNames() { throw no(AGENT); }
+        @Override public android.content.pm.verify.domain.DomainVerificationInfo getDomainVerificationInfo(String pkg) { throw no(AGENT); }
+        @Override public int setDomainVerificationStatus(String id, android.content.pm.verify.domain.DomainSet d, int state) { throw no(AGENT); }
+        @Override public void setUriRelativeFilterGroups(String pkg, android.os.Bundle b) { throw no(AGENT); }
+        @Override public android.os.Bundle getUriRelativeFilterGroups(String pkg, java.util.List<String> d) { throw no(AGENT); }
+        @Override public java.util.List<android.content.pm.verify.domain.DomainOwner> getOwnersForDomain(String d, int user) { throw no(SELECT); }
+        @Override public void setDomainVerificationLinkHandlingAllowed(String pkg, boolean on, int user) { throw no(SELECT); }
+        @Override public int setDomainVerificationUserSelection(String id, android.content.pm.verify.domain.DomainSet d, boolean on, int user) { throw no(SELECT); }
+    }
+
     /** ThermalService ("thermalservice"): no thermal HAL, so status NONE and no temperatures; listeners are accepted and,
      *  as with a status that never changes, called once with the current status (as ThermalManagerService on register). */
     static final class Thermal extends android.os.IThermalService.Stub {
