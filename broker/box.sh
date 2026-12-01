@@ -142,9 +142,7 @@ case $role in
     # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
     # (WEGC_INPUT: /dev/input, or a test directory), never guessed; WEGC_INPUT_NODES (tests): evdev nodes the test made
     # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
-    # EventHub insists on CAP_BLOCK_SUSPEND (system_server has it; EPOLLWAKEUP): here only in the sandbox's user namespace,
-    # so the kernel ignores EPOLLWAKEUP and nothing can block the desktop's suspend
-    [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input --cap-add CAP_BLOCK_SUSPEND)
+    [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input)
     for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
