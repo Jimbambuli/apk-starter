@@ -20,6 +20,9 @@ $CLI shell cmd window dump-visible-window-views > $O/views.zip 2> $O/views.err
 $CLI shell input tap 10 12 > $O/input.txt 2>&1; $CLI shell input keyevent A >> $O/input.txt 2>&1
 waitlog $APPS/org.wegc.split.log 'INPUT device .*KEYCODE_A' 10 > /dev/null; cp $APPS/org.wegc.split.log $O/app-shell.log 2>/dev/null
 cp $APPS/org.wegc.split.log $O/app.log 2>/dev/null
+$CLI install $T/broker/web.apk > $O/web.txt 2>&1; $CLI start org.wegc.web >> $O/web.txt 2>&1
+waitlog $APPS/org.wegc.web.log 'WEB TARGET link' 30 > /dev/null
+$CLI shell cmd window dump-visible-window-views > $O/views-web.zip 2> $O/views-web.err
 $CLI uninstall org.wegc.split > $O/uninstall.txt 2>&1
 $CLI list > $O/list-after.txt 2>&1
 {
@@ -32,6 +35,7 @@ chk "started by the entry: first frame" "grep -q 'TIME first_frame' $O/app.log"
 chk "label from the language split, desktop language de-CH" "grep -q 'SPLIT label Teilungstest locale \[de_CH.*splits \[config.de\]' $O/app.log"
 chk "shell: dumpsys activity top (the app's own dump, view hierarchy)" "grep -q '^  ACTIVITY org.wegc.split/' $O/top.txt && grep -q 'View Hierarchy:' $O/top.txt"
 chk "shell: cmd window dump-visible-window-views (encoded views of its window)" "unzip -l $O/views.zip | grep -q ' org.wegc.split/' && unzip -p $O/views.zip | grep -qa DecorView"
+chk "... read on their own thread (a WebView throws on another)" "unzip -p $O/views-web.zip | grep -qa webview:contentHeight && ! grep -q 'WebView method was called on thread' $APPS/org.wegc.web.log"
 chk "shell: input tap/keyevent reach the app's window" "grep -q 'INPUT device 0 -> 1(toplevel.*ACTION_DOWN.*x\\[0\\]=10.0, y\\[0\\]=12.0' $O/app-shell.log && grep -q 'INPUT device .*KEYCODE_A' $O/app-shell.log"
 chk "uninstalled" "grep -qx Success $O/uninstall.txt && ! grep -q '^org.wegc.split ' $O/list-after.txt"
 chk "entry, icon and data removed" "[ ! -e $E ] && [ ! -e $I ] && [ ! -e $APPS/org.wegc.split ]"
