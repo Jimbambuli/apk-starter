@@ -10,6 +10,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <uses-library android:name="android.test.runner" />
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
+        <uses-library android:name="org.wegc.none" android:required="false" />
         <service android:name=".Iso" android:isolatedProcess="true" />
     </application>
 </manifest>

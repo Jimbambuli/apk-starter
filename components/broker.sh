@@ -291,7 +291,11 @@ build() {
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xfcls $(find $R/broker/splittest/feature -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xfdex $(find $W/xfcls -name '*.class')
   (cd $W/xfdex && $JDK/bin/jar -u -M -f $W/split_de.apk classes.dex)
-  for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
+  # its base again: one that requires a library nobody has, one for Android 8 that names none
+  sed 's/android.test.runner/org.wegc.none/; /org.wegc.none.*false/d' $R/broker/splittest/AndroidManifest.xml > $W/xm.xml
+  sed 's/targetSdkVersion="36"/targetSdkVersion="27"/; /uses-library/d' $R/broker/splittest/AndroidManifest.xml > $W/xo.xml
+  for a in m o; do $AAPT2 link --manifest $W/x$a.xml -I $S/android.jar -o $W/x$a.apk --split $W/x${a}_de.apk:de $W/xres.zip; (cd $W/xdex && $JDK/bin/jar -u -M -f $W/x$a.apk classes.dex); mv $W/x$a.apk $W/split_$a.apk; done
+  for a in split split_de split_m split_o; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # system package "desktop" (choosers' desktop targets, the framework's open-with chooser): platform-signed as framework-res
   $AAPT2 compile --dir $R/broker/desktop/res -o $W/dres.zip
   $AAPT2 link --manifest $R/broker/desktop/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk --java $W/dgen -o $OUT/desktop.apk $W/dres.zip
@@ -300,7 +304,7 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 36 --lib $S/android.jar --output $W/ddex $(find $W/dcls -name '*.class')
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
-  mv $W/split.apk $W/split_de.apk $OUT/
+  mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
   mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
   cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/

@@ -23,9 +23,18 @@ cp $APPS/org.wegc.split.log $O/app.log 2>/dev/null
 $CLI install $T/broker/web.apk > $O/web.txt 2>&1; $CLI start org.wegc.web >> $O/web.txt 2>&1
 waitlog $APPS/org.wegc.web.log 'WEB TARGET link' 30 > /dev/null
 $CLI shell cmd window dump-visible-window-views > $O/views-web.zip 2> $O/views-web.err
+$CLI install $T/broker/split_m.apk $T/broker/split_de.apk > $O/install-missing.txt 2>&1; $CLI list > $O/list-missing.txt 2>&1
 $CLI uninstall org.wegc.split > $O/uninstall.txt 2>&1
 $CLI list > $O/list-after.txt 2>&1
+$CLI install $T/broker/split_o.apk $T/broker/split_de.apk > $O/install-old.txt 2>&1; : > $APPS/org.wegc.split.log; $CLI start org.wegc.split > $O/start-old.txt 2>&1
+waitlog $APPS/org.wegc.split.log 'SPLIT libs app' 30 > /dev/null; cp $APPS/org.wegc.split.log $O/app-old.log; $CLI uninstall org.wegc.split > /dev/null 2>&1
 {
+J=/system/framework
+chk "uses-library: required, optional, a library's dependencies; not the one nobody has" "grep -q 'SPLIT libs app lib lib lib lib' $O/app.log"
+chk "... in an isolated process" "cat $APPS/org.wegc.split.*.log $O/app.log | grep -q 'SPLIT libs iso lib lib lib lib'"
+chk "... ApplicationInfo, PackageManager" "grep -qF 'SPLIT files [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] queried null [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] system true used by [android.test.base, android.test.mock, android.test.runner, org.apache.http.legacy]' $O/app.log"
+chk "a required library is missing: refused, the installed one stays" "grep -q 'Failure \\[INSTALL_FAILED_MISSING_SHARED_LIBRARY.*org.wegc.none' $O/install-missing.txt && grep -q '^org.wegc.split 1.0 (1) uid 1' $O/list-missing.txt"
+chk "an app for Android 8 has org.apache.http.legacy and android.test.base" "grep -q 'SPLIT libs app lib none none lib' $O/app-old.log"
 chk "base alone refused (required split missing)" "grep -q 'Failure \[INSTALL_FAILED_MISSING_SPLIT' $O/install-base.txt"
 chk "base + split installed in one session" "grep -qx Success $O/install.txt"
 chk "listed" "grep -q '^org.wegc.split 1.0 (1) uid 1' $O/list.txt"

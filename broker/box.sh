@@ -101,11 +101,14 @@ SERV=(--dex-file=/system/framework/services.jar --dex-location=/system/framework
 KEY=${WEGC_DEXKEY:-$(sha256sum <<< "$(cat $WEGC_A/key) ${D2O[*]} ${BOOT[*]} ${SERV[*]} fonts 1" | cut -c1-32)}
 [ -d $DX/$KEY ] && IMG=-Ximage:$BI/boot.art && ex=(--ro-bind $DX/$KEY $BI)
 if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as descriptors 10...
-  pkg=$1 f=$2 filter=$3 mode=$4 n=$5 d=$WEGC_REG/$1; shift 5; ctx=$(printf %s.apk: "$@") cfd= FDS=(10 11 12); [ $# -gt 0 ] || ctx=
+  # ARGS after these: the splits before it, "--", the shared libraries' part of the class loader context and their jars
+  pkg=$1 f=$2 filter=$3 mode=$4 n=$5 d=$WEGC_REG/$1 ctx= cfd= FDS=(10 11 12) cp=(); shift 5
+  while [ "$1" != -- ]; do ctx+=${ctx:+:}$1.apk cp+=("$d/$1.apk"); shift; done
+  ctx="PCL[$ctx]$2"; shift 2
   if [ -z "$IN" ]; then exec 10< $d/$f.apk 11<> $d/oat/$ISA/.tmp-$f.odex 12<> $d/oat/$ISA/.tmp-$f.vdex; fi
-  for c in "$@"; do i=$((10 + ${#FDS[@]})); [ -n "$IN" ] || eval "exec $i< $(printf %q "$d/$c.apk")"; FDS+=($i) cfd+=:$i; done
+  for c in "${cp[@]}" "$@"; do i=$((10 + ${#FDS[@]})); [ -n "$IN" ] || eval "exec $i< $(printf %q "$c")"; FDS+=($i) cfd+=:$i; done
   DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n --boot-image=$BI/boot.art --zip-fd=10 --zip-location=/data/app/$pkg/$f.apk
-    --oat-fd=11 --oat-location=/data/app/$pkg/oat/$ISA/$f.odex --output-vdex-fd=12 --class-loader-context="PCL[${ctx%:}]" --classpath-dir=/data/app/$pkg
+    --oat-fd=11 --oat-location=/data/app/$pkg/oat/$ISA/$f.odex --output-vdex-fd=12 --class-loader-context="$ctx" --classpath-dir=/data/app/$pkg
     ${cfd:+--class-loader-context-fds=${cfd#:}} --compiler-filter=$filter)
 elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   for j in ${BCP//:/ } ${FW//:/ }; do d+=(--dex-file=$j --dex-location=$j); done
