@@ -126,6 +126,7 @@ const Format kFormats[] = {
         {HAL_PIXEL_FORMAT_YCBCR_420_888, fourcc('N', 'V', '2', '1'), 1, Format::SEMI_VU},
         {HAL_PIXEL_FORMAT_YCRCB_420_SP, fourcc('N', 'V', '2', '1'), 1, Format::SEMI_VU},
         {kYcbcrP010, fourcc('P', '0', '1', '0'), 2, Format::SEMI_UV},
+        {WEGC_FORMAT_NV12, fourcc('N', 'V', '1', '2'), 1, Format::SEMI_UV},
         {HAL_PIXEL_FORMAT_YV12, fourcc('Y', 'V', '1', '2'), 1, Format::PLANAR},
 };
 const Format* formatOf(uint32_t f) {
@@ -591,6 +592,10 @@ private:
             case kYcbcrP010:
                 out[0].components = {c(C::Y, 6, 10)};
                 out[1].components = {c(C::CB, 6, 10), c(C::CR, 22, 10)};
+                break;
+            case WEGC_FORMAT_NV12:
+                out[0].components = {c(C::Y, 0, 8)};
+                out[1].components = {c(C::CB, 0, 8), c(C::CR, 8, 8)};
                 break;
             case HAL_PIXEL_FORMAT_YCBCR_420_888: case HAL_PIXEL_FORMAT_YCRCB_420_SP:
                 out[0].components = {c(C::Y, 0, 8)};

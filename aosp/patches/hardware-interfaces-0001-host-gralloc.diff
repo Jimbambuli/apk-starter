@@ -1,3 +1,15 @@
+diff --git a/drm/aidl/Android.bp b/drm/aidl/Android.bp
+index 4d64b76..36e96a5 100644
+--- a/drm/aidl/Android.bp
++++ b/drm/aidl/Android.bp
+@@ -14,6 +14,7 @@ cc_defaults {
+ 
+ aidl_interface {
+     name: "android.hardware.drm",
++    host_supported: true, // Weg C
+     vendor_available: true,
+     srcs: ["android/hardware/drm/*.aidl"],
+     stability: "vintf",
 diff --git a/graphics/allocator/aidl/Android.bp b/graphics/allocator/aidl/Android.bp
 index b2d53ab..348347b 100644
 --- a/graphics/allocator/aidl/Android.bp
@@ -30,3 +42,39 @@ index f4196b9..35228f0 100644
      vendor_available: true,
      export_include_dirs: ["implutils/include"],
      header_libs: [
+diff --git a/media/bufferpool/aidl/Android.bp b/media/bufferpool/aidl/Android.bp
+index 829971d..5ad6bf7 100644
+--- a/media/bufferpool/aidl/Android.bp
++++ b/media/bufferpool/aidl/Android.bp
+@@ -25,6 +25,7 @@ package {
+ aidl_interface {
+     name: "android.hardware.media.bufferpool2",
+     vendor_available: true,
++    host_supported: true, // Weg C
+     double_loadable: true,
+     srcs: ["android/hardware/media/bufferpool2/*.aidl"],
+     headers: [
+diff --git a/media/c2/aidl/Android.bp b/media/c2/aidl/Android.bp
+index c5ecacd..2fced8d 100644
+--- a/media/c2/aidl/Android.bp
++++ b/media/c2/aidl/Android.bp
+@@ -13,6 +13,7 @@ aidl_interface {
+     name: "android.hardware.media.c2",
+     min_sdk_version: "30",
+     vendor_available: true,
++    host_supported: true, // Weg C
+     double_loadable: true,
+     srcs: ["android/hardware/media/c2/*.aidl"],
+     headers: [
+diff --git a/tv/tuner/aidl/Android.bp b/tv/tuner/aidl/Android.bp
+index 03167fc..4b9e94e 100644
+--- a/tv/tuner/aidl/Android.bp
++++ b/tv/tuner/aidl/Android.bp
+@@ -9,6 +9,7 @@ package {
+ 
+ aidl_interface {
+     name: "android.hardware.tv.tuner",
++    host_supported: true, // Weg C
+     vendor_available: true,
+     srcs: ["android/hardware/tv/tuner/*.aidl"],
+     imports: [

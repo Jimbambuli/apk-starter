@@ -163,26 +163,6 @@ index 000000000..fdaf51ec5
 +int ASystemHealth_getGpuHeadroom(const AGpuHeadroomParams*, float*) { return ENOTSUP; }
 +int ASystemHealth_getCpuHeadroomMinIntervalMillis(int64_t*) { return ENOTSUP; }
 +int ASystemHealth_getGpuHeadroomMinIntervalMillis(int64_t*) { return ENOTSUP; }
-diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 88ba59076..56b270760 100644
---- a/core/jni/platform/linux/libandroid_runtime_export.txt
-+++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -19,6 +19,15 @@
-     # symbols needed for the JNI operations
-     JNI_OnLoad;
-     ANativeWindow*;
-+    # Weg C: the NDK's libandroid (frameworks/base/native/android, platform/host/ndk_host.cpp)
-+    ALooper_*;
-+    AAsset*;
-+    AConfiguration_*;
-+    ASensor*;
-+    AChoreographer*;
-+    APerformanceHint_*;
-+    AWorkDuration_*;
-+    ASessionCreationConfig_*;
-     # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
-     hwui_host_set_egl_display;
-     # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
 diff --git a/native/android/Android.bp b/native/android/Android.bp
 index 0baa5104e..fdc221afc 100644
 --- a/native/android/Android.bp

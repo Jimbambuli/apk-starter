@@ -126,6 +126,7 @@ struct Frame {
     std::shared_ptr<BufferData> data;
     std::shared_ptr<gui::BufferReleaseChannel::ProducerEndpoint> channel;
     std::shared_ptr<WlBuffer> wl;
+    sp<GraphicBuffer> drawn;   // of a YUV buffer the compositor does not take
     bool released = false;
 };
 
@@ -713,10 +714,23 @@ bool showLocked(Layer* l, Window* w, const Item& item, float lw, float lh, bool&
     const bool opaque = (s.flags & layer_state_t::eLayerOpaque) || format == PIXEL_FORMAT_RGBX_8888 || format == PIXEL_FORMAT_RGB_565;
     const bool fresh = l->committed != l->frame || !l->mapped;
     if (fresh) {
-        auto b = wlBuffer(l, l->frame->data->buffer, opaque);
+        sp<GraphicBuffer> g = l->frame->data->buffer;
+        const wegc_buffer* w = wegc_buffer_of(g->handle);
+        uint8_t full = 0;
+        uint8_t matrix = w ? wegc_buffer_yuv(w, static_cast<int32_t>(s.dataspace), &full) : 0;
+        if (matrix && !(w->dmabuf && wl()->takes(w->fourcc, w->modifier))) {
+            const float gw = static_cast<float>(g->getWidth()), gh = static_cast<float>(g->getHeight());
+            if (!l->frame->drawn)
+                l->frame->drawn = drawLayers({Drawn{.buffer = g, .corner = {vec2(0, 0), vec2(gw, 0), vec2(0, gh), vec2(gw, gh)}, .clip = FloatRect(0, 0, gw, gh),
+                                                    .source = FloatRect(0, 0, 1, 1), .opaque = true}}, static_cast<int32_t>(gw), static_cast<int32_t>(gh));
+            if (l->frame->drawn) g = l->frame->drawn;
+            matrix = full = 0;
+        }
+        wl()->yuv(l->surface, matrix, full);   // a compositor that cannot be told shows it as it thinks
+        auto b = wlBuffer(l, g, opaque);
         if (!b->b) return false;
         l->frame->wl = b;
-        if (b->copy) copyFrame(*b, *l->frame->data->buffer);
+        if (b->copy) copyFrame(*b, *g);
         wl()->attach(l->surface, b->b);
         b->busy = true;
         if (l->damageAll || l->damage.isEmpty()) {

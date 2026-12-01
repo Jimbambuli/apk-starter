@@ -4,7 +4,7 @@
 # pattern: four colored quadrants red/green/blue/white around a moving testsrc box; sine tones) in the app's shared
 # storage. Checks: decoded frames bit-exact against ffmpeg (SHA-256 of all I420 frames: H.264 with B-frames, VP9;
 # software and VA-API decoders, sync and callback mode), the remuxed and the encoded mp4 (ffprobe, decode), the
-# pattern's colors read back from the Surface (renderer log) and in a compositor screenshot, and the sound of
+# pattern's colors read back from MediaPlayer's Surface (renderer log) and in a compositor screenshot of MediaCodec's, and the sound of
 # MediaPlayer (520 Hz) and of the MediaCodec + AudioTrack player (780 Hz).
 # usage: media.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{app.log,summary.txt,shot.png,out.raw}
 #   MEDIA_PERF=1: also 1080p60 files (10 s H.264 and VP9) for the VA-API vs software measurement (perf lines in app.log)
@@ -30,7 +30,7 @@ if [ -n "$MEDIA_PERF" ]; then
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p $M/perf-avc.mp4
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 6M -pix_fmt yuv420p $M/perf-vp9.webm
 fi
-ref() { ffmpeg -hide_banner -loglevel error -noautorotate -i $1 -map 0:v:0 -f rawvideo -pix_fmt yuv420p - | sha256sum | cut -c1-64; }
+ref() { ffmpeg -hide_banner -loglevel error -noautorotate -i $1 -map 0:v:0 -fps_mode passthrough -f rawvideo -pix_fmt yuv420p - | sha256sum | cut -c1-64; }
 REF_AVC=$(ref $M/quad.mp4) REF_VP9=$(ref $M/quad.webm)
 cat > $O/inner.sh <<IN
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg XDG_DATA_HOME=$O/home/.local/share XDG_CACHE_HOME=$O/home/.cache
@@ -112,7 +112,7 @@ grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC"
   && grep -q "MEDIA async c2.wegc.avc.decoder frames 90 eos true sha256 $REF_AVC" $AL \
   && grep -q 'MEDIA audio c2.wegc.aac.decoder rate 48000 channels 1 samples 1[45][0-9][0-9][0-9][0-9] zero-crossings/s 10[0-9][0-9]' $AL \
   && grep -q "REMUX h264,90,* aac,[0-9]*,* *sha $REF_AVC" $O/files.txt \
-  && grep -q "ENC h264,30,* aac,[0-9]" $O/files.txt \
+  && grep -q "ENC .*h264,30" $O/files.txt && grep -q "ENC .*aac,[0-9]" $O/files.txt \
   && grep -q 'IN sw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt \
   && { ! grep -q 'codec c2.wegc.hevc.encoder' $AL || grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && { ! grep -q 'codec c2.wegc.vaapi.hevc.encoder' $AL || grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
@@ -121,7 +121,6 @@ grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC"
   && pic 'MEDIA surface c2.wegc.[a-z.]*avc.decoder frames 90' $AL \
   && pic 'MEDIA surface c2.wegc.avc.decoder frames 90' $AL \
   && pic 'MEDIA surface c2.wegc.[a-z.]*vp9.decoder frames 90' $AL \
-  && pic 'render frame [0-9]* [0-9x]* software ' $AL \
   && grep -q 'MEDIA player completed true' $AL \
   && grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL \
   && pic 'READBACK ok [1-9][0-9]* bad 0' $O/check.txt \

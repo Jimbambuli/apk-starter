@@ -603,6 +603,12 @@ template <typename T> bool dmabuf_attribs(EGLClientBuffer buffer, const T* in, T
         put(kPlane[i][3], static_cast<T>(w->modifier & 0xffffffff));
         put(kPlane[i][4], static_cast<T>(w->modifier >> 32));
     }
+    uint8_t full = 0;
+    const uint8_t matrix = wegc_buffer_yuv(w, wegc_buffer_dataspace(b->handle), &full);
+    if (matrix) {
+        put(EGL_YUV_COLOR_SPACE_HINT_EXT, matrix == 1 ? EGL_ITU_REC601_EXT : matrix == 2 ? EGL_ITU_REC709_EXT : EGL_ITU_REC2020_EXT);
+        put(EGL_SAMPLE_RANGE_HINT_EXT, full ? EGL_YUV_FULL_RANGE_EXT : EGL_YUV_NARROW_RANGE_EXT);
+    }
     *out = EGL_NONE;
     return true;
 }
@@ -788,14 +794,14 @@ EGLClientBuffer eglGetNativeClientBufferANDROID(const AHardwareBuffer* buffer) {
 EGLImage eglCreateImage(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLAttrib* attribs) {
     REAL(eglCreateImage);
     if (target != EGL_NATIVE_BUFFER_ANDROID) return real(dpy, ctx, target, buffer, attribs);
-    EGLAttrib a[40];
+    EGLAttrib a[48];
     if (!dmabuf_attribs(buffer, attribs, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE;
     return real(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, a);
 }
 EGLImageKHR eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLint* attribs) {
     REAL(eglCreateImageKHR);
     if (target != EGL_NATIVE_BUFFER_ANDROID) return real(dpy, ctx, target, buffer, attribs);
-    EGLint a[40];
+    EGLint a[48];
     if (!dmabuf_attribs(buffer, attribs, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE_KHR;
     return real(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, a);
 }

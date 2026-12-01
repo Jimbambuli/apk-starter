@@ -9,7 +9,7 @@ cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse) -L$D -o $D/libwegc
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -L$D -o $D/libwegc_player.so $S/jni/player_jni.c -lwegc_audiosys $(pkg-config --libs libpulse $AV) -lpthread -ldl
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -o $D/libsoundpool.so $S/jni/soundpool.c $(pkg-config --libs libpulse $AV) -lpthread
 cc -O2 -shared -fPIC -Wall $J $NW $(pkg-config --cflags $AV libva libdrm egl glesv2) -Wl,-soname,libwegc_media.so -o $D/libwegc_media.so \
-  $S/jni/media_c2.c $S/jni/media_render.c $S/jni/media_jni.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl
+  $S/jni/media_codec.c $S/jni/media_render.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl
 CI="$NW -D__ANDROID_API__=10000 -I$I/cinc -I$I/camera -I$I/camera_private"
 cc -O2 -fPIC -w $CI -c -o camera_metadata.o $S/jni/camera_metadata.c
 cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags libpipewire-0.3) -D_GNU_SOURCE -o $D/libwegc_camsvc.so \

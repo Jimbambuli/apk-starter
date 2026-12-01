@@ -132,7 +132,7 @@ public final class D {
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
-    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media), when an app first uses one (called by audio_sys.c). */
+    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright), when an app first uses one (called by audio_sys.c). */
     static void load(String lib) {
         long t = System.nanoTime();
         System.loadLibrary(lib);

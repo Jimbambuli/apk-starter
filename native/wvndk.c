@@ -195,22 +195,6 @@ int android_getaddrinfofornetwork(uint64_t network, const char *node, const char
 int android_setsocknetwork(uint64_t network, int fd) { (void)network; (void)fd; return 0; }
 
 
-/* libmediandk: DRM as on a device without a DRM plugin: no scheme is supported, so there is never an object, and every
- * call on none is AMEDIA_ERROR_INVALID_OBJECT (AOSP frameworks/av/media/ndk NdkMediaDrm.cpp, NdkMediaCrypto.cpp) */
-_Bool AMediaDrm_isCryptoSchemeSupported(const uint8_t *uuid, const char *mime) { return 0; }
-void *AMediaDrm_createByUUID(const uint8_t *uuid) { return NULL; }
-void AMediaDrm_release(void *drm) {}
-#define DRM(n) int AMediaDrm_##n(void *drm) { return -10003; }
-DRM(setOnEventListener) DRM(setOnExpirationUpdateListener) DRM(setOnKeysChangeListener) DRM(openSession) DRM(closeSession)
-DRM(getKeyRequest) DRM(getKeyRequestWithDefaultUrlAndType) DRM(provideKeyResponse) DRM(restoreKeys) DRM(removeKeys)
-DRM(queryKeyStatus) DRM(getProvisionRequest) DRM(provideProvisionResponse) DRM(getSecureStops) DRM(releaseSecureStops)
-DRM(getPropertyString) DRM(getPropertyByteArray) DRM(setPropertyString) DRM(setPropertyByteArray) DRM(encrypt) DRM(decrypt)
-DRM(sign) DRM(verify)
-_Bool AMediaCrypto_isCryptoSchemeSupported(const uint8_t *uuid) { return 0; }
-_Bool AMediaCrypto_requiresSecureDecoderComponent(const char *mime) { return 0; }
-void *AMediaCrypto_new(const uint8_t *uuid, const void *init, size_t size) { return NULL; }
-void AMediaCrypto_delete(void *crypto) {}
-
 /* System properties for bionic code: libc_bio keeps them in-process and only knows what the host side publishes
  * (btl_system_property_set, as ATL's SystemProperties does). On a device init loads build.prop for every process;
  * here the same file (/system/build.prop of our sysroot), limited to what native code asks for (libc_bio holds 64):

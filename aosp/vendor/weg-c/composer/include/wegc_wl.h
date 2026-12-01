@@ -18,6 +18,8 @@ typedef struct wegc_planes {
     uint32_t offset[4], pitch[4];
 } wegc_planes;
 
+enum { WEGC_YUV_601 = 1, WEGC_YUV_709, WEGC_YUV_2020 };
+
 typedef struct wegc_place {       // how a buffer is shown
     float sx, sy, sw, sh;         // part of the buffer (after its transform), sw 0: all of it
     int32_t w, h;                 // logical size
@@ -49,6 +51,8 @@ typedef struct wegc_wl {
     void (*place)(struct wegc_surface*, const wegc_place*);
     void (*frame)(struct wegc_surface*, void (*done)(void*), void* data);   // once, with the next commit
     void (*commit)(struct wegc_surface*, uint8_t drawn);
+    // how the buffers of the next commit are YUV: WEGC_YUV_*, 0: they are RGB; 0: the compositor cannot be told
+    uint8_t (*yuv)(struct wegc_surface*, uint8_t matrix, uint8_t full_range);
 } wegc_wl;
 
 // of libwlwin

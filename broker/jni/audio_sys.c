@@ -1,7 +1,7 @@
 /*
  * What every app process has of android.media before it plays or decodes anything: AudioSystem's answers, and the entry
- * points of the classes whose natives are in libraries of their own (libwegc_audio, libwegc_player, libwegc_media: libpulse,
- * FFmpeg), loaded when the app first uses one, as the camera's (libwegc_camera). Loading replaces these natives.
+ * points of the classes whose natives are in libraries of their own (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright: libpulse,
+ * FFmpeg, AOSP's media stack), loaded when the app first uses one, as the camera's (libwegc_camera). Loading replaces these natives.
  */
 #include <jni.h>
 #include <stdint.h>
@@ -168,11 +168,15 @@ static void mr_init(JNIEnv *e, jclass c) {
 static void init(JNIEnv *e, jclass c, const char *lib) {
     if (load(e, lib)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
 }
-static void media_init(JNIEnv *e, jclass c) { init(e, c, "wegc_media"); }
+/* the codec classes: AOSP's media_jni (libwegc_stagefright) on the codec layer (libwegc_media) */
+static jboolean load_media(JNIEnv *e) { return load(e, "wegc_media") && load(e, "wegc_stagefright"); }
+static void media_init(JNIEnv *e, jclass c) {
+    if (load_media(e)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
+}
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
 #define SETUP_MUXER "(Ljava/io/FileDescriptor;I)J"
 static jlong mx_setup(JNIEnv *e, jclass c, jobject fd, jint format) {
-    return load(e, "wegc_media") ? (*e)->CallStaticLongMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeSetup", SETUP_MUXER), fd, format) : 0;
+    return load_media(e) ? (*e)->CallStaticLongMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeSetup", SETUP_MUXER), fd, format) : 0;
 }
 /* AudioTrack and AudioRecord: what can come before there is a stream */
 #define SETUP_TRACK "(Ljava/lang/Object;Ljava/lang/Object;[IIIIII[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;)I"
@@ -292,6 +296,12 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/MediaCodecList", codec_methods, 1);
     reg(e, "android/media/MediaCodec", codec_methods, 1);
     reg(e, "android/media/MediaExtractor", codec_methods, 1);
+    reg(e, "android/media/MediaMetadataRetriever", codec_methods, 1);
+    reg(e, "android/media/MediaHTTPConnection", codec_methods, 1);
+    reg(e, "android/media/MediaCodecInfo$AudioCapabilities$AudioCapsNativeImpl", codec_methods, 1);
+    reg(e, "android/media/MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl", codec_methods, 1);
+    reg(e, "android/media/MediaCodecInfo$EncoderCapabilities$EncoderCapsNativeImpl", codec_methods, 1);
+    reg(e, "android/media/MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl", codec_methods, 1);
     reg(e, "android/media/MediaMuxer", muxer_methods, 1);
     reg(e, "android/media/MediaDrm", drm_methods, sizeof drm_methods / sizeof *drm_methods);
     reg(e, "android/media/MediaCrypto", crypto_methods, sizeof crypto_methods / sizeof *crypto_methods);
