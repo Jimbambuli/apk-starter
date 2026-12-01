@@ -29,7 +29,7 @@ $F -f lavfi -i "$Q" -f lavfi -i "sine=f=780:r=48000:d=3" -c:v libx264 -bf 0 -pix
 # damaged ones: bytes changed, cut off, sizes that are too large (the same every time)
 $F -f lavfi -i "sine=f=440:r=44100:d=2" -c:a libvorbis $O/a.ogg; $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.mp3; $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.flac
 $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.wav; $F -f lavfi -i "sine=f=440:r=44100:d=2" -c:a aac $O/a.aac; $F -i $M/quad.mp4 -c:v copy -c:a copy -f mpegts $O/a.ts
-mkdir -p $M/broken; python3 -I $(dirname $0)/mediatest/broken.py $M/broken $M/quad.mp4 $M/quad.webm $O/a.ogg $O/a.mp3 $O/a.flac $O/a.wav $O/a.aac $O/a.ts
+mkdir -p $M/broken; python3 -I $(dirname $0)/mediabroken.py $M/broken $M/quad.mp4 $M/quad.webm $O/a.ogg $O/a.mp3 $O/a.flac $O/a.wav $O/a.aac $O/a.ts
 if [ -n "$MEDIA_PERF" ]; then
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p $M/perf-avc.mp4
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 6M -pix_fmt yuv420p $M/perf-vp9.webm
