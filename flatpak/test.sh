@@ -2,7 +2,7 @@
 # test.sh TREE OUTDIR CASE... : the installed Flatpak (FP_REF) on the test scripts of the tree (host side: appdrive,
 #   notifyd, KWin); every app runs in the Flatpak's portal sub-sandboxes. TREE: the tree the Flatpak was built from.
 #   calc     Calculator You (FP_CALC_APK), window and first frame on the GPU path
-#   wiki     WebView test app on https://en.wikipedia.org/ (A2's demo): load, scroll, link, search; isolated renderer
+#   wiki     WebView test app on https://www.mediawiki.org/ (Wikipedia pushes its donation banner in late; the link is then elsewhere): load, scroll, link, search; isolated renderer
 #   notify   org.wegc.hello: typing, click, notification and its click (as bau's app smoke)
 #   arm64    org.wegc.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
 #   sound    broker/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
@@ -27,7 +27,7 @@ CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }
 for c in "$@"; do case $c in
   calc) bash $G/gui.sh $T $O/calc $CALC com.marktka.calculatorYou 10200 "" > $O/calc.txt 2>&1; res $? calc;;
-  wiki) WEGC_WEBVIEW=1 WEGC_AM_URL=https://en.wikipedia.org/ bash $G/gui.sh $T $O/wiki $T/broker/web.apk org.wegc.web 10123 "" \
+  wiki) WEGC_WEBVIEW=1 WEGC_AM_URL=https://www.mediawiki.org/ bash $G/gui.sh $T $O/wiki $T/broker/web.apk org.wegc.web 10123 "" \
       "waitlog:WEB TARGET link" shot:loaded "scroll:6=>WEB scroll" "scroll:-12" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>WEB page_finished" wait:2 \
       shot:article "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:android=>INPUT android" shot:typed > $O/wiki.txt 2>&1 \
       && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/wiki/broker.log; res $? wiki;;

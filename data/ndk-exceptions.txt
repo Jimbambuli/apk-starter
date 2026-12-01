@@ -1,7 +1,7 @@
 # NDK names that x86_64 code of apps does not find (broker/ndk.sh ndk), and why. Compared on every run: a new gap fails, an entry that is
 # no gap any more too.
 # Found, but stand-ins that only answer "no" (native/wvndk.c; not gaps, so not below):
-# AMediaDrm and AMediaCrypto (no DRM), android_setsocknetwork.
+# AMediaDrm and AMediaCrypto (no DRM; aosp/vendor/weg-c/media/NoDrm.cpp), android_setsocknetwork.
 
 [not built yet: camera, MIDI, neural networks, OBB mounts, network selection (F2f)]
 missing amidi: AMidiDevice_fromJava AMidiDevice_getDefaultProtocol AMidiDevice_getNumInputPorts AMidiDevice_getNumOutputPorts AMidiDevice_getType AMidiDevice_release AMidiInputPort_close AMidiInputPort_open AMidiInputPort_send AMidiInputPort_sendFlush AMidiInputPort_sendWithTimestamp AMidiOutputPort_close AMidiOutputPort_open AMidiOutputPort_receive
