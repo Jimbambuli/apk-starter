@@ -107,7 +107,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O.txt)"; cat $O.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-gl       # GLSurfaceView (SurfaceView as wl_subsurface, framework EGL10/GLES20 on Mesa)
   if WEGC_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk org.wegc.hello 10123 "" \
-      "click:GL=>HELLO gl frame 30 pixel 0,121,255" > $O.txt 2>&1
+      "click:GL=>HELLO gl frame 30 pixel 0,121,255" "waitlog:HELLO gl moved window (\d+x\d+) then \1" shot:moved > $O.txt 2>&1 && grep -q 'SURFACE .* cropped to' $O/app.log
   then echo "gl       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gl       FAILED ($O.txt)"; cat $O.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-arm64    # the same app installed with --abi arm64-v8a: its arm64 library through Digitalis
   # ... and its Vulkan test on a SurfaceView (NDK Vulkan from arm64 code: Berberis proxy -> libwegc_vulkan -> Mesa)

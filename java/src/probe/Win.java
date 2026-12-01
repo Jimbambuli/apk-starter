@@ -32,7 +32,7 @@ public final class Win {
     static native void nUnmap(int id);          // GPU path: hide popup/subsurface, keep its wl_surface (EGL window)
     static native void nGpuWindow(int id, int lw, int lh); // GPU path: logical size (viewport), vsync source
     static native int nSurfaceChild(int id, int parentId, int x, int y, boolean below); // SurfaceView content (SurfaceLayer)
-    static native void nSurfaceChildSize(int id, int lw, int lh);
+    static native boolean nSurfaceChildSize(int id, int lw, int lh, int sx, int sy, int sw, int sh);   // false: cannot be cropped
     static native int[] nStats();               // vsyncs, by frame callback, by fallback timer, refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
