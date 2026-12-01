@@ -55,7 +55,7 @@ android.view.cts.TextureViewTest#testSamplingWithTransform
 android.view.cts.TextureViewTest#testTransformScale
 
 [the test's setup wants shell commands (UiAutomation), which our instrumentation has not]
-android.view.cts.PixelCopyTest#null
+loading:android.view.cts.PixelCopyTest
 
 [what the desktop's Vulkan driver has (VK_KHR_performance_query); features android.hardware.vulkan.* are not declared]
 android.graphics.cts.VulkanFeaturesTest#testVulkanBlockedExtensions
