@@ -1,0 +1,30 @@
+#!/bin/bash
+# Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
+# activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends.
+# usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
+chk() { if eval "$2"; then echo "ok   $S $1" >> $O/summary.txt; else echo "FAIL $S $1" >> $O/summary.txt; ok=1; fi; }
+for S in ${SCALES:-1 1.5 2}; do
+  G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt
+  WEGC_SCALE=$S WEGC_W=2560 WEGC_H=1600 WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" \
+    "waitlog:WINT create Main" "clickcolor:aa0000=>WINT click dialog" "clickcolor:ff8800=>WINT click in dialog" \
+    "clickcolor:00aa00=>WINT click popup" "clickcolor:88ff00=>WINT click in popup" \
+    "clickcolor:0000aa=>WINT click asks" wait:1 color:142952=2 shot:asks "clickcolor:ff00ff=>WINT click in asks" \
+    "clickcolor:00aaaa=>WINT click floats" wait:1 shot:floats "clickcolor:00ff88=>WINT click in floats" \
+    "clickcolor:aa00aa=>WINT click over" wait:1 color:3366cc=3 shot:over "clickcolor:8800ff=>WINT click in over" "clickcolor:88ff00=>WINT click in popup" \
+    "clickcolor:663300=>WINT click end over" wait:1 edge:420 wait:1 \
+    "clickcolor:557733=>WINT click later" wait:6 shot:later "clickcolor:8800ff=>WINT click in over" "clickcolor:88ff00=>WINT click in popup" "clickcolor:663300=>WINT click end over" > $O/gui-$S.txt 2>&1
+  chk "dialog with a shadow: the click meets what is shown" "grep -q 'WINT click in dialog' $L"
+  chk "dialog has surface insets" "grep -qE 'WIN .*type=2 .* as wl_subsurface at .* insets [1-9]' $L"
+  chk "panel with a shadow" "grep -q 'WINT click in popup' $L"
+  chk "translucent activity with a dialog: the one below, dimmed once" "grep -q 'PASS color:142952' $D && grep -q 'WINT click in asks' $L"
+  chk "dialog-themed activity" "grep -q 'WINT click in floats' $L"
+  chk "translucent activity: the one below, its own panel" "grep -q 'PASS color:3366cc' $D && [ \$(grep -c 'WINT click in popup' $L) -ge 2 ]"
+  chk "no window of their own" "[ \$(grep -cE 'WIN add .*toplevel.*(Asks|Floats|Over)' $L) = 0 ]"
+  chk "the one below finishes: the translucent one goes on in a window" "[ \$(grep -c 'WINT click end over' $L) = 2 ] && [ \$(grep -c 'WINT click in popup' $L) = 3 ]"
+  chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
+  chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+done
+cat $O/summary.txt; exit $ok
