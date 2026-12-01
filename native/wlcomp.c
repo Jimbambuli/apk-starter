@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "alpha-modifier-v1-client-protocol.h"
+#include "color-representation-v1-client-protocol.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "vsync.h"
@@ -27,6 +28,7 @@ struct fmt { uint32_t fourcc; uint64_t mod; };
 struct wegc_wl_buffer { struct wl_buffer *b; void (*released)(void *); void *data; };
 struct wegc_surface {
     struct wl_surface *s, *w;                  // w: wrapper on our queue
+    struct wp_color_representation_surface_v1 *cr; uint8_t yuv, full;
     struct wl_subsurface *sub; struct wp_viewport *vp; struct wp_alpha_modifier_surface_v1 *am;
     struct wl_callback *cb; void (*done)(void *); void *data;
     uint8_t window;                            // the window layer's: its wl_surface and viewport
@@ -38,6 +40,7 @@ static struct wl_display *dpy;
 static struct wl_event_queue *queue;
 static struct wl_compositor *comp; static struct wl_subcompositor *subcomp;
 static struct wl_shm *shm; static struct wp_viewporter *vpman;
+static struct wp_color_representation_manager_v1 *crman; static uint32_t cr_sets[16]; static int32_t ncr;   // coefficients << 8 | range
 static struct wp_alpha_modifier_v1 *aman; static struct zwp_linux_dmabuf_v1 *dma;
 static struct fmt *fmts; static size_t nfmts;
 static uint32_t shm_fmts[64]; static int32_t nshm;
@@ -86,12 +89,21 @@ static void fb_flags(void *d, struct zwp_linux_dmabuf_feedback_v1 *f, uint32_t f
 static const struct zwp_linux_dmabuf_feedback_v1_listener fb_l = {fb_done, fb_table, fb_main, fb_tranche_done, fb_target, fb_formats, fb_flags};
 
 void wlcomp_shm_format(uint32_t f) { if (nshm < 64) shm_fmts[nshm++] = f; }
+static void cr_alpha(void *d, struct wp_color_representation_manager_v1 *m, uint32_t a) { (void)d; (void)m; (void)a; }
+static void cr_set(void *d, struct wp_color_representation_manager_v1 *m, uint32_t coefficients, uint32_t range) {
+    (void)d; (void)m; if (ncr < 16) cr_sets[ncr++] = coefficients << 8 | range;
+}
+static void cr_done(void *d, struct wp_color_representation_manager_v1 *m) { (void)d; (void)m; }
+static const struct wp_color_representation_manager_v1_listener cr_l = {cr_alpha, cr_set, cr_done};
 uint8_t wlcomp_global(struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v) {
     if (!strcmp(ifc, "zwp_linux_dmabuf_v1") && v >= 3) {
         dma = wl_registry_bind(r, name, &zwp_linux_dmabuf_v1_interface, v < 4 ? v : 4);
         zwp_linux_dmabuf_v1_add_listener(dma, &dma_l, NULL);
     } else if (!strcmp(ifc, "wp_alpha_modifier_v1")) aman = wl_registry_bind(r, name, &wp_alpha_modifier_v1_interface, 1);
-    else return 0;
+    else if (!strcmp(ifc, "wp_color_representation_manager_v1")) {
+        crman = wl_registry_bind(r, name, &wp_color_representation_manager_v1_interface, 1);
+        wp_color_representation_manager_v1_add_listener(crman, &cr_l, NULL);
+    } else return 0;
     return 1;
 }
 static void *on_queue(void *proxy) {
@@ -245,6 +257,7 @@ static void surface_free(struct wegc_surface *x) {
     vsync_forget(x->s);
     if (x->cb) wl_callback_destroy(x->cb);
     if (x->am) wp_alpha_modifier_surface_v1_destroy(x->am);
+    if (x->cr) wp_color_representation_surface_v1_destroy(x->cr);
     if (!x->window) {
         if (x->vp) wp_viewport_destroy(x->vp);
         wl_subsurface_destroy(x->sub);
@@ -302,8 +315,24 @@ static void commit(struct wegc_surface *x, uint8_t drawn) {
     if (drawn) wegc_vsync_drawn(x->s);
 }
 
+static uint8_t yuv(struct wegc_surface *x, uint8_t matrix, uint8_t full) {
+    static const uint8_t coefficients[] = {0, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020};
+    if (matrix == x->yuv && full == x->full) return 1;
+    const uint32_t range = full ? WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL : WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED;
+    int32_t i = 0;
+    while (matrix && i < ncr && cr_sets[i] != ((uint32_t)coefficients[matrix] << 8 | range)) i++;
+    uint8_t ok = !matrix || (crman && i < ncr);
+    if (!ok) matrix = full = 0;
+    if (x->cr && !matrix) { wp_color_representation_surface_v1_destroy(x->cr); x->cr = NULL; }   // for RGB buffers it must be unset
+    if (matrix) {
+        if (!x->cr) x->cr = wp_color_representation_manager_v1_get_surface(crman, x->s);
+        wp_color_representation_surface_v1_set_coefficients_and_range(x->cr, coefficients[matrix], range);
+    }
+    x->yuv = matrix; x->full = full;
+    return ok;
+}
 API const wegc_wl *wegc_wl_open(void) {
     static const wegc_wl w = {wait_, dispatch_, flush_, takes, dmabuf, shm_, color, buffer_free, window, child, surface_free, native,
-                              position, stack, attach, damage, place, frame, commit};
+                              position, stack, attach, damage, place, frame, commit, yuv};
     return dpy ? &w : NULL;
 }

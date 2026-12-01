@@ -1,35 +1,72 @@
-diff --git a/media/libmedia/Android.bp b/media/libmedia/Android.bp
-index 3208ae0..f5b2824 100644
---- a/media/libmedia/Android.bp
-+++ b/media/libmedia/Android.bp
-@@ -504,3 +504,9 @@ cc_library_static {
-         "com.android.media",
+diff --git a/media/libmediametrics/Android.bp b/media/libmediametrics/Android.bp
+index 3dc4587..dc4abf9 100644
+--- a/media/libmediametrics/Android.bp
++++ b/media/libmediametrics/Android.bp
+@@ -73,6 +73,7 @@ cc_library {
+ 
+ aidl_interface {
+     name: "mediametricsservice-aidl",
++    host_supported: true, // Weg C
+     unstable: true,
+     local_include_dir: "aidl",
+     vendor_available: true,
+diff --git a/media/module/aidlpersistentsurface/Android.bp b/media/module/aidlpersistentsurface/Android.bp
+index 8b273f3..f58523f 100644
+--- a/media/module/aidlpersistentsurface/Android.bp
++++ b/media/module/aidlpersistentsurface/Android.bp
+@@ -1,5 +1,6 @@
+ aidl_interface {
+     name: "graphicbuffersource-aidl",
++    host_supported: true, // Weg C
+     unstable: true,
+     local_include_dir: "aidl",
+     min_sdk_version: "29",
+diff --git a/media/module/codecs/flac/dec/Android.bp b/media/module/codecs/flac/dec/Android.bp
+index 83fcc01..8e1e9c4 100644
+--- a/media/module/codecs/flac/dec/Android.bp
++++ b/media/module/codecs/flac/dec/Android.bp
+@@ -64,6 +64,11 @@ cc_library {
      ],
- }
-+
-+// Weg C: libmediandk_image_host
-+filegroup {
-+    name: "libmedia_ndk_media_format_priv",
-+    srcs: ["NdkMediaFormatPriv.cpp"],
-+}
+ 
+     target: {
++        host: {
++            sanitize: {
++                cfi: false, // Weg C: no such runtime on the host
++            },
++        },
+         darwin: {
+             enabled: false,
+         },
+diff --git a/media/module/extractors/Android.bp b/media/module/extractors/Android.bp
+index cbaabe3..1687583 100644
+--- a/media/module/extractors/Android.bp
++++ b/media/module/extractors/Android.bp
+@@ -56,6 +56,9 @@ cc_defaults {
+             ],
+         },
+         host: {
++            sanitize: {
++                cfi: false, // Weg C: no such runtime on the host
++            },
+             static_libs: [
+                 "libutils",
+                 "libmediandk_format",
 diff --git a/media/ndk/Android.bp b/media/ndk/Android.bp
-index b3a2276..8eabb78 100644
+index b3a2276..149bdae 100644
 --- a/media/ndk/Android.bp
 +++ b/media/ndk/Android.bp
-@@ -275,3 +275,30 @@ cc_library_static {
+@@ -275,3 +275,28 @@ cc_library_static {
          "com.android.media.swcodec",
      ],
  }
 +
-+// Weg C: AImage, AImageReader and AMediaFormat for the host libandroid_runtime (libgui is there)
++// Weg C: AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there)
 +cc_library_host_static {
 +    name: "libmediandk_image_host",
 +    defaults: ["libgui_host_defaults"],
 +    srcs: [
 +        "NdkImage.cpp",
 +        "NdkImageReader.cpp",
-+        "NdkMediaFormat.cpp",
-+        ":libmedia_ndk_media_format_priv",
 +    ],
 +    include_dirs: [
 +        "frameworks/av/media/module/foundation/include",
@@ -47,3 +84,15 @@ index b3a2276..8eabb78 100644
 +        "libstagefright_foundation",
 +    ],
 +}
+diff --git a/services/mediaresourcemanager/Android.bp b/services/mediaresourcemanager/Android.bp
+index 9509ccb..f40baed 100644
+--- a/services/mediaresourcemanager/Android.bp
++++ b/services/mediaresourcemanager/Android.bp
+@@ -37,6 +37,7 @@ filegroup {
+ 
+ aidl_interface {
+     name: "resourcemanager_aidl_interface",
++    host_supported: true, // Weg C
+     unstable: true,
+     local_include_dir: "aidl",
+     srcs: [

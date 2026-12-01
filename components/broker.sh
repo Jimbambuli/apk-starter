@@ -23,7 +23,7 @@ SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
 PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
-keytext() { hashfiles broker tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
+keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
   (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
@@ -63,13 +63,13 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
   # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
-  # codec side of app processes: MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives (FFmpeg, VA-API), output to
+  # codec layer of app processes (FFmpeg, VA-API) under AOSP's media stack (libwegc_stagefright); picture of MediaPlayer to
   # the window layer's Surfaces (EGL/GLES, dmabuf import); ANativeWindow from AOSP's nativewindow headers
   local NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)="
   NW="$NW -I$X/frameworks/native/libs/nativewindow/include -I$X/frameworks/native/libs/nativebase/include -I$X/system/core/libcutils/include"
   NW="$NW -I$X/system/core/libsystem/include -I$X/frameworks/native/libs/arect/include"
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
-    -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_c2.c $R/broker/jni/media_render.c $R/broker/jni/media_jni.c \
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW -I$R/aosp/vendor/weg-c/media/include $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
+    -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_codec.c $R/broker/jni/media_render.c \
     $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
@@ -97,14 +97,14 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
-  cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/aosp/vendor/weg-c/media/include/wegc_codec.h $FS/jni/; cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
     cp -rL ${d#*:} $FS/inc/${d%%:*}; done
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
-  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_media
+  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_stagefright
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only
