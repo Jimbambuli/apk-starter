@@ -1,14 +1,12 @@
 // spawn SOCK|- CTL|- CMD... : (box.sh) runs CMD (bwrap, flatpak-spawn) with an O_PATH descriptor of SOCK on fd 5 (the broker
 // socket of the app's uid: /run/wegc/broker.sock -> /proc/self/fd/5 in its sandbox) and, for an app's zygote, its control
 // connection to CTL on fd 6 (-: neither, a tool). CMD dies with the broker thread that started it (as apps with system_server; bwrap's
-// --die-with-parent does not reach this outer process) and has none of the broker's capabilities (CAP_BLOCK_SUSPEND for
-// EventHub, ambient), as zygote drops system_server's.
+// --die-with-parent does not reach this outer process).
 // spawn SOCK|- CTL|- --retry CMD... : (box-flatpak.sh) CMD is a flatpak-spawn whose sandbox says on fd 200 that it began; one that
 // fails before that is tried again: `flatpak run` can fail while other instances are being set up ("Extension
 // org.freedesktop.Platform.GL.default has invalid merge-dirs", flatpak 1.16.6), and the portal only passes the failure on.
 #define _GNU_SOURCE
 #include <fcntl.h>
-#include <linux/capability.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -16,7 +14,6 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -56,11 +53,6 @@ static int32_t run(char** cmd) {
 int main(int argc, char** argv) {
     if (argc < 4) { fprintf(stderr, "usage: spawn SOCK|- CTL|- CMD...\n"); return 2; }
     prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
-    prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
-    struct __user_cap_header_struct h = {_LINUX_CAPABILITY_VERSION_3, 0};
-    struct __user_cap_data_struct d[2];
-    memset(d, 0, sizeof d);
-    if (syscall(SYS_capset, &h, d) != 0) return fail("capset");
     if (argv[1][0] == '-') return run(argv + 3);
     int32_t s = -1, p = open(argv[1], O_PATH | O_CLOEXEC);
     if (p < 0) return fail(argv[1]);
