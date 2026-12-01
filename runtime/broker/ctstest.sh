@@ -5,8 +5,12 @@ mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   case $apk in ''|\#*) continue;; esac
   [ -n "$ONLY" ] && [[ " $ONLY " != *" $apk "* ]] && continue
+  # only an APK: what the next one's tests are about
+  [ -z "$runner" ] && { $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
   p=${runner%%/*}; $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
   for m in CAMERA RECORD_AUDIO; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done
+  # the media files of the package, as its AndroidTest.xml pushes them (bau --cts)
+  for d in ${WEGC_CTS_MEDIA:+$WEGC_CTS_MEDIA/$apk-*/}; do [ -d $d ] && mkdir -p $O/run/wegc/run/storage/test && cp -r --reflink=auto $d $O/run/wegc/run/storage/test/; done
   n=0
   for t in $tests; do n=$((n + 1)); f=$O/$apk-$n.txt
     # a crash ends a run: the rest of the class again, without what has been

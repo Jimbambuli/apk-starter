@@ -151,7 +151,7 @@ index 03f4f39..8ceb598 100644
 +    ],
 +}
 diff --git a/libs/nativewindow/Android.bp b/libs/nativewindow/Android.bp
-index a8a86ba..bcace9b 100644
+index a8a86ba..8a36c2f 100644
 --- a/libs/nativewindow/Android.bp
 +++ b/libs/nativewindow/Android.bp
 @@ -71,6 +71,7 @@ ndk_library {
@@ -162,14 +162,16 @@ index a8a86ba..bcace9b 100644
      llndk: {
          symbol_file: "libnativewindow.map.txt",
          unversioned: true,
-@@ -133,6 +134,15 @@ cc_library {
+@@ -133,6 +134,17 @@ cc_library {
          symbol_file: "libnativewindow.map.txt",
          versions: ["29"],
      },
 +
 +    target: {
 +        host: {
-+            cflags: ["-D__ANDROID_API_S__=31", "-D__ANDROID_API_U__=34", "-D__INTRODUCED_IN(x)="],
++            cflags: ["-D__INTRODUCED_IN(x)="],
++            header_libs: ["libwegc_api_level_headers"],
++            export_header_lib_headers: ["libwegc_api_level_headers"],
 +        },
 +        darwin: {
 +            enabled: false,
@@ -282,3 +284,15 @@ index ece1033..dd2e769 100644
  }
  
  cc_defaults {
+diff --git a/services/surfaceflinger/sysprop/Android.bp b/services/surfaceflinger/sysprop/Android.bp
+index 4ea00cc..21ac91d 100644
+--- a/services/surfaceflinger/sysprop/Android.bp
++++ b/services/surfaceflinger/sysprop/Android.bp
+@@ -10,6 +10,7 @@ package {
+ 
+ sysprop_library {
+     name: "SurfaceFlingerProperties",
++    host_supported: true, // Weg C
+     srcs: ["*.sysprop"],
+     api_packages: ["android.sysprop"],
+     property_owner: "Platform",

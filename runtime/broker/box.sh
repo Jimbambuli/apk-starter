@@ -101,11 +101,14 @@ SERV=(--dex-file=/system/framework/services.jar --dex-location=/system/framework
 KEY=${WEGC_DEXKEY:-$(sha256sum <<< "$(cat $WEGC_A/key) ${D2O[*]} ${BOOT[*]} ${SERV[*]} fonts 1" | cut -c1-32)}
 [ -d $DX/$KEY ] && IMG=-Ximage:$BI/boot.art && ex=(--ro-bind $DX/$KEY $BI)
 if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as descriptors 10...
-  pkg=$1 f=$2 filter=$3 mode=$4 n=$5 d=$WEGC_REG/$1; shift 5; ctx=$(printf %s.apk: "$@") cfd= FDS=(10 11 12); [ $# -gt 0 ] || ctx=
+  # ARGS after these: the splits before it, "--", the shared libraries' part of the class loader context and their jars
+  pkg=$1 f=$2 filter=$3 mode=$4 n=$5 d=$WEGC_REG/$1 ctx= cfd= FDS=(10 11 12) cp=(); shift 5
+  while [ "$1" != -- ]; do ctx+=${ctx:+:}$1.apk cp+=("$d/$1.apk"); shift; done
+  ctx="PCL[$ctx]$2"; shift 2
   if [ -z "$IN" ]; then exec 10< $d/$f.apk 11<> $d/oat/$ISA/.tmp-$f.odex 12<> $d/oat/$ISA/.tmp-$f.vdex; fi
-  for c in "$@"; do i=$((10 + ${#FDS[@]})); [ -n "$IN" ] || eval "exec $i< $(printf %q "$d/$c.apk")"; FDS+=($i) cfd+=:$i; done
+  for c in "${cp[@]}" "$@"; do i=$((10 + ${#FDS[@]})); [ -n "$IN" ] || eval "exec $i< $(printf %q "$c")"; FDS+=($i) cfd+=:$i; done
   DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n --boot-image=$BI/boot.art --zip-fd=10 --zip-location=/data/app/$pkg/$f.apk
-    --oat-fd=11 --oat-location=/data/app/$pkg/oat/$ISA/$f.odex --output-vdex-fd=12 --class-loader-context="PCL[${ctx%:}]" --classpath-dir=/data/app/$pkg
+    --oat-fd=11 --oat-location=/data/app/$pkg/oat/$ISA/$f.odex --output-vdex-fd=12 --class-loader-context="$ctx" --classpath-dir=/data/app/$pkg
     ${cfd:+--class-loader-context-fds=${cfd#:}} --compiler-filter=$filter)
 elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   for j in ${BCP//:/ } ${FW//:/ }; do d+=(--dex-file=$j --dex-location=$j); done
@@ -142,9 +145,7 @@ case $role in
     # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
     # (WEGC_INPUT: /dev/input, or a test directory), never guessed; WEGC_INPUT_NODES (tests): evdev nodes the test made
     # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
-    # EventHub insists on CAP_BLOCK_SUSPEND (system_server has it; EPOLLWAKEUP): here only in the sandbox's user namespace,
-    # so the kernel ignores EPOLLWAKEUP and nothing can block the desktop's suspend
-    [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input --cap-add CAP_BLOCK_SUSPEND)
+    [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input)
     for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}

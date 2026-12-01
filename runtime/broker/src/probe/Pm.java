@@ -206,6 +206,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
         ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
         if (k.priv) { ai.flags |= ApplicationInfo.FLAG_SYSTEM; ai.privateFlags |= ApplicationInfo.PRIVATE_FLAG_PRIVILEGED; }
+        try { SharedLibs.apply(k.p, k.priv); }
+        catch (Installs.PackageManagerException e) { D.log("broker: " + e.getMessage()); }   // checked at the install (Installs); it is gone since
         installNativeLibraries(k, k.abi);
         k.granted.clear();
         for (String r : k.p.requestedPermissions) if (grantedAtInstall(k, r, k.runtime)) k.granted.add(r);
@@ -666,6 +668,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         l.add(gl);
         return new ParceledListSlice<>(l);
     }
+    public String[] getSystemSharedLibraryNames() { return SharedLibs.all().keySet().toArray(new String[0]); }
+    public Map<String, String> getSystemSharedLibraryNamesAndPaths() {
+        Map<String, String> m = new HashMap<>();
+        for (android.content.pm.SharedLibraryInfo i : SharedLibs.all().values()) m.put(i.getName(), i.getPath());
+        return m;
+    }
+    public ParceledListSlice getSharedLibraries(String pkg, long flags, int userId) { return new ParceledListSlice<>(SharedLibs.withDependents(byName.values())); }
     public ParceledListSlice getDeclaredSharedLibraries(String pkg, long flags, int userId) { return ParceledListSlice.emptyList(); }   // packages declare none here
     public boolean hasSystemFeature(String name, int version) { return systemFeatures().containsKey(name); }
     public void notifyPackageUse(String pkg, int reason) {}

@@ -7,5 +7,5 @@ import android.os.IBinder;
 
 /** Isolated process: what compiled code it has. */
 public class Iso extends Service {
-    @Override public IBinder onBind(Intent i) { Main.code("iso"); return new Binder(); }
+    @Override public IBinder onBind(Intent i) { Main.libs("iso"); Main.code("iso"); return new Binder(); }
 }

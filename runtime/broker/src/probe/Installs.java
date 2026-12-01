@@ -275,6 +275,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             Files.move(fileOf.get(base).toPath(), new File(code, "base.apk").toPath());
             for (ApkLite a : splits.values()) Files.move(fileOf.get(a).toPath(), new File(code, "split_" + a.getSplitName() + ".apk").toPath());
             for (File f : code.listFiles()) f.setReadable(true, false);
+            SharedLibs.apply(new android.content.pm.PackageParser().parsePackage(code, 0), old != null && old.priv);   // those it requires are there
             // the old one's processes end (an update kills the app, as installPackageLI without DONT_KILL_APP)
             if (old != null) Am.forceStop(pkgName, "update");
             File dest = new File(pm.reg, pkgName), aside = new File(pm.reg, ".old-" + id);

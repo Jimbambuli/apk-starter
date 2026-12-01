@@ -1,0 +1,8 @@
+<resources>
+    <string name="bucket">base</string>
+    <style name="Through" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+    <style name="Floating" parent="@android:style/Theme.DeviceDefault.Light.Dialog"><item name="android:windowNoTitle">true</item></style>
+</resources>

@@ -100,6 +100,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q "SYS keystore rsa decrypted 'z'" $O/app.log && grep -q 'SYS keystore keyinfo size 256 securityLevel 0 ' $O/app.log \
   && grep -q 'SYS keystore attestation refused true done' $O/app.log \
   && grep -q "SYS localsocket got 'weg c local' fds 1 uid ok true eof -1" $O/app.log \
+  && grep -q 'SYS idle ignoring false mode false list 0 SecurityException SecurityException SecurityException SecurityException' $O/app.log \
+  && grep -q 'SYS links allowed true {systest.example.org=0} org.wegc.systest other not found' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log

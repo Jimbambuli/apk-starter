@@ -1,0 +1,9 @@
+{
+    global:
+        ACodec*;
+        AMEDIA*;
+        AMedia*;
+        JNI_OnLoad;
+    local:
+        *;
+};

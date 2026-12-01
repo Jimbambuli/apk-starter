@@ -114,7 +114,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -123,6 +123,28 @@ def main():
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
+        elif kind == "clickcolor":   # the middle of what shows RRGGBB in a screenshot (within 5 s)
+            from PIL import Image, ImageChops, ImageFilter
+            want = tuple(int(arg[i:i + 2], 16) for i in (0, 2, 4)); p = "%s/shot-color.png" % O; box = None
+            for _ in range(10):
+                subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
+                im = Image.open(p).convert("RGB")
+                r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, want)).split()
+                box = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= 8 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
+                if box: break
+                time.sleep(0.4)
+            if box:
+                s = max([w["scale"] for w in dump()[0].values()] or [1])
+                print("clickcolor %s: %s scale %s" % (arg, box, s), flush=True)
+                subprocess.run([FAKEIN, "abs", str((box[0] + box[2]) / 2 / s), str((box[1] + box[3]) / 2 / s), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
+            step(a, box is not None and (not pat or wait_log(pat, since)))
+        elif kind == "edge":   # N: the window's right edge dragged by N logical pixels, in steps
+            n = int(arg); geo = geometry()
+            if geo:
+                gx, gy, gw, gh = geo[-1]; cmd = [FAKEIN, "abs", str(gx + gw + 2), str(gy + gh / 2), "sleep", "200", "btn", "272", "1", "sleep", "100"]
+                for i in range(1, 31): cmd += ["abs", str(gx + gw + 2 + n * i / 30), str(gy + gh / 2), "sleep", "25"]
+                subprocess.run(cmd + ["btn", "272", "0", "sleep", "300"])
+            step(a, bool(geo))
         elif kind == "dclick":   # double click (DocumentsUI with a mouse: a click selects, a double click opens)
             p = target(arg)
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "40", "btn", "272", "0",

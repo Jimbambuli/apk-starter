@@ -14,7 +14,7 @@ import java.nio.file.Paths;
  */
 public final class Win {
     static native int nOpen();                   // returns an epoll fd for the main Looper
-    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform
+    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform, fractional scale * 120
     static native void nDispatch();
     static native boolean nAttachLooper();       // Wayland events on this thread's Looper (after a first Java MessageQueue)
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
@@ -26,7 +26,10 @@ public final class Win {
     static native void nPopupMove(int id, int x, int y, int lw, int lh);
     static native int nSub(int id, int parentId, int x, int y);
     static native void nSubPos(int id, int parentId, int x, int y);
+    static native void nSubBelow(int id, int siblingId, int parentId);
+    static native void nCursor(int shape);      // the pointer over our windows: cursor-shape-v1's shape, 0: none
     static native void nNoInput(int id);        // empty input region: pointer input goes to the surface below
+    static native void nInsets(int id, int left, int top, int right, int bottom, int scale120);   // the part of its surface outside its frame (px)
     static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
     static native void nDestroy(int id);
     static native int[] nStats();               // vsyncs, frames presented, vsyncs without a frame callback (hidden), refresh mHz
