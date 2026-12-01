@@ -10,7 +10,7 @@ rm -f $O/ready $O/quit $O/dump $O/views.txt $O/drive.txt $O/shot*.png $O/kwin-sc
 rm -f $RUN/home/.config/kwinoutputconfig.json   # the scale step of the previous run (kscreen-doctor) persists there
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
-CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.media.ImageReader,android.media.PublicFormatUtils,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.text.Hyphenator,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,android.view.VelocityTracker,com.android.internal.util.VirtualRefBasePtr,android.animation.PropertyValuesHolder,android.os.Parcel,android.os.Binder
+CORE=android.view.DisplayEventReceiver,android.hardware.display.DisplayManagerGlobal,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.media.ImageReader,android.media.PublicFormatUtils,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.text.Hyphenator,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,android.view.VelocityTracker,com.android.internal.util.VirtualRefBasePtr,android.animation.PropertyValuesHolder,android.os.Parcel,android.os.Binder
 GFX=$(cat $T/data/graphics_classes.txt)
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
@@ -24,7 +24,7 @@ KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2
 export WAYLAND_DISPLAY=wegc
 bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc --dev /dev $GPU --tmpfs /tmp $BINDS --ro-bind $S /system \
-  --setenv ANDROID_DATA $RUN/data --setenv LD_LIBRARY_PATH $L:$A/lib64 --setenv WLWIN_TIMER_INTERVALS 2 \
+  --setenv ANDROID_DATA $RUN/data --setenv LD_LIBRARY_PATH $L:$A/lib64 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
   $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:${BCP}/system/framework/framework.jar:/system/framework/ext.jar$XCP:$(readlink -f $T/java)/wegc.dex \
   -Djava.library.path=$L:$A/lib64 -Dcore_native_classes=$CORE -Dgraphics_native_classes=$GFX \

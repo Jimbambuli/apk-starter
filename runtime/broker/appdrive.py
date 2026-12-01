@@ -17,6 +17,9 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
   scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
   resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
+  minimize:0|1             the desktop minimises (1) or shows the app's windows again
+  close:[=>LOGPATTERN]     the desktop closes the app's windows
+  quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
@@ -38,6 +41,19 @@ def kwin_js(js):
     if m and int(m.group(1)) >= 0:
         subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting/Script" + m.group(1),
                         "org.kde.kwin.Script.run"], capture_output=True)
+def usage():   # CPU time (ms) of the app processes with a window (thread "vsync"), wake-ups of that thread
+    cpu = wakes = 0
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+            if b"probe.D" not in cmd or RC.encode() not in cmd: continue
+            for t in os.listdir("/proc/%s/task" % pid):
+                st = open("/proc/%s/task/%s/status" % (pid, t)).read()
+                if not st.startswith("Name:\tvsync\n"): continue
+                wakes += int(re.search(r"\nvoluntary_ctxt_switches:\t(\d+)", st).group(1))
+                cpu += sum(int(x) for x in open("/proc/%s/stat" % pid).read().rsplit(")", 1)[1].split()[11:13])
+        except OSError: pass
+    return cpu * 1000 // os.sysconf("SC_CLK_TCK"), wakes
 MON = O + "/kwin-dbus.log"
 def geometry():
     tag = "WEGCGEO%d" % (nscript[0] + 1)
@@ -93,7 +109,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -116,6 +132,16 @@ def main():
                     'if (w) { const f = w.frameGeometry, c = w.clientGeometry; '
                     'w.frameGeometry = {x: f.x, y: f.y, width: %d + f.width - c.width, height: %d + f.height - c.height}; }' % (RC, w, h))
             step(a, not pat or wait_log(pat, since))
+        elif kind == "minimize":
+            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
+            step(a, True)
+        elif kind == "close":
+            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") w.closeWindow();' % RC)
+            step(a, not pat or wait_log(pat, since))
+        elif kind == "quiet":
+            secs, cpu, wakes = [float(x) for x in arg.split(",")]
+            u0, w0 = usage(); time.sleep(secs); u1, w1 = usage()
+            step("%s: %d ms, %d wakes" % (a, u1 - u0, w1 - w0), u0 > 0 and u1 - u0 <= cpu and w1 - w0 <= wakes)
         elif kind == "tapxy":   # X,Y[,MS]: window-relative point (GL surfaces have no views), button held MS (default 50)
             v = [float(x) for x in arg.split(",")]; geo = geometry()
             if geo: subprocess.run([FAKEIN, "abs", str(geo[-1][0] + v[0]), str(geo[-1][1] + v[1]), "sleep", "80", "btn", "272", "1",

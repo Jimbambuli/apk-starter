@@ -58,7 +58,7 @@ final class WindowLayer {
     static int nextId = 1;
     static long nextSc = 0x7700000L;
     static android.os.Handler main;
-    static int outW, outH, outScale = 1, outRotation;
+    static int outW, outH, outScale = 1, outRotation; static float outHz = 60;
 
     private static Method intCoreSetting;
     /** The broker's settings for this app (Am.coreSettings). */
@@ -132,17 +132,17 @@ final class WindowLayer {
         int[] o = Win.nOutput();
         boolean turned = (o[4] & 1) != 0;
         int w = o[0] > 0 ? o[0] : 1280, h = o[1] > 0 ? o[1] : 800;
-        outW = turned ? h : w; outH = turned ? w : h; outScale = Math.max(1, o[3]);
+        outW = turned ? h : w; outH = turned ? w : h; outScale = Math.max(1, o[3]); outHz = o[2] / 1000f;
         outRotation = (4 - (o[4] & 3)) & 3;
     }
 
     static final java.util.List<android.hardware.display.IDisplayManagerCallback> displayCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** wl_output changed (the desktop turned or resized it): DisplayManagerService.handleLogicalDisplayChangedLocked. */
     static void outputChanged() {
-        int w = outW, h = outH, s = outScale, r = outRotation;
+        int w = outW, h = outH, s = outScale, r = outRotation; float hz = outHz;
         output();
-        if (w == outW && h == outH && s == outScale && r == outRotation) return;
-        A3.log("WAYLAND output now " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation);
+        if (w == outW && h == outH && s == outScale && r == outRotation && hz == outHz) return;
+        A3.log("WAYLAND output now " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation + " refresh " + outHz);
         for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
             try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
             catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
@@ -174,7 +174,7 @@ final class WindowLayer {
                 case "relayout": return relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], (WindowRelayoutResult) a[8], (SurfaceControl) a[9]);
                 case "relayoutAsync": relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], null, null); return null;
                 case "remove": remove((IBinder) a[0]); return null;
-                case "finishDrawing": return null;
+                case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
             return A3.defaults(m.getReturnType());
@@ -295,7 +295,10 @@ final class WindowLayer {
             if (outSc != null) assign(outSc, w.sc);
             hookDraw(w);
             place(w);
-            if (!wasVisible) refocus();
+            if (!wasVisible) {
+                refocus();
+                if (ownSurface(w)) res |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;   // the app is asked to draw and the end reported (finishDrawing)
+            }
         } else {
             if (outSc != null && outSc.isValid()) outSc.release();
             hide(w);
@@ -594,13 +597,35 @@ final class WindowLayer {
         if (copy >= 0 && frameListener != null) frameListener.onFrame(w, t0, copy);
     }
 
+    static void firstFrame(Wnd w, long t0) {
+        w.firstFrameNs = t0;
+        A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh));
+        enterAnimationComplete(w);
+    }
+
+    /** IWindowSession.finishDrawing: a window whose surface the app draws itself (Window.takeSurface: native activities)
+     *  has its first frame; hwui's frames come to collectGpu. */
+    static void finishDrawing(IWindow c) {
+        Wnd w = byClient.get(c.asBinder());
+        if (w == null || !Gpu.ON || w.egl == 0 || !w.created || w.frames > 0 || !ownSurface(w)) return;
+        w.frames = 1;
+        firstFrame(w, System.nanoTime());
+        if (frameListener != null) frameListener.onFrame(w, w.firstFrameNs, 0);
+    }
+    static boolean ownSurface(Wnd w) {
+        try {
+            Field f = ViewRootImpl.class.getDeclaredField("mSurfaceHolder"); f.setAccessible(true);
+            return f.get(w.vri) != null;
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    }
+
     /** GPU path: hwui has swapped (eglSwapBuffers, Mesa committed the dmabuf on the wl_surface): count, release syncs. */
     static void collectGpu(Wnd w) {
         if (!byClient.containsKey(w.client.asBinder()) || w.egl == 0) return;
         long t0 = System.nanoTime();
         if (w.created) {
             shown(w, w.bw, w.bh);
-            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh)); enterAnimationComplete(w); }
+            if (w.frames++ == 0) firstFrame(w, t0);
         }
         for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
         w.sync.clear();

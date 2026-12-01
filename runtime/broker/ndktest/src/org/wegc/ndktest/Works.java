@@ -56,6 +56,37 @@ final class Works {
         check("input", () -> nativeCheck("input", MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 7, 8, 0), new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
         check("rest", () -> nativeCheck("rest", null, null));
         check("signals", () -> nativeCheck("signals", null, null));
+        check("hints", () -> nativeCheck("hints", Class.forName("android.window.InputTransferToken").getDeclaredConstructor().newInstance(), null));
+        check("java hints", () -> {
+            android.os.PerformanceHintManager m = a.getSystemService(android.os.PerformanceHintManager.class);
+            String h;
+            try { h = "" + a.getSystemService(android.os.health.SystemHealthManager.class).getCpuHeadroom(null); } catch (UnsupportedOperationException e) { h = "unsupported"; }
+            return m.createHintSession(new int[] {Process.myTid()}, 16666667) + " " + m.getPreferredUpdateRateNanos() + " headroom " + h;
+        });
+        check("transfer token", () -> {
+            Object t = Class.forName("android.window.InputTransferToken").getDeclaredConstructor().newInstance();
+            android.os.Parcel p = android.os.Parcel.obtain();
+            ((android.os.Parcelable) t).writeToParcel(p, 0);
+            p.setDataPosition(0);
+            Object r = ((android.os.Parcelable.Creator<?>) t.getClass().getField("CREATOR").get(null)).createFromParcel(p);
+            p.recycle();
+            return t.equals(r) + " " + t.equals(t.getClass().getDeclaredConstructor().newInstance());
+        });
+        check("predictor", () -> {
+            android.view.MotionPredictor m = new android.view.MotionPredictor(a);
+            boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);
+            long t0 = android.os.SystemClock.uptimeMillis();
+            MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+            pp.toolType = MotionEvent.TOOL_TYPE_STYLUS;
+            for (int i = 0; i < 12; i++) {
+                MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
+                pc.x = 10 + 8 * i; pc.y = 20 + 4 * i; pc.pressure = 0.5f;
+                m.record(MotionEvent.obtain(t0, t0 + 5 * i, i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_MOVE, 1, new MotionEvent.PointerProperties[] {pp},
+                        new MotionEvent.PointerCoords[] {pc}, 0, 0, 1, 1, 1, 0, android.view.InputDevice.SOURCE_STYLUS, 0));
+            }
+            MotionEvent p = m.predict((t0 + 55 + 12) * 1000000L);
+            return stylus + " " + mouse + " " + (p == null ? "none" : "ahead " + (p.getX() > 98) + " " + (p.getX() < 200));
+        });
         check("memory", () -> {
             Debug.MemoryInfo m = new Debug.MemoryInfo();
             Debug.getMemoryInfo(m);

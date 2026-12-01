@@ -36,3 +36,6 @@ frameworks/base frameworks-base-0015-host-ndk.diff
 frameworks/base frameworks-base-0016-host-surface-parcel.diff
 external/skia external-skia-0003-host-rgba.diff
 art art-0006-host-sdk-version.diff
+art art-0007-host-nativebridge-visible.diff
+frameworks/native frameworks-native-0010-host-display-events.diff
+frameworks/base frameworks-base-0017-host-native-activity-vsync.diff
