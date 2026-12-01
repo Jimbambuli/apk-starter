@@ -27,7 +27,9 @@ public final class ConfirmActivity extends AppCompatActivity {
             int id = i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, 0);
             work.execute(() -> {
                 Bundle s = new AppSettingsStore(getContentResolver()).session(id);
-                runOnUiThread(() -> install(id, s));
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) install(id, s);     // relaunched: the new one asks
+                });
             });
         } else if (i.getData() != null && "package".equals(i.getData().getScheme())) {
             uninstall(i.getData().getSchemeSpecificPart());
