@@ -1,8 +1,10 @@
 #define LOG_TAG "wegc_composer"
 #include "Layers.h"
+#include "Capture.h"
 
 #include <android_runtime/AndroidRuntime.h>
 #include <binder/Binder.h>
+#include <binder/IPCThreadState.h>
 #include <binder/Parcel.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -15,6 +17,7 @@
 #include <gui/SurfaceControl.h>
 #include <linux/types.h>
 #include <log/log.h>
+#include <private/android_filesystem_config.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
@@ -27,6 +30,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -45,6 +49,7 @@ namespace {
 
 constexpr uint32_t kMaxAcquired = 2;   // as Composer::getMaxAcquiredBufferCount
 constexpr nsecs_t kHidden = ms2ns(100);   // a surface whose frame callback stays out so long is not shown
+constexpr nsecs_t kTick = 16666667;       // a frame of a layer that no window shows
 constexpr size_t kMaxLayers = 4096;
 constexpr int kMaxDepth = 64;
 
@@ -144,7 +149,7 @@ struct Layer {
     std::string name;
     uint32_t kind;
     wp<LayerHandle> handle;
-    bool handleAlive = true;
+    bool handleAlive = true, backgroundOf = false;
     Layer* parent = nullptr;
     Layer* relative = nullptr;                 // z is relative to this one
     std::vector<Layer*> children, relatives;   // relatives: layers whose z is relative to this one
@@ -164,7 +169,8 @@ struct Layer {
     wegc_place placed{};
     int32_t px = INT32_MIN, py = INT32_MIN;
     bool mapped = false, pending = false;      // pending: a frame callback is out
-    nsecs_t pendingSince = 0;
+    bool latched = false;                      // has a new frame that is not committed yet
+    nsecs_t pendingSince = 0, latchedAt = 0;
     Region damage;
     bool damageAll = true;
     wp<Surface> external;                      // its producer commits on the surface itself
@@ -224,14 +230,36 @@ enum : uint32_t {
     TRANSACT,                                   // a transaction on layers of this process
     COMPOSER,                                   // which process that is
     ADOPT,                                      // shown as a layer of another process from now on
+    CAPTURE,                                    // a picture of it: for the app itself and the shell only
+};
+// Layers show in the process that has the window: a hierarchy that another process shows takes its buffers there, where they can be
+// read (on a device SurfaceFlinger has them). So that is for processes of the same app only; which app the other is it proves
+// with a call, whose uid the broker vouches for.
+std::mutex sProofMutex;
+std::map<sp<IBinder>, uid_t> sProof;
+class Identity : public BBinder {
+    const String16& getInterfaceDescriptor() const override {
+        static const StaticString16 kIdentity(u"wegc.Composer");
+        return kIdentity;
+    }
+    status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) override {
+        if (code != FIRST_CALL_TRANSACTION) return BBinder::onTransact(code, data, reply, flags);
+        sp<IBinder> who;
+        if (!data.enforceInterface(kHandle) || data.readStrongBinder(&who) != OK || !who || who->localBinder()) return BAD_VALUE;
+        std::lock_guard l(sProofMutex);
+        if (sProof.size() > 256) sProof.clear();
+        sProof[who] = IPCThreadState::self()->getCallingUid();
+        return OK;
+    }
 };
 const sp<IBinder>& identity() {
-    static const sp<IBinder> me = sp<BBinder>::make();
+    static const sp<IBinder> me = sp<Identity>::make();
     return me;
 }
-const String16& LayerHandle::descriptor() { return kHandle; }
+bool ofThisApp() { return IPCThreadState::self()->getCallingUid() == getuid(); }   // the caller of a call to a handle
 struct Remote {
     sp<IBinder> handle;             // one of its layers, to talk to it
+    bool sameApp = false;
     std::set<uint64_t> sent;        // buffers it has (of our clients' cache)
 };
 std::mutex sRemoteMutex;            // the order of what goes to others; before sMutex
@@ -243,7 +271,9 @@ status_t call(const sp<IBinder>& handle, uint32_t code, const std::function<stat
     data.writeInterfaceToken(kHandle);
     if (in)
         if (status_t e = in(data); e != OK) return e;
-    return handle->transact(code, data, reply, reply ? 0 : IBinder::FLAG_ONEWAY);
+    const status_t e = handle->transact(code, data, reply, reply ? 0 : IBinder::FLAG_ONEWAY);
+    ALOGW_IF(e != OK, "layer of another process: call %u: %s", code, statusToString(e).c_str());
+    return e;
 }
 status_t createRemote(const sp<IBinder>& parent, const std::string& name, uint32_t flags, sp<IBinder>* handle, int32_t* id) {
     Parcel reply;
@@ -255,9 +285,12 @@ status_t createRemote(const sp<IBinder>& parent, const std::string& name, uint32
 Remote* remoteOf(const sp<IBinder>& handle) {   // sRemoteMutex
     Parcel reply;
     sp<IBinder> who;
-    if (call(handle, COMPOSER, nullptr, &reply) != OK || reply.readStrongBinder(&who) != OK || !who) return nullptr;
+    if (call(handle, COMPOSER, [](Parcel& p) { return p.writeStrongBinder(identity()); }, &reply) != OK || reply.readStrongBinder(&who) != OK || !who)
+        return nullptr;
     Remote& r = sRemotes[who];
     r.handle = handle;
+    std::lock_guard l(sProofMutex);
+    if (auto i = sProof.find(who); i != sProof.end()) r.sameApp = i->second == getuid();
     return &r;
 }
 void sendTo(Remote& to, TransactionState&& t, const sp<IBinder>& applyToken) {   // sRemoteMutex
@@ -270,6 +303,7 @@ void sendTo(Remote& to, TransactionState&& t, const sp<IBinder>& applyToken) {  
     call(to.handle, TRANSACT, [&](Parcel& p) { const status_t e = t.writeToParcel(&p); return e != OK ? e : p.writeStrongBinder(applyToken); }, nullptr);
 }
 
+const String16& LayerHandle::descriptor() { return kHandle; }
 LayerHandle::~LayerHandle() {
     {
         std::lock_guard l(sGoneMutex);
@@ -495,16 +529,21 @@ ui::Transform transformOf(const Layer* l) {
     t.set(left, top);
     return t;
 }
+// what may be shown of the layers below l, and of it (LayerSnapshotBuilder::updateLayerBounds)
+void bound(const Layer* l, const ui::Transform& t, FloatRect& clip, bool& clipped) {
+    auto cut = [&](const FloatRect& r) {
+        clip = clipped ? clip.intersect(r) : r;
+        clipped = true;
+    };
+    if (!l->window && (l->state.what & layer_state_t::eCropChanged) && !l->state.crop.isEmpty()) cut(t.transform(l->state.crop));
+    if (const ui::Size b = bufferSize(l); b.width > 0 && !l->isEffect()) cut(t.transform(FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height))));
+}
 void collect(Layer* l, const ui::Transform& parent, FloatRect clip, bool clipped, float alpha, std::vector<Item>& out, int depth) {
     if (l->hidden() || depth > kMaxDepth) return;
     const layer_state_t& s = l->state;
     ui::Transform t = l->window ? ui::Transform() : parent * transformOf(l);
-    if (!l->window && (s.what & layer_state_t::eCropChanged) && !s.crop.isEmpty()) {
-        const FloatRect c = t.transform(s.crop);
-        clip = clipped ? clip.intersect(c) : c;
-        clipped = true;
-        if (clip.isEmpty()) return;
-    }
+    bound(l, t, clip, clipped);
+    if (clipped && clip.isEmpty()) return;
     if (s.what & layer_state_t::eAlphaChanged) alpha *= l->isEffect() ? 1.f : static_cast<float>(s.color.a);
     std::vector<Layer*> below;
     for (Layer* c : l->children)
@@ -533,11 +572,7 @@ void collect(Layer* l, const ui::Transform& parent, FloatRect clip, bool clipped
         for (auto i = up.rbegin(); i != up.rend(); ++i) {
             shown &= !(*i)->hidden();
             ct = ct * transformOf(*i);
-            if (((*i)->state.what & layer_state_t::eCropChanged) && !(*i)->state.crop.isEmpty()) {
-                const FloatRect r = ct.transform((*i)->state.crop);
-                cc = cd ? cc.intersect(r) : r;
-                cd = true;
-            }
+            bound(*i, ct, cc, cd);
             if ((*i)->state.what & layer_state_t::eAlphaChanged) ca *= (*i)->state.color.a;
         }
         if (shown) collect(c, ct, cc, cd, ca, out, depth + 1);
@@ -694,13 +729,46 @@ bool showLocked(Layer* l, Window* w, const Item& item, float lw, float lh, bool&
     return true;
 }
 
+// the windows with an input channel, for WindowInfosListener: of this app, as everything here
+std::vector<sp<gui::IWindowInfosListener>> sWindowInfosListeners;
+std::vector<gui::WindowInfo> sWindowInfos;
+bool sWindowInfosChanged;
+void updateWindowInfos(std::vector<Item>& items, std::vector<gui::WindowInfo>& out) {   // bottom to top
+    for (const Item& i : items) {
+        if (!(i.layer->state.what & layer_state_t::eInputInfoChanged)) continue;
+        gui::WindowInfo w = i.layer->state.getWindowInfo();
+        if (!w.token && !w.windowToken) continue;
+        w.id = i.layer->id;
+        if (w.name.empty()) w.name = i.layer->name;
+        w.alpha = i.alpha;
+        w.transform = i.t.inverse();
+        const ui::Size b = bufferSize(i.layer);
+        FloatRect r = i.t.transform(FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height)));
+        if (i.clipped) r = b.width > 0 ? r.intersect(i.clip) : i.clip;
+        w.frame = Rect(r);
+        w.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, r.isEmpty());
+        out.push_back(w);
+    }
+}
+void tellWindowInfos() {
+    if (sWindowInfosListeners.empty()) return;
+    const nsecs_t now = systemTime();
+    gui::DisplayInfo display;
+    display.displayId = ui::LogicalDisplayId::DEFAULT;
+    callbacks().post([to = sWindowInfosListeners, u = gui::WindowInfosUpdate({sWindowInfos.rbegin(), sWindowInfos.rend()}, {display}, 0, now)] {
+        for (const auto& l : to) l->onWindowInfosChanged(u);
+    });
+}
+
 void composeLocked() {
+    std::vector<gui::WindowInfo> infos;
     std::set<Layer*> shown;
     for (auto& [id, wp] : sWindows) {
         Window* w = wp.get();
         if (!w->root) continue;
         std::vector<Item> items;
         collect(w->root, ui::Transform(), FloatRect(), false, 1, items, 0);
+        if (!sWindowInfosListeners.empty()) updateWindowInfos(items, infos);
         const auto root = std::find_if(items.begin(), items.end(), [&](const Item& i) { return i.layer == w->root; });
         if (root == items.end()) {   // hidden: the window layer decides about windows; its content stays
             continue;
@@ -734,6 +802,11 @@ void composeLocked() {
         }
         checkHeld(l.get());
     }
+    if (!sWindowInfosListeners.empty() && (sWindowInfosChanged || infos != sWindowInfos)) {
+        sWindowInfosChanged = false;
+        sWindowInfos = std::move(infos);
+        tellWindowInfos();
+    }
 }
 
 // ---- transactions ----
@@ -763,6 +836,10 @@ void import(std::shared_ptr<BufferData>& d) {   // sMutex: the client's cache
 bool readyLocked(Pending& p, std::vector<int32_t>& fds, nsecs_t& until) {
     const nsecs_t now = systemTime();
     TransactionState& s = p.state;
+    if (const nsecs_t at = frameTime(s.mFrameTimelineInfo.vsyncId); at > now) {   // a later frame of Choreographer's
+        until = std::min(until, at);
+        return false;
+    }
     if (!s.mIsAutoTimestamp && s.mDesiredPresentTime > now + ms2ns(1) && s.mDesiredPresentTime < now + s2ns(1)) {
         until = std::min(until, s.mDesiredPresentTime);
         return false;
@@ -776,9 +853,20 @@ bool readyLocked(Pending& p, std::vector<int32_t>& fds, nsecs_t& until) {
             until = std::min(until, p.queued + s2ns(4));
             return false;
         }
-        if (l->pending && l->mapped && now < l->pendingSince + kHidden) {   // one frame at a time
-            until = std::min(until, l->pendingSince + kHidden);
-            return false;
+        const layer_state_t& x = c.state;   // (BLASTBufferQueue asks for it) one frame at a time
+        if ((x.what & layer_state_t::eFlagsChanged && x.mask & layer_state_t::eEnableBackpressure ? x.flags : l->state.flags) & layer_state_t::eEnableBackpressure) {
+            if (l->latched) {
+                until = std::min(until, now);
+                return false;
+            }
+            if (l->pending && l->mapped && now < l->pendingSince + kHidden) {
+                until = std::min(until, l->pendingSince + kHidden);
+                return false;
+            }
+            if (!l->mapped && now < l->latchedAt + kTick) {
+                until = std::min(until, l->latchedAt + kTick);
+                return false;
+            }
         }
         if (d.acquireFence && d.acquireFence->isValid() && d.acquireFence->getStatus() == Fence::Status::Unsignaled) {
             const wegc_buffer* w = wegc_buffer_of(d.buffer->handle);
@@ -795,6 +883,28 @@ bool readyLocked(Pending& p, std::vector<int32_t>& fds, nsecs_t& until) {
         }
     }
     return true;
+}
+
+// as LayerLifecycleManager: a color layer below all
+void setBackground(Layer* l) {
+    const half4 c = l->state.bgColor;
+    auto i = std::find_if(l->children.begin(), l->children.end(), [](const Layer* x) { return x->backgroundOf; });
+    Layer* bg = i == l->children.end() ? nullptr : *i;
+    if (!bg && c.a > 0) {
+        auto n = std::make_unique<Layer>();
+        bg = n.get();
+        bg->id = sNextId++;
+        bg->name = l->name + "BackgroundColorLayer";
+        bg->kind = gui::ISurfaceComposerClient::eFXSurfaceEffect;
+        bg->handleAlive = false;
+        bg->backgroundOf = true;
+        bg->state.z = std::numeric_limits<int32_t>::min();
+        setParent(bg, l);
+        sLayers[bg->id] = std::move(n);
+    }
+    if (!bg) return;
+    bg->state.color = c;
+    bg->state.what |= layer_state_t::eColorChanged | layer_state_t::eAlphaChanged;
 }
 
 void applyLocked(TransactionState& t) {
@@ -831,6 +941,8 @@ void applyLocked(TransactionState& t) {
             l->frame = nullptr;
             if (s.bufferData && s.bufferData->buffer) {
                 buffer = true;
+                l->latched = true;
+                l->latchedAt = now;
                 l->frame = std::make_shared<Frame>(Frame{s.bufferData, l->state.bufferReleaseChannel, nullptr});
                 l->lastNumber = s.bufferData->frameNumber;
                 if (s.bufferData->acquireFence) acquired = s.bufferData->acquireFence;
@@ -841,6 +953,7 @@ void applyLocked(TransactionState& t) {
         }
         l->state.merge(s);
         l->state.bufferData = nullptr;
+        if (s.what & layer_state_t::eBackgroundColorChanged) setBackground(l);
         if (s.what & layer_state_t::eReparent) {
             const sp<SurfaceControl> p = s.getParentSurfaceControlForChild();
             Layer* to = p ? layerOf(p->getHandle()) : nullptr;
@@ -953,6 +1066,7 @@ void run() {
                 wl()->flush();
                 if (sDirty) next = 0;
             }
+            for (auto& [id, layer] : sLayers) layer->latched = false;
             completeLocked(next);
             until = next == INT64_MAX ? -1 : next;
             grave.swap(sGrave);
@@ -969,15 +1083,17 @@ sp<SurfaceControl> controlOf(const sp<IBinder>& handle, const sp<SurfaceControl>
     return sp<SurfaceControl>::make(like->getClient(), handle, 0, "", 0u, 0u, 0);
 }
 
-// the state of a layer, as it is, for the layer in another process that takes its place
-void hand(Layer* l, const sp<IBinder>& to, TransactionState& t, std::vector<std::pair<sp<IBinder>, std::string>>& below) {   // sRemoteMutex, sMutex
+// the state of a layer, as it is, for the layer in another process that takes its place; set, mask: what that one has been told
+void hand(Layer* l, const sp<IBinder>& to, TransactionState& t, uint64_t set, uint32_t mask) {   // sRemoteMutex, sMutex
     ComposerState c;
     c.state = l->state;
     c.state.surface = to;
     c.state.what &= ~(layer_state_t::eReparent | layer_state_t::eRelativeLayerChanged | layer_state_t::eHasListenerCallbacksChanged |
                       layer_state_t::eBufferReleaseChannelChanged | layer_state_t::eBufferChanged | layer_state_t::eInputInfoChanged);
-    c.state.mask = c.state.flags ? c.state.flags : c.state.mask;
-    if (l->state.flags) c.state.what |= layer_state_t::eFlagsChanged;
+    c.state.what &= ~(set & ~layer_state_t::eFlagsChanged);
+    c.state.mask = l->state.flags & ~mask;
+    if (c.state.mask) c.state.what |= layer_state_t::eFlagsChanged;
+    else c.state.what &= ~layer_state_t::eFlagsChanged;
     if (l->state.bufferReleaseChannel) c.state.what |= layer_state_t::eBufferReleaseChannelChanged;
     if (l->frame) {
         c.state.bufferData = l->frame->data;
@@ -995,10 +1111,13 @@ void applyAllLocked() {
     sPending.clear();
 }
 // l and what is below it are shown by another process, as `to` there
-void adoptBy(int32_t id, const sp<IBinder>& to) {
+void adoptBy(int32_t id, const sp<IBinder>& to, uint64_t set, uint32_t mask) {
     std::lock_guard o(sRemoteMutex);
     Remote* r = remoteOf(to);
-    if (!r) return;
+    if (!r || !r->sameApp) {
+        ALOGW("a layer stays here: the other process is not of this app");
+        return;
+    }
     std::vector<std::pair<int32_t, sp<IBinder>>> todo = {{id, to}};
     for (size_t i = 0; i < todo.size(); i++) {
         std::vector<std::tuple<int32_t, std::string, uint32_t>> children;
@@ -1008,8 +1127,7 @@ void adoptBy(int32_t id, const sp<IBinder>& to) {
             applyAllLocked();
             auto x = sLayers.find(todo[i].first);
             if (x == sLayers.end()) continue;
-            std::vector<std::pair<sp<IBinder>, std::string>> below;
-            hand(x->second.get(), todo[i].second, t, below);
+            hand(x->second.get(), todo[i].second, t, i ? 0 : set, i ? 0 : mask);
             for (Layer* c : x->second->children) children.emplace_back(c->id, c->name, c->kind);
         }
         sendTo(*r, std::move(t), identity());
@@ -1022,7 +1140,7 @@ void adoptBy(int32_t id, const sp<IBinder>& to) {
 }
 
 status_t LayerHandle::onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) {
-    if (code < CREATE || code > ADOPT) return BBinder::onTransact(code, data, reply, flags);
+    if (code < CREATE || code > CAPTURE) return BBinder::onTransact(code, data, reply, flags);
     if (!data.enforceInterface(kHandle)) return PERMISSION_DENIED;
     switch (code) {
         case CREATE: {
@@ -1039,22 +1157,52 @@ status_t LayerHandle::onTransact(uint32_t code, const Parcel& data, Parcel* repl
         case TRANSACT: {
             TransactionState t;
             sp<IBinder> token;
-            if (status_t e = t.readFromParcel(&data); e != OK) return e;
+            if (status_t e = t.readFromParcel(&data); e != OK) return ALOGW("transaction of another process: %s", statusToString(e).c_str()), e;
             if (status_t e = data.readStrongBinder(&token); e != OK) return e;
             if (!token || t.mComposerStates.size() > kMaxLayers) return BAD_VALUE;
             t.mDisplayStates.clear();
             t.mInputWindowCommands.clear();
             // the buffers that are no buffers here, and layers of others, are nothing
             std::erase_if(t.mComposerStates, [](const ComposerState& c) { return !c.state.surface || !c.state.surface->localBinder(); });
+            if (!ofThisApp())
+                for (ComposerState& c : t.mComposerStates) {
+                    const sp<SurfaceControl> p = c.state.what & layer_state_t::eReparent ? c.state.getParentSurfaceControlForChild() : nullptr;
+                    if (p && !p->getHandle()->localBinder()) c.state.what &= ~layer_state_t::eReparent;
+                }
             return setTransactionState(std::move(t), token);
         }
-        case COMPOSER: return reply->writeStrongBinder(identity());
+        case COMPOSER: {
+            sp<IBinder> who;
+            if (status_t e = data.readStrongBinder(&who); e != OK) return e;
+            if (who && !who->localBinder()) {
+                Parcel r;
+                call(who, IBinder::FIRST_CALL_TRANSACTION, [](Parcel& p) { return p.writeStrongBinder(identity()); }, &r);
+            }
+            return reply->writeStrongBinder(identity());
+        }
         case ADOPT: {
+            if (!ofThisApp()) return PERMISSION_DENIED;
             sp<IBinder> to;
+            uint64_t set;
+            uint32_t mask;
             if (status_t e = data.readStrongBinder(&to); e != OK) return e;
+            if (status_t e = data.readUint64(&set); e != OK) return e;
+            if (status_t e = data.readUint32(&mask); e != OK) return e;
             if (!to || to->localBinder()) return BAD_VALUE;
-            adoptBy(mId, to);
+            adoptBy(mId, to, set, mask);
             return OK;
+        }
+        case CAPTURE: {
+            // who was given the handle may change the layer, not see it (READ_FRAME_BUFFER on a device)
+            const uid_t uid = IPCThreadState::self()->getCallingUid();
+            if (uid != getuid() && uid != AID_SHELL && uid != AID_ROOT) return PERMISSION_DENIED;
+            gui::LayerCaptureArgs args;
+            if (status_t e = args.readFromParcel(&data); e != OK) return e;
+            sp<IBinder> listener;
+            if (status_t e = data.readStrongBinder(&listener); e != OK) return e;
+            if (!listener) return BAD_VALUE;
+            args.layerHandle = sp<LayerHandle>::fromExisting(this);
+            return captureLayers(args, interface_cast<gui::IScreenCaptureListener>(listener)).transactionError();
         }
     }
     return UNKNOWN_TRANSACTION;
@@ -1157,14 +1305,18 @@ status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyT
                     std::lock_guard l(sMutex);
                     sAdopted[x.surface] = h;
                 }
-                call(x.surface, ADOPT, [&](Parcel& q) { return q.writeStrongBinder(h); }, nullptr);
+                call(x.surface, ADOPT, [&](Parcel& q) {
+                    q.writeStrongBinder(h);
+                    q.writeUint64(x.what);
+                    return q.writeUint32(x.what & layer_state_t::eFlagsChanged ? x.mask : 0);
+                }, nullptr);
                 x.surface = h;
                 here.push_back(c);
             }
             continue;
         }
         if (!to) {
-            if (remoteParent) {   // a layer of ours below one of another process: there is one for it there
+            if (Remote* r = remoteParent ? remoteOf(remoteParent) : nullptr; r && r->sameApp) {   // a layer of ours below one of another process: there is one for it there
                 sp<IBinder> h;
                 int32_t id, own = 0;
                 if (createRemote(remoteParent, "embedded", gui::ISurfaceComposerClient::eFXSurfaceBufferState, &h, &id) == OK) {
@@ -1198,9 +1350,116 @@ status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyT
     wake();
     if (!adopt.empty())
         callbacks().post([adopt] {
-            for (auto& [id, to] : adopt) adoptBy(id, to);
+            for (auto& [id, to] : adopt) adoptBy(id, to, 0, 0);
         });
     return OK;
+}
+
+void addWindowInfosListener(const sp<gui::IWindowInfosListener>& l) {
+    std::lock_guard lock(sMutex);
+    startLocked();
+    sWindowInfosListeners.push_back(l);
+    sWindowInfosChanged = sDirty = true;
+    wake();
+}
+void removeWindowInfosListener(const sp<gui::IWindowInfosListener>& l) {
+    std::lock_guard lock(sMutex);
+    std::erase_if(sWindowInfosListeners, [&](const auto& x) { return IInterface::asBinder(x) == IInterface::asBinder(l); });
+}
+
+binder::Status captureLayers(const gui::LayerCaptureArgs& args, const sp<gui::IScreenCaptureListener>& listener) {
+    if (!args.layerHandle || !listener) return binder::Status::fromStatusT(BAD_VALUE);
+    if (!args.layerHandle->localBinder())
+        return binder::Status::fromStatusT(call(args.layerHandle, CAPTURE, [&](Parcel& p) {
+            const status_t e = args.writeToParcel(&p);
+            return e != OK ? e : p.writeStrongBinder(IInterface::asBinder(listener));
+        }, nullptr));
+    auto drawn = std::make_shared<std::vector<Drawn>>();
+    int32_t width = 0, height = 0;
+    {
+        std::lock_guard l(sMutex);
+        Layer* root = layerOf(args.layerHandle);
+        if (!root) return binder::Status::fromStatusT(NAME_NOT_FOUND);
+        const gui::CaptureArgs& a = args.captureArgs;
+        std::vector<Item> items;
+        Window* window = root->window;
+        Window none{};
+        root->window = &none;   // in its own coordinates
+        const bool hidden = root->hidden();
+        root->state.flags &= ~layer_state_t::eLayerHidden;
+        collect(root, ui::Transform(), FloatRect(), false, 1, items, 0);
+        root->window = window;
+        if (hidden) root->state.flags |= layer_state_t::eLayerHidden;
+        FloatRect crop(static_cast<float>(a.sourceCrop.left), static_cast<float>(a.sourceCrop.top), static_cast<float>(a.sourceCrop.right), static_cast<float>(a.sourceCrop.bottom));
+        if (crop.isEmpty()) {
+            const ui::Size b = bufferSize(root);
+            crop = b.width > 0 ? FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height))
+                    : (root->state.what & layer_state_t::eCropChanged) ? root->state.crop : FloatRect();
+            if (crop.isEmpty())
+                for (const Item& i : items)
+                    if (const ui::Size s = bufferSize(i.layer); s.width > 0) {
+                        FloatRect r = i.t.transform(FloatRect(0, 0, static_cast<float>(s.width), static_cast<float>(s.height)));
+                        if (i.clipped) r = r.intersect(i.clip);
+                        crop = crop.isEmpty() ? r : FloatRect(std::min(crop.left, r.left), std::min(crop.top, r.top), std::max(crop.right, r.right), std::max(crop.bottom, r.bottom));
+                    }
+        }
+        const float kx = a.frameScaleX > 0 ? a.frameScaleX : 1, ky = a.frameScaleY > 0 ? a.frameScaleY : 1;
+        width = static_cast<int32_t>(std::lround(crop.getWidth() * kx));
+        height = static_cast<int32_t>(std::lround(crop.getHeight() * ky));
+        if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return binder::Status::fromStatusT(BAD_VALUE);
+        auto out = [&](const FloatRect& r) { return FloatRect((r.left - crop.left) * kx, (r.top - crop.top) * ky, (r.right - crop.left) * kx, (r.bottom - crop.top) * ky); };
+        for (const Item& i : items) {
+            Layer* layer = i.layer;
+            if (args.childrenOnly && layer == root) continue;
+            if (std::any_of(a.excludeHandles.begin(), a.excludeHandles.end(), [&](const sp<IBinder>& h) { return h == layer->handle.promote(); })) continue;
+            const layer_state_t& s = layer->state;
+            Drawn d;
+            d.alpha = std::clamp(i.alpha, 0.f, 1.f);
+            d.clip = i.clipped ? out(i.clip) : FloatRect(0, 0, static_cast<float>(width), static_cast<float>(height));
+            FloatRect r;
+            if (layer->isEffect()) {
+                if (!(s.what & layer_state_t::eColorChanged) || s.color.r < 0 || !i.clipped) continue;
+                d.alpha *= s.what & layer_state_t::eAlphaChanged ? static_cast<float>(s.color.a) : 1.f;
+                d.r = s.color.r;
+                d.g = s.color.g;
+                d.b = s.color.b;
+                d.source = FloatRect(0, 0, 1, 1);
+                const FloatRect c = out(i.clip);
+                d.corner[0] = {c.left, c.top};
+                d.corner[1] = {c.right, c.top};
+                d.corner[2] = {c.left, c.bottom};
+                d.corner[3] = {c.right, c.bottom};
+                drawn->push_back(d);
+                continue;
+            }
+            const ui::Size size = bufferSize(layer);
+            if (!layer->frame || size.width <= 0) continue;
+            d.buffer = layer->frame->data->buffer;
+            d.fence = layer->frame->data->acquireFence;
+            d.transform = s.bufferTransform & 7;
+            const PixelFormat f = d.buffer->getPixelFormat();
+            d.opaque = (s.flags & layer_state_t::eLayerOpaque) || f == PIXEL_FORMAT_RGBX_8888 || f == PIXEL_FORMAT_RGB_565;
+            const auto bw = static_cast<float>(d.buffer->getWidth()), bh = static_cast<float>(d.buffer->getHeight());
+            FloatRect c = s.bufferCrop.isEmpty() ? FloatRect(0, 0, bw, bh) : s.bufferCrop.toFloatRect().intersect(FloatRect(0, 0, bw, bh));
+            d.source = FloatRect(c.left / bw, c.top / bh, c.right / bw, c.bottom / bh);
+            const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
+            const vec2 corners[4] = {{0, 0}, {w, 0}, {0, h}, {w, h}};
+            for (int k = 0; k < 4; k++) {
+                const vec2 q = i.t.transform(corners[k]);
+                d.corner[k] = {(q.x - crop.left) * kx, (q.y - crop.top) * ky};
+            }
+            r = FloatRect(d.corner[0].x, d.corner[0].y, d.corner[3].x, d.corner[3].y);
+            d.filter = std::abs(r.getWidth() - c.getWidth()) > .5f || std::abs(r.getHeight() - c.getHeight()) > .5f;
+            drawn->push_back(d);
+        }
+    }
+    callbacks().post([drawn, width, height, listener] {
+        gui::ScreenCaptureResults r;
+        r.buffer = drawLayers(*drawn, width, height);
+        if (!r.buffer) r.fenceResult = base::unexpected(UNKNOWN_ERROR);
+        listener->onScreenCaptureCompleted(r);
+    });
+    return binder::Status::ok();
 }
 
 bool bindWindow(const sp<IBinder>& handle, int32_t window, int32_t scale120) {

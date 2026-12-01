@@ -38,7 +38,6 @@ public final class Win {
     static native int nSetPrimary(String text);
     static native String nGetPrimary();
     static native int nRegisterDefaults(Class<?> c, String[] names, String[] sigs, int[] kinds);
-    static native int nRegisterSpecial();
 
     static long lastFrameDone;
     static final int[] KL = new int[1024];      // evdev code -> Android keycode, from /system/usr/keylayout/Generic.kl
@@ -146,21 +145,4 @@ public final class Win {
     }
     static void onSelection(boolean hasText, boolean own) { WlClipboard.selectionChanged(hasText, own); }
     static void onPrimary(boolean hasText, boolean own) { WindowLayer.primaryChanged(hasText, own); }
-
-    static final java.util.ArrayList<Object> observers = new java.util.ArrayList<>();   // kept: hwui holds their native side
-    /** A real frame metrics observer for InputEventReceiver (InputFlinger's input latency report: nobody listens here). */
-    static long frameMetricsObserver() {
-        try {
-            // the buffer must have hwui's FrameInfo size (FrameMetrics.Index.FRAME_STATS_COUNT), else getNextBuffer aborts
-            // ("Mismatched Java/Native FrameMetrics data format", GPU path: the observer is called there)
-            java.lang.reflect.Field fc = Class.forName("android.view.FrameMetrics$Index").getDeclaredField("FRAME_STATS_COUNT");
-            fc.setAccessible(true);
-            android.graphics.HardwareRendererObserver o = new android.graphics.HardwareRendererObserver(fi -> {}, new long[fc.getInt(null)],
-                    new android.os.Handler(android.os.Looper.getMainLooper()), false);
-            observers.add(o);
-            java.lang.reflect.Method m = android.graphics.HardwareRendererObserver.class.getDeclaredMethod("getNativeInstance");
-            m.setAccessible(true);
-            return (Long) m.invoke(o);
-        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
-    }
 }

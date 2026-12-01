@@ -41,7 +41,7 @@ struct wegc_producer : SurfaceListener {
     bool needsReleaseNotify() override { return true; }
     void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
     void onBufferDetached(int) override {}
-    const sp<Surface> surface;
+    sp<Surface> surface;   // (it keeps its listener)
     std::mutex mutex;
     std::condition_variable cond;
 };
@@ -53,11 +53,13 @@ EXPORT wegc_producer* wegc_producer_open(ANativeWindow* window) {
     auto* p = new wegc_producer(s);
     p->incStrong(nullptr);
     if (s->connect(NATIVE_WINDOW_API_EGL, sp<SurfaceListener>::fromExisting(p)) == OK) return p;
+    p->surface = nullptr;
     p->decStrong(nullptr);
     return nullptr;
 }
 EXPORT void wegc_producer_close(wegc_producer* p) {
     p->surface->disconnect(NATIVE_WINDOW_API_EGL);
+    p->surface = nullptr;
     p->decStrong(nullptr);
 }
 EXPORT int wegc_producer_queue(wegc_producer* p, ANativeWindowBuffer* b, int fence) {

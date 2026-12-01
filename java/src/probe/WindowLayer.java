@@ -97,6 +97,7 @@ final class WindowLayer {
         int reqW = -1, reqH = -1;
         boolean visible, created, drawHooked, focused;
         SurfaceControl sc; boolean bound;   // its layer, and on its wl_surface
+        Input input;
         int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
         Wnd(int id, IWindow c, ViewRootImpl v) { this.id = id; client = c; vri = v; }
@@ -168,6 +169,7 @@ final class WindowLayer {
                 case "relayout": return relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], (WindowRelayoutResult) a[8], (SurfaceControl) a[9]);
                 case "relayoutAsync": relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], null, null); return null;
                 case "remove": remove((IBinder) a[0]); return null;
+                case "grantInputChannel": return grant((SurfaceControl) a[1], (IBinder) a[2], (Integer) a[4], (Integer) a[7], (String) a[10]);
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
@@ -187,11 +189,12 @@ final class WindowLayer {
     static boolean isApp(int t) { return t >= LayoutParams.FIRST_APPLICATION_WINDOW && t <= LayoutParams.LAST_APPLICATION_WINDOW; }
 
     static Object add(Object[] a) {
-        IWindow c = null; LayoutParams attrs = null; WindowRelayoutResult res = null;
+        IWindow c = null; LayoutParams attrs = null; WindowRelayoutResult res = null; android.view.InputChannel in = null;
         for (Object o : a) {
             if (o instanceof IWindow) c = (IWindow) o;
             else if (o instanceof LayoutParams) attrs = (LayoutParams) o;
             else if (o instanceof WindowRelayoutResult) res = (WindowRelayoutResult) o;
+            else if (o instanceof android.view.InputChannel) in = (android.view.InputChannel) o;
         }
         Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
         if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
@@ -233,6 +236,11 @@ final class WindowLayer {
         }
         if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
         byClient.put(c.asBinder(), w); byId.put(w.id, w);
+        if (in != null) {   // the app's side of it has its InputEventReceiver; events go to ViewRootImpl directly (pointer, key)
+            w.input = new Input(w.name());
+            w.input.app.copyTo(in);
+            w.input.app.dispose();
+        }
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
         BrokerWindows.report(w, false);
         if (w.role == TOPLEVEL) {
@@ -291,6 +299,7 @@ final class WindowLayer {
             }
             if (outSc != null) outSc.copyFrom(w.sc, "wegc");
             hookDraw(w);
+            inputInfo(w.sc, w.input, c.asBinder(), attrs != null ? attrs : w.attrs, w.frame, title(w));
             place(w);
             bind(w);
             if (!wasVisible) {
@@ -429,7 +438,42 @@ final class WindowLayer {
         refocus();
     }
 
+    /** The window's side of an input channel; the other is the app's. */
+    static final class Input {
+        final android.view.InputChannel server, app; final android.view.InputEventSender sender;
+        Input(String name) {
+            android.view.InputChannel[] pair = android.view.InputChannel.openInputChannelPair(name);
+            server = pair[0]; app = pair[1];
+            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {};   // reads what the app reports
+        }
+        void dispose() { sender.dispose(); server.dispose(); }
+    }
+    /** IWindowSession.grantInputChannel: embedded views (SurfaceControlViewHost's WindowlessWindowManager). No events come to
+     *  them yet: pointer input goes to the window they are in. */
+    static final Map<IBinder, Input> granted = new HashMap<>();
+    /** What WMS tells InputFlinger of a window (here: WindowInfosListener, vendor/weg-c/composer). */
+    static void inputInfo(SurfaceControl sc, Input in, IBinder client, LayoutParams attrs, Rect frame, String name) {
+        android.view.InputWindowHandle h = new android.view.InputWindowHandle(null, 0);
+        h.token = in != null ? in.server.getToken() : null;
+        if (client != null) h.setWindowToken(client);
+        h.name = name;
+        h.layoutParamsFlags = attrs.flags; h.layoutParamsType = attrs.type;
+        h.packageName = attrs.packageName; h.ownerPid = android.os.Process.myPid(); h.ownerUid = android.os.Process.myUid();
+        h.frame.set(frame); h.touchableRegion.set(0, 0, frame.width(), frame.height()); h.scaleFactor = 1;
+        new SurfaceControl.Transaction().setInputWindowInfo(sc, h).apply();
+    }
+    static android.view.InputChannel grant(SurfaceControl sc, IBinder client, int flags, int type, String name) {
+        Input i = new Input(name);
+        LayoutParams lp = new LayoutParams(); lp.flags = flags; lp.type = type;
+        inputInfo(sc, i, client, lp, new Rect(), name);
+        Input old = granted.put(client, i);
+        if (old != null) old.dispose();
+        return i.app;
+    }
+
     static void remove(IBinder client) {
+        Input g = granted.remove(client);
+        if (g != null) g.dispose();
         Wnd w = byClient.remove(client);
         if (w == null) return;
         A3.log("WIN remove " + w.name() + " frames=" + w.frames);
@@ -440,6 +484,7 @@ final class WindowLayer {
         boolean keep = w.role == TOPLEVEL && w.task.keptId == w.id;
         unbind(w);
         if (w.sc != null) { w.sc.release(); w.sc = null; }
+        if (w.input != null) w.input.dispose();
         if (w.created && !keep) Win.nDestroy(w.id);
         w.task.stack.remove(w);
         if (keep) w.task.root = null;
