@@ -75,12 +75,29 @@ static int javaCreateThread(android_thread_func_t entry, void* data, const char*
     return androidCreateRawThreadEtc(javaThread, new ThreadStart{entry, data, name ? name : ""}, name, priority, stack, id);
 }
 
+// Java objects of data sources are also released by threads that are not Java's (on a device they are in another process than
+// the extractor): attached until they end
+JNIEnv* wegcJniEnv() {
+    JNIEnv* env = android::AndroidRuntime::getJNIEnv();
+    if (env != nullptr) return env;
+    struct Attached {
+        JNIEnv* env = nullptr;
+        Attached() {
+            JavaVMAttachArgs args = {JNI_VERSION_1_6, nullptr, nullptr};
+            android::AndroidRuntime::getJavaVM()->AttachCurrentThreadAsDaemon(&env, &args);
+        }
+        ~Attached() { android::AndroidRuntime::getJavaVM()->DetachCurrentThread(); }
+    };
+    static thread_local Attached attached;
+    return attached.env;
+}
+
 // properties of this library's own libbase
 __attribute__((constructor)) static void properties() {
     using android::base::SetProperty;
     androidSetCreateThreadFunc(javaCreateThread);
     SetProperty("media.stagefright.extractremote", "false");   // extractors in the process
-    SetProperty("media.metrics.enabled", "false");
+    SetProperty("media.metrics.enabled", "0");
     SetProperty("media.c2.hal.selection", "aidl");   // Service.cpp
     SetProperty("ro.vendor.api_level", "202404");
     SetProperty("debug.stagefright.c2inputsurface", "-1");   // AidlGraphicBufferSource

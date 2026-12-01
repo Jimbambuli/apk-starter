@@ -356,6 +356,19 @@ cc_library_host_static {
     },
 }
 
+genrule {
+    name: "libwegc_media_jni_srcs",
+    srcs: [
+        "base/media/jni/android_media_MediaDataSource.cpp",
+        "base/media/jni/android_media_MediaHTTPConnection.cpp",
+    ],
+    out: [
+        "jni/android_media_MediaDataSource.cpp",
+        "jni/android_media_MediaHTTPConnection.cpp",
+    ],
+    cmd: "for f in $(in); do (echo '#include <jni.h>'; echo 'JNIEnv* wegcJniEnv(); // Jni.cpp'; sed 's/AndroidRuntime::getJNIEnv()/wegcJniEnv()/' $$f) > $(genDir)/jni/$$(basename $$f); done",
+}
+
 // libmediandk (without DRM: there is no plugin) and media_jni
 cc_library_host_static {
     name: "libwegc_media_api",
@@ -366,9 +379,8 @@ cc_library_host_static {
         "base/media/jni/android_media_CodecCapabilities.cpp",
         "base/media/jni/android_media_MediaCodec.cpp",
         "base/media/jni/android_media_MediaCodecList.cpp",
-        "base/media/jni/android_media_MediaDataSource.cpp",
+        ":libwegc_media_jni_srcs",
         "base/media/jni/android_media_MediaExtractor.cpp",
-        "base/media/jni/android_media_MediaHTTPConnection.cpp",
         "base/media/jni/android_media_MediaMetadataRetriever.cpp",
         "base/media/jni/android_media_MediaMetricsJNI.cpp",
         "base/media/jni/android_media_MediaMuxer.cpp",

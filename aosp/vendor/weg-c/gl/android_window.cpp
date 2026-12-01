@@ -654,6 +654,10 @@ EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint* attribs, EGLConfig* con
     REAL(eglChooseConfig);
     std::vector<EGLint> a;
     for (; attribs && *attribs != EGL_NONE; attribs += 2) {
+        if (attribs[0] == EGL_RECORDABLE_ANDROID) {   // encoders take the buffers of every config
+            if (attribs[1] == EGL_FALSE) return *num = 0, EGL_TRUE;
+            continue;
+        }
         a.push_back(attribs[0]);
         bool pbuffer = attribs[0] == EGL_SURFACE_TYPE && attribs[1] != EGL_DONT_CARE && (attribs[1] & EGL_PBUFFER_BIT) && emulates_pbuffers();
         a.push_back(pbuffer ? (attribs[1] & ~EGL_PBUFFER_BIT) | EGL_WINDOW_BIT : attribs[1]);
@@ -663,6 +667,7 @@ EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint* attribs, EGLConfig* con
 }
 EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint attribute, EGLint* value) {
     REAL(eglGetConfigAttrib);
+    if (attribute == EGL_RECORDABLE_ANDROID) return *value = EGL_TRUE, EGL_TRUE;
     EGLBoolean r = real(dpy, config, attribute, value);
     if (r && attribute == EGL_SURFACE_TYPE && (*value & EGL_WINDOW_BIT) && emulates_pbuffers()) *value |= EGL_PBUFFER_BIT;
     if (r && attribute == EGL_NATIVE_VISUAL_ID) {   // Android's: HAL_PIXEL_FORMAT_*
