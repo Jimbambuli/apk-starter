@@ -769,7 +769,7 @@ final class WindowLayer {
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
         Wnd r = t.root;
-        if (resized && !first && r != null && shown(r, lw, lh) && (lw < t.lw || lh < t.lh)) {
+        if (resized && !first && r != null && (r.frame.width() < t.pw() || r.frame.height() < t.ph()) && shown(r, lw, lh) && (lw < t.lw || lh < t.lh)) {
             A3.log("WIN " + id + " configure " + lw + "x" + lh + ": the floating window's own size, task stays " + t.lw + "x" + t.lh);
             return;
         }
