@@ -38,6 +38,7 @@ public class Main extends Activity {
         final String st = steps == null ? "net,audio,jobs,keystore" : steps;
         final Context app = getApplicationContext();
         log("start " + st);
+        try { idle(app); } catch (Throwable e) { log("idle FAILED " + e); }
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
             if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
@@ -51,6 +52,22 @@ public class Main extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (getIntent().getBooleanExtra("org.wegc.headless", false)) finish();
+    }
+
+    /** Doze: the app is not exempt, sees no one who is and cannot make itself so. */
+    static void idle(Context c) throws Exception {
+        android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
+        Object d = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "deviceidle");
+        Object s = Class.forName("android.os.IDeviceIdleController$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, d);
+        Class<?> k = Class.forName("android.os.IDeviceIdleController");
+        String r = "";
+        for (String m : new String[] {"addPowerSaveWhitelistApp", "removePowerSaveWhitelistApp", "exitIdle"})
+            try { k.getMethod(m, String.class).invoke(s, c.getPackageName()); r += " allowed"; }
+            catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
+        try { k.getMethod("whitelistAppTemporarily", String.class, int.class, int.class, String.class).invoke(s, c.getPackageName(), 0, 0, ""); r += " allowed"; }
+        catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
+        log("idle ignoring " + pm.isIgnoringBatteryOptimizations(c.getPackageName()) + " mode " + pm.isDeviceIdleMode() + " list "
+                + ((String[]) k.getMethod("getFullPowerWhitelist").invoke(s)).length + r);
     }
 
     static String caps(NetworkCapabilities nc) {

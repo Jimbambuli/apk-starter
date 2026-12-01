@@ -519,6 +519,47 @@ final class Services {
         @Override public boolean isLightDeviceIdleMode() { return false; }
     }
 
+    /** DeviceIdleController ("deviceidle"): no Doze and no app standby, so nothing is exempt from them: the exemption lists
+     *  are empty (an app asks with PowerManager.isIgnoringBatteryOptimizations) and their callers are checked as there. */
+    static final class DeviceIdle extends android.os.IDeviceIdleController.Stub {
+        DeviceIdle() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static void enforce(String p) {
+            if (Am.checkComponentPermission(p, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("uid " + Binder.getCallingUid() + " does not have " + p);
+        }
+        static UnsupportedOperationException change() {
+            enforce(android.Manifest.permission.DEVICE_POWER);
+            return new UnsupportedOperationException("no Doze, no exemptions from it");
+        }
+        @Override public void addPowerSaveWhitelistApp(String name) { throw change(); }
+        @Override public int addPowerSaveWhitelistApps(java.util.List<String> names) { throw change(); }
+        @Override public void removePowerSaveWhitelistApp(String name) { throw change(); }
+        @Override public void removeSystemPowerWhitelistApp(String name) { throw change(); }
+        @Override public void restoreSystemPowerWhitelistApp(String name) { throw change(); }
+        @Override public String[] getRemovedSystemPowerWhitelistApps() { return new String[0]; }
+        @Override public String[] getSystemPowerWhitelistExceptIdle() { return new String[0]; }
+        @Override public String[] getSystemPowerWhitelist() { return new String[0]; }
+        @Override public String[] getUserPowerWhitelist() { return new String[0]; }
+        @Override public String[] getFullPowerWhitelistExceptIdle() { return new String[0]; }
+        @Override public String[] getFullPowerWhitelist() { return new String[0]; }
+        @Override public int[] getAppIdWhitelistExceptIdle() { return new int[0]; }
+        @Override public int[] getAppIdWhitelist() { return new int[0]; }
+        @Override public int[] getAppIdUserWhitelist() { return new int[0]; }
+        @Override public int[] getAppIdTempWhitelist() { return new int[0]; }
+        @Override public boolean isPowerSaveWhitelistExceptIdleApp(String name) { return false; }
+        @Override public boolean isPowerSaveWhitelistApp(String name) { return false; }
+        /** The temporary exemptions last as long as the Constants' defaults say; without Doze they change nothing. */
+        static long temporary(long ms) { enforce(android.Manifest.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST); return ms; }
+        @Override public void addPowerSaveTempWhitelistApp(String name, long ms, int user, int reason, String text) { temporary(ms); }
+        @Override public long addPowerSaveTempWhitelistAppForMms(String name, int user, int reason, String text) { return temporary(60_000); }
+        @Override public long addPowerSaveTempWhitelistAppForSms(String name, int user, int reason, String text) { return temporary(20_000); }
+        @Override public long whitelistAppTemporarily(String name, int user, int reason, String text) { return temporary(150_000); }
+        @Override public void exitIdle(String reason) { enforce(android.Manifest.permission.DEVICE_POWER); }
+    }
+
     /** ThermalService ("thermalservice"): no thermal HAL, so status NONE and no temperatures; listeners are accepted and,
      *  as with a status that never changes, called once with the current status (as ThermalManagerService on register). */
     static final class Thermal extends android.os.IThermalService.Stub {
