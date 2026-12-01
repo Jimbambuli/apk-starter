@@ -13,12 +13,13 @@ typedef struct wegc_buffer {   // the handle's ints
     uint32_t dmabuf;                // else a memfd
     uint32_t width, height, layers;
     uint32_t format;                // AHARDWAREBUFFER_FORMAT_*/HAL_PIXEL_FORMAT_*
-    uint32_t fourcc;                // DRM_FORMAT_*, 0: none; all planes are linear and in the first fd
+    uint32_t fourcc;                // DRM_FORMAT_*, 0: none; all planes are in the first fd
     uint32_t planes;
     uint32_t offset[WEGC_BUFFER_PLANES], pitch[WEGC_BUFFER_PLANES];   // bytes
     uint32_t stride;                // of the first plane, pixels
     uint32_t pad;
     uint64_t usage, size, id;
+    uint64_t modifier;              // DRM_FORMAT_MOD_*, 0: linear; another: the GPU's own layout, not for the CPU
 } wegc_buffer;
 
 #define WEGC_BUFFER_INTS ((int)(sizeof(wegc_buffer) / sizeof(int)))

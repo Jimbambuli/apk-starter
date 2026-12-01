@@ -13,7 +13,7 @@ cc_library_host_static {
         "android.hardware.graphics.common-ndk_static",
     ],
     cflags: ["-Wno-unused-parameter", "-D__INTRODUCED_IN(x)="],
-    header_libs: ["gl_headers", "libimapper_stablec", "libimapper_providerutils", "libwegc_gralloc_headers", "libnativewindow_headers"],
+    header_libs: ["gl_headers", "libimapper_stablec", "libimapper_providerutils", "libwegc_gralloc_headers", "libwegc_wl_headers", "libnativewindow_headers"],
     export_header_lib_headers: ["libwegc_gralloc_headers"],
     shared_libs: ["libwegc_gl"],
     static_libs: ["libaidlcommonsupport", "libbase", "libbinder_ndk", "libcutils", "liblog", "libgralloctypes"],

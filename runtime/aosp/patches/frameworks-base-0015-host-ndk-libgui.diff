@@ -23,10 +23,10 @@ index e9a605ad5..5b185a285 100644
      name: "libpowermanager_aidl",
      srcs: [
 diff --git a/core/jni/Android.bp b/core/jni/Android.bp
-index 0e8bbf5c8..5203ccfa9 100644
+index 0e8bbf5c8..5af037dfd 100644
 --- a/core/jni/Android.bp
 +++ b/core/jni/Android.bp
-@@ -441,18 +441,27 @@ cc_defaults_for_libandroid_runtime {
+@@ -441,18 +441,28 @@ cc_defaults_for_libandroid_runtime {
                  "-Wno-unused-result",
                  "-D__ANDROID_API_S__=31", // Debug, Process: bionic's
                  "-D__ANDROID_API_FUTURE__=10000",
@@ -37,13 +37,14 @@ index 0e8bbf5c8..5203ccfa9 100644
 +            exclude_srcs: [
 +                "android_media_ImageReader.cpp",
 +                "android_media_Utils.cpp",
++                "android_view_Surface.cpp",
 +            ],
              srcs: [
                  "platform/host/HostRuntime.cpp",
 -                "platform/host/native_window_jni.cpp",
++                ":libandroid_runtime_surface_srcs_host",
 +                ":libandroid_runtime_image_srcs_host",
 +                "android_media_ImageWriter.cpp",
-+                ":libhostgraphics_adisplay_srcs",
                  // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
                  // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd); sensors, choreographer and
                  // performance hints without their device services (platform/host/ndk_host.cpp)
@@ -56,23 +57,39 @@ index 0e8bbf5c8..5203ccfa9 100644
                  "com_google_android_gles_jni_EGLImpl.cpp",
                  "com_google_android_gles_jni_GLImpl.cpp",
                  "android_opengl_GLES10.cpp",
-@@ -468,6 +477,15 @@ cc_defaults_for_libandroid_runtime {
+@@ -468,6 +478,31 @@ cc_defaults_for_libandroid_runtime {
                  "android_opengl_EGL15.cpp",
                  "android_opengl_EGLExt.cpp",
                  // Weg C: classes of the device's list that run unchanged on the host
 +                "android_app_NativeActivity.cpp",
++                "android_graphics_BLASTBufferQueue.cpp",
 +                "android_graphics_GraphicBuffer.cpp",
 +                "android_hardware_HardwareBuffer.cpp",
++                "android_hardware_OverlayProperties.cpp",
 +                "android_hardware_camera2_utils_SurfaceUtils.cpp",
 +                "android_hardware_display_DisplayManagerGlobal.cpp",
 +                "android_os_PerformanceHintManager.cpp",
 +                "android_view_DisplayEventReceiver.cpp",
++                "android_view_CompositionSamplingListener.cpp",
 +                "android_view_MotionPredictor.cpp",
++                "android_view_SurfaceControl.cpp",
++                "android_view_SurfaceControlActivePictureListener.cpp",
++                "android_view_SurfaceControlHdrLayerInfoListener.cpp",
++                "android_view_SurfaceSession.cpp",
++                "android_view_TunnelModeEnabledListener.cpp",
++                "android_view_WindowManagerGlobal.cpp",
 +                "android_window_InputTransferToken.cpp",
++                "android_window_ScreenCapture.cpp",
++                "jni_common.cpp",
++                "android_window_WindowInfosListener.cpp",
++                "android_hardware_input_InputWindowHandle.cpp",
++                "android_view_InputChannel.cpp",
++                "android_view_InputEventReceiver.cpp",
++                "android_view_InputEventSender.cpp",
                  "android/opengl/poly_clip.cpp",
                  "android/opengl/util.cpp",
                  "android_content_res_Configuration.cpp",
-@@ -489,23 +507,52 @@ cc_defaults_for_libandroid_runtime {
+@@ -489,23 +524,52 @@ cc_defaults_for_libandroid_runtime {
                  "platform/host/device_services_host.cpp",
              ],
              // Weg C: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/weg-c/gl)
@@ -127,7 +144,7 @@ index 0e8bbf5c8..5203ccfa9 100644
                  "libETC1",
                  "libdmabufinfo",
                  "libharfbuzz_subset", // PdfDocument (SkPDF)
-@@ -518,7 +565,35 @@ cc_defaults_for_libandroid_runtime {
+@@ -518,7 +582,35 @@ cc_defaults_for_libandroid_runtime {
                  "libdng_sdk",
                  "libft2",
                  "libharfbuzz_ng",
@@ -164,7 +181,7 @@ index 0e8bbf5c8..5203ccfa9 100644
                  "libhwui",
                  "libimage_type_recognition",
                  "libinput",
-@@ -550,6 +625,7 @@ cc_defaults_for_libandroid_runtime {
+@@ -550,6 +642,7 @@ cc_defaults_for_libandroid_runtime {
          host_linux: {
              srcs: [
                  "android_hardware_input_InputApplicationHandle.cpp",
@@ -172,7 +189,7 @@ index 0e8bbf5c8..5203ccfa9 100644
                  "android_os_MessageQueue.cpp",
                  "android_os_Parcel.cpp",
  
-@@ -565,10 +641,10 @@ cc_defaults_for_libandroid_runtime {
+@@ -565,10 +658,10 @@ cc_defaults_for_libandroid_runtime {
                  "libbinderthreadstateutils",
                  "libgui_window_info_static",
                  "libbinder",
@@ -184,7 +201,7 @@ index 0e8bbf5c8..5203ccfa9 100644
          },
      },
  }
-@@ -679,3 +755,17 @@ cc_library_shared {
+@@ -679,3 +772,25 @@ cc_library_shared {
          "-Wunreachable-code",
      ],
  }
@@ -202,6 +219,14 @@ index 0e8bbf5c8..5203ccfa9 100644
 +    ],
 +    cmd: "for f in $(in); do sed 's/^#ifdef __ANDROID__/#if 1/' $$f > $(genDir)/host/$$(basename $$f); done",
 +}
++
++// Weg C: AOSP's source with the parts for devices
++genrule {
++    name: "libandroid_runtime_surface_srcs_host",
++    srcs: ["android_view_Surface.cpp"],
++    out: ["host/android_view_Surface.cpp"],
++    cmd: "sed -e 's/^#ifdef __ANDROID__.*/#if 1/' $(in) > $(out)",
++}
 diff --git a/core/jni/android_os_PerformanceHintManager.cpp b/core/jni/android_os_PerformanceHintManager.cpp
 index 0f78c9e93..c5e31909c 100644
 --- a/core/jni/android_os_PerformanceHintManager.cpp
@@ -218,147 +243,19 @@ index 0f78c9e93..c5e31909c 100644
      LOG_ALWAYS_FATAL_IF(handle_ == nullptr, "Failed to dlopen libandroid.so!");
  
      gAPH_getManagerFn = (APH_getManager)dlsym(handle_, "APerformanceHint_getManager");
-diff --git a/core/jni/android_view_Surface.cpp b/core/jni/android_view_Surface.cpp
-index 783daec82..9c33f02bd 100644
---- a/core/jni/android_view_Surface.cpp
-+++ b/core/jni/android_view_Surface.cpp
-@@ -28,12 +28,11 @@
- #include <android_runtime/android_graphics_SurfaceTexture.h>
- #include <android_runtime/android_view_Surface.h>
- #include <android_runtime/Log.h>
--#ifdef __ANDROID__
--#include <private/android/AHardwareBufferHelpers.h>
--
- #include "android_os_Parcel.h"
- #include <binder/Parcel.h>
-+#include <private/android/AHardwareBufferHelpers.h>
- 
-+#ifdef __ANDROID__
- #include <gui/BLASTBufferQueue.h>
- #endif
- #include <gui/Surface.h>
-@@ -72,7 +71,6 @@ static struct {
-     jfieldID bottom;
- } gRectClassInfo;
- 
--#ifdef __ANDROID__
- class JNamedColorSpace {
- public:
-     // ColorSpace.Named.SRGB.ordinal() = 0;
-@@ -90,7 +88,6 @@ constexpr ui::Dataspace fromNamedColorSpaceValueToDataspace(const jint colorSpac
-             return ui::Dataspace::V0_SRGB;
-     }
- }
--#endif
- 
- // ----------------------------------------------------------------------------
- 
-@@ -151,7 +148,6 @@ static inline bool isSurfaceValid(const sp<Surface>& sur) {
- 
- // ----------------------------------------------------------------------------
- 
--#ifdef __ANDROID__
- static jlong nativeCreateFromSurfaceTexture(JNIEnv* env, jclass clazz,
-         jobject surfaceTextureObj) {
-     sp<IGraphicBufferProducer> producer(SurfaceTexture_getProducer(env, surfaceTextureObj));
-@@ -170,7 +166,6 @@ static jlong nativeCreateFromSurfaceTexture(JNIEnv* env, jclass clazz,
-     surface->incStrong(&sRefBaseOwner);
-     return jlong(surface.get());
- }
--#endif
- 
- static void nativeRelease(JNIEnv* env, jclass clazz, jlong nativeObject) {
-     sp<Surface> sur(reinterpret_cast<Surface *>(nativeObject));
-@@ -389,6 +384,37 @@ static void nativeWriteToParcel(JNIEnv* env, jclass clazz,
-     // to the Parcel
-     surfaceShim.writeToParcel(parcel, /*nameAlreadyWritten*/true);
- }
-+#else
-+// Weg C: a Surface stays in its process until its buffer queue is a binder object (libgui); one that holds nothing can be
-+// sent, in view::Surface's format
-+static void nativeWriteToParcel(JNIEnv* env, jclass clazz, jlong nativeObject, jobject parcelObj) {
-+    Parcel* parcel = parcelForJavaObject(env, parcelObj);
-+    if (parcel == nullptr) {
-+        jniThrowNullPointerException(env, nullptr);
-+        return;
-+    }
-+    if (nativeObject != 0) {
-+        jniThrowRuntimeException(env, "Surface cannot be sent to another process");
-+        return;
-+    }
-+    parcel->writeUint32(0x62717565); // IGraphicBufferProducer::USE_BUFFER_QUEUE
-+    parcel->writeStrongBinder(nullptr);
-+    parcel->writeStrongBinder(nullptr); // surfaceControlHandle
-+}
-+static jlong nativeReadFromParcel(JNIEnv* env, jclass clazz, jlong nativeObject, jobject parcelObj) {
-+    Parcel* parcel = parcelForJavaObject(env, parcelObj);
-+    if (parcel == nullptr) {
-+        jniThrowNullPointerException(env, nullptr);
-+        return 0;
-+    }
-+    parcel->readUint32();
-+    parcel->readStrongBinder();
-+    parcel->readStrongBinder();
-+    if (sp<Surface> self(reinterpret_cast<Surface*>(nativeObject)); self != nullptr) {
-+        self->decStrong(&sRefBaseOwner);
-+    }
-+    return 0;
-+}
- #endif
- 
- static jint nativeGetWidth(JNIEnv* env, jclass clazz, jlong nativeObject) {
-@@ -422,7 +448,6 @@ static jint nativeForceScopedDisconnect(JNIEnv *env, jclass clazz, jlong nativeO
-     return surface->disconnect(-1, IGraphicBufferProducer::DisconnectMode::AllLocal);
- }
- 
--#ifdef __ANDROID__
- static jint nativeAttachAndQueueBufferWithColorSpace(JNIEnv* env, jclass clazz, jlong nativeObject,
-                                                      jobject hardwareBuffer, jint colorSpaceId) {
-     Surface* surface = reinterpret_cast<Surface*>(nativeObject);
-@@ -433,7 +458,6 @@ static jint nativeAttachAndQueueBufferWithColorSpace(JNIEnv* env, jclass clazz,
-             fromNamedColorSpaceValueToDataspace(colorSpaceId));
-     return err;
- }
--#endif
- 
- static jint nativeSetSharedBufferModeEnabled(JNIEnv* env, jclass clazz, jlong nativeObject,
-         jboolean enabled) {
-@@ -469,10 +493,8 @@ static void nativeDestroy(JNIEnv* env, jclass clazz, jlong nativeObject) {
- // ----------------------------------------------------------------------------
- 
- static const JNINativeMethod gSurfaceMethods[] = {
--#ifdef __ANDROID__
-         {"nativeCreateFromSurfaceTexture", "(Landroid/graphics/SurfaceTexture;)J",
-          (void*)nativeCreateFromSurfaceTexture},
--#endif
-         {"nativeRelease", "(J)V", (void*)nativeRelease},
-         {"nativeIsValid", "(J)Z", (void*)nativeIsValid},
-         {"nativeIsConsumerRunningBehind", "(J)Z", (void*)nativeIsConsumerRunningBehind},
-@@ -484,18 +506,16 @@ static const JNINativeMethod gSurfaceMethods[] = {
- #ifdef __ANDROID__
-         {"nativeCreateFromSurfaceControl", "(J)J", (void*)nativeCreateFromSurfaceControl},
-         {"nativeGetFromSurfaceControl", "(JJ)J", (void*)nativeGetFromSurfaceControl},
-+#endif
-         {"nativeReadFromParcel", "(JLandroid/os/Parcel;)J", (void*)nativeReadFromParcel},
-         {"nativeWriteToParcel", "(JLandroid/os/Parcel;)V", (void*)nativeWriteToParcel},
--#endif
-         {"nativeGetWidth", "(J)I", (void*)nativeGetWidth},
-         {"nativeGetHeight", "(J)I", (void*)nativeGetHeight},
-         {"nativeGetNextFrameNumber", "(J)J", (void*)nativeGetNextFrameNumber},
-         {"nativeSetScalingMode", "(JI)I", (void*)nativeSetScalingMode},
-         {"nativeForceScopedDisconnect", "(J)I", (void*)nativeForceScopedDisconnect},
--#ifdef __ANDROID__
-         {"nativeAttachAndQueueBufferWithColorSpace", "(JLandroid/hardware/HardwareBuffer;I)I",
-          (void*)nativeAttachAndQueueBufferWithColorSpace},
--#endif
-         {"nativeSetSharedBufferModeEnabled", "(JZ)I", (void*)nativeSetSharedBufferModeEnabled},
-         {"nativeSetAutoRefreshEnabled", "(JZ)I", (void*)nativeSetAutoRefreshEnabled},
-         {"nativeSetFrameRate", "(JFII)I", (void*)nativeSetFrameRate},
 diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
-index b560edf31..059de9edd 100644
+index b560edf31..cab42fd46 100644
 --- a/core/jni/platform/host/HostRuntime.cpp
 +++ b/core/jni/platform/host/HostRuntime.cpp
-@@ -49,6 +49,7 @@ using namespace std;
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <android-base/logging.h>
++#include <android-base/file.h>
+ #include <android-base/properties.h>
+ #include <android/graphics/jni_runtime.h>
+ #include <android_runtime/AndroidRuntime.h>
+@@ -49,6 +50,7 @@ using namespace std;
   */
  
  extern int register_android_media_ImageReader(JNIEnv* env);
@@ -366,18 +263,19 @@ index b560edf31..059de9edd 100644
  extern int register_android_media_PublicFormatUtils(JNIEnv* env);
  extern int register_android_os_Binder(JNIEnv* env);
  extern int register_libcore_util_NativeAllocationRegistry(JNIEnv* env);
-@@ -91,6 +92,10 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
+@@ -91,6 +93,11 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
  extern int register_android_hardware_SerialPort(JNIEnv* env);
  extern int register_android_hardware_SyncFence(JNIEnv* env);
  extern int register_android_os_Process(JNIEnv* env);
 +extern int register_android_hardware_HardwareBuffer(JNIEnv* env);
++extern int register_android_hardware_OverlayProperties(JNIEnv* env);
 +extern int register_android_hardware_camera2_utils_SurfaceUtils(JNIEnv* env);
 +extern int register_android_graphics_GraphicBuffer(JNIEnv* env);
 +extern int register_android_hardware_display_DisplayManagerGlobal(JNIEnv* env);
  
  namespace android {
  
-@@ -119,6 +124,9 @@ extern int register_android_view_KeyEvent(JNIEnv* env);
+@@ -119,6 +126,9 @@ extern int register_android_view_KeyEvent(JNIEnv* env);
  extern int register_android_view_InputDevice(JNIEnv* env);
  extern int register_android_view_MotionEvent(JNIEnv* env);
  extern int register_android_view_Surface(JNIEnv* env);
@@ -387,7 +285,7 @@ index b560edf31..059de9edd 100644
  extern int register_android_view_ThreadedRenderer(JNIEnv* env);
  extern int register_android_graphics_HardwareBufferRenderer(JNIEnv* env);
  extern int register_android_view_VelocityTracker(JNIEnv* env);
-@@ -127,6 +135,11 @@ extern int register_android_content_res_Configuration(JNIEnv* env);
+@@ -127,6 +137,27 @@ extern int register_android_content_res_Configuration(JNIEnv* env);
  extern int register_android_content_res_ObbScanner(JNIEnv* env);
  extern int register_android_content_res_ResourceTimer(JNIEnv* env);
  extern int register_android_os_Debug(JNIEnv* env);
@@ -396,10 +294,26 @@ index b560edf31..059de9edd 100644
 +extern int register_android_view_DisplayEventReceiver(JNIEnv* env);
 +extern int register_android_view_MotionPredictor(JNIEnv* env);
 +extern int register_android_window_InputTransferToken(JNIEnv* env);
++extern int register_android_graphics_BLASTBufferQueue(JNIEnv* env);
++extern int register_android_view_CompositionSamplingListener(JNIEnv* env);
++extern int register_android_view_SurfaceControl(JNIEnv* env);
++extern int register_android_view_SurfaceControlActivePictureListener(JNIEnv* env);
++extern int register_android_view_SurfaceControlHdrLayerInfoListener(JNIEnv* env);
++extern int register_android_view_SurfaceSession(JNIEnv* env);
++extern int register_android_view_TunnelModeEnabledListener(JNIEnv* env);
++extern int register_android_window_ScreenCapture(JNIEnv* env);
++extern int register_android_window_WindowInfosListener(JNIEnv* env);
++extern int register_android_view_InputApplicationHandle(JNIEnv* env);
++extern int register_android_view_InputWindowHandle(JNIEnv* env);
++extern int register_android_view_InputChannel(JNIEnv* env);
++extern int register_android_view_InputEventReceiver(JNIEnv* env);
++extern int register_android_view_InputEventSender(JNIEnv* env);
++extern int register_android_view_WindowManagerGlobal(JNIEnv* env);
++extern int register_jni_common(JNIEnv* env);
  extern int register_android_os_MemoryFile(JNIEnv* env);
  extern int register_android_os_SharedMemory(JNIEnv* env);
  extern int register_android_os_Trace(JNIEnv* env);
-@@ -144,6 +157,12 @@ struct RegJNIRec {
+@@ -144,6 +175,12 @@ struct RegJNIRec {
      int (*mProc)(JNIEnv*);
  };
  
@@ -412,7 +326,7 @@ index b560edf31..059de9edd 100644
  // Map of all possible class names to register to their corresponding JNI registration function
  // pointer The actual list of registered classes will be determined at runtime via the
  // 'native_classes' System property
-@@ -176,6 +195,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -176,6 +213,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.database.sqlite.SQLiteRawStatement",
           REG_JNI(register_android_database_SQLiteRawStatement)},
          {"android.media.ImageReader", REG_JNI(register_android_media_ImageReader)},
@@ -420,7 +334,7 @@ index b560edf31..059de9edd 100644
          {"android.media.PublicFormatUtils", REG_JNI(register_android_media_PublicFormatUtils)},
  #ifdef __linux__
          {"android.os.Binder", REG_JNI(register_android_os_Binder)},
-@@ -195,6 +215,12 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -195,6 +233,12 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.view.InputDevice", REG_JNI(register_android_view_InputDevice)},
          {"android.view.MotionEvent", REG_JNI(register_android_view_MotionEvent)},
          {"android.view.Surface", REG_JNI(register_android_view_Surface)},
@@ -433,7 +347,7 @@ index b560edf31..059de9edd 100644
          {"android.view.VelocityTracker", REG_JNI(register_android_view_VelocityTracker)},
          {"com.android.internal.util.VirtualRefBasePtr",
           REG_JNI(register_com_android_internal_util_VirtualRefBasePtr)},
-@@ -211,6 +237,11 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -211,6 +255,28 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.os.Trace", REG_JNI(register_android_os_Trace)},
          {"android.util.CharsetUtils", REG_JNI(register_android_util_CharsetUtils)},
          {"android.view.InputQueue", REG_JNI(register_android_view_InputQueue)},
@@ -442,10 +356,27 @@ index b560edf31..059de9edd 100644
 +        {"android.view.DisplayEventReceiver", REG_JNI(register_android_view_DisplayEventReceiver)},
 +        {"android.view.MotionPredictor", REG_JNI(register_android_view_MotionPredictor)},
 +        {"android.window.InputTransferToken", REG_JNI(register_android_window_InputTransferToken)},
++        {"android.graphics.BLASTBufferQueue", REG_JNI(register_android_graphics_BLASTBufferQueue)},
++        {"android.hardware.OverlayProperties", REG_JNI(::register_android_hardware_OverlayProperties)},
++        {"android.view.CompositionSamplingListener", REG_JNI(register_android_view_CompositionSamplingListener)},
++        {"android.view.SurfaceControl", REG_JNI(register_android_view_SurfaceControl)},
++        {"android.view.SurfaceControlActivePictureListener", REG_JNI(register_android_view_SurfaceControlActivePictureListener)},
++        {"android.view.SurfaceControlHdrLayerInfoListener", REG_JNI(register_android_view_SurfaceControlHdrLayerInfoListener)},
++        {"android.view.SurfaceSession", REG_JNI(register_android_view_SurfaceSession)},
++        {"android.view.TunnelModeEnabledListener", REG_JNI(register_android_view_TunnelModeEnabledListener)},
++        {"android.window.ScreenCapture", REG_JNI(register_android_window_ScreenCapture)},
++        {"android.window.WindowInfosListener", REG_JNI(register_android_window_WindowInfosListener)},
++        {"android.view.InputApplicationHandle", REG_JNI(register_android_view_InputApplicationHandle)},
++        {"android.view.InputWindowHandle", REG_JNI(register_android_view_InputWindowHandle)},
++        {"android.view.InputChannel", REG_JNI(register_android_view_InputChannel)},
++        {"android.view.InputEventReceiver", REG_JNI(register_android_view_InputEventReceiver)},
++        {"android.util.Size", REG_JNI(register_jni_common)},
++        {"android.view.WindowManagerGlobal", REG_JNI(register_android_view_WindowManagerGlobal)},
++        {"android.view.InputEventSender", REG_JNI(register_android_view_InputEventSender)},
          {"android.view.PointerIcon", REG_JNI(register_android_view_PointerIcon)},
          {"com.android.internal.os.ApplicationSharedMemory", REG_JNI(register_com_android_internal_os_ApplicationSharedMemory)},
          {"com.android.internal.util.ArrayUtils", REG_JNI(register_com_android_internal_util_ArrayUtils)},
-@@ -399,9 +430,16 @@ static void loadIcuData() {
+@@ -399,9 +465,16 @@ static void loadIcuData() {
      }
  }
  
@@ -462,7 +393,7 @@ index b560edf31..059de9edd 100644
  
      if (register_jni_procs(gRegJNIMap, classesToRegister, env) < 0) {
          return JNI_ERR;
-@@ -483,6 +521,9 @@ void AndroidRuntime::start(const char* className, const Vector<String8>& options
+@@ -483,6 +556,9 @@ void AndroidRuntime::start(const char* className, const Vector<String8>& options
          ALOGE("Unable to register all android native methods\n");
      }
      onStarted();
@@ -472,11 +403,50 @@ index b560edf31..059de9edd 100644
  }
  
  AndroidRuntime::AndroidRuntime(char* argBlockStart, const size_t argBlockLength)
+@@ -508,16 +584,37 @@ public:
+     }
+ };
+ 
+-// Process.setArgV0: the task name; argv is the VM command line's
++// Process.setArgV0: the task name, and the arguments, which /proc/PID/cmdline shows (apps look for the name of their process there)
+ AndroidRuntime* AndroidRuntime::getRuntime() {
+     static HostRuntime runtime;
+     return &runtime;
+ }
++
+ void AndroidRuntime::setArgv0(const char* argv0, bool setProcName) {
+     if (setProcName) {
+         size_t len = strlen(argv0);
+         pthread_setname_np(pthread_self(), len < 16 ? argv0 : argv0 + len - 15);
+     }
++    static char* start = nullptr;
++    static size_t length = 0;
++    if (start == nullptr) {
++        std::string stat;
++        if (base::ReadFileToString("/proc/self/stat", &stat)) {
++            std::istringstream fields(stat.substr(stat.rfind(')') + 2));   // from the third: arg_start is 48, arg_end 49
++            std::string f;
++            for (int n = 3; n < 48 && fields >> f; n++) {
++            }
++            uintptr_t from = 0, to = 0;
++            if (fields >> from >> to && from != 0 && to > from + 1) {
++                start = reinterpret_cast<char*>(from);
++                length = to - from;
++            }
++        }
++    }
++    if (start != nullptr) {
++        memset(start, 0, length);
++        strncpy(start, argv0, length - 1);
++    }
+ }
+ 
+ } // namespace android
 diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 56b270760..8b3a67852 100644
+index 56b270760..c0482e975 100644
 --- a/core/jni/platform/linux/libandroid_runtime_export.txt
 +++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -23,13 +23,55 @@
+@@ -23,13 +23,59 @@
      ALooper_*;
      AAsset*;
      AConfiguration_*;
@@ -490,6 +460,10 @@ index 56b270760..8b3a67852 100644
 +    AObb*;
 +    APermissionManager_*;
 +    ASharedMemory_*;
++    ADisplay*;
++    AInputReceiver*;
++    ASurfaceControl_*;
++    ASurfaceTransaction*;
 +    ASurfaceTexture_*;
 +    ASystemFont*;
 +    AThermal_*;
@@ -534,20 +508,6 @@ index 56b270760..8b3a67852 100644
      # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
      _ZN7android10uirenderer*WebViewFunctor_*;
      _ZN11GraphicsJNI15getNativeCanvas*;
-diff --git a/libs/hostgraphics/Android.bp b/libs/hostgraphics/Android.bp
-index a58493aa4..a54cac881 100644
---- a/libs/hostgraphics/Android.bp
-+++ b/libs/hostgraphics/Android.bp
-@@ -55,3 +55,9 @@ cc_library_host_static {
-         },
-     },
- }
-+
-+// Weg C: all the host libandroid_runtime has of this library, until libnativedisplay's (SurfaceComposerClient)
-+filegroup {
-+    name: "libhostgraphics_adisplay_srcs",
-+    srcs: ["ADisplay.cpp"],
-+}
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
 index 04b77d0a0..71d45ca1f 100644
 --- a/libs/hwui/Android.bp
@@ -1117,7 +1077,7 @@ index 826d00e1f..4c5edb943 100644
          if (mLayers[i]) {
              mLayers[i]->apply();
 diff --git a/native/android/Android.bp b/native/android/Android.bp
-index fdc221afc..fdfc8d913 100644
+index fdc221afc..12b82b76f 100644
 --- a/native/android/Android.bp
 +++ b/native/android/Android.bp
 @@ -68,6 +68,7 @@ cc_library_shared {
@@ -1128,10 +1088,18 @@ index fdc221afc..fdfc8d913 100644
          "storage_manager.cpp",
          "surface_control.cpp",
          "surface_texture.cpp",
-@@ -226,3 +227,79 @@ filegroup {
+@@ -226,3 +227,90 @@ filegroup {
          "configuration.cpp",
      ],
  }
++
++// without the headers of the configstore HAL, of which it uses nothing
++genrule {
++    name: "libandroid_surface_control_host",
++    srcs: ["surface_control.cpp"],
++    out: ["surface_control_host.cpp"],
++    cmd: "sed -e '/configstore/d' $(in) > $(out)",
++}
 +
 +// ... and those that need more headers: input events, OBB files, permissions, shared memory, system fonts, thermal service, tracing
 +cc_library_host_static {
@@ -1146,6 +1114,9 @@ index fdc221afc..fdfc8d913 100644
 +        "obb.cpp",
 +        "permission_manager.cpp",
 +        "sharedmem.cpp",
++        ":libandroid_surface_control_host",
++        "surface_control_input_receiver.cpp",
++        "display_luts.cpp",
 +        "system_fonts.cpp",
 +        "thermal.cpp",
 +        "trace.cpp",

@@ -194,23 +194,6 @@ int android_getaddrinfofornetwork(uint64_t network, const char *node, const char
 }
 int android_setsocknetwork(uint64_t network, int fd) { (void)network; (void)fd; return 0; }
 
-/* ---- ASurfaceControl / ASurfaceTransaction (libandroid, android/surface_control.h) ----
- * Chromium dlsym()s them and CHECKs that they exist on SDK >= 29 (belegt: trap after its loader for
- * ASurfaceControl_createFromWindow). There is no SurfaceFlinger: surfaces cannot be created (NULL), transactions
- * are no-ops, fence getters report "no fence" (-1). The software draw path does not use them. */
-#define SC_NULL(n) void *n(void) { return NULL; }
-#define SC_VOID(n) void n(void) {}
-SC_NULL(ASurfaceControl_create) SC_NULL(ASurfaceControl_createFromWindow) SC_VOID(ASurfaceControl_release)
-SC_NULL(ASurfaceTransaction_create) SC_VOID(ASurfaceTransaction_delete) SC_VOID(ASurfaceTransaction_apply)
-SC_VOID(ASurfaceTransaction_reparent) SC_VOID(ASurfaceTransaction_setBuffer) SC_VOID(ASurfaceTransaction_setBufferDataSpace)
-SC_VOID(ASurfaceTransaction_setBufferTransparency) SC_VOID(ASurfaceTransaction_setDamageRegion)
-SC_VOID(ASurfaceTransaction_setGeometry) SC_VOID(ASurfaceTransaction_setHdrMetadata_cta861_3)
-SC_VOID(ASurfaceTransaction_setHdrMetadata_smpte2086) SC_VOID(ASurfaceTransaction_setOnComplete)
-SC_VOID(ASurfaceTransaction_setVisibility) SC_VOID(ASurfaceTransaction_setZOrder)
-SC_NULL(ASurfaceTransactionStats_getASurfaceControls) SC_VOID(ASurfaceTransactionStats_releaseASurfaceControls)
-int64_t ASurfaceTransactionStats_getLatchTime(void) { return -1; }
-int ASurfaceTransactionStats_getPresentFenceFd(void) { return -1; }
-int ASurfaceTransactionStats_getPreviousReleaseFenceFd(void) { return -1; }
 
 /* libmediandk: DRM as on a device without a DRM plugin: no scheme is supported, so there is never an object, and every
  * call on none is AMEDIA_ERROR_INVALID_OBJECT (AOSP frameworks/av/media/ndk NdkMediaDrm.cpp, NdkMediaCrypto.cpp) */

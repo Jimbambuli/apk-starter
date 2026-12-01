@@ -1,6 +1,6 @@
 #include <jni.h>
 
-extern "C" jint wegc_window_register(JNIEnv* env);   // EglWindow.cpp, in the host libandroid_runtime
+extern "C" jint wegc_window_register(JNIEnv* env);   // Window.cpp, in the host libandroid_runtime
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;

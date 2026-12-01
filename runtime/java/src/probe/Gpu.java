@@ -1,38 +1,17 @@
 package probe;
 
-/**
- * GPU path (WEGC_HWUI_RENDERER=skiagl): Surface for hwui's SkiaOpenGLPipeline on the host. libwegc_gpu wraps a
- * wl_egl_window of the window layer's wl_surface (window id) in a host android::Surface; Mesa renders into its own
- * dmabufs and commits them on that wl_surface.
- */
+/** The window layer's side of the composer (vendor/weg-c/gpu, composer): layers of windows on their wl_surfaces. */
 public final class Gpu {
-    static final boolean ON = "skiagl".equals(System.getenv("WEGC_HWUI_RENDERER"));
+    static final boolean ON = "skiagl".equals(System.getenv("WEGC_HWUI_RENDERER"));   // hwui draws with GL (else SkiaCpuPipeline)
     static boolean loaded;
 
-    static native long nCreate(int id, int w, int h);
-    static native void nResize(long p, int w, int h);
+    static native boolean nBind(long surfaceControl, int id, int scale120);
+    static native void nScale(int id, int scale120);
+    static native void nUnbind(int id);
+    static native long nShown(int id);   // logical width << 32 | height of the last frame, 0: none yet
 
-    /** Native window for window id, buffer size w x h (device pixels); 0 if the window has no wl_surface. */
-    static long create(int id, int w, int h) {
-        if (!loaded) {
-            System.loadLibrary("wegc_gpu"); loaded = true;
-            // eglSwapInterval 0 (hwui's own switch): with interval 1 Mesa's eglSwapBuffers waits for the Wayland frame
-            // callback, which never comes for a hidden surface (popup_done) -> RenderThread and then the UI thread hang
-            // (demo: second menu). Frames are paced by Choreographer (vsync.c).
-            try { java.lang.reflect.Method m = android.graphics.HardwareRenderer.class.getDeclaredMethod("disableVsync");
-                  m.setAccessible(true); m.invoke(null); }
-            catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
-        }
-        return nCreate(id, w, h);
-    }
-
-    static void resize(long p, int w, int h) { nResize(p, w, h); }
-
-    /** Java Surface around the native window (takes over the reference of create). */
-    static android.view.Surface surface(long p) throws ReflectiveOperationException {
-        // the constructor android_view_Surface_createFromIGraphicBufferProducer uses
-        java.lang.reflect.Constructor<android.view.Surface> k = android.view.Surface.class.getDeclaredConstructor(long.class);
-        k.setAccessible(true);
-        return k.newInstance(p);
+    static boolean bind(android.view.SurfaceControl sc, int id, int scale120) {
+        if (!loaded) { System.loadLibrary("wegc_gpu"); loaded = true; }
+        return nBind(sc.mNativeObject, id, scale120);
     }
 }

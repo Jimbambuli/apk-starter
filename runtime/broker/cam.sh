@@ -74,7 +74,7 @@ case "$4" in
   fg) until_log 'CAM fg silent' 300; until_log 'CAM state error' 50; bash $WEGC_B/box.sh am $PKG 2 2>> $D/am.log; until_log 'CAM fg camera' 300;;
   stay) until_log 'CAM holding' 600; streams holding; guard; until_log 'CAM closed, still' 300; streams after;;
   die) until_log 'CAM holding' 600; streams holding
-    for p in \$(pgrep -f "[p]robe.D zygote $PKG"); do [[ \$(cat /proc/\$p/comm) = *wegc.camte* ]] && kill -9 \$p; done
+    for z in \$(pgrep -f "[p]robe.D zygote $PKG"); do for p in \$(pgrep -P \$z); do [[ \$(cat /proc/\$p/comm) = *wegc.camte* ]] && kill -9 \$p; done; done   # (it shows its name, not the command line)
     until_log_b 'process $PKG pid .* ended .exit 137' ; sleep 1; streams after; echo 'CAM done (killed)' >> \$A;;
 esac
 for i in \$(seq 600); do grep -q 'CAM preview\|CAM done' $RUN/b/apps/$PKG.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done

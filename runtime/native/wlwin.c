@@ -1,14 +1,12 @@
 // Weg C window layer, native side: a Wayland client inside the app process (libwayland-client, no GTK/Qt).
 // One connection, many surfaces: every Android window gets a Wayland role chosen by the Java side (probe.WindowLayer):
 //   xdg_toplevel (activity/task), xdg_popup (panels, menus: sub-windows), wl_subsurface (in-window layers: activity
-//   dialogs and their dim/modal layer). Buffers: wl_shm (CPU copy of the hwui frame, nPresent); the interface is
-//   "present(window, pixels, size, logical size)" so a dmabuf path can replace the copy later.
+//   dialogs and their dim/modal layer). Their content is the composer's (wlcomp.c, vendor/weg-c/composer).
 // - toplevel: title, app-id, xdg-decoration (server-side requested), wp_fractional_scale_v1 + wp_viewporter
 // - vsync: vsync.c
 // - input: wl_pointer / wl_keyboard with the window id; desktop keymap (xkbcommon) as table for an Android
 //   KeyCharacterMap; zwp_text_input_v3; wl_data_device (clipboard); zwp_primary_selection_v1 (middle click)
-// - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register (no SurfaceFlinger,
-//   no InputFlinger): SurfaceControl, BLASTBufferQueue, InputChannel, ... answer 0/null; a few call into Java.
+// - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register answer 0/null.
 // Everything runs on the main thread: the epoll fd returned by nOpen is watched by the main Looper.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -38,6 +36,7 @@
 #include "xdg-dialog-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "vsync.h"
+#include "wlcomp.h"
 
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
@@ -68,9 +67,7 @@ struct win {
     struct xdg_dialog_v1 *dialog;                                                       // modal child of that parent
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
-    int32_t vp_w, vp_h; uint8_t kept; // GPU path: viewport size set; role objects gone, wl_surface kept (nUnmap)
     int32_t geo_w, geo_h;             // window geometry set
-    int32_t src[4]; uint8_t nocrop;   // SurfaceView content: part shown (viewport source, w 0: all); a Vulkan swapchain sizes its buffers itself
     struct win *next;
 };
 static struct win *wins, *ptr_win;
@@ -118,8 +115,7 @@ static void tpWrite(JNIEnv *e, jclass c, jlong p, jobjectArray a) { (void)e; (vo
 // ---- registry, xdg, output ----
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t s) { (void)d; xdg_wm_base_pong(b, s); }
 static const struct xdg_wm_base_listener wm_l = {wm_ping};
-static uint8_t shm_rgba;   // the compositor takes RGBA bytes (not one of the two formats every one takes)
-static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; if (f == WL_SHM_FORMAT_ABGR8888) shm_rgba = 1; }
+static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; wlcomp_shm_format(f); }
 static const struct wl_shm_listener shm_l = {shm_format};
 static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *mk, const char *md, int32_t tr) {
     (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; out_transform = tr;
@@ -521,6 +517,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
+    else wlcomp_global(r, name, ifc, v);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_l = {reg_global, reg_remove};
@@ -586,7 +583,7 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
     uint8_t *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mem == MAP_FAILED) { close(fd); return 0; }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    b->b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, shm_rgba ? WL_SHM_FORMAT_ABGR8888 : WL_SHM_FORMAT_ARGB8888);
+    b->b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
     wl_buffer_add_listener(b->b, &buf_l, b);
     wl_shm_pool_destroy(pool);
     close(fd);
@@ -595,8 +592,6 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
 }
 
 static struct win *new_win(int32_t id, uint8_t role) {
-    struct win *k = find_win(id);
-    if (k && k->kept) { k->kept = 0; k->role = role; k->configured = k->mapped = 0; return k; } // GPU path: EGL window stays on it
     struct win *w = calloc(1, sizeof *w);
     w->id = id; w->role = role;
     w->s = wl_compositor_create_surface(comp);
@@ -785,39 +780,6 @@ static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
     x->geo_w = lw; x->geo_h = lh;
 }
 
-// one frame of a window: rows of the hwui image (w x h, stride) into a free shm buffer, shown at lw x lh logical
-// (wp_viewport; device pixels = logical * fractional scale). Returns copy ns, -1 = both buffers busy, -2 = no window
-static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStride, jint w, jint h, jint lw, jint lh) {
-    (void)c;
-    struct win *x = find_win(id);
-    if (!x || !x->configured) return -2;
-    if (x->bufs[0].w != w || x->bufs[0].h != h) {
-        buf_free(&x->bufs[0]); buf_free(&x->bufs[1]);
-        if (!buf_alloc(&x->bufs[0], w, h) || !buf_alloc(&x->bufs[1], w, h)) return -2;
-    }
-    struct buf *b = !x->bufs[0].busy ? &x->bufs[0] : !x->bufs[1].busy ? &x->bufs[1] : NULL;
-    if (!b) return -1;
-    const uint8_t *s = (*env)->GetDirectBufferAddress(env, src);
-    int64_t t0 = now_ns();
-    int32_t rowBytes = w * 4;
-    for (int32_t y = 0; y < h; y++) {   // premultiplied RGBA
-        memcpy(b->px + y * rowBytes, s + (size_t)y * srcStride, rowBytes);
-        uint32_t *p = (uint32_t *)(b->px + y * rowBytes);
-        for (int32_t i = 0; !shm_rgba && i < w; i++) p[i] = (p[i] & 0xff00ff00) | (p[i] & 0xff) << 16 | (p[i] >> 16 & 0xff);
-    }
-    int64_t dt = now_ns() - t0;
-    b->busy = 1;
-    wl_surface_attach(x->s, b->b, 0, 0);
-    wl_surface_damage_buffer(x->s, 0, 0, w, h);
-    if (x->vp && lw > 0 && lh > 0) wp_viewport_set_destination(x->vp, lw, lh);
-    set_geometry(x, lw, lh);
-    wl_surface_commit(x->s);
-    wegc_vsync_drawn(x->s);
-    x->mapped = 1;
-    wl_display_flush(dpy);
-    return dt;
-}
-
 static void nDestroy(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     struct win *w = find_win(id), **pp = &wins;
@@ -843,32 +805,16 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     wl_display_flush(dpy);
 }
 
-// GPU path: hide a popup/subsurface without destroying its wl_surface (Mesa's wl_egl_window of hwui's EGL surface
-// lives on it); the next nPopup/nSub with this id gives the same wl_surface its role again.
-static void nUnmap(JNIEnv *env, jclass c, jint id) {
-    (void)env; (void)c;
+// the composer (wlcomp.c): the wl_surface of a window (main thread); its logical size, with its next commit
+struct wl_surface *wlcomp_window(int32_t id, struct wp_viewport **vp) {
     struct win *w = find_win(id);
-    if (!w || w->role == ROLE_TOPLEVEL) return;
-    vsync_forget(w->s);
-    if (ptr_win == w) ptr_win = NULL;
-    if (w->pp) { xdg_popup_destroy(w->pp); w->pp = NULL; }
-    if (w->sub) { wl_subsurface_destroy(w->sub); w->sub = NULL; }
-    if (w->xs) { xdg_surface_destroy(w->xs); w->xs = NULL; w->geo_w = w->geo_h = 0; }
-    wl_surface_attach(w->s, NULL, 0, 0);
-    wl_surface_commit(w->s);
-    w->kept = 1; w->configured = w->mapped = 0;
-    wl_display_flush(dpy);
+    if (!w || !w->configured) return NULL;
+    *vp = w->vp;
+    return w->s;
 }
-// GPU path: Mesa attaches and commits the buffers (RenderThread); the window layer only sets the logical size
-// (wp_viewport destination, applied with Mesa's next commit).
-static void nGpuWindow(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
-    (void)env; (void)c;
-    struct win *x = find_win(id);
-    if (!x) return;
-    if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
-    set_geometry(x, lw, lh);
-    x->mapped = 1;
-    wl_display_flush(dpy);
+void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh) {
+    struct win *w = wl_surface_get_user_data(s);
+    if (w) { set_geometry(w, lw, lh); w->mapped = 1; }
 }
 
 static jint nOpen(JNIEnv *env, jclass c) {
@@ -888,6 +834,7 @@ static jint nOpen(JNIEnv *env, jclass c) {
             vpman ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no", psd ? "yes" : "no");
     if (!comp || !wm || !shm) return -1;
     wfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    wlcomp_open(dpy, comp, subcomp, shm, vpman, wfd);
     vsync_open(dpy, pres_clock == CLOCK_MONOTONIC ? pres : NULL, wfd);
     ep = epoll_create1(EPOLL_CLOEXEC);
     struct epoll_event e1 = {.events = EPOLLIN, .data.u32 = 1}, e2 = {.events = EPOLLIN, .data.u32 = 2};
@@ -902,13 +849,9 @@ static jintArray nOutput(JNIEnv *env, jclass c) {
     jintArray a = (*env)->NewIntArray(env, 5); (*env)->SetIntArrayRegion(env, a, 0, 5, v); return a;
 }
 
-// GPU path: connection and window surface for EGL (libwegc_gpu: wl_egl_window, eglGetPlatformDisplay)
+void wegc_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
+// for Vulkan
 struct wl_display *wlwin_display(void) { return dpy; }
-/* a surface without a role (libwegc_gl: EGL surfaces without a window); never committed */
-struct wl_shm *wlwin_shm(uint8_t *rgba) { *rgba = shm_rgba; return shm; }   // wlpost.c
-struct wl_surface *wlwin_offscreen_surface(void) { return wl_compositor_create_surface(comp); }
-void wlwin_offscreen_destroy(struct wl_surface *s) { wl_surface_destroy(s); }
-struct wl_surface *wlwin_surface(int32_t id) { struct win *w = find_win(id); return w ? w->s : NULL; }
 
 static void nDispatch(JNIEnv *env, jclass c) {
     (void)c;
@@ -930,6 +873,26 @@ static void nDispatch(JNIEnv *env, jclass c) {
     if (poll(&p, 1, 0) > 0) wl_display_read_events(dpy); else wl_display_cancel_read(dpy);
     wl_display_dispatch_pending(dpy);
     wl_display_flush(dpy);
+}
+
+// on the looper of this (the main) thread, also when native code polls it (ALooper_pollOnce)
+static JavaVM *jvm;
+static int on_wayland(int fd, int events, void *data) {
+    (void)fd; (void)events; (void)data;
+    JNIEnv *env;
+    if ((*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return 1;
+    if ((*env)->PushLocalFrame(env, 16)) return 1;
+    nDispatch(env, NULL);
+    (*env)->PopLocalFrame(env, NULL);
+    return 1;
+}
+static jboolean nAttachLooper(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
+    void *(*of_thread)(void) = rt ? (void *(*)(void))dlsym(rt, "ALooper_forThread") : NULL;
+    int (*add)(void *, int, int, int, int (*)(int, int, void *), void *) = rt ? (int (*)(void *, int, int, int, int (*)(int, int, void *), void *))dlsym(rt, "ALooper_addFd") : NULL;
+    void *l = of_thread && add ? of_thread() : NULL;
+    return l && add(l, ep, -2 /* ALOOPER_POLL_CALLBACK */, 1 /* ALOOPER_EVENT_INPUT */, on_wayland, NULL) == 1;
 }
 
 static jintArray nStats(JNIEnv *env, jclass c) {
@@ -969,137 +932,10 @@ static jint nRegisterDefaults(JNIEnv *env, jclass c, jclass target, jobjectArray
     (*env)->ReleaseIntArrayElements(env, kinds, k, JNI_ABORT);
     return ok;
 }
-// BLASTBufferQueue: the buffer queue of a window surface. Java (probe.WindowLayer) keeps one ImageReader per window.
-static jmethodID midBbqSurface, midBbqUpdate, midBbqSync, midBbqSame, midNewTransaction;
-static jobject bbqGetSurface(JNIEnv *env, jclass c, jlong p, jboolean h) { (void)c; (void)h; return (*env)->CallStaticObjectMethod(env, winClass, midBbqSurface, p); }
-static void bbqUpdate(JNIEnv *env, jclass c, jlong p, jlong sc, jlong w, jlong h, jint f) { (void)c; (void)f; (*env)->CallStaticVoidMethod(env, winClass, midBbqUpdate, p, sc, (jint)w, (jint)h); }
-static jboolean bbqSync(JNIEnv *env, jclass c, jlong p, jobject cb, jboolean single) { (void)c; (void)single; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSync, p, cb); }
-static jboolean bbqSame(JNIEnv *env, jclass c, jlong p, jlong sc) { (void)c; return (*env)->CallStaticBooleanMethod(env, winClass, midBbqSame, p, sc); }
-static jobject bbqGather(JNIEnv *env, jclass c, jlong p, jlong f) { (void)c; (void)p; (void)f; return (*env)->CallStaticObjectMethod(env, winClass, midNewTransaction); }
-// SurfaceControls that are not windows (SurfaceView: container + BLAST layer) and their transactions: Java
-// (probe.SurfaceLayer via Win.scOp) records geometry per handle and maps BLAST layers onto wl_subsurfaces.
-enum { SC_CREATE, SC_POS, SC_LAYER, SC_RELLAYER, SC_FLAGS, SC_REPARENT, SC_APPLY, SC_MERGE, SC_CLEAR };
-static jmethodID midScOp;
-static jlong scOp(JNIEnv *env, jint op, jlong tx, jlong sc, jlong a, jfloat x, jfloat y) { return (*env)->CallStaticLongMethod(env, winClass, midScOp, op, tx, sc, a, x, y); }
-static jlong scCreate(JNIEnv *env, jclass c, jobject session, jstring name, jint w, jint h, jint fmt, jint flags, jlong parent, jobject md) {
-    (void)c; (void)session; (void)name; (void)w; (void)h; (void)fmt; (void)md; return scOp(env, SC_CREATE, 0, parent, flags, 0, 0);
-}
-static void scPos(JNIEnv *env, jclass c, jlong tx, jlong sc, jfloat x, jfloat y) { (void)c; scOp(env, SC_POS, tx, sc, 0, x, y); }
-static void scLayer(JNIEnv *env, jclass c, jlong tx, jlong sc, jint z) { (void)c; scOp(env, SC_LAYER, tx, sc, z, 0, 0); }
-static void scRelLayer(JNIEnv *env, jclass c, jlong tx, jlong sc, jlong rel, jint z) { (void)c; scOp(env, SC_RELLAYER, tx, sc, z, (jfloat)0, 0); (void)rel; }
-static void scFlags(JNIEnv *env, jclass c, jlong tx, jlong sc, jint flags, jint mask) { (void)c; scOp(env, SC_FLAGS, tx, sc, ((jlong)mask << 32) | (uint32_t)flags, 0, 0); }
-static void scReparent(JNIEnv *env, jclass c, jlong tx, jlong sc, jlong parent) { (void)c; scOp(env, SC_REPARENT, tx, sc, parent, 0, 0); }
-static void scApply(JNIEnv *env, jclass c, jlong tx, jboolean sync, jboolean oneWay) { (void)c; (void)sync; (void)oneWay; scOp(env, SC_APPLY, tx, 0, 0, 0, 0); }
-static void scMerge(JNIEnv *env, jclass c, jlong tx, jlong other) { (void)c; scOp(env, SC_MERGE, tx, 0, other, 0, 0); }
-static void scClear(JNIEnv *env, jclass c, jlong tx) { (void)c; scOp(env, SC_CLEAR, tx, 0, 0, 0, 0); }
-// Surface.copyFrom(BLASTBufferQueue) (SurfaceView): the native object of the queue's Surface, with one more strong
-// reference for the Java Surface that takes it (ANativeWindow_fromSurface of the host libandroid_runtime acquires one).
-static jfieldID fidSurfaceNative;
-static jlong surfaceFromBbq(JNIEnv *env, jclass c, jlong old, jlong bbq) {
-    (void)c; (void)old;
-    jobject s = (*env)->CallStaticObjectMethod(env, winClass, midBbqSurface, bbq);
-    if (!s) return 0;
-    static void *(*from)(JNIEnv *, jobject);
-    if (!from) { void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD); from = rt ? dlsym(rt, "ANativeWindow_fromSurface") : NULL; }
-    if (!from || !from(env, s)) return 0;
-    return (*env)->GetLongField(env, s, fidSurfaceNative);
-}
-// BLASTBufferQueue.mergeWithNextTransaction: no frame to wait for here, the transaction applies now (SurfaceView moves)
-static void bbqMergeNext(JNIEnv *env, jclass c, jlong p, jlong tx, jlong frame) { (void)c; (void)p; (void)frame; scOp(env, SC_APPLY, tx, 0, 0, 0, 0); }
-
-// InputEventReceiver.nativeGetFrameMetricsObserver: hwui dereferences it (CanvasContext::addFrameMetricsObserver),
-// so it must be a real observer: Java creates a HardwareRendererObserver and hands out its native instance
-static jmethodID midFmObserver;
-static jlong ierObserver(JNIEnv *env, jclass c, jlong p) { (void)c; (void)p; return (*env)->CallStaticLongMethod(env, winClass, midFmObserver); }
-static jint nRegisterSpecial(JNIEnv *env, jclass c) {
-    (void)c;
-    midFmObserver = (*env)->GetStaticMethodID(env, winClass, "frameMetricsObserver", "()J");
-    const JNINativeMethod ier[] = {{"nativeGetFrameMetricsObserver", "(J)J", (void *)ierObserver}};
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/InputEventReceiver"), ier, 1)) return -1;
-    midBbqSurface = (*env)->GetStaticMethodID(env, winClass, "bbqSurface", "(J)Landroid/view/Surface;");
-    midBbqUpdate = (*env)->GetStaticMethodID(env, winClass, "bbqUpdate", "(JJII)V");
-    midBbqSync = (*env)->GetStaticMethodID(env, winClass, "bbqSync", "(JLjava/util/function/Consumer;)Z");
-    midBbqSame = (*env)->GetStaticMethodID(env, winClass, "bbqSame", "(JJ)Z");
-    midNewTransaction = (*env)->GetStaticMethodID(env, winClass, "newTransaction", "()Landroid/view/SurfaceControl$Transaction;");
-    const JNINativeMethod bq[] = {
-        {"nativeGetSurface", "(JZ)Landroid/view/Surface;", (void *)bbqGetSurface},
-        {"nativeUpdate", "(JJJJI)V", (void *)bbqUpdate},
-        {"nativeSyncNextTransaction", "(JLjava/util/function/Consumer;Z)Z", (void *)bbqSync},
-        {"nativeIsSameSurfaceControl", "(JJ)Z", (void *)bbqSame},
-        {"nativeGatherPendingTransactions", "(JJ)Landroid/view/SurfaceControl$Transaction;", (void *)bbqGather},
-    };
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq, 5)) return -1;
-    midScOp = (*env)->GetStaticMethodID(env, winClass, "scOp", "(IJJJFF)J");
-    const JNINativeMethod bq2[] = {{"nativeMergeWithNextTransaction", "(JJJ)V", (void *)bbqMergeNext}};
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/graphics/BLASTBufferQueue"), bq2, 1)) return -1;
-    const JNINativeMethod sc[] = {
-        {"nativeCreate", "(Landroid/view/SurfaceSession;Ljava/lang/String;IIIIJLandroid/os/Parcel;)J", (void *)scCreate},
-        {"nativeSetPosition", "(JJFF)V", (void *)scPos},
-        {"nativeSetLayer", "(JJI)V", (void *)scLayer},
-        {"nativeSetRelativeLayer", "(JJJI)V", (void *)scRelLayer},
-        {"nativeSetFlags", "(JJII)V", (void *)scFlags},
-        {"nativeReparent", "(JJJ)V", (void *)scReparent},
-        {"nativeApplyTransaction", "(JZZ)V", (void *)scApply},
-        {"nativeMergeTransaction", "(JJ)V", (void *)scMerge},
-        {"nativeClearTransaction", "(J)V", (void *)scClear},
-    };
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/SurfaceControl"), sc, sizeof sc / sizeof sc[0])) return -1;
-    fidSurfaceNative = (*env)->GetFieldID(env, (*env)->FindClass(env, "android/view/Surface"), "mNativeObject", "J");
-    const JNINativeMethod sf[] = {{"nativeGetFromBlastBufferQueue", "(JJ)J", (void *)surfaceFromBbq}};
-    return (*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/Surface"), sf, 1);
-}
-
-// SurfaceView content (GPU path): a wl_subsurface of the window's surface, below it (z < 0: the window shows it through
-// the hole SurfaceView clears) or above, with no input region (input goes to the window, as SurfaceView is a View there)
-static jint nSurfaceChild(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint y, jboolean below) {
-    (void)c; cur_env = env;
-    struct win *p = find_win(parentId);
-    if (!p || !subcomp) return -1;
-    struct win *w = find_win(id);
-    if (!w || !w->sub) {
-        w = new_win(id, ROLE_SUB);
-        w->sub = wl_subcompositor_get_subsurface(subcomp, w->s, p->s);
-        wl_subsurface_set_desync(w->sub);
-        struct wl_region *r = wl_compositor_create_region(comp);
-        wl_surface_set_input_region(w->s, r);
-        wl_region_destroy(r);
-        w->configured = 1;
-    }
-    if (below) wl_subsurface_place_below(w->sub, p->s); else wl_subsurface_place_above(w->sub, p->s);
-    wl_subsurface_set_position(w->sub, x, y);
-    wl_surface_commit(p->s);
-    wl_display_flush(dpy);
-    return 0;
-}
-// its logical size (viewport destination) and the part of its buffer shown there (pixels; sw 0: all of it, and always all of a Vulkan
-// swapchain's), applied with the next commit of its content. The part must lie within any buffer that can come: an error ends the connection
-static jboolean nSurfaceChildSize(JNIEnv *env, jclass c, jint id, jint lw, jint lh, jint sx, jint sy, jint sw, jint sh) {
-    (void)env; (void)c;
-    struct win *x = find_win(id);
-    if (!x) return JNI_TRUE;
-    if (x->nocrop && sw) return JNI_FALSE;
-    int32_t src[4] = {sx, sy, sw, sh};
-    if (x->vp && memcmp(src, x->src, sizeof src)) {
-        if (sw) wp_viewport_set_source(x->vp, wl_fixed_from_int(sx), wl_fixed_from_int(sy), wl_fixed_from_int(sw), wl_fixed_from_int(sh));
-        else wp_viewport_set_source(x->vp, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1));
-        memcpy(x->src, src, sizeof src);
-    }
-    if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
-    x->mapped = 1;
-    wl_display_flush(dpy);
-    return JNI_TRUE;
-}
-// a Vulkan surface on this wl_surface (vulkan_android.c): its swapchains choose the buffers' size
-void wlwin_no_crop(struct wl_surface *s) {
-    struct win *x = wl_surface_get_user_data(s);
-    if (!x || x->nocrop) return;
-    x->nocrop = 1;
-    if (x->vp && x->src[2]) { wp_viewport_set_source(x->vp, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1)); x->src[2] = 0; }
-}
-
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r;
     JNIEnv *env;
+    jvm = vm;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/Win"));
     midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
@@ -1120,6 +956,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nOpen", "()I", (void *)nOpen},
         {"nOutput", "()[I", (void *)nOutput},
         {"nDispatch", "()V", (void *)nDispatch},
+        {"nAttachLooper", "()Z", (void *)nAttachLooper},
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
         {"nNoInput", "(I)V", (void *)nNoInput},
@@ -1131,12 +968,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSub", "(IIII)I", (void *)nSub},
         {"nSubPos", "(IIII)V", (void *)nSubPos},
         {"nSolid", "(IIIIIII)I", (void *)nSolid},
-        {"nPresent", "(ILjava/nio/ByteBuffer;IIIII)J", (void *)nPresent},
         {"nDestroy", "(I)V", (void *)nDestroy},
-        {"nUnmap", "(I)V", (void *)nUnmap},
-        {"nGpuWindow", "(III)V", (void *)nGpuWindow},
-        {"nSurfaceChild", "(IIIIZ)I", (void *)nSurfaceChild},
-        {"nSurfaceChildSize", "(IIIIIII)Z", (void *)nSurfaceChildSize},
         {"nStats", "()[I", (void *)nStats},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},
@@ -1146,7 +978,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
         {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},
-        {"nRegisterSpecial", "()I", (void *)nRegisterSpecial},
     };
     if ((*env)->RegisterNatives(env, winClass, wm_, sizeof wm_ / sizeof wm_[0])) return JNI_ERR;
     const JNINativeMethod ptc[] = {

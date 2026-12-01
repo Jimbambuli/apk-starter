@@ -41,11 +41,16 @@ def kwin_js(js):
     if m and int(m.group(1)) >= 0:
         subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting/Script" + m.group(1),
                         "org.kde.kwin.Script.run"], capture_output=True)
+def vm_cmd(pid):   # the VM's command line: a process that is named (Process.setArgV0) shows its name, the zygote it is forked from has it
+    cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+    if b"probe.D" in cmd: return cmd
+    parent = re.search(r"^PPid:\s+(\d+)", open("/proc/%s/status" % pid).read(), re.M).group(1)
+    return open("/proc/%s/cmdline" % parent, "rb").read().split(b"\0")
 def usage():   # CPU time (ms) of the app processes with a window (thread "vsync"), wake-ups of that thread
     cpu = wakes = 0
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
-            cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+            cmd = vm_cmd(pid)
             if b"probe.D" not in cmd or RC.encode() not in cmd: continue
             for t in os.listdir("/proc/%s/task" % pid):
                 st = open("/proc/%s/task/%s/status" % (pid, t)).read()
@@ -204,7 +209,7 @@ def main():
             for pid in os.listdir("/proc"):
                 if not pid.isdigit(): continue
                 try:
-                    cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+                    cmd = vm_cmd(pid)
                     if not any(c.endswith(b"dalvikvm64") for c in cmd) or b"probe.D" not in cmd: continue
                     if ("WEGC_RUN=%s/run/b" % O).encode() not in open("/proc/%s/environ" % pid, "rb").read().split(b"\0"): continue   # this run only
                     st = dict(l.split(":", 1) for l in open("/proc/%s/status" % pid) if ":" in l)

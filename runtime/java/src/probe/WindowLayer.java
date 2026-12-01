@@ -40,7 +40,9 @@ import java.util.function.Consumer;
  * The window layer: what WindowManagerService, SurfaceFlinger and InputDispatcher do for one app process, mapped onto
  * Wayland with the desktop as the only window manager. The framework is unchanged: WindowManagerGlobal.addView creates
  * a real ViewRootImpl, which talks to IWindowSession (this class answers it in-process), lays out with the frames and
- * configuration answered here, and draws with hwui into the Surface of its BLASTBufferQueue (an ImageReader here).
+ * configuration answered here, and draws with hwui into the Surface of its BLASTBufferQueue. Its SurfaceControl is a layer of
+ * the composer in this process (vendor/weg-c/composer), which shows it, and the layers below it (SurfaceViews, the app's own
+ * SurfaceControls), on the wl_surface this class gives the window (Gpu.nBind).
  *
  * Android window -> Wayland role (AOSP semantics, as ATL a30af9e20: activity dialogs stay in the app window):
  *   TYPE_BASE_APPLICATION (activity) and windows without an app token (system types)  -> xdg_toplevel (one task each)
@@ -56,7 +58,6 @@ final class WindowLayer {
     static final int TOPLEVEL = 1, POPUP = 2, LAYER = 3;
     static final WindowLayout LAYOUT = new WindowLayout();
     static int nextId = 1;
-    static long nextSc = 0x7700000L;
     static android.os.Handler main;
     static int outW, outH, outScale = 1, outRotation; static float outHz = 60;
 
@@ -95,12 +96,9 @@ final class WindowLayer {
         final Rect frame = new Rect();
         int reqW = -1, reqH = -1;
         boolean visible, created, drawHooked, focused;
-        long sc, bbq; ImageReader ir, oldIr; boolean surfaceHanded;
-        long egl; Surface gs; int bw, bh;   // GPU path: native EGL window, its Java Surface, buffer size
-        int shownLw, shownLh;               // logical size the desktop shows (last frame / viewport)
-        final ArrayList<Consumer<SurfaceControl.Transaction>> sync = new ArrayList<>();
-        int frames, dropped, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
-        long pollUntil;
+        SurfaceControl sc; boolean bound;   // its layer, and on its wl_surface
+        Input input;
+        int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
         Wnd(int id, IWindow c, ViewRootImpl v) { this.id = id; client = c; vri = v; }
         String name() { return id + "(" + (role == TOPLEVEL ? "toplevel" : role == POPUP ? "popup" : "layer") + " type=" + attrs.type + " " + attrs.getTitle() + ")"; }
@@ -108,7 +106,6 @@ final class WindowLayer {
 
     static final Map<IBinder, Wnd> byClient = new HashMap<>();
     static final Map<Integer, Wnd> byId = new HashMap<>(), byDim = new HashMap<>();
-    static final Map<Long, Wnd> bySc = new HashMap<>(), byBbq = new HashMap<>();
     static final Map<IBinder, Task> taskByToken = new HashMap<>();
     static final Map<Integer, Task> taskById = new HashMap<>();
     static int focusSurface = -1;
@@ -154,9 +151,7 @@ final class WindowLayer {
         if (main != null) return;
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("not on the main thread");
         main = new android.os.Handler(android.os.Looper.getMainLooper());
-        android.os.Looper.myQueue().addOnFileDescriptorEventListener(A3.epPfd.getFileDescriptor(),
-                android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT,
-                (f, ev) -> { Win.nDispatch(); return android.os.MessageQueue.OnFileDescriptorEventListener.EVENT_INPUT; });
+        if (!Win.nAttachLooper()) throw new IllegalStateException("no native looper");
         Win.nDispatch();   // events that arrived before
     }
 
@@ -174,6 +169,7 @@ final class WindowLayer {
                 case "relayout": return relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], (WindowRelayoutResult) a[8], (SurfaceControl) a[9]);
                 case "relayoutAsync": relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], null, null); return null;
                 case "remove": remove((IBinder) a[0]); return null;
+                case "grantInputChannel": return grant((SurfaceControl) a[1], (IBinder) a[2], (Integer) a[4], (Integer) a[7], (String) a[10]);
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
@@ -193,11 +189,12 @@ final class WindowLayer {
     static boolean isApp(int t) { return t >= LayoutParams.FIRST_APPLICATION_WINDOW && t <= LayoutParams.LAST_APPLICATION_WINDOW; }
 
     static Object add(Object[] a) {
-        IWindow c = null; LayoutParams attrs = null; WindowRelayoutResult res = null;
+        IWindow c = null; LayoutParams attrs = null; WindowRelayoutResult res = null; android.view.InputChannel in = null;
         for (Object o : a) {
             if (o instanceof IWindow) c = (IWindow) o;
             else if (o instanceof LayoutParams) attrs = (LayoutParams) o;
             else if (o instanceof WindowRelayoutResult) res = (WindowRelayoutResult) o;
+            else if (o instanceof android.view.InputChannel) in = (android.view.InputChannel) o;
         }
         Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
         if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
@@ -239,6 +236,11 @@ final class WindowLayer {
         }
         if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
         byClient.put(c.asBinder(), w); byId.put(w.id, w);
+        if (in != null) {   // the app's side of it has its InputEventReceiver; events go to ViewRootImpl directly (pointer, key)
+            w.input = new Input(w.name());
+            w.input.app.copyTo(in);
+            w.input.app.dispose();
+        }
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
         BrokerWindows.report(w, false);
         if (w.role == TOPLEVEL) {
@@ -255,7 +257,7 @@ final class WindowLayer {
                 // with another density than its task has now is relaunched before it is shown (not changed in place)
                 relaunchIfNeeded(w.task);
             }
-            for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) place(l);   // waited for this toplevel
+            for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) { place(l); bind(l); }   // waited for this toplevel
         }
         if (res != null) fill(w, res);
         return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;
@@ -291,10 +293,15 @@ final class WindowLayer {
         fill(w, r);
         int res = 0;
         if (w.visible) {
-            if (w.sc == 0) { w.sc = nextSc += 16; bySc.put(w.sc, w); res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED; }
-            if (outSc != null) assign(outSc, w.sc);
+            if (w.sc == null) {
+                w.sc = new SurfaceControl.Builder().setName(w.name()).setBLASTLayer().setHidden(false).setCallsite("wegc").build();
+                res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED;
+            }
+            if (outSc != null) outSc.copyFrom(w.sc, "wegc");
             hookDraw(w);
+            inputInfo(w.sc, w.input, c.asBinder(), attrs != null ? attrs : w.attrs, w.frame, title(w));
             place(w);
+            bind(w);
             if (!wasVisible) {
                 refocus();
                 if (ownSurface(w)) res |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;   // the app is asked to draw and the end reported (finishDrawing)
@@ -306,14 +313,14 @@ final class WindowLayer {
         return res;
     }
 
-    /** SurfaceControl without SurfaceFlinger: a handle that only this layer interprets (natives are stand-ins). */
-    static void assign(SurfaceControl sc, long handle) {
-        try {
-            Field f = SurfaceControl.class.getDeclaredField("mNativeObject"); f.setAccessible(true);
-            if (f.getLong(sc) == handle) return;
-            Method m = SurfaceControl.class.getDeclaredMethod("assignNativeObject", long.class, String.class); m.setAccessible(true);
-            m.invoke(sc, handle, "wegc.relayout");
-        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    /** The window's layer on its wl_surface, once there are both. */
+    static void bind(Wnd w) {
+        if (w.sc == null || !w.created || w.bound) return;
+        w.bound = Gpu.bind(w.sc, w.id, w.task.scale120);
+    }
+    static void unbind(Wnd w) {
+        if (w.bound) Gpu.nUnbind(w.id);
+        w.bound = false;
     }
 
     static InsetsState insets(Task t) {
@@ -424,114 +431,75 @@ final class WindowLayer {
     static void hide(Wnd w) {
         if (w.role == TOPLEVEL || !w.created) return;
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); w.dimId = 0; }
-        if (w.egl != 0) Win.nUnmap(w.id); else Win.nDestroy(w.id);   // GPU: hwui's EGL window stays on the wl_surface
+        unbind(w);
+        Win.nDestroy(w.id);
+        if (w.sc != null) { w.sc.release(); w.sc = null; }   // shown again: a new one, as from WMS
         w.created = false;
         refocus();
     }
 
+    /** The window's side of an input channel; the other is the app's. */
+    static final class Input {
+        final android.view.InputChannel server, app; final android.view.InputEventSender sender;
+        Input(String name) {
+            android.view.InputChannel[] pair = android.view.InputChannel.openInputChannelPair(name);
+            server = pair[0]; app = pair[1];
+            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {};   // reads what the app reports
+        }
+        void dispose() { sender.dispose(); server.dispose(); }
+    }
+    /** IWindowSession.grantInputChannel: embedded views (SurfaceControlViewHost's WindowlessWindowManager). No events come to
+     *  them yet: pointer input goes to the window they are in. */
+    static final Map<IBinder, Input> granted = new HashMap<>();
+    /** What WMS tells InputFlinger of a window (here: WindowInfosListener, vendor/weg-c/composer). */
+    static void inputInfo(SurfaceControl sc, Input in, IBinder client, LayoutParams attrs, Rect frame, String name) {
+        android.view.InputWindowHandle h = new android.view.InputWindowHandle(null, 0);
+        h.token = in != null ? in.server.getToken() : null;
+        if (client != null) h.setWindowToken(client);
+        h.name = name;
+        h.layoutParamsFlags = attrs.flags; h.layoutParamsType = attrs.type;
+        h.packageName = attrs.packageName; h.ownerPid = android.os.Process.myPid(); h.ownerUid = android.os.Process.myUid();
+        h.frame.set(frame); h.touchableRegion.set(0, 0, frame.width(), frame.height()); h.scaleFactor = 1;
+        new SurfaceControl.Transaction().setInputWindowInfo(sc, h).apply();
+    }
+    static android.view.InputChannel grant(SurfaceControl sc, IBinder client, int flags, int type, String name) {
+        Input i = new Input(name);
+        LayoutParams lp = new LayoutParams(); lp.flags = flags; lp.type = type;
+        inputInfo(sc, i, client, lp, new Rect(), name);
+        Input old = granted.put(client, i);
+        if (old != null) old.dispose();
+        return i.app;
+    }
+
     static void remove(IBinder client) {
+        Input g = granted.remove(client);
+        if (g != null) g.dispose();
         Wnd w = byClient.remove(client);
         if (w == null) return;
-        A3.log("WIN remove " + w.name() + " frames=" + w.frames + " dropped=" + w.dropped);
+        A3.log("WIN remove " + w.name() + " frames=" + w.frames);
         BrokerWindows.report(w, true);
-        byId.remove(w.id); bySc.remove(w.sc); byBbq.remove(w.bbq);
+        byId.remove(w.id);
         if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); }
-        boolean surf = w.created || w.egl != 0;
         // an activity relaunched without its window (relaunch): the desktop window (task) stays for its next window
         boolean keep = w.role == TOPLEVEL && w.task.keptId == w.id;
-        if (w.gs != null) { w.gs.release(); w.gs = null; w.egl = 0; }   // wl_egl_window before its wl_surface
-        if (surf && !keep) Win.nDestroy(w.id);
+        unbind(w);
+        if (w.sc != null) { w.sc.release(); w.sc = null; }
+        if (w.input != null) w.input.dispose();
+        if (w.created && !keep) Win.nDestroy(w.id);
         w.task.stack.remove(w);
         if (keep) w.task.root = null;
         else if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); if (top == w.task) top = null; }
-        if (w.ir != null) w.ir.close();
-        if (w.oldIr != null) w.oldIr.close();
         if (focused == w) focused = null;
         refocus();
     }
-
-    // ---------------------------------------------------------------- buffers (BLASTBufferQueue = ImageReader per window)
-    static ImageReader reader(Wnd x, int w, int h) {
-        ImageReader r = ImageReader.newInstance(Math.max(1, w), Math.max(1, h), PixelFormat.RGBA_8888, 3,
-                HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_CPU_WRITE_OFTEN);
-        return r;
-    }
-
-    static void bbqUpdate(long bbq, long sc, int width, int height) {
-        Wnd w = bySc.get(sc);
-        if (w == null) { SurfaceLayer.bbqUpdate(bbq, sc, width, height); return; }
-        w.bbq = bbq; byBbq.put(bbq, w);
-        if (Gpu.ON) {
-            if (w.bw == width && w.bh == height) return;
-            A3.log("WIN " + w.id + " buffer " + width + "x" + height + " (GPU" + (w.bw > 0 ? ", was " + w.bw + "x" + w.bh : "") + ")");
-            w.bw = width; w.bh = height;
-            if (w.egl != 0) { Gpu.resize(w.egl, width, height); shown(w, width, height); }
-            return;
-        }
-        if (w.ir != null && w.ir.getWidth() == width && w.ir.getHeight() == height) return;
-        A3.log("WIN " + w.id + " buffer " + width + "x" + height + (w.ir != null ? " (was " + w.ir.getWidth() + "x" + w.ir.getHeight() + ")" : ""));
-        ImageReader old = w.ir;
-        w.ir = reader(w, width, height);
-        if (old != null) {
-            if (w.oldIr != null) w.oldIr.close();
-            w.oldIr = old;
-            // the ViewRootImpl's Surface gets the new producer; ViewRootImpl sees the new generation id after relayout
-            // (surfaceReplaced) and hands it to hwui (ThreadedRenderer.updateSurface)
-            if (w.surfaceHanded) {
-                try {
-                    Field f = ViewRootImpl.class.getDeclaredField("mSurface"); f.setAccessible(true);
-                    ((Surface) f.get(w.vri)).transferFrom(w.ir.getSurface());
-                } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
-            }
-        }
-    }
-
-    /** GPU path: the window's logical size on the desktop (viewport) for a buffer of w x h px. */
-    static void shown(Wnd w, int width, int height) {
-        w.shownLw = w.task.logical(width); w.shownLh = w.task.logical(height);
-        Win.nGpuWindow(w.id, w.shownLw, w.shownLh);
-        main.post(SurfaceLayer::sync);   // what of its SurfaceViews lies inside
-    }
-
-    static Surface bbqSurface(long bbq) {
-        if (SurfaceLayer.owns(bbq)) return SurfaceLayer.bbqSurface(bbq);
-        Wnd w = byBbq.get(bbq);
-        if (Gpu.ON && w != null) {
-            if (w.gs == null) {
-                long p = w.created ? Gpu.create(w.id, Math.max(1, w.bw), Math.max(1, w.bh)) : 0;
-                if (p == 0) { A3.log("WIN " + w.name() + ": no EGL window (created=" + w.created + ")"); return null; }
-                try { w.gs = Gpu.surface(p); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
-                w.egl = p;
-                A3.log("WIN " + w.id + " EGL window " + w.bw + "x" + w.bh);
-            }
-            shown(w, w.bw, w.bh);
-            w.surfaceHanded = true;
-            return w.gs;
-        }
-        if (w == null || w.ir == null) return null;
-        w.surfaceHanded = true;
-        return w.ir.getSurface();
-    }
-
-    static boolean bbqSync(long bbq, Consumer<SurfaceControl.Transaction> cb) {
-        Wnd w = byBbq.get(bbq);
-        if (w == null) return false;
-        w.sync.add(cb);
-        return true;
-    }
-
-    static boolean bbqSame(long bbq, long sc) { Wnd w = byBbq.get(bbq); return w != null && w.sc == sc; }
 
     static Object attachInfo(ViewRootImpl v) throws ReflectiveOperationException {
         Field f = ViewRootImpl.class.getDeclaredField("mAttachInfo"); f.setAccessible(true);
         return f.get(v);
     }
 
-    /**
-     * Frame pick-up: ViewRootImpl.draw dispatches OnDraw before ThreadedRenderer.draw; the one-shot frame-complete
-     * callback for that frame (render thread) brings the finished image to the main thread (probe a3: the
-     * ImageReader's own listener does not fire with the host BufferQueue).
-     */
+    /** Frames of the window: ViewRootImpl.draw dispatches OnDraw before ThreadedRenderer.draw, whose one-shot frame-complete
+     *  callback (render thread) tells that the frame is queued. */
     static void hookDraw(Wnd w) {
         if (w.drawHooked) return;
         w.drawHooked = true;
@@ -545,69 +513,34 @@ final class WindowLayer {
                     android.graphics.HardwareRenderer tr = (android.graphics.HardwareRenderer) trf.get(ai);
                     if (tr != null) tr.setFrameCompleteCallback(() -> main.post(() -> collect(w)));
                     else main.post(() -> collect(w));   // software draw: unlockCanvasAndPost has queued the buffer
-                    if (!Gpu.ON) poll(w);   // GPU: Mesa commits RenderThread frames itself
                 } catch (IllegalAccessException e) { throw new RuntimeException(e); }
             });
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
     }
 
-    /**
-     * RenderThread animations (AnimatedVectorDrawable, ripples) queue frames without a UI-thread draw, and neither the
-     * ImageReader listener nor the frame-metrics observer report them on the host (both tried: never called). So after
-     * every draw and every picked-up image the window's reader is polled on each vsync for one more second.
-     */
-    static final android.view.Choreographer.FrameCallback POLL = new android.view.Choreographer.FrameCallback() {
-        public void doFrame(long t) {
-            long now = SystemClock.uptimeMillis(); boolean more = false;
-            for (Wnd w : new ArrayList<>(byId.values())) if (w.pollUntil > now) { more = true; collect(w); }
-            polling = more;
-            if (more) android.view.Choreographer.getInstance().postFrameCallback(this);
-        }
-    };
-    static boolean polling;
-    static void poll(Wnd w) {
-        w.pollUntil = SystemClock.uptimeMillis() + 1000;
-        if (!polling) { polling = true; android.view.Choreographer.getInstance().postFrameCallback(POLL); }
-    }
-
     static FrameListener frameListener;
     interface FrameListener { void onFrame(Wnd w, long availNs, long copyNs); }
 
+    /** A frame of the window is queued. */
     static void collect(Wnd w) {
-        if (Gpu.ON) { collectGpu(w); return; }
-        if (!byClient.containsKey(w.client.asBinder()) || w.ir == null) return;
+        if (!byClient.containsKey(w.client.asBinder()) || !w.created) return;
         long t0 = System.nanoTime();
-        Image img = w.ir.acquireLatestImage();
-        boolean fromOld = false;
-        if (img == null && w.oldIr != null) { img = w.oldIr.acquireLatestImage(); fromOld = true; }
-        if (img == null) return;
-        if (!fromOld && w.oldIr != null) { w.oldIr.close(); w.oldIr = null; }
-        Image.Plane pl = img.getPlanes()[0];
-        int iw = img.getWidth(), ih = img.getHeight();
-        long copy = w.created ? Win.nPresent(w.id, pl.getBuffer(), pl.getRowStride(), iw, ih, w.task.logical(iw), w.task.logical(ih)) : -2;
-        if (copy >= 0) { w.shownLw = w.task.logical(iw); w.shownLh = w.task.logical(ih); }
-        img.close();
-        poll(w);
-        if (copy == -1) w.dropped++;
-        else if (copy >= 0) {
-            if (w.frames++ == 0) { w.firstFrameNs = t0; A3.log("WIN " + w.name() + " first frame " + iw + "x" + ih + " px, shown " + w.task.logical(iw) + "x" + w.task.logical(ih)); enterAnimationComplete(w); }
-        }
-        for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
-        w.sync.clear();
-        if (copy >= 0 && frameListener != null) frameListener.onFrame(w, t0, copy);
+        if (w.frames++ == 0) firstFrame(w, t0);
+        if (frameListener != null) frameListener.onFrame(w, t0, 0);
     }
 
     static void firstFrame(Wnd w, long t0) {
         w.firstFrameNs = t0;
-        A3.log("WIN " + w.name() + " first frame " + w.bw + "x" + w.bh + " px (GPU), shown " + w.task.logical(w.bw) + "x" + w.task.logical(w.bh));
+        A3.log("WIN " + w.name() + " first frame " + w.frame.width() + "x" + w.frame.height() + " px" + (Gpu.ON ? " (GPU)" : "") + ", shown "
+                + w.task.logical(w.frame.width()) + "x" + w.task.logical(w.frame.height()));
         enterAnimationComplete(w);
     }
 
     /** IWindowSession.finishDrawing: a window whose surface the app draws itself (Window.takeSurface: native activities)
-     *  has its first frame; hwui's frames come to collectGpu. */
+     *  has its first frame; hwui's frames come to collect. */
     static void finishDrawing(IWindow c) {
         Wnd w = byClient.get(c.asBinder());
-        if (w == null || !Gpu.ON || w.egl == 0 || !w.created || w.frames > 0 || !ownSurface(w)) return;
+        if (w == null || !w.created || w.frames > 0 || !ownSurface(w)) return;
         w.frames = 1;
         firstFrame(w, System.nanoTime());
         if (frameListener != null) frameListener.onFrame(w, w.firstFrameNs, 0);
@@ -617,19 +550,6 @@ final class WindowLayer {
             Field f = ViewRootImpl.class.getDeclaredField("mSurfaceHolder"); f.setAccessible(true);
             return f.get(w.vri) != null;
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
-    }
-
-    /** GPU path: hwui has swapped (eglSwapBuffers, Mesa committed the dmabuf on the wl_surface): count, release syncs. */
-    static void collectGpu(Wnd w) {
-        if (!byClient.containsKey(w.client.asBinder()) || w.egl == 0) return;
-        long t0 = System.nanoTime();
-        if (w.created) {
-            shown(w, w.bw, w.bh);
-            if (w.frames++ == 0) firstFrame(w, t0);
-        }
-        for (Consumer<SurfaceControl.Transaction> c : new ArrayList<>(w.sync)) c.accept(new SurfaceControl.Transaction());
-        w.sync.clear();
-        if (w.created && frameListener != null) frameListener.onFrame(w, t0, 0);
     }
 
     /**
@@ -683,7 +603,7 @@ final class WindowLayer {
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
         Wnd r = t.root;
-        if (resized && !first && r != null && r.shownLw == lw && r.shownLh == lh && (lw < t.lw || lh < t.lh)) {
+        if (resized && !first && r != null && Gpu.nShown(id) == ((long) lw << 32 | lh) && (lw < t.lw || lh < t.lh)) {
             A3.log("WIN " + id + " configure " + lw + "x" + lh + ": the floating window's own size, task stays " + t.lw + "x" + t.lh);
             return;
         }
@@ -697,7 +617,8 @@ final class WindowLayer {
         if (t == null || t.scale120 == scale120) return;
         A3.log("WIN " + id + " fractional scale " + scale120 + "/120 -> density " + Math.round(160 * scale120 / 120f));
         t.scale120 = scale120;
-        if (t.root.vri != null && t.root.sc != 0) resizeTask(t);
+        for (Wnd w : t.stack) if (w.bound) Gpu.nScale(w.id, scale120);
+        if (t.root.vri != null && t.root.sc != null) resizeTask(t);
     }
 
     /** New task bounds/density: every window of the task gets IWindow.resized (as WMS after a task resize), unless the
