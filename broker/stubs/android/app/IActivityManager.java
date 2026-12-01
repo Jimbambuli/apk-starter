@@ -69,6 +69,10 @@ public interface IActivityManager extends IInterface {
             int userId) throws RemoteException;
     void setRenderThread(int tid) throws RemoteException;
     void reportOptimizationInfo(IBinder token, String compilerFilter, String compilationReason) throws RemoteException;
+    boolean startInstrumentation(android.content.ComponentName className, String profileFile, int flags, Bundle arguments, IInstrumentationWatcher watcher,
+            IUiAutomationConnection connection, int userId, String abiOverride) throws RemoteException;
+    void finishInstrumentation(IApplicationThread target, int resultCode, Bundle results) throws RemoteException;
+    void addInstrumentationResults(IApplicationThread target, Bundle results) throws RemoteException;
     abstract class Stub extends Binder implements IActivityManager {
         public Stub(PermissionEnforcer e) {}
         public IBinder asBinder() { return this; }

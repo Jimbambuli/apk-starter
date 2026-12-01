@@ -25,6 +25,7 @@ public interface IPackageManager extends IInterface {
     void notifyPackageUse(String packageName, int reason) throws RemoteException;
     int checkPermission(String permName, String pkgName, int userId) throws RemoteException;
     String getSdkSandboxPackageName() throws RemoteException;
+    InstrumentationInfo getInstrumentationInfoAsUser(android.content.ComponentName className, int flags, int userId) throws android.os.RemoteException;
     abstract class Stub extends Binder implements IPackageManager {
         public Stub(PermissionEnforcer e) {}
         public IBinder asBinder() { return this; }
