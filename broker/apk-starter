@@ -81,7 +81,9 @@ own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [
 # one start at a time. A new broker is not waited for: the command's client starts beside it (and waits for it: D.await),
 # WAITER sees that it comes up
 WAITER=
-start_broker() { exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }
+# a Unix socket's path has at most 107 bytes; the longest here: /run/zyg/UID/iso/UID.sock
+short_enough() { local LC_ALL=C; [ ${#W} -le 78 ] || failed 1 "the path of the data directory is too long (${#W} bytes, at most 78): $W (WEGC_HOME names another one)"; }
+start_broker() { short_enough; exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }
 started() { [ -z "$WAITER" ] || wait $WAITER || exit 1; }   # the broker came up
 start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first

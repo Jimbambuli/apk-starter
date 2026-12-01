@@ -28,6 +28,9 @@ U1=$(grep -oE "installed $P uid [0-9]+" $BL | tail -1)
 swait $L 0 'TIME first_frame' 20
 chk "--list: package, label, version" '$CLI --list | grep -qP "^org.wegc.st\tStart test\t1.0$"'
 chk "desktop entry with its links" 'grep -qx "MimeType=x-scheme-handler/wegcst;" $E && grep -q "^Exec=.* --uri %u $P$" $E'
+LONG=$O/$(printf 'x%.0s' $(seq 80))
+chk "a data path too long for sockets: said" '[ $(WEGC_HOME=$LONG rc $CLI --list) = 1 ] && grep -q "path of the data directory is too long" $O/last.txt'
+weg $LONG > /dev/null
 # --- 5: links, onNewIntent, a start of what runs
 n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri wegcst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data wegcst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
 chk "no link of the app: 1" '[ $(rc $CLI --uri nolink:x $P) = 1 ]'
