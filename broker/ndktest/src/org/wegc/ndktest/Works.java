@@ -56,6 +56,7 @@ final class Works {
         check("input", () -> nativeCheck("input", MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 7, 8, 0), new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
         check("rest", () -> nativeCheck("rest", null, null));
         check("signals", () -> nativeCheck("signals", null, null));
+        check("buffers", () -> nativeCheck("buffers", null, null));
         check("hints", () -> nativeCheck("hints", Class.forName("android.window.InputTransferToken").getDeclaredConstructor().newInstance(), null));
         check("java hints", () -> {
             android.os.PerformanceHintManager m = a.getSystemService(android.os.PerformanceHintManager.class);

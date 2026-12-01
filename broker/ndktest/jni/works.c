@@ -229,6 +229,89 @@ static const char *hints(JNIEnv *e, jobject token)
 	return out;
 }
 
+/* hardware buffers: one goes through a socket; what another process changed in it (layout, descriptors) is refused; nobody can
+ * shrink the memory under a mapping */
+#include <sys/socket.h>
+#include <sys/syscall.h>
+struct hwdesc { uint32_t width, height, layers, format; uint64_t usage; uint32_t stride, rfu0; uint64_t rfu1; };
+struct handle { int version, numFds, numInts, data[]; };
+static int forged(int (*recvHandle)(int, void **), const int *ints, int n, const int *fds, int nfds)
+{
+	int s[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, s)) return -1;
+	char ctl[CMSG_SPACE(sizeof(int) * 8)] = {0};
+	struct iovec v = {(void *)ints, sizeof(int) * (size_t)n};
+	struct msghdr m = {0};
+	m.msg_iov = &v; m.msg_iovlen = 1; m.msg_control = ctl; m.msg_controllen = CMSG_SPACE(sizeof(int) * (size_t)nfds);
+	struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+	c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)nfds);
+	memcpy(CMSG_DATA(c), fds, sizeof(int) * (size_t)nfds);
+	void *b = NULL;
+	int r = sendmsg(s[0], &m, 0) < 0 ? -2 : recvHandle(s[1], &b);
+	close(s[0]); close(s[1]);
+	return r == 0 && b ? 1 : 0;
+}
+static const char *buffers(void)
+{
+	F("libnativewindow.so", int, AHardwareBuffer_allocate, const struct hwdesc *, void **);
+	F("libnativewindow.so", void, AHardwareBuffer_release, void *);
+	F("libnativewindow.so", void, AHardwareBuffer_describe, const void *, struct hwdesc *);
+	F("libnativewindow.so", int, AHardwareBuffer_lock, void *, uint64_t, int32_t, const void *, void **);
+	F("libnativewindow.so", int, AHardwareBuffer_unlock, void *, int32_t *);
+	F("libnativewindow.so", int, AHardwareBuffer_sendHandleToUnixSocket, const void *, int);
+	F("libnativewindow.so", int, AHardwareBuffer_recvHandleFromUnixSocket, int, void **);
+	F("libnativewindow.so", const struct handle *, AHardwareBuffer_getNativeHandle, const void *);
+	struct hwdesc d = {64, 32, 1, 1 /* RGBA_8888 */, 3 | 3 << 4 /* CPU */, 0, 0, 0};
+	void *a = NULL, *b = NULL, *px = NULL;
+	int s[2], same = 0, refused = 0, tried = 0, shrunk = 0;
+	if (AHardwareBuffer_allocate(&d, &a) || AHardwareBuffer_lock(a, 3 << 4, -1, NULL, &px)) return "no buffer";
+	AHardwareBuffer_describe(a, &d);
+	for (uint32_t i = 0; i < d.stride * d.height; i++) ((uint32_t *)px)[i] = i;
+	AHardwareBuffer_unlock(a, NULL);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, s);
+	int r1 = AHardwareBuffer_sendHandleToUnixSocket(a, s[0]), r2 = AHardwareBuffer_recvHandleFromUnixSocket(s[1], &b);
+	if (!r1 && !r2 && !AHardwareBuffer_lock(b, 3, -1, NULL, &px)) { same = ((uint32_t *)px)[100] == 100; AHardwareBuffer_unlock(b, NULL); }
+	/* the message as it is sent */
+	int msg[256], fds[8], nfds = 0;
+	char ctl[CMSG_SPACE(sizeof fds)] = {0};
+	struct iovec v = {msg, sizeof msg};
+	struct msghdr m = {0};
+	m.msg_iov = &v; m.msg_iovlen = 1; m.msg_control = ctl; m.msg_controllen = sizeof ctl;
+	AHardwareBuffer_sendHandleToUnixSocket(a, s[0]);
+	ssize_t got = recvmsg(s[1], &m, 0);
+	for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) if (c->cmsg_type == SCM_RIGHTS) { nfds = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)); memcpy(fds, CMSG_DATA(c), sizeof(int) * (size_t)nfds); }
+	int n = (int)(got / (ssize_t)sizeof(int)), at = 0;
+	while (at < n && msg[at] != 0x57434231) at++;
+	int unchanged = forged(AHardwareBuffer_recvHandleFromUnixSocket, msg, n, fds, nfds);
+	static const struct { int i, value; } change[] = {{2, 1 << 20}, {3, 1 << 20}, {4, 1000}, {5, 0x23}, {11, 1 << 20}, {18, 64}, {8, 1 << 24}, {1, 1}, {14, 1 << 20}};
+	for (size_t k = 0; k < sizeof change / sizeof *change && at + 22 <= n; k++) {
+		int x[256];
+		memcpy(x, msg, sizeof x);
+		x[at + change[k].i] = change[k].value;
+		tried++; refused += forged(AHardwareBuffer_recvHandleFromUnixSocket, x, n, fds, nfds) == 0;
+	}
+	for (int k = 0; k < nfds; k++) {   /* a descriptor that can still be cut, one that is none of memory */
+		int f[8];
+		memcpy(f, fds, sizeof f);
+#ifdef __aarch64__
+		f[k] = (int)syscall(279 /* memfd_create */, "x", 2 /* MFD_ALLOW_SEALING */);
+#else
+		f[k] = (int)syscall(319, "x", 2);
+#endif
+		ftruncate(f[k], 1 << 20);
+		tried++; refused += forged(AHardwareBuffer_recvHandleFromUnixSocket, msg, n, f, nfds) == 0;
+		close(f[k]);
+		f[k] = s[0];
+		tried++; refused += forged(AHardwareBuffer_recvHandleFromUnixSocket, msg, n, f, nfds) == 0;
+	}
+	const struct handle *h = AHardwareBuffer_getNativeHandle(a);
+	for (int k = 0; h && k < h->numFds; k++) shrunk |= ftruncate(h->data[k], 0) == 0;
+	snprintf(out, sizeof out, "send %d recv %d %s unchanged %d forged %s cut %d", r1, r2, same ? "same" : "other", unchanged, tried > 10 && refused == tried ? "refused" : "ACCEPTED", shrunk);
+	if (b) AHardwareBuffer_release(b);
+	AHardwareBuffer_release(a);
+	return out;
+}
+
 JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jclass c, jstring what, jobject a, jobject b)
 {
 	const char *w = (*e)->GetStringUTFChars(e, what, NULL), *r = "?";
@@ -241,6 +324,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jcl
 	else if (!strcmp(w, "rest")) r = rest();
 	else if (!strcmp(w, "signals")) r = signals();
 	else if (!strcmp(w, "hints")) r = hints(e, a);
+	else if (!strcmp(w, "buffers")) r = buffers();
 	(*e)->ReleaseStringUTFChars(e, what, w);
 	return (*e)->NewStringUTF(e, r);
 }
