@@ -146,6 +146,7 @@ public final class A3 {
         d.logicalWidth = d.appWidth = d.largestNominalAppWidth = d.smallestNominalAppWidth = W;
         d.logicalHeight = d.appHeight = d.largestNominalAppHeight = d.smallestNominalAppHeight = H;
         d.logicalDensityDpi = dens; d.physicalXDpi = d.physicalYDpi = dens;
+        d.hdrCapabilities = new android.view.Display.HdrCapabilities();   // none
         d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, WindowLayer.outHz)};
         d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = WindowLayer.outHz;
         return d;
