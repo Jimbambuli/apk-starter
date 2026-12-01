@@ -112,6 +112,39 @@ struct Offscreen {   // EGL surface without a window: BufferQueue producer, or p
     int current = 0;   // threads it is current on
     bool destroyed = false;
 };
+// EGL surfaces of wl_surfaces: the vsync (libwlwin) wants to know of their frames
+struct WlEglWindow {   // wayland-egl-backend.h, version 3
+    const intptr_t version;
+    int width, height, dx, dy, attached_width, attached_height;
+    void* driver_private;
+    void (*resize_callback)(WlEglWindow*, void*);
+    void (*destroy_window_callback)(void*);
+    void* surface;
+};
+struct Shown { void* surface; EGLint interval = 1; };
+std::mutex sShownMu;
+std::map<EGLSurface, Shown> sShown;
+// Before a frame: the swap interval. Mesa's is 0 (it would wait for the compositor's frame callback, which a hidden window does
+// not get, while Android's queue always takes the frames): libwlwin waits for it, for a while.
+void pace(EGLSurface surface) {
+    static auto wait = reinterpret_cast<void (*)(void*, int32_t)>(wlwin("wegc_vsync_pace"));
+    Shown x;
+    {
+        std::lock_guard<std::mutex> l(sShownMu);
+        auto i = sShown.find(surface);
+        if (i == sShown.end()) return;
+        x = i->second;
+    }
+    if (wait && x.interval > 0) wait(x.surface, x.interval);
+}
+EGLBoolean drawn(EGLBoolean swapped, EGLSurface surface) {
+    static auto tell = reinterpret_cast<void (*)(void*)>(wlwin("wegc_vsync_drawn"));
+    std::lock_guard<std::mutex> l(sShownMu);   // until told: eglDestroySurface, then the wl_surface, go after that
+    auto i = sShown.find(surface);
+    if (swapped && tell && i != sShown.end()) tell(i->second.surface);
+    return swapped;
+}
+
 std::mutex sOffMu;
 std::map<EGLSurface, Offscreen*> sOff;
 std::atomic<int> sOffCount{0};
@@ -369,24 +402,28 @@ EGLint eglGetError(void) {
     sError = EGL_SUCCESS;
     return e != EGL_SUCCESS ? e : real();
 }
+static EGLSurface shown(EGLSurface surface, void* eglWindow) {
+    if (surface != EGL_NO_SURFACE) { std::lock_guard<std::mutex> l(sShownMu); sShown[surface] = {static_cast<WlEglWindow*>(eglWindow)->surface}; }
+    return surface;
+}
 EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint* attribs) {
     REAL(eglCreateWindowSurface);
     void* w = reinterpret_cast<void*>(win);
     void* native = native_of(w);
     if (native == w && window_of(w)) return create_producer(dpy, config, window_of(w), attribs);
-    return real(dpy, config, reinterpret_cast<EGLNativeWindowType>(native), attribs);
+    return shown(real(dpy, config, reinterpret_cast<EGLNativeWindowType>(native), attribs), native);
 }
 EGLSurface eglCreatePlatformWindowSurface(EGLDisplay dpy, EGLConfig config, void* win, const EGLAttrib* attribs) {
     REAL(eglCreatePlatformWindowSurface);
     void* native = native_of(win);
     if (native == win && window_of(win)) return create_producer(dpy, config, window_of(win), nullptr);
-    return real(dpy, config, native, attribs);
+    return shown(real(dpy, config, native, attribs), native);
 }
 EGLSurface eglCreatePlatformWindowSurfaceEXT(EGLDisplay dpy, EGLConfig config, void* win, const EGLint* attribs) {
     REAL(eglCreatePlatformWindowSurfaceEXT);
     void* native = native_of(win);
     if (native == win && window_of(win)) return create_producer(dpy, config, window_of(win), attribs);
-    return real(dpy, config, native, attribs);
+    return shown(real(dpy, config, native, attribs), native);
 }
 EGLSurface eglCreatePbufferSurface(EGLDisplay dpy, EGLConfig config, const EGLint* attribs) {
     REAL(eglCreatePbufferSurface);
@@ -417,6 +454,7 @@ EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint attribute
 }
 EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface) {
     REAL(eglDestroySurface);
+    { std::lock_guard<std::mutex> l(sShownMu); sShown.erase(surface); }
     Offscreen* o = find(surface);
     if (o) {
         std::lock_guard<std::mutex> l(sOffMu);
@@ -437,6 +475,10 @@ EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLC
         Offscreen* o = find(draw);
         set_current(o);
         if (o) update_size(o);
+        static auto interval = reinterpret_cast<decltype(&eglSwapInterval)>(wegc_gl_sym("eglSwapInterval"));
+        bool window;
+        { std::lock_guard<std::mutex> l(sShownMu); window = sShown.count(draw) > 0; }
+        if (window) interval(dpy, 0);   // pace()
     }
     return r;
 }
@@ -459,22 +501,31 @@ EGLBoolean eglQuerySurface(EGLDisplay dpy, EGLSurface surface, EGLint attribute,
 // a BufferQueue's producer waits for free buffers only
 EGLBoolean eglSwapInterval(EGLDisplay dpy, EGLint interval) {
     REAL(eglSwapInterval);
-    return sCurrent ? EGL_TRUE : real(dpy, interval);
+    if (sCurrent) return EGL_TRUE;
+    static auto current = reinterpret_cast<decltype(&eglGetCurrentSurface)>(wegc_gl_sym("eglGetCurrentSurface"));
+    std::lock_guard<std::mutex> l(sShownMu);
+    auto i = sShown.find(current(EGL_DRAW));
+    if (i == sShown.end()) return real(dpy, interval);
+    i->second.interval = interval < 0 ? 0 : interval;
+    return EGL_TRUE;
 }
 EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     REAL(eglSwapBuffers);
     if (Offscreen* o = find(surface)) return swap(o);
-    return real(dpy, surface);
+    pace(surface);
+    return drawn(real(dpy, surface), surface);
 }
 EGLBoolean eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surface, const EGLint* rects, EGLint n) {
     REAL(eglSwapBuffersWithDamageKHR);
     if (Offscreen* o = find(surface)) return swap(o);
-    return real(dpy, surface, rects, n);
+    pace(surface);
+    return drawn(real(dpy, surface, rects, n), surface);
 }
 EGLBoolean eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface surface, const EGLint* rects, EGLint n) {
     REAL(eglSwapBuffersWithDamageEXT);
     if (Offscreen* o = find(surface)) return swap(o);
-    return real(dpy, surface, rects, n);
+    pace(surface);
+    return drawn(real(dpy, surface, rects, n), surface);
 }
 // EGL_KHR_partial_update (drivers that have it: Mesa on Intel): a hint, once per frame; Mesa sees no frames of a BufferQueue's
 // producer and would refuse the second one (EGL_BAD_ACCESS)
