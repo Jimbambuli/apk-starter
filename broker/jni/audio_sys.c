@@ -245,6 +245,34 @@ static const JNINativeMethod strategy_methods[] = {
 };
 static const JNINativeMethod volume_group_methods[] = { {"native_list_audio_volume_groups", "(Ljava/util/ArrayList;)I", ps_list} };
 
+// MediaDrm and MediaCrypto as on a device without a DRM plugin: no scheme is supported, so there is never an object
+// (android_media_MediaDrm.cpp, android_media_MediaCrypto.cpp)
+static void drm_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
+static jboolean drm_supported(JNIEnv *e, jbyteArray uuid) {
+    if (uuid == NULL || (*e)->GetArrayLength(e, uuid) != 16)
+        (*e)->ThrowNew(e, (*e)->FindClass(e, "java/lang/IllegalArgumentException"), NULL);
+    return JNI_FALSE;
+}
+static jboolean md_supported(JNIEnv *e, jclass c, jbyteArray uuid, jstring mime, jint level) { (void)c; (void)mime; (void)level; return drm_supported(e, uuid); }
+static jbyteArray md_schemes(JNIEnv *e, jclass c) { (void)c; return (*e)->NewByteArray(e, 0); }
+static void md_setup(JNIEnv *e, jobject o, jobject weak, jbyteArray uuid, jstring pkg) {
+    (void)o; (void)weak; (void)pkg; drm_supported(e, uuid);
+    if (!(*e)->ExceptionCheck(e)) (*e)->ThrowNew(e, (*e)->FindClass(e, "android/media/UnsupportedSchemeException"), "Failed to instantiate drm object.");
+}
+static jboolean mc_supported(JNIEnv *e, jclass c, jbyteArray uuid) { (void)c; return drm_supported(e, uuid); }
+static void mc_setup(JNIEnv *e, jobject o, jbyteArray uuid, jbyteArray init) {
+    (void)o; (void)uuid; (void)init;
+    (*e)->ThrowNew(e, (*e)->FindClass(e, "android/media/MediaCryptoException"), "Failed to instantiate crypto object.");
+}
+static void drm_release(JNIEnv *e, jobject o) { (void)e; (void)o; }
+static const JNINativeMethod drm_methods[] = {
+    {"native_init", "()V", drm_init}, {"isCryptoSchemeSupportedNative", "([BLjava/lang/String;I)Z", md_supported},
+    {"getSupportedCryptoSchemesNative", "()[B", md_schemes}, {"native_setup", "(Ljava/lang/Object;[BLjava/lang/String;)V", md_setup},
+    {"native_release", "()V", drm_release},
+}, crypto_methods[] = {
+    {"native_init", "()V", drm_init}, {"isCryptoSchemeSupportedNative", "([B)Z", mc_supported}, {"native_setup", "([B[B)V", mc_setup},
+    {"release", "()V", drm_release}, {"native_finalize", "()V", drm_release},
+};
 static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     jclass c = (*e)->FindClass(e, cls);
     if (!c) { (*e)->ExceptionClear(e); LOG("no class %s", cls); return; }
@@ -265,5 +293,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/MediaCodec", codec_methods, 1);
     reg(e, "android/media/MediaExtractor", codec_methods, 1);
     reg(e, "android/media/MediaMuxer", muxer_methods, 1);
+    reg(e, "android/media/MediaDrm", drm_methods, sizeof drm_methods / sizeof *drm_methods);
+    reg(e, "android/media/MediaCrypto", crypto_methods, sizeof crypto_methods / sizeof *crypto_methods);
     return JNI_VERSION_1_6;
 }
