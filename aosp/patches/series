@@ -32,3 +32,4 @@ external/skia external-skia-0002-host-ahardwarebuffer.diff
 frameworks/base frameworks-base-0014-host-jni-classes.diff
 system/core system-core-0002-host-ashmem-memfd.diff
 art art-0006-host-sdk-version.diff
+external/skia external-skia-0003-host-rgba.diff

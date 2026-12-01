@@ -199,7 +199,8 @@ static jobject dLatest(JNIEnv *env, jclass c, jlong ptr) { (void)env; (void)c; (
 // ---- registry, xdg, output ----
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t s) { (void)d; xdg_wm_base_pong(b, s); }
 static const struct xdg_wm_base_listener wm_l = {wm_ping};
-static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; (void)f; }
+static uint8_t shm_rgba;   // the compositor takes RGBA bytes (not one of the two formats every one takes)
+static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; if (f == WL_SHM_FORMAT_ABGR8888) shm_rgba = 1; }
 static const struct wl_shm_listener shm_l = {shm_format};
 static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *mk, const char *md, int32_t tr) {
     (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; out_transform = tr;
@@ -661,7 +662,7 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
     uint8_t *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mem == MAP_FAILED) { close(fd); return 0; }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
-    b->b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+    b->b = wl_shm_pool_create_buffer(pool, 0, w, h, stride, shm_rgba ? WL_SHM_FORMAT_ABGR8888 : WL_SHM_FORMAT_ARGB8888);
     wl_buffer_add_listener(b->b, &buf_l, b);
     wl_shm_pool_destroy(pool);
     close(fd);
@@ -866,11 +867,12 @@ static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStrid
     if (!b) return -1;
     const uint8_t *s = (*env)->GetDirectBufferAddress(env, src);
     int64_t t0 = now_ns();
-    // The host hwui (Skia N32 = BGRA on x86 Linux) fills the "RGBA_8888" ImageReader buffer in B,G,R,A byte order
-    // (probe a3: Material teal #009688 read back as (119,133,0)), which is wl_shm ARGB8888 (premultiplied): row copy.
     int32_t rowBytes = w * 4;
-    if (srcStride == rowBytes) memcpy(b->px, s, (size_t)rowBytes * h);
-    else for (int32_t y = 0; y < h; y++) memcpy(b->px + y * rowBytes, s + (size_t)y * srcStride, rowBytes);
+    for (int32_t y = 0; y < h; y++) {   // premultiplied RGBA
+        memcpy(b->px + y * rowBytes, s + (size_t)y * srcStride, rowBytes);
+        uint32_t *p = (uint32_t *)(b->px + y * rowBytes);
+        for (int32_t i = 0; !shm_rgba && i < w; i++) p[i] = (p[i] & 0xff00ff00) | (p[i] & 0xff) << 16 | (p[i] >> 16 & 0xff);
+    }
     int64_t dt = now_ns() - t0;
     b->busy = 1;
     wl_surface_attach(x->s, b->b, 0, 0);
