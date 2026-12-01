@@ -16,6 +16,7 @@ public final class Win {
     static native int nOpen();                   // returns an epoll fd for the main Looper
     static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform
     static native void nDispatch();
+    static native boolean nAttachLooper();       // Wayland events on this thread's Looper (after a first Java MessageQueue)
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
     static native void nSetTitle(int id, String title);
     static native void nActivate(int id, String token);   // xdg-activation: the toplevel to the front
@@ -27,12 +28,7 @@ public final class Win {
     static native void nSubPos(int id, int parentId, int x, int y);
     static native void nNoInput(int id);        // empty input region: pointer input goes to the surface below
     static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
-    static native long nPresent(int id, ByteBuffer pixels, int stride, int w, int h, int lw, int lh);
     static native void nDestroy(int id);
-    static native void nUnmap(int id);          // GPU path: hide popup/subsurface, keep its wl_surface (EGL window)
-    static native void nGpuWindow(int id, int lw, int lh); // GPU path: logical size (viewport), vsync source
-    static native int nSurfaceChild(int id, int parentId, int x, int y, boolean below); // SurfaceView content (SurfaceLayer)
-    static native boolean nSurfaceChildSize(int id, int lw, int lh, int sx, int sy, int sw, int sh);   // false: cannot be cropped
     static native int[] nStats();               // vsyncs, frames presented, vsyncs without a frame callback (hidden), refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
@@ -151,13 +147,6 @@ public final class Win {
     static void onSelection(boolean hasText, boolean own) { WlClipboard.selectionChanged(hasText, own); }
     static void onPrimary(boolean hasText, boolean own) { WindowLayer.primaryChanged(hasText, own); }
 
-    // ---- BLASTBufferQueue natives (wlwin.c nRegisterSpecial) ----
-    static android.view.Surface bbqSurface(long bbq) { return WindowLayer.bbqSurface(bbq); }
-    static void bbqUpdate(long bbq, long sc, int w, int h) { WindowLayer.bbqUpdate(bbq, sc, w, h); }
-    static boolean bbqSync(long bbq, java.util.function.Consumer<android.view.SurfaceControl.Transaction> cb) { return WindowLayer.bbqSync(bbq, cb); }
-    static boolean bbqSame(long bbq, long sc) { return WindowLayer.bbqSame(bbq, sc); }
-    static long scOp(int op, long tx, long sc, long a, float x, float y) { return SurfaceLayer.op(op, tx, sc, a, x, y); }
-    static android.view.SurfaceControl.Transaction newTransaction() { return new android.view.SurfaceControl.Transaction(); }
     static final java.util.ArrayList<Object> observers = new java.util.ArrayList<>();   // kept: hwui holds their native side
     /** A real frame metrics observer for InputEventReceiver (InputFlinger's input latency report: nobody listens here). */
     static long frameMetricsObserver() {

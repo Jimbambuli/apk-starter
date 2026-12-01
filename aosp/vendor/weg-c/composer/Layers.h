@@ -1,0 +1,25 @@
+// SurfaceControls of this process and what is applied to them (SurfaceFlinger's front end), on Wayland: the layers below a
+// window are its wl_surface and wl_subsurfaces of it. A layer is reached by its handle only: who was given the handle may
+// change the layer and put children below it, from whatever process; nothing else names a layer.
+#pragma once
+#include <gui/Surface.h>
+#include <gui/TransactionState.h>
+
+struct wl_surface;
+
+namespace android::wegc {
+
+// SurfaceControl.Builder.build: a layer below `parent` (the process of the parent has it; null: no parent)
+status_t createLayer(const std::string& name, uint32_t flags, const sp<IBinder>& parent, sp<IBinder>* handle, int32_t* id);
+status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken);
+
+// the window layer: the layer of a window (main thread)
+bool bindWindow(const sp<IBinder>& handle, int32_t window, int32_t scale120);
+void scaleWindow(int32_t window, int32_t scale120);
+void unbindWindow(int32_t window);
+bool shownSize(int32_t window, int32_t* w, int32_t* h);   // logical, as last committed
+
+// a producer that commits its frames itself (a Vulkan swapchain): the layer's wl_surface; null: not a layer of this process
+wl_surface* externalSurface(const sp<IBinder>& handle, const sp<Surface>& window);
+
+} // namespace android::wegc

@@ -1,10 +1,8 @@
 // Graphics buffers of this process for AOSP's libui: IAllocator (allocator.h of Gralloc5.cpp: wegc_allocator) and IMapper 5.
-// A buffer the GPU uses is a linear dmabuf of gbm on the render node of the display, any other a memfd; both can be mapped, go
+// A buffer the GPU uses is a linear dmabuf of gbm on the render node of the display, any other a memfd; both can be mapped (not
+// the frames of EGL's window surfaces, which Mesa makes: wegc_wrap), go
 // to other processes as file descriptors and carry what EGL, Vulkan, VA-API and the compositor need (include/wegc_gralloc.h).
 // The metadata (dataspace, ...) is in a memfd of its own, shared with every process that has the buffer.
-#define EGL_EGLEXT_PROTOTYPES
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
 #include <aidl/android/hardware/graphics/allocator/AllocationError.h>
 #include <aidl/android/hardware/graphics/allocator/BnAllocator.h>
 #include <aidl/android/hardware/graphics/common/StandardMetadataType.h>
@@ -32,6 +30,7 @@
 #include <mutex>
 
 #include "wegc_gralloc.h"
+#include "wegc_wl.h"
 
 // linux/dma-buf.h, which the host toolchain's headers lack
 struct dma_buf_sync { __u64 flags; };
@@ -54,9 +53,7 @@ struct dma_buf_sync { __u64 flags; };
 #define MFD_ALLOW_SEALING 2u
 #endif
 
-#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
-#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
-#endif
+void* wegc_gbm_device();   // libwegc_gl
 
 using namespace aidl::android::hardware::graphics::allocator;
 using namespace aidl::android::hardware::graphics::common;
@@ -79,27 +76,13 @@ struct Gbm {
     uint32_t (*boGetStride)(void*) = nullptr;
 
     Gbm() {
-        EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, nullptr, nullptr)) return;
-        EGLAttrib dev = 0;
-        const char* node = eglQueryDisplayAttribEXT(dpy, EGL_DEVICE_EXT, &dev)
-                ? eglQueryDeviceStringEXT(reinterpret_cast<EGLDeviceEXT>(dev), EGL_DRM_RENDER_NODE_FILE_EXT)
-                : nullptr;
-        int fd = node ? open(node, O_RDWR | O_CLOEXEC) : -1;
-        eglTerminate(dpy);
-        void* lib = fd >= 0 ? dlopen("libgbm.so.1", RTLD_NOW) : nullptr;
-        if (lib) {
-            auto create = reinterpret_cast<void* (*)(int)>(dlsym(lib, "gbm_create_device"));
-            boCreate = reinterpret_cast<decltype(boCreate)>(dlsym(lib, "gbm_bo_create"));
-            boDestroy = reinterpret_cast<decltype(boDestroy)>(dlsym(lib, "gbm_bo_destroy"));
-            boGetFd = reinterpret_cast<decltype(boGetFd)>(dlsym(lib, "gbm_bo_get_fd"));
-            boGetStride = reinterpret_cast<decltype(boGetStride)>(dlsym(lib, "gbm_bo_get_stride"));
-            if (create && boCreate && boDestroy && boGetFd && boGetStride) device = create(fd);
-        }
-        if (!device) {
-            ALOGW("no dmabufs: render node %s, libgbm %s", node ? node : "none", lib ? "ok" : "missing");
-            if (fd >= 0) close(fd);
-        }
+        device = wegc_gbm_device();
+        void* lib = device ? dlopen("libgbm.so.1", RTLD_NOW) : nullptr;
+        if (!lib) return;
+        boCreate = reinterpret_cast<decltype(boCreate)>(dlsym(lib, "gbm_bo_create"));
+        boDestroy = reinterpret_cast<decltype(boDestroy)>(dlsym(lib, "gbm_bo_destroy"));
+        boGetFd = reinterpret_cast<decltype(boGetFd)>(dlsym(lib, "gbm_bo_get_fd"));
+        boGetStride = reinterpret_cast<decltype(boGetStride)>(dlsym(lib, "gbm_bo_get_stride"));
     }
     static Gbm& get() {
         static Gbm* gbm = new Gbm();
@@ -149,6 +132,13 @@ const Format* formatOf(uint32_t f) {
     for (const Format& x : kFormats)
         if (x.format == f) return &x;
     return nullptr;
+}
+// of a format: its own, or one of EGL's configs
+bool fourccOf(const Format& f, uint32_t code) {
+    return code == f.fourcc || (f.format == HAL_PIXEL_FORMAT_BGRA_8888 && code == fourcc('X', 'R', '2', '4')) ||
+            (f.format == AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT && code == fourcc('X', 'B', '4', 'H')) ||
+            (f.format == AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM &&
+             (code == fourcc('X', 'B', '3', '0') || code == fourcc('A', 'R', '3', '0') || code == fourcc('X', 'R', '3', '0')));
 }
 uint32_t align(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 
@@ -327,12 +317,24 @@ std::map<buffer_handle_t, Imported>& imported() {
     return *m;
 }
 
+// the GPU's own layout (wegc_wrap): the drivers check what they import, here only that it is within the file descriptor
+bool validModified(const native_handle_t* h, const wegc_buffer* b, const Format* f) {
+    if (b->dmabuf != 1 || f->layout != Format::PACKED || b->layers != 1 || b->width > 1 << 16 || b->height > 1 << 16 ||
+        !b->planes || b->planes > WEGC_BUFFER_PLANES || b->stride != b->width)
+        return false;
+    if (fcntl(h->data[0], F_GET_SEALS) >= 0 || lseek(h->data[0], 0, SEEK_END) != static_cast<off_t>(b->size) || b->size > INT32_MAX) return false;
+    for (uint32_t i = 0; i < b->planes; i++)
+        if (uint64_t{b->offset[i]} + b->pitch[i] > b->size) return false;
+    return sealedWith(h->data[1], kPage);
+}
+
 // the ints of a handle as another process sent them: only a layout of ours, within the file descriptor
 bool valid(const native_handle_t* h) {
     const wegc_buffer* b = wegc_buffer_of(h);
     if (!b) return false;
     const Format* f = formatOf(b->format);
-    if (!f || b->fourcc != f->fourcc || !b->width || !b->height || !b->layers || b->dmabuf > 1) return false;
+    if (!f || !fourccOf(*f, b->fourcc) || !b->width || !b->height || !b->layers || b->dmabuf > 1) return false;
+    if (b->modifier) return validModified(h, b, f);
     if (uint64_t{b->width} * f->bytes > INT32_MAX / 2 || b->pitch[0] < rowBytes(*f, b->width) || b->pitch[0] > INT32_MAX) return false;
     wegc_buffer own = *b;
     if (!layout(&own, *f) || own.size != b->size || own.planes != b->planes || b->stride != b->pitch[0] / f->bytes ||
@@ -394,6 +396,7 @@ public:
             auto i = imported().find(buffer);
             if (i == imported().end()) return AIMAPPER_ERROR_BAD_BUFFER;
             b = wegc_buffer_of(buffer);
+            if (b->modifier) return AIMAPPER_ERROR_BAD_VALUE;
             const bool all = region.right <= region.left || region.bottom <= region.top;   // an unset crop (ImageReader)
             if (!(usage & (AHARDWAREBUFFER_USAGE_CPU_READ_MASK | AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK)) ||
                 (!all && (region.left < 0 || region.top < 0 || region.right > static_cast<int64_t>(b->width) ||
@@ -454,7 +457,7 @@ public:
             if constexpr (T == StandardMetadataType::LAYER_COUNT) return p(b.layers);
             if constexpr (T == StandardMetadataType::PIXEL_FORMAT_REQUESTED) return p(static_cast<PixelFormat>(b.format));
             if constexpr (T == StandardMetadataType::PIXEL_FORMAT_FOURCC) return p(b.fourcc);
-            if constexpr (T == StandardMetadataType::PIXEL_FORMAT_MODIFIER) return p(0);
+            if constexpr (T == StandardMetadataType::PIXEL_FORMAT_MODIFIER) return p(b.modifier);
             if constexpr (T == StandardMetadataType::USAGE) return p(static_cast<BufferUsage>(b.usage));
             if constexpr (T == StandardMetadataType::ALLOCATION_SIZE) return p(b.size);
             if constexpr (T == StandardMetadataType::PROTECTED_CONTENT) return p(0);
@@ -611,3 +614,28 @@ AIMapper_Error wegc_mapper(AIMapper** out) {
     return provider->load(out);
 }
 } // namespace android
+
+// a frame that Mesa made (gbm_surface) as the handle of a buffer; the caller keeps its fd
+native_handle_t* wegc_wrap(const wegc_planes* p, uint64_t usage) {
+    wegc_buffer b = {.magic = WEGC_BUFFER_MAGIC, .dmabuf = 1, .width = p->width, .height = p->height, .layers = 1, .fourcc = p->fourcc,
+                     .planes = p->planes, .usage = usage, .modifier = p->modifier};
+    for (const Format& f : kFormats)
+        if (!b.format && f.layout == Format::PACKED && fourccOf(f, p->fourcc)) b.format = f.format;
+    if (!b.format || p->planes > WEGC_BUFFER_PLANES) return nullptr;
+    for (uint32_t i = 0; i < p->planes; i++) {
+        b.offset[i] = p->offset[i];
+        b.pitch[i] = p->pitch[i];
+    }
+    b.size = static_cast<uint64_t>(lseek(p->fd, 0, SEEK_END));
+    b.stride = b.modifier ? b.width : b.pitch[0] / formatOf(b.format)->bytes;
+    if (!b.modifier) b.size = uint64_t{b.pitch[0]} * b.height;
+    b.id = uint64_t{static_cast<uint32_t>(getpid())} << 32 | sNextId++;
+    native_handle_t* h = native_handle_create(WEGC_BUFFER_FDS, WEGC_BUFFER_INTS);
+    h->data[0] = fcntl(p->fd, F_DUPFD_CLOEXEC, 0);
+    h->data[1] = sealedMemfd("gralloc-meta", kPage);
+    memcpy(&h->data[WEGC_BUFFER_FDS], &b, sizeof b);
+    if (valid(h)) return h;
+    native_handle_close(h);
+    native_handle_delete(h);
+    return nullptr;
+}

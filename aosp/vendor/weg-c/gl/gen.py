@@ -15,7 +15,7 @@ files = [('EGL', 'EGL/egl.h'), ('EGL', 'EGL/eglext.h'), ('GL', 'GLES3/gl32.h'), 
 # default display on the window layer's display, reference-counted eglInitialize/eglTerminate)
 own = {'eglGetDisplay', 'eglGetPlatformDisplay', 'eglCreateContext', 'eglCreateWindowSurface', 'eglCreatePlatformWindowSurface', 'eglCreatePlatformWindowSurfaceEXT',
        'eglInitialize', 'eglTerminate', 'eglGetProcAddress', 'eglQueryString', 'eglGetError', 'eglChooseConfig',
-       'eglGetConfigAttrib', 'eglCreatePbufferSurface', 'eglDestroySurface', 'eglMakeCurrent', 'eglReleaseThread',
+       'eglGetConfigAttrib', 'eglCreatePbufferSurface', 'eglDestroySurface', 'eglMakeCurrent', 'eglReleaseThread', 'eglGetCurrentSurface', 'eglSurfaceAttrib', 'eglBindTexImage', 'eglReleaseTexImage',
        'eglQuerySurface', 'eglSwapInterval', 'eglSwapBuffers', 'eglSwapBuffersWithDamageKHR', 'eglSwapBuffersWithDamageEXT',
        'eglSetDamageRegionKHR', 'eglPresentationTimeANDROID', 'eglGetNativeClientBufferANDROID', 'eglCreateImage', 'eglCreateImageKHR'}
 seen, out = set(own), []

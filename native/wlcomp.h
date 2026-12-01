@@ -1,0 +1,12 @@
+// The composer's Wayland side (wlcomp.c) in the window layer (wlwin.c).
+#pragma once
+#include <stdint.h>
+#include <wayland-client.h>
+struct wp_viewport;
+struct wp_viewporter;
+uint8_t wlcomp_global(struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v);   // 1: taken
+void wlcomp_shm_format(uint32_t f);
+void wlcomp_open(struct wl_display *d, struct wl_compositor *c, struct wl_subcompositor *sc, struct wl_shm *s, struct wp_viewporter *v, int32_t wake);
+// of wlwin.c
+struct wl_surface *wlcomp_window(int32_t id, struct wp_viewport **vp);
+void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh);   // a window's logical size, with its next commit

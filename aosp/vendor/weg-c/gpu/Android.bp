@@ -1,11 +1,11 @@
-// Weg C step 2: Java Surface for the host GPU pipeline: libgui's Surface on the wl_surface of the window layer. Whole in the host
-// libandroid_runtime (libgui is there); libwegc_gpu registers its natives.
+// The window layer's natives on the composer, and the Surfaces of libgui for the libraries outside of the host libandroid_runtime
+// (EGL, Vulkan, media, camera). Whole in it; libwegc_gpu registers the natives.
 cc_library_host_static {
     name: "libwegc_window",
-    srcs: ["EglWindow.cpp"],
+    srcs: ["Window.cpp"],
     defaults: ["libgui_host_defaults"],
-    header_libs: ["libwegc_gralloc_headers"],
-    static_libs: ["libgui_host"],
+    header_libs: ["libwegc_gralloc_headers", "libwegc_wl_headers"],
+    static_libs: ["libgui_host", "libwegc_composer"],
 }
 
 cc_library_host_shared {
