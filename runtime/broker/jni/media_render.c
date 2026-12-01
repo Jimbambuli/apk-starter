@@ -30,7 +30,7 @@
 #include <va/va_drmcommon.h>
 #include <system/window.h>
 
-#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* frameworks/base/libs/hwui/platform/host/renderthread/HostEgl.h */
+#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* vendor/weg-c/gpu */
 
 static int64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 
@@ -51,6 +51,10 @@ void *surface_window(JNIEnv *e, jobject surface) {
     return w;
 }
 void window_unref(void *anw) { if (anw && release_window) release_window(anw); }
+void window_wait(void *anw) {
+    ANativeWindow *w = anw;
+    if (w) w->perform(w, NATIVE_WINDOW_SET_DEQUEUE_TIMEOUT, (int64_t)(INT64_MAX / 4));   /* BufferQueueProducer::setDequeueTimeout */
+}
 
 /* ---------------- renderer ---------------- */
 /* the calls on the surface go through libwegc_gl (loaded with libandroid_runtime): it knows Android's windows */

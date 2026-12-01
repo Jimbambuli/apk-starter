@@ -453,7 +453,7 @@ final class WindowLayer {
     // ---------------------------------------------------------------- buffers (BLASTBufferQueue = ImageReader per window)
     static ImageReader reader(Wnd x, int w, int h) {
         ImageReader r = ImageReader.newInstance(Math.max(1, w), Math.max(1, h), PixelFormat.RGBA_8888, 3,
-                HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+                HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_CPU_WRITE_OFTEN);
         return r;
     }
 
@@ -577,9 +577,9 @@ final class WindowLayer {
         if (Gpu.ON) { collectGpu(w); return; }
         if (!byClient.containsKey(w.client.asBinder()) || w.ir == null) return;
         long t0 = System.nanoTime();
-        Image img = w.ir.acquireNextImage();   // one image per completed frame (acquireLatestImage loops forever on the host BufferQueue)
+        Image img = w.ir.acquireLatestImage();
         boolean fromOld = false;
-        if (img == null && w.oldIr != null) { img = w.oldIr.acquireNextImage(); fromOld = true; }
+        if (img == null && w.oldIr != null) { img = w.oldIr.acquireLatestImage(); fromOld = true; }
         if (img == null) return;
         if (!fromOld && w.oldIr != null) { w.oldIr.close(); w.oldIr = null; }
         Image.Plane pl = img.getPlanes()[0];

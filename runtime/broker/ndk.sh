@@ -27,6 +27,7 @@ works() {
   chk $1 'binder: activity remote ping 0, none null, wait found, java same, thermal yes status 0, INTERNET 0 0 CAMERA 0 -1'
   chk $1 'signals: 0 0 next 2 2 blocked 1 level 1 sigaction64 0'
   chk $1 'input: motion type 2 x 7, key type 1 code 29'
+  chk $1 'buffers: send 0 recv 0 same unchanged 1 forged refused cut 0'
   chk $1 'hints: manager 1 session null rate -1 headroom 95 95 window 1000 500 token 1'
   chk $1 'rest: trace 0 obb null drm 0 null -10003 crypto 0 null crc cbf43926 sync -1'
 }

@@ -40,6 +40,7 @@ final class Am {
         // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
         // with the code, the process name for bindApplication (proc is then a unique key)
         android.content.pm.ApplicationInfo appInfo; String codePkg, procName, preload;   // preload: ZygotePreload class (useAppZygote)
+        Instrument instrument; // bound with it (Instrument), or null
         Zygote.Z zygote;       // the app's zygote it is forked from (null: not asked yet)
         IBinder thread;        // the application thread of its process (an activity's too)
         long idleSince;        // without work since (Life), 0: has work
@@ -246,6 +247,10 @@ final class Am {
             if (p == null) return PackageManager.PERMISSION_DENIED; // as ActivityManagerService.checkPermissionForDevice
             return checkComponentPermission(p, pid, uid, deviceId, -1, true);
         }
+        public boolean startInstrumentation(android.content.ComponentName c, String profile, int flags, android.os.Bundle args, android.app.IInstrumentationWatcher w,
+                android.app.IUiAutomationConnection ui, int user, String abi) { return Instrument.start(c, args != null ? args : new android.os.Bundle(), w, ui); }
+        public void finishInstrumentation(IApplicationThread t, int code, android.os.Bundle results) { Instrument.finish(t, code, results); }
+        public void addInstrumentationResults(IApplicationThread t, android.os.Bundle results) {}
         /** As ActivityManagerService.attachApplication: caller identity, then clearCallingIdentity for the work. */
         public void attachApplication(IApplicationThread thread, long seq) throws RemoteException {
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
@@ -263,12 +268,14 @@ final class Am {
                 java.util.List<android.content.pm.ProviderInfo> providers = s.appInfo != null ? new ArrayList<>() : pm.providersFor(s.pkg, s.proc);
                 thread.bindApplication(s.procName != null ? s.procName : s.proc,
                         s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
-                        null, null, false, ProviderInfoList.fromList(providers), null, null, null, null, null,
+                        null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
+                        s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(s.pkg.name),
                         Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();
+                if (s.instrument != null) Instrument.bound(s);
                 synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); ATTACHED.put(s.pid, s); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
                 if (s.ai != null) launch(thread, s);
                 for (ProcAction a : work) {
@@ -642,8 +649,10 @@ final class Am {
     }
 
     /** Starts the process proc of pkg (caller holds PROCS): ProcessList.startProcessLocked without an activity. */
-    static Start newProcess(Pm.Pkg pkg, String proc) throws java.io.IOException {
+    static Start newProcess(Pm.Pkg pkg, String proc) throws java.io.IOException { return newProcess(pkg, proc, null); }
+    static Start newProcess(Pm.Pkg pkg, String proc, Instrument instrument) throws java.io.IOException {
         Start s = new Start();
+        s.instrument = instrument;
         s.seq = SEQ.getAndIncrement(); s.t0 = System.nanoTime(); s.pkg = pkg; s.proc = proc; s.uid = pkg.uid;
         PENDING.put(s.seq, s); STARTING.put(proc, s);
         startProcess(s);
@@ -1015,6 +1024,7 @@ final class Am {
         if (s.thread != null) PUBLISHER.entrySet().removeIf(e -> { boolean m = e.getValue() == s.thread; if (m) PUBLISHED.remove(e.getKey()); return m; });
         if (s.pid > 0) {
             PROVIDER_USES.removeIf(u -> u.pid == s.pid);
+            if (s.instrument != null) Instrument.died(s);
             BroadcastQueue.processDied(s);
             ActiveServices.processDied(s);
             boolean last = ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid);

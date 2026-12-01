@@ -2,7 +2,6 @@
  * as one glibc library that bionic_translation maps those names to. Only what the WebView start actually reaches is real:
  *  - ALooper_* and most of libandroid come from AOSP's own sources in the host libandroid_runtime (DT_NEEDED,
  *    frameworks-base-0010, -0015): ALooper is the android::Looper the Java MessageQueue polls, as on Android.
- *  - AMEDIAFORMAT_KEY_* data symbols (libmediandk), values as in AOSP NdkMediaFormat.cpp.
  * Every other NDK function is left unresolved and bound by bionic_translation's LINKER_DIE_AT_RUNTIME stub, which
  * aborts with the name if it is ever called. */
 #define _GNU_SOURCE
@@ -213,16 +212,6 @@ int64_t ASurfaceTransactionStats_getLatchTime(void) { return -1; }
 int ASurfaceTransactionStats_getPresentFenceFd(void) { return -1; }
 int ASurfaceTransactionStats_getPreviousReleaseFenceFd(void) { return -1; }
 
-/* ---- libmediandk data symbols (AOSP frameworks/av/media/ndk/NdkMediaFormat.cpp) ---- */
-#define KEY(n, v) const char *AMEDIAFORMAT_KEY_##n = v;
-KEY(FRAME_RATE, "frame-rate") KEY(STRIDE, "stride") KEY(SLICE_HEIGHT, "slice-height") KEY(WIDTH, "width")
-KEY(HEIGHT, "height") KEY(MIME, "mime") KEY(PROFILE, "profile") KEY(LEVEL, "level")
-KEY(I_FRAME_INTERVAL, "i-frame-interval") KEY(COLOR_FORMAT, "color-format") KEY(LATENCY, "latency")
-KEY(PRIORITY, "priority") KEY(BITRATE_MODE, "bitrate-mode") KEY(BIT_RATE, "bitrate")
-KEY(TEMPORAL_LAYERING, "ts-schema") KEY(COLOR_STANDARD, "color-standard") KEY(COLOR_TRANSFER, "color-transfer")
-KEY(COLOR_RANGE, "color-range") KEY(CHANNEL_COUNT, "channel-count") KEY(SAMPLE_RATE, "sample-rate")
-KEY(MAX_INPUT_SIZE, "max-input-size") KEY(IS_ADTS, "is-adts")
-
 /* libmediandk: DRM as on a device without a DRM plugin: no scheme is supported, so there is never an object, and every
  * call on none is AMEDIA_ERROR_INVALID_OBJECT (AOSP frameworks/av/media/ndk NdkMediaDrm.cpp, NdkMediaCrypto.cpp) */
 _Bool AMediaDrm_isCryptoSchemeSupported(const uint8_t *uuid, const char *mime) { return 0; }
@@ -238,18 +227,6 @@ _Bool AMediaCrypto_isCryptoSchemeSupported(const uint8_t *uuid) { return 0; }
 _Bool AMediaCrypto_requiresSecureDecoderComponent(const char *mime) { return 0; }
 void *AMediaCrypto_new(const uint8_t *uuid, const void *init, size_t size) { return NULL; }
 void AMediaCrypto_delete(void *crypto) {}
-
-/* Graphic buffers for native code, as long as there is no gralloc (libnativewindow, libmediandk): none can be made, so there is never
- * one to work on. What an app does with such an error is its business; a call must not end it. */
-#define NO_BUFFER(n) int n(void) { return -ENODEV; }
-NO_BUFFER(AHardwareBuffer_allocate) NO_BUFFER(AHardwareBuffer_lock) NO_BUFFER(AHardwareBuffer_lockPlanes) NO_BUFFER(AHardwareBuffer_lockAndGetInfo)
-NO_BUFFER(AHardwareBuffer_unlock) NO_BUFFER(AHardwareBuffer_sendHandleToUnixSocket) NO_BUFFER(AHardwareBuffer_recvHandleFromUnixSocket)
-NO_BUFFER(AHardwareBuffer_getId)
-int AHardwareBuffer_isSupported(const void *desc) { return 0; }
-void *AHardwareBuffer_fromHardwareBuffer(JNIEnv *e, jobject hb) { return NULL; }
-jobject AHardwareBuffer_toHardwareBuffer(JNIEnv *e, void *hb) { return NULL; }
-int AImageReader_new(int32_t w, int32_t h, int32_t format, int32_t images, void **reader) { *reader = NULL; return -10002 /* AMEDIA_ERROR_UNSUPPORTED */; }
-int AImageReader_newWithUsage(int32_t w, int32_t h, int32_t format, uint64_t usage, int32_t images, void **reader) { *reader = NULL; return -10002; }
 
 /* System properties for bionic code: libc_bio keeps them in-process and only knows what the host side publishes
  * (btl_system_property_set, as ATL's SystemProperties does). On a device init loads build.prop for every process;

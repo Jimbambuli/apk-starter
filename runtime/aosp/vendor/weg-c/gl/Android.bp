@@ -3,7 +3,7 @@
 cc_library_host_shared {
     name: "libwegc_gl",
     srcs: ["gl_shim.cpp", "resolve.cpp", "android_window.cpp"],
-    header_libs: ["gl_headers", "libnativebase_headers", "libnativewindow_headers", "libarect_headers", "libcutils_headers"],   // system/window.h: ANativeWindow
+    header_libs: ["gl_headers", "libnativebase_headers", "libnativewindow_headers", "libarect_headers", "libcutils_headers", "libhardware_headers", "libwegc_gralloc_headers"],   // system/window.h: ANativeWindow
     export_header_lib_headers: ["gl_headers"],
     cflags: ["-Wno-unused-parameter"],
     host_ldlibs: ["-ldl"],

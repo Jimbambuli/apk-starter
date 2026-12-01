@@ -128,8 +128,10 @@ final class Camera1 {
         synchronized (this) { previewing = false; }
         dev.sink(null);
         dev.disconnect();
-        synchronized (this) { if (texture != null) texture.release(); preview = texture = null; }
+        synchronized (this) { drop(preview); drop(record); drop(callbackSurface); if (texture != null) texture.release(); preview = texture = null; }
     }
+    /** No more frames to s. */
+    void drop(Surface s) { if (s != null) dev.drop(s); }
     boolean front() { return hal.facing == CameraMetadata.LENS_FACING_FRONT; }
     /** Parameters::degToTransform. */
     int transform() {
@@ -218,14 +220,15 @@ final class Camera1 {
     // ---- Camera2Client
     Object op(String op, int a, int b, Object o) throws Exception {
         switch (op) {
-            case "setPreviewSurface": synchronized (this) { preview = (Surface) o; } return null;
+            case "setPreviewSurface": synchronized (this) { if (preview != o) drop(preview); preview = (Surface) o; } return null;
             case "setPreviewTexture":
                 synchronized (this) {
+                    drop(preview);
                     if (texture != null) texture.release();
                     preview = texture = o != null ? new Surface((android.graphics.SurfaceTexture) o) : null;
                 }
                 return null;
-            case "setPreviewCallbackSurface": synchronized (this) { callbackSurface = (Surface) o; } return null;
+            case "setPreviewCallbackSurface": synchronized (this) { if (callbackSurface != o) drop(callbackSurface); callbackSurface = (Surface) o; } return null;
             case "startPreview": {
                 synchronized (this) { if (previewing) return null; previewing = true; shoot = false; }
                 int[] z = dim("preview-size");
@@ -280,7 +283,7 @@ final class Camera1 {
     }
     /** Recorder: frames also into its input surface (null: no more). */
     void record(Surface s, int w, int h) {
-        synchronized (this) { record = s; rw = w; rh = h; }
+        synchronized (this) { if (record != s) drop(record); record = s; rw = w; rh = h; }
         if (s != null && !running) { int[] z = dim("preview-size"); stream(z[0], z[1], 0); }
         if (s == null && !previewing) stop();
     }
