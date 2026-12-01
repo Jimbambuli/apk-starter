@@ -14,17 +14,18 @@
              if (status != OK) return status;
 --- a/libs/binder/RpcState.cpp
 +++ b/libs/binder/RpcState.cpp
-@@ -32,7 +32,9 @@
+@@ -32,7 +32,10 @@
  #include <map>
  #include <mutex>
  #include <random>
 +#include <set>
  #include <string>
 +#include <thread>
++#include "JvmUtils.h"
  
  #include <inttypes.h>
  
-@@ -97,11 +99,29 @@
+@@ -97,11 +100,36 @@
  
  // Local stand-in for a binder of another session: every call (data and reply copied between the
  // sessions, binder objects and fds written again, see Parcel::appendFrom) goes on to the target
@@ -45,8 +46,15 @@
 +        // not on the thread that ends the target's session: a peer may be busy
 +        for (const wp<RpcSession>& w : sessions) {
 +            if (sp<RpcSession> s = w.promote(); s != nullptr) {
-+                std::thread([s, self = sp<RpcForwarder>::fromExisting(this)] {
++                std::thread([s, self = sp<RpcForwarder>::fromExisting(this)]() mutable {
++                    // a broken session ends here: its death recipients and what it held may be Java's
++                    JNIEnv* env;
++                    JavaVM* vm = isThreadAttachedToJVM() ? nullptr : getJavaVM();
++                    if (vm != nullptr && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) vm = nullptr;
 +                    RpcState::sendObituary(s, self);
++                    s.clear();
++                    self.clear();
++                    if (vm != nullptr) vm->DetachCurrentThread();
 +                }).detach();
 +            }
 +        }
@@ -56,7 +64,7 @@
          std::lock_guard<std::mutex> l(gForwardersMutex);
          auto it = gForwarders.find(mTarget.get());
          if (it != gForwarders.end() && it->second.unsafe_get() == this) gForwarders.erase(it);
-@@ -125,6 +145,7 @@
+@@ -125,6 +153,7 @@
  
  private:
      const sp<IBinder> mTarget;
@@ -64,7 +72,7 @@
  };
  } // namespace
  
-@@ -138,9 +159,14 @@
+@@ -138,9 +167,14 @@
      if (BpBinder* bp = binder->remoteBinder(); bp != nullptr && bp->isRpcBinder()) {
          if (bp->getPrivateAccessor().rpcSession() == session) return binder;
          if (auto it = gForwarders.find(binder.get()); it != gForwarders.end()) {
@@ -80,7 +88,7 @@
          gForwarders[binder.get()] = f;
          gForwarderTargets[f.get()] = binder.get();
          return f;
-@@ -149,11 +175,41 @@
+@@ -149,11 +183,41 @@
          if (auto it = gForwarderTargets.find(local); it != gForwarderTargets.end()) {
              BpBinder* target = const_cast<IBinder*>(it->second)->remoteBinder();
              if (target->getPrivateAccessor().rpcSession() == session) return sp<IBinder>::fromExisting(target);
@@ -122,7 +130,7 @@
  RpcState::RpcState() {}
  RpcState::~RpcState() {}
  
-@@ -1078,6 +1134,9 @@
+@@ -1078,6 +1142,9 @@
          case RPC_COMMAND_DEC_STRONG:
              result = processDecStrong(connection, session, command);
              break;
@@ -132,7 +140,7 @@
          default:
              // We should always know the version of the opposing side, and since the
              // RPC-binder-level wire protocol is not self synchronizing, we have no way
-@@ -1520,6 +1579,31 @@
+@@ -1520,6 +1587,31 @@
      return doDecStrong(session, RpcWireAddress::toRaw(body.address), body.amount);
  }
  
