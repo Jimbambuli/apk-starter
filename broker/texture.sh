@@ -65,7 +65,8 @@ import sys
 d = open(sys.argv[1], 'rb').read(); n = {}
 for i in range(0, len(d), 3): k = d[i:i + 3]; n[k] = n.get(k, 0) + 1
 w = [n.get(bytes.fromhex(c), 0) for c in ('ff0000', '00ff00', '0000ff')]
-print('TEX', 'ok' if min(w) > 20000 and max(w) < 40000 else 'FAIL', 'screen', w)" $O/shot.rgb >> $S
+m = n.get(bytes.fromhex('ff00ff'), 0)
+print('TEX', 'ok' if min(w) > 20000 and max(w) < 40000 and 35000 < m < 45000 else 'FAIL', 'screen', w, 'window', m)" $O/shot.rgb >> $S
   ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=codec_name,width,height,nb_read_frames:format=duration -of csv=p=0 $O/gl.mp4 2>&1 | tr '\n' ' ' > $O/gl.probe
   ffmpeg -v error -ss 1 -i $O/gl.mp4 -frames:v 1 -f rawvideo -pix_fmt rgb24 $O/gl.rgb 2>> $O/gl.probe
   python3 -I -c "
