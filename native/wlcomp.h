@@ -5,6 +5,7 @@
 struct wp_viewport;
 struct wp_viewporter;
 uint8_t wlcomp_global(struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v);   // 1: taken
+uint8_t wlcomp_reads(void);   // a thread is in wait()
 void wlcomp_shm_format(uint32_t f);
 void wlcomp_open(struct wl_display *d, struct wl_compositor *c, struct wl_subcompositor *sc, struct wl_shm *s, struct wp_viewporter *v, int32_t wake);
 // of wlwin.c
