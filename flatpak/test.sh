@@ -13,6 +13,7 @@
 #   dev      fingerprint, NFC and telephony with fakes, likewise (broker/dev.sh)
 #   menu     desktop entries through the DynamicLauncher portal (a fake one), the command line of 0.9.5 (menu.sh)
 #   sign     whose APKs are verified when (broker/signtest.sh)
+#   ndk      the NDK, the framework's native methods, what is there works (broker/ndk.sh); display and keyboard focus as the broker sees them
 #   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
@@ -43,6 +44,8 @@ for c in "$@"; do case $c in
   sign) bash $F/sign.sh $T $O/sign > $O/sign.txt 2>&1; res $? sign;;
   bt) bash $G/bt.sh $T $O/bt > $O/bt.txt 2>&1; res $? bt;;
   dev) bash $G/dev.sh $T $O/dev > $O/dev.txt 2>&1; res $? dev;;
+  ndk) bash $G/ndk.sh $T $O/ndk ndk arm64 jni works > $O/ndk.txt 2>&1 && grep -q 'wlfocus: uid 10150 output 1280x800 scale 1' $O/ndk/ndk/broker.log \
+      && grep -q 'wlfocus: uid 10150 got the keyboard' $O/ndk/ndk/broker.log; res $? ndk;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
   starter) WEGC_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
