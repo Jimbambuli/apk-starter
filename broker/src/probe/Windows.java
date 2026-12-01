@@ -4,7 +4,6 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.Process;
-import android.view.IWindow;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.PrintWriter;
@@ -18,12 +17,13 @@ import java.util.Map;
  * its title, visible). Apps never reach this service by name (their "window" is their window layer, probe.Local).
  *   dumpsys window [windows]             the windows (as WindowManagerService's "WINDOW MANAGER WINDOWS", short)
  *   cmd window dump-visible-window-views a zip, one entry per visible window: its views encoded by the app
- *                                         (IWindow.executeCommand DUMP_ENCODED, as WindowManagerShellCommand)
+ *                                         (as WindowManagerShellCommand; BrokerWindows.VIEWS)
  * Both need DUMP (signature|privileged|development: the shell holds it), here the shell and system uids.
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
-    static final class W { IBinder client, raise; String title; int uid, pid; boolean visible; }
+    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1;   // its OPS
+    static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
@@ -43,7 +43,7 @@ final class Windows extends Binder {
                 try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
-            w.title = d.readString(); w.visible = d.readInt() != 0; w.raise = d.readStrongBinder();
+            w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder();
             if (!w.visible) Life.changed();
         }
         return true;
@@ -57,10 +57,10 @@ final class Windows extends Binder {
     /** The window of one of the process' activities to the front (the desktop's activation token, or null). */
     static void raise(int pid, IBinder activity, String token) {
         IBinder r = null;
-        synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.raise != null) r = w.raise; }
+        synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
         if (r == null) return;
         Parcel p = Parcel.obtain(r);
-        try { p.writeStrongBinder(activity); p.writeString(token); r.transact(FIRST_CALL_TRANSACTION, p, null, FLAG_ONEWAY); }
+        try { p.writeStrongBinder(activity); p.writeString(token); r.transact(RAISE, p, null, FLAG_ONEWAY); }
         catch (android.os.RemoteException e) { /* its process ended */ }
         finally { p.recycle(); }
     }
@@ -102,10 +102,15 @@ final class Windows extends Binder {
     static void dumpViews(FileDescriptor out) throws java.io.IOException {
         ArrayList<android.util.Pair<String, com.android.internal.os.ByteTransferPipe>> req = new ArrayList<>();
         for (W w : windows()) {
-            if (!w.visible) continue;
+            if (!w.visible || w.ops == null) continue;
             com.android.internal.os.ByteTransferPipe p = new com.android.internal.os.ByteTransferPipe();
-            try { IWindow.Stub.asInterface(w.client).executeCommand(android.view.ViewDebug.REMOTE_COMMAND_DUMP_ENCODED, null, p.getWriteFd()); req.add(android.util.Pair.create(name(w), p)); }
-            catch (android.os.RemoteException e) { p.kill(); }
+            Parcel d = Parcel.obtain(w.ops);
+            try {
+                d.writeStrongBinder(w.client); p.getWriteFd().writeToParcel(d, 0);
+                w.ops.transact(VIEWS, d, null, FLAG_ONEWAY);
+                req.add(android.util.Pair.create(name(w), p));
+            } catch (android.os.RemoteException e) { p.kill(); }
+            finally { d.recycle(); }
         }
         // finished, not closed: the fd belongs to Binder's shellCommand (it closes it)
         java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(out));
