@@ -138,7 +138,10 @@ API int32_t wegc_dmabuf_modifiers(uint32_t f, uint64_t *out, int32_t max) {
 }
 
 // ---- events ----
+static uint8_t reads;
+uint8_t wlcomp_reads(void) { return __atomic_load_n(&reads, __ATOMIC_RELAXED); }
 static void wait_(const int32_t *fds, int32_t n, int64_t until) {
+    __atomic_store_n(&reads, 1, __ATOMIC_RELAXED);
     struct pollfd p[66];
     if (n > 64) n = 64;
     uint8_t prepared = wl_display_prepare_read_queue(dpy, queue) == 0;

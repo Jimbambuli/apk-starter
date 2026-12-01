@@ -7,6 +7,7 @@
 // All Wayland objects of this file are on an event queue of their own, dispatched under mu.
 #define _GNU_SOURCE
 #include "vsync.h"
+#include "wlcomp.h"
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -103,6 +104,8 @@ static void ask_frame(struct surf *x, int64_t ts) {
 // what came for the queue; block_until: waits for it (or for wake_fd) until then
 static void drain(int64_t block_until, int32_t wake_fd) {
     if (!dpy) return;
+    // the composer's thread reads what comes for all queues (and reading together with it would wait for it)
+    if (!block_until && wlcomp_reads()) { wl_display_dispatch_queue_pending(dpy, queue); return; }
     while (wl_display_prepare_read_queue(dpy, queue) != 0) wl_display_dispatch_queue_pending(dpy, queue);
     if (block_until) wl_display_flush(dpy);
     pthread_mutex_unlock(&mu);
