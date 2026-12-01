@@ -120,7 +120,7 @@ final class Am {
         c.setToDefaults();
         int[] d = WlFocus.display;
         int pw = 840, ph = 1520, dpi = 320;
-        if (d != null) { pw = d[0]; ph = d[1]; dpi = 160 * d[2]; }
+        if (d != null) { pw = d[0]; ph = d[1]; dpi = WlFocus.outputScale > 0 ? Math.round(160 * WlFocus.outputScale / 120f) : 160 * d[2]; }
         c.densityDpi = dpi; c.screenWidthDp = Math.round(pw * 160f / dpi); c.screenHeightDp = Math.round(ph * 160f / dpi);
         c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
         c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
@@ -158,22 +158,23 @@ final class Am {
     }
 
     /** The override configuration of a new activity, as WMS gives an activity in a new freeform task: the task the app's
-     *  window layer opens (probe.WindowLayer.taskConfig of a new Task: AppConfig.size, else 480x640, density 160 until the
-     *  desktop's fractional scale arrives). Resources are chosen with it before onCreate inflates the views. */
+     *  window layer opens (probe.WindowLayer.taskConfig of a new Task: AppConfig.size, else 480x640, at the scale the desktop
+     *  will give the window). Resources are chosen with it before onCreate inflates the views. */
     static Configuration taskConfig(String pkg) {
         int[] size = AppConfig.size(pkg);
-        int pw = size != null ? size[0] : 480, ph = size != null ? size[1] : 640;
+        int s = WlFocus.scale120(); if (s <= 0) s = 120;
+        int pw = Math.round((size != null ? size[0] : 480) * s / 120f), ph = Math.round((size != null ? size[1] : 640) * s / 120f), d = Math.round(160 * s / 120f);
         Configuration c = new Configuration();
         c.unset();
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         c.windowConfiguration.setWindowingMode(android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM);
         c.windowConfiguration.setRotation(android.view.Surface.ROTATION_0);
-        c.densityDpi = 160; c.screenWidthDp = pw; c.screenHeightDp = ph;
-        c.smallestScreenWidthDp = Math.min(pw, ph);
+        c.densityDpi = d; c.screenWidthDp = Math.round(pw * 160f / d); c.screenHeightDp = Math.round(ph * 160f / d);
+        c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
         c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
-                Math.max(pw, ph), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR | Configuration.SCREENLAYOUT_ROUND_NO;
+                Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR | Configuration.SCREENLAYOUT_ROUND_NO;
         return c;
     }
 

@@ -137,7 +137,7 @@ public final class A3 {
         return (up - Long.parseLong(f[19]) / 100.0) * 1000;
     }
 
-    /** The one display, as the display stand-in reports it: the Wayland output, density 160 * output scale, 60 Hz. */
+    /** The one display, as the display stand-in reports it: the Wayland output, density 160 * its (fractional) scale, 60 Hz. */
     static android.view.DisplayInfo displayInfo() {
         android.view.DisplayInfo d = new android.view.DisplayInfo();
         int W = WindowLayer.outW, H = WindowLayer.outH, dens = WindowLayer.globalDensity();

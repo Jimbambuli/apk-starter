@@ -61,7 +61,7 @@ final class WindowLayer {
     static final WindowLayout LAYOUT = new WindowLayout();
     static int nextId = 1;
     static android.os.Handler main;
-    static int outW, outH, outScale = 1, outRotation; static float outHz = 60;
+    static int outW, outH, outScale120 = 120, outRotation; static float outHz = 60;
 
     private static Method intCoreSetting;
     /** The broker's settings for this app (Am.coreSettings). */
@@ -82,16 +82,40 @@ final class WindowLayer {
         int topId() { Task t = top(); return t.root != null ? t.root.id : t.keptId; }   // the toplevel, 0: none yet
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
+        boolean held;             // a relaunch waits for the end of the desktop's resizing
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
         final ArrayList<Wnd> stack = new ArrayList<>();
-        Task(int id) { this.id = id; reported = taskConfig(this); }
+        Task(int id, IBinder token) {
+            this.id = id; this.token = token;
+            Configuration o = launched(token);
+            if (o != null && o.densityDpi > 0 && !o.windowConfiguration.getBounds().isEmpty()) {
+                scale120 = Math.round(o.densityDpi * 120 / 160f);
+                lw = logical(o.windowConfiguration.getBounds().width()); lh = logical(o.windowConfiguration.getBounds().height());
+            }
+            reported = taskConfig(this);
+        }
         Rect bounds() { return new Rect(0, 0, pw(), ph()); }
         int pw() { return Math.round(lw * scale120 / 120f); }
         int ph() { return Math.round(lh * scale120 / 120f); }
         int density() { return Math.round(160 * scale120 / 120f); }
         int logical(int px) { return Math.round(px * 120f / scale120); }
+    }
+
+    /** The override configuration the broker launched the activity with (ActivityThread.createBaseContextForActivity), or null. */
+    static Configuration launched(IBinder token) {
+        if (token == null) return null;
+        android.app.ResourcesManager m = android.app.ResourcesManager.getInstance();
+        try {
+            Field f = android.app.ResourcesManager.class.getDeclaredField("mActivityResourceReferences"); f.setAccessible(true);
+            synchronized (m) {
+                Object r = ((Map<?, ?>) f.get(m)).get(token);
+                if (r == null) return null;
+                Field o = r.getClass().getDeclaredField("overrideConfig"); o.setAccessible(true);
+                return new Configuration((Configuration) o.get(r));
+            }
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
     }
 
     /** One Android window (one ViewRootImpl). */
@@ -139,7 +163,7 @@ final class WindowLayer {
         if (ep < 0) throw new IllegalStateException("no wayland display");
         A3.epPfd = android.os.ParcelFileDescriptor.adoptFd(ep); // keep reachable: its finalizer would close the epoll fd (probe b)
         output();
-        A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation + " refresh " + Win.nOutput()[2] + " mHz");
+        A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale120 + "/120 rotation " + outRotation + " refresh " + Win.nOutput()[2] + " mHz");
     }
 
     /** The output as the display: its mode turned by its transform. Both are how far the content is turned, wl_output's
@@ -148,17 +172,17 @@ final class WindowLayer {
         int[] o = Win.nOutput();
         boolean turned = (o[4] & 1) != 0;
         int w = o[0] > 0 ? o[0] : 1280, h = o[1] > 0 ? o[1] : 800;
-        outW = turned ? h : w; outH = turned ? w : h; outScale = Math.max(1, o[3]); outHz = o[2] / 1000f;
+        outW = turned ? h : w; outH = turned ? w : h; outScale120 = o[5] > 0 ? o[5] : 120; outHz = o[2] / 1000f;
         outRotation = (4 - (o[4] & 3)) & 3;
     }
 
     static final java.util.List<android.hardware.display.IDisplayManagerCallback> displayCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** wl_output changed (the desktop turned or resized it): DisplayManagerService.handleLogicalDisplayChangedLocked. */
     static void outputChanged() {
-        int w = outW, h = outH, s = outScale, r = outRotation; float hz = outHz;
+        int w = outW, h = outH, s = outScale120, r = outRotation; float hz = outHz;
         output();
-        if (w == outW && h == outH && s == outScale && r == outRotation && hz == outHz) return;
-        A3.log("WAYLAND output now " + outW + "x" + outH + " scale " + outScale + " rotation " + outRotation + " refresh " + outHz);
+        if (w == outW && h == outH && s == outScale120 && r == outRotation && hz == outHz) return;
+        A3.log("WAYLAND output now " + outW + "x" + outH + " scale " + outScale120 + "/120 rotation " + outRotation + " refresh " + outHz);
         for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
             try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
             catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
@@ -174,7 +198,7 @@ final class WindowLayer {
         Win.nDispatch();   // events that arrived before
     }
 
-    static int globalDensity() { return 160 * outScale; }
+    static int globalDensity() { return Math.round(160 * outScale120 / 120f); }
 
     /** IWindowManager.openSession: the IWindowSession of this process. */
     static IWindowSession session() {
@@ -240,12 +264,12 @@ final class WindowLayer {
             // a window of an activity whose own window is not added yet (Dialog shown in onCreate): WMS puts it into the
             // activity's WindowToken all the same, so it waits as a layer of the task the activity window will create
             Task k = taskByToken.get(attrs.token);
-            if (k == null) { k = new Task(w.id); k.token = attrs.token; taskById.put(k.id, k); taskByToken.put(attrs.token, k); }
+            if (k == null) { k = new Task(w.id, attrs.token); taskById.put(k.id, k); taskByToken.put(attrs.token, k); }
             w.task = k; w.role = LAYER;
         } else {
             Task k = attrs.token != null ? taskByToken.get(attrs.token) : null;
             if (k == null || k.root != null) {
-                k = new Task(w.id); k.token = attrs.token;
+                k = new Task(w.id, attrs.token);
                 taskById.put(k.id, k);
                 if (attrs.token != null) taskByToken.put(attrs.token, k);
             }
@@ -446,6 +470,16 @@ final class WindowLayer {
         return c;
     }
 
+    /** The task's configuration as its activity has it: while a relaunch is held, the one before, in the new bounds (ViewRootImpl
+     *  computes its frame in them). */
+    static Configuration config(Task t) {
+        Configuration c = taskConfig(t);
+        if (!t.held) return c;
+        Configuration h = new Configuration(t.reported);
+        h.windowConfiguration.setTo(c.windowConfiguration);
+        return h;
+    }
+
     static Configuration global() {
         return new Configuration(android.app.ActivityThread.currentActivityThread().getConfiguration());
     }
@@ -457,7 +491,7 @@ final class WindowLayer {
      *  (ActivityThread's config callback of ViewRootImpl: Application and process resources). */
     static Configuration procConfig() {
         Configuration c = global();
-        if (top != null) c.updateFrom(taskConfig(top));
+        if (top != null) c.updateFrom(config(top));
         return c;
     }
 
@@ -486,7 +520,7 @@ final class WindowLayer {
             f.frame.set(bounds); f.parentFrame.set(bounds); f.displayFrame.set(bounds);
         }
         w.frame.set(f.frame);
-        r.mergedConfiguration.setConfiguration(procConfig(), taskConfig(t));
+        r.mergedConfiguration.setConfiguration(procConfig(), config(t));
         r.insetsState.set(st, true);
         r.syncSeqId = 0;
     }
@@ -741,6 +775,8 @@ final class WindowLayer {
         }
         if (resized) { t.lw = lw; t.lh = lh; }
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
+        boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
+        if (ended && !resized) resizeTask(t);
         if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
     }
 
@@ -782,10 +818,12 @@ final class WindowLayer {
      * window configuration never), and if it does not handle all of them itself (android:configChanges,
      * shouldRelaunchLocked) it is relaunched as ATMS does (relaunchActivityLocked): ActivityRelaunchItem with the new
      * configuration, window preserved only for a pure resize (isResizeOnlyChange), then resumed. Otherwise the
-     * windows' resized carries the new configuration to it (onConfigurationChanged for what it handles).
+     * windows' resized carries the new configuration to it (onConfigurationChanged for what it handles). While the desktop
+     * resizes the window, a relaunch waits for the end (Task.held).
      */
     static boolean relaunchIfNeeded(Task t) {
         Configuration before = t.reported, now = taskConfig(t);
+        t.held = false;
         t.reported = now;
         if (t.token == null || t.root == null) return false;
         android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
@@ -802,6 +840,9 @@ final class WindowLayer {
         changes &= ~android.content.pm.ActivityInfo.CONFIG_WINDOW_CONFIGURATION;
         int unhandled = changes & ~ai.getRealConfigChanged();
         if (unhandled == 0) return false;
+        // while the user drags the edge the window only gets its new frames, the task's bounds change when the drag ends
+        // (the Shell's VeiledResizeTaskPositioner for freeform tasks)
+        if ((t.states & 4) != 0) { t.held = true; t.reported = before; return false; }
         final int resizeOnly = android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE | android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE
                 | android.content.pm.ActivityInfo.CONFIG_ORIENTATION | android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT;
         boolean preserve = (changes & ~resizeOnly) == 0;

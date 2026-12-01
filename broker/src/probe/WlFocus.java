@@ -38,9 +38,19 @@ final class WlFocus {
      *  pixels, scale; null until an app connected (no desktop). One output, as the window layer's display stand-in. */
     static volatile int[] display;
 
-    /** From the proxy threads: wl_output.done of a connection of uid (current mode and integer scale). */
-    static void output(int uid, int w, int h, int scale) {
+    /** The scale (* 120) a new window gets, 0: not known (a desktop without fractional scales): the last one the desktop gave a
+     *  window of an app, else the output's (its mode over its logical size). */
+    static int scale120() { int p = preferred; return p > 0 ? p : outputScale; }
+    static volatile int preferred, outputScale;
+
+    /** From the proxy threads: wp_fractional_scale_v1.preferred_scale of a window. */
+    static void preferred(int scale120) { if (scale120 >= 60 && scale120 <= 1200) preferred = scale120; }
+
+    /** From the proxy threads: wl_output.done of a connection of uid (current mode, integer scale, fractional scale * 120 or 0). */
+    static void output(int uid, int w, int h, int scale, int scale120) {
         if (w <= 0 || h <= 0) return;
+        if (scale120 < 60 || scale120 > 1200) scale120 = 0;
+        if (scale120 > 0 && scale120 != outputScale) { outputScale = scale120; preferred = 0; }
         int[] d = {w, h, Math.max(1, scale)}, o = display;
         display = d;
         if (o == null || !java.util.Arrays.equals(o, d)) D.log("broker: wlfocus: uid " + uid + " output " + w + "x" + h + " scale " + d[2]);

@@ -14,7 +14,7 @@ import java.nio.file.Paths;
  */
 public final class Win {
     static native int nOpen();                   // returns an epoll fd for the main Looper
-    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform
+    static native int[] nOutput();               // output width, height (px), refresh mHz, integer scale, transform, fractional scale * 120
     static native void nDispatch();
     static native boolean nAttachLooper();       // Wayland events on this thread's Looper (after a first Java MessageQueue)
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure

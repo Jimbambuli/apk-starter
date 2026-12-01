@@ -29,6 +29,7 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
@@ -131,6 +132,17 @@ static void out_done(void *d, struct wl_output *o) {   // all properties of a ch
     if (opened) { (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midOutput); jcheck(); }
 }
 static void out_scalef(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; out_scale = s; }
+// the output's fractional scale: its mode over its logical size (the broker's proxy reads this along, broker/jni/wlfocus.c)
+static struct zxdg_output_manager_v1 *xoman; static int32_t log_w;
+static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t l, int32_t t) { (void)d; (void)x; (void)l; (void)t; }
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)d; (void)x; (void)h; log_w = w; }
+static void xo_done(void *d, struct zxdg_output_v1 *x) { (void)d; (void)x; }
+static void xo_text(void *d, struct zxdg_output_v1 *x, const char *t) { (void)d; (void)x; (void)t; }
+static const struct zxdg_output_v1_listener xo_l = {xo_pos, xo_size, xo_done, xo_text, xo_text};
+static int32_t out_scale120(void) {
+    int32_t w = out_transform & 1 ? out_h : out_w;
+    return log_w > 0 && fsman ? (w * 120 + log_w / 2) / log_w : out_scale * 120;
+}
 static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scalef};
 
 // ---- pointer: events carry the id of the window under the pointer (surface-local logical coordinates) ----
@@ -523,6 +535,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     else if (!strcmp(ifc, "wp_presentation")) { pres = wl_registry_bind(r, name, &wp_presentation_interface, 1); wp_presentation_add_listener(pres, &pres_l, NULL); }
+    else if (!strcmp(ifc, "zxdg_output_manager_v1")) xoman = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, v < 3 ? v : 3);
     else if (!strcmp(ifc, "xdg_activation_v1")) activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
     else if (!strcmp(ifc, "wp_cursor_shape_manager_v1")) csman = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
@@ -880,6 +893,7 @@ static jint nOpen(JNIEnv *env, jclass c) {
     if (!dpy) { fprintf(stderr, "wlwin: no wayland display\n"); return -1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);
     wl_display_roundtrip(dpy);
+    if (xoman && output) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(xoman, output), &xo_l, NULL);
     wl_display_roundtrip(dpy); // seat capabilities, shm formats, output mode
     if (tim && seat) { ti = zwp_text_input_manager_v3_get_text_input(tim, seat); zwp_text_input_v3_add_listener(ti, &ti_l, NULL); }
     if (ddm && seat) { dd = wl_data_device_manager_get_data_device(ddm, seat); wl_data_device_add_listener(dd, &dd_l, NULL); }
@@ -901,8 +915,8 @@ static jint nOpen(JNIEnv *env, jclass c) {
     return ep;
 }
 static jintArray nOutput(JNIEnv *env, jclass c) {
-    (void)c; jint v[5] = {out_w, out_h, vsync_refresh_mhz(), out_scale, out_transform};
-    jintArray a = (*env)->NewIntArray(env, 5); (*env)->SetIntArrayRegion(env, a, 0, 5, v); return a;
+    (void)c; jint v[6] = {out_w, out_h, vsync_refresh_mhz(), out_scale, out_transform, out_scale120()};
+    jintArray a = (*env)->NewIntArray(env, 6); (*env)->SetIntArrayRegion(env, a, 0, 6, v); return a;
 }
 
 void wegc_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
