@@ -11,6 +11,7 @@ import javax.microedition.khronos.opengles.GL10;
  *  changes per frame, reads back the centre pixel, logs the renderer and frames. */
 public final class Gl extends Activity {
     GLSurfaceView view;
+    String root;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -29,6 +30,9 @@ public final class Gl extends Activity {
                     GLES20.glReadPixels(view.getWidth() / 2, view.getHeight() / 2, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
                     Main.log("gl frame 30 pixel " + (px.get(0) & 255) + "," + (px.get(1) & 255) + "," + (px.get(2) & 255));
                 }
+                // partly out of the window: that part is not shown, the window stays as it is
+                if (frames == 40) view.post(() -> { root = view.getRootView().getWidth() + "x" + view.getRootView().getHeight(); view.setTranslationX(-40); view.setTranslationY(100); });
+                if (frames == 160) view.post(() -> Main.log("gl moved window " + root + " then " + view.getRootView().getWidth() + "x" + view.getRootView().getHeight()));
             }
         });
         setContentView(view);

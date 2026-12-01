@@ -67,6 +67,8 @@ struct win {
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
     int32_t vp_w, vp_h; uint8_t kept; // GPU path: viewport size set; role objects gone, wl_surface kept (nUnmap)
+    int32_t geo_w, geo_h;             // window geometry set
+    int32_t src[4]; uint8_t nocrop;   // SurfaceView content: part shown (viewport source, w 0: all); a Vulkan swapchain sizes its buffers itself
     struct win *next;
 };
 static struct win *wins, *tick_win, *ptr_win;
@@ -853,6 +855,14 @@ static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jin
     return 0;
 }
 
+// the window is its own surface: what SurfaceViews, dim layers and panels put outside of it does not count (xdg_surface's default
+// is all subsurfaces, so the compositor would take them for a larger window); applied with the next commit
+static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
+    if (!x->xs || lw <= 0 || lh <= 0 || (x->geo_w == lw && x->geo_h == lh)) return;
+    xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
+    x->geo_w = lw; x->geo_h = lh;
+}
+
 // one frame of a window: rows of the hwui image (w x h, stride) into a free shm buffer, shown at lw x lh logical
 // (wp_viewport; device pixels = logical * fractional scale). Returns copy ns, -1 = both buffers busy, -2 = no window
 static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStride, jint w, jint h, jint lw, jint lh) {
@@ -878,6 +888,7 @@ static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStrid
     wl_surface_attach(x->s, b->b, 0, 0);
     wl_surface_damage_buffer(x->s, 0, 0, w, h);
     if (x->vp && lw > 0 && lh > 0) wp_viewport_set_destination(x->vp, lw, lh);
+    set_geometry(x, lw, lh);
     wl_surface_commit(x->s); // carries the frame callback requested by a pending vsync, if this is tick_win
     x->mapped = 1;
     if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
@@ -920,7 +931,7 @@ static void nUnmap(JNIEnv *env, jclass c, jint id) {
     if (ptr_win == w) ptr_win = NULL;
     if (w->pp) { xdg_popup_destroy(w->pp); w->pp = NULL; }
     if (w->sub) { wl_subsurface_destroy(w->sub); w->sub = NULL; }
-    if (w->xs) { xdg_surface_destroy(w->xs); w->xs = NULL; }
+    if (w->xs) { xdg_surface_destroy(w->xs); w->xs = NULL; w->geo_w = w->geo_h = 0; }
     wl_surface_attach(w->s, NULL, 0, 0);
     wl_surface_commit(w->s);
     w->kept = 1; w->configured = w->mapped = 0;
@@ -933,6 +944,7 @@ static void nGpuWindow(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
     struct win *x = find_win(id);
     if (!x) return;
     if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
+    set_geometry(x, lw, lh);
     x->mapped = 1;
     if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
     wl_display_flush(dpy);
@@ -1133,14 +1145,30 @@ static jint nSurfaceChild(JNIEnv *env, jclass c, jint id, jint parentId, jint x,
     wl_display_flush(dpy);
     return 0;
 }
-// its logical size (viewport destination), applied with the next commit of its content
-static void nSurfaceChildSize(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
+// its logical size (viewport destination) and the part of its buffer shown there (pixels; sw 0: all of it, and always all of a Vulkan
+// swapchain's), applied with the next commit of its content. The part must lie within any buffer that can come: an error ends the connection
+static jboolean nSurfaceChildSize(JNIEnv *env, jclass c, jint id, jint lw, jint lh, jint sx, jint sy, jint sw, jint sh) {
     (void)env; (void)c;
     struct win *x = find_win(id);
-    if (!x) return;
+    if (!x) return JNI_TRUE;
+    if (x->nocrop && sw) return JNI_FALSE;
+    int32_t src[4] = {sx, sy, sw, sh};
+    if (x->vp && memcmp(src, x->src, sizeof src)) {
+        if (sw) wp_viewport_set_source(x->vp, wl_fixed_from_int(sx), wl_fixed_from_int(sy), wl_fixed_from_int(sw), wl_fixed_from_int(sh));
+        else wp_viewport_set_source(x->vp, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+        memcpy(x->src, src, sizeof src);
+    }
     if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
     x->mapped = 1;
     wl_display_flush(dpy);
+    return JNI_TRUE;
+}
+// a Vulkan surface on this wl_surface (vulkan_android.c): its swapchains choose the buffers' size
+void wlwin_no_crop(struct wl_surface *s) {
+    struct win *x = wl_surface_get_user_data(s);
+    if (!x || x->nocrop) return;
+    x->nocrop = 1;
+    if (x->vp && x->src[2]) { wp_viewport_set_source(x->vp, wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1), wl_fixed_from_int(-1)); x->src[2] = 0; }
 }
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
@@ -1183,7 +1211,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nUnmap", "(I)V", (void *)nUnmap},
         {"nGpuWindow", "(III)V", (void *)nGpuWindow},
         {"nSurfaceChild", "(IIIIZ)I", (void *)nSurfaceChild},
-        {"nSurfaceChildSize", "(III)V", (void *)nSurfaceChildSize},
+        {"nSurfaceChildSize", "(IIIIIII)Z", (void *)nSurfaceChildSize},
         {"nStats", "()[I", (void *)nStats},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},

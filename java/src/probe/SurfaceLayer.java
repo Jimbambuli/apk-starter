@@ -20,7 +20,7 @@ final class SurfaceLayer {
 
     static final class Sc {
         final long h; long parent; float x, y; int layer; boolean hidden;
-        long bbq; int bw, bh, id, win; long egl; Surface gs; boolean placed; int px, py; boolean below;
+        long bbq; int bw, bh, minW, minH, id, win; long egl; Surface gs; boolean placed, nocrop; int px, py; boolean below;
         Sc(long h) { this.h = h; }
     }
     static final Map<Long, Sc> scs = new HashMap<>();
@@ -66,6 +66,9 @@ final class SurfaceLayer {
         if (s.bbq != bbq) { byBbq.remove(s.bbq); s.bbq = bbq; byBbq.put(bbq, s); }
         if (s.bw != w || s.bh != h) {
             A3.log("SURFACE " + Long.toHexString(sc) + " buffer " + w + "x" + h + (s.bw > 0 ? " (was " + s.bw + "x" + s.bh + ")" : ""));
+            // a frame already begun still comes in the old size: until that is over, only what both sizes have may be cropped to
+            s.minW = s.bw > 0 ? Math.min(s.bw, w) : w; s.minH = s.bh > 0 ? Math.min(s.bh, h) : h;
+            WindowLayer.main.postDelayed(() -> { synchronized (SurfaceLayer.class) { if (s.bw == w && s.bh == h) { s.minW = w; s.minH = h; } } sync(); }, 1000);
             s.bw = w; s.bh = h;
             if (s.egl != 0) Gpu.resize(s.egl, w, h);
         }
@@ -119,12 +122,22 @@ final class SurfaceLayer {
             s.win = w.id;
             int lx = w.task.logical(Math.round(x)), ly = w.task.logical(Math.round(y));
             boolean below = layer < 0;
+            // what lies outside the window is not shown (a layer is cropped by its parents on Android)
+            int lw = w.task.logical(s.bw), lh = w.task.logical(s.bh), cx = Math.max(lx, 0), cy = Math.max(ly, 0);
+            int cw = Math.min(lx + lw, w.shownLw) - cx, ch = Math.min(ly + lh, w.shownLh) - cy, sx = 0, sy = 0, sw = 0, sh = 0;
+            if (!s.nocrop && s.bw > 0 && w.shownLw > 0 && (cw < lw || ch < lh)) {
+                sx = (cx - lx) * s.bw / lw; sy = (cy - ly) * s.bh / lh;
+                sw = Math.min(cw * s.bw / lw, s.minW - sx); sh = Math.min(ch * s.bh / lh, s.minH - sy);
+                if (sw <= 0 || sh <= 0) { shown = false; sx = sy = sw = sh = 0; }
+                else { lx = cx; ly = cy; lw = Math.max(1, sw * lw / s.bw); lh = Math.max(1, sh * lh / s.bh); }
+            }
             if (shown && (!s.placed || lx != s.px || ly != s.py || below != s.below)) {
                 Win.nSurfaceChild(s.id, w.id, lx, ly, below);
                 s.placed = true; s.px = lx; s.py = ly; s.below = below;
-                A3.log("SURFACE " + Long.toHexString(s.h) + " on window " + w.id + " at " + lx + "," + ly + (below ? " below" : " above"));
+                A3.log("SURFACE " + Long.toHexString(s.h) + " on window " + w.id + " at " + lx + "," + ly + (below ? " below" : " above")
+                        + (sw > 0 ? " cropped to " + sw + "x" + sh + "+" + sx + "+" + sy : ""));
             } else if (!shown && s.placed) { Win.nUnmap(s.id); s.placed = false; }
-            if (s.bw > 0) Win.nSurfaceChildSize(s.id, w.task.logical(s.bw), w.task.logical(s.bh));
+            if (s.bw > 0 && s.placed && !Win.nSurfaceChildSize(s.id, lw, lh, sx, sy, sw, sh)) { s.nocrop = true; WindowLayer.main.post(SurfaceLayer::sync); }
         }
     }
 }
