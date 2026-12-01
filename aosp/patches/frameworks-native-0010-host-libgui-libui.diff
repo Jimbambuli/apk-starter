@@ -1,5 +1,5 @@
 diff --git a/libs/gui/Android.bp b/libs/gui/Android.bp
-index bf89825..689053e 100644
+index bf89825..ac0ebf0 100644
 --- a/libs/gui/Android.bp
 +++ b/libs/gui/Android.bp
 @@ -62,6 +62,7 @@ cc_aconfig_library {
@@ -18,7 +18,7 @@ index bf89825..689053e 100644
  
      shared_libs: [
          "libbinder",
-@@ -573,3 +575,101 @@ cc_library_static {
+@@ -573,3 +575,91 @@ cc_library_static {
  }
  
  subdirs = ["tests"]
@@ -84,37 +84,27 @@ index bf89825..689053e 100644
 +    stl: "libc++_static",
 +}
 +
++// the composer is in the process (vendor/weg-c/composer), no service of another one
++genrule {
++    name: "libgui_host_composer_client",
++    srcs: ["SurfaceComposerClient.cpp"],
++    out: ["SurfaceComposerClientHost.cpp"],
++    cmd: "sed -e 's/waitForService<\\(gui::\\)\\?ISurfaceComposer>(name)/interface_cast<\\1ISurfaceComposer>(wegcComposer(name))/' " +
++        "-e 's/^namespace android {/&\\nsp<IBinder> wegcComposer(const String16\\& name);/' $(in) > $(out)",
++}
++
 +cc_library_host_static {
 +    name: "libgui_host",
 +    defaults: ["libgui_host_defaults"],
 +    srcs: [
-+        ":libgui_bufferqueue_sources",
-+        ":framework_native_aidl_gui",
-+        ":inputconstants_aidl",
-+        "BitTube.cpp",
-+        "BufferReleaseChannel.cpp",
-+        "Choreographer.cpp",
-+        "CompositorTiming.cpp",
-+        "CpuConsumer.cpp",
-+        "DisplayEventDispatcher.cpp",
-+        "DisplayEventReceiver.cpp",
-+        "Flags.cpp",
-+        "GLConsumer.cpp",
-+        "IGraphicBufferProducer.cpp",
-+        "IProducerListener.cpp",
-+        "LayerMetadata.cpp",
-+        "OccupancyTracker.cpp",
-+        "ScreenCaptureResults.cpp",
-+        "SyncFeatures.cpp",
-+        "VsyncEventData.cpp",
-+        "view/Surface.cpp",
-+        "bufferqueue/1.0/B2HProducerListener.cpp",
-+        "bufferqueue/1.0/H2BGraphicBufferProducer.cpp",
-+        "bufferqueue/2.0/B2HProducerListener.cpp",
-+        "bufferqueue/2.0/H2BGraphicBufferProducer.cpp",
++        ":libgui-sources",
++        ":libgui_host_composer_client",
 +        ":libnativedisplay_choreographer_srcs",
 +        ":libnativedisplay_surfacetexture_srcs",
 +    ],
++    exclude_srcs: ["SurfaceComposerClient.cpp"],
++    cflags: ["-include wegc_host_libc.h"],
++    header_libs: ["libwegc_wl_headers"],
 +    aidl: {
 +        export_aidl_headers: true,
 +        libs: ["libgui_aidl"],
@@ -133,10 +123,10 @@ index 386767b..323e462 100644
      api_packages: ["android.sysprop"],
      property_owner: "Platform",
 diff --git a/libs/nativedisplay/Android.bp b/libs/nativedisplay/Android.bp
-index 03f4f39..0aa979b 100644
+index 03f4f39..8ceb598 100644
 --- a/libs/nativedisplay/Android.bp
 +++ b/libs/nativedisplay/Android.bp
-@@ -90,3 +90,20 @@ cc_library_shared {
+@@ -90,3 +90,23 @@ cc_library_shared {
          "libnativehelper_header_only",
      ],
  }
@@ -152,10 +142,13 @@ index 03f4f39..0aa979b 100644
 +    ],
 +}
 +
-+// Weg C: AChoreographer on the host (frameworks/native/libs/gui)
++// Weg C: AChoreographer and ADisplay on the host (frameworks/native/libs/gui)
 +filegroup {
 +    name: "libnativedisplay_choreographer_srcs",
-+    srcs: ["AChoreographer.cpp"],
++    srcs: [
++        "AChoreographer.cpp",
++        "ADisplay.cpp",
++    ],
 +}
 diff --git a/libs/nativewindow/Android.bp b/libs/nativewindow/Android.bp
 index a8a86ba..bcace9b 100644

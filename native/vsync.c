@@ -40,11 +40,12 @@ static int32_t wake_main = -1, efd = -1, latency = 1;
 static int64_t phase, period = 16666667, last_ts, kick_until;
 static int32_t stats[3];
 
-static int64_t now_ns(void) {
+int64_t vsync_now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
+#define now_ns vsync_now
 static void wake(int32_t fd) { uint64_t one = 1; if (fd >= 0 && write(fd, &one, sizeof one) < 0) return; }
 static int64_t grid_floor(int64_t t) { int64_t d = (t - phase) % period; return t - (d < 0 ? d + period : d); }
 
