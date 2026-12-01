@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
  * Debugging (apk-starter-debug), as the shell's commands of the same names on Android:
  *   dumpsys SERVICE [ARGS]   Binder.dump of the broker's service (e.g. activity top, window windows)
  *   cmd SERVICE ARGS...      Binder.shellCommand of the broker's service (e.g. window dump-visible-window-views)
+ *   instrument [-e KEY VALUE]... PACKAGE/RUNNER   as `am instrument -r -w` (Instrument)
  *   input tap X Y | input swipe X1 Y1 X2 Y2 [MS] | input keyevent KEY...   InputManager.injectInputEvent (InputShellCommand)
  */
 final class Shell {
@@ -173,6 +174,7 @@ final class Shell {
                 int d = java.util.Arrays.asList(a).indexOf("--");
                 return start(pm, a[1], d != 2 && a.length > 2 ? a[2] : null, d > 0 ? java.util.Arrays.copyOfRange(a, d + 1, a.length) : new String[0]);
             }
+            case "instrument": return Instrument.shell(a);
             case "shutdown":
                 try { android.os.IPowerManager.Stub.asInterface(D.brokerSm.checkService("power")).shutdown(false, a.length > 1 ? a[1] : "userrequested", false); }
                 catch (IllegalStateException e) { log("Error: " + e.getMessage()); return 1; }
