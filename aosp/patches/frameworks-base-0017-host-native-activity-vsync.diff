@@ -1,5 +1,5 @@
 diff --git a/core/jni/Android.bp b/core/jni/Android.bp
-index 81043b8e3..382acdf48 100644
+index 81043b8e3..ca318dcbc 100644
 --- a/core/jni/Android.bp
 +++ b/core/jni/Android.bp
 @@ -469,6 +469,7 @@ cc_defaults_for_libandroid_runtime {
@@ -23,16 +23,13 @@ index 81043b8e3..382acdf48 100644
              include_dirs: [
                  "external/vulkan-headers/include",
                  "frameworks/native/libs/math/include",
-@@ -509,11 +514,17 @@ cc_defaults_for_libandroid_runtime {
-             header_libs: ["libprocessgroup_headers"],
-             whole_static_libs: [
-                 "libandroid_ndk_host",
-+                "libandroid_runtime_libgui_host",
-+                "libgui_display_events_host",
+@@ -512,8 +517,14 @@ cc_defaults_for_libandroid_runtime {
                  "libjnigraphics_host",
-+                "libwegc_composer",
              ],
              static_libs: [
++                "libandroid_runtime_libgui_host",
++                "libgui_display_events_host",
++                "libwegc_composer",
                  "libactivitymanager_aidl",
                  "libthermalservice_aidl_host",
 +                "libPlatformProperties",
