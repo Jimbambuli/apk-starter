@@ -1,4 +1,4 @@
-# broken.py OUT FILE...: six damaged copies of each, the same every time (media.sh)
+# mediabroken.py OUT FILE...: six damaged copies of each, the same every time (media.sh)
 import os, random, sys
 r = random.Random(7)
 for f in sys.argv[2:]:
