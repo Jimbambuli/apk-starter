@@ -681,7 +681,8 @@ final class Services {
             if (Am.checkComponentPermission(android.Manifest.permission.LOG_COMPAT_CHANGE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) throw new SecurityException("Access denied, requires: android.permission.LOG_COMPAT_CHANGE");
         }
-        static boolean enabled(long id, int targetSdk) { return !AFTER_R.contains(id) || targetSdk > android.os.Build.VERSION_CODES.R; }
+        static final long REMOVE_ANDROID_TEST_BASE = 133396946L;   // @EnabledAfter(Q), AndroidTestBaseUpdater
+        static boolean enabled(long id, int targetSdk) { return id == REMOVE_ANDROID_TEST_BASE ? targetSdk > android.os.Build.VERSION_CODES.Q : !AFTER_R.contains(id) || targetSdk > android.os.Build.VERSION_CODES.R; }
         @Override public boolean isChangeEnabledByUid(long id, int uid) {
             enforce();
             Pm.Pkg k = Broker.pm.forUid(uid);
