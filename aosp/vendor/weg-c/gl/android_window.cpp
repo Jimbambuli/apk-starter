@@ -96,7 +96,7 @@ EGLBoolean fail(EGLint error) {
 // ---- the GPU's render node; what Mesa makes the framebuffers with (a compositor in the process, wegc_wlsrv.h) ----
 struct Device {
     void* gbm = nullptr;   // of vendor/weg-c/gralloc
-    wl_display* display = nullptr;
+    dev_t node = 0;
     decltype(&wegc_srv_surface_new) surfaceNew = nullptr;
     decltype(&wegc_srv_surface_free) surfaceFree = nullptr;
     decltype(&wegc_srv_take) take = nullptr;
@@ -116,12 +116,20 @@ struct Device {
             }
         }
         struct stat st {};
+        if (fd < 0 || fstat(fd, &st) != 0) return;
+        void* lib = dlopen("libgbm.so.1", RTLD_NOW);
+        auto create = lib ? reinterpret_cast<void* (*)(int)>(dlsym(lib, "gbm_create_device")) : nullptr;
+        gbm = create ? create(fd) : nullptr;
+        if (gbm) this->node = st.st_rdev;
+        else close(fd);
+    }
+    wl_display* display() {   // with the first EGL display
+        static wl_display* d = connect();
+        return d;
+    }
+    wl_display* connect() {
         std::vector<wegc_srv_format> formats;
-        if (fd >= 0 && fstat(fd, &st) == 0) {
-            void* lib = dlopen("libgbm.so.1", RTLD_NOW);
-            auto create = lib ? reinterpret_cast<void* (*)(int)>(dlsym(lib, "gbm_create_device")) : nullptr;
-            gbm = create ? create(fd) : nullptr;
-            if (!gbm) close(fd);
+        if (gbm) {
             static const uint32_t kCodes[] = {0x34325241, 0x34325258, 0x34324241, 0x34324258, 0x36314752, 0x30335241, 0x30335258, 0x30334241, 0x30334258, 0x48344241, 0x48344258};
             auto of = reinterpret_cast<decltype(&wegc_dmabuf_modifiers)>(wlwin("wegc_dmabuf_modifiers"));
             for (uint32_t code : kCodes) {   // what the compositor takes (and a buffer here can be); not known in this process: linear ones
@@ -132,14 +140,14 @@ struct Device {
             }
         }
         void* lib = dlopen("libwegc_wlsrv.so", RTLD_NOW);
-        if (!lib) return;
+        if (!lib) return nullptr;
         auto open = reinterpret_cast<decltype(&wegc_srv_open)>(dlsym(lib, "wegc_srv_open"));
         surfaceNew = reinterpret_cast<decltype(surfaceNew)>(dlsym(lib, "wegc_srv_surface_new"));
         surfaceFree = reinterpret_cast<decltype(surfaceFree)>(dlsym(lib, "wegc_srv_surface_free"));
         take = reinterpret_cast<decltype(take)>(dlsym(lib, "wegc_srv_take"));
         giveBack = reinterpret_cast<decltype(giveBack)>(dlsym(lib, "wegc_srv_give_back"));
         poke = reinterpret_cast<decltype(poke)>(dlsym(lib, "wegc_srv_poke"));
-        if (open) display = open(gbm && !formats.empty() ? static_cast<uint64_t>(st.st_rdev) : 0, formats.data(), static_cast<int32_t>(formats.size()));
+        return open ? open(formats.empty() ? 0 : static_cast<uint64_t>(node), formats.data(), static_cast<int32_t>(formats.size())) : nullptr;
     }
     static Device& get() {
         static auto* d = new Device();
@@ -294,7 +302,7 @@ void next_size(ANativeWindow* window, EGLint* w, EGLint* h) {
 EGLSurface create_surf(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, bool direct, EGLint width, EGLint height, const EGLint* attribs) {
     Device& d = Device::get();
     auto create = wlegl<void* (*)(void*, int, int)>("wl_egl_window_create");
-    if (!d.display || !create) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
+    if (!d.display() || !create) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
     auto* o = new Surf{.dpy = dpy, .flow = new Flow(), .direct = direct, .width = width > 0 ? width : 1, .height = height > 0 ? height : 1};
     o->flow->srv = d.surfaceNew(&o->wlSurface, reclaim, o->flow);
     if (!o->flow->srv) {
@@ -824,7 +832,7 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
 }
 
 void* wegc_gbm_device() { return Device::get().gbm; }
-static void* wegc_egl_display() { return Device::get().display; }
+static void* wegc_egl_display() { return Device::get().display(); }
 void eglBeginFrame(EGLDisplay, EGLSurface) {}   // hwui (C++ linkage in its header)
 namespace android {   // private/EGL/display.h: the tests' count of initialisations
 EGLint egl_get_init_count(EGLDisplay dpy) {

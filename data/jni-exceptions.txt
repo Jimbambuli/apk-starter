@@ -9,14 +9,8 @@ missing java.util.jar.JarFile: getMetaInfEntryNames
 missing sun.misc.Version: getJdkSpecialVersion getJdkVersionInfo getJvmSpecialVersion getJvmVersionInfo
 missing sun.nio.ch.Net: remoteInetAddress remotePort
 
-[composition, input between processes, screen capture: ISurfaceComposer (F2d)]
-missing android.view.Surface: nativeCreateFromSurfaceControl nativeGetFromSurfaceControl
-missing android.view.InputApplicationHandle: nativeDispose
-missing android.view.InputEventSender: nativeDispose nativeInit nativeSendKeyEvent nativeSendMotionEvent
-missing android.view.InputWindowHandle: nativeDispose
-missing android.view.SurfaceControlActivePictureListener: nativeGetDestructor nativeMakeAndStartListening
-missing android.window.ScreenCaptureInternal: getNativeListenerFinalizer nativeCaptureDisplay nativeCaptureLayers nativeCreateScreenCaptureListener nativeListenerOnError nativeReadListenerFromParcel nativeWriteListenerToParcel
-missing android.window.WindowInfosListener: nativeCreate nativeGetFinalizer nativeRegister nativeUnregister
+[declared in Java, AOSP has no such native]
+missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
 [DRM: no scheme is supported, so there is never an object to call this on]
 missing android.drm.DrmManagerClient: _acquireDrmInfo _canHandle _checkRightsStatus _closeConvertSession _convertData _getAllSupportInfo _getConstraints _getDrmObjectType _getMetadata _getOriginalMimeType _initialize _installDrmEngine _openConvertSession _processDrmInfo _release _removeAllRights _removeRights _saveRights _setListeners

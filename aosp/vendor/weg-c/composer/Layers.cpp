@@ -735,9 +735,16 @@ std::vector<gui::WindowInfo> sWindowInfos;
 bool sWindowInfosChanged;
 void updateWindowInfos(std::vector<Item>& items, std::vector<gui::WindowInfo>& out) {   // bottom to top
     for (const Item& i : items) {
-        if (!(i.layer->state.what & layer_state_t::eInputInfoChanged)) continue;
-        gui::WindowInfo w = i.layer->state.getWindowInfo();
-        if (!w.token && !w.windowToken) continue;
+        gui::WindowInfo w;
+        if (i.layer->state.what & layer_state_t::eInputInfoChanged) {
+            w = i.layer->state.getWindowInfo();
+        } else {   // as Layer::fillInputInfo: what covers others
+            if (!i.layer->frame) continue;
+            w.displayId = ui::LogicalDisplayId::DEFAULT;
+            w.ownerUid = gui::Uid(getuid());
+            w.ownerPid = gui::Pid(getpid());
+            w.setInputConfig(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL, true);
+        }
         w.id = i.layer->id;
         if (w.name.empty()) w.name = i.layer->name;
         w.alpha = i.alpha;
