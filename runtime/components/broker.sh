@@ -23,7 +23,7 @@ SLES_SRC=${WEGC_SLES_SRC:-$C/src/libopensles-4f97c5c}
 PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/active/files/include}
 CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
-keytext() { hashfiles broker tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
+keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
   (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
@@ -63,13 +63,13 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
   # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
-  # codec side of app processes: MediaCodec/MediaCodecList/MediaExtractor/MediaMuxer natives (FFmpeg, VA-API), output to
+  # codec layer of app processes (FFmpeg, VA-API) under AOSP's media stack (libwegc_stagefright); picture of MediaPlayer to
   # the window layer's Surfaces (EGL/GLES, dmabuf import); ANativeWindow from AOSP's nativewindow headers
   local NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)="
   NW="$NW -I$X/frameworks/native/libs/nativewindow/include -I$X/frameworks/native/libs/nativebase/include -I$X/system/core/libcutils/include"
   NW="$NW -I$X/system/core/libsystem/include -I$X/frameworks/native/libs/arect/include"
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
-    -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_c2.c $R/broker/jni/media_render.c $R/broker/jni/media_jni.c \
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW -I$R/aosp/vendor/weg-c/media/include $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
+    -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_codec.c $R/broker/jni/media_render.c \
     $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
@@ -97,14 +97,14 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_c2.c,media_render.c,media_jni.c,media.h,hevc_params.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
-  cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/aosp/vendor/weg-c/media/include/wegc_codec.h $FS/jni/; cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
     cp -rL ${d#*:} $FS/inc/${d%%:*}; done
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
-  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_media
+  # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_stagefright
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only
@@ -231,6 +231,12 @@ build() {
   $AAPT2 link --manifest $R/broker/surftest/AndroidManifest.xml -I $S/android.jar -o $W/surf.apk
   $AAPT2 link --manifest $W/surf2.xml -I $S/android.jar -o $W/surf2.apk
   (cd $W/sudex && $JDK/bin/jar -u -M -f $W/surf.apk classes.dex && $JDK/bin/jar -u -M -f $W/surf2.apk classes.dex)
+  # windows on the desktop (org.wegc.win; broker/win.sh): public SDK only
+  mkdir -p $W/wicls $W/widex; $AAPT2 compile --dir $R/broker/wintest/res -o $W/wires.zip
+  $AAPT2 link --manifest $R/broker/wintest/AndroidManifest.xml -I $S/android.jar --java $W/wigen -o $W/win.apk $W/wires.zip
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wicls $(find $R/broker/wintest/src $W/wigen -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/widex $(find $W/wicls -name '*.class')
+  (cd $W/widex && $JDK/bin/jar -u -M -f $W/win.apk classes.dex)
   # starts and what the starter may (org.wegc.st, the starter's stand-in: the same dex; broker/startertest.sh): public SDK only.
   # st2: a newer version; st_arm: native code for armeabi-v7a only; st_key: another signer
   mkdir -p $W/stcls $W/stdex $W/stapk/lib/armeabi-v7a
@@ -264,7 +270,7 @@ build() {
     [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
     $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
   done
-  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 mod mod2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
@@ -285,7 +291,11 @@ build() {
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xfcls $(find $R/broker/splittest/feature -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xfdex $(find $W/xfcls -name '*.class')
   (cd $W/xfdex && $JDK/bin/jar -u -M -f $W/split_de.apk classes.dex)
-  for a in split split_de; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
+  # its base again: one that requires a library nobody has, one for Android 8 that names none
+  sed 's/android.test.runner/org.wegc.none/; /org.wegc.none.*false/d' $R/broker/splittest/AndroidManifest.xml > $W/xm.xml
+  sed 's/targetSdkVersion="36"/targetSdkVersion="27"/; /uses-library/d' $R/broker/splittest/AndroidManifest.xml > $W/xo.xml
+  for a in m o; do $AAPT2 link --manifest $W/x$a.xml -I $S/android.jar -o $W/x$a.apk --split $W/x${a}_de.apk:de $W/xres.zip; (cd $W/xdex && $JDK/bin/jar -u -M -f $W/x$a.apk classes.dex); mv $W/x$a.apk $W/split_$a.apk; done
+  for a in split split_de split_m split_o; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # system package "desktop" (choosers' desktop targets, the framework's open-with chooser): platform-signed as framework-res
   $AAPT2 compile --dir $R/broker/desktop/res -o $W/dres.zip
   $AAPT2 link --manifest $R/broker/desktop/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk --java $W/dgen -o $OUT/desktop.apk $W/dres.zip
@@ -294,10 +304,10 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 36 --lib $S/android.jar --output $W/ddex $(find $W/dcls -name '*.class')
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
-  mv $W/split.apk $W/split_de.apk $OUT/
-  mv $W/surf.apk $W/surf2.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
+  mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
+  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

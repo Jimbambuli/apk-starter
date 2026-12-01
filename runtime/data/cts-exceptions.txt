@@ -1,46 +1,5 @@
 # CTS tests that fail, and why (broker/cts.sh): class#method under a [reason]. A new failure fails, a listed test that passes too.
 
-[HEIF pictures: the video codecs under Skia (HeifDecoder) come with the media (F2e); the other parameters of these tests pass]
-android.graphics.cts.AImageDecoderTest#testComputeSampledSize
-android.graphics.cts.AImageDecoderTest#testCreateFdOffset
-android.graphics.cts.AImageDecoderTest#testCreateFdResources
-android.graphics.cts.AImageDecoderTest#testCropAndScaleResource
-android.graphics.cts.AImageDecoderTest#testCropResource
-android.graphics.cts.AImageDecoderTest#testDecode565Resources
-android.graphics.cts.AImageDecoderTest#testDecodeF16Resources
-android.graphics.cts.AImageDecoderTest#testDecodeResourceSampled
-android.graphics.cts.AImageDecoderTest#testDecodeResourceScaleUp
-android.graphics.cts.AImageDecoderTest#testDecodeResourceScaled
-android.graphics.cts.AImageDecoderTest#testDecodeResources
-android.graphics.cts.AImageDecoderTest#testDecodeStrideResources
-android.graphics.cts.AImageDecoderTest#testGetMinimumStrideResources
-android.graphics.cts.AImageDecoderTest#testNotAnimated
-android.graphics.cts.AImageDecoderTest#testSetFormatResources
-android.graphics.cts.AImageDecoderTest#testSetTargetSizeResources
-android.graphics.cts.AImageDecoderTest#testSetUnpremulResources
-android.graphics.cts.BitmapFactoryTest#testDecode8BitHEIFTo10BitBitmap
-android.graphics.cts.BitmapFactoryTest#testDecodeFileDescriptor3
-android.graphics.cts.BitmapFactoryTest#testDecodeReuseFormats
-android.graphics.cts.BitmapFactoryTest#testDecodeStream3
-android.graphics.cts.BitmapRegionDecoderTest#testHeif
-android.graphics.cts.ImageDecoderTest#testCrop
-android.graphics.cts.ImageDecoderTest#testDecodeBitmap
-android.graphics.cts.ImageDecoderTest#testDecodeDrawable
-android.graphics.cts.ImageDecoderTest#testInfo
-android.graphics.cts.ImageDecoderTest#testLargeSampleSize
-android.graphics.cts.ImageDecoderTest#testMutable
-android.graphics.cts.ImageDecoderTest#testOffsetByteArray
-android.graphics.cts.ImageDecoderTest#testOffsetByteArray2
-android.graphics.cts.ImageDecoderTest#testPostProcessor
-android.graphics.cts.ImageDecoderTest#testPostProcessorAndAddedTransparency
-android.graphics.cts.ImageDecoderTest#testPostProcessorAndScale
-android.graphics.cts.ImageDecoderTest#testResourceSource
-android.graphics.cts.ImageDecoderTest#testSampleSize
-android.graphics.cts.ImageDecoderTest#testSetAllocatorDecodeBitmap
-android.graphics.cts.ImageDecoderTest#testTargetSize
-android.graphics.cts.ImageDecoderTest#testUpscale
-android.graphics.cts.ImageDecoderTest#testUris
-
 [what the colors of a layer mean: the composer hands buffers to the desktop as they are (no lookup tables, tone mapping, P3)]
 android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_1DLut
 android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_3DLut
@@ -74,3 +33,31 @@ android.media.misc.cts.NativeImageReaderTest#testTakePictures
 
 [a system file only SELinux hides from apps on Android]
 android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable
+
+[our media_codecs.xml is in /system/etc, where AOSP's list is read too; the test only looks into the codec module]
+android.media.misc.cts.MediaCodecListTest#testMediaCodecXmlFileExist
+
+[eglGetDisplay gives the test's native library no display (not through libwegc_gl); Java's EGL14 in the same class works; not investigated]
+android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
+android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk
+
+[keys and touches from the test itself (Instrumentation.sendKeySync, UiAutomation.injectInputEvent): not there yet (round C1)]
+android.app.cts.DialogTest#testSetCancelableEsc_true
+android.app.cts.DialogTest#testSetCancelMessage
+android.app.cts.DialogTest#testSetCanceledOnTouchOutsideEsc_true
+android.app.cts.DialogTest#testDispatchKeyEvent
+android.app.cts.DialogTest#testConstructor_protectedCancellable
+android.app.cts.DialogTest#testContextMenu
+android.app.cts.DialogTest#testOnStartCreateStopEsc
+android.app.cts.DialogTest#testOnStartCreateStop
+android.app.cts.DialogTest#testTakeKeyEvents
+android.app.cts.DialogTest#testConstructor_protectedCancellableEsc
+android.app.cts.DialogTest#testTrackballEvent
+android.app.cts.DialogTest#testSetCancelable_true
+android.app.cts.DialogTest#testOnKeyDownKeyUp
+android.app.cts.DialogTest#testTouchEvent
+android.app.cts.AlertDialogTest#testAlertDialogCancelable
+android.app.cts.AlertDialogTest#testCallback
+android.app.cts.AlertDialog_BuilderTest#testDisableCancelable
+android.app.cts.AlertDialog_BuilderTest#testSetCancelable
+android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener

@@ -29,10 +29,12 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "cursor-shape-v1-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "vsync.h"
@@ -68,6 +70,7 @@ struct win {
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
     int32_t geo_w, geo_h;             // window geometry set
+    wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
     struct win *next;
 };
 static struct win *wins, *ptr_win;
@@ -129,6 +132,17 @@ static void out_done(void *d, struct wl_output *o) {   // all properties of a ch
     if (opened) { (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midOutput); jcheck(); }
 }
 static void out_scalef(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; out_scale = s; }
+// the output's fractional scale: its mode over its logical size (the broker's proxy reads this along, broker/jni/wlfocus.c)
+static struct zxdg_output_manager_v1 *xoman; static int32_t log_w;
+static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t l, int32_t t) { (void)d; (void)x; (void)l; (void)t; }
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)d; (void)x; (void)h; log_w = w; }
+static void xo_done(void *d, struct zxdg_output_v1 *x) { (void)d; (void)x; }
+static void xo_text(void *d, struct zxdg_output_v1 *x, const char *t) { (void)d; (void)x; (void)t; }
+static const struct zxdg_output_v1_listener xo_l = {xo_pos, xo_size, xo_done, xo_text, xo_text};
+static int32_t out_scale120(void) {
+    int32_t w = out_transform & 1 ? out_h : out_w;
+    return log_w > 0 && fsman ? (w * 120 + log_w / 2) / log_w : out_scale * 120;
+}
 static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scalef};
 
 // ---- pointer: events carry the id of the window under the pointer (surface-local logical coordinates) ----
@@ -139,10 +153,19 @@ static void call_pointer(int32_t type, wl_fixed_t x, wl_fixed_t y, int32_t arg) 
     jcheck();
 }
 static wl_fixed_t px_, py_;
+// the desktop draws the pointer, in its own theme (cursor-shape-v1); without that protocol the compositor keeps what it shows
+static struct wp_cursor_shape_manager_v1 *csman;
+static struct wp_cursor_shape_device_v1 *csdev;
+static uint32_t enter_serial;
+static void cursor(struct wl_pointer *p, uint32_t shape) {   // wp_cursor_shape_device_v1.shape, 0: none
+    if (!shape) { wl_pointer_set_cursor(p, enter_serial, NULL, 0, 0); return; }
+    if (csman && !csdev) csdev = wp_cursor_shape_manager_v1_get_pointer(csman, p);
+    if (csdev) wp_cursor_shape_device_v1_set_shape(csdev, enter_serial, shape);
+}
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
     (void)d; px_ = x; py_ = y;
     ptr_win = s ? wl_surface_get_user_data(s) : NULL;
-    wl_pointer_set_cursor(p, serial, NULL, 0, 0);
+    enter_serial = serial; cursor(p, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     call_pointer(0, x, y, 0);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
@@ -512,7 +535,9 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     else if (!strcmp(ifc, "wp_presentation")) { pres = wl_registry_bind(r, name, &wp_presentation_interface, 1); wp_presentation_add_listener(pres, &pres_l, NULL); }
+    else if (!strcmp(ifc, "zxdg_output_manager_v1")) xoman = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, v < 3 ? v : 3);
     else if (!strcmp(ifc, "xdg_activation_v1")) activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+    else if (!strcmp(ifc, "wp_cursor_shape_manager_v1")) csman = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
@@ -745,7 +770,18 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
 }
+static void nSubBelow(JNIEnv *env, jclass c, jint id, jint siblingId, jint parentId) {
+    (void)env; (void)c; struct win *w = find_win(id), *s = find_win(siblingId), *p = find_win(parentId);
+    if (!w || !w->sub || !s || !s->sub || !p) return;
+    wl_subsurface_place_below(w->sub, s->s);
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+}
 // a surface that takes no pointer input (not-touchable window: toast); applied with its next commit
+static void nCursor(JNIEnv *env, jclass c, jint shape) {
+    (void)env; (void)c;
+    if (pointer && ptr_win) { cursor(pointer, (uint32_t)shape); wl_display_flush(dpy); }
+}
 static void nNoInput(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c; struct win *w = find_win(id);
     if (!w) return;
@@ -772,11 +808,37 @@ static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jin
     return 0;
 }
 
+// The shadow of a window around its frame belongs to its surface (LayoutParams.surfaceInsets). The window geometry of a panel and
+// what takes input of a panel or layer are the frame; a toplevel shows the frame only (its shadow is the desktop's).
+static void nInsets(JNIEnv *env, jclass c, jint id, jint l, jint t, jint r, jint b, jint scale120) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    wegc_insets in = {l, t, r, b, scale120};
+    if (!w || !memcmp(&in, &w->in, sizeof in)) return;
+    w->in = in;
+    w->geo_w = w->in_w = 0;
+}
+#define LOGICAL(in, v) (((v) * 120 + (in)->scale120 / 2) / (in)->scale120)
+static void input_frame(struct win *x, int32_t lw, int32_t lh) {
+    wegc_insets *i = &x->in;
+    if (!i->scale120 || (x->in_w == lw && x->in_h == lh)) return;
+    struct wl_region *r = NULL;
+    if (i->left || i->top || i->right || i->bottom) {
+        r = wl_compositor_create_region(comp);
+        wl_region_add(r, LOGICAL(i, i->left), LOGICAL(i, i->top), lw - LOGICAL(i, i->left + i->right), lh - LOGICAL(i, i->top + i->bottom));
+    }
+    wl_surface_set_input_region(x->s, r);
+    if (r) wl_region_destroy(r);
+    x->in_w = lw; x->in_h = lh;
+}
+
 // the window is its own surface: what SurfaceViews, dim layers and panels put outside of it does not count (xdg_surface's default
 // is all subsurfaces, so the compositor would take them for a larger window); applied with the next commit
 static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
     if (!x->xs || lw <= 0 || lh <= 0 || (x->geo_w == lw && x->geo_h == lh)) return;
-    xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
+    const wegc_insets *i = &x->in;
+    if (x->role == ROLE_POPUP && i->scale120)
+        xdg_surface_set_window_geometry(x->xs, LOGICAL(i, i->left), LOGICAL(i, i->top), lw - LOGICAL(i, i->left + i->right), lh - LOGICAL(i, i->top + i->bottom));
+    else xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
     x->geo_w = lw; x->geo_h = lh;
 }
 
@@ -814,7 +876,14 @@ struct wl_surface *wlcomp_window(int32_t id, struct wp_viewport **vp) {
 }
 void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh) {
     struct win *w = wl_surface_get_user_data(s);
-    if (w) { set_geometry(w, lw, lh); w->mapped = 1; }
+    if (!w) return;
+    set_geometry(w, lw, lh);
+    if (w->role != ROLE_TOPLEVEL) input_frame(w, lw, lh);
+    w->mapped = 1;
+}
+const wegc_insets *wlcomp_crop(struct wl_surface *s) {
+    struct win *w = wl_surface_get_user_data(s);
+    return w && w->role == ROLE_TOPLEVEL && (w->in.left || w->in.top || w->in.right || w->in.bottom) ? &w->in : NULL;
 }
 
 static jint nOpen(JNIEnv *env, jclass c) {
@@ -824,6 +893,7 @@ static jint nOpen(JNIEnv *env, jclass c) {
     if (!dpy) { fprintf(stderr, "wlwin: no wayland display\n"); return -1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);
     wl_display_roundtrip(dpy);
+    if (xoman && output) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(xoman, output), &xo_l, NULL);
     wl_display_roundtrip(dpy); // seat capabilities, shm formats, output mode
     if (tim && seat) { ti = zwp_text_input_manager_v3_get_text_input(tim, seat); zwp_text_input_v3_add_listener(ti, &ti_l, NULL); }
     if (ddm && seat) { dd = wl_data_device_manager_get_data_device(ddm, seat); wl_data_device_add_listener(dd, &dd_l, NULL); }
@@ -845,8 +915,8 @@ static jint nOpen(JNIEnv *env, jclass c) {
     return ep;
 }
 static jintArray nOutput(JNIEnv *env, jclass c) {
-    (void)c; jint v[5] = {out_w, out_h, vsync_refresh_mhz(), out_scale, out_transform};
-    jintArray a = (*env)->NewIntArray(env, 5); (*env)->SetIntArrayRegion(env, a, 0, 5, v); return a;
+    (void)c; jint v[6] = {out_w, out_h, vsync_refresh_mhz(), out_scale, out_transform, out_scale120()};
+    jintArray a = (*env)->NewIntArray(env, 6); (*env)->SetIntArrayRegion(env, a, 0, 6, v); return a;
 }
 
 void wegc_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
@@ -959,7 +1029,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nAttachLooper", "()Z", (void *)nAttachLooper},
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
+        {"nSubBelow", "(III)V", (void *)nSubBelow},
         {"nNoInput", "(I)V", (void *)nNoInput},
+        {"nInsets", "(IIIIII)V", (void *)nInsets},
+        {"nCursor", "(I)V", (void *)nCursor},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},

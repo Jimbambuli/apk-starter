@@ -23,7 +23,7 @@ index e9a605ad5..5b185a285 100644
      name: "libpowermanager_aidl",
      srcs: [
 diff --git a/core/jni/Android.bp b/core/jni/Android.bp
-index 0e8bbf5c8..5af037dfd 100644
+index 0e8bbf5c8..61e66a1bc 100644
 --- a/core/jni/Android.bp
 +++ b/core/jni/Android.bp
 @@ -441,18 +441,28 @@ cc_defaults_for_libandroid_runtime {
@@ -144,7 +144,7 @@ index 0e8bbf5c8..5af037dfd 100644
                  "libETC1",
                  "libdmabufinfo",
                  "libharfbuzz_subset", // PdfDocument (SkPDF)
-@@ -518,7 +582,35 @@ cc_defaults_for_libandroid_runtime {
+@@ -518,7 +582,38 @@ cc_defaults_for_libandroid_runtime {
                  "libdng_sdk",
                  "libft2",
                  "libharfbuzz_ng",
@@ -177,11 +177,14 @@ index 0e8bbf5c8..5af037dfd 100644
 +                "libgui_aidl_static",
 +                "libstagefright_foundation",
 +                "libui",
++                "libwegc_crabbyavif_ffi", // HEIF, AVIF
 +                "libwegc_gralloc",
++                "libwegc_mediandk_lazy",
++                "libyuv",
                  "libhwui",
                  "libimage_type_recognition",
                  "libinput",
-@@ -550,6 +642,7 @@ cc_defaults_for_libandroid_runtime {
+@@ -550,6 +645,7 @@ cc_defaults_for_libandroid_runtime {
          host_linux: {
              srcs: [
                  "android_hardware_input_InputApplicationHandle.cpp",
@@ -189,7 +192,7 @@ index 0e8bbf5c8..5af037dfd 100644
                  "android_os_MessageQueue.cpp",
                  "android_os_Parcel.cpp",
  
-@@ -565,10 +658,10 @@ cc_defaults_for_libandroid_runtime {
+@@ -565,10 +661,10 @@ cc_defaults_for_libandroid_runtime {
                  "libbinderthreadstateutils",
                  "libgui_window_info_static",
                  "libbinder",
@@ -201,7 +204,16 @@ index 0e8bbf5c8..5af037dfd 100644
          },
      },
  }
-@@ -679,3 +772,25 @@ cc_library_shared {
+@@ -590,7 +686,7 @@ cc_library_shared {
+             stl: "libc++_static",
+         },
+         host_linux: {
+-            version_script: "platform/linux/libandroid_runtime_export.txt",
++            version_script: ":libandroid_runtime_export_host",
+         },
+         darwin: {
+             host_ldlibs: [
+@@ -679,3 +775,25 @@ cc_library_shared {
          "-Wunreachable-code",
      ],
  }
@@ -442,72 +454,6 @@ index b560edf31..cab42fd46 100644
  }
  
  } // namespace android
-diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 56b270760..c0482e975 100644
---- a/core/jni/platform/linux/libandroid_runtime_export.txt
-+++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -23,13 +23,59 @@
-     ALooper_*;
-     AAsset*;
-     AConfiguration_*;
-+    AFont*;
-+    AInputEvent_*;
-+    ANativeActivity_*;
-+    AInputTransferToken_*;
-+    AInputQueue_*;
-+    AKeyEvent_*;
-+    AMotionEvent_*;
-+    AObb*;
-+    APermissionManager_*;
-+    ASharedMemory_*;
-+    ADisplay*;
-+    AInputReceiver*;
-+    ASurfaceControl_*;
-+    ASurfaceTransaction*;
-+    ASurfaceTexture_*;
-+    ASystemFont*;
-+    AThermal_*;
-+    ATrace_*;
-+    # libjnigraphics
-+    AImageDecoder*;
-+    AndroidBitmap_*;
-+    # libbinder_ndk
-+    ABBinder_*;
-+    ABinderProcess_*;
-+    ABinderRpc_*;
-+    ABpBinder_*;
-+    AIBinder_*;
-+    AParcel*;
-+    APersistableBundle_*;
-+    AServiceManager_*;
-+    AStatus_*;
-+    # the process's C++ service manager, set by libprobe_d_rt
-+    _ZN7android24setDefaultServiceManager*;
-+    _ZN7android21defaultServiceManager*;
-+    _ZN7android51getServiceManagerShimFromAidlServiceManagerForTests*;
-+    _ZN7android2os15IServiceManager*;
-     ASensor*;
-     AChoreographer*;
-     APerformanceHint_*;
-     AWorkDuration_*;
-     ASessionCreationConfig_*;
--    # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
--    hwui_host_set_egl_display;
-+    ASystemHealth_*;
-+    ACpuHeadroomParams_*;
-+    AGpuHeadroomParams_*;
-+    # Weg C: vendor/weg-c/gpu: the window layer's Surfaces; libnativewindow, libsync
-+    wegc_*;
-+    android_view_Surface_*Parcel;
-+    AHardwareBuffer_*;
-+    AImage_*;
-+    AImageReader_*;
-+    AMediaFormat_*;
-+    AMEDIAFORMAT_KEY_*;
-+    sync_*;
-     # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
-     _ZN7android10uirenderer*WebViewFunctor_*;
-     _ZN11GraphicsJNI15getNativeCanvas*;
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
 index 04b77d0a0..71d45ca1f 100644
 --- a/libs/hwui/Android.bp
@@ -1076,6 +1022,26 @@ index 826d00e1f..4c5edb943 100644
      for (size_t i = 0; i < mLayers.size(); i++) {
          if (mLayers[i]) {
              mLayers[i]->apply();
+diff --git a/media/java/android/media/quality/Android.bp b/media/java/android/media/quality/Android.bp
+index f620144e2..0e9eceb85 100644
+--- a/media/java/android/media/quality/Android.bp
++++ b/media/java/android/media/quality/Android.bp
+@@ -22,6 +22,7 @@ cc_library_headers {
+ 
+ cc_library_shared {
+     name: "libmedia_quality_include",
++    host_supported: true, // Weg C
+ 
+     export_include_dirs: ["include"],
+     cflags: [
+@@ -41,6 +42,7 @@ cc_library_shared {
+ 
+ aidl_interface {
+     name: "media_quality_aidl_interface",
++    host_supported: true, // Weg C
+     unstable: true,
+     local_include_dir: "aidl",
+     backend: {
 diff --git a/native/android/Android.bp b/native/android/Android.bp
 index fdc221afc..12b82b76f 100644
 --- a/native/android/Android.bp

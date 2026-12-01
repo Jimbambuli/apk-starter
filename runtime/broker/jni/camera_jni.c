@@ -17,7 +17,6 @@
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
-#include "hevc_params.h"
 
 /* ================================================================ 1. the stream */
 
@@ -460,17 +459,12 @@ static void enc_free(struct enc *s) {
     close(s->fd);
     free(s);
 }
-/* MediaCodecList::findMatchingCodecs' order: hardware (VA-API) first, then software; 0, or -1: this one cannot */
+/* 0, or -1: this encoder cannot. Software only: VA-API's encoders hang the video unit of a Radeon (VCN page faults, GPU reset; cause not known) */
 static int try_video(struct enc *s, const char *name, int w, int h, int fps, int bitrate) {
-    uint8_t *params = NULL; int np = 0, probe = !strcmp(name, "hevc_vaapi");
-again:;
     const AVCodec *codec = avcodec_find_encoder_by_name(name);
     if (!codec) return -1;
-    int hw = strstr(name, "_vaapi") != NULL;
-    AVBufferRef *dev = NULL;
-    if (hw && (getenv("WEGC_MEDIA_NO_VAAPI") || av_hwdevice_ctx_create(&dev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) < 0)) return -1;
     AVCodecContext *x = avcodec_alloc_context3(codec);
-    x->width = w; x->height = h; x->pix_fmt = hw ? AV_PIX_FMT_VAAPI : AV_PIX_FMT_YUV420P;
+    x->width = w; x->height = h; x->pix_fmt = AV_PIX_FMT_YUV420P;
     x->time_base = (AVRational){1, 1000000};   /* microseconds: the camera's buffer timestamps */
     x->framerate = (AVRational){fps > 0 ? fps : 30, 1};
     x->bit_rate = bitrate > 0 ? bitrate : 2000000;
@@ -480,37 +474,21 @@ again:;
     if (s->fmt->oformat->flags & AVFMT_GLOBALHEADER) x->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (!strcmp(name, "libx264")) { av_opt_set(x->priv_data, "preset", "veryfast", 0); av_opt_set(x->priv_data, "profile", "baseline", 0); }
     if (!strcmp(name, "libx265")) { av_opt_set(x->priv_data, "preset", "ultrafast", 0); av_opt_set(x->priv_data, "x265-params", "log-level=warning:pools=4", 0); }
-    int ok = 1;
-    if (hw) {
-        x->profile = codec->id == AV_CODEC_ID_HEVC ? AV_PROFILE_HEVC_MAIN : AV_PROFILE_H264_CONSTRAINED_BASELINE;
-        x->hw_frames_ctx = av_hwframe_ctx_alloc(dev);
-        AVHWFramesContext *f = (AVHWFramesContext *)x->hw_frames_ctx->data;
-        f->format = AV_PIX_FMT_VAAPI; f->sw_format = AV_PIX_FMT_NV12; f->width = w; f->height = h; f->initial_pool_size = 8;
-        ok = av_hwframe_ctx_init(x->hw_frames_ctx) >= 0;
-    }
-    if (dev) av_buffer_unref(&dev);
-    if (!ok || avcodec_open2(x, codec, NULL) < 0) { LOG("recorder: %s cannot do %dx%d", name, w, h); avcodec_free_context(&x); return -1; }
-    if (probe) {   /* opened once more: an encoder cannot be rewound */
-        probe = 0;
-        np = hevc_written_params(x, &params);
-        avcodec_free_context(&x);
-        goto again;
-    }
-    if (np) { av_freep(&x->extradata); x->extradata = params; x->extradata_size = np; }
+    if (avcodec_open2(x, codec, NULL) < 0) { LOG("recorder: %s cannot do %dx%d", name, w, h); avcodec_free_context(&x); return -1; }
     s->x = x;
     return 0;
 }
 /* codec: MediaRecorder.VideoEncoder (0 DEFAULT and 2 H264, 5 HEVC) */
 static int open_video(struct enc *s, int vcodec, int w, int h, int fps, int bitrate) {
-    static const char *const avc[] = {"h264_vaapi", "libx264", "libopenh264"}, *const hevc[] = {"hevc_vaapi", "libx265", NULL};
+    static const char *const avc[] = {"libx264", "libopenh264"}, *const hevc[] = {"libx265", NULL};
     const char *const *l = vcodec == 5 ? hevc : avc;
-    for (int i = 0; i < 3 && l[i] && !s->x; i++) try_video(s, l[i], w, h, fps, bitrate);
+    for (int i = 0; i < 2 && l[i] && !s->x; i++) try_video(s, l[i], w, h, fps, bitrate);
     if (!s->x) { LOG("no encoder for video codec %d %dx%d", vcodec, w, h); return -1; }
     s->st = avformat_new_stream(s->fmt, NULL);
     avcodec_parameters_from_context(s->st->codecpar, s->x);
     if (vcodec == 5 && av_codec_get_id(s->fmt->oformat->codec_tag, MKTAG('h', 'v', 'c', '1'))) s->st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');   /* as MPEG4Writer */
     s->st->time_base = s->x->time_base;
-    s->f = av_frame_alloc(); s->f->format = s->x->hw_frames_ctx ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P; s->f->width = w; s->f->height = h; av_frame_get_buffer(s->f, 32);
+    s->f = av_frame_alloc(); s->f->format = AV_PIX_FMT_YUV420P; s->f->width = w; s->f->height = h; av_frame_get_buffer(s->f, 32);
     LOG("recorder: %s %dx%d %d fps %d bit/s", s->x->codec->name, w, h, fps, (int)s->x->bit_rate);
     return 0;
 }
@@ -565,14 +543,7 @@ static jint encFrame(JNIEnv *e, jclass k, jlong h, jobject buf, jint stride, jin
     av_frame_make_writable(s->f);
     sws_scale(s->sws, (const uint8_t *const[]){src}, (const int[]){stride}, 0, hh, s->f->data, s->f->linesize);
     s->f->pts = pts; s->last_pts = pts;
-    AVFrame *f = s->f, *hw = NULL;
-    if (s->x->hw_frames_ctx) {
-        hw = f = av_frame_alloc();
-        if (av_hwframe_get_buffer(s->x->hw_frames_ctx, hw, 0) < 0 || av_hwframe_transfer_data(hw, s->f, 0) < 0) { av_frame_free(&hw); return -1; }
-        hw->pts = pts;
-    }
-    int r = avcodec_send_frame(s->x, f) < 0 || drain(s, s->x, s->st, s->pkt) < 0 ? -1 : 0;
-    av_frame_free(&hw);
+    int r = avcodec_send_frame(s->x, s->f) < 0 || drain(s, s->x, s->st, s->pkt) < 0 ? -1 : 0;
     if (r) return r;
     s->frames++;
     return 0;

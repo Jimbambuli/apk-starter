@@ -126,6 +126,7 @@ struct Frame {
     std::shared_ptr<BufferData> data;
     std::shared_ptr<gui::BufferReleaseChannel::ProducerEndpoint> channel;
     std::shared_ptr<WlBuffer> wl;
+    sp<GraphicBuffer> drawn;   // of a YUV buffer the compositor does not take
     bool released = false;
 };
 
@@ -171,6 +172,7 @@ struct Layer {
     bool mapped = false, pending = false;      // pending: a frame callback is out
     bool latched = false;                      // has a new frame that is not committed yet
     nsecs_t pendingSince = 0, latchedAt = 0;
+    uint64_t frames = 0, asked = 0, shown = 0; // new frames, of them when the frame callback was asked for, when it last came
     int32_t missed = 0;                        // frames that were not waited for to the end
     Region damage;
     bool damageAll = true;
@@ -199,7 +201,7 @@ struct Completion {
     nsecs_t latch;
     std::vector<SurfaceStats> stats;
     std::vector<std::shared_ptr<Frame>> replaced;
-    std::vector<int32_t> layers;               // with a new frame
+    std::vector<std::pair<int32_t, uint64_t>> layers;   // with a new frame: which (Layer.frames)
 };
 
 std::mutex sMutex;
@@ -428,6 +430,7 @@ void frameDone(void* d) {
     auto i = sLayers.find(static_cast<int32_t>(reinterpret_cast<intptr_t>(d)));
     if (i == sLayers.end()) return;
     i->second->pending = false;
+    i->second->shown = i->second->asked;
     i->second->missed = 0;
 }
 
@@ -713,10 +716,23 @@ bool showLocked(Layer* l, Window* w, const Item& item, float lw, float lh, bool&
     const bool opaque = (s.flags & layer_state_t::eLayerOpaque) || format == PIXEL_FORMAT_RGBX_8888 || format == PIXEL_FORMAT_RGB_565;
     const bool fresh = l->committed != l->frame || !l->mapped;
     if (fresh) {
-        auto b = wlBuffer(l, l->frame->data->buffer, opaque);
+        sp<GraphicBuffer> g = l->frame->data->buffer;
+        const wegc_buffer* w = wegc_buffer_of(g->handle);
+        uint8_t full = 0;
+        uint8_t matrix = w ? wegc_buffer_yuv(w, static_cast<int32_t>(s.dataspace), &full) : 0;
+        if (matrix && !(w->dmabuf && wl()->takes(w->fourcc, w->modifier))) {
+            const float gw = static_cast<float>(g->getWidth()), gh = static_cast<float>(g->getHeight());
+            if (!l->frame->drawn)
+                l->frame->drawn = drawLayers({Drawn{.buffer = g, .corner = {vec2(0, 0), vec2(gw, 0), vec2(0, gh), vec2(gw, gh)}, .clip = FloatRect(0, 0, gw, gh),
+                                                    .source = FloatRect(0, 0, 1, 1), .opaque = true}}, static_cast<int32_t>(gw), static_cast<int32_t>(gh));
+            if (l->frame->drawn) g = l->frame->drawn;
+            matrix = full = 0;
+        }
+        wl()->yuv(l->surface, matrix, full);   // a compositor that cannot be told shows it as it thinks
+        auto b = wlBuffer(l, g, opaque);
         if (!b->b) return false;
         l->frame->wl = b;
-        if (b->copy) copyFrame(*b, *l->frame->data->buffer);
+        if (b->copy) copyFrame(*b, *g);
         wl()->attach(l->surface, b->b);
         b->busy = true;
         if (l->damageAll || l->damage.isEmpty()) {
@@ -737,6 +753,7 @@ bool showLocked(Layer* l, Window* w, const Item& item, float lw, float lh, bool&
         wl()->frame(l->surface, frameDone, reinterpret_cast<void*>(static_cast<intptr_t>(l->id)));
         l->pending = true;
         l->pendingSince = systemTime();
+        l->asked = l->frames;
         l->committed = l->frame;
         l->mapped = true;
     }
@@ -971,6 +988,7 @@ void applyLocked(TransactionState& t) {
                 buffer = true;
                 l->latched = true;
                 l->latchedAt = now;
+                l->frames++;
                 l->frame = std::make_shared<Frame>(Frame{s.bufferData, l->state.bufferReleaseChannel, nullptr});
                 l->lastNumber = s.bufferData->frameNumber;
                 if (s.bufferData->acquireFence) acquired = s.bufferData->acquireFence;
@@ -999,7 +1017,7 @@ void applyLocked(TransactionState& t) {
             Completion& k = completion(cb);
             FrameEventHistoryStats ev(buffer ? l->lastNumber : 0, previousNumber, Fence::NO_FENCE, CompositorTiming(), now, now);
             k.stats.emplace_back(s.surface, acquired, Fence::NO_FENCE, 0u, kMaxAcquired, std::nullopt, ev, ReleaseCallbackId::INVALID_ID);
-            if (buffer) k.layers.push_back(l->id);
+            if (buffer) k.layers.emplace_back(l->id, l->frames);
             if (replaced && buffer) k.replaced.push_back(replaced);
         }
         maybeDestroy(l);
@@ -1019,10 +1037,10 @@ void completeLocked(nsecs_t& until) {
         bool done = !blocked.count(k.listener.get());
         if (done && !commit) {
             for (const auto& f : k.replaced) done &= f->released || !f->wl || !f->wl->busy;
-            for (int32_t id : k.layers) {
+            for (auto [id, frame] : k.layers) {
                 auto l = sLayers.find(id);
-                if (l == sLayers.end() || !l->second->pending || !l->second->mapped) continue;
-                const nsecs_t end = l->second->pendingSince + kHidden;
+                if (l == sLayers.end() || !l->second->pending || !l->second->mapped || frame <= l->second->shown) continue;
+                const nsecs_t end = k.latch + kHidden;
                 if (now >= end) continue;
                 until = std::min(until, end);
                 done = false;

@@ -90,7 +90,7 @@ final class Apps {
                     android.os.Bundle.class, android.os.PersistableBundle.class, java.util.List.class, java.util.List.class, sti,
                     boolean.class, android.app.ProfilerInfo.class, android.app.ClientTransactionHandler.class, IBinder.class,
                     IBinder.class, boolean.class, IBinder.class, IBinder.class, android.window.ActivityWindowInfo.class);
-            WindowLayer.Task t = new WindowLayer.Task(0);   // the size a new window gets (the toplevel's configure can change it)
+            WindowLayer.Task t = new WindowLayer.Task(0, null);   // the size a new window gets (the toplevel's configure can change it)
             android.content.res.Configuration override = WindowLayer.taskConfig(t);
             Object r = k.newInstance(token, intent, ++ident, ai, override, app.packageName, null, null, null, null, null, null,
                     true, null, at, new Binder(), new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo());

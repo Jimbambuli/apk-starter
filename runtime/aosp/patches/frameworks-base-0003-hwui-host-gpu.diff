@@ -11,19 +11,6 @@ index d84325c60..637bd35d3 100644
              include_dirs: [
                  "external/vulkan-headers/include",
                  "frameworks/native/libs/math/include",
-diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 12a10e150..03e231af9 100644
---- a/core/jni/platform/linux/libandroid_runtime_export.txt
-+++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -19,6 +19,8 @@
-     # symbols needed for the JNI operations
-     JNI_OnLoad;
-     ANativeWindow*;
-+    # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
-+    hwui_host_set_egl_display;
- 
-     # symbols needed to link with layoutlib_jni
-     __android_log*;
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
 index 3fc969c63..c3319a0c5 100644
 --- a/libs/hwui/Android.bp

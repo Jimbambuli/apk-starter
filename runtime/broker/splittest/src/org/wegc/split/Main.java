@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.util.Log;
@@ -28,6 +29,11 @@ public class Main extends Activity {
                 + " splits " + Arrays.toString(getApplicationInfo().splitNames));
         try { Log.i("SPLIT", "SPLIT code " + Class.forName("org.wegc.split.Extra").getMethod("hello").invoke(null)); }
         catch (ReflectiveOperationException e) { Log.i("SPLIT", "SPLIT code " + e); }
+        libs("app");
+        Log.i("SPLIT", "SPLIT files " + Arrays.toString(getApplicationInfo().sharedLibraryFiles) + " queried " + files(0) + " " + files(PackageManager.GET_SHARED_LIBRARY_FILES)
+                + " system " + Arrays.asList(getPackageManager().getSystemSharedLibraryNames()).containsAll(Arrays.asList("org.apache.http.legacy", "android.test.base"))
+                + " used by " + getPackageManager().getSharedLibraries(0).stream().filter(i -> i.getDependentPackages().stream().anyMatch(v -> v.getPackageName().equals(getPackageName())))
+                .map(i -> i.getName()).sorted().collect(java.util.stream.Collectors.toList()));
         code("app");
         for (String f : new String[] {"/data/app/org.wegc.split/oat/x86_64/x", "/data/app/org.wegc.split/x", "/run/wegc/boot/x"}) {
             try { new FileOutputStream(f).close(); Log.i("SPLIT", "SPLIT wrote " + f); } catch (IOException e) { Log.i("SPLIT", "SPLIT refused " + f + " " + e.getMessage()); }
@@ -36,6 +42,21 @@ public class Main extends Activity {
             @Override public void onServiceConnected(ComponentName n, IBinder s) { }
             @Override public void onServiceDisconnected(ComponentName n) { }
         }, BIND_AUTO_CREATE);
+    }
+
+    private String files(int flags) {
+        try { return Arrays.toString(getPackageManager().getApplicationInfo(getPackageName(), flags).sharedLibraryFiles); }
+        catch (PackageManager.NameNotFoundException e) { return e.toString(); }
+    }
+
+    /** Classes of shared libraries (and of a library's dependency) in this process. */
+    static void libs(String who) {
+        StringBuilder s = new StringBuilder();
+        for (String c : new String[] {"org.apache.http.message.BasicNameValuePair", "android.test.InstrumentationTestRunner", "android.test.mock.MockContext", "junit.framework.TestCase"}) {
+            try { s.append(Main.class.getClassLoader().loadClass(c).getClassLoader() == Main.class.getClassLoader() ? " own" : " lib"); }
+            catch (ClassNotFoundException e) { s.append(" none"); }
+        }
+        Log.i("SPLIT", "SPLIT libs " + who + s);
     }
 
     /** Boot image and compiled code in this process (broker/dexopttest.sh). */

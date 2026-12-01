@@ -3,12 +3,17 @@
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
-TARGETS="framework framework-res ext services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
+EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor libmkvextractor libmp3extractor libmp4extractor libmpeg2extractor liboggextractor libwavextractor"
+# shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
+SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
+TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
   (cd $X && HOME=$C/home $C/bin/repo manifest -r -o -)   # pinned revision of every project
+  (cd $R && find aosp -type l -printf "%p %l\n" | LC_ALL=C sort)
   hashfiles aosp data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt data/boot-image-classes.txt
 }
 # Bring the tree to "HEAD + our series" per project, rewriting only files that differ (keeps mtimes -> no needless rebuild).
@@ -34,7 +39,7 @@ build() {
   local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
   apply_series
   # only our own vendor/weg-c subdirs; others' subdirs stay
-  local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rc --delete $d $X/vendor/weg-c/$(basename $d)/; done
+  local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rlc --delete $d $X/vendor/weg-c/$(basename $d)/; done
   take_slots 3
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
     && nice -n 19 ionice -c3 m -j12 $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
@@ -48,8 +53,10 @@ build() {
   $cp $HX/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar $OUT/art/framework/
   $cp $HX/bin/{dalvikvm64,dex2oat64,idmap2} $OUT/art/bin/
   local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
-    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
-  for l in $OUT/art/bin/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
+    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
+  # media extractors: loaded with the first file that is opened (MediaExtractorFactory)
+  mkdir -p $OUT/art/lib64/extractors; for l in $EXTRACTORS; do $cp -L $HX/lib64/extractors/$l.so $OUT/art/lib64/extractors/; done
+  for l in $OUT/art/bin/* $OUT/art/lib64/extractors/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
   set -- $want
   while [ $# -gt 0 ]; do
     if [ -f $HX/lib64/$1 ] && [ ! -e $OUT/art/lib64/$1 ]; then
@@ -58,7 +65,7 @@ build() {
     fi
     shift
   done
-  chmod u+w $OUT/art/bin/* $OUT/art/lib64/*; strip --strip-unneeded $OUT/art/bin/* $OUT/art/lib64/*
+  chmod u+w $OUT/art/bin/* $OUT/art/lib64/*; strip --strip-unneeded $OUT/art/bin/* $OUT/art/lib64/*.so $OUT/art/lib64/extractors/*
   # the boot image is made on the user's computer (box.sh bootimage) from this profile: our classes, Android's methods
   local prof=$(mktemp -d) j args=()
   { cat $X/art/build/boot/boot-image-profile.txt $X/frameworks/base/boot/boot-image-profile.txt | grep -v '^L'; cat $R/data/boot-image-classes.txt; } > $prof/all.txt
@@ -73,7 +80,11 @@ build() {
   echo ${KEY[aosp]} > $OUT/art/key
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
+  mkdir -p $OUT/system/etc/permissions; { echo "<permissions>"; sed -n '/<library/,/\/>/p' $X/frameworks/base/data/etc/platform.xml; echo "</permissions>"; } > $OUT/system/etc/permissions/platform.xml
+  for l in $SDKLIBS $TESTLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.impl/android_common/dex/$l.jar") $OUT/system/framework/; done
+  for l in $SDKLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.xml/android_common/$l.xml") $OUT/system/etc/permissions/; done
   $cp $PO/system/build.prop $OUT/system/
+  python3 -I $R/aosp/vendor/weg-c/media/codecs_xml.py $X/frameworks/av/media/libstagefright/data/media_codecs_sw.xml > $OUT/system/etc/media_codecs.xml
   # unchanged AOSP system apps (platform-signed with the build's key, as framework-res): file picker (Storage Access
   # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers, the SMS database
   mkdir -p $OUT/system/priv-app

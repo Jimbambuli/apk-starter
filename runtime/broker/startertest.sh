@@ -28,6 +28,9 @@ U1=$(grep -oE "installed $P uid [0-9]+" $BL | tail -1)
 swait $L 0 'TIME first_frame' 20
 chk "--list: package, label, version" '$CLI --list | grep -qP "^org.wegc.st\tStart test\t1.0$"'
 chk "desktop entry with its links" 'grep -qx "MimeType=x-scheme-handler/wegcst;" $E && grep -q "^Exec=.* --uri %u $P$" $E'
+LONG=$O/$(printf 'x%.0s' $(seq 80))
+chk "a data path too long for sockets: said" '[ $(WEGC_HOME=$LONG rc $CLI --list) = 1 ] && grep -q "path of the data directory is too long" $O/last.txt'
+weg $LONG > /dev/null
 # --- 5: links, onNewIntent, a start of what runs
 n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri wegcst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data wegcst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
 chk "no link of the app: 1" '[ $(rc $CLI --uri nolink:x $P) = 1 ]'
@@ -38,6 +41,9 @@ chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data
 n=$(new $L); chk "-- ARGS: an intent as am start" '[ $(rc $CLI $P -- --es cmd nothing) = 0 ] && swait $L $n "cmd nothing" 10'
 n=$(new $L); chk "an alias of the activity there is: the same one" '[ $(rc $CLI $P -- -n org.wegc.st/.Alias --es cmd nothing) = 0 ] && swait $L $n "ST newIntent" 10 && ! since $L $n | grep -q "ST create"'
 n=$(new $L); chk "the same file again: not installed again" '[ $(rc $CLI $B/st.apk) = 0 ] && ! since $L $n | grep -q "ST create" && [ $(grep -c "installed $P uid .* by" $BL) = 1 ]'
+VM=$(grep -oE "broker pid [0-9]+" $BL | tail -1 | cut -d" " -f3); kill -STOP $VM
+$CLI start $P > $O/gone.txt 2>&1 < /dev/null & c=$!; sleep 1.5; kill -KILL $VM; wait $c; c=$?
+chk "the broker dies meanwhile: said, with its log" '[ $c = 1 ] && grep -q "the Android services ended unexpectedly, see $BL" $O/gone.txt'
 # --- 3: settings of an app
 $CLI stop > /dev/null; n=$(new $L)
 chk "--sdk 34: this start" '[ $(rc $CLI --sdk 34 $P) = 0 ] && swait $L $n "ST create sdk 34 release 14" 20'

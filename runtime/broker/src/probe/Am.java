@@ -48,6 +48,8 @@ final class Am {
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
+        Start below;          // activity it is over in its task
+        String affinity;      // of its task
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         volatile boolean paused;   // activityPaused was the last word (not before its first resume)
         IBinder token;        // its activity token, once launched
@@ -118,7 +120,7 @@ final class Am {
         c.setToDefaults();
         int[] d = WlFocus.display;
         int pw = 840, ph = 1520, dpi = 320;
-        if (d != null) { pw = d[0]; ph = d[1]; dpi = 160 * d[2]; }
+        if (d != null) { pw = d[0]; ph = d[1]; dpi = WlFocus.outputScale > 0 ? Math.round(160 * WlFocus.outputScale / 120f) : 160 * d[2]; }
         c.densityDpi = dpi; c.screenWidthDp = Math.round(pw * 160f / dpi); c.screenHeightDp = Math.round(ph * 160f / dpi);
         c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
         c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
@@ -156,22 +158,23 @@ final class Am {
     }
 
     /** The override configuration of a new activity, as WMS gives an activity in a new freeform task: the task the app's
-     *  window layer opens (probe.WindowLayer.taskConfig of a new Task: AppConfig.size, else 480x640, density 160 until the
-     *  desktop's fractional scale arrives). Resources are chosen with it before onCreate inflates the views. */
+     *  window layer opens (probe.WindowLayer.taskConfig of a new Task: AppConfig.size, else 480x640, at the scale the desktop
+     *  will give the window). Resources are chosen with it before onCreate inflates the views. */
     static Configuration taskConfig(String pkg) {
         int[] size = AppConfig.size(pkg);
-        int pw = size != null ? size[0] : 480, ph = size != null ? size[1] : 640;
+        int s = WlFocus.scale120(); if (s <= 0) s = 120;
+        int pw = Math.round((size != null ? size[0] : 480) * s / 120f), ph = Math.round((size != null ? size[1] : 640) * s / 120f), d = Math.round(160 * s / 120f);
         Configuration c = new Configuration();
         c.unset();
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         c.windowConfiguration.setWindowingMode(android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM);
         c.windowConfiguration.setRotation(android.view.Surface.ROTATION_0);
-        c.densityDpi = 160; c.screenWidthDp = pw; c.screenHeightDp = ph;
-        c.smallestScreenWidthDp = Math.min(pw, ph);
+        c.densityDpi = d; c.screenWidthDp = Math.round(pw * 160f / d); c.screenHeightDp = Math.round(ph * 160f / d);
+        c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
         c.orientation = pw > ph ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
-                Math.max(pw, ph), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR | Configuration.SCREENLAYOUT_ROUND_NO;
+                Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR | Configuration.SCREENLAYOUT_ROUND_NO;
         return c;
     }
 
@@ -920,6 +923,23 @@ final class Am {
         return newest(x -> x.ai.packageName.equals(ai.packageName) && x.taskIntent != null && x.taskIntent.filterEquals(full));
     }
 
+    /** The activity a new one lies on (a translucent one shows it): in the task of its source, or, for a task of its own, in the
+     *  one of its affinity if there is one (ActivityStarter.computeTargetTask, RootWindowContainer.findTask). */
+    static Start below(Start s, Start src) {
+        int f = s.intent.getFlags(), m = s.ai.launchMode;
+        boolean own = (f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 || m == ActivityInfo.LAUNCH_SINGLE_TASK || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE
+                || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
+        if (src != null && !own) return src;
+        if (m == ActivityInfo.LAUNCH_SINGLE_INSTANCE || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK || s.ai.taskAffinity == null
+                || (f & (Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)) != 0) return null;
+        return newest(x -> x.uid == s.uid && s.ai.taskAffinity.equals(x.affinity));
+    }
+    /** An activity is gone: what was over it is over the one below. */
+    static void gone(Start s) {
+        for (Start x : TOKENS.values()) if (x.below == s) x.below = s.below;
+        for (Start x : PENDING.values()) if (x.below == s) x.below = s.below;
+    }
+
     /** started (if not null): [0] the activity record (a new one, or the one that was there), [1] non-null if it starts a new process */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source, Start[] started, String activation) {
@@ -972,6 +992,8 @@ final class Am {
             src.resultTo = null;
         }
         if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
+        s.below = below(s, src);
+        s.affinity = s.below != null ? s.below.affinity : ai.taskAffinity;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         if (started != null) started[0] = s;
         String where;
@@ -1019,6 +1041,7 @@ final class Am {
             STARTING.remove(s.proc, s); PENDING.remove(s.seq);
             TOKENS.values().removeIf(x -> { boolean m = x == s || (s.thread != null && x.thread == s.thread); if (m) gone.add(x); return m; });
         }
+        for (Start x : gone) gone(x);
         for (Start x : gone) { if (!x.died && x.resumedAt > 0) UsageLog.event(x, false); x.died = true; }
         s.died = true;
         if (s.thread != null) PUBLISHER.entrySet().removeIf(e -> { boolean m = e.getValue() == s.thread; if (m) PUBLISHED.remove(e.getKey()); return m; });
@@ -1087,13 +1110,20 @@ final class Am {
 
     static final class Acc extends android.app.IActivityClientController.Stub {
         /** window layer <-> broker (probe.WindowLayer.linkTask): an activity's toplevel handle, its task parent's handle */
-        static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1;
+        static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1,
+                TASK_BELOW = IBinder.LAST_CALL_TRANSACTION - 2;   // the activity below in its task, if it is in this process
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            if (code == TASK_WINDOW_SET || code == TASK_WINDOW_PARENT) {
+            if (code == TASK_WINDOW_SET || code == TASK_WINDOW_PARENT || code == TASK_BELOW) {
                 Start s = TOKENS.get(d.readStrongBinder());
                 if (s != null && s.uid != Binder.getCallingUid()) s = null;   // only for the caller's own activities
                 if (code == TASK_WINDOW_SET) { if (s != null) s.wlHandle = d.readString(); return true; }
+                if (code == TASK_BELOW) {
+                    Start b = s == null ? null : s.below;
+                    r.writeStrongBinder(b != null && b.thread == s.thread ? b.token : null);
+                    return true;
+                }
                 Start p = s == null || s.taskParent == null ? null : TOKENS.get(s.taskParent);
+                while (p != null && p.wlHandle == null) p = p.below;   // in the toplevel of the activity below it
                 if (r != null) r.writeString(p == null ? null : p.wlHandle);
                 return true;
             }
@@ -1138,6 +1168,7 @@ final class Am {
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
+        public void setTurnScreenOn(IBinder token, boolean on) {}                      // nor is its screen
         public void setShowWhenLocked(IBinder token, boolean show) {}                  // the desktop's lock screen is not Android's
         public void reportActivityFullyDrawn(IBinder token, boolean restored) {}       // launch metrics (ActivityMetricsLogger): not kept
         /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
@@ -1164,6 +1195,7 @@ final class Am {
             if (t == null) return false;
             report("finishActivity", token);
             Start gone = TOKENS.remove(token);
+            gone(s);
             Life.changed();
             if (gone != null && !gone.paused) LAST_ACTIVE.put(gone.uid, SystemClock.elapsedRealtime());   // finished from the foreground
             ClientTransaction ct = new ClientTransaction(t);

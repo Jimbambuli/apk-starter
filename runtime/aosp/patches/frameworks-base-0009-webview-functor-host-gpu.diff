@@ -1,22 +1,3 @@
-diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 03e231a..88ba590 100644
---- a/core/jni/platform/linux/libandroid_runtime_export.txt
-+++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -21,6 +21,14 @@
-     ANativeWindow*;
-     # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
-     hwui_host_set_egl_display;
-+    # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
-+    _ZN7android10uirenderer*WebViewFunctor_*;
-+    _ZN11GraphicsJNI15getNativeCanvas*;
-+    _ZN18SkCanvasStateUtils18ReleaseCanvasState*;
-+    _ZNK12SkColorSpace*;
-+    _ZN12SkColorSpace*;
-+    # Weg C: RPC binder default session for Parcels (frameworks-native-0004), set by libprobe_d_rt
-+    _ZN7android6Parcel20setDefaultRpcSession*;
- 
-     # symbols needed to link with layoutlib_jni
-     __android_log*;
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
 index c3319a0..0b9275d 100644
 --- a/libs/hwui/Android.bp

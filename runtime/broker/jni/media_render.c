@@ -6,7 +6,7 @@
  *                 R8 + GR88) -> textures; the GPU reads the decoder's surface, nothing goes through the CPU
  *   software frames: planes uploaded as R8 (+ RG8) textures
  * and the same shader converts YUV to RGB (BT.601/709, limited/full range from the frame). Frames wait for their
- * presentation time (MediaCodec.releaseOutputBuffer(index, timestampNs)); a few frames are read back (glReadPixels) and
+ * presentation time; a few frames are read back (glReadPixels) and
  * logged, which the media smoke test checks against the test pattern.
  * Also here: VideoSink, the picture of MediaPlayer (libwegc_player): decodes a stream's packets with a codec component
  * and shows each frame when the player's clock (audio position) reaches it.
@@ -50,10 +50,6 @@ void *surface_window(JNIEnv *e, jobject surface) {
     return w;
 }
 void window_unref(void *anw) { if (anw && release_window) release_window(anw); }
-void window_wait(void *anw) {
-    ANativeWindow *w = anw;
-    if (w) w->perform(w, NATIVE_WINDOW_SET_DEQUEUE_TIMEOUT, (int64_t)(INT64_MAX / 4));   /* BufferQueueProducer::setDequeueTimeout */
-}
 
 /* ---------------- renderer ---------------- */
 /* the calls on the surface go through libwegc_gl (loaded with libandroid_runtime): it knows Android's windows */
@@ -327,76 +323,90 @@ void rn_close(Renderer *r) {
 }
 
 /* ---------------- VideoSink (MediaPlayer) ---------------- */
+#define VQ 480   /* MediaPlayer queues a demuxed stretch of video ahead of its clock */
 struct VideoSink {
-    C2Component *c; Renderer *r; void *anw; AVRational tb;
+    wegc_codec *c; Renderer *r; void *anw; AVRational tb;
     clock_fn clock; void *clock_u;
-    pthread_mutex_t m; pthread_cond_t cv; int pending, flushing, quit, frames;
+    pthread_t th; pthread_mutex_t m; pthread_cond_t cv;
+    AVPacket *q[VQ]; int head, n, busy, flushing, quit, frames;   /* NULL in the queue: end of stream */
 };
-static void vs_in_done(void *u, int slot) {
-    (void)slot; VideoSink *v = u;
-    pthread_mutex_lock(&v->m); v->pending--; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m);
-}
-static void vs_out(void *u, C2Block *b) {
+static int vs_stopped(VideoSink *v) { pthread_mutex_lock(&v->m); int s = v->flushing || v->quit; pthread_mutex_unlock(&v->m); return s; }
+static void vs_picture(void *u, const wegc_frame *w) {   /* show it when the player's clock reaches it; late frames (> 100 ms) are dropped */
     VideoSink *v = u;
-    if (b->frame) {
-        for (;;) {   /* show it when the player's clock reaches it; late frames (> 100 ms) are dropped */
-            pthread_mutex_lock(&v->m); int stop = v->flushing || v->quit; pthread_mutex_unlock(&v->m);
-            if (stop) { av_frame_free(&b->frame); break; }
-            int64_t d = b->pts_us - v->clock(v->clock_u);
-            if (d <= 0) {
-                if (d < -100000 && v->frames > 0) av_frame_free(&b->frame);
-                else { rn_queue(v->r, b->frame, now_ns()); b->frame = NULL; v->frames++; }
-                break;
-            }
-            usleep(d > 10000 ? 10000 : d);
+    while (!vs_stopped(v)) {
+        int64_t d = (int64_t)w->tag - v->clock(v->clock_u);
+        if (d <= 0) {
+            AVFrame *f = d < -100000 && v->frames > 0 ? NULL : av_frame_clone(w->frame);
+            if (f) { rn_queue(v->r, f, now_ns()); v->frames++; }
+            return;
         }
+        usleep(d > 10000 ? 10000 : d);
     }
-    free(b->data);
 }
-static void vs_fmt(void *u, const Fmt *f) {
-    (void)u; MLOG("player video %lldx%lld", (long long)fmt_int(f, "width", 0), (long long)fmt_int(f, "height", 0));
+static void *vs_run(void *u) {
+    VideoSink *v = u;
+    pthread_mutex_lock(&v->m);
+    for (;;) {
+        while (!v->quit && v->n == 0) pthread_cond_wait(&v->cv, &v->m);
+        if (v->quit) break;
+        AVPacket *p = v->q[v->head]; v->head = (v->head + 1) % VQ; v->n--; v->busy = 1;
+        pthread_cond_broadcast(&v->cv);
+        pthread_mutex_unlock(&v->m);
+        if (p) {
+            int64_t t = p->pts != AV_NOPTS_VALUE ? av_rescale_q(p->pts, v->tb, (AVRational){1, 1000000}) : 0;
+            if (wegc_codec_process(v->c, p->data, p->size, (uint64_t)t, p->flags & AV_PKT_FLAG_KEY ? WEGC_CODEC_KEY : 0) < 0) MLOG("player video: decoder error");
+        } else wegc_codec_drain(v->c);
+        av_packet_free(&p);
+        pthread_mutex_lock(&v->m); v->busy = 0; pthread_cond_broadcast(&v->cv);
+    }
+    pthread_mutex_unlock(&v->m);
+    return NULL;
 }
-static void vs_err(void *u, int e) { (void)u; MLOG("player video: decoder error %d", e); }
 VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock_fn clock, void *clock_u) {
-    const C2Desc *all, *d = NULL; int n = c2_list(&all);
-    for (int i = 0; i < n && !d; i++) if (!all[i].encoder && all[i].id == par->codec_id) d = &all[i];   /* VA-API first */
+    const wegc_codec_desc *d = codec_desc_of(par->codec_id);
     if (!d) { MLOG("player: no decoder for %s", avcodec_get_name(par->codec_id)); return NULL; }
     Renderer *r = rn_open(anw);
     if (!r) return NULL;
     VideoSink *v = calloc(1, sizeof *v);
     v->r = r; v->anw = anw; v->tb = tb; v->clock = clock; v->clock_u = clock_u;
     pthread_mutex_init(&v->m, NULL); pthread_cond_init(&v->cv, NULL);
-    C2Listener l = {v, vs_in_done, vs_out, vs_fmt, vs_err};
-    v->c = c2_create(d, &l);
-    Fmt f = {0};
-    fmt_set_str(&f, "mime", d->mime); fmt_set_int(&f, "width", par->width); fmt_set_int(&f, "height", par->height);
-    if (par->extradata_size) fmt_set_buf(&f, "csd-0", par->extradata, par->extradata_size);   /* avcC as is: FFmpeg reads it */
-    c2_config(v->c, &f, 1); fmt_free(&f);
-    c2_start(v->c);
+    wegc_codec_config c = {.width = par->width, .height = par->height};
+    wegc_codec_sink s = {.u = v, .picture = vs_picture};
+    v->c = wegc_codec_open(d, &c, &s);
+    if (!v->c) { rn_close(r); free(v); return NULL; }
+    if (par->extradata_size) wegc_codec_process(v->c, par->extradata, par->extradata_size, 0, WEGC_CODEC_CONFIG);   /* avcC as is: FFmpeg reads it */
+    pthread_create(&v->th, NULL, vs_run, v);
     MLOG("player: video %s %dx%d with %s", avcodec_get_name(par->codec_id), par->width, par->height, d->name);
     return v;
 }
 int vs_packet(VideoSink *v, AVPacket *pkt) {
+    AVPacket *p = pkt ? av_packet_clone(pkt) : NULL;
+    if (pkt && !p) return -1;
     pthread_mutex_lock(&v->m);
-    while (v->pending >= 480 && !v->quit && !v->flushing) pthread_cond_wait(&v->cv, &v->m);
-    v->pending++;
+    while (v->n == VQ && !v->quit && !v->flushing) pthread_cond_wait(&v->cv, &v->m);
+    int full = v->n == VQ || v->quit;
+    if (!full) { v->q[(v->head + v->n++) % VQ] = p; pthread_cond_broadcast(&v->cv); }
     pthread_mutex_unlock(&v->m);
-    int64_t pts = pkt && pkt->pts != AV_NOPTS_VALUE ? av_rescale_q(pkt->pts, v->tb, (AVRational){1, 1000000}) : 0;
-    if (c2_queue(v->c, 0, pkt ? pkt->data : NULL, pkt ? pkt->size : 0, pts,
-                 pkt ? (pkt->flags & AV_PKT_FLAG_KEY ? C2_FLAG_KEY : 0) : C2_FLAG_EOS) < 0) {
-        pthread_mutex_lock(&v->m); v->pending--; pthread_mutex_unlock(&v->m); return -1;
-    }
-    return 0;
+    if (full) av_packet_free(&p);
+    return full ? -1 : 0;
 }
+static void vs_drop(VideoSink *v) { for (; v->n; v->n--, v->head = (v->head + 1) % VQ) av_packet_free(&v->q[v->head]); }
 void vs_flush(VideoSink *v) {
-    pthread_mutex_lock(&v->m); v->flushing = 1; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m);
-    c2_flush(v->c);
+    pthread_mutex_lock(&v->m); v->flushing = 1; vs_drop(v); pthread_cond_broadcast(&v->cv);
+    while (v->busy) pthread_cond_wait(&v->cv, &v->m);
+    wegc_codec_flush(v->c);
+    pthread_mutex_unlock(&v->m);
     rn_flush(v->r);
-    pthread_mutex_lock(&v->m); v->flushing = 0; v->pending = 0; v->frames = 0; pthread_mutex_unlock(&v->m);
+    pthread_mutex_lock(&v->m); v->flushing = 0; v->frames = 0; pthread_mutex_unlock(&v->m);
 }
 int vs_frames(VideoSink *v) { return v->frames; }
 void vs_close(VideoSink *v) {
     pthread_mutex_lock(&v->m); v->quit = 1; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m);
-    c2_release(v->c); rn_close(v->r);
+    pthread_join(v->th, NULL);
+    vs_drop(v);
+    wegc_codec_close(v->c); rn_close(v->r);
     free(v);
 }
+
+JavaVM *media_jvm;
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) { (void)r; media_jvm = vm; return JNI_VERSION_1_6; }

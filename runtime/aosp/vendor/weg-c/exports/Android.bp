@@ -1,0 +1,8 @@
+// What the host libandroid_runtime exports: AOSP's list and ours (runtime.txt; "base" is a link to frameworks/base)
+genrule {
+    name: "libandroid_runtime_export_host",
+    srcs: ["base/core/jni/platform/linux/libandroid_runtime_export.txt"],
+    tool_files: ["runtime.txt"],
+    out: ["libandroid_runtime_export_host.txt"],
+    cmd: "sed '/^  global:/r $(location runtime.txt)' $(in) > $(out)",
+}

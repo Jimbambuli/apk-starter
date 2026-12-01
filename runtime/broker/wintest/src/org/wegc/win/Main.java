@@ -1,0 +1,68 @@
+package org.wegc.win;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.PopupWindow;
+
+/** What windows of an app do (broker/win.sh): each thing to click is a block of one colour, which a screenshot finds. */
+public class Main extends Activity {
+    static final int GROUND = 0xff3366cc;
+    static void log(String s) { Log.i("WINT", s); System.err.println("WINT " + s); }
+    View block(int color, String name, Runnable r) {
+        View v = new View(this);
+        v.setBackgroundColor(color);
+        v.setDefaultFocusHighlightEnabled(false);
+        v.setOnClickListener(x -> { log("click " + name); r.run(); });
+        return v;
+    }
+    int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    LinearLayout column(int ground, View... blocks) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.TOP | Gravity.START);
+        l.setBackgroundColor(ground);
+        for (View b : blocks) l.addView(b, new LinearLayout.LayoutParams(dp(90), dp(40)));
+        return l;
+    }
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
+        content();
+    }
+    void content() {
+        setContentView(column(GROUND,
+                block(0xffaa0000, "dialog", this::dialog), block(0xff00aa00, "popup", this::popup),
+                block(0xff0000aa, "asks", () -> start(Asks.class)), block(0xff00aaaa, "floats", () -> start(Floats.class)),
+                block(0xffaa00aa, "over", () -> start(Over.class)),
+                block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
+                block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); })));
+    }
+    void start(Class<?> c) { startActivity(new Intent(this, c)); }
+    Dialog ask(int color, String name, Runnable r) {
+        Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
+        d.setContentView(column(Color.WHITE, block(color, name, () -> { d.dismiss(); r.run(); })), new ViewGroup.LayoutParams(dp(200), dp(120)));
+        d.getWindow().setElevation(dp(16));
+        d.show();
+        return d;
+    }
+    void dialog() { ask(0xffff8800, "in dialog", () -> { }); }
+    void popup() {
+        PopupWindow p = new PopupWindow(this);
+        p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
+        p.setContentView(column(Color.WHITE, block(0xff88ff00, "in popup", p::dismiss)));
+        p.setWidth(dp(160)); p.setHeight(dp(90));
+        p.setElevation(dp(16));
+        p.setFocusable(true);
+        p.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.START, dp(150), dp(150));
+    }
+}

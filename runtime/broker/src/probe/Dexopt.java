@@ -170,10 +170,13 @@ final class Dexopt {
         File[] old = dir.listFiles((d, n) -> n.startsWith(".tmp-"));
         if (old != null) for (File f : old) f.delete();
         if (dir.getUsableSpace() < MIN_FREE) { D.log("broker: dexopt: not enough free space"); return false; }
-        List<String> files = dexFiles(k), before = new ArrayList<>();
+        List<String> files = dexFiles(k), before = new ArrayList<>(), libs = new ArrayList<>();
+        String context = SharedLibs.context(k, libs);
         for (String f : files) {
             List<String> a = new ArrayList<>(List.of("dexopt", k.name, f, filter));
-            int rc = run(k.name, a, before);
+            List<String> more = new ArrayList<>(before);
+            more.add("--"); more.add(context); more.addAll(libs);
+            int rc = run(k.name, a, more);
             before.add(f);
             File odex = new File(dir, ".tmp-" + f + ".odex"), vdex = new File(dir, ".tmp-" + f + ".vdex");
             if (rc != 0 || odex.length() == 0 || !stamp.equals(stamp(k))) {

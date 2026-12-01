@@ -88,6 +88,7 @@ public final class A3 {
                         BrokerInput.register((android.hardware.input.IInputDevicesChangedListener) args[0], () -> new android.view.InputDevice[] {kbd, mouse, Win.keyboard});
                         return null;
                     }
+                    if (name.equals("input") && m.getName().equals("setPointerIcon")) { Cursor.set((android.view.PointerIcon) args[0]); return true; }
                     // vibrators, lights and batteries of the broker's devices
                     if (name.equals("input") && BrokerInput.FORWARD.contains(m.getName()) && BrokerInput.im() != null)
                         try { return m.invoke(BrokerInput.im(), args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
@@ -136,7 +137,7 @@ public final class A3 {
         return (up - Long.parseLong(f[19]) / 100.0) * 1000;
     }
 
-    /** The one display, as the display stand-in reports it: the Wayland output, density 160 * output scale, 60 Hz. */
+    /** The one display, as the display stand-in reports it: the Wayland output, density 160 * its (fractional) scale, 60 Hz. */
     static android.view.DisplayInfo displayInfo() {
         android.view.DisplayInfo d = new android.view.DisplayInfo();
         int W = WindowLayer.outW, H = WindowLayer.outH, dens = WindowLayer.globalDensity();
@@ -145,6 +146,7 @@ public final class A3 {
         d.logicalWidth = d.appWidth = d.largestNominalAppWidth = d.smallestNominalAppWidth = W;
         d.logicalHeight = d.appHeight = d.largestNominalAppHeight = d.smallestNominalAppHeight = H;
         d.logicalDensityDpi = dens; d.physicalXDpi = d.physicalYDpi = dens;
+        d.hdrCapabilities = new android.view.Display.HdrCapabilities();   // none
         d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, WindowLayer.outHz)};
         d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = WindowLayer.outHz;
         return d;

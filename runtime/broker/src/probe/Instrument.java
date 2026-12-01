@@ -23,6 +23,8 @@ final class Instrument {
     Instrument(ComponentName name, Bundle args, IInstrumentationWatcher watcher, android.app.IUiAutomationConnection ui) { this.name = name; this.args = args; this.watcher = watcher; this.ui = ui; }
     private static final Map<Am.Start, Instrument> ACTIVE = new ConcurrentHashMap<>();   // attached
     private boolean done;
+    /** Packages instrumented by another one (with their signature): they read its APK (Zygote: WEGC_ALL_APKS). */
+    static final java.util.Set<String> OF_OTHERS = ConcurrentHashMap.newKeySet();
 
     static InstrumentationInfo info(ComponentName c, int flags) {
         Pm.Pkg k = Broker.pm.byName.get(c.getPackageName());
@@ -44,10 +46,14 @@ final class Instrument {
         InstrumentationInfo ii = info(c, 0);
         Pm.Pkg k = ii != null ? Broker.pm.byName.get(ii.targetPackage) : null;
         if (k == null) { report(w, c, "Unable to find instrumentation " + (ii == null ? "info" : "target package") + " for: " + c); return false; }
-        if (!k.name.equals(c.getPackageName())) throw new SecurityException("instrumentation of another package");
+        boolean other = !k.name.equals(c.getPackageName());
+        if (other && Broker.pm.checkSignatures(k.name, c.getPackageName(), 0) < 0)
+            throw new SecurityException("Permission Denial: starting instrumentation " + c + " not allowed because package " + c.getPackageName()
+                    + " does not have a signature matching the target " + k.name);
         long id = Binder.clearCallingIdentity();
         try {
             Am.stopAndWait(k, "start instr");
+            if (other) OF_OTHERS.add(k.name); else OF_OTHERS.remove(k.name);
             String proc = ii.targetProcesses != null && !ii.targetProcesses.equals("*") ? ii.targetProcesses.split(",")[0] : k.p.applicationInfo.processName;
             synchronized (Am.PROCS) { Am.newProcess(k, proc, new Instrument(c, args, w, ui)); }
             return true;
@@ -60,6 +66,7 @@ final class Instrument {
         b.putString("Error", error);
         try { w.instrumentationStatus(c, -1, b); } catch (RemoteException e) { }
     }
+    static boolean runs(Am.Start s) { return ACTIVE.containsKey(s); }   // work, as long as it goes on (Life)
     static void bound(Am.Start s) { ACTIVE.put(s, s.instrument); }
     static void finish(IApplicationThread t, int code, Bundle results) {
         for (Am.Start s : ACTIVE.keySet()) if (s.thread == t.asBinder()) {

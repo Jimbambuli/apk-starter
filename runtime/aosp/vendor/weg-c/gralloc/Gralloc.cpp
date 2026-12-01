@@ -126,6 +126,7 @@ const Format kFormats[] = {
         {HAL_PIXEL_FORMAT_YCBCR_420_888, fourcc('N', 'V', '2', '1'), 1, Format::SEMI_VU},
         {HAL_PIXEL_FORMAT_YCRCB_420_SP, fourcc('N', 'V', '2', '1'), 1, Format::SEMI_VU},
         {kYcbcrP010, fourcc('P', '0', '1', '0'), 2, Format::SEMI_UV},
+        {WEGC_FORMAT_NV12, fourcc('N', 'V', '1', '2'), 1, Format::SEMI_UV},
         {HAL_PIXEL_FORMAT_YV12, fourcc('Y', 'V', '1', '2'), 1, Format::PLANAR},
 };
 const Format* formatOf(uint32_t f) {
@@ -228,6 +229,19 @@ bool sealedWith(int fd, uint64_t size) {
     return seals >= 0 && (seals & F_SEAL_SHRINK) && lseek(fd, 0, SEEK_END) >= static_cast<off_t>(size);
 }
 
+// new buffers are zero, as Android wants it of every allocator; not every kernel driver does that
+// (memfds: the kernel does)
+void zero(int fd, size_t size) {
+    void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) return;   // a driver without CPU access to it
+    dma_buf_sync s = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
+    while (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) != 0 && (errno == EINTR || errno == EAGAIN)) {}
+    memset(p, 0, size);
+    s.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+    while (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) != 0 && (errno == EINTR || errno == EAGAIN)) {}
+    munmap(p, size);
+}
+
 std::atomic<uint32_t> sNextId{1};
 
 native_handle_t* allocate(const BufferDescriptorInfo& d) {
@@ -248,6 +262,7 @@ native_handle_t* allocate(const BufferDescriptorInfo& d) {
                 close(fd);
                 return nullptr;
             }
+            zero(fd, b.size);
         } else if (Gbm::get().device) {
             return nullptr;   // not with this GPU
         }
@@ -591,6 +606,10 @@ private:
             case kYcbcrP010:
                 out[0].components = {c(C::Y, 6, 10)};
                 out[1].components = {c(C::CB, 6, 10), c(C::CR, 22, 10)};
+                break;
+            case WEGC_FORMAT_NV12:
+                out[0].components = {c(C::Y, 0, 8)};
+                out[1].components = {c(C::CB, 0, 8), c(C::CR, 8, 8)};
                 break;
             case HAL_PIXEL_FORMAT_YCBCR_420_888: case HAL_PIXEL_FORMAT_YCRCB_420_SP:
                 out[0].components = {c(C::Y, 0, 8)};

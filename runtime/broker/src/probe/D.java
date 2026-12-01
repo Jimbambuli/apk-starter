@@ -90,6 +90,8 @@ public final class D {
         }
     }
 
+    /** Exit status of a shell command whose broker ended meanwhile (sysexits' EX_UNAVAILABLE; apk-starter). */
+    static final int GONE = 69;
     static android.os.IServiceManager brokerSm;
     static void connect(int incomingThreads) throws Throwable {
         long tc = System.nanoTime();
@@ -132,7 +134,7 @@ public final class D {
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
-    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media), when an app first uses one (called by audio_sys.c). */
+    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright), when an app first uses one (called by audio_sys.c). */
     static void load(String lib) {
         long t = System.nanoTime();
         System.loadLibrary(lib);
@@ -202,8 +204,15 @@ public final class D {
         if (a[1].equals("cmd")) {   // the shell's package commands (Shell; the command line apk-starter)
             init(true);
             await();
-            connect(1);   // one thread for the broker's calls back (install/uninstall results)
-            int rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
+            int rc = 1;
+            try {
+                connect(1);   // one thread for the broker's calls back (install/uninstall results)
+                if (!a[2].equals("shutdown")) brokerSm.asBinder().linkToDeath(() -> System.exit(GONE), 0);   // it ended while this waits for it
+                rc = Shell.run(systemContext(), java.util.Arrays.copyOfRange(a, 2, a.length));
+            } catch (Throwable t) {
+                t.printStackTrace();
+                if (!a[2].equals("shutdown") && (brokerSm == null || !brokerSm.asBinder().pingBinder())) rc = GONE;
+            }
             System.exit(rc);
         }
         String pkg = a[1];
