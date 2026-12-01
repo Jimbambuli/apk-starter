@@ -48,6 +48,8 @@ final class Am {
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
+        Start below;          // activity it is over in its task
+        String affinity;      // of its task
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         volatile boolean paused;   // activityPaused was the last word (not before its first resume)
         IBinder token;        // its activity token, once launched
@@ -920,6 +922,23 @@ final class Am {
         return newest(x -> x.ai.packageName.equals(ai.packageName) && x.taskIntent != null && x.taskIntent.filterEquals(full));
     }
 
+    /** The activity a new one lies on (a translucent one shows it): in the task of its source, or, for a task of its own, in the
+     *  one of its affinity if there is one (ActivityStarter.computeTargetTask, RootWindowContainer.findTask). */
+    static Start below(Start s, Start src) {
+        int f = s.intent.getFlags(), m = s.ai.launchMode;
+        boolean own = (f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 || m == ActivityInfo.LAUNCH_SINGLE_TASK || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE
+                || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
+        if (src != null && !own) return src;
+        if (m == ActivityInfo.LAUNCH_SINGLE_INSTANCE || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK || s.ai.taskAffinity == null
+                || (f & (Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)) != 0) return null;
+        return newest(x -> x.uid == s.uid && s.ai.taskAffinity.equals(x.affinity));
+    }
+    /** An activity is gone: what was over it is over the one below. */
+    static void gone(Start s) {
+        for (Start x : TOKENS.values()) if (x.below == s) x.below = s.below;
+        for (Start x : PENDING.values()) if (x.below == s) x.below = s.below;
+    }
+
     /** started (if not null): [0] the activity record (a new one, or the one that was there), [1] non-null if it starts a new process */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source, Start[] started, String activation) {
@@ -972,6 +991,8 @@ final class Am {
             src.resultTo = null;
         }
         if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
+        s.below = below(s, src);
+        s.affinity = s.below != null ? s.below.affinity : ai.taskAffinity;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         if (started != null) started[0] = s;
         String where;
@@ -1019,6 +1040,7 @@ final class Am {
             STARTING.remove(s.proc, s); PENDING.remove(s.seq);
             TOKENS.values().removeIf(x -> { boolean m = x == s || (s.thread != null && x.thread == s.thread); if (m) gone.add(x); return m; });
         }
+        for (Start x : gone) gone(x);
         for (Start x : gone) { if (!x.died && x.resumedAt > 0) UsageLog.event(x, false); x.died = true; }
         s.died = true;
         if (s.thread != null) PUBLISHER.entrySet().removeIf(e -> { boolean m = e.getValue() == s.thread; if (m) PUBLISHED.remove(e.getKey()); return m; });
@@ -1087,13 +1109,20 @@ final class Am {
 
     static final class Acc extends android.app.IActivityClientController.Stub {
         /** window layer <-> broker (probe.WindowLayer.linkTask): an activity's toplevel handle, its task parent's handle */
-        static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1;
+        static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1,
+                TASK_BELOW = IBinder.LAST_CALL_TRANSACTION - 2;   // the activity below in its task, if it is in this process
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            if (code == TASK_WINDOW_SET || code == TASK_WINDOW_PARENT) {
+            if (code == TASK_WINDOW_SET || code == TASK_WINDOW_PARENT || code == TASK_BELOW) {
                 Start s = TOKENS.get(d.readStrongBinder());
                 if (s != null && s.uid != Binder.getCallingUid()) s = null;   // only for the caller's own activities
                 if (code == TASK_WINDOW_SET) { if (s != null) s.wlHandle = d.readString(); return true; }
+                if (code == TASK_BELOW) {
+                    Start b = s == null ? null : s.below;
+                    r.writeStrongBinder(b != null && b.thread == s.thread ? b.token : null);
+                    return true;
+                }
                 Start p = s == null || s.taskParent == null ? null : TOKENS.get(s.taskParent);
+                while (p != null && p.wlHandle == null) p = p.below;   // in the toplevel of the activity below it
                 if (r != null) r.writeString(p == null ? null : p.wlHandle);
                 return true;
             }
@@ -1165,6 +1194,7 @@ final class Am {
             if (t == null) return false;
             report("finishActivity", token);
             Start gone = TOKENS.remove(token);
+            gone(s);
             Life.changed();
             if (gone != null && !gone.paused) LAST_ACTIVE.put(gone.uid, SystemClock.elapsedRealtime());   // finished from the foreground
             ClientTransaction ct = new ClientTransaction(t);

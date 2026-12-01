@@ -48,8 +48,9 @@ final class BrokerInput {
     /** The top-most touchable window of the task at x, y (task pixels), or a touch-modal one above it (it gets the
      *  touches outside its frame too, as without FLAG_NOT_TOUCH_MODAL on Android). */
     static WindowLayer.Wnd touched(WindowLayer.Task t, float x, float y) {
-        for (int i = t.stack.size() - 1; i >= 0; i--) {
-            WindowLayer.Wnd w = t.stack.get(i);
+        java.util.ArrayList<WindowLayer.Wnd> all = WindowLayer.stack(t);
+        for (int i = all.size() - 1; i >= 0; i--) {
+            WindowLayer.Wnd w = all.get(i);
             int f = w.attrs.flags;
             if (!w.visible || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
             if (w.frame.contains((int) x, (int) y) || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0) return w;

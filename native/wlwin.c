@@ -757,6 +757,13 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
 }
+static void nSubBelow(JNIEnv *env, jclass c, jint id, jint siblingId, jint parentId) {
+    (void)env; (void)c; struct win *w = find_win(id), *s = find_win(siblingId), *p = find_win(parentId);
+    if (!w || !w->sub || !s || !s->sub || !p) return;
+    wl_subsurface_place_below(w->sub, s->s);
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+}
 // a surface that takes no pointer input (not-touchable window: toast); applied with its next commit
 static void nCursor(JNIEnv *env, jclass c, jint shape) {
     (void)env; (void)c;
@@ -1008,6 +1015,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nAttachLooper", "()Z", (void *)nAttachLooper},
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
+        {"nSubBelow", "(III)V", (void *)nSubBelow},
         {"nNoInput", "(I)V", (void *)nNoInput},
         {"nInsets", "(IIIIII)V", (void *)nInsets},
         {"nCursor", "(I)V", (void *)nCursor},
