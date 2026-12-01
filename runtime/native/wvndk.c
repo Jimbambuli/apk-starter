@@ -1,8 +1,7 @@
-/* wvndk: the NDK pieces libwebviewchromium.so links against (libandroid, libjnigraphics, libmediandk, libaaudio),
+/* wvndk: the NDK pieces libwebviewchromium.so links against (libandroid, libmediandk, libaaudio),
  * as one glibc library that bionic_translation maps those names to. Only what the WebView start actually reaches is real:
  *  - ALooper_* and most of libandroid come from AOSP's own sources in the host libandroid_runtime (DT_NEEDED,
- *    frameworks-base-0010): ALooper is the android::Looper the Java MessageQueue polls, as on Android.
- *  - AndroidBitmap_* (libjnigraphics): through the Java Bitmap API (lock = copy out, unlock = copy back).
+ *    frameworks-base-0010, -0015): ALooper is the android::Looper the Java MessageQueue polls, as on Android.
  *  - AMEDIAFORMAT_KEY_* data symbols (libmediandk), values as in AOSP NdkMediaFormat.cpp.
  * Every other NDK function is left unresolved and bound by bionic_translation's LINKER_DIE_AT_RUNTIME stub, which
  * aborts with the name if it is ever called. */
@@ -14,108 +13,12 @@
 #include <string.h>
 
 static JavaVM *vm;
-static jclass c_bitmap, c_bb;
-static jmethodID m_w, m_h, m_rb, m_cfg, m_to, m_from, m_cfgname;
-
 static JNIEnv *env(void)
 {
 	JNIEnv *e = NULL;
 	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
 		(*vm)->AttachCurrentThread(vm, (void **)&e, NULL);
 	return e;
-}
-
-/* ---- AndroidBitmap (android/bitmap.h) ---- */
-typedef struct { uint32_t width, height, stride; int32_t format; uint32_t flags; } AndroidBitmapInfo;
-enum { FMT_NONE = 0, FMT_RGBA_8888 = 1, FMT_RGB_565 = 4, FMT_A_8 = 8 };
-struct lock { struct lock *next; jobject bmp; void *buf; jobject bb; };
-static struct lock *locks;
-
-int AndroidBitmap_getInfo(JNIEnv *e, jobject bmp, AndroidBitmapInfo *info)
-{
-	if (!bmp || !info)
-		return -1;
-	info->width = (*e)->CallIntMethod(e, bmp, m_w);
-	info->height = (*e)->CallIntMethod(e, bmp, m_h);
-	info->stride = (*e)->CallIntMethod(e, bmp, m_rb);
-	jobject cfg = (*e)->CallObjectMethod(e, bmp, m_cfg);
-	jstring n = cfg ? (*e)->CallObjectMethod(e, cfg, m_cfgname) : NULL;
-	const char *s = n ? (*e)->GetStringUTFChars(e, n, NULL) : "";
-	info->format = !strcmp(s, "ARGB_8888") ? FMT_RGBA_8888 : !strcmp(s, "RGB_565") ? FMT_RGB_565 : !strcmp(s, "ALPHA_8") ? FMT_A_8 : FMT_NONE;
-	info->flags = 0;
-	if (n)
-		(*e)->ReleaseStringUTFChars(e, n, s);
-	return 0;
-}
-int AndroidBitmap_lockPixels(JNIEnv *e, jobject bmp, void **addr)
-{
-	if (getenv("WVNDK_TRACE"))
-		fprintf(stderr, "wvndk: AndroidBitmap_lockPixels\n");
-	AndroidBitmapInfo i;
-	if (AndroidBitmap_getInfo(e, bmp, &i))
-		return -1;
-	struct lock *l = calloc(1, sizeof *l);
-	size_t n = (size_t)i.stride * i.height;
-	l->buf = malloc(n);
-	l->bmp = (*e)->NewGlobalRef(e, bmp);
-	l->bb = (*e)->NewGlobalRef(e, (*e)->NewDirectByteBuffer(e, l->buf, (jlong)n));
-	(*e)->CallVoidMethod(e, bmp, m_to, l->bb);
-	l->next = locks; locks = l;
-	if (addr)
-		*addr = l->buf;
-	return 0;
-}
-int AndroidBitmap_unlockPixels(JNIEnv *e, jobject bmp)
-{
-	for (struct lock **p = &locks; *p; p = &(*p)->next) {
-		struct lock *l = *p;
-		if (!(*e)->IsSameObject(e, l->bmp, bmp))
-			continue;
-		*p = l->next;
-		(*e)->CallObjectMethod(e, l->bb, (*e)->GetMethodID(e, c_bb, "rewind", "()Ljava/nio/Buffer;"));
-		(*e)->CallVoidMethod(e, bmp, m_from, l->bb);
-		(*e)->DeleteGlobalRef(e, l->bb); (*e)->DeleteGlobalRef(e, l->bmp);
-		free(l->buf); free(l);
-		return 0;
-	}
-	return -1;
-}
-
-/* ---- ASharedMemory (libandroid, android/sharedmem.h) ----
- * Chromium's base::SharedMemory on Android uses it (dlsym, else /dev/ashmem), once android_get_device_api_level()
- * is >= 26 (needs ro.build.version.sdk, see publish_properties). Like AOSP's ashmem with the memfd backend: a sealable memfd. */
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-int ASharedMemory_create(const char *name, size_t size)
-{
-	int fd = memfd_create(name && *name ? name : "ashmem", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	if (fd < 0)
-		return -1;
-	if (ftruncate(fd, (off_t)size) < 0) {
-		close(fd);
-		return -1;
-	}
-	if (getenv("WVNDK_TRACE"))
-		fprintf(stderr, "wvndk: ASharedMemory_create(%s, %zu) -> %d\n", name ? name : "", size, fd);
-	return fd;
-}
-size_t ASharedMemory_getSize(int fd)
-{
-	struct stat st;
-	return fstat(fd, &st) == 0 ? (size_t)st.st_size : 0;
-}
-/* as AOSP libcutils ashmem.cpp with the memfd backend (memfd_set_prot_region): dropping PROT_WRITE adds
- * F_SEAL_FUTURE_WRITE, so later writable shared mappings fail like on ashmem with a reduced prot mask */
-#include <fcntl.h>
-int ASharedMemory_setProt(int fd, int prot)
-{
-	int r = 0;
-	if (!(prot & PROT_WRITE))
-		r = fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) < 0 ? -1 : 0;
-	if (getenv("WVNDK_TRACE"))
-		fprintf(stderr, "wvndk: ASharedMemory_setProt(%d, %d) -> %d\n", fd, prot, r);
-	return r;
 }
 
 /* ---- ASensorManager (libandroid, android/sensor.h) ----
@@ -320,6 +223,34 @@ KEY(TEMPORAL_LAYERING, "ts-schema") KEY(COLOR_STANDARD, "color-standard") KEY(CO
 KEY(COLOR_RANGE, "color-range") KEY(CHANNEL_COUNT, "channel-count") KEY(SAMPLE_RATE, "sample-rate")
 KEY(MAX_INPUT_SIZE, "max-input-size") KEY(IS_ADTS, "is-adts")
 
+/* libmediandk: DRM as on a device without a DRM plugin: no scheme is supported, so there is never an object, and every
+ * call on none is AMEDIA_ERROR_INVALID_OBJECT (AOSP frameworks/av/media/ndk NdkMediaDrm.cpp, NdkMediaCrypto.cpp) */
+_Bool AMediaDrm_isCryptoSchemeSupported(const uint8_t *uuid, const char *mime) { return 0; }
+void *AMediaDrm_createByUUID(const uint8_t *uuid) { return NULL; }
+void AMediaDrm_release(void *drm) {}
+#define DRM(n) int AMediaDrm_##n(void *drm) { return -10003; }
+DRM(setOnEventListener) DRM(setOnExpirationUpdateListener) DRM(setOnKeysChangeListener) DRM(openSession) DRM(closeSession)
+DRM(getKeyRequest) DRM(getKeyRequestWithDefaultUrlAndType) DRM(provideKeyResponse) DRM(restoreKeys) DRM(removeKeys)
+DRM(queryKeyStatus) DRM(getProvisionRequest) DRM(provideProvisionResponse) DRM(getSecureStops) DRM(releaseSecureStops)
+DRM(getPropertyString) DRM(getPropertyByteArray) DRM(setPropertyString) DRM(setPropertyByteArray) DRM(encrypt) DRM(decrypt)
+DRM(sign) DRM(verify)
+_Bool AMediaCrypto_isCryptoSchemeSupported(const uint8_t *uuid) { return 0; }
+_Bool AMediaCrypto_requiresSecureDecoderComponent(const char *mime) { return 0; }
+void *AMediaCrypto_new(const uint8_t *uuid, const void *init, size_t size) { return NULL; }
+void AMediaCrypto_delete(void *crypto) {}
+
+/* Graphic buffers for native code, as long as there is no gralloc (libnativewindow, libmediandk): none can be made, so there is never
+ * one to work on. What an app does with such an error is its business; a call must not end it. */
+#define NO_BUFFER(n) int n(void) { return -ENODEV; }
+NO_BUFFER(AHardwareBuffer_allocate) NO_BUFFER(AHardwareBuffer_lock) NO_BUFFER(AHardwareBuffer_lockPlanes) NO_BUFFER(AHardwareBuffer_lockAndGetInfo)
+NO_BUFFER(AHardwareBuffer_unlock) NO_BUFFER(AHardwareBuffer_sendHandleToUnixSocket) NO_BUFFER(AHardwareBuffer_recvHandleFromUnixSocket)
+NO_BUFFER(AHardwareBuffer_getId)
+int AHardwareBuffer_isSupported(const void *desc) { return 0; }
+void *AHardwareBuffer_fromHardwareBuffer(JNIEnv *e, jobject hb) { return NULL; }
+jobject AHardwareBuffer_toHardwareBuffer(JNIEnv *e, void *hb) { return NULL; }
+int AImageReader_new(int32_t w, int32_t h, int32_t format, int32_t images, void **reader) { *reader = NULL; return -10002 /* AMEDIA_ERROR_UNSUPPORTED */; }
+int AImageReader_newWithUsage(int32_t w, int32_t h, int32_t format, uint64_t usage, int32_t images, void **reader) { *reader = NULL; return -10002; }
+
 /* System properties for bionic code: libc_bio keeps them in-process and only knows what the host side publishes
  * (btl_system_property_set, as ATL's SystemProperties does). On a device init loads build.prop for every process;
  * here the same file (/system/build.prop of our sysroot), limited to what native code asks for (libc_bio holds 64):
@@ -357,15 +288,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r)
 	vm = v;
 	publish_properties();
 	JNIEnv *e = env();
-	c_bitmap = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "android/graphics/Bitmap"));
-	c_bb = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "java/nio/ByteBuffer"));
-	m_w = (*e)->GetMethodID(e, c_bitmap, "getWidth", "()I");
-	m_h = (*e)->GetMethodID(e, c_bitmap, "getHeight", "()I");
-	m_rb = (*e)->GetMethodID(e, c_bitmap, "getRowBytes", "()I");
-	m_cfg = (*e)->GetMethodID(e, c_bitmap, "getConfig", "()Landroid/graphics/Bitmap$Config;");
-	m_to = (*e)->GetMethodID(e, c_bitmap, "copyPixelsToBuffer", "(Ljava/nio/Buffer;)V");
-	m_from = (*e)->GetMethodID(e, c_bitmap, "copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V");
-	m_cfgname = (*e)->GetMethodID(e, (*e)->FindClass(e, "java/lang/Enum"), "name", "()Ljava/lang/String;");
 	jclass sc = (*e)->FindClass(e, "probe/SensorClient");
 	if (sc)
 		c_sc = (*e)->NewGlobalRef(e, sc);

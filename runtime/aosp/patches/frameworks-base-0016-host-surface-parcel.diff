@@ -1,0 +1,67 @@
+diff --git a/core/jni/android_view_Surface.cpp b/core/jni/android_view_Surface.cpp
+index 58b8fcdb9..b2d781511 100644
+--- a/core/jni/android_view_Surface.cpp
++++ b/core/jni/android_view_Surface.cpp
+@@ -28,11 +28,10 @@
+ #include <android_runtime/android_graphics_SurfaceTexture.h>
+ #include <android_runtime/android_view_Surface.h>
+ #include <android_runtime/Log.h>
+-#ifdef __ANDROID__
+-#include <private/android/AHardwareBufferHelpers.h>
+-
+ #include "android_os_Parcel.h"
+ #include <binder/Parcel.h>
++#ifdef __ANDROID__
++#include <private/android/AHardwareBufferHelpers.h>
+ 
+ #include <gui/BLASTBufferQueue.h>
+ #endif
+@@ -387,6 +386,37 @@ static void nativeWriteToParcel(JNIEnv* env, jclass clazz,
+     // to the Parcel
+     surfaceShim.writeToParcel(parcel, /*nameAlreadyWritten*/true);
+ }
++#else
++// Weg C: a Surface stays in its process until its buffer queue is a binder object (libgui); one that holds nothing can be
++// sent, in view::Surface's format
++static void nativeWriteToParcel(JNIEnv* env, jclass clazz, jlong nativeObject, jobject parcelObj) {
++    Parcel* parcel = parcelForJavaObject(env, parcelObj);
++    if (parcel == nullptr) {
++        jniThrowNullPointerException(env, nullptr);
++        return;
++    }
++    if (nativeObject != 0) {
++        jniThrowRuntimeException(env, "Surface cannot be sent to another process");
++        return;
++    }
++    parcel->writeUint32(0x62717565); // IGraphicBufferProducer::USE_BUFFER_QUEUE
++    parcel->writeStrongBinder(nullptr);
++    parcel->writeStrongBinder(nullptr); // surfaceControlHandle
++}
++static jlong nativeReadFromParcel(JNIEnv* env, jclass clazz, jlong nativeObject, jobject parcelObj) {
++    Parcel* parcel = parcelForJavaObject(env, parcelObj);
++    if (parcel == nullptr) {
++        jniThrowNullPointerException(env, nullptr);
++        return 0;
++    }
++    parcel->readUint32();
++    parcel->readStrongBinder();
++    parcel->readStrongBinder();
++    if (sp<Surface> self(reinterpret_cast<Surface*>(nativeObject)); self != nullptr) {
++        self->decStrong(&sRefBaseOwner);
++    }
++    return 0;
++}
+ #endif
+ 
+ static jint nativeGetWidth(JNIEnv* env, jclass clazz, jlong nativeObject) {
+@@ -480,9 +510,9 @@ static const JNINativeMethod gSurfaceMethods[] = {
+ #ifdef __ANDROID__
+         {"nativeCreateFromSurfaceControl", "(J)J", (void*)nativeCreateFromSurfaceControl},
+         {"nativeGetFromSurfaceControl", "(JJ)J", (void*)nativeGetFromSurfaceControl},
++#endif
+         {"nativeReadFromParcel", "(JLandroid/os/Parcel;)J", (void*)nativeReadFromParcel},
+         {"nativeWriteToParcel", "(JLandroid/os/Parcel;)V", (void*)nativeWriteToParcel},
+-#endif
+         {"nativeGetWidth", "(J)I", (void*)nativeGetWidth},
+         {"nativeGetHeight", "(J)I", (void*)nativeGetHeight},
+         {"nativeGetNextFrameNumber", "(J)J", (void*)nativeGetNextFrameNumber},

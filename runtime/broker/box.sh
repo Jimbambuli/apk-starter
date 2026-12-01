@@ -30,6 +30,7 @@ if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   export WEGC_A=${WEGC_A:-$W/art} WEGC_S=${WEGC_S:-$W/system} WEGC_B=${WEGC_B:-$W/broker} WEGC_J=${WEGC_J:-$W/java}
   export WEGC_N=${WEGC_N:-$W/own} WEGC_RUN=${WEGC_RUN:-$XDG_DATA_HOME/wegc/run} WEGC_REG=${WEGC_REG:-$XDG_DATA_HOME/wegc/reg}
   [ -d $W/bionic ] && export WEGC_BIO=${WEGC_BIO:-$W/bionic}; [ -d $W/digitalis ] && export WEGC_DGT=${WEGC_DGT:-$W/digitalis}
+  [ -n "$WEGC_WL" ] && export WAYLAND_DISPLAY=$WEGC_WL   # an app's proxies; Flatpak takes the variable from a sandbox without its Wayland socket
   # the sound socket of --socket=pulseaudio (the user's Flatpak permission)
   if [ -z "$WEGC_PULSE" ]; then p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native; [ -S "$p" ] && export WEGC_PULSE=$p; fi
   case $role in am-in|zygote-in|bootimage-in|dexopt-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
@@ -38,7 +39,7 @@ fi
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
 A=/apex/com.android.art S=$WEGC_S B=$WEGC_B R=$WEGC_RUN
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (probe.Life)
-CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder
+CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(printf %s: $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar)
 # framework on the boot class path as on Android (app class loaders have the boot loader as parent)
@@ -52,9 +53,8 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
   [ "$role" = zygote ] && CORE=$CORE,android.media.ImageReader,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
-  # GL/EGL of apps (GLSurfaceView, EGL14, GLES*; host libandroid_runtime, frameworks-base-0007); not EGL15: its
-  # _nativeClassInit sets static final fields, which this ART refuses (LOG FATAL "Can't overwrite value")
-  [ "$role" = zygote ] && CORE=$CORE,com.google.android.gles_jni.EGLImpl,com.google.android.gles_jni.GLImpl,android.opengl.EGL14,android.opengl.EGLExt,android.opengl.GLES10,android.opengl.GLES10Ext,android.opengl.GLES11,android.opengl.GLES11Ext,android.opengl.GLES20,android.opengl.GLES30,android.opengl.GLES31,android.opengl.GLES31Ext,android.opengl.GLES32
+  # GL/EGL of apps (GLSurfaceView, EGL14, GLES*; host libandroid_runtime, frameworks-base-0007)
+  [ "$role" = zygote ] && CORE=$CORE,com.google.android.gles_jni.EGLImpl,com.google.android.gles_jni.GLImpl,android.opengl.EGL14,android.opengl.EGL15,android.opengl.EGLExt,android.opengl.GLUtils,android.opengl.GLES10,android.opengl.GLES10Ext,android.opengl.GLES11,android.opengl.GLES11Ext,android.opengl.GLES20,android.opengl.GLES30,android.opengl.GLES31,android.opengl.GLES31Ext,android.opengl.GLES32
 fi
 # native bridge: bundle at its fixed paths in every role (the abilist follows it, D.setSystemProperties); bridge in apps
 NB=(); NBO=(); BLD=
@@ -77,7 +77,7 @@ if [ -n "$WEGC_BIO" ]; then
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
-[ "$role" = zygote ] && CORE=$CORE,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
+[ "$role" = zygote ] && CORE=$CORE,android.view.InputQueue,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
 [ -n "$WEGC_WV" ] && wv=(--ro-bind $WEGC_WV /system/webview --setenv WEGC_WV /system/webview) || wv=()

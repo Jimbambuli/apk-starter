@@ -103,6 +103,8 @@ API VkResult vkCreateAndroidSurfaceKHR(VkInstance inst, const VkAndroidSurfaceCr
 	PFN_vkCreateWaylandSurfaceKHR create = (PFN_vkCreateWaylandSurfaceKHR)real_vkGetInstanceProcAddr(inst, "vkCreateWaylandSurfaceKHR");
 	VkResult r = create ? create(inst, &wci, a, out) : VK_ERROR_EXTENSION_NOT_PRESENT;
 	if (r == VK_SUCCESS) {
+		void (*no_crop)(struct wl_surface *) = (void (*)(struct wl_surface *))dlsym(wlwin, "wlwin_no_crop");
+		if (no_crop) no_crop(wci.surface);
 		w->common.incRef(&w->common);
 		pthread_mutex_lock(&mu);
 		for (int i = 0; i < 64; i++) if (!surf[i].s) { surf[i].s = *out; surf[i].w = w; break; }
