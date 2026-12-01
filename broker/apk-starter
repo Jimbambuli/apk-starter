@@ -110,6 +110,7 @@ launch() {
   fi
   bp=$!; disown
 }
+no_broker() { (failed 1 "$1") || true; tail -5 $W/broker.log >&2; touch $W/run/shell/failed; exit 1; }   # said before the client ends (D.await)
 serving_or_failed() {
   local bp=$1 again=0
   mkdir -p $W/run/shell
@@ -119,11 +120,11 @@ serving_or_failed() {
     # the instance was not even set up (jni/spawn.c --retry): again
     if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $W/broker.log && ! grep -q dalvikvm64 $W/broker.log; then
       again=$((again+1)); sleep 0.2; echo "apk-starter: again" >> $W/broker.log; launch; fi
-    kill -0 $bp 2>/dev/null || { echo "apk-starter: the broker did not start, see $W/broker.log" >&2; tail -5 $W/broker.log >&2; touch $W/run/shell/failed; exit 1; }
+    kill -0 $bp 2>/dev/null || no_broker "the Android services did not start, see $W/broker.log"
     sleep 0.1
   done
   [ ! -f /.flatpak-info ] || kill -9 $bp
-  echo "apk-starter: the broker did not answer within 30 s, see $W/broker.log" >&2; touch $W/run/shell/failed; exit 1
+  no_broker "the Android services did not answer within 30 s, see $W/broker.log"
 }
 
 # The running broker is of this version. One from before an update ends now if no app has work, else with the last one
@@ -164,7 +165,11 @@ kill_broker() {
   [ -z "$p" ] || { echo "apk-starter: the broker does not answer, killed" >&2; kill -9 $p 2> /dev/null || true; }
 }
 
-cmd() { env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log; }   # its log: the last run of each command
+cmd() {   # its log: the last run of each command; 69: the broker ended meanwhile (probe.D)
+  local rc=0; env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $W/shell-$1.log || rc=$?
+  [ $rc != 69 ] || failed 1 "the Android services ended unexpectedly, see $W/broker.log"
+  return $rc
+}
 
 usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
 wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
@@ -257,7 +262,7 @@ case $1 in
     # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
     if own_instance "$2"; then kill -9 -1; fi;;
   boot) WEGC_BOOT=1 start_broker; started;;
-  ""|start) export WEGC_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
+  ""|start) TELL=1; export WEGC_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
   install) shift; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;
