@@ -36,6 +36,7 @@ w=$(since $L 0 | grep -c 'ST create'); chk "one window" '[ $w = 1 ]'
 n=$(new $L); desktop_link() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'wegcst://entry'|")"; }
 chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data wegcst://entry" 10'
 n=$(new $L); chk "-- ARGS: an intent as am start" '[ $(rc $CLI $P -- --es cmd nothing) = 0 ] && swait $L $n "cmd nothing" 10'
+n=$(new $L); chk "an alias of the activity there is: the same one" '[ $(rc $CLI $P -- -n org.wegc.st/.Alias --es cmd nothing) = 0 ] && swait $L $n "ST newIntent" 10 && ! since $L $n | grep -q "ST create"'
 n=$(new $L); chk "the same file again: not installed again" '[ $(rc $CLI $B/st.apk) = 0 ] && ! since $L $n | grep -q "ST create" && [ $(grep -c "installed $P uid .* by" $BL) = 1 ]'
 # --- 3: settings of an app
 $CLI stop > /dev/null; n=$(new $L)
