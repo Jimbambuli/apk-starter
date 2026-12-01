@@ -249,7 +249,8 @@ native_handle_t* allocate(const BufferDescriptorInfo& d) {
         uint32_t pitch = 0;
         uint32_t rows = f->layout == Format::PACKED ? b.height : b.height + align(b.height, 2) / 2;
         uint32_t code = f->layout == Format::PACKED ? f->fourcc : f->bytes == 2 ? fourcc('R', '1', '6', ' ') : fourcc('R', '8', ' ', ' ');
-        fd = Gbm::get().alloc(f->layout == Format::PACKED ? b.width : align(b.width, 2), rows, code, &pitch);
+        // (Y'CbCr: drivers want pitches of 256 bytes for the planes of half the width, too)
+        fd = Gbm::get().alloc(f->layout == Format::PACKED ? b.width : align(b.width, f->layout == Format::PLANAR ? 512 : 2), rows, code, &pitch);
         if (fd >= 0) {
             b.dmabuf = 1;
             b.pitch[0] = pitch;

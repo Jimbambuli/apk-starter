@@ -113,9 +113,9 @@ VsyncEventData frameTimelines(int64_t period, int64_t expected) {
     while (d.frameTimelinesLength < VsyncEventData::kFrameTimelinesCapacity) {
         const int64_t after = d.frameTimelinesLength * period;
         if (after >= ms2ns(100)) break;
-        // what is committed before the interval it is shown after, is shown then
+        // what is committed before the interval it is shown after, is shown then; the compositor takes the frames a little earlier
         d.frameTimelines[d.frameTimelinesLength++] = {.vsyncId = ++sVsyncId,
-                                                      .deadlineTimestamp = expected + after,
+                                                      .deadlineTimestamp = expected + after - std::min(period / 16, ms2ns(1)),
                                                       .expectedPresentationTime = expected + after};
     }
     return d;

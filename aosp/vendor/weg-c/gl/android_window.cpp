@@ -113,6 +113,7 @@ struct Offscreen {   // EGL surface without a window: BufferQueue producer, or p
     EGLint width = 0, height = 0, bufferWidth = 0, bufferHeight = 0, samples = 0;
     std::map<ANativeWindowBuffer*, EGLImage> images;   // of the queue's dmabufs
     int current = 0;   // threads it is current on
+    bool srgb = false;   // EGL_GL_COLORSPACE: its framebuffer is sRGB encoded, so are the buffers
     bool destroyed = false;
 };
 // EGL surfaces of wl_surfaces: the vsync (libwlwin) wants to know of their frames
@@ -193,6 +194,11 @@ void set_current(Offscreen* o) {
     if (old && --old->current == 0 && old->destroyed) free_offscreen(old);
 }
 
+bool extension(EGLDisplay dpy, const char* name) {
+    const char* e = eglQueryString(dpy, EGL_EXTENSIONS);
+    return e && strstr(e, name);
+}
+
 // the size of the next buffer: the producer's (native_window_set_buffers_dimensions) or the consumer's
 void next_size(ANativeWindow* window, EGLint* w, EGLint* h) {
     static auto size = reinterpret_cast<void (*)(ANativeWindow*, int*, int*)>(runtime("wegc_window_size"));
@@ -218,6 +224,8 @@ EGLSurface create_offscreen(EGLDisplay dpy, EGLConfig config, ANativeWindow* win
     if (window) window->common.incRef(&window->common);
     eglGetConfigAttrib(dpy, config, EGL_SAMPLES, &o->samples);
     o->surface = s;
+    for (const EGLint* a = attribs; a && *a != EGL_NONE; a += 2) o->srgb |= a[0] == EGL_GL_COLORSPACE_KHR && a[1] == EGL_GL_COLORSPACE_SRGB_KHR;
+    if (window && o->srgb) native_window_set_buffers_data_space(window, HAL_DATASPACE_V0_SRGB);   // as Android's libEGL
     o->bufferWidth = o->width;
     o->bufferHeight = o->height;
     sOff[s] = o;
@@ -273,11 +281,6 @@ struct Bindings {   // GL state the copy changes
     }
 };
 
-bool extension(EGLDisplay dpy, const char* name) {
-    const char* e = eglQueryString(dpy, EGL_EXTENSIONS);
-    return e && strstr(e, name);
-}
-
 // framebuffer 0 (bottom row first) into the dmabuf (top row first); the GPU's fence, -1: done
 int blit(Offscreen* o, ANativeWindowBuffer* b) {
     EGLImage& image = o->images[b];
@@ -320,7 +323,7 @@ int blit(Offscreen* o, ANativeWindowBuffer* b) {
     return -1;
 }
 
-// framebuffer 0 into the pixels of a buffer (a consumer that reads with the CPU; GLES without framebuffer blits)
+// framebuffer 0 into the pixels of a buffer (a consumer that reads with the CPU; GLES without framebuffer blits; sRGB, which a blit decodes)
 void read_pixels(Offscreen* o, ANativeWindowBuffer* b, bool es3) {
     glBindFramebuffer(es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER, 0);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -388,7 +391,7 @@ EGLBoolean swap(Offscreen* o) {
         glDisable(GL_SCISSOR_TEST);
         fence = -1;
         const wegc_buffer* buffer = wegc_buffer_of(b->handle);
-        if (es3 && buffer && buffer->dmabuf) fence = blit(o, b);
+        if (es3 && buffer && buffer->dmabuf && !o->srgb) fence = blit(o, b);
         else read_pixels(o, b, es3);
     }
     if (w->queueBuffer(w, b, fence) != 0) return fail(EGL_BAD_NATIVE_WINDOW);
@@ -403,9 +406,9 @@ template <typename T> bool dmabuf_attribs(EGLClientBuffer buffer, const T* in, T
     if (!b || b->common.magic != ANDROID_NATIVE_BUFFER_MAGIC) return false;
     const wegc_buffer* w = wegc_buffer_of(b->handle);
     if (!w || !w->dmabuf || !w->fourcc) return false;
+    auto put = [&out](T a, T v) { *out++ = a; *out++ = v; };
     for (; in && *in != EGL_NONE; in += 2)
         if (*in == EGL_PROTECTED_CONTENT_EXT && in[1] == EGL_TRUE) return false;
-    auto put = [&out](T a, T v) { *out++ = a; *out++ = v; };
     put(EGL_WIDTH, static_cast<T>(w->width));
     put(EGL_HEIGHT, static_cast<T>(w->height));
     put(EGL_LINUX_DRM_FOURCC_EXT, static_cast<T>(w->fourcc));
