@@ -212,7 +212,7 @@ final class Zygote {
         }
         // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
-        if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES)) pb.environment().put("WEGC_ALL_APKS", "1");
+        if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES) || Instrument.OF_OTHERS.contains(pkg.name)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
         // the Android version it sees (AppConfig)
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
