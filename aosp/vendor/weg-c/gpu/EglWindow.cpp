@@ -2,6 +2,7 @@
 // layer). EGL and Vulkan draw on the wl_surface themselves (Mesa, no copy): perform() hands out its wl_egl_window
 // (HWUI_HOST_PERFORM_GET_EGL_WINDOW). Any other producer (ANativeWindow_lock, lockCanvas, ImageWriter) has the surface's
 // BufferQueue, whose frames are copied to the wl_surface here.
+#include <binder/Parcel.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <gui/BufferItemConsumer.h>
@@ -179,6 +180,12 @@ void nResize(JNIEnv*, jclass, jlong p, jint w, jint h) {
     static_cast<EglWindow*>(reinterpret_cast<Surface*>(p))->resize(w, h);
 }
 } // namespace
+
+// libnativewindow finds these by name (libgui.so, Gui.cpp)
+extern "C" status_t android_view_Surface_writeToParcel(ANativeWindow* window, Parcel* parcel);
+extern "C" status_t android_view_Surface_readFromParcel(const Parcel* parcel, ANativeWindow** window);
+extern "C" __attribute__((visibility("default"), used)) const void* const wegc_surface_parcel[] = {
+        reinterpret_cast<const void*>(android_view_Surface_writeToParcel), reinterpret_cast<const void*>(android_view_Surface_readFromParcel)};
 
 // for libwegc_gl (EGL) and the media and camera libraries, which have the C types of a buffer only
 extern "C" {

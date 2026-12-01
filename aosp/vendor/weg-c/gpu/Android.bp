@@ -16,3 +16,14 @@ cc_library_host_shared {
     compile_multilib: "64",
     stl: "libc++_static",
 }
+
+// libnativewindow loads libgui for Surfaces in parcels (ANativeWindow_writeToParcel): the host libandroid_runtime has it
+cc_library_host_shared {
+    name: "libwegc_gui",
+    stem: "libgui",
+    srcs: ["Gui.cpp"],
+    shared_libs: ["libandroid_runtime"],
+    ldflags: ["-Wl,--no-as-needed"],
+    compile_multilib: "64",
+    stl: "none",
+}

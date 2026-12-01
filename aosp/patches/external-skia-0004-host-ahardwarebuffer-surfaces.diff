@@ -1,13 +1,16 @@
 diff --git a/Android.bp b/Android.bp
-index 92c4633..9023957 100644
+index 92c4633..941725d 100644
 --- a/Android.bp
 +++ b/Android.bp
-@@ -2335,6 +2335,9 @@ cc_library_static {
+@@ -2335,6 +2335,12 @@ cc_library_static {
            "src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp", // Weg C: Ganesh GL on the host
            "src/sksl/codegen/SkSLWGSLCodeGenerator.cpp", // Weg C: Ganesh GL on the host
            "src/gpu/android/AHardwareBufferUtils.cpp", // Weg C: TextureView on the host
 +          "src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp", // Weg C: ... hardware buffers
 +          "src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp", // Weg C
++          "src/codec/SkJpegMultiPicture.cpp", // Weg C
++          "src/codec/SkJpegSegmentScan.cpp", // Weg C
++          "src/encode/SkJpegGainmapEncoder.cpp", // Weg C
 +          "src/image/SkImage_AndroidFactories.cpp", // Weg C
            "src/gpu/ganesh/GrAHardwareBufferUtils.cpp", // Weg C: TextureView on the host
            "src/gpu/ganesh/gl/AHardwareBufferGL.cpp", // Weg C: TextureView on the host
