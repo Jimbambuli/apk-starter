@@ -31,7 +31,8 @@ frameworks/native frameworks-native-0008-host-surface-texture-srcs.diff
 external/skia external-skia-0002-host-ahardwarebuffer.diff
 frameworks/base frameworks-base-0014-host-jni-classes.diff
 system/core system-core-0002-host-ashmem-memfd.diff
-art art-0006-host-sdk-version.diff
-external/skia external-skia-0003-host-rgba.diff
 frameworks/native frameworks-native-0009-host-thermal-srcs.diff
 frameworks/base frameworks-base-0015-host-ndk.diff
+frameworks/base frameworks-base-0016-host-surface-parcel.diff
+external/skia external-skia-0003-host-rgba.diff
+art art-0006-host-sdk-version.diff
