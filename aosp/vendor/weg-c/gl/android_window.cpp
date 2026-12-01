@@ -69,6 +69,11 @@ EGLDisplay eglGetDisplay(EGLNativeDisplayType d) {
     }
     return real(d);
 }
+EGLDisplay eglGetPlatformDisplay(EGLenum platform, void* native, const EGLAttrib* attribs) {
+    static auto real = reinterpret_cast<decltype(&eglGetPlatformDisplay)>(wegc_gl_sym("eglGetPlatformDisplay"));
+    if (platform != EGL_PLATFORM_ANDROID_KHR) return real(platform, native, attribs);
+    return eglGetDisplay(static_cast<EGLNativeDisplayType>(native));
+}
 // As Android's libEGL (egl_display_t): eglInitialize/eglTerminate are reference counted per display. hwui and an app's
 // GLSurfaceView share the window layer's display; Mesa would terminate it for both on the app's eglTerminate (hwui then
 // aborts with EGL_NOT_INITIALIZED).
@@ -630,7 +635,7 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
     REAL(eglGetProcAddress);
 #define OWN(f) {#f, reinterpret_cast<__eglMustCastToProperFunctionPointerType>(f)}
     static const struct { const char* name; __eglMustCastToProperFunctionPointerType f; } own[] = {
-        OWN(eglGetDisplay), OWN(eglInitialize), OWN(eglTerminate), OWN(eglGetError), OWN(eglCreateWindowSurface),
+        OWN(eglGetDisplay), OWN(eglGetPlatformDisplay), OWN(eglInitialize), OWN(eglTerminate), OWN(eglGetError), OWN(eglCreateWindowSurface),
         OWN(eglCreatePlatformWindowSurface), OWN(eglCreatePlatformWindowSurfaceEXT), OWN(eglCreatePbufferSurface), OWN(eglCreateContext),
         OWN(eglChooseConfig), OWN(eglGetConfigAttrib), OWN(eglDestroySurface), OWN(eglMakeCurrent), OWN(eglReleaseThread),
         OWN(eglQuerySurface), OWN(eglSwapInterval), OWN(eglSwapBuffers), OWN(eglSwapBuffersWithDamageKHR), OWN(eglSwapBuffersWithDamageEXT),
