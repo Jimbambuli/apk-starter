@@ -20,7 +20,7 @@ final class BrokerWindows {
             String token = d.readString();
             WindowLayer.main.post(() -> {
                 WindowLayer.Task t = WindowLayer.taskByToken.get(activity);
-                if (t != null && t.root != null) { A3.log("WIN " + t.root.id + " to the front" + (token != null ? " (token)" : "")); Win.nActivate(t.root.id, token); }
+                if (t != null && t.topId() != 0) { A3.log("WIN " + t.topId() + " to the front" + (token != null ? " (token)" : "")); Win.nActivate(t.topId(), token); }
             });
             return true;
         }

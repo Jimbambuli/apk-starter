@@ -49,6 +49,8 @@ import java.util.function.Consumer;
  *   other application windows with an activity token (Dialog, TYPE_APPLICATION)          -> wl_subsurface in the task
  *     (also when added before the activity's own window, e.g. a Dialog shown in onCreate),
  *       with a dim/modal layer below when the window is touch-modal (FLAG_DIM_BEHIND: dimAmount black)
+ *   activity with a translucent or floating theme over an activity of this process in its task       -> the same, in that one's
+ *       toplevel (Task.host): the activity below shows through
  *   sub-windows (TYPE_APPLICATION_PANEL/SUB_PANEL/ATTACHED_DIALOG: PopupWindow, menus) -> xdg_popup on the parent
  * Frames: android.view.WindowLayout (the code WMS uses), task bounds = toplevel size in device pixels.
  * Scale: device pixels = logical (Wayland) pixels * fractional scale; density = 160 * scale (1 dp = 1 logical px).
@@ -75,6 +77,9 @@ final class WindowLayer {
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
         final int id; IBinder token; Wnd root;
+        Task host;                // a translucent activity: the task whose toplevel its windows are layers of; null: its own
+        Task top() { return host != null ? host : this; }
+        int topId() { Task t = top(); return t.root != null ? t.root.id : t.keptId; }   // the toplevel, 0: none yet
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
@@ -108,7 +113,20 @@ final class WindowLayer {
     static final Map<IBinder, Wnd> byClient = new HashMap<>();
     static final Map<Integer, Wnd> byId = new HashMap<>(), byDim = new HashMap<>();
     static final Map<IBinder, Task> taskByToken = new HashMap<>();
-    static final Map<Integer, Task> taskById = new HashMap<>();
+    static final Map<Integer, Task> taskById = new java.util.LinkedHashMap<>();   // in the order they came
+
+    /** The translucent activities in the task's toplevel, from the bottom. */
+    static ArrayList<Task> guests(Task t) {
+        ArrayList<Task> l = new ArrayList<>();
+        for (Task g : taskById.values()) if (g.host == t) l.add(g);
+        return l;
+    }
+    /** The windows in the task's toplevel, from the bottom. */
+    static ArrayList<Wnd> stack(Task t) {
+        ArrayList<Wnd> l = new ArrayList<>(t.top().stack);
+        for (Task g : guests(t.top())) l.addAll(g.stack);
+        return l;
+    }
     static int focusSurface = -1;
     static Wnd focused;
 
@@ -232,10 +250,12 @@ final class WindowLayer {
                 if (attrs.token != null) taskByToken.put(attrs.token, k);
             }
             k.root = w; w.task = k; w.role = TOPLEVEL;
+            if (k.host == null && kept == null) k.host = hostOf(k);
+            if (k.host != null) { w.role = LAYER; if (kept != null) kept.keptId = 0; follow(k); }
             if (k.token != null) top = k;   // a new activity task is on top
             for (Wnd l : k.stack) l.parent = w;   // layers added before the activity window
         }
-        if (w.role == TOPLEVEL) w.task.stack.add(0, w); else w.task.stack.add(w);
+        if (w == w.task.root) w.task.stack.add(0, w); else w.task.stack.add(w);
         byClient.put(c.asBinder(), w); byId.put(w.id, w);
         if (in != null) {   // the app's side of it has its InputEventReceiver; events go to ViewRootImpl directly (pointer, key)
             w.input = new Input(w.name());
@@ -258,10 +278,87 @@ final class WindowLayer {
                 // with another density than its task has now is relaunched before it is shown (not changed in place)
                 relaunchIfNeeded(w.task);
             }
-            for (Wnd l : w.task.stack) if (l.role == LAYER && l.visible && !l.created) { place(l); bind(l); }   // waited for this toplevel
+        } else if (w == w.task.root) {
+            A3.log("WIN " + w.id + " in the toplevel " + w.task.topId() + " of the activity below");
+            relaunchIfNeeded(w.task);
         }
+        if (w == w.task.root) for (Task k : guests(w.task.top())) showLayers(k);   // relaunched: they waited for its toplevel
+        if (w == w.task.root) showLayers(w.task);
         if (res != null) fill(w, res);
         return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;
+    }
+
+    /** Layers that waited for the toplevel. */
+    static void showLayers(Task t) {
+        for (Wnd l : new ArrayList<>(t.stack)) if (l.role == LAYER && l.visible && !l.created) { place(l); bind(l); }
+    }
+
+    /** The task of this process whose toplevel the activity's windows are layers of: that of the activity below it in its Android
+     *  task (the broker knows it), if its theme is translucent or floating (ActivityRecord: occludesParent of the manifest's theme). */
+    static Task hostOf(Task t) {
+        if (t.token == null || !Apps.isActivity(t.token)) return null;
+        android.app.Activity a = android.app.ActivityThread.currentActivityThread().getActivity(t.token);
+        if (a == null) return null;
+        android.content.res.Resources.Theme th = a.getResources().newTheme();
+        try { th.applyStyle(a.getPackageManager().getActivityInfo(a.getComponentName(), 0).getThemeResource(), true); }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return null; }
+        android.content.res.TypedArray ta = th.obtainStyledAttributes(com.android.internal.R.styleable.Window);
+        boolean through = android.content.pm.ActivityInfo.isTranslucentOrFloating(ta);
+        ta.recycle();
+        if (!through) return null;
+        try {
+            Task b = taskByToken.get(below(t.token));
+            return b != null && b.topId() != 0 ? b.top() : null;
+        } catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN task below: " + e); return null; }   // stand-in services (no broker)
+    }
+    static IBinder below(IBinder token) throws android.os.RemoteException {
+        IBinder acc = android.app.ActivityTaskManager.getService().getActivityClientController().asBinder();
+        android.os.Parcel d = android.os.Parcel.obtain(acc), r = android.os.Parcel.obtain(acc);
+        try {
+            d.writeStrongBinder(token);
+            acc.transact(TASK_BELOW, d, r, 0);
+            return r.readStrongBinder();
+        } finally { d.recycle(); r.recycle(); }
+    }
+    /** A task in another's toplevel has that one's size and scale. */
+    static void follow(Task g) {
+        g.lw = g.host.lw; g.lh = g.host.lh; g.states = g.host.states;
+        if (g.scale120 == g.host.scale120) return;
+        g.scale120 = g.host.scale120;
+        for (Wnd w : g.stack) if (w.bound) Gpu.nScale(w.id, g.scale120);
+    }
+
+    /** The toplevel's activity is gone, translucent ones in it are not: the lowest gets a toplevel, the others are layers in it. */
+    static void rehost(Task t) {
+        ArrayList<Task> gs = guests(t);
+        if (gs.isEmpty()) return;
+        ArrayList<Wnd> all = new ArrayList<>();
+        for (Task g : gs) all.addAll(g.stack);
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Wnd w = all.get(i);
+            if (w.role == POPUP) { hide(w); continue; }
+            if (!w.created) continue;
+            undim(w);
+            unbind(w);
+            Win.nDestroy(w.id);
+            w.created = false;
+        }
+        Task n = gs.get(0);
+        n.host = null; n.keptId = 0;
+        for (Task g : gs) if (g != n) g.host = n;
+        Wnd r = n.root;
+        if (r != null) {
+            A3.log("WIN " + r.id + " gets a toplevel: the activity below is gone");
+            r.role = TOPLEVEL;
+            r.title = title(r);
+            Win.nToplevel(r.id, r.title, appId(r), 160, 120);
+            r.created = true;
+            linkTask(r);
+            place(r);
+            bind(r);
+        }
+        for (Task g : gs) showLayers(g);
+        resizeTask(n);
     }
 
     static Task toastTask() {
@@ -377,7 +474,7 @@ final class WindowLayer {
         // the toplevel is the task: an activity window (WindowLayout does not fit a TYPE_BASE_APPLICATION window of a
         // multi-window task to the display frame) cannot be larger than it, as a freeform task's surface crops it; a
         // floating (dialog-themed) activity whose wrap_content measure exceeded the task is laid out within the task
-        if (w.role == TOPLEVEL && !bounds.contains(f.frame)) {
+        if (w == t.root && !bounds.contains(f.frame)) {
             Rect was = new Rect(f.frame);
             if (f.frame.intersect(bounds)) { f.parentFrame.intersect(bounds); f.displayFrame.intersect(bounds); }
             if (!was.equals(f.frame)) A3.log("WIN " + w.id + " frame " + was.toShortString() + " beyond task " + bounds.toShortString() + ": " + f.frame.toShortString());
@@ -399,24 +496,33 @@ final class WindowLayer {
         Task t = w.task;
         Rect in = w.attrs.surfaceInsets;   // the surface lies around the frame by these (WindowState.updateSurfacePosition): a shadow
         if (w.role == LAYER) {
-            Wnd root = t.root;
-            if (root == null) { A3.log("WIN " + w.name() + " visible before its activity window: placed when that is added"); return; }
+            Wnd root = t.top().root;
+            int top = t.topId();
+            if (top == 0) { A3.log("WIN " + w.name() + " visible before its activity window: placed when that is added"); return; }
             boolean modal = (w.attrs.flags & (LayoutParams.FLAG_NOT_TOUCH_MODAL | LayoutParams.FLAG_NOT_TOUCHABLE)) == 0;
             if (modal) {
                 if (w.dimId == 0) { w.dimId = nextId++; byDim.put(w.dimId, w); }
-                int a = (w.attrs.flags & LayoutParams.FLAG_DIM_BEHIND) != 0 ? Math.round(w.attrs.dimAmount * 255) : 0;
-                Win.nSolid(w.dimId, root.id, a << 24, 0, 0, t.logical(root.frame.width()), t.logical(root.frame.height()));
+                dim(t);
             }
-            int x = t.logical(w.frame.left - in.left - root.frame.left), y = t.logical(w.frame.top - in.top - root.frame.top);
+            Rect rf = root != null ? root.frame : t.bounds();
+            int x = t.logical(w.frame.left - in.left - rf.left), y = t.logical(w.frame.top - in.top - rf.top);
             if (!w.created) {
-                Win.nSub(w.id, root.id, x, y); w.created = true;
+                Win.nSub(w.id, top, x, y); w.created = true;
+                ArrayList<Wnd> all = stack(t);   // new ones are on top; not over windows that are over it (an activity's dialog shown before its own window)
+                for (int i = all.indexOf(w) + 1; i < all.size(); i++) {
+                    Wnd n = all.get(i);
+                    if (n.role != LAYER || !n.created) continue;
+                    Win.nSubBelow(w.id, n.dimId != 0 ? n.dimId : n.id, top);
+                    if (w.dimId != 0) Win.nSubBelow(w.dimId, w.id, top);
+                    break;
+                }
                 if ((w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) != 0) Win.nNoInput(w.id);   // touches pass through (toast)
                 A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (in.left > 0 ? " insets " + in.left : "") + (modal ? ", modal layer " + w.dimId : ""));
             }
-            else Win.nSubPos(w.id, root.id, x, y);
+            else Win.nSubPos(w.id, top, x, y);
         } else if (w.role == POPUP) {
             Wnd p = w.parent;
-            while (p.role == LAYER) p = p.task.root;     // xdg_popup parents are xdg_surfaces: a dialog's popup hangs on its toplevel
+            if (p.role == LAYER) p = p.task.top().root;     // xdg_popup parents are xdg_surfaces: a dialog's popup hangs on its toplevel
             int lw = Math.max(1, t.logical(w.frame.width())), lh = Math.max(1, t.logical(w.frame.height()));
             int plw = Math.max(1, t.logical(p.frame.width())), plh = Math.max(1, t.logical(p.frame.height()));
             int x = Math.min(Math.max(0, t.logical(w.frame.left - p.frame.left)), plw - 1);   // anchor must touch the parent geometry
@@ -431,9 +537,23 @@ final class WindowLayer {
         if (w.created && (w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) == 0) Win.nInsets(w.id, in.left, in.top, in.right, in.bottom, t.scale120);
     }
 
+    /** The modal layers in the toplevel, the dim below the topmost window that asks for it (Dimmer: one for all of them). */
+    static void dim(Task t) {
+        Wnd d = null, root = t.top().root;
+        for (Wnd w : stack(t)) if (w.dimId != 0 && (w.attrs.flags & LayoutParams.FLAG_DIM_BEHIND) != 0) d = w;
+        Rect rf = root != null ? root.frame : t.bounds();
+        for (Wnd w : stack(t))
+            if (w.dimId != 0) Win.nSolid(w.dimId, t.topId(), w == d ? Math.round(w.attrs.dimAmount * 255) << 24 : 0, 0, 0, t.logical(rf.width()), t.logical(rf.height()));
+    }
+    static void undim(Wnd w) {
+        if (w.dimId == 0) return;
+        Win.nDestroy(w.dimId); byDim.remove(w.dimId); w.dimId = 0;
+        dim(w.task);
+    }
+
     static void hide(Wnd w) {
         if (w.role == TOPLEVEL || !w.created) return;
-        if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); w.dimId = 0; }
+        undim(w);
         unbind(w);
         Win.nDestroy(w.id);
         if (w.sc != null) { w.sc.release(); w.sc = null; }   // shown again: a new one, as from WMS
@@ -483,16 +603,21 @@ final class WindowLayer {
         A3.log("WIN remove " + w.name() + " frames=" + w.frames);
         BrokerWindows.report(w, true);
         byId.remove(w.id);
-        if (w.dimId != 0) { Win.nDestroy(w.dimId); byDim.remove(w.dimId); }
+        undim(w);
         // an activity relaunched without its window (relaunch): the desktop window (task) stays for its next window
-        boolean keep = w.role == TOPLEVEL && w.task.keptId == w.id;
+        boolean root = w == w.task.root, keep = root && w.task.keptId == w.id;
         unbind(w);
         if (w.sc != null) { w.sc.release(); w.sc = null; }
         if (w.input != null) w.input.dispose();
-        if (w.created && !keep) Win.nDestroy(w.id);
         w.task.stack.remove(w);
-        if (keep) w.task.root = null;
-        else if (w.role == TOPLEVEL) { taskById.remove(w.task.id); if (w.task.token != null) taskByToken.remove(w.task.token); if (top == w.task) top = null; }
+        if (root) w.task.root = null;
+        if (root && !keep) {
+            taskById.remove(w.task.id);
+            if (w.task.token != null) taskByToken.remove(w.task.token);
+            if (top == w.task) top = w.task.host;
+            rehost(w.task);
+        }
+        if (w.created && !(keep && w.role == TOPLEVEL)) Win.nDestroy(w.id);
         if (focused == w) focused = null;
         refocus();
     }
@@ -573,7 +698,8 @@ final class WindowLayer {
             if (h != null) taskWindowCall(acc, TASK_WINDOW_SET, token, h);
         } catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN " + w.id + " task link: " + e); }   // stand-in services (no broker)
     }
-    static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1;   // as broker Am.Acc
+    static final int TASK_WINDOW_SET = IBinder.LAST_CALL_TRANSACTION, TASK_WINDOW_PARENT = IBinder.LAST_CALL_TRANSACTION - 1,
+            TASK_BELOW = IBinder.LAST_CALL_TRANSACTION - 2;   // as broker Am.Acc
     static String taskWindowCall(IBinder acc, int code, IBinder token, String handle) throws android.os.RemoteException {
         android.os.Parcel d = android.os.Parcel.obtain(acc), r = android.os.Parcel.obtain(acc);   // RPC binder: parcels made for that binder
         try {
@@ -588,7 +714,9 @@ final class WindowLayer {
      *  -> scheduleEnterAnimationComplete; Activity.onEnterAnimationComplete). The desktop has no transition animations,
      *  so that is the first frame of its toplevel (PermissionController ignores touches until then: tap jacking). */
     static void enterAnimationComplete(Wnd w) {
-        if (w.role != TOPLEVEL || w.task.token == null || !Apps.isActivity(w.task.token)) return;
+        // (a translucent activity with nothing but a dialog has no frame of its own)
+        boolean of = w == w.task.root || (w.task.host != null && w.task.root != null && w.task.root.frame.isEmpty());
+        if (!of || w.task.token == null || !Apps.isActivity(w.task.token)) return;
         try { ((android.app.IApplicationThread) android.app.ActivityThread.currentActivityThread().getApplicationThread()).scheduleEnterAnimationComplete(w.task.token); }
         catch (android.os.RemoteException e) { throw new RuntimeException(e); }
     }
@@ -634,13 +762,17 @@ final class WindowLayer {
     /** New task bounds/density: every window of the task gets IWindow.resized (as WMS after a task resize), unless the
      *  task's activity is relaunched for it (ATMS: ActivityRecord.ensureActivityConfiguration). */
     static void resizeTask(Task t) {
+        resizeOne(t);
+        for (Task g : guests(t)) { follow(g); resizeOne(g); }
+        dim(t);
+    }
+    static void resizeOne(Task t) {
         if (relaunchIfNeeded(t)) return;
         for (Wnd w : new ArrayList<>(t.stack)) {
             WindowRelayoutResult r = new WindowRelayoutResult();
             fill(w, r);
             try { w.client.resized(r, false, true, 0, false, false); }
             catch (android.os.RemoteException e) { throw new RuntimeException(e); }
-            if (w.dimId != 0) Win.nSolid(w.dimId, t.root.id, (w.attrs.flags & LayoutParams.FLAG_DIM_BEHIND) != 0 ? Math.round(w.attrs.dimAmount * 255) << 24 : 0, 0, 0, t.lw, t.lh);
         }
     }
 
@@ -689,13 +821,17 @@ final class WindowLayer {
     static void close(int id) {
         Task t = taskOfSurface(id);
         A3.log("WIN " + id + " close requested by the desktop");
-        if (t != null && t.token != null && Apps.isActivity(t.token)) Apps.finish(t.token);
+        if (t == null) return;
+        ArrayList<Task> all = guests(t);
+        all.add(0, t);
+        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).token != null && Apps.isActivity(all.get(i).token)) Apps.finish(all.get(i).token);
     }
 
     // ---------------------------------------------------------------- focus
     static void focus(int id, boolean has) {
         if (has) focusSurface = id; else if (focusSurface == id) focusSurface = -1;
         Task ft = has ? taskOfSurface(id) : null;
+        if (ft != null) for (Task g : guests(ft)) ft = g;   // the topmost activity in it
         if (ft != null && ft.token != null) top = ft;
         refocus();
     }
@@ -705,7 +841,7 @@ final class WindowLayer {
         Wnd n = null, s = byId.get(focusSurface);
         if (s != null && s.role == POPUP) n = s;
         else if (s != null) {
-            for (Wnd w : s.task.stack)
+            for (Wnd w : stack(s.task))
                 if (w.visible && w.role != POPUP && (w.attrs.flags & LayoutParams.FLAG_NOT_FOCUSABLE) == 0) n = w;
         }
         BrokerInput.focus(n != null);
@@ -727,7 +863,8 @@ final class WindowLayer {
         Wnd w; float wx, wy;
         if (byDim.containsKey(id)) {   // modal layer: the dialog gets the touch, outside its bounds (Window.shouldCloseOnTouch)
             w = byDim.get(id);
-            Rect r = w.task.root != null ? w.task.root.frame : w.task.bounds();
+            Wnd root = w.task.top().root;
+            Rect r = root != null ? root.frame : w.task.bounds();
             wx = x * w.task.scale120 / 120f + r.left - w.frame.left; wy = y * w.task.scale120 / 120f + r.top - w.frame.top;
         } else {
             w = byId.get(id);
