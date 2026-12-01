@@ -58,7 +58,10 @@ import java.util.concurrent.Executors;
 public class MainActivity extends AppCompatActivity {
     private static final int SORT_NAME = 0, SORT_STARTED = 1, SORT_INSTALLED = 2, SORT_SIZE = 3;
 
-    final ExecutorService work = Executors.newSingleThreadExecutor();
+    // of the process, not of one activity: it is relaunched (another density, language ...) while work runs, and the work
+    // begun before ends after that
+    static final ExecutorService work = Executors.newSingleThreadExecutor();
+    private static MainActivity shown;  // the newest
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
     private Boolean background;         // the services are kept ready; null: not here, or not known yet
@@ -73,8 +76,8 @@ public class MainActivity extends AppCompatActivity {
     private String selected;
     private android.content.SharedPreferences remembered;    // what the window remembers: sort order and selected app
     private OnBackPressedCallback closeDetail;
-    private final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
-    private File setupDir;      // the downloaded setup APKs while they are installed
+    private static final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
+    private static File setupDir;      // the downloaded setup APKs while they are installed
 
     private final ActivityResultLauncher<String[]> pick =
             registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), this::install);
@@ -111,6 +114,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle state) {
         EdgeToEdge.enable(this);   // status and navigation bar icons follow light/dark
         super.onCreate(state);
+        shown = this;
         remembered = getSharedPreferences("window-state", MODE_PRIVATE);
         sort = Math.max(0, Math.min(SORT_SIZE, remembered.getInt("sort", SORT_NAME)));
         selected = state != null ? state.getString("selected") : remembered.getString("selected", null);
@@ -228,7 +232,7 @@ public class MainActivity extends AppCompatActivity {
         unregisterReceiver(installStatus);
         unregisterReceiver(packages);
         unregisterReceiver(appEnded);
-        work.shutdown();
+        if (shown == this) shown = null;
         super.onDestroy();
     }
 
@@ -237,6 +241,7 @@ public class MainActivity extends AppCompatActivity {
             List<Apps.App> apps = Apps.load(this);
             Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
+                if (isDestroyed()) return;
                 background = kept;
                 all = apps;
                 loaded = true;
@@ -573,7 +578,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void message(String text) {
-        Snackbar.make(panes, text, Snackbar.LENGTH_LONG).show();
+        if (shown != null) Snackbar.make(shown.panes, text, Snackbar.LENGTH_LONG).show();
     }
 
     private final class Adapter extends RecyclerView.Adapter<Adapter.Row> {
