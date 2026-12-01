@@ -7,6 +7,7 @@
 // All Wayland objects of this file are on an event queue of their own, dispatched under mu.
 #define _GNU_SOURCE
 #include "vsync.h"
+#include "wlcomp.h"
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -40,11 +41,12 @@ static int32_t wake_main = -1, efd = -1, latency = 1;
 static int64_t phase, period = 16666667, last_ts, kick_until;
 static int32_t stats[3];
 
-static int64_t now_ns(void) {
+int64_t vsync_now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
+#define now_ns vsync_now
 static void wake(int32_t fd) { uint64_t one = 1; if (fd >= 0 && write(fd, &one, sizeof one) < 0) return; }
 static int64_t grid_floor(int64_t t) { int64_t d = (t - phase) % period; return t - (d < 0 ? d + period : d); }
 
@@ -102,6 +104,8 @@ static void ask_frame(struct surf *x, int64_t ts) {
 // what came for the queue; block_until: waits for it (or for wake_fd) until then
 static void drain(int64_t block_until, int32_t wake_fd) {
     if (!dpy) return;
+    // the composer's thread reads what comes for all queues (and reading together with it would wait for it)
+    if (!block_until && wlcomp_reads()) { wl_display_dispatch_queue_pending(dpy, queue); return; }
     while (wl_display_prepare_read_queue(dpy, queue) != 0) wl_display_dispatch_queue_pending(dpy, queue);
     if (block_until) wl_display_flush(dpy);
     pthread_mutex_unlock(&mu);

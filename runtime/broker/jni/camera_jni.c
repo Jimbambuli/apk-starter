@@ -396,13 +396,12 @@ static jbyteArray pwJpeg(JNIEnv *e, jclass k, jlong h, jint w, jint hh, jint qua
     return a;
 }
 
-#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* vendor/weg-c/gpu */
-/* a Surface with a native EGL window (SurfaceView on the GPU path): the provider draws it with GL */
+/* a Surface of a layer (SurfaceView on the GPU path): the provider draws it with GL */
 static jboolean pwIsEglWindow(JNIEnv *e, jclass k, jobject surface) {
     (void)k;
     ANativeWindow *w = anw_of(e, surface);
-    void *out = NULL;
-    jboolean r = w && w->perform && w->perform(w, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &out) == 0 && out != NULL;
+    uint64_t usage = 0;
+    jboolean r = w && w->perform && native_window_get_consumer_usage(w, &usage) == 0 && (usage & 0x800 /* GRALLOC_USAGE_HW_COMPOSER */) && access("/dev/dri", F_OK) == 0;
     anw_put(w);
     return r;
 }

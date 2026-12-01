@@ -41,21 +41,28 @@ android.graphics.cts.ImageDecoderTest#testTargetSize
 android.graphics.cts.ImageDecoderTest#testUpscale
 android.graphics.cts.ImageDecoderTest#testUris
 
-[Surfaces, input channels and screen captures between processes (F2d)]
-android.graphics.cts.ANativeWindowTest#testReadFromParcel
-android.graphics.cts.ANativeWindowTest#testWriteToParcel
-android.view.surfacecontrol.cts.AInputTransferTokenTest#testAInputTransferToken_fromToJava
+[what the colors of a layer mean: the composer hands buffers to the desktop as they are (no lookup tables, tone mapping, P3)]
+android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_1DLut
+android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_3DLut
+android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_twoLuts
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setDataSpace_display_p3
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setLuts_1DLut_withCIEy
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setLuts_1DLut_withCYAN
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setLuts_1DLut_withDKGRAY
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setLuts_twoLuts
 android.view.cts.TextureViewTest#testSDRFromSurfaceViewAndTextureView
 
-[PixelCopy from a window: hwui draws its frames with EGL on the wl_surface, they are not in a queue of AOSP's (F2d)]
-android.view.cts.TextureViewTest#testCropRect
-android.view.cts.TextureViewTest#testFirstFrames
-android.view.cts.TextureViewTest#testRotateScale
-android.view.cts.TextureViewTest#testSamplingWithTransform
-android.view.cts.TextureViewTest#testTransformScale
+[the time of a present fence: the desktop gives none]
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setDesiredPresentTime_100ms
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setDesiredPresentTime_30ms
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setDesiredPresentTime_now
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setFrameTimeline_nonPreferredIndex
+android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setFrameTimeline_preferredIndex
 
 [the test's setup wants shell commands (UiAutomation), which our instrumentation has not]
 loading:android.view.cts.PixelCopyTest
+loading:android.view.surfacecontrol.cts.AttachedSurfaceControlTest
+loading:android.view.surfacecontrol.cts.SurfaceViewSyncTest
 
 [what the desktop's Vulkan driver has (VK_KHR_performance_query); features android.hardware.vulkan.* are not declared]
 android.graphics.cts.VulkanFeaturesTest#testVulkanBlockedExtensions
@@ -64,9 +71,6 @@ android.graphics.cts.VulkanFeaturesTest#testVulkanHardwareFeatures
 [the camera from native code: libcamera2ndk (F2f)]
 android.graphics.cts.CameraGpuTest#testCameraImageCaptureAndRendering
 android.media.misc.cts.NativeImageReaderTest#testTakePictures
-
-[native code that polls the main thread's looper itself: the window layer's descriptor is watched from Java (MessageQueue needs its own poll)]
-android.view.surfacecontrol.cts.ChoreographerNativeTest#testRefreshRateCallbackMixedWithFrameCallbacks
 
 [a system file only SELinux hides from apps on Android]
 android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable

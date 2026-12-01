@@ -1,5 +1,5 @@
 /*
- * Video output to an app Surface: an EGL window of libwegc_gl (a SurfaceView's wl_subsurface, or the BufferQueue of a
+ * Video output to an app Surface: an EGL window of libwegc_gl (a SurfaceView's BLASTBufferQueue, or the BufferQueue of a
  * SurfaceTexture, whose buffers then have the picture's size and the presentation time as timestamp). A renderer thread owns an EGL context on the window layer's
  * wl_display and draws each frame with GLES 3:
  *   VAAPI frames: vaExportSurfaceHandle (DRM PRIME, separate layers) -> EGLImages (EGL_EXT_image_dma_buf_import,
@@ -30,7 +30,6 @@
 #include <va/va_drmcommon.h>
 #include <system/window.h>
 
-#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* vendor/weg-c/gpu */
 
 static int64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 
@@ -60,16 +59,16 @@ void window_wait(void *anw) {
 /* the calls on the surface go through libwegc_gl (loaded with libandroid_runtime): it knows Android's windows */
 static struct {
     __typeof__(eglCreateWindowSurface) *create; __typeof__(eglDestroySurface) *destroy; __typeof__(eglMakeCurrent) *current;
-    __typeof__(eglReleaseThread) *release; __typeof__(eglQuerySurface) *query; __typeof__(eglSwapBuffers) *swap;
+    __typeof__(eglReleaseThread) *release; __typeof__(eglGetDisplay) *display; __typeof__(eglSwapInterval) *interval; __typeof__(eglQuerySurface) *query; __typeof__(eglSwapBuffers) *swap;
     PFNEGLPRESENTATIONTIMEANDROIDPROC time;
 } wgl;
 static int wgl_load(void) {
     void *l = dlopen("libwegc_gl.so", RTLD_NOW | RTLD_NOLOAD);
     if (!l) return -1;
     wgl.create = dlsym(l, "eglCreateWindowSurface"); wgl.destroy = dlsym(l, "eglDestroySurface"); wgl.current = dlsym(l, "eglMakeCurrent");
-    wgl.release = dlsym(l, "eglReleaseThread"); wgl.query = dlsym(l, "eglQuerySurface"); wgl.swap = dlsym(l, "eglSwapBuffers");
+    wgl.release = dlsym(l, "eglReleaseThread"); wgl.display = dlsym(l, "eglGetDisplay"); wgl.interval = dlsym(l, "eglSwapInterval"); wgl.query = dlsym(l, "eglQuerySurface"); wgl.swap = dlsym(l, "eglSwapBuffers");
     wgl.time = (PFNEGLPRESENTATIONTIMEANDROIDPROC)dlsym(l, "eglPresentationTimeANDROID");
-    return wgl.create && wgl.destroy && wgl.current && wgl.release && wgl.query && wgl.swap && wgl.time ? 0 : -1;
+    return wgl.create && wgl.destroy && wgl.current && wgl.release && wgl.display && wgl.interval && wgl.query && wgl.swap && wgl.time ? 0 : -1;
 }
 #define RQ 4
 typedef struct { AVFrame *f; int64_t t; } Item;
@@ -100,12 +99,7 @@ static GLuint shader(GLenum t, const char *s) {
     return h;
 }
 static int gl_setup(Renderer *r) {
-    void *wlwin = dlopen("libwlwin.so", RTLD_NOW | RTLD_NOLOAD);
-    void *(*display)(void) = wlwin ? (void *(*)(void))dlsym(wlwin, "wlwin_display") : NULL;
-    void *wd = display ? display() : NULL;
-    if (!wd) { MLOG("renderer: no window layer display"); return -1; }
-    PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
-    r->dpy = gpd ? gpd(EGL_PLATFORM_WAYLAND_KHR, wd, NULL) : EGL_NO_DISPLAY;
+    r->dpy = wgl.display(EGL_DEFAULT_DISPLAY);   /* the window layer's */
     if (r->dpy == EGL_NO_DISPLAY || !eglInitialize(r->dpy, NULL, NULL)) { MLOG("renderer: eglInitialize failed"); return -1; }
     eglBindAPI(EGL_OPENGL_ES_API);
     const EGLint ca[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
@@ -118,7 +112,7 @@ static int gl_setup(Renderer *r) {
     if (r->ctx == EGL_NO_CONTEXT || r->surf == EGL_NO_SURFACE || !wgl.current(r->dpy, r->surf, r->surf, r->ctx)) {
         MLOG("renderer: EGL surface/context failed 0x%x", eglGetError()); return -1;
     }
-    eglSwapInterval(r->dpy, 0);   /* paced by presentation times; interval 1 waits for frame callbacks (see Gpu.java) */
+    wgl.interval(r->dpy, 0);   /* paced by presentation times */
     r->create_image = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
     r->destroy_image = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
     r->target_tex = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
@@ -299,11 +293,11 @@ static void *rn_run(void *u) {
 }
 
 Renderer *rn_open(void *anw) {
-    ANativeWindow *w = anw; void *ew = NULL;
+    ANativeWindow *w = anw; uint64_t usage = 0;
     if (!w || !w->perform || wgl_load() != 0) return NULL;
-    w->perform(w, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &ew);
+    native_window_get_consumer_usage(w, &usage);
     Renderer *r = calloc(1, sizeof *r);
-    r->anw = anw; r->queue = !ew; r->dpy = EGL_NO_DISPLAY; r->ctx = EGL_NO_CONTEXT; r->surf = EGL_NO_SURFACE;
+    r->anw = anw; r->queue = !(usage & 0x800 /* GRALLOC_USAGE_HW_COMPOSER */); r->dpy = EGL_NO_DISPLAY; r->ctx = EGL_NO_CONTEXT; r->surf = EGL_NO_SURFACE;
     pthread_mutex_init(&r->m, NULL); pthread_cond_init(&r->cv, NULL);
     pthread_create(&r->th, NULL, rn_run, r);
     pthread_mutex_lock(&r->m);

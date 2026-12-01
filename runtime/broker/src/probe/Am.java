@@ -1118,6 +1118,8 @@ final class Am {
         public boolean willActivityBeVisible(IBinder token) { return true; }
         // one task per started activity, all on display 0 (window placement: step 3 / the desktop)
         public boolean isTopOfTask(IBinder token) { return true; }
+        /** There is no keyguard (the desktop has its own lock screen, where no window of ours is seen): not locked. */
+        public void dismissKeyguard(IBinder token, com.android.internal.policy.IKeyguardDismissCallback cb, CharSequence message) throws RemoteException { if (cb != null) cb.onDismissSucceeded(); }
         public int getDisplayId(IBinder token) { return android.view.Display.DEFAULT_DISPLAY; }
         /** Kept per activity as ActivityRecord does; a desktop window is resizable and never rotates, so it only reads back
          *  (as for an activity in a freeform window). */

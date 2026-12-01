@@ -5,22 +5,16 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 
 /**
- * Natives of framework classes that the host libandroid_runtime does not register, because their native side is a
- * system service that does not exist here (SurfaceFlinger: SurfaceControl, BLASTBufferQueue; InputFlinger:
- * InputChannel, InputEventReceiver; ...). Every native method gets a default answer by its return type (0, false,
- * null, void); handles (create/copy/read/init) get fresh non-zero values and *Finalizer a no-op free function, as
- * NativeAllocationRegistry requires. What the window layer must really answer is registered on top (wlwin.c
- * nRegisterSpecial: BLASTBufferQueue surface/update/sync).
+ * Natives of framework classes that the host libandroid_runtime does not register, because what is behind them does not
+ * exist here (tracing, graphics driver selection, ...). Every native method gets a default answer by its return type (0,
+ * false, null, void); handles (create/copy/read/init) get fresh non-zero values and *Finalizer a no-op free function, as
+ * NativeAllocationRegistry requires.
  */
 final class Natives {
     static final String[] CLASSES = {
-        "android.view.SurfaceControl", "android.graphics.BLASTBufferQueue", "android.view.InputChannel",
-        "android.view.InputEventReceiver", "com.android.internal.os.ClassLoaderFactory", "android.view.SurfaceSession",
-        "android.window.ScreenCapture", "android.view.InputMonitor", "android.view.SurfaceControlRegistry",
-        "android.os.GraphicsEnvironment", "android.app.ActivityThread",
-        "android.view.CompositionSamplingListener", "android.view.SurfaceControlHdrLayerInfoListener",
-        "android.view.TunnelModeEnabledListener", "android.window.TaskFpsCallback",
-        "android.hardware.OverlayProperties",   // SurfaceFlinger's overlay support: none (default object)
+        "com.android.internal.os.ClassLoaderFactory",
+        "android.view.InputMonitor", "android.view.SurfaceControlRegistry",
+        "android.os.GraphicsEnvironment", "android.app.ActivityThread", "android.window.TaskFpsCallback",
         // Perfetto SDK tracing (android_os_PerfettoTrace*.cpp, not in the host libandroid_runtime): no tracing backend, so
         // every category is disabled (native_is_enabled false) and the event builders stay no-ops; with nested classes
         "android.os.PerfettoTrace", "android.os.PerfettoTrackEventExtra",
@@ -69,7 +63,6 @@ final class Natives {
             total += ok;
             sum.append(' ').append(cn.substring(cn.lastIndexOf('.') + 1)).append('=').append(ok);
         }
-        int sp = Win.nRegisterSpecial();
-        A3.log("NATIVES defaults " + total + ":" + sum + "; BLASTBufferQueue special " + (sp == 0 ? "ok" : "FAILED"));
+        A3.log("NATIVES defaults " + total + ":" + sum);
     }
 }

@@ -53,7 +53,7 @@ static const wegc_buffer *buffer_of(const AHardwareBuffer *b, int *fd)
 {
 	const native_handle_t *h = ahb_ok() && b ? ahb.handle(b) : NULL;
 	const wegc_buffer *w = wegc_buffer_of(h);
-	if (!w || !w->dmabuf) return NULL;
+	if (!w || !w->dmabuf || w->modifier) return NULL;
 	*fd = wegc_buffer_fd(h);
 	return w;
 }

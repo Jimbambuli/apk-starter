@@ -3,7 +3,7 @@ DEPS=""; [ $ARCH = x86_64 ] && DEPS="bionic aosp"   # libdl_bio for the native b
 MESON_ARGS="-Djdk_include=$JDK/include"
 [ $ARCH = x86_64 ] || MESON_ARGS="$MESON_ARGS --cross-file $BUILD/sysroot-$ARCH.ini --cross-file $R/cross/$ARCH.ini"
 keytext() {
-  hashfiles native aosp/vendor/weg-c/gralloc/include; [ $ARCH = x86_64 ] || { hashfiles cross; echo "sysroot $SYSROOT_ID"; }
+  hashfiles native aosp/vendor/weg-c/gralloc/include aosp/vendor/weg-c/composer/include; [ $ARCH = x86_64 ] || { hashfiles cross; echo "sysroot $SYSROOT_ID"; }
   echo "args $MESON_ARGS" | sed "s|$C|C|g"
   cc --version | head -1; clang --version | head -1; meson --version; ninja --version; wayland-scanner --version 2>&1
   pkg-config --modversion wayland-client xkbcommon wayland-protocols vulkan; head -2 $JDK/release
