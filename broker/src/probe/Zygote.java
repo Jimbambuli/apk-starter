@@ -217,6 +217,7 @@ final class Zygote {
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");
+        pb.environment().put("WEGC_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
         // sound through its own socket (Pulse)
         String pulse = Pulse.start(pkg.uid, z.pulse);
         if (pulse != null) pb.environment().put("WEGC_APP_PULSE", pulse); else pb.environment().remove("WEGC_APP_PULSE");

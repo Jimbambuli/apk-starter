@@ -1,5 +1,5 @@
 // JNI_OnLoad of libprobe_d_rt: AndroidRuntime start like probe a2's loader (callback probe.D.setSystemProperties()),
-// android.os.Trace / DisplayEventReceiver stand-ins as in a2, plus probe.Rpc natives:
+// DisplayEventReceiver stand-ins as in a2, plus probe.Rpc natives:
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
@@ -35,29 +35,6 @@ using namespace android;
 
 namespace {
 jclass gProbe;
-
-void tBool(JNIEnv*, jclass, jboolean) {}
-void tCounter(JNIEnv*, jclass, jlong, jstring, jlong) {}
-void tName(JNIEnv*, jclass, jlong, jstring) {}
-void tNameInt(JNIEnv*, jclass, jlong, jstring, jint) {}
-void tNameNameInt(JNIEnv*, jclass, jlong, jstring, jstring, jint) {}
-void tNameName(JNIEnv*, jclass, jlong, jstring, jstring) {}
-jboolean tIsTagEnabled(jlong) { return JNI_FALSE; }
-void tEnd(jlong) {}
-const JNINativeMethod gTrace[] = {
-        {"nativeSetAppTracingAllowed", "(Z)V", (void*)tBool},
-        {"nativeSetTracingEnabled", "(Z)V", (void*)tBool},
-        {"nativeTraceCounter", "(JLjava/lang/String;J)V", (void*)tCounter},
-        {"nativeTraceBegin", "(JLjava/lang/String;)V", (void*)tName},
-        {"nativeAsyncTraceBegin", "(JLjava/lang/String;I)V", (void*)tNameInt},
-        {"nativeAsyncTraceEnd", "(JLjava/lang/String;I)V", (void*)tNameInt},
-        {"nativeAsyncTraceForTrackBegin", "(JLjava/lang/String;Ljava/lang/String;I)V", (void*)tNameNameInt},
-        {"nativeAsyncTraceForTrackEnd", "(JLjava/lang/String;I)V", (void*)tNameInt},
-        {"nativeInstant", "(JLjava/lang/String;)V", (void*)tName},
-        {"nativeInstantForTrack", "(JLjava/lang/String;Ljava/lang/String;)V", (void*)tNameName},
-        {"nativeIsTagEnabled", "(J)Z", (void*)tIsTagEnabled},
-        {"nativeTraceEnd", "(J)V", (void*)tEnd},
-};
 
 class ProbeRuntime : public AndroidRuntime {
 public:
@@ -177,7 +154,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     ProbeRuntime runtime;
     runtime.onVmCreated(env);
     runtime.start("ProbeRuntime", args, false);
-    if (env->RegisterNatives(env->FindClass("android/os/Trace"), gTrace, 12) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("android/view/DisplayEventReceiver"), gDisplayEventReceiver, 4) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, 3) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
