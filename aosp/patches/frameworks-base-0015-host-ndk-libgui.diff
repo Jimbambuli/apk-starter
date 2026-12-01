@@ -473,10 +473,10 @@ index b560edf31..059de9edd 100644
  
  AndroidRuntime::AndroidRuntime(char* argBlockStart, const size_t argBlockLength)
 diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
-index 56b270760..160d94591 100644
+index 56b270760..8b3a67852 100644
 --- a/core/jni/platform/linux/libandroid_runtime_export.txt
 +++ b/core/jni/platform/linux/libandroid_runtime_export.txt
-@@ -23,13 +23,53 @@
+@@ -23,13 +23,55 @@
      ALooper_*;
      AAsset*;
      AConfiguration_*;
@@ -528,6 +528,8 @@ index 56b270760..160d94591 100644
 +    AHardwareBuffer_*;
 +    AImage_*;
 +    AImageReader_*;
++    AMediaFormat_*;
++    AMEDIAFORMAT_KEY_*;
 +    sync_*;
      # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
      _ZN7android10uirenderer*WebViewFunctor_*;
