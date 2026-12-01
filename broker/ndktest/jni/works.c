@@ -198,6 +198,37 @@ static const char *rest(void)
 	return out;
 }
 
+/* performance hints and headroom: there, and not supported; an input transfer token from Java and back */
+static const char *hints(JNIEnv *e, jobject token)
+{
+	F("libandroid.so", void *, APerformanceHint_getManager, void);
+	F("libandroid.so", void *, APerformanceHint_createSession, void *, const int32_t *, size_t, int64_t);
+	F("libandroid.so", int64_t, APerformanceHint_getPreferredUpdateRateNanos, void *);
+	F("libandroid.so", int, ASystemHealth_getCpuHeadroom, const void *, float *);
+	F("libandroid.so", int, ASystemHealth_getGpuHeadroomMinIntervalMillis, int64_t *);
+	F("libandroid.so", void *, ACpuHeadroomParams_create, void);
+	F("libandroid.so", void, ACpuHeadroomParams_setCalculationWindowMillis, void *, int);
+	F("libandroid.so", int, ACpuHeadroomParams_getCalculationWindowMillis, void *);
+	F("libandroid.so", void, ACpuHeadroomParams_destroy, void *);
+	F("libandroid.so", void *, AInputTransferToken_fromJava, JNIEnv *, jobject);
+	F("libandroid.so", jobject, AInputTransferToken_toJava, JNIEnv *, const void *);
+	F("libandroid.so", void, AInputTransferToken_release, void *);
+	int32_t tid = gettid();
+	float f = 0;
+	int64_t ms = 0;
+	void *m = APerformanceHint_getManager(), *p = ACpuHeadroomParams_create(), *t = AInputTransferToken_fromJava(e, token);
+	int w = ACpuHeadroomParams_getCalculationWindowMillis(p);
+	ACpuHeadroomParams_setCalculationWindowMillis(p, 500);
+	jobject back = AInputTransferToken_toJava(e, t);
+	jboolean same = (*e)->CallBooleanMethod(e, token, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, token), "equals", "(Ljava/lang/Object;)Z"), back);
+	snprintf(out, sizeof out, "manager %d session %s rate %lld headroom %d %d window %d %d token %d", m != NULL, APerformanceHint_createSession(m, &tid, 1, 16666667) ? "?" : "null",
+		 (long long)APerformanceHint_getPreferredUpdateRateNanos(m), ASystemHealth_getCpuHeadroom(p, &f), ASystemHealth_getGpuHeadroomMinIntervalMillis(&ms), w,
+		 ACpuHeadroomParams_getCalculationWindowMillis(p), same);
+	ACpuHeadroomParams_destroy(p);
+	AInputTransferToken_release(t);
+	return out;
+}
+
 JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jclass c, jstring what, jobject a, jobject b)
 {
 	const char *w = (*e)->GetStringUTFChars(e, what, NULL), *r = "?";
@@ -209,6 +240,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jcl
 	else if (!strcmp(w, "input")) r = input(e, a, b);
 	else if (!strcmp(w, "rest")) r = rest();
 	else if (!strcmp(w, "signals")) r = signals();
+	else if (!strcmp(w, "hints")) r = hints(e, a);
 	(*e)->ReleaseStringUTFChars(e, what, w);
 	return (*e)->NewStringUTF(e, r);
 }
@@ -239,4 +271,42 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_mappedWritable(JNIEnv *e, 
 	else if (w >= 0 && mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, w, 0) != MAP_FAILED) r = "REOPENED AND MAPPED";
 	(*e)->ReleaseStringUTFChars(e, file, f);
 	return (*e)->NewStringUTF(e, r);
+}
+
+/* AChoreographer on this thread's looper: frame time and wake-up of n frames, then the period of its refresh rate callback */
+#include <time.h>
+static int64_t vsyncs[2000];
+static int32_t vsyncN, vsyncMax;
+static int64_t vsyncPeriod;
+static void (*postFrame)(void *, void (*)(int64_t, void *), void *);
+static void on_frame(int64_t t, void *chor)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	vsyncs[2 * vsyncN] = t;
+	vsyncs[2 * vsyncN + 1] = now.tv_sec * 1000000000LL + now.tv_nsec;
+	if (++vsyncN < vsyncMax)
+		postFrame(chor, on_frame, chor);
+}
+static void on_rate(int64_t period, void *d) { vsyncPeriod = period; }
+JNIEXPORT jlongArray JNICALL Java_org_wegc_ndktest_Vsync_frames(JNIEnv *e, jclass c, jint n)
+{
+	void *lib = dlopen("libandroid.so", RTLD_NOW);
+	void *(*prepare)(int) = (void *(*)(int))dlsym(lib, "ALooper_prepare");
+	int (*poll)(int, int *, int *, void **) = (int (*)(int, int *, int *, void **))dlsym(lib, "ALooper_pollOnce");
+	void *(*get)(void) = (void *(*)(void))dlsym(lib, "AChoreographer_getInstance");
+	void (*reg)(void *, void (*)(int64_t, void *), void *) = (void (*)(void *, void (*)(int64_t, void *), void *))dlsym(lib, "AChoreographer_registerRefreshRateCallback");
+	postFrame = (void (*)(void *, void (*)(int64_t, void *), void *))dlsym(lib, "AChoreographer_postFrameCallback64");
+	prepare(0);
+	void *chor = get();
+	vsyncN = 0;
+	vsyncMax = n;
+	reg(chor, on_rate, NULL);
+	postFrame(chor, on_frame, chor);
+	for (int i = 0; i < 5000 && vsyncN < vsyncMax; i++)
+		poll(1000, NULL, NULL, NULL);
+	vsyncs[2 * n] = vsyncPeriod;
+	jlongArray a = (*e)->NewLongArray(e, 2 * n + 1);
+	(*e)->SetLongArrayRegion(e, a, 0, 2 * n + 1, vsyncs);
+	return a;
 }
