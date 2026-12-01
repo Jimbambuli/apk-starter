@@ -27,7 +27,7 @@ foreach p : [['xdg-shell', wlp / 'stable/xdg-shell/xdg-shell.xml'],
     custom_target(p[0] + '-c', input: p[1], output: p[0] + '-protocol.c', command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])]}
 endforeach
 
-shared_library('wlwin', 'wlwin.c', 'vsync.c', proto['presentation-time'], proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
+shared_library('wlwin', 'wlwin.c', 'wlpost.c', 'vsync.c', proto['presentation-time'], proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
   proto['fractional-scale-v1'], proto['viewporter'], proto['primary-selection-unstable-v1'], proto['xdg-foreign-unstable-v2'], proto['xdg-dialog-v1'], proto['xdg-activation-v1'],
   include_directories: jni, dependencies: [wl, xkb, dependency('threads')], install: true)
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
@@ -43,7 +43,7 @@ aosp = get_option('aosp')
 if aosp != ''
   aosp_inc = include_directories(aosp / 'frameworks/native/libs/nativewindow/include', aosp / 'frameworks/native/libs/nativebase/include',
     aosp / 'frameworks/native/libs/arect/include', aosp / 'system/core/libcutils/include', aosp / 'system/core/libsystem/include', is_system: true)
-  shared_library('wegc_vulkan', 'vulkan_android.c', include_directories: aosp_inc, dependencies: vulkan,
+  shared_library('wegc_vulkan', 'vulkan_android.c', 'vulkan_ahb.c', include_directories: [aosp_inc, include_directories('../aosp/vendor/weg-c/gralloc/include')], dependencies: vulkan,
     c_args: ['-D_Nonnull=', '-D_Nullable=', '-D_Null_unspecified='],   # clang nullability in the NDK headers (gcc here)
     link_args: ['-Wl,--no-as-needed', '-ldl'], install: true)
 endif

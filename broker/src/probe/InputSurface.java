@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * MediaRecorder's (probe.Recorder); a thread hands its frames to the encoder with their timestamps until the codec stops.
  */
 final class InputSurface {
+    /** The producer waits for a free buffer and drops none (an ImageReader's queue drops, an encoder's does not). */
+    static native void nWait(Surface s);
     static native boolean nFeed(long codec, java.nio.ByteBuffer rgba, int stride, int w, int h, long ptsUs);   // false: the encoder is behind
     static native void nEos(long codec);
     static final Map<Object, InputSurface> ALL = new ConcurrentHashMap<>();   // by identity: MediaCodec does not override equals
@@ -32,7 +34,9 @@ final class InputSurface {
         InputSurface s = new InputSurface(codec, w, h);
         ALL.put(mc, s);
         s.thread.start();
-        return s.reader.getSurface();
+        Surface in = s.reader.getSurface();
+        nWait(in);
+        return in;
     }
     /** signalEndOfInputStream: what is queued, then the end. */
     static boolean end(Object mc) {

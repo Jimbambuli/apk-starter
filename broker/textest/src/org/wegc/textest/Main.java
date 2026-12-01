@@ -313,7 +313,10 @@ public class Main extends Activity {
         st.getTransformMatrix(m);
         g2.drawOes(tex2, m);
         expect("picture", "YYYY", g2.read());
-        // GL producer and GL consumer
+        // GL producer and GL consumer; a Surface that lockCanvas has used stays connected to the CPU until it is released
+        try { new Gl(s, 0, 0, 0); throw new Exception("EGL on a Surface of the CPU"); } catch (IllegalStateException e) { }
+        s.release();
+        s = new Surface(st);
         Gl p = new Gl(s, 0, 0, 0);
         p.pattern();
         EGLExt.eglPresentationTimeANDROID(p.dpy, p.surf, 123456789L);

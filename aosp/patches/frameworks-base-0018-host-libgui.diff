@@ -1,0 +1,1106 @@
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index e1dab6f6f..bc0ce05c2 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -441,18 +441,27 @@ cc_defaults_for_libandroid_runtime {
+                 "-Wno-unused-result",
+                 "-D__ANDROID_API_S__=31", // Debug, Process: bionic's
+                 "-D__ANDROID_API_FUTURE__=10000",
++                "-D__ANDROID_API_U__=34",
++                "-D__INTRODUCED_IN(x)=",
+                 "-DM_LOG_STATS=-205",
+             ],
++            exclude_srcs: [
++                "android_media_ImageReader.cpp",
++                "android_media_Utils.cpp",
++            ],
+             srcs: [
+                 "platform/host/HostRuntime.cpp",
+-                "platform/host/native_window_jni.cpp",
++                ":libandroid_runtime_image_srcs_host",
++                "android_media_ImageWriter.cpp",
++                ":libhostgraphics_adisplay_srcs",
+                 // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
+                 // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd); sensors, choreographer and
+                 // performance hints without their device services (platform/host/ndk_host.cpp)
+                 ":libandroid_ndk_host_srcs",
+                 "platform/host/ndk_host.cpp",
+                 // Weg C: GLSurfaceView/EGL14/GLES20 ... of apps (EGL/GLES of libwegc_gl: Mesa)
+-                "platform/host/surface_texture_host.cpp",
++                "android_graphics_SurfaceTexture.cpp",
++                "android_view_TextureView.cpp",
+                 "com_google_android_gles_jni_EGLImpl.cpp",
+                 "com_google_android_gles_jni_GLImpl.cpp",
+                 "android_opengl_GLES10.cpp",
+@@ -469,6 +478,13 @@ cc_defaults_for_libandroid_runtime {
+                 "android_opengl_EGLExt.cpp",
+                 // Weg C: classes of the device's list that run unchanged on the host
+                 "android_app_NativeActivity.cpp",
++                "android_graphics_GraphicBuffer.cpp",
++                "android_hardware_HardwareBuffer.cpp",
++                "android_hardware_display_DisplayManagerGlobal.cpp",
++                "android_os_PerformanceHintManager.cpp",
++                "android_view_DisplayEventReceiver.cpp",
++                "android_view_MotionPredictor.cpp",
++                "android_window_InputTransferToken.cpp",
+                 "android/opengl/poly_clip.cpp",
+                 "android/opengl/util.cpp",
+                 "android_content_res_Configuration.cpp",
+@@ -499,24 +515,34 @@ cc_defaults_for_libandroid_runtime {
+                 "external/vulkan-headers/include",
+                 "frameworks/native/libs/math/include",
+                 "frameworks/native/libs/nativebase/include",
++                "frameworks/native/libs/nativedisplay/include-private", // Weg C: Choreographer
+                 "frameworks/native/libs/nativewindow/include",
+                 // Weg C: headers of device libraries (Debug, Process; platform/host/device_services_host.cpp)
+                 "frameworks/base/core/jni/platform/host/include",
++                "frameworks/base/core/jni",
+                 "bionic/libc/platform",
+                 "frameworks/native/libs/binderdebug/include",
+                 "system/core/debuggerd/common/include",
+                 "system/core/debuggerd/include",
+                 "system/memory/libmemtrack/include",
++                "frameworks/native/opengl/libs/EGL/include",
+                 "system/memory/libmemunreachable/include",
+             ],
+-            header_libs: ["libprocessgroup_headers"],
++            header_libs: [
++                "flatbuffer_headers",
++                "libprocessgroup_headers",
++                "tensorflow_headers",
++            ],
+             whole_static_libs: [
++                "libbase", // Weg C: initialized before libgui, which reads a property
++                "libnativewindow",
++                "libsync",
++                "libmediandk_image_host",
++                "libwegc_window",
+                 "libandroid_ndk_host",
+                 "libjnigraphics_host",
+             ],
+             static_libs: [
+-                "libandroid_runtime_libgui_host",
+-                "libgui_display_events_host",
+                 "libwegc_composer",
+                 "libactivitymanager_aidl",
+                 "libthermalservice_aidl_host",
+@@ -536,7 +562,35 @@ cc_defaults_for_libandroid_runtime {
+                 "libdng_sdk",
+                 "libft2",
+                 "libharfbuzz_ng",
+-                "libhostgraphics",
++                // Weg C: libgui, libui, libnativewindow
++                "android.hardware.common-V2-ndk",
++                "android.hardware.graphics.allocator-V2-ndk",
++                "android.hardware.graphics.common-V7-ndk",
++                "android.hardware.graphics.allocator@2.0",
++                "android.hardware.graphics.allocator@3.0",
++                "android.hardware.graphics.allocator@4.0",
++                "android.hardware.graphics.bufferqueue@1.0",
++                "android.hardware.graphics.bufferqueue@2.0",
++                "android.hardware.graphics.common@1.0",
++                "android.hardware.graphics.common@1.1",
++                "android.hardware.graphics.common@1.2",
++                "android.hardware.graphics.mapper@2.0",
++                "android.hardware.graphics.mapper@2.1",
++                "android.hardware.graphics.mapper@3.0",
++                "android.hardware.graphics.mapper@4.0",
++                "android.hardware.media@1.0",
++                "android.hidl.token@1.0",
++                "android.hidl.token@1.0-utils",
++                "libLibGuiProperties",
++                "libaidlcommonsupport",
++                "libarect",
++                "libgralloctypes",
++                "libgrallocusage",
++                "libgui_host",
++                "libgui_aidl_static",
++                "libstagefright_foundation",
++                "libui",
++                "libwegc_gralloc",
+                 "libhwui",
+                 "libimage_type_recognition",
+                 "libinput",
+@@ -568,6 +622,7 @@ cc_defaults_for_libandroid_runtime {
+         host_linux: {
+             srcs: [
+                 "android_hardware_input_InputApplicationHandle.cpp",
++                "android_net_LocalSocketImpl.cpp",
+                 "android_os_MessageQueue.cpp",
+                 "android_os_Parcel.cpp",
+ 
+@@ -698,26 +753,16 @@ cc_library_shared {
+     ],
+ }
+ 
+-// Weg C: the part of the host libandroid_runtime that is on libgui (not on libhostgraphics, whose headers have the same names)
+-cc_library_host_static {
+-    name: "libandroid_runtime_libgui_host",
+-    defaults: ["libgui_display_events_host_defaults"],
++// Weg C: what AOSP has for devices in these files, on the host's libgui
++genrule {
++    name: "libandroid_runtime_image_srcs_host",
+     srcs: [
+-        "android_hardware_display_DisplayManagerGlobal.cpp",
+-        "android_os_PerformanceHintManager.cpp",
+-        "android_view_DisplayEventReceiver.cpp",
+-        "android_view_MotionPredictor.cpp",
+-        "android_window_InputTransferToken.cpp",
+-    ],
+-    local_include_dirs: ["include"],
+-    header_libs: [
+-        "flatbuffer_headers",
+-        "tensorflow_headers",
++        "android_media_ImageReader.cpp",
++        "android_media_Utils.cpp",
+     ],
+-    static_libs: [
+-        "libgui_display_events_host",
+-        "libinput",
+-        "libnativehelper_jvm",
+-        "libPlatformProperties",
++    out: [
++        "host/android_media_ImageReader.cpp",
++        "host/android_media_Utils.cpp",
+     ],
++    cmd: "for f in $(in); do sed 's/^#ifdef __ANDROID__/#if 1/' $$f > $(genDir)/host/$$(basename $$f); done",
+ }
+diff --git a/core/jni/android_opengl_EGL14.cpp b/core/jni/android_opengl_EGL14.cpp
+index 895e16052..7e9beefdc 100644
+--- a/core/jni/android_opengl_EGL14.cpp
++++ b/core/jni/android_opengl_EGL14.cpp
+@@ -31,9 +31,7 @@
+ #include <EGL/egl.h>
+ 
+ #include <gui/Surface.h>
+-#ifdef __ANDROID__
+ #include <gui/GLConsumer.h>
+-#endif
+ #include <gui/Surface.h>
+ 
+ #include <ui/ANativeObjectBase.h>
+diff --git a/core/jni/android_opengl_EGLExt.cpp b/core/jni/android_opengl_EGLExt.cpp
+index 9aac6ab89..ffd75ea05 100644
+--- a/core/jni/android_opengl_EGLExt.cpp
++++ b/core/jni/android_opengl_EGLExt.cpp
+@@ -32,9 +32,7 @@
+ #include <EGL/eglext.h>
+ 
+ #include <gui/Surface.h>
+-#ifdef __ANDROID__
+ #include <gui/GLConsumer.h>
+-#endif
+ #include <gui/Surface.h>
+ 
+ #include <ui/ANativeObjectBase.h>
+diff --git a/core/jni/android_view_Surface.cpp b/core/jni/android_view_Surface.cpp
+index 8a3abf657..9c33f02bd 100644
+--- a/core/jni/android_view_Surface.cpp
++++ b/core/jni/android_view_Surface.cpp
+@@ -30,9 +30,9 @@
+ #include <android_runtime/Log.h>
+ #include "android_os_Parcel.h"
+ #include <binder/Parcel.h>
+-#ifdef __ANDROID__
+ #include <private/android/AHardwareBufferHelpers.h>
+ 
++#ifdef __ANDROID__
+ #include <gui/BLASTBufferQueue.h>
+ #endif
+ #include <gui/Surface.h>
+@@ -71,7 +71,6 @@ static struct {
+     jfieldID bottom;
+ } gRectClassInfo;
+ 
+-#ifdef __ANDROID__
+ class JNamedColorSpace {
+ public:
+     // ColorSpace.Named.SRGB.ordinal() = 0;
+@@ -89,7 +88,6 @@ constexpr ui::Dataspace fromNamedColorSpaceValueToDataspace(const jint colorSpac
+             return ui::Dataspace::V0_SRGB;
+     }
+ }
+-#endif
+ 
+ // ----------------------------------------------------------------------------
+ 
+@@ -150,7 +148,6 @@ static inline bool isSurfaceValid(const sp<Surface>& sur) {
+ 
+ // ----------------------------------------------------------------------------
+ 
+-#ifdef __ANDROID__
+ static jlong nativeCreateFromSurfaceTexture(JNIEnv* env, jclass clazz,
+         jobject surfaceTextureObj) {
+     sp<IGraphicBufferProducer> producer(SurfaceTexture_getProducer(env, surfaceTextureObj));
+@@ -169,7 +166,6 @@ static jlong nativeCreateFromSurfaceTexture(JNIEnv* env, jclass clazz,
+     surface->incStrong(&sRefBaseOwner);
+     return jlong(surface.get());
+ }
+-#endif
+ 
+ static void nativeRelease(JNIEnv* env, jclass clazz, jlong nativeObject) {
+     sp<Surface> sur(reinterpret_cast<Surface *>(nativeObject));
+@@ -452,7 +448,6 @@ static jint nativeForceScopedDisconnect(JNIEnv *env, jclass clazz, jlong nativeO
+     return surface->disconnect(-1, IGraphicBufferProducer::DisconnectMode::AllLocal);
+ }
+ 
+-#ifdef __ANDROID__
+ static jint nativeAttachAndQueueBufferWithColorSpace(JNIEnv* env, jclass clazz, jlong nativeObject,
+                                                      jobject hardwareBuffer, jint colorSpaceId) {
+     Surface* surface = reinterpret_cast<Surface*>(nativeObject);
+@@ -463,7 +458,6 @@ static jint nativeAttachAndQueueBufferWithColorSpace(JNIEnv* env, jclass clazz,
+             fromNamedColorSpaceValueToDataspace(colorSpaceId));
+     return err;
+ }
+-#endif
+ 
+ static jint nativeSetSharedBufferModeEnabled(JNIEnv* env, jclass clazz, jlong nativeObject,
+         jboolean enabled) {
+@@ -499,10 +493,8 @@ static void nativeDestroy(JNIEnv* env, jclass clazz, jlong nativeObject) {
+ // ----------------------------------------------------------------------------
+ 
+ static const JNINativeMethod gSurfaceMethods[] = {
+-#ifdef __ANDROID__
+         {"nativeCreateFromSurfaceTexture", "(Landroid/graphics/SurfaceTexture;)J",
+          (void*)nativeCreateFromSurfaceTexture},
+-#endif
+         {"nativeRelease", "(J)V", (void*)nativeRelease},
+         {"nativeIsValid", "(J)Z", (void*)nativeIsValid},
+         {"nativeIsConsumerRunningBehind", "(J)Z", (void*)nativeIsConsumerRunningBehind},
+@@ -522,10 +514,8 @@ static const JNINativeMethod gSurfaceMethods[] = {
+         {"nativeGetNextFrameNumber", "(J)J", (void*)nativeGetNextFrameNumber},
+         {"nativeSetScalingMode", "(JI)I", (void*)nativeSetScalingMode},
+         {"nativeForceScopedDisconnect", "(J)I", (void*)nativeForceScopedDisconnect},
+-#ifdef __ANDROID__
+         {"nativeAttachAndQueueBufferWithColorSpace", "(JLandroid/hardware/HardwareBuffer;I)I",
+          (void*)nativeAttachAndQueueBufferWithColorSpace},
+-#endif
+         {"nativeSetSharedBufferModeEnabled", "(JZ)I", (void*)nativeSetSharedBufferModeEnabled},
+         {"nativeSetAutoRefreshEnabled", "(JZ)I", (void*)nativeSetAutoRefreshEnabled},
+         {"nativeSetFrameRate", "(JFII)I", (void*)nativeSetFrameRate},
+diff --git a/core/jni/com_google_android_gles_jni_EGLImpl.cpp b/core/jni/com_google_android_gles_jni_EGLImpl.cpp
+index d35d96985..1b3b14da4 100644
+--- a/core/jni/com_google_android_gles_jni_EGLImpl.cpp
++++ b/core/jni/com_google_android_gles_jni_EGLImpl.cpp
+@@ -25,14 +25,10 @@
+ 
+ #include <EGL/egl.h>
+ #include <GLES/gl.h>
+-#ifdef __ANDROID__
+ #include <private/EGL/display.h>
+-#endif
+ 
+ #include <gui/Surface.h>
+-#ifdef __ANDROID__
+ #include <gui/GLConsumer.h>
+-#endif
+ #include <gui/Surface.h>
+ 
+ #include <ui/ANativeObjectBase.h>
+@@ -179,12 +175,7 @@ static jboolean jni_eglQuerySurface(JNIEnv *_env, jobject _this, jobject display
+ 
+ static jint jni_getInitCount(JNIEnv *_env, jobject _clazz, jobject display) {
+     EGLDisplay dpy = getDisplay(_env, display);
+-#ifdef __ANDROID__
+     return android::egl_get_init_count(dpy);
+-#else
+-    (void)dpy;
+-    return 0; // the host EGL (Mesa via glvnd) has no such count
+-#endif
+ }
+ 
+ static jboolean jni_eglReleaseThread(JNIEnv *_env, jobject _this) {
+diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
+index d88928cb2..079eeb1d7 100644
+--- a/core/jni/platform/host/HostRuntime.cpp
++++ b/core/jni/platform/host/HostRuntime.cpp
+@@ -49,6 +49,7 @@ using namespace std;
+  */
+ 
+ extern int register_android_media_ImageReader(JNIEnv* env);
++extern int register_android_media_ImageWriter(JNIEnv* env);
+ extern int register_android_media_PublicFormatUtils(JNIEnv* env);
+ extern int register_android_os_Binder(JNIEnv* env);
+ extern int register_libcore_util_NativeAllocationRegistry(JNIEnv* env);
+@@ -91,6 +92,8 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
+ extern int register_android_hardware_SerialPort(JNIEnv* env);
+ extern int register_android_hardware_SyncFence(JNIEnv* env);
+ extern int register_android_os_Process(JNIEnv* env);
++extern int register_android_hardware_HardwareBuffer(JNIEnv* env);
++extern int register_android_graphics_GraphicBuffer(JNIEnv* env);
+ extern int register_android_hardware_display_DisplayManagerGlobal(JNIEnv* env);
+ 
+ namespace android {
+@@ -120,6 +123,9 @@ extern int register_android_view_KeyEvent(JNIEnv* env);
+ extern int register_android_view_InputDevice(JNIEnv* env);
+ extern int register_android_view_MotionEvent(JNIEnv* env);
+ extern int register_android_view_Surface(JNIEnv* env);
++extern int register_android_net_LocalSocketImpl(JNIEnv* env);
++extern int register_android_view_TextureView(JNIEnv* env);
++extern int register_android_graphics_SurfaceTexture(JNIEnv* env);
+ extern int register_android_view_ThreadedRenderer(JNIEnv* env);
+ extern int register_android_graphics_HardwareBufferRenderer(JNIEnv* env);
+ extern int register_android_view_VelocityTracker(JNIEnv* env);
+@@ -188,6 +194,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.database.sqlite.SQLiteRawStatement",
+          REG_JNI(register_android_database_SQLiteRawStatement)},
+         {"android.media.ImageReader", REG_JNI(register_android_media_ImageReader)},
++        {"android.media.ImageWriter", REG_JNI(register_android_media_ImageWriter)},
+         {"android.media.PublicFormatUtils", REG_JNI(register_android_media_PublicFormatUtils)},
+ #ifdef __linux__
+         {"android.os.Binder", REG_JNI(register_android_os_Binder)},
+@@ -207,6 +214,11 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.view.InputDevice", REG_JNI(register_android_view_InputDevice)},
+         {"android.view.MotionEvent", REG_JNI(register_android_view_MotionEvent)},
+         {"android.view.Surface", REG_JNI(register_android_view_Surface)},
++        {"android.net.LocalSocketImpl", REG_JNI(register_android_net_LocalSocketImpl)},
++        {"android.view.TextureView", REG_JNI(register_android_view_TextureView)},
++        {"android.graphics.SurfaceTexture", REG_JNI(register_android_graphics_SurfaceTexture)},
++        {"android.graphics.GraphicBuffer", REG_JNI(::register_android_graphics_GraphicBuffer)},
++        {"android.hardware.HardwareBuffer", REG_JNI(::register_android_hardware_HardwareBuffer)},
+         {"android.view.VelocityTracker", REG_JNI(register_android_view_VelocityTracker)},
+         {"com.android.internal.util.VirtualRefBasePtr",
+          REG_JNI(register_com_android_internal_util_VirtualRefBasePtr)},
+diff --git a/core/jni/platform/host/surface_texture_host.cpp b/core/jni/platform/host/surface_texture_host.cpp
+deleted file mode 100644
+index 0be9a9b42..000000000
+--- a/core/jni/platform/host/surface_texture_host.cpp
++++ /dev/null
+@@ -1,13 +0,0 @@
+-/*
+- * Weg C: the host build has no SurfaceTexture (GLConsumer/BufferQueue consumer). EGL window surfaces on a
+- * SurfaceTexture (EGL14/EGL10 eglCreateWindowSurface with a SurfaceTexture) therefore fail as an invalid surface
+- * (IllegalArgumentException), as for a released SurfaceTexture.
+- */
+-#include <android_runtime/android_graphics_SurfaceTexture.h>
+-#include <gui/IGraphicBufferProducer.h>
+-
+-namespace android {
+-sp<IGraphicBufferProducer> SurfaceTexture_getProducer(JNIEnv*, jobject) {
+-    return nullptr;
+-}
+-} // namespace android
+diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
+index 47e89ea83..68c9e6965 100644
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -63,8 +63,12 @@
+     ASystemHealth_*;
+     ACpuHeadroomParams_*;
+     AGpuHeadroomParams_*;
+-    # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
+-    hwui_host_set_egl_display;
++    # Weg C: vendor/weg-c/gpu: the window layer's Surfaces; libnativewindow, libsync
++    wegc_*;
++    AHardwareBuffer_*;
++    AImage_*;
++    AImageReader_*;
++    sync_*;
+     # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
+     _ZN7android10uirenderer*WebViewFunctor_*;
+     _ZN11GraphicsJNI15getNativeCanvas*;
+diff --git a/libs/hostgraphics/ANativeWindow.cpp b/libs/hostgraphics/ANativeWindow.cpp
+index e96369374..fcfaf0235 100644
+--- a/libs/hostgraphics/ANativeWindow.cpp
++++ b/libs/hostgraphics/ANativeWindow.cpp
+@@ -14,7 +14,6 @@
+  * limitations under the License.
+  */
+ 
+-#include <android/native_window.h>
+ #include <system/window.h>
+ 
+ static int32_t query(ANativeWindow* window, int what) {
+@@ -105,77 +104,3 @@ void ANativeWindow_release(ANativeWindow* window) {
+     // incStrong/decStrong token must be the same, doesn't matter what it is
+     window->decStrong((void*)ANativeWindow_acquire);
+ }
+-
+-// Weg C: the rest of the public API, as libs/nativewindow/ANativeWindow.cpp (until that file is built here)
+-int32_t ANativeWindow_setBuffersGeometry(ANativeWindow* window,
+-        int32_t width, int32_t height, int32_t format) {
+-    int32_t err = native_window_set_buffers_format(window, format);
+-    if (!err) {
+-        err = native_window_set_buffers_user_dimensions(window, width, height);
+-        if (!err) {
+-            int mode = NATIVE_WINDOW_SCALING_MODE_FREEZE;
+-            if (width && height) {
+-                mode = NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW;
+-            }
+-            err = native_window_set_scaling_mode(window, mode);
+-        }
+-    }
+-    return err;
+-}
+-
+-int32_t ANativeWindow_lock(ANativeWindow* window, ANativeWindow_Buffer* outBuffer,
+-        ARect* inOutDirtyBounds) {
+-    return window->perform(window, NATIVE_WINDOW_LOCK, outBuffer, inOutDirtyBounds);
+-}
+-
+-int32_t ANativeWindow_unlockAndPost(ANativeWindow* window) {
+-    return window->perform(window, NATIVE_WINDOW_UNLOCK_AND_POST);
+-}
+-
+-int32_t ANativeWindow_setBuffersTransform(ANativeWindow* window, int32_t transform) {
+-    static_assert(ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL == NATIVE_WINDOW_TRANSFORM_FLIP_H);
+-    static_assert(ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL == NATIVE_WINDOW_TRANSFORM_FLIP_V);
+-    static_assert(ANATIVEWINDOW_TRANSFORM_ROTATE_90 == NATIVE_WINDOW_TRANSFORM_ROT_90);
+-
+-    constexpr int32_t kAllTransformBits =
+-            ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL |
+-            ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL |
+-            ANATIVEWINDOW_TRANSFORM_ROTATE_90 |
+-            // We don't expose INVERSE_DISPLAY as an NDK constant, but someone could have read it
+-            // from a buffer already set by Camera framework, so we allow it to be forwarded.
+-            NATIVE_WINDOW_TRANSFORM_INVERSE_DISPLAY;
+-    if (!window || !query(window, NATIVE_WINDOW_IS_VALID))
+-        return -EINVAL;
+-    if ((transform & ~kAllTransformBits) != 0)
+-        return -EINVAL;
+-
+-    return native_window_set_buffers_transform(window, transform);
+-}
+-
+-int32_t ANativeWindow_setBuffersDataSpace(ANativeWindow* window, int32_t dataSpace) {
+-    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
+-        return -EINVAL;
+-    }
+-    return native_window_set_buffers_data_space(window,
+-                                                static_cast<android_dataspace_t>(dataSpace));
+-}
+-
+-int32_t ANativeWindow_getBuffersDefaultDataSpace(ANativeWindow* window) {
+-    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
+-        return -EINVAL;
+-    }
+-    return query(window, NATIVE_WINDOW_DEFAULT_DATASPACE);
+-}
+-
+-int32_t ANativeWindow_setFrameRate(ANativeWindow* window, float frameRate, int8_t compatibility) {
+-    return ANativeWindow_setFrameRateWithChangeStrategy(window, frameRate, compatibility,
+-        ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+-}
+-
+-int32_t ANativeWindow_setFrameRateWithChangeStrategy(ANativeWindow* window, float frameRate,
+-        int8_t compatibility, int8_t changeFrameRateStrategy) {
+-    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
+-        return -EINVAL;
+-    }
+-    return native_window_set_frame_rate(window, frameRate, compatibility, changeFrameRateStrategy);
+-}
+diff --git a/libs/hostgraphics/Android.bp b/libs/hostgraphics/Android.bp
+index a58493aa4..a54cac881 100644
+--- a/libs/hostgraphics/Android.bp
++++ b/libs/hostgraphics/Android.bp
+@@ -55,3 +55,9 @@ cc_library_host_static {
+         },
+     },
+ }
++
++// Weg C: all the host libandroid_runtime has of this library, until libnativedisplay's (SurfaceComposerClient)
++filegroup {
++    name: "libhostgraphics_adisplay_srcs",
++    srcs: ["ADisplay.cpp"],
++}
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index 4dc70c13a..ea77ac8bc 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -94,6 +94,9 @@ cc_defaults {
+                 "external/vulkan-headers/include",
+                 "frameworks/av/media/ndk/include",
+                 "frameworks/native/libs/nativedisplay/include-private", // Weg C: AChoreographer
++                "frameworks/native/libs/graphicsenv/include",
++                "frameworks/native/libs/shaders/include",
++                "frameworks/native/libs/tonemap/include",
+             ],
+             cflags: [
+                 "-Wno-unused-variable",
+@@ -165,7 +168,10 @@ cc_defaults {
+             shared_libs: ["libwegc_gl"],
+             static_libs: [
+                 "libandroidfw",
+-                "libhostgraphics",
++                "libgui_host", // Weg C: libgui, libui, libnativewindow
++                "libnativewindow",
++                "libsync",
++                "libui",
+                 "libutils",
+             ],
+         },
+@@ -493,7 +499,8 @@ cc_defaults {
+         },
+         host: {
+             srcs: [
+-                "jni/pdf/PdfDocument.cpp", // Weg C: SkPDF
++                "jni/android_graphics_TextureLayer.cpp", // Weg C: TextureView
++                "jni/pdf/PdfDocument.cpp", // ... SkPDF
+             ],
+             cflags: [
+                 "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: see core/jni/Android.bp
+@@ -718,7 +725,11 @@ cc_defaults {
+                 "platform/host/renderthread/ReliableSurface.cpp",
+                 "platform/host/renderthread/RenderThread.cpp",
+                 "platform/host/ProfileDataContainer.cpp",
+-                "platform/host/Readback.cpp",
++                // Weg C: TextureView layers (SurfaceTexture) on the host GPU pipeline
++                "AutoBackendTextureRelease.cpp",
++                "DeferredLayerUpdater.cpp",
++                "Readback.cpp",
++                "pipeline/skia/LayerDrawable.cpp",
+                 // Weg C: WebView draw functors on the host GPU pipeline (GL); surface control parts are Android only
+                 "WebViewFunctorManager.cpp",
+                 "pipeline/skia/GLFunctorDrawable.cpp",
+diff --git a/libs/hwui/AutoBackendTextureRelease.cpp b/libs/hwui/AutoBackendTextureRelease.cpp
+index ea926f495..37c307cef 100644
+--- a/libs/hwui/AutoBackendTextureRelease.cpp
++++ b/libs/hwui/AutoBackendTextureRelease.cpp
+@@ -22,7 +22,9 @@
+ #include <include/gpu/ganesh/GrBackendSurface.h>
+ #include <include/gpu/ganesh/GrDirectContext.h>
+ #include <include/gpu/ganesh/SkImageGanesh.h>
++#ifdef __ANDROID__
+ #include <include/gpu/vk/VulkanMutableTextureState.h>
++#endif
+ 
+ #include "renderthread/RenderThread.h"
+ #include "utils/Color.h"
+@@ -55,6 +57,7 @@ AutoBackendTextureRelease::AutoBackendTextureRelease(GrDirectContext* context,
+                                                              createProtectedImage,
+                                                              backendFormat,
+                                                              false);
++#ifdef __ANDROID__ // Weg C (host): GL only
+     } else if (backend == GrBackendApi::kVulkan) {
+         backendFormat =
+                 GrAHardwareBufferUtils::GetVulkanBackendFormat(context,
+@@ -72,6 +75,7 @@ AutoBackendTextureRelease::AutoBackendTextureRelease(GrDirectContext* context,
+                                                                  createProtectedImage,
+                                                                  backendFormat,
+                                                                  false);
++#endif
+     } else {
+         LOG_ALWAYS_FATAL("Unexpected backend %d", backend);
+     }
+@@ -149,6 +153,7 @@ void AutoBackendTextureRelease::releaseQueueOwnership(GrDirectContext* context)
+         return;
+     }
+ 
++#ifdef __ANDROID__ // Weg C (host): GL only
+     LOG_ALWAYS_FATAL_IF(Properties::getRenderPipelineType() != RenderPipelineType::SkiaVulkan);
+     if (mBackendTexture.isValid()) {
+         // Passing in VK_IMAGE_LAYOUT_UNDEFINED means we keep the old layout.
+@@ -165,6 +170,7 @@ void AutoBackendTextureRelease::releaseQueueOwnership(GrDirectContext* context)
+         // is not on the graphics queue and will do the transition automatically.
+         context->setBackendTextureState(mBackendTexture, newState, nullptr, releaseProc, this);
+     }
++#endif
+ }
+ 
+ } /* namespace uirenderer */
+diff --git a/libs/hwui/DeferredLayerUpdater.cpp b/libs/hwui/DeferredLayerUpdater.cpp
+index c0160705f..5873047b5 100644
+--- a/libs/hwui/DeferredLayerUpdater.cpp
++++ b/libs/hwui/DeferredLayerUpdater.cpp
+@@ -115,6 +115,7 @@ status_t DeferredLayerUpdater::createReleaseFence(bool useFenceSync, EGLSyncKHR*
+         *display = eglManager.eglDisplay();
+         err = eglManager.createReleaseFence(useFenceSync, eglFence, releaseFence);
+     } else {
++#ifdef __ANDROID__
+         int previousSlot = dlu->mCurrentSlot;
+         if (previousSlot != -1) {
+             dlu->mImageSlots[previousSlot].releaseQueueOwnership(
+@@ -122,6 +123,9 @@ status_t DeferredLayerUpdater::createReleaseFence(bool useFenceSync, EGLSyncKHR*
+         }
+         err = renderState.getRenderThread().vulkanManager().createReleaseFence(
+                 releaseFence, renderState.getRenderThread().getGrContext());
++#else
++        err = INVALID_OPERATION; // Weg C (host): GL only
++#endif
+     }
+     return err;
+ }
+@@ -134,13 +138,21 @@ status_t DeferredLayerUpdater::fenceWait(int fence, void* handle) {
+     if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaGL) {
+         err = renderState.getRenderThread().eglManager().fenceWait(fence);
+     } else {
++#ifdef __ANDROID__
+         err = renderState.getRenderThread().vulkanManager().fenceWait(
+                 fence, renderState.getRenderThread().getGrContext());
++#else
++        err = INVALID_OPERATION; // Weg C (host): GL only
++#endif
+     }
+     return err;
+ }
+ 
+ void DeferredLayerUpdater::apply() {
++#ifndef __ANDROID__
++    // Weg C (host): the CPU pipeline draws no layers, as a TextureView without hardware acceleration
++    if (!mRenderState.getRenderThread().getGrContext()) return;
++#endif
+     if (!mLayer) {
+         mLayer = new Layer(mRenderState, mColorFilter, mAlpha, mMode);
+     }
+diff --git a/libs/hwui/Readback.cpp b/libs/hwui/Readback.cpp
+index 2f15722a2..c9e36b2d7 100644
+--- a/libs/hwui/Readback.cpp
++++ b/libs/hwui/Readback.cpp
+@@ -309,11 +309,16 @@ CopyResult Readback::copyImageInto(const sk_sp<SkImage>& image, const Rect& srcR
+     if (!image.get()) {
+         return CopyResult::UnknownError;
+     }
++#ifdef __ANDROID__
+     if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaGL) {
+         mRenderThread.requireGlContext();
+     } else {
+         mRenderThread.requireVkContext();
+     }
++#else
++    if (Properties::getRenderPipelineType() != RenderPipelineType::SkiaGL) return CopyResult::UnknownError;
++    mRenderThread.requireGlContext();
++#endif
+     int imgWidth = image->width();
+     int imgHeight = image->height();
+     sk_sp<GrDirectContext> grContext = sk_ref_sp(mRenderThread.getGrContext());
+diff --git a/libs/hwui/apex/LayoutlibLoader.cpp b/libs/hwui/apex/LayoutlibLoader.cpp
+index f9b4fd5d2..21553a178 100644
+--- a/libs/hwui/apex/LayoutlibLoader.cpp
++++ b/libs/hwui/apex/LayoutlibLoader.cpp
+@@ -47,6 +47,8 @@ extern int register_android_graphics_drawable_AnimatedImageDrawable(JNIEnv* env)
+ 
+ namespace android {
+ 
++extern int register_android_graphics_TextureLayer(JNIEnv* env);
++
+ extern int register_android_graphics_Canvas(JNIEnv* env);
+ extern int register_android_graphics_CanvasProperty(JNIEnv* env);
+ extern int register_android_graphics_Color(JNIEnv* env);
+@@ -134,6 +136,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.graphics.Shader", REG_JNI(register_android_graphics_Shader)},
+         {"android.graphics.RenderEffect", REG_JNI(register_android_graphics_RenderEffect)},
+         {"android.graphics.RuntimeXfermode", REG_JNI(register_android_graphics_RuntimeXfermode)},
++        {"android.graphics.TextureLayer", REG_JNI(register_android_graphics_TextureLayer)},
+         {"android.graphics.Typeface", REG_JNI(register_android_graphics_Typeface)},
+         {"android.graphics.YuvImage", REG_JNI(register_android_graphics_YuvImage)},
+         {"android.graphics.animation.NativeInterpolatorFactory",
+diff --git a/libs/hwui/pipeline/skia/SkiaCpuPipeline.cpp b/libs/hwui/pipeline/skia/SkiaCpuPipeline.cpp
+index 5bbbc1009..b232d9476 100644
+--- a/libs/hwui/pipeline/skia/SkiaCpuPipeline.cpp
++++ b/libs/hwui/pipeline/skia/SkiaCpuPipeline.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <system/window.h>
+ 
++#include "DeferredLayerUpdater.h"
+ #include "DeviceInfo.h"
+ #include "LightingInfo.h"
+ #include "renderthread/Frame.h"
+@@ -93,6 +94,17 @@ MakeCurrentResult SkiaCpuPipeline::makeCurrent() {
+ }
+ 
+ Frame SkiaCpuPipeline::getFrame() {
++    // Weg C: every frame is a buffer of the window's queue (layoutlib: one buffer, which it reads)
++    ANativeWindow_Buffer buffer;
++    if (ANativeWindow_lock(mWindow.get(), &buffer, nullptr) == 0) {
++        SkImageInfo imageInfo =
++                SkImageInfo::Make(buffer.width, buffer.height, mSurfaceColorType,
++                                  SkAlphaType::kPremul_SkAlphaType, mSurfaceColorSpace);
++        mSurface = SkSurfaces::WrapPixels(imageInfo, buffer.bits,
++                                          buffer.stride * imageInfo.bytesPerPixel());
++    } else {
++        mSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1, 1));
++    }
+     return Frame(mSurface->width(), mSurface->height(), 0);
+ }
+ 
+@@ -109,22 +121,28 @@ IRenderPipeline::DrawResult SkiaCpuPipeline::draw(
+ }
+ 
+ bool SkiaCpuPipeline::setSurface(ANativeWindow* surface, SwapBehavior swapBehavior) {
+-    if (surface) {
+-        ANativeWindowBuffer* buffer;
+-        surface->dequeueBuffer(surface, &buffer, nullptr);
+-        int width, height;
+-        surface->query(surface, NATIVE_WINDOW_WIDTH, &width);
+-        surface->query(surface, NATIVE_WINDOW_HEIGHT, &height);
+-        SkImageInfo imageInfo =
+-                SkImageInfo::Make(width, height, mSurfaceColorType,
+-                                  SkAlphaType::kPremul_SkAlphaType, mSurfaceColorSpace);
+-        size_t widthBytes = width * imageInfo.bytesPerPixel();
+-        void* pixels = buffer->reserved[0];
+-        mSurface = SkSurfaces::WrapPixels(imageInfo, pixels, widthBytes);
+-    } else {
+-        mSurface = sk_sp<SkSurface>();
+-    }
+-    return true;
++    mSurface.reset();
++    if (mWindow) native_window_api_disconnect(mWindow.get(), NATIVE_WINDOW_API_CPU);
++    mWindow = surface;
++    if (surface) native_window_api_connect(surface, NATIVE_WINDOW_API_CPU);
++    return surface != nullptr;
++}
++
++bool SkiaCpuPipeline::swapBuffers(const Frame& frame, IRenderPipeline::DrawResult& drawResult,
++                                  const SkRect& screenDirty, FrameInfo* currentFrameInfo,
++                                  bool* requireSwap) {
++    *requireSwap = drawResult.success;
++    mSurface.reset();
++    return *requireSwap && ANativeWindow_unlockAndPost(mWindow.get()) == 0;
++}
++
++// Weg C: a layer without content (DeferredLayerUpdater::apply)
++DeferredLayerUpdater* SkiaCpuPipeline::createTextureLayer() {
++#ifdef HWUI_HOST_GPU
++    return new DeferredLayerUpdater(mRenderThread.renderState());
++#else
++    return nullptr;
++#endif
+ }
+ 
+ } /* namespace skiapipeline */
+diff --git a/libs/hwui/pipeline/skia/SkiaCpuPipeline.h b/libs/hwui/pipeline/skia/SkiaCpuPipeline.h
+index 5a1014c2c..cd78f63ec 100644
+--- a/libs/hwui/pipeline/skia/SkiaCpuPipeline.h
++++ b/libs/hwui/pipeline/skia/SkiaCpuPipeline.h
+@@ -51,16 +51,14 @@ public:
+             std::mutex& profilerLock) override;
+     bool swapBuffers(const renderthread::Frame& frame, IRenderPipeline::DrawResult& drawResult,
+                      const SkRect& screenDirty, FrameInfo* currentFrameInfo,
+-                     bool* requireSwap) override {
+-        return false;
+-    }
+-    DeferredLayerUpdater* createTextureLayer() override { return nullptr; }
++                     bool* requireSwap) override;
++    DeferredLayerUpdater* createTextureLayer() override;
+     bool setSurface(ANativeWindow* surface, renderthread::SwapBehavior swapBehavior) override;
+     [[nodiscard]] android::base::unique_fd flush() override {
+         return android::base::unique_fd(-1);
+     };
+     void onStop() override {}
+-    bool isSurfaceReady() override { return mSurface.get() != nullptr; }
++    bool isSurfaceReady() override { return mWindow != nullptr; }
+     bool isContextReady() override { return true; }
+ 
+     const SkM44& getPixelSnapMatrix() const override {
+@@ -69,6 +67,7 @@ public:
+     }
+ 
+ private:
++    sp<ANativeWindow> mWindow;
+     sk_sp<SkSurface> mSurface;
+ };
+ 
+diff --git a/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp b/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp
+index 653619e0d..7bfbfdc4b 100644
+--- a/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp
++++ b/libs/hwui/pipeline/skia/SkiaGpuPipeline.cpp
+@@ -155,13 +155,9 @@ sk_sp<SkSurface> SkiaGpuPipeline::getBufferSkSurface(
+     auto bufferColorSpace = bufferParams.getColorSpace();
+     if (mBufferSurface == nullptr || mBufferColorSpace == nullptr ||
+         !SkColorSpace::Equals(mBufferColorSpace.get(), bufferColorSpace.get())) {
+-#ifdef __ANDROID__
+         mBufferSurface = SkSurfaces::WrapAndroidHardwareBuffer(
+                 mRenderThread.getGrContext(), mHardwareBuffer, kTopLeft_GrSurfaceOrigin,
+                 bufferColorSpace, nullptr, true);
+-#else
+-        mBufferSurface = nullptr; // Weg C (host): no AHardwareBuffer (HardwareBufferRenderer)
+-#endif
+         mBufferColorSpace = bufferColorSpace;
+     }
+     return mBufferSurface;
+@@ -182,7 +178,6 @@ void SkiaGpuPipeline::dumpResourceCacheUsage() const {
+ }
+ 
+ void SkiaGpuPipeline::setHardwareBuffer(AHardwareBuffer* buffer) {
+-#ifdef __ANDROID__
+     if (mHardwareBuffer) {
+         AHardwareBuffer_release(mHardwareBuffer);
+         mHardwareBuffer = nullptr;
+@@ -192,9 +187,6 @@ void SkiaGpuPipeline::setHardwareBuffer(AHardwareBuffer* buffer) {
+         AHardwareBuffer_acquire(buffer);
+         mHardwareBuffer = buffer;
+     }
+-#else
+-    (void)buffer; // Weg C (host): no AHardwareBuffer (HardwareBufferRenderer)
+-#endif
+ }
+ 
+ } /* namespace skiapipeline */
+diff --git a/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp b/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
+index fce6cf75a..0768f4579 100644
+--- a/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
++++ b/libs/hwui/pipeline/skia/SkiaOpenGLPipeline.cpp
+@@ -140,10 +140,6 @@ IRenderPipeline::DrawResult SkiaOpenGLPipeline::draw(
+     } else {
+         LOG_ALWAYS_FATAL("Unsupported color type.");
+     }
+-#ifndef __ANDROID__
+-    // Weg C (host): Skia's N32 is BGRA here (SK_R32_SHIFT 16), the EGL window buffer (fbo 0) is RGBA8
+-    if (colorType == kN32_SkColorType) colorType = kRGBA_8888_SkColorType;
+-#endif
+ 
+     auto backendRT = GrBackendRenderTargets::MakeGL(frame.width(), frame.height(), 0,
+                                                     STENCIL_BUFFER_SIZE, fboInfo);
+@@ -219,11 +215,7 @@ bool SkiaOpenGLPipeline::swapBuffers(const Frame& frame, IRenderPipeline::DrawRe
+ 
+ DeferredLayerUpdater* SkiaOpenGLPipeline::createTextureLayer() {
+     mRenderThread.requireGlContext();
+-#ifdef __ANDROID__
+     return new DeferredLayerUpdater(mRenderThread.renderState());
+-#else
+-    return nullptr; // Weg C (host): no TextureView layers (SurfaceTexture) yet
+-#endif
+ }
+ 
+ void SkiaOpenGLPipeline::onContextDestroyed() {
+diff --git a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
+index 83158dd58..0937baac1 100644
+--- a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
++++ b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
+@@ -33,7 +33,7 @@
+ 
+ #include "CanvasTransform.h"
+ #include "hwui/Paint.h"
+-#ifdef __ANDROID__ // Layoutlib does not support Layers
++#if defined(__ANDROID__) || defined(HWUI_HOST_GPU) // Layoutlib does not support Layers
+ #include "Layer.h"
+ #include "LayerDrawable.h"
+ #endif
+@@ -156,7 +156,7 @@ void SkiaRecordingCanvas::enableZ(bool enableZ) {
+ }
+ 
+ void SkiaRecordingCanvas::drawLayer(uirenderer::DeferredLayerUpdater* layerUpdater) {
+-#ifdef __ANDROID__ // Layoutlib does not support Layers
++#if defined(__ANDROID__) || defined(HWUI_HOST_GPU) // Layoutlib does not support Layers
+     if (layerUpdater != nullptr) {
+         // Create a ref-counted drawable, which is kept alive by sk_sp in SkLiteDL.
+         sk_sp<SkDrawable> drawable(new LayerDrawable(layerUpdater));
+diff --git a/libs/hwui/platform/host/renderthread/HostEgl.h b/libs/hwui/platform/host/renderthread/HostEgl.h
+deleted file mode 100644
+index 340e7bc5c..000000000
+--- a/libs/hwui/platform/host/renderthread/HostEgl.h
++++ /dev/null
+@@ -1,15 +0,0 @@
+-/*
+- * Weg C: native EGL objects for the host GPU pipeline (SkiaOpenGLPipeline on Mesa EGL), handed in by the window layer.
+- */
+-#pragma once
+-
+-#include <EGL/egl.h>
+-
+-// ANativeWindow::perform(window, HWUI_HOST_PERFORM_GET_EGL_WINDOW, void** out): the window's native EGL window for
+-// eglCreateWindowSurface on the host display (e.g. a wl_egl_window). Returns 0 and sets *out if the window has one.
+-#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001
+-
+-// Platform (eglGetPlatformDisplay, e.g. EGL_PLATFORM_WAYLAND_KHR) and native display for hwui's EGLDisplay.
+-// Call before the first frame. Without it hwui uses eglGetDisplay(EGL_DEFAULT_DISPLAY).
+-extern "C" __attribute__((visibility("default"))) void hwui_host_set_egl_display(EGLenum platform,
+-                                                                                 void* nativeDisplay);
+diff --git a/libs/hwui/platform/host/statslog_hwui.h b/libs/hwui/platform/host/statslog_hwui.h
+new file mode 100644
+index 000000000..5c56bdbff
+--- /dev/null
++++ b/libs/hwui/platform/host/statslog_hwui.h
+@@ -0,0 +1,29 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <stdint.h>
++
++// host (Weg C): no statsd
++namespace android {
++namespace uirenderer {
++namespace stats {
++enum { TEXTURE_VIEW_EVENT };
++inline int stats_write(int32_t, int32_t, int64_t, int32_t) { return 0; }
++} // namespace stats
++} // namespace uirenderer
++} // namespace android
+diff --git a/libs/hwui/renderthread/DrawFrameTask.cpp b/libs/hwui/renderthread/DrawFrameTask.cpp
+index 826d00e1f..4c5edb943 100644
+--- a/libs/hwui/renderthread/DrawFrameTask.cpp
++++ b/libs/hwui/renderthread/DrawFrameTask.cpp
+@@ -178,7 +178,7 @@ bool DrawFrameTask::syncFrameState(TreeInfo& info) {
+     bool canDraw = mContext->makeCurrent();
+     mContext->unpinImages();
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(HWUI_HOST_GPU)
+     for (size_t i = 0; i < mLayers.size(); i++) {
+         if (mLayers[i]) {
+             mLayers[i]->apply();
+diff --git a/libs/hwui/renderthread/EglManager.cpp b/libs/hwui/renderthread/EglManager.cpp
+index bf42cb5d0..60104452f 100644
+--- a/libs/hwui/renderthread/EglManager.cpp
++++ b/libs/hwui/renderthread/EglManager.cpp
+@@ -19,18 +19,9 @@
+ #include <EGL/eglext.h>
+ #include <GLES/gl.h>
+ #include <cutils/properties.h>
+-#ifdef __ANDROID__
+ #include <graphicsenv/GpuStatsInfo.h>
+-#endif
+ #include <log/log.h>
+-#ifdef __ANDROID__
+ #include <sync/sync.h>
+-#else
+-#include <poll.h>
+-#include <system/window.h>
+-
+-#include "renderthread/HostEgl.h"
+-#endif
+ #include <utils/Trace.h>
+ 
+ #include <string>
+@@ -115,43 +106,12 @@ EglManager::~EglManager() {
+     }
+ }
+ 
+-#ifndef __ANDROID__
+-// Weg C (host): the display of the window layer (e.g. its wl_display), see HostEgl.h
+-static EGLenum sHostPlatform;
+-static void* sHostNativeDisplay;
+-
+-extern "C" void hwui_host_set_egl_display(EGLenum platform, void* nativeDisplay) {
+-    sHostPlatform = platform;
+-    sHostNativeDisplay = nativeDisplay;
+-}
+-
+-// as libsync's sync_wait: poll the fence fd, -1 with errno ETIME on timeout
+-static int sync_wait(int fd, int timeout) {
+-    struct pollfd fds = {fd, POLLIN, 0};
+-    int ret;
+-    do {
+-        ret = poll(&fds, 1, timeout);
+-    } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
+-    if (ret == 0) {
+-        errno = ETIME;
+-        return -1;
+-    }
+-    return ret < 0 ? -1 : 0;
+-}
+-#endif
+-
+ void EglManager::initialize() {
+     if (hasEglContext()) return;
+ 
+     ATRACE_NAME("Creating EGLContext");
+ 
+-#ifndef __ANDROID__
+-    mEglDisplay = sHostNativeDisplay
+-                          ? eglGetPlatformDisplay(sHostPlatform, sHostNativeDisplay, nullptr)
+-                          : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+-#else
+     mEglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+-#endif
+     LOG_ALWAYS_FATAL_IF(mEglDisplay == EGL_NO_DISPLAY, "Failed to get EGL_DEFAULT_DISPLAY! err=%s",
+                         eglErrorString());
+ 
+@@ -407,12 +367,10 @@ void EglManager::createContext() {
+         contextAttributes.push_back(EGL_CONTEXT_PRIORITY_LEVEL_IMG);
+         contextAttributes.push_back(Properties::contextPriority);
+     }
+-#ifdef __ANDROID__
+     if (Properties::skipTelemetry) {
+         contextAttributes.push_back(EGL_TELEMETRY_HINT_ANDROID);
+         contextAttributes.push_back(android::GpuStatsInfo::SKIP_TELEMETRY);
+     }
+-#endif
+     contextAttributes.push_back(EGL_NONE);
+     mEglContext = eglCreateContext(
+             mEglDisplay, EglExtensions.noConfigContext ? ((EGLConfig) nullptr) : mEglConfig,
+@@ -544,17 +502,7 @@ Result<EGLSurface, EGLint> EglManager::createSurface(EGLNativeWindowType window,
+         }
+     }
+ 
+-#ifndef __ANDROID__
+-    // Weg C (host): Mesa takes the platform's native window, which the window layer's ANativeWindow carries
+-    void* nativeWindow = nullptr;
+-    if (window->perform(window, HWUI_HOST_PERFORM_GET_EGL_WINDOW, &nativeWindow) != 0 || !nativeWindow) {
+-        return Error<EGLint>{EGL_BAD_NATIVE_WINDOW};
+-    }
+-    EGLSurface surface = eglCreateWindowSurface(mEglDisplay, config,
+-                                                reinterpret_cast<EGLNativeWindowType>(nativeWindow), attribs);
+-#else
+     EGLSurface surface = eglCreateWindowSurface(mEglDisplay, config, window, attribs);
+-#endif
+     if (surface == EGL_NO_SURFACE) {
+         return Error<EGLint>{eglGetError()};
+     }
+@@ -566,7 +514,6 @@ Result<EGLSurface, EGLint> EglManager::createSurface(EGLNativeWindowType window,
+                             (void*)window, eglErrorString());
+     }
+ 
+-#ifdef __ANDROID__
+     if (overrideWindowDataSpaceForHdr) {
+         // This relies on knowing that EGL will not re-set the dataspace after the call to
+         // eglCreateWindowSurface. Since the handling of the colorspace extension is largely
+@@ -574,9 +521,6 @@ Result<EGLSurface, EGLint> EglManager::createSurface(EGLNativeWindowType window,
+         int32_t err = ANativeWindow_setBuffersDataSpace(window, P3_XRB);
+         LOG_ALWAYS_FATAL_IF(err, "Failed to ANativeWindow_setBuffersDataSpace %d", err);
+     }
+-#else
+-    (void)overrideWindowDataSpaceForHdr; // Weg C (host): Mesa handles the EGL colorspace itself
+-#endif
+ 
+     return surface;
+ }
+@@ -653,9 +597,7 @@ Frame EglManager::beginFrame(EGLSurface surface) {
+     eglQuerySurface(mEglDisplay, surface, EGL_WIDTH, &frame.mWidth);
+     eglQuerySurface(mEglDisplay, surface, EGL_HEIGHT, &frame.mHeight);
+     frame.mBufferAge = queryBufferAge(surface);
+-#ifdef __ANDROID__
+     eglBeginFrame(mEglDisplay, surface);
+-#endif
+     return frame;
+ }
+ 
+diff --git a/native/android/Android.bp b/native/android/Android.bp
+index 2ee69795f..fdfc8d913 100644
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -233,9 +233,11 @@ cc_library_host_static {
+     name: "libandroid_ndk_host",
+     defaults: ["libandroid_defaults"],
+     srcs: [
++        "hardware_buffer_jni.cpp",
+         "input.cpp",
+         "input_transfer_token.cpp",
+         "native_activity.cpp",
++        "native_window_jni.cpp",
+         "obb.cpp",
+         "permission_manager.cpp",
+         "sharedmem.cpp",
+@@ -259,8 +261,6 @@ cc_library_host_static {
+         "frameworks/base/core/jni",
+         "frameworks/base/core/jni/include",
+         "frameworks/base/libs/hwui",
+-        "frameworks/native/libs/gui/include",
+-        "frameworks/native/libs/nativedisplay/include",
+         "frameworks/native/libs/nativedisplay/include-private",
+     ],
+     static_libs: [
+@@ -269,6 +269,7 @@ cc_library_host_static {
+         "libbase",
+         "libbinder",
+         "libcutils",
++        "libgui_host",
+         "libharfbuzz_ng",
+         "libhwui",
+         "libinput",

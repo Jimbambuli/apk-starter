@@ -86,6 +86,7 @@ void rn_flush(Renderer *r);
 void rn_close(Renderer *r);
 void *surface_window(JNIEnv *e, jobject surface);   /* ANativeWindow* of an android.view.Surface (referenced), or NULL */
 void window_unref(void *anw);
+void window_wait(void *anw);   /* its producers wait for a free buffer and drop none */
 
 /* ---- video sink of MediaPlayer (libwegc_player): decodes a stream's packets and shows them on its clock ---- */
 typedef struct VideoSink VideoSink;
