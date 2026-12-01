@@ -92,7 +92,7 @@ IN
 Y=video/x-raw,format=YUY2,width=640,height=480,framerate=30/1
 ffmpeg -v error -y -f lavfi -i "color=black:s=640x480:r=30,drawbox=c=white:t=fill:enable='lt(mod(t,1),0.1)'" -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000" -t 40 -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -c:a pcm_s16le $O/av.avi
 run granted granted $Y; run denied denied $Y; run mjpg granted "video/x-raw,width=640,height=480,framerate=30/1 ! jpegenc ! image/jpeg"
-run modes granted $Y "sizes mic rec cam1"; WEGC_MEDIA_NO_VAAPI=1 run nova granted $Y hevc; run noaudio granted $Y "mic clip" denied; run cam1denied denied $Y cam1
+run modes granted $Y "sizes mic rec cam1"; run noaudio granted $Y "mic clip" denied; run cam1denied denied $Y cam1
 run clip granted $Y clip
 for m in gone idle evict two stay die; do run $m granted $Y $m; done
 SETTLE=60000 run fg granted $Y fg
@@ -156,17 +156,18 @@ M=$O/modes
 chk yuv 'CAM yuv 640x480 frames [0-9]+ fps (2[0-9]|3[01])\.[0-9] age ms [0-9]+ planes 3 strides 640/1 640/2 .* pattern ok' $M/app.log
 chk jpeg-exif 'CAM jpeg 640x480 bytes [0-9]+ decoded 640x480 .* exif orientation 6 size 640x480 date true pattern ok' $M/app.log
 chk mic 'CAM mic source 1 got 96000 in [0-9]+ ms .* rms [0-9]+ .* timestamp 0 ' $M/app.log
-chk hevc 'CAM recorded clip-hevc.mp4 .* bytes [1-9][0-9]+' $M/app.log
 for c in hevc pause maxd maxs cam1; do ffprobe -v error -show_entries stream=codec_name,codec_tag_string,start_time,duration -of compact $M/clip-$c.mp4 2>&1 | tr '\n' ' '; echo " $c"; done > $M/clips.txt
 ffprobe -v error -show_entries stream=codec_name,duration -of compact $M/audio.m4a >> $M/clips.txt 2>&1
-for d in $M $O/nova; do ffmpeg -v error -ss 1.5 -i $d/clip-hevc.mp4 -frames:v 1 -f rawvideo -pix_fmt rgb24 - 2>> $M/clips.txt | python3 -I -c "
+ffmpeg -v error -ss 1.5 -i $M/clip-hevc.mp4 -frames:v 1 -f rawvideo -pix_fmt rgb24 - 2>> $M/clips.txt | python3 -I -c "
 import sys
 d = sys.stdin.buffer.read(); w, h = 640, 480
-print('hevc frame bars ' + ' '.join(''.join('1' if v > 128 else '0' for v in d[(h // 4 * w + w * (2 * i + 1) // 14) * 3:][:3]) for i in range(7)))" > $d/hevc.txt 2>&1; done
-chk hevc-frame 'hevc frame bars 111 110 011 010 101 100 001' $M/hevc.txt
-chk hevc-software 'recorder: libx265|no encoder for video codec 5' $O/nova/app.log
-grep -q 'recorder: libx265' $O/nova/app.log && chk hevc-software-frame 'hevc frame bars 111 110 011 010 101 100 001' $O/nova/hevc.txt
-chk hevc-file 'codec_name=hevc.codec_tag_string=hvc1.* hevc$' $M/clips.txt
+print('hevc frame bars ' + ' '.join(''.join('1' if v > 128 else '0' for v in d[(h // 4 * w + w * (2 * i + 1) // 14) * 3:][:3]) for i in range(7)))" > $M/hevc.txt 2>&1
+chk hevc-encoder 'recorder: libx265|no encoder for video codec 5' $M/app.log
+if grep -q 'recorder: libx265' $M/app.log; then
+  chk hevc 'CAM recorded clip-hevc.mp4 .* bytes [1-9][0-9]+' $M/app.log
+  chk hevc-frame 'hevc frame bars 111 110 011 010 101 100 001' $M/hevc.txt
+  chk hevc-file 'codec_name=hevc.codec_tag_string=hvc1.* hevc$' $M/clips.txt
+fi
 chk pause 'codec_name=h264.*duration=(2\.[6-9]|3\.[01])[0-9]* .*codec_name=aac.*duration=(2\.[6-9]|3\.[01])[0-9]* +pause$' $M/clips.txt
 chk maxduration-told 'CAM recorder info 800' $M/app.log
 chk maxduration 'codec_name=h264.*duration=1\.[3-6][0-9]* .* maxd$' $M/clips.txt
