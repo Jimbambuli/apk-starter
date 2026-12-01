@@ -96,6 +96,31 @@ public final class Draw extends Service {
         return b.copy(android.graphics.Bitmap.Config.HARDWARE, false).getHardwareBuffer();
     }
 
+    /** GL textures with a colour, and gone again. */
+    static void textures(int n, int size) {
+        EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] v = new int[2];
+        EGL14.eglInitialize(d, v, 0, v, 1);
+        EGLConfig[] c = new EGLConfig[1];
+        EGL14.eglChooseConfig(d, new int[] {EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE}, 0, c, 0, 1, v, 0);
+        EGLContext x = EGL14.eglCreateContext(d, c[0], EGL14.EGL_NO_CONTEXT, new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, x);
+        java.nio.ByteBuffer px = java.nio.ByteBuffer.allocateDirect(size * size * 4);
+        while (px.hasRemaining()) px.put((byte) 0x5a);
+        px.position(0);
+        int[] t = new int[n];
+        GLES20.glGenTextures(n, t, 0);
+        for (int i = 0; i < n; i++) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[i]);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, size, size, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+        }
+        GLES20.glFinish();
+        GLES20.glDeleteTextures(n, t, 0);
+        GLES20.glFinish();
+        EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+        EGL14.eglDestroyContext(d, x);
+    }
+
     static String gl(Surface s, int color, int frames) {
         EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         int[] v = new int[2], n = new int[1];
