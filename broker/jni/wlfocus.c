@@ -8,7 +8,9 @@
  * keyboard focus, wl_display.delete_id retires ids (they are reused). Changes go to probe.WlFocus.focus(uid, has).
  * The app cannot fake an enter: events come from the compositor's side of the socket only.
  * The display: the first wl_output the app binds (as the window layer, native/wlwin.c), its current mode and scale at
- * wl_output.done go to probe.WlFocus.output(uid, width, height, scale) (the configuration the broker gives the app).
+ * wl_output.done go to probe.WlFocus.output(uid, width, height, scale, fractional scale * 120) (the configuration the broker
+ * gives the app); the fractional scale from xdg_output's logical size, for an app that uses wp_fractional_scale_v1, whose
+ * preferred_scale events (the scale of its windows) go to probe.WlFocus.preferred.
  */
 #define _GNU_SOURCE
 #include <jni.h>
@@ -26,15 +28,16 @@
 
 static JavaVM *jvm;
 static jclass cls;
-static jmethodID m_focus, m_output;
+static jmethodID m_focus, m_output, m_preferred;
 static int trace;   /* WEGC_WLFOCUS_TRACE: every forwarded chunk on stderr */
 
-enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD = 3, KIND_OUTPUT = 4 };
+enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD = 3, KIND_OUTPUT = 4, KIND_XDG_OUTPUTS = 5,
+	KIND_XDG_OUTPUT = 6, KIND_SCALES = 7, KIND_SCALE = 8 };
 
 typedef struct { uint32_t id; int kind, entered; } Obj;
 typedef struct Conn {
 	int c, s, uid, refs, focused;
-	uint32_t output; int32_t ow, oh, oscale, oturned;   /* the first wl_output bound: current mode, scale, transform by 90 or 270 */
+	uint32_t output; int32_t ow, oh, oscale, oturned, olw, fractional, preferred;   /* the first wl_output bound: current mode, scale, transform by 90 or 270 */
 	pthread_mutex_t lock;
 	Obj *objs; int nobj, cap;
 	struct Conn *self;
@@ -57,7 +60,18 @@ static void report_output(Conn *k)
 	JNIEnv *e;
 	if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, NULL) != JNI_OK)
 		return;
-	(*e)->CallStaticVoidMethod(e, cls, m_output, k->uid, k->oturned ? k->oh : k->ow, k->oturned ? k->ow : k->oh, k->oscale);
+	(*e)->CallStaticVoidMethod(e, cls, m_output, k->uid, k->oturned ? k->oh : k->ow, k->oturned ? k->ow : k->oh, k->oscale,
+		k->fractional && k->olw > 0 ? ((k->oturned ? k->oh : k->ow) * 120 + k->olw / 2) / k->olw : 0);
+	if ((*e)->ExceptionCheck(e))
+		(*e)->ExceptionClear(e);
+}
+
+static void report_preferred(int32_t scale)
+{
+	JNIEnv *e;
+	if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, NULL) != JNI_OK)
+		return;
+	(*e)->CallStaticVoidMethod(e, cls, m_preferred, scale);
 	if ((*e)->ExceptionCheck(e))
 		(*e)->ExceptionClear(e);
 }
@@ -97,7 +111,7 @@ static int binds(const uint32_t *w, uint32_t n, const char *ifc)
 	return len == strlen(ifc) + 1 && 4 + words + 2 <= n && !memcmp(&w[4], ifc, len);
 }
 
-/* one complete message; returns 1 if the connection's focus changed, 2 at the done of its output */
+/* one complete message; returns 1 if the connection's focus changed, 2 at the done of its output, 3 at a window's scale */
 static int message(Dir *d, const uint32_t *w, uint32_t size)
 {
 	Conn *k = d->k;
@@ -113,9 +127,18 @@ static int message(Dir *d, const uint32_t *w, uint32_t size)
 			else if (binds(w, n, "wl_output") && !k->output) {
 				k->output = w[4 + words + 1];
 				add(k, k->output, KIND_OUTPUT);
+			} else if (binds(w, n, "zxdg_output_manager_v1"))
+				add(k, w[4 + words + 1], KIND_XDG_OUTPUTS);
+			else if (binds(w, n, "wp_fractional_scale_manager_v1")) {
+				add(k, w[4 + words + 1], KIND_SCALES);
+				k->fractional = 1;
 			}
 		} else if (o && o->kind == KIND_SEAT && op == 1 && n >= 3)
 			add(k, w[2], KIND_KEYBOARD);   /* wl_seat.get_keyboard(new_id) */
+		else if (o && o->kind == KIND_XDG_OUTPUTS && op == 1 && n >= 4 && w[3] == k->output)
+			add(k, w[2], KIND_XDG_OUTPUT);   /* zxdg_output_manager_v1.get_xdg_output(new_id, output) */
+		else if (o && o->kind == KIND_SCALES && op == 1 && n >= 4)
+			add(k, w[2], KIND_SCALE);   /* wp_fractional_scale_manager_v1.get_fractional_scale(new_id, surface) */
 		return 0;
 	}
 	/* compositor -> client: events */
@@ -131,6 +154,12 @@ static int message(Dir *d, const uint32_t *w, uint32_t size)
 		else if (op == 1 && n >= 6 && (w[2] & 1)) { k->ow = (int32_t)w[3]; k->oh = (int32_t)w[4]; }   /* mode, current */
 		else if (op == 3 && n >= 3) k->oscale = (int32_t)w[2];                                    /* scale */
 		else if (op == 2) return 2;                                                                /* done */
+	}
+	else if (o && o->kind == KIND_XDG_OUTPUT && op == 1 && n >= 4)
+		k->olw = (int32_t)w[2];   /* logical_size */
+	else if (o && o->kind == KIND_SCALE && op == 0 && n >= 3) {
+		k->preferred = (int32_t)w[2];   /* preferred_scale */
+		return 3;
 	}
 	k->focused = focus_now(k);
 	return k->focused != before;
@@ -161,6 +190,8 @@ static void parse(Dir *d, const uint8_t *b, size_t n)
 			report(d->k->uid, has);
 		else if (changed == 2)
 			report_output(d->k);
+		else if (changed == 3)
+			report_preferred(d->k->preferred);
 		at += size;
 	}
 	memmove(d->pend, d->pend + at, d->npend - at);
@@ -339,7 +370,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r)
 		return -1;
 	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/WlFocus"));
 	m_focus = (*e)->GetStaticMethodID(e, cls, "focus", "(IZ)V");
-	m_output = (*e)->GetStaticMethodID(e, cls, "output", "(IIII)V");
+	m_output = (*e)->GetStaticMethodID(e, cls, "output", "(IIIII)V");
+	m_preferred = (*e)->GetStaticMethodID(e, cls, "preferred", "(I)V");
 	JNINativeMethod nm[] = {
 		{"nStart", "(Ljava/lang/String;Ljava/lang/String;I)J", (void *)nStart},
 		{"nStop", "(J)V", (void *)nStop},
