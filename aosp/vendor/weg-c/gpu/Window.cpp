@@ -6,10 +6,6 @@
 #include <jni.h>
 #include <ui/GraphicBuffer.h>
 
-#include <chrono>
-#include <condition_variable>
-#include <mutex>
-
 #include "Layers.h"
 #include "wegc_gralloc.h"
 #include "wegc_wl.h"
@@ -33,24 +29,21 @@ jlong nShown(JNIEnv*, jclass, jint id) {
 
 // a producer of frames that it has itself (Mesa's, of EGL): each is attached to the queue, queued, and comes back detached
 struct wegc_producer : SurfaceListener {
-    explicit wegc_producer(const sp<Surface>& s) : surface(s) {}
-    void onBufferReleased() override {
-        std::lock_guard l(mutex);
-        cond.notify_all();
-    }
+    wegc_producer(const sp<Surface>& s, void (*released)(void*), void* data) : surface(s), released(released), data(data) {}
+    void onBufferReleased() override { released(data); }
     bool needsReleaseNotify() override { return true; }
     void onBuffersDiscarded(const std::vector<sp<GraphicBuffer>>&) override {}
     void onBufferDetached(int) override {}
     sp<Surface> surface;   // (it keeps its listener)
-    std::mutex mutex;
-    std::condition_variable cond;
+    void (*const released)(void*);
+    void* const data;
 };
 
 extern "C" {
 #define EXPORT __attribute__((visibility("default")))
-EXPORT wegc_producer* wegc_producer_open(ANativeWindow* window) {
+EXPORT wegc_producer* wegc_producer_open(ANativeWindow* window, void (*released)(void*), void* data) {
     sp<Surface> s = sp<Surface>::fromExisting(static_cast<Surface*>(window));
-    auto* p = new wegc_producer(s);
+    auto* p = new wegc_producer(s, released, data);
     p->incStrong(nullptr);
     if (s->connect(NATIVE_WINDOW_API_EGL, sp<SurfaceListener>::fromExisting(p)) == OK) return p;
     p->surface = nullptr;
@@ -70,26 +63,14 @@ EXPORT int wegc_producer_queue(wegc_producer* p, ANativeWindowBuffer* b, int fen
     ANativeWindow* w = p->surface.get();
     return w->queueBuffer(w, b, fence);
 }
-// a frame that is free again, with a reference, or null after ms
-EXPORT ANativeWindowBuffer* wegc_producer_reclaim(wegc_producer* p, int ms) {
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-    for (;;) {
-        sp<GraphicBuffer> b;
-        sp<Fence> fence;
-        std::unique_lock l(p->mutex);
-        l.unlock();
-        if (p->surface->detachNextBuffer(&b, &fence) == OK && b) {
-            if (fence) fence->wait(3000);
-            b->incStrong(nullptr);
-            return b->getNativeBuffer();
-        }
-        if (ms <= 0) return nullptr;
-        l.lock();
-        // (a release between the two is seen a little later)
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= end) return nullptr;
-        p->cond.wait_for(l, std::min<std::chrono::steady_clock::duration>(end - now, std::chrono::milliseconds(8)));
-    }
+// a frame that is free again, with a reference; null: none
+EXPORT ANativeWindowBuffer* wegc_producer_reclaim(wegc_producer* p) {
+    sp<GraphicBuffer> b;
+    sp<Fence> fence;
+    if (p->surface->detachNextBuffer(&b, &fence) != OK || !b) return nullptr;
+    if (fence) fence->wait(3000);
+    b->incStrong(nullptr);
+    return b->getNativeBuffer();
 }
 EXPORT ANativeWindowBuffer* wegc_buffer_make(const wegc_planes* planes) {
     const uint64_t usage = GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_HW_COMPOSER;

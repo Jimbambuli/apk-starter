@@ -1134,7 +1134,8 @@ void adoptBy(int32_t id, const sp<IBinder>& to, uint64_t set, uint32_t mask) {
         for (auto& [cid, name, kind] : children) {
             sp<IBinder> h;
             int32_t there;
-            if (createRemote(todo[i].second, name, kind, &h, &there) == OK) todo.emplace_back(cid, h);
+            // (flags as it has them now, in its state)
+            if (createRemote(todo[i].second, name, kind & gui::ISurfaceComposerClient::eFXSurfaceMask, &h, &there) == OK) todo.emplace_back(cid, h);
         }
     }
 }
@@ -1164,6 +1165,7 @@ status_t LayerHandle::onTransact(uint32_t code, const Parcel& data, Parcel* repl
             t.mInputWindowCommands.clear();
             // the buffers that are no buffers here, and layers of others, are nothing
             std::erase_if(t.mComposerStates, [](const ComposerState& c) { return !c.state.surface || !c.state.surface->localBinder(); });
+            for (ComposerState& c : t.mComposerStates) c.state.sanitize(0);   // what is for the system (in this process: the window layer)
             if (!ofThisApp())
                 for (ComposerState& c : t.mComposerStates) {
                     const sp<SurfaceControl> p = c.state.what & layer_state_t::eReparent ? c.state.getParentSurfaceControlForChild() : nullptr;
@@ -1242,6 +1244,35 @@ status_t createLayer(const std::string& name, uint32_t flags, const sp<IBinder>&
     return OK;
 }
 
+// the callbacks of a transaction that another process applies name its layer: here it is the client's
+class Relay : public BnTransactionCompletedListener {
+public:
+    explicit Relay(const sp<IBinder>& to) : mTo(to) {}
+    void onTransactionCompleted(ListenerStats stats) override {
+        {
+            std::lock_guard l(sMutex);
+            for (TransactionStats& t : stats.transactionStats)
+                for (SurfaceStats& s : t.surfaceStats)
+                    for (auto& [id, layer] : sLayers)
+                        if (layer->forward && layer->forward == s.surfaceControl) s.surfaceControl = layer->handle.promote();
+        }
+        stats.listener = mTo;
+        interface_cast<ITransactionCompletedListener>(mTo)->onTransactionCompleted(stats);
+    }
+    void onReleaseBuffer(ReleaseCallbackId, sp<Fence>, uint32_t, bool) override {}
+    void onTransactionQueueStalled(const String8&) override {}
+    void onTrustedPresentationChanged(int, bool) override {}
+    static sp<IBinder> of(const sp<IBinder>& listener) {   // sRemoteMutex
+        static auto* all = new std::map<sp<IBinder>, sp<Relay>>();
+        auto& r = (*all)[listener];
+        if (!r) r = sp<Relay>::make(listener);
+        return IInterface::asBinder(r);
+    }
+
+private:
+    const sp<IBinder> mTo;
+};
+
 status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) {
     bool others = false;
     {
@@ -1253,7 +1284,6 @@ status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyT
         }
         for (ComposerState& c : state.mComposerStates) {
             layer_state_t& x = c.state;
-            x.sanitize(0);
             if ((x.what & layer_state_t::eBufferChanged) && x.bufferData) import(x.bufferData);
             auto a = sAdopted.find(x.surface);   // of another process, shown as a layer here
             if (a != sAdopted.end()) x.surface = a->second;
@@ -1333,6 +1363,9 @@ status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyT
         }
         if (to->localBinder()) continue;   // of a layer that ended
         if (p && remoteParent && remoteParent != p->getHandle()) x.updateParentLayer(controlOf(remoteParent, p));
+        if (x.surface != to)
+            for (ListenerCallbacks& cb : x.listeners)
+                if (cb.transactionCompletedListener->localBinder()) cb.transactionCompletedListener = Relay::of(cb.transactionCompletedListener);
         x.surface = to;
         if (Remote* r = remoteOf(to)) send[r].push_back(c);
     }

@@ -1,7 +1,6 @@
-// Android-only parts of Android's libEGL/libGLESv1_CM. EGL entry points that see Android objects: the default display is the GPU's
-// (Mesa's GBM platform on the compositor's render node; without a GPU the window layer's Wayland display), an ANativeWindow is
-// the producer side of a BufferQueue, as on a device, and the surfaces are those here (struct Surf). Everything else passes
-// through to Mesa, except:
+// Android-only parts of Android's libEGL/libGLESv1_CM. EGL entry points that see Android objects: the default display is Mesa's
+// Wayland platform on a compositor in the process (wegc_wlsrv.h; the desktop's GPU), an ANativeWindow is the producer side of a
+// BufferQueue, as on a device, and the surfaces are those here (struct Surf). Everything else passes through to Mesa, except:
 //   EGL_NATIVE_BUFFER_ANDROID: the dmabuf in the buffer's handle (vendor/weg-c/gralloc)
 #define EGL_EGLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES
@@ -16,6 +15,7 @@
 #include <hardware/gralloc.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
 #include <map>
@@ -27,6 +27,7 @@
 
 #include "wegc_gralloc.h"
 #include "wegc_wl.h"
+#include "wegc_wlsrv.h"
 
 void* wegc_gl_sym(const char* name);
 #define REAL(name) static auto real = reinterpret_cast<decltype(&name)>(wegc_gl_sym(#name))
@@ -35,11 +36,6 @@ static void* wlwin(const char* name) {
     void* lib = dlopen("libwlwin.so", RTLD_NOW | RTLD_NOLOAD);
     return lib ? dlsym(lib, name) : nullptr;
 }
-static void* wlwin_display() {
-    auto display = reinterpret_cast<void* (*)()>(wlwin("wlwin_display"));
-    return display ? display() : nullptr;
-}
-
 // of the host libandroid_runtime (vendor/weg-c/gpu), which has the buffers
 static void* runtime(const char* name) {
     void* lib = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
@@ -51,14 +47,14 @@ static ANativeWindow* window_of(void* win) {
     return w && w->common.magic == ANDROID_NATIVE_WINDOW_MAGIC && w->perform ? w : nullptr;
 }
 void* wegc_gbm_device();
+static void* wegc_egl_display();
 
 extern "C" {
 EGLDisplay eglGetDisplay(EGLNativeDisplayType d) {
     static auto real = reinterpret_cast<EGLDisplay (*)(EGLNativeDisplayType)>(wegc_gl_sym("eglGetDisplay"));
     if (d == EGL_DEFAULT_DISPLAY) {
         static auto gpd = reinterpret_cast<EGLDisplay (*)(EGLenum, void*, const EGLAttrib*)>(wegc_gl_sym("eglGetPlatformDisplay"));
-        if (void* gbm = wegc_gbm_device()) return gpd(EGL_PLATFORM_GBM_KHR, gbm, nullptr);
-        if (void* display = wlwin_display()) return gpd(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);
+        if (void* display = wegc_egl_display()) return gpd(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);
     }
     return real(d);
 }
@@ -97,74 +93,66 @@ EGLBoolean fail(EGLint error) {
     return EGL_FALSE;
 }
 
-// ---- gbm: the GPU's device, and the framebuffers of EGL's window surfaces ----
-struct Gbm {
-    void* device = nullptr;
-    void* (*surfaceCreate)(void*, uint32_t, uint32_t, uint32_t, const uint64_t*, unsigned, uint32_t) = nullptr;
-    void* (*surfaceCreatePlain)(void*, uint32_t, uint32_t, uint32_t, uint32_t) = nullptr;
-    void (*surfaceDestroy)(void*) = nullptr;
-    void* (*lockFront)(void*) = nullptr;
-    void (*release)(void*, void*) = nullptr;
-    int (*hasFree)(void*) = nullptr;
-    uint32_t (*width)(void*) = nullptr, (*height)(void*) = nullptr, (*format)(void*) = nullptr;
-    int (*planes)(void*) = nullptr, (*fd)(void*) = nullptr;
-    uint32_t (*offset)(void*, int) = nullptr, (*stride)(void*, int) = nullptr;
-    uint64_t (*modifier)(void*) = nullptr;
-    void (*setData)(void*, void*, void (*)(void*, void*)) = nullptr;
-    void* (*getData)(void*) = nullptr;
+// ---- the GPU's render node; what Mesa makes the framebuffers with (a compositor in the process, wegc_wlsrv.h) ----
+struct Device {
+    void* gbm = nullptr;   // of vendor/weg-c/gralloc
+    wl_display* display = nullptr;
+    decltype(&wegc_srv_surface_new) surfaceNew = nullptr;
+    decltype(&wegc_srv_surface_free) surfaceFree = nullptr;
+    decltype(&wegc_srv_take) take = nullptr;
+    decltype(&wegc_srv_give_back) giveBack = nullptr;
+    decltype(&wegc_srv_poke) poke = nullptr;
 
-    Gbm() {
+    Device() {
         auto node = reinterpret_cast<int32_t (*)()>(wlwin("wegc_render_node"));
-        int dev = -1;
+        int fd = -1;
         if (node) {
-            dev = node();
+            fd = node();
         } else {   // no window layer
             char path[32];
-            for (int i = 128; dev < 0 && i < 192; i++) {
+            for (int i = 128; fd < 0 && i < 192; i++) {
                 snprintf(path, sizeof path, "/dev/dri/renderD%d", i);
-                dev = open(path, O_RDWR | O_CLOEXEC);
+                fd = open(path, O_RDWR | O_CLOEXEC);
             }
         }
-        void* lib = dev >= 0 ? dlopen("libgbm.so.1", RTLD_NOW) : nullptr;
-        if (!lib) {
-            if (dev >= 0) close(dev);
-            return;
+        struct stat st {};
+        std::vector<wegc_srv_format> formats;
+        if (fd >= 0 && fstat(fd, &st) == 0) {
+            void* lib = dlopen("libgbm.so.1", RTLD_NOW);
+            auto create = lib ? reinterpret_cast<void* (*)(int)>(dlsym(lib, "gbm_create_device")) : nullptr;
+            gbm = create ? create(fd) : nullptr;
+            if (!gbm) close(fd);
+            static const uint32_t kCodes[] = {0x34325241, 0x34325258, 0x34324241, 0x34324258, 0x36314752, 0x30335241, 0x30335258, 0x30334241, 0x30334258, 0x48344241, 0x48344258};
+            auto of = reinterpret_cast<decltype(&wegc_dmabuf_modifiers)>(wlwin("wegc_dmabuf_modifiers"));
+            for (uint32_t code : kCodes) {   // what the compositor takes (and a buffer here can be); not known in this process: linear ones
+                uint64_t m[256];
+                int32_t n = of ? of(code, m, 256) : 0;
+                for (int32_t i = 0; i < n; i++) formats.push_back({code, m[i]});
+                if (!of) formats.push_back({code, 0});
+            }
         }
-        bool ok = true;
-        auto sym = [&](auto& f, const char* name) { ok &= (f = reinterpret_cast<std::decay_t<decltype(f)>>(dlsym(lib, name))) != nullptr; };
-        void* (*create)(int);
-        sym(create, "gbm_create_device");
-        sym(surfaceCreate, "gbm_surface_create_with_modifiers2");
-        sym(surfaceCreatePlain, "gbm_surface_create");
-        sym(surfaceDestroy, "gbm_surface_destroy");
-        sym(lockFront, "gbm_surface_lock_front_buffer");
-        sym(release, "gbm_surface_release_buffer");
-        sym(hasFree, "gbm_surface_has_free_buffers");
-        sym(width, "gbm_bo_get_width");
-        sym(height, "gbm_bo_get_height");
-        sym(format, "gbm_bo_get_format");
-        sym(planes, "gbm_bo_get_plane_count");
-        sym(fd, "gbm_bo_get_fd");
-        sym(offset, "gbm_bo_get_offset");
-        sym(stride, "gbm_bo_get_stride_for_plane");
-        sym(modifier, "gbm_bo_get_modifier");
-        sym(setData, "gbm_bo_set_user_data");
-        sym(getData, "gbm_bo_get_user_data");
-        device = ok ? create(dev) : nullptr;
-        if (!device) close(dev);
+        void* lib = dlopen("libwegc_wlsrv.so", RTLD_NOW);
+        if (!lib) return;
+        auto open = reinterpret_cast<decltype(&wegc_srv_open)>(dlsym(lib, "wegc_srv_open"));
+        surfaceNew = reinterpret_cast<decltype(surfaceNew)>(dlsym(lib, "wegc_srv_surface_new"));
+        surfaceFree = reinterpret_cast<decltype(surfaceFree)>(dlsym(lib, "wegc_srv_surface_free"));
+        take = reinterpret_cast<decltype(take)>(dlsym(lib, "wegc_srv_take"));
+        giveBack = reinterpret_cast<decltype(giveBack)>(dlsym(lib, "wegc_srv_give_back"));
+        poke = reinterpret_cast<decltype(poke)>(dlsym(lib, "wegc_srv_poke"));
+        if (open) display = open(gbm && !formats.empty() ? static_cast<uint64_t>(st.st_rdev) : 0, formats.data(), static_cast<int32_t>(formats.size()));
     }
-    static Gbm& get() {
-        static auto* gbm = new Gbm();
-        return *gbm;
+    static Device& get() {
+        static auto* d = new Device();
+        return *d;
     }
 };
 
 struct wegc_producer;   // vendor/weg-c/gpu
 struct Producer {
-    wegc_producer* (*open)(ANativeWindow*);
+    wegc_producer* (*open)(ANativeWindow*, void (*released)(void*), void*);
     void (*close)(wegc_producer*);
     int (*queue)(wegc_producer*, ANativeWindowBuffer*, int);
-    ANativeWindowBuffer* (*reclaim)(wegc_producer*, int ms);
+    ANativeWindowBuffer* (*reclaim)(wegc_producer*);
     ANativeWindowBuffer* (*make)(const wegc_planes*);
     void (*unref)(ANativeWindowBuffer*);
     static const Producer* get() {
@@ -178,20 +166,50 @@ struct Producer {
     }
 };
 
-// An EGL surface of Android's: of the ANativeWindow of a BufferQueue, or a pbuffer (window null). What GL draws on is a
-// gbm_surface (without a GPU: a wl_egl_window on a wl_surface without a role, so nothing is shown).
-//   frames for the compositor (BLASTBufferQueue): gbm's buffers go through the queue themselves
-//   for other consumers: eglSwapBuffers copies framebuffer 0 into a buffer of the queue, whose memory is linear
+// the frames of a window that go through its queue themselves, and come back
+struct Flow {
+    wegc_producer* producer = nullptr;
+    wegc_srv_surface* srv = nullptr;
+    std::map<uint64_t, wegc_srv_buffer*> out;   // in the queue, by the id of the buffer
+};
+std::mutex sFlowMu;
+std::set<Flow*> sFlows;
+void released(void* d) {   // the queue has a free one (any thread)
+    std::lock_guard<std::mutex> l(sFlowMu);
+    auto* f = static_cast<Flow*>(d);
+    if (sFlows.count(f) && f->srv) Device::get().poke(f->srv);
+}
+void reclaim(void* d) {   // the server's thread
+    std::lock_guard<std::mutex> l(sFlowMu);
+    auto* f = static_cast<Flow*>(d);
+    if (!sFlows.count(f) || !f->producer) return;
+    const Producer* p = Producer::get();
+    while (ANativeWindowBuffer* b = p->reclaim(f->producer)) {
+        if (const wegc_buffer* w = wegc_buffer_of(b->handle)) {   // (from a queue of another process: the same buffer, another object)
+            auto i = f->out.find(w->id);
+            if (i != f->out.end()) {
+                Device::get().giveBack(i->second);
+                f->out.erase(i);
+            }
+        }
+        p->unref(b);
+    }
+}
+
+// An EGL surface of Android's: of the ANativeWindow of a BufferQueue, or a pbuffer (window null). GL draws on a wl_egl_window of the
+// compositor in the process.
+//   frames for the desktop's compositor (BLASTBufferQueue): Mesa's buffers go through the queue themselves (Flow)
+//   for other consumers: eglSwapBuffers copies framebuffer 0 into a buffer of the queue, whose memory is linear (Mesa swaps only
+//   to make the framebuffer larger)
 struct Surf {
     ANativeWindow* window = nullptr;
     EGLDisplay dpy = EGL_NO_DISPLAY;
-    EGLConfig config = nullptr;
-    std::vector<EGLint> attribs;
     EGLSurface surface = EGL_NO_SURFACE;
-    void *gbm = nullptr, *wlSurface = nullptr, *eglWindow = nullptr;
-    wegc_producer* producer = nullptr;
-    EGLint width = 0, height = 0, samples = 0;
-    std::vector<void*> out;   // gbm_bo in the queue
+    wl_surface* wlSurface = nullptr;
+    void* eglWindow = nullptr;
+    Flow* flow = nullptr;
+    bool direct = false;   // frames go through the queue themselves
+    EGLint width = 0, height = 0, bufferWidth = 0, bufferHeight = 0, samples = 0;
     std::map<ANativeWindowBuffer*, EGLImage> images;   // of the queue's dmabufs
     int current = 0;       // threads it is current on
     bool srgb = false;     // EGL_GL_COLORSPACE: its framebuffer is sRGB encoded, so are the buffers
@@ -217,60 +235,6 @@ template <typename T> T wlegl(const char* name) {
     return lib ? reinterpret_cast<T>(dlsym(lib, name)) : nullptr;
 }
 
-struct Backing {
-    EGLSurface surface = EGL_NO_SURFACE;
-    void *gbm = nullptr, *wlSurface = nullptr, *eglWindow = nullptr;
-};
-void free_backing(EGLDisplay dpy, const Backing& b) {
-    REAL(eglDestroySurface);
-    if (b.surface != EGL_NO_SURFACE) real(dpy, b.surface);
-    if (b.gbm) Gbm::get().surfaceDestroy(b.gbm);   // (buffers in a queue have their own descriptors)
-    if (b.eglWindow) wlegl<void (*)(void*)>("wl_egl_window_destroy")(b.eglWindow);
-    if (b.wlSurface) reinterpret_cast<void (*)(void*)>(wlwin("wlwin_offscreen_destroy"))(b.wlSurface);
-}
-Backing make_backing(EGLDisplay dpy, EGLConfig config, EGLint w, EGLint h, const EGLint* attribs, bool shown) {
-    static auto real = reinterpret_cast<decltype(&eglCreateWindowSurface)>(wegc_gl_sym("eglCreateWindowSurface"));
-    static auto attrib = reinterpret_cast<decltype(&eglGetConfigAttrib)>(wegc_gl_sym("eglGetConfigAttrib"));
-    Backing b;
-    Gbm& g = Gbm::get();
-    if (g.device) {
-        EGLint format = 0;
-        attrib(dpy, config, EGL_NATIVE_VISUAL_ID, &format);
-        constexpr uint32_t kRendering = 1 << 2, kLinear = 1 << 4;
-        uint64_t mods[128];
-        int32_t n = 0;
-        if (shown) {
-            static auto of = reinterpret_cast<decltype(&wegc_dmabuf_modifiers)>(wlwin("wegc_dmabuf_modifiers"));
-            if (of) n = of(static_cast<uint32_t>(format), mods, 128);
-            else mods[n++] = 0;   // for a compositor that this process does not know
-        }
-        const auto uw = static_cast<uint32_t>(w), uh = static_cast<uint32_t>(h), f = static_cast<uint32_t>(format);
-        if (n) b.gbm = g.surfaceCreate(g.device, uw, uh, f, mods, static_cast<unsigned>(n), kRendering);
-        if (!b.gbm) b.gbm = g.surfaceCreatePlain(g.device, uw, uh, f, kRendering | (shown ? kLinear : 0));
-        if (b.gbm) b.surface = real(dpy, config, reinterpret_cast<EGLNativeWindowType>(b.gbm), attribs);
-    } else {
-        auto surface = reinterpret_cast<void* (*)()>(wlwin("wlwin_offscreen_surface"));
-        auto create = wlegl<void* (*)(void*, int, int)>("wl_egl_window_create");
-        if (!surface || !create) return b;
-        b.wlSurface = surface();
-        b.eglWindow = create(b.wlSurface, w, h);
-        b.surface = real(dpy, config, reinterpret_cast<EGLNativeWindowType>(b.eglWindow), attribs);
-    }
-    if (b.surface == EGL_NO_SURFACE) {
-        free_backing(dpy, b);
-        return {};
-    }
-    return b;
-}
-void set_backing(Surf* o, const Backing& b, EGLint w, EGLint h) {
-    o->surface = b.surface;
-    o->gbm = b.gbm;
-    o->wlSurface = b.wlSurface;
-    o->eglWindow = b.eglWindow;
-    o->width = w;
-    o->height = h;
-}
-
 void free_images(Surf* o) {
     for (auto& [buffer, image] : o->images) {
         eglDestroyImage(o->dpy, image);
@@ -279,11 +243,24 @@ void free_images(Surf* o) {
     o->images.clear();
 }
 void free_surf(Surf* o) {
+    REAL(eglDestroySurface);
     free_images(o);
-    if (o->producer) Producer::get()->close(o->producer);
+    wegc_producer* producer = nullptr;
+    std::vector<wegc_srv_buffer*> out;
+    if (o->flow) {
+        std::lock_guard<std::mutex> l(sFlowMu);
+        sFlows.erase(o->flow);
+        producer = o->flow->producer;
+        for (auto& [id, b] : o->flow->out) out.push_back(b);
+    }
+    if (producer) Producer::get()->close(producer);
     else if (o->window) native_window_api_disconnect(o->window, NATIVE_WINDOW_API_EGL);
     if (o->window) o->window->common.decRef(&o->window->common);
-    free_backing(o->dpy, {o->surface, o->gbm, o->wlSurface, o->eglWindow});
+    if (o->surface != EGL_NO_SURFACE) real(o->dpy, o->surface);
+    if (o->eglWindow) wlegl<void (*)(void*)>("wl_egl_window_destroy")(o->eglWindow);
+    for (wegc_srv_buffer* b : out) Device::get().giveBack(b);
+    if (o->flow && o->flow->srv) Device::get().surfaceFree(o->flow->srv);
+    delete o->flow;
     delete o;
 }
 // the thread's current surfaces; a destroyed one is freed when it is current nowhere any more
@@ -313,19 +290,44 @@ void next_size(ANativeWindow* window, EGLint* w, EGLint* h) {
     static auto size = reinterpret_cast<void (*)(ANativeWindow*, int*, int*)>(runtime("wegc_window_size"));
     if (size) size(window, w, h);
 }
-EGLSurface create_surf(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, wegc_producer* producer, EGLint width, EGLint height,
-                       const EGLint* attribs) {
-    if (width <= 0) width = 1;
-    if (height <= 0) height = 1;
-    Backing b = make_backing(dpy, config, width, height, attribs, producer != nullptr);
-    if (b.surface == EGL_NO_SURFACE) return EGL_NO_SURFACE;
-    auto* o = new Surf{.window = window, .dpy = dpy, .config = config, .producer = producer};
-    for (const EGLint* a = attribs; a && *a != EGL_NONE; a += 2) {
-        o->attribs.insert(o->attribs.end(), {a[0], a[1]});
-        o->srgb |= a[0] == EGL_GL_COLORSPACE_KHR && a[1] == EGL_GL_COLORSPACE_SRGB_KHR;
+// direct: the window is connected (as a producer of its own buffers)
+EGLSurface create_surf(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, bool direct, EGLint width, EGLint height, const EGLint* attribs) {
+    Device& d = Device::get();
+    auto create = wlegl<void* (*)(void*, int, int)>("wl_egl_window_create");
+    if (!d.display || !create) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
+    auto* o = new Surf{.dpy = dpy, .flow = new Flow(), .direct = direct, .width = width > 0 ? width : 1, .height = height > 0 ? height : 1};
+    o->flow->srv = d.surfaceNew(&o->wlSurface, reclaim, o->flow);
+    if (!o->flow->srv) {
+        delete o->flow;
+        delete o;
+        return fail(EGL_BAD_ALLOC), EGL_NO_SURFACE;
     }
-    o->attribs.push_back(EGL_NONE);
-    set_backing(o, b, width, height);
+    {
+        std::lock_guard<std::mutex> l(sFlowMu);
+        sFlows.insert(o->flow);
+    }
+    o->eglWindow = create(o->wlSurface, o->width, o->height);
+    static auto real = reinterpret_cast<decltype(&eglCreateWindowSurface)>(wegc_gl_sym("eglCreateWindowSurface"));
+    EGLSurface s = real(dpy, config, reinterpret_cast<EGLNativeWindowType>(o->eglWindow), attribs);
+    if (s == EGL_NO_SURFACE) {
+        free_surf(o);
+        return s;
+    }
+    if (direct) {
+        wegc_producer* p = Producer::get()->open(window, released, o->flow);
+        if (!p) {
+            o->surface = s;
+            free_surf(o);
+            return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
+        }
+        std::lock_guard<std::mutex> l(sFlowMu);
+        o->flow->producer = p;
+    }
+    o->window = window;
+    o->surface = s;
+    o->bufferWidth = o->width;
+    o->bufferHeight = o->height;
+    for (const EGLint* a = attribs; a && *a != EGL_NONE; a += 2) o->srgb |= a[0] == EGL_GL_COLORSPACE_KHR && a[1] == EGL_GL_COLORSPACE_SRGB_KHR;
     if (window) window->common.incRef(&window->common);
     eglGetConfigAttrib(dpy, config, EGL_SAMPLES, &o->samples);
     if (window && o->srgb) native_window_set_buffers_data_space(window, HAL_DATASPACE_V0_SRGB);   // as Android's libEGL
@@ -337,27 +339,22 @@ EGLSurface create_surf(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, 
 EGLSurface create_window(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, const EGLint* attribs) {
     uint64_t usage = 0;
     native_window_get_consumer_usage(window, &usage);
-    const Producer* p = Gbm::get().device ? Producer::get() : nullptr;
-    wegc_producer* producer = nullptr;
-    if (p && (usage & GRALLOC_USAGE_HW_COMPOSER) && !(usage & GRALLOC_USAGE_SW_READ_MASK)) {
-        producer = p->open(window);
-        if (!producer) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
-    } else {
-        if (native_window_api_connect(window, NATIVE_WINDOW_API_EGL) != 0) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
-        // as Android's libEGL: the format of the config; a consumer that reads with the CPU gets memory, not the GPU's
-        EGLint alpha = 0;
-        eglGetConfigAttrib(dpy, config, EGL_ALPHA_SIZE, &alpha);
-        native_window_set_buffers_format(window, alpha > 0 ? HAL_PIXEL_FORMAT_RGBA_8888 : HAL_PIXEL_FORMAT_RGBX_8888);
-        native_window_set_usage(window, (usage & GRALLOC_USAGE_SW_READ_MASK) || !Gbm::get().device ? GRALLOC_USAGE_SW_WRITE_OFTEN
-                                                                                                   : GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE);
-    }
+    const bool direct = Producer::get() && (usage & GRALLOC_USAGE_HW_COMPOSER) && !(usage & GRALLOC_USAGE_SW_READ_MASK);
     int w = 0, h = 0;
     next_size(window, &w, &h);
-    EGLSurface s = create_surf(dpy, config, window, producer, w, h, attribs);
-    if (s == EGL_NO_SURFACE) {
-        if (producer) p->close(producer);
-        else native_window_api_disconnect(window, NATIVE_WINDOW_API_EGL);
+    if (direct) {
+        native_window_set_buffers_format(window, HAL_PIXEL_FORMAT_BGRA_8888);   // frames in memory, if there is no GPU
+        if (!Device::get().gbm) native_window_set_usage(window, GRALLOC_USAGE_SW_WRITE_OFTEN);
+        return create_surf(dpy, config, window, true, w, h, attribs);
     }
+    if (native_window_api_connect(window, NATIVE_WINDOW_API_EGL) != 0) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
+    // as Android's libEGL: the format of the config; a consumer that reads with the CPU gets memory, not the GPU's
+    EGLint alpha = 0;
+    eglGetConfigAttrib(dpy, config, EGL_ALPHA_SIZE, &alpha);
+    native_window_set_buffers_format(window, alpha > 0 ? HAL_PIXEL_FORMAT_RGBA_8888 : HAL_PIXEL_FORMAT_RGBX_8888);
+    native_window_set_usage(window, usage & GRALLOC_USAGE_SW_READ_MASK ? GRALLOC_USAGE_SW_WRITE_OFTEN : GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE);
+    EGLSurface s = create_surf(dpy, config, window, false, w, h, attribs);
+    if (s == EGL_NO_SURFACE) native_window_api_disconnect(window, NATIVE_WINDOW_API_EGL);
     return s;
 }
 
@@ -462,83 +459,87 @@ void read_pixels(Surf* o, ANativeWindowBuffer* b, bool es3) {
     unlock(b);
 }
 
-// the size the consumer (or the producer, native_window_set_buffers_dimensions) wants for the next frame: a new framebuffer
+// the size the consumer (or the producer, native_window_set_buffers_dimensions) wants for the next frame. Mesa keeps its back
+// buffer over wl_egl_window_resize until a swap, so where Mesa does not swap a smaller picture is in the corner of the
+// framebuffer and a larger one takes a swap (interval 0: nothing is waited for)
 void update_size(Surf* o) {
     if (o != sDraw || !o->window || !o->fresh) return;
     int w = o->width, h = o->height;
     next_size(o->window, &w, &h);
     if (w <= 0 || h <= 0 || (w == o->width && h == o->height)) return;
-    Backing b = make_backing(o->dpy, o->config, w, h, o->attribs.data(), o->producer != nullptr);
-    if (b.surface == EGL_NO_SURFACE) return;
-    static auto current = reinterpret_cast<decltype(&eglMakeCurrent)>(wegc_gl_sym("eglMakeCurrent"));
-    const Backing old = {o->surface, o->gbm, o->wlSurface, o->eglWindow};
-    const EGLSurface read = sRead == o ? b.surface : sRead ? sRead->surface : eglGetCurrentSurface(EGL_READ);
-    if (!current(o->dpy, b.surface, read, eglGetCurrentContext())) return free_backing(o->dpy, b);
-    set_backing(o, b, w, h);
-    o->out.clear();
-    free_backing(o->dpy, old);
+    o->width = w;
+    o->height = h;
+    auto resize = wlegl<void (*)(void*, int, int, int, int)>("wl_egl_window_resize");
+    if (o->direct) return resize(o->eglWindow, w, h, 0, 0);
+    if (w <= o->bufferWidth && h <= o->bufferHeight) return;
+    if (w > o->bufferWidth) o->bufferWidth = w;
+    if (h > o->bufferHeight) o->bufferHeight = h;
+    resize(o->eglWindow, o->bufferWidth, o->bufferHeight, 0, 0);
+    static auto swap = reinterpret_cast<decltype(&eglSwapBuffers)>(wegc_gl_sym("eglSwapBuffers"));
+    swap(o->dpy, o->surface);
+}
+
+// a frame in memory (no GPU) into a buffer of the queue
+EGLBoolean queue_memory(Surf* o, wegc_srv_buffer* f) {
+    ANativeWindow* w = o->window;
+    native_window_set_buffers_dimensions(w, static_cast<int>(f->planes.width), static_cast<int>(f->planes.height));
+    ANativeWindowBuffer* b = nullptr;
+    int fence = -1;
+    const int e = w->dequeueBuffer(w, &b, &fence);
+    native_window_set_buffers_dimensions(w, 0, 0);
+    if (e != 0) return EGL_FALSE;
+    if (fence >= 0) close(fence);   // (the CPU's, or none)
+    static auto lock = reinterpret_cast<int (*)(ANativeWindowBuffer*, uint64_t, void**)>(runtime("wegc_buffer_lock"));
+    static auto unlock = reinterpret_cast<void (*)(ANativeWindowBuffer*)>(runtime("wegc_buffer_unlock"));
+    void* px = nullptr;
+    if (f->data && lock && lock(b, GRALLOC_USAGE_SW_WRITE_OFTEN, &px) == 0) {
+        for (int y = 0; y < b->height && y < static_cast<int>(f->planes.height); y++)
+            memcpy(static_cast<uint32_t*>(px) + static_cast<size_t>(y) * static_cast<size_t>(b->stride), static_cast<char*>(f->data) + size_t{f->planes.pitch[0]} * static_cast<size_t>(y),
+                   static_cast<size_t>(std::min(b->width, static_cast<int>(f->planes.width))) * 4);
+        unlock(b);
+    }
+    return w->queueBuffer(w, b, -1) == 0;
 }
 
 // the back buffer that was just drawn, through the queue
-EGLBoolean swap_producer(Surf* o) {
+EGLBoolean swap_direct(Surf* o) {
     REAL(eglSwapBuffers);
-    Gbm& g = Gbm::get();
+    Device& d = Device::get();
     const Producer* p = Producer::get();
     if (!real(o->dpy, o->surface)) return EGL_FALSE;
-    void* bo = g.lockFront(o->gbm);
-    if (!bo) return fail(EGL_BAD_SURFACE);
-    auto* b = static_cast<ANativeWindowBuffer*>(g.getData(bo));
-    if (!b) {
-        wegc_planes pl = {.fd = g.fd(bo), .width = g.width(bo), .height = g.height(bo), .fourcc = g.format(bo), .planes = static_cast<uint32_t>(g.planes(bo)),
-                          .modifier = g.modifier(bo)};
-        if (pl.modifier == 0x00ffffffffffffffull) pl.modifier = 0;
-        for (uint32_t i = 0; i < pl.planes && i < 4; i++) {
-            pl.offset[i] = g.offset(bo, static_cast<int>(i));
-            pl.pitch[i] = g.stride(bo, static_cast<int>(i));
-        }
-        b = p->make(&pl);
-        close(pl.fd);
-        if (b) g.setData(bo, b, [](void*, void* d) { Producer::get()->unref(static_cast<ANativeWindowBuffer*>(d)); });
-    }
-    auto give_back = [&](ANativeWindowBuffer* x) {   // a bo of this framebuffer, or of one before
-        const wegc_buffer* w = wegc_buffer_of(x->handle);   // (from a queue of another process: the same buffer, another object)
-        for (void* y : o->out)
-            if (const wegc_buffer* v = wegc_buffer_of(static_cast<ANativeWindowBuffer*>(g.getData(y))->handle); w && v && v->id == w->id) {
-                std::erase(o->out, y);
-                g.release(o->gbm, y);
-                return;
-            }
-    };
-    if (!b) {
-        g.release(o->gbm, bo);
-        o->fresh = true;
-        return fail(EGL_BAD_NATIVE_WINDOW);
-    }
-    o->out.push_back(bo);
-    if ( p->queue(o->producer, b, gl_fence(o->dpy)) != 0) {
-        give_back(b);
-        o->fresh = true;
-        return fail(EGL_BAD_NATIVE_WINDOW);
-    }
-    // what the compositor has no more; and one to draw the next frame on
-    while (ANativeWindowBuffer* x = p->reclaim(o->producer, g.hasFree(o->gbm) ? 0 : 1000)) {
-        give_back(x);
-        p->unref(x);
-    }
-    if (!g.hasFree(o->gbm)) {   // the queue keeps all: the frames it has not shown are lost, not the app
-        g.release(o->gbm, o->out.front());
-        o->out.erase(o->out.begin());
-    }
+    wegc_srv_buffer* f = d.take(o->flow->srv, 2000);
     o->fresh = true;
+    if (!f) return fail(EGL_BAD_SURFACE);
+    EGLBoolean ok = EGL_FALSE;
+    if (f->planes.fd < 0) {
+        ok = queue_memory(o, f);
+        d.giveBack(f);
+    } else {
+        if (!f->user) {
+            f->user = p->make(&f->planes);
+            f->destroy = [](void* b) { if (b) Producer::get()->unref(static_cast<ANativeWindowBuffer*>(b)); };
+        }
+        auto* b = static_cast<ANativeWindowBuffer*>(f->user);
+        const wegc_buffer* w = b ? wegc_buffer_of(b->handle) : nullptr;
+        if (w) {
+            std::lock_guard<std::mutex> l(sFlowMu);
+            o->flow->out[w->id] = f;
+        }
+        ok = w && p->queue(o->flow->producer, b, gl_fence(o->dpy)) == 0;
+        if (!ok) {
+            std::lock_guard<std::mutex> l(sFlowMu);
+            if (!w || o->flow->out.erase(w->id)) d.giveBack(f);
+        }
+    }
     update_size(o);
-    return EGL_TRUE;
+    return ok ? EGL_TRUE : fail(EGL_BAD_NATIVE_WINDOW);
 }
 
 EGLBoolean swap(Surf* o) {
     ANativeWindow* w = o->window;
     if (!w) return EGL_TRUE;   // a pbuffer: no effect
     if (o != sDraw) return fail(EGL_BAD_SURFACE);
-    if (o->producer) return swap_producer(o);
+    if (o->direct) return swap_direct(o);
     ANativeWindowBuffer* b = nullptr;
     int fence = -1;
     if (w->dequeueBuffer(w, &b, &fence) != 0) return fail(EGL_BAD_NATIVE_WINDOW);
@@ -569,7 +570,7 @@ EGLBoolean swap(Surf* o) {
     update_size(o);
     return EGL_TRUE;
 }
-bool emulates_pbuffers() { return wegc_gbm_device() || wlwin_display() != nullptr; }
+bool emulates_pbuffers() { return wegc_egl_display() != nullptr; }
 
 // EGL_NATIVE_BUFFER_ANDROID as a dmabuf import; with EGL_PROTECTED_CONTENT_EXT: there are no such buffers
 template <typename T> bool dmabuf_attribs(EGLClientBuffer buffer, const T* in, T out[]) {
@@ -633,7 +634,7 @@ EGLSurface eglCreatePbufferSurface(EGLDisplay dpy, EGLConfig config, const EGLin
         if (*a == EGL_WIDTH) w = a[1];
         if (*a == EGL_HEIGHT) h = a[1];
     }
-    return create_surf(dpy, config, nullptr, nullptr, w, h, nullptr);
+    return create_surf(dpy, config, nullptr, false, w, h, nullptr);
 }
 EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint* attribs, EGLConfig* configs, EGLint size, EGLint* num) {
     REAL(eglChooseConfig);
@@ -691,7 +692,11 @@ EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLC
     Surf *d = find(draw), *r = find(read);
     if (!real(dpy, d ? d->surface : draw, r ? r->surface : read, ctx)) return EGL_FALSE;
     set_current(d, r);
-    if (d) update_size(d);
+    if (d) {
+        static auto interval = reinterpret_cast<decltype(&eglSwapInterval)>(wegc_gl_sym("eglSwapInterval"));
+        interval(dpy, 0);   // the queue has the pace
+        update_size(d);
+    }
     return EGL_TRUE;
 }
 EGLBoolean eglReleaseThread(void) {
@@ -728,7 +733,7 @@ EGLBoolean eglReleaseTexImage(EGLDisplay dpy, EGLSurface surface, EGLint buffer)
     REAL(eglReleaseTexImage);
     return real(dpy, real_of(surface), buffer);
 }
-// the queue's (Surface::setSwapInterval); Mesa's GBM platform has none
+// the queue's (Surface::setSwapInterval)
 EGLBoolean eglSwapInterval(EGLDisplay dpy, EGLint interval) {
     REAL(eglSwapInterval);
     if (!sDraw) return real(dpy, interval);
@@ -759,7 +764,7 @@ EGLBoolean eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface surface, const
 EGLBoolean eglSetDamageRegionKHR(EGLDisplay dpy, EGLSurface surface, EGLint* rects, EGLint n) {
     REAL(eglSetDamageRegionKHR);
     Surf* o = find(surface);
-    if (o && !o->producer) return EGL_TRUE;   // Mesa sees no frames of it and would refuse the second one (EGL_BAD_ACCESS)
+    if (o && !o->direct) return EGL_TRUE;   // Mesa sees no frames of it and would refuse the second one (EGL_BAD_ACCESS)
     return real(dpy, o ? o->surface : surface, rects, n);
 }
 // EGL_ANDROID_presentation_time: the timestamp of the buffers
@@ -818,7 +823,8 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
 }
 }
 
-void* wegc_gbm_device() { return Gbm::get().device; }
+void* wegc_gbm_device() { return Device::get().gbm; }
+static void* wegc_egl_display() { return Device::get().display; }
 void eglBeginFrame(EGLDisplay, EGLSurface) {}   // hwui (C++ linkage in its header)
 namespace android {   // private/EGL/display.h: the tests' count of initialisations
 EGLint egl_get_init_count(EGLDisplay dpy) {
