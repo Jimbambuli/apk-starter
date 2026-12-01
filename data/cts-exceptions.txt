@@ -63,6 +63,7 @@ android.graphics.cts.VulkanFeaturesTest#testVulkanHardwareFeatures
 
 [the camera from native code: libcamera2ndk (F2f)]
 android.graphics.cts.CameraGpuTest#testCameraImageCaptureAndRendering
+android.media.misc.cts.NativeImageReaderTest#testTakePictures
 
 [native code that polls the main thread's looper itself: the window layer's descriptor is watched from Java (MessageQueue needs its own poll)]
 android.view.surfacecontrol.cts.ChoreographerNativeTest#testRefreshRateCallbackMixedWithFrameCallbacks

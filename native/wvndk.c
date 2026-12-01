@@ -2,7 +2,6 @@
  * as one glibc library that bionic_translation maps those names to. Only what the WebView start actually reaches is real:
  *  - ALooper_* and most of libandroid come from AOSP's own sources in the host libandroid_runtime (DT_NEEDED,
  *    frameworks-base-0010, -0015): ALooper is the android::Looper the Java MessageQueue polls, as on Android.
- *  - AMEDIAFORMAT_KEY_* data symbols (libmediandk), values as in AOSP NdkMediaFormat.cpp.
  * Every other NDK function is left unresolved and bound by bionic_translation's LINKER_DIE_AT_RUNTIME stub, which
  * aborts with the name if it is ever called. */
 #define _GNU_SOURCE
@@ -212,16 +211,6 @@ SC_NULL(ASurfaceTransactionStats_getASurfaceControls) SC_VOID(ASurfaceTransactio
 int64_t ASurfaceTransactionStats_getLatchTime(void) { return -1; }
 int ASurfaceTransactionStats_getPresentFenceFd(void) { return -1; }
 int ASurfaceTransactionStats_getPreviousReleaseFenceFd(void) { return -1; }
-
-/* ---- libmediandk data symbols (AOSP frameworks/av/media/ndk/NdkMediaFormat.cpp) ---- */
-#define KEY(n, v) const char *AMEDIAFORMAT_KEY_##n = v;
-KEY(FRAME_RATE, "frame-rate") KEY(STRIDE, "stride") KEY(SLICE_HEIGHT, "slice-height") KEY(WIDTH, "width")
-KEY(HEIGHT, "height") KEY(MIME, "mime") KEY(PROFILE, "profile") KEY(LEVEL, "level")
-KEY(I_FRAME_INTERVAL, "i-frame-interval") KEY(COLOR_FORMAT, "color-format") KEY(LATENCY, "latency")
-KEY(PRIORITY, "priority") KEY(BITRATE_MODE, "bitrate-mode") KEY(BIT_RATE, "bitrate")
-KEY(TEMPORAL_LAYERING, "ts-schema") KEY(COLOR_STANDARD, "color-standard") KEY(COLOR_TRANSFER, "color-transfer")
-KEY(COLOR_RANGE, "color-range") KEY(CHANNEL_COUNT, "channel-count") KEY(SAMPLE_RATE, "sample-rate")
-KEY(MAX_INPUT_SIZE, "max-input-size") KEY(IS_ADTS, "is-adts")
 
 /* libmediandk: DRM as on a device without a DRM plugin: no scheme is supported, so there is never an object, and every
  * call on none is AMEDIA_ERROR_INVALID_OBJECT (AOSP frameworks/av/media/ndk NdkMediaDrm.cpp, NdkMediaCrypto.cpp) */
