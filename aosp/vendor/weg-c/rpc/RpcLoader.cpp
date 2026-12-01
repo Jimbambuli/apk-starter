@@ -1,7 +1,7 @@
 // JNI_OnLoad of libprobe_d_rt: AndroidRuntime start like probe a2's loader (callback probe.D.setSystemProperties()),
 // DisplayEventReceiver stand-ins as in a2, plus probe.Rpc natives:
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
-//       RpcSession::setupUnixDomainClient -> root object as BinderProxy; calls from the peer (broker) arrive on
+//       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
 //   boolean serve(String socketPath, IBinder root, int maxThreads, int uid)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
@@ -11,6 +11,8 @@
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
+#include <android/os/IServiceManager.h>
+#include <binder/IServiceManager.h>
 #include <binder/Parcel.h>
 #include <binder/RpcServer.h>
 #include <binder/RpcSession.h>
@@ -29,6 +31,8 @@ namespace android {
 // android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the probe patch
 extern jobject javaObjectForIBinder(JNIEnv* env, const sp<IBinder>& val);
 extern sp<IBinder> ibinderForJavaObject(JNIEnv* env, jobject obj);
+// libs/binder/IServiceManager.cpp: the C++ service manager API on an AIDL one
+extern sp<IServiceManager> getServiceManagerShimFromAidlServiceManagerForTests(const sp<os::IServiceManager>& sm);
 } // namespace android
 
 using namespace android;
@@ -75,7 +79,10 @@ jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomin
     // every remote binder of this process comes through this session: Parcels without a target (Parcel.obtain() in
     // app-compiled AIDL proxies) are crafted for it
     Parcel::setDefaultRpcSession(session);
-    return javaObjectForIBinder(env, session->getRootObject());
+    sp<IBinder> root = session->getRootObject();
+    // native code (libandroid, libbinder_ndk): the same service manager, as defaultServiceManager() on a device
+    setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(root)));
+    return javaObjectForIBinder(env, root);
 }
 
 // The pid a process has in its own (innermost) pid namespace, from /proc/PID/status "NSpid:" (pid as seen here first):

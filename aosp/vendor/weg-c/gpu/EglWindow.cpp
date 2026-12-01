@@ -5,6 +5,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <utils/Timers.h> // nsecs_t for the host gui/Surface.h
 #include <gui/Surface.h>
 #include <jni.h>
@@ -32,7 +33,7 @@ public:
             case NATIVE_WINDOW_WIDTH: case NATIVE_WINDOW_DEFAULT_WIDTH: *value = mW; return 0;
             case NATIVE_WINDOW_HEIGHT: case NATIVE_WINDOW_DEFAULT_HEIGHT: *value = mH; return 0;
             case NATIVE_WINDOW_FORMAT: *value = HAL_PIXEL_FORMAT_RGBA_8888; return 0;
-            case NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS: *value = 1; return 0;
+            case NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS: case NATIVE_WINDOW_IS_VALID: *value = 1; return 0;
             default: *value = 0; return 0;
         }
     }
@@ -42,6 +43,7 @@ protected:
             *va_arg(args, void**) = mWin;
             return 0;
         }
+        if (operation == NATIVE_WINDOW_LOCK || operation == NATIVE_WINDOW_UNLOCK_AND_POST) return -ENOSYS; // no buffers of its own
         return 0; // buffer count, usage, dataspace ...: Mesa owns the buffers
     }
 private:

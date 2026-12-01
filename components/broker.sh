@@ -81,6 +81,7 @@ build() {
   [ -d $SB ] || JAVA_HOME=$JDK PATH=$JDK/bin:$PATH meson setup $SB $SLES_SRC > $LOG.sles-setup
   nice -n 19 ninja -C $SB -j 10 > $LOG.sles
   cp -P $SB/libOpenSLES.so $SB/libOpenSLES.so.1 $SB/libOpenSLES.so.1.0.1 $OUT/
+  cc -O2 -Wall -shared -fPIC -Wl,-soname,libwegc_sles.so -o $OUT/libwegc_sles.so $R/broker/jni/sles_iid.c -Wl,--no-as-needed $OUT/libOpenSLES.so.1
   cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
   # camera: CameraMetadataNative/SurfaceUtils natives, CameraService's PipeWire side (broker), the provider and
   # MediaRecorder (apps); camera_metadata.c with a log shim (ALOGE to stderr)

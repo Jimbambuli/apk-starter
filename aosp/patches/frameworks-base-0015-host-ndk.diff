@@ -1,0 +1,337 @@
+diff --git a/core/java/Android.bp b/core/java/Android.bp
+index e9a605ad5..5b185a285 100644
+--- a/core/java/Android.bp
++++ b/core/java/Android.bp
+@@ -292,6 +292,19 @@ filegroup {
+     ],
+ }
+ 
++// Weg C: libthermalservice_aidl_host
++filegroup {
++    name: "libandroid_thermal_aidl",
++    srcs: [
++        "android/os/CoolingDevice.aidl",
++        "android/os/IThermalEventListener.aidl",
++        "android/os/IThermalHeadroomListener.aidl",
++        "android/os/IThermalService.aidl",
++        "android/os/IThermalStatusListener.aidl",
++        "android/os/Temperature.aidl",
++    ],
++}
++
+ filegroup {
+     name: "libpowermanager_aidl",
+     srcs: [
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index 0ae1700db..81043b8e3 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -507,7 +507,14 @@ cc_defaults_for_libandroid_runtime {
+                 "system/memory/libmemunreachable/include",
+             ],
+             header_libs: ["libprocessgroup_headers"],
++            whole_static_libs: [
++                "libandroid_ndk_host",
++                "libjnigraphics_host",
++            ],
+             static_libs: [
++                "libactivitymanager_aidl",
++                "libthermalservice_aidl_host",
++                "libxml2",
+                 "libETC1",
+                 "libdmabufinfo",
+                 "libharfbuzz_subset", // PdfDocument (SkPDF)
+@@ -568,10 +575,10 @@ cc_defaults_for_libandroid_runtime {
+                 "libbinderthreadstateutils",
+                 "libgui_window_info_static",
+                 "libbinder",
+-                "libbinder_ndk",
+                 "libhidlbase", // libhwbinder is in here
+                 "libaconfig_storage_read_api_cc",
+             ],
++            whole_static_libs: ["libbinder_ndk"], // Weg C: the apps' libbinder_ndk (on this library's libbinder)
+         },
+     },
+ }
+diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
+index 56b270760..7c19979ac 100644
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -23,6 +23,36 @@
+     ALooper_*;
+     AAsset*;
+     AConfiguration_*;
++    AFont*;
++    AInputEvent_*;
++    AInputQueue_*;
++    AKeyEvent_*;
++    AMotionEvent_*;
++    AObb*;
++    APermissionManager_*;
++    ASharedMemory_*;
++    ASurfaceTexture_*;
++    ASystemFont*;
++    AThermal_*;
++    ATrace_*;
++    # libjnigraphics
++    AImageDecoder*;
++    AndroidBitmap_*;
++    # libbinder_ndk
++    ABBinder_*;
++    ABinderProcess_*;
++    ABinderRpc_*;
++    ABpBinder_*;
++    AIBinder_*;
++    AParcel*;
++    APersistableBundle_*;
++    AServiceManager_*;
++    AStatus_*;
++    # the process's C++ service manager, set by libprobe_d_rt
++    _ZN7android24setDefaultServiceManager*;
++    _ZN7android21defaultServiceManager*;
++    _ZN7android51getServiceManagerShimFromAidlServiceManagerForTests*;
++    _ZN7android2os15IServiceManager*;
+     ASensor*;
+     AChoreographer*;
+     APerformanceHint_*;
+diff --git a/libs/hostgraphics/ANativeWindow.cpp b/libs/hostgraphics/ANativeWindow.cpp
+index 96fd977c4..3acfc94bd 100644
+--- a/libs/hostgraphics/ANativeWindow.cpp
++++ b/libs/hostgraphics/ANativeWindow.cpp
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++#include <android/native_window.h>
+ #include <system/window.h>
+ 
+ static int32_t query(ANativeWindow* window, int what) {
+@@ -108,3 +109,77 @@ void ANativeWindow_release(ANativeWindow* window) {
+     // incStrong/decStrong token must be the same, doesn't matter what it is
+     window->decStrong((void*)ANativeWindow_acquire);
+ }
++
++// Weg C: the rest of the public API, as libs/nativewindow/ANativeWindow.cpp (until that file is built here)
++int32_t ANativeWindow_setBuffersGeometry(ANativeWindow* window,
++        int32_t width, int32_t height, int32_t format) {
++    int32_t err = native_window_set_buffers_format(window, format);
++    if (!err) {
++        err = native_window_set_buffers_user_dimensions(window, width, height);
++        if (!err) {
++            int mode = NATIVE_WINDOW_SCALING_MODE_FREEZE;
++            if (width && height) {
++                mode = NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW;
++            }
++            err = native_window_set_scaling_mode(window, mode);
++        }
++    }
++    return err;
++}
++
++int32_t ANativeWindow_lock(ANativeWindow* window, ANativeWindow_Buffer* outBuffer,
++        ARect* inOutDirtyBounds) {
++    return window->perform(window, NATIVE_WINDOW_LOCK, outBuffer, inOutDirtyBounds);
++}
++
++int32_t ANativeWindow_unlockAndPost(ANativeWindow* window) {
++    return window->perform(window, NATIVE_WINDOW_UNLOCK_AND_POST);
++}
++
++int32_t ANativeWindow_setBuffersTransform(ANativeWindow* window, int32_t transform) {
++    static_assert(ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL == NATIVE_WINDOW_TRANSFORM_FLIP_H);
++    static_assert(ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL == NATIVE_WINDOW_TRANSFORM_FLIP_V);
++    static_assert(ANATIVEWINDOW_TRANSFORM_ROTATE_90 == NATIVE_WINDOW_TRANSFORM_ROT_90);
++
++    constexpr int32_t kAllTransformBits =
++            ANATIVEWINDOW_TRANSFORM_MIRROR_HORIZONTAL |
++            ANATIVEWINDOW_TRANSFORM_MIRROR_VERTICAL |
++            ANATIVEWINDOW_TRANSFORM_ROTATE_90 |
++            // We don't expose INVERSE_DISPLAY as an NDK constant, but someone could have read it
++            // from a buffer already set by Camera framework, so we allow it to be forwarded.
++            NATIVE_WINDOW_TRANSFORM_INVERSE_DISPLAY;
++    if (!window || !query(window, NATIVE_WINDOW_IS_VALID))
++        return -EINVAL;
++    if ((transform & ~kAllTransformBits) != 0)
++        return -EINVAL;
++
++    return native_window_set_buffers_transform(window, transform);
++}
++
++int32_t ANativeWindow_setBuffersDataSpace(ANativeWindow* window, int32_t dataSpace) {
++    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
++        return -EINVAL;
++    }
++    return native_window_set_buffers_data_space(window,
++                                                static_cast<android_dataspace_t>(dataSpace));
++}
++
++int32_t ANativeWindow_getBuffersDefaultDataSpace(ANativeWindow* window) {
++    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
++        return -EINVAL;
++    }
++    return query(window, NATIVE_WINDOW_DEFAULT_DATASPACE);
++}
++
++int32_t ANativeWindow_setFrameRate(ANativeWindow* window, float frameRate, int8_t compatibility) {
++    return ANativeWindow_setFrameRateWithChangeStrategy(window, frameRate, compatibility,
++        ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
++}
++
++int32_t ANativeWindow_setFrameRateWithChangeStrategy(ANativeWindow* window, float frameRate,
++        int8_t compatibility, int8_t changeFrameRateStrategy) {
++    if (!window || !query(window, NATIVE_WINDOW_IS_VALID)) {
++        return -EINVAL;
++    }
++    return native_window_set_frame_rate(window, frameRate, compatibility, changeFrameRateStrategy);
++}
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index ac36b167c..1bbf354a5 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -312,6 +312,7 @@ cc_defaults {
+         host: {
+             srcs: [
+                 "apex/LayoutlibLoader.cpp",
++                "apex/android_bitmap.cpp", // Weg C: libjnigraphics
+             ],
+         },
+     },
+diff --git a/libs/hwui/apex/android_bitmap.cpp b/libs/hwui/apex/android_bitmap.cpp
+index 6a95ee350..630ce6ea0 100644
+--- a/libs/hwui/apex/android_bitmap.cpp
++++ b/libs/hwui/apex/android_bitmap.cpp
+@@ -398,10 +398,14 @@ int ABitmap_compressWithGainmap(const AndroidBitmapInfo* info, ADataSpace dataSp
+ }
+ 
+ AHardwareBuffer* ABitmap_getHardwareBuffer(ABitmap* bitmapHandle) {
++#ifdef __ANDROID__
+     Bitmap* bitmap = TypeCast::toBitmap(bitmapHandle);
+     AHardwareBuffer* buffer = bitmap->hardwareBuffer();
+     if (buffer) {
+         AHardwareBuffer_acquire(buffer);
+     }
+     return buffer;
++#else
++    return nullptr; // no hardware bitmaps
++#endif
+ }
+diff --git a/native/android/Android.bp b/native/android/Android.bp
+index fdc221afc..7fb1fc948 100644
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -68,6 +68,7 @@ cc_library_shared {
+         "performance_hint.cpp",
+         "sensor.cpp",
+         "sharedmem.cpp",
++        "surface_texture.cpp",
+         "storage_manager.cpp",
+         "surface_control.cpp",
+         "surface_texture.cpp",
+@@ -226,3 +227,75 @@ filegroup {
+         "configuration.cpp",
+     ],
+ }
++
++// ... and those that need more headers: input events, OBB files, permissions, shared memory, system fonts, thermal service, tracing
++cc_library_host_static {
++    name: "libandroid_ndk_host",
++    defaults: ["libandroid_defaults"],
++    srcs: [
++        "input.cpp",
++        "obb.cpp",
++        "permission_manager.cpp",
++        "sharedmem.cpp",
++        "system_fonts.cpp",
++        "thermal.cpp",
++        "trace.cpp",
++    ],
++    cflags: [
++        "-D__INTRODUCED_IN(x)=",
++        "-Wno-unused-parameter",
++    ],
++    header_libs: [
++        "jni_headers",
++        "libandroid_headers_private",
++        "libbinder_headers",
++        "libnativewindow_headers",
++        "libhwui_internal_headers",
++        "native_headers",
++    ],
++    include_dirs: [
++        "frameworks/base/core/jni",
++        "frameworks/base/core/jni/include",
++        "frameworks/base/libs/hwui",
++        "frameworks/native/libs/nativedisplay/include",
++        "frameworks/native/libs/nativedisplay/include-private",
++    ],
++    static_libs: [
++        "libactivitymanager_aidl",
++        "libandroidfw",
++        "libbase",
++        "libbinder",
++        "libcutils",
++        "libharfbuzz_ng",
++        "libhwui",
++        "libinput",
++        "liblog",
++        "libminikin",
++        "libnativehelper_jvm",
++        "libthermalservice_aidl_host",
++        "libutils",
++        "libxml2",
++    ],
++    local_include_dirs: ["include_platform"],
++    stl: "libc++_static",
++}
++
++// Weg C: thermal.cpp's side of the thermal service (libpowermanager on a device)
++cc_library_host_static {
++    name: "libthermalservice_aidl_host",
++    srcs: [
++        ":libandroid_thermal_aidl",
++        ":libpowermanager_thermal_srcs",
++    ],
++    aidl: {
++        include_dirs: ["frameworks/base/core/java"],
++        export_aidl_headers: true,
++    },
++    header_libs: ["libpowermanager_headers_host"],
++    export_header_lib_headers: ["libpowermanager_headers_host"],
++    static_libs: [
++        "libbinder",
++        "libutils",
++    ],
++    stl: "libc++_static",
++}
+diff --git a/native/graphics/jni/Android.bp b/native/graphics/jni/Android.bp
+index bc273c2d0..178ce4838 100644
+--- a/native/graphics/jni/Android.bp
++++ b/native/graphics/jni/Android.bp
+@@ -168,3 +168,27 @@ cc_fuzz {
+         "-DFUZZ_HEIF_FORMAT",
+     ],
+ }
++
++// Weg C: libjnigraphics in the host libandroid_runtime
++cc_library_host_static {
++    name: "libjnigraphics_host",
++    srcs: [
++        "aassetstreamadaptor.cpp",
++        "bitmap.cpp",
++        "imagedecoder.cpp",
++    ],
++    cflags: ["-D__INTRODUCED_IN(x)="],
++    header_libs: [
++        "android_graphics_apex_headers",
++        "jni_headers",
++        "libhwui_internal_headers",
++        "libnativewindow_headers",
++        "native_headers",
++    ],
++    static_libs: [
++        "libarect",
++        "libhwui",
++        "liblog",
++    ],
++    stl: "libc++_static",
++}
