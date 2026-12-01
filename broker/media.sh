@@ -70,7 +70,11 @@ probe() { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read
   echo "ROT $(ffprobe -v error -show_entries stream_side_data=rotation -of csv=p=0 $M/remux.mp4 2>&1)"
   echo "ENC $(probe $M/enc.mp4)"
   for k in sw hw hevc-sw hevc-hw; do [ -f $M/in-$k.mp4 ] && echo "IN $k $(probe $M/in-$k.mp4) colors $(for t in 4 14 24; do ffmpeg -v error -i $M/in-$k.mp4 -vf "select=eq(n\\,$t)" -frames:v 1 -f rawvideo -pix_fmt rgb24 - | python3 -I -c "
-import sys; d = sys.stdin.buffer.read(); o = (120 * 320 + 160) * 3; print(''.join('1' if v > 128 else '0' for v in d[o:o + 3]), end=' ')"; done)"; done; true; } > $O/files.txt
+import sys; d = sys.stdin.buffer.read(); o = (120 * 320 + 160) * 3; print(''.join('1' if v > 128 else '0' for v in d[o:o + 3]), end=' ')"; done)"; done
+  # luma against the pictures that went in, of every one of the first five
+  for k in $M/noeos-*.bin; do [ -f $k ] && echo "NOEOS $(basename $k .bin) $(ffmpeg -v error -f $([[ $k = *hevc* ]] && echo hevc || echo h264) -i $k -f rawvideo -pix_fmt gray - 2>&1 | python3 -I -c "
+import sys, numpy as np; d = np.frombuffer(sys.stdin.buffer.read(), np.uint8); n = len(d) // 76800
+print(n, max([int(abs(d[i * 76800:(i + 1) * 76800].astype(int) - np.tile(16 + (np.arange(320) + i * 8) % 220, 240)).mean()) for i in range(n)] or [255]))")"; done; true; } > $O/files.txt
 python3 -I - $O > $O/check.txt 2>&1 <<'PY'
 import sys, re, numpy as np
 O = sys.argv[1]
@@ -121,6 +125,10 @@ grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC"
   && { ! grep -q 'codec c2.wegc.hevc.encoder' $AL || grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && { ! grep -q 'codec c2.wegc.vaapi.hevc.encoder' $AL || grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && { ! grep -q 'codec c2.wegc.vaapi.avc.encoder' $AL || grep -q 'IN hw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
+  && grep -q '^NOEOS' $O/files.txt && ! grep '^NOEOS' $O/files.txt | grep -qvE ' 5 [0-9]$' \
+  && ! grep -E 'MEDIA noeos' $AL | grep -qvE 'packets 5' \
+  && { ! grep -q 'codec c2.wegc.vaapi.avc.encoder' $AL || { grep -qE 'MEDIA died c2.wegc.vaapi.avc.encoder helpers 0 then 1 error (CodecException|IllegalStateException) left 0' $AL \
+       && grep -q 'MEDIA died then helpers 0' $AL && grep -q '^NOEOS noeos-c2.wegc.vaapi.avc.encoder-died 5 ' $O/files.txt && [ $(grep -c '^NOEOS noeos-c2.wegc.vaapi.avc.encoder-t' $O/files.txt) = 20 ]; }; } \
   && grep -q '^ROT -90' $O/files.txt \
   && grep -q 'MEDIA broken files 48 opened' $AL \
   && pic 'MEDIA surface c2.wegc.[a-z.]*avc.decoder frames 90' $AL \

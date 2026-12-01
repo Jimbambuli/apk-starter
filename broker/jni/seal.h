@@ -37,8 +37,8 @@ static int32_t seal_rule(int32_t rs, const char* path, uint64_t access) {
     return r;
 }
 
-// single-threaded only. ro: paths readable (and executable) with everything below them
-static int32_t seal_landlock(const char* const* ro, size_t n) {
+// single-threaded only. ro: paths readable (and executable) with everything below them; devs: a directory of devices to use, or NULL
+static int32_t seal_landlock(const char* const* ro, size_t n, const char* devs) {
     long abi = seal_landlock_abi();
     if (abi < 1) return -1;
     struct { uint64_t fs, net, scoped; } a = {0x1fff, 0, 0};   // ABI 1: the 13 rights of files and directories
@@ -54,6 +54,7 @@ static int32_t seal_landlock(const char* const* ro, size_t n) {
     int32_t e = 0;
     for (size_t i = 0; i < n; i++) e |= seal_rule(rs, ro[i], R);
     for (size_t i = 0; i < sizeof dev / sizeof dev[0]; i++) e |= seal_rule(rs, dev[i], LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE);
+    e |= seal_rule(rs, devs, R | LANDLOCK_ACCESS_FS_WRITE_FILE | (abi >= 5 ? 1u << 15 : 0));
     e |= prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
     e |= (int32_t)syscall(SYS_landlock_restrict_self, rs, 0);
     close(rs);
