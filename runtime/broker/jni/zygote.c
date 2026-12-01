@@ -282,7 +282,7 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait,
     (*env)->ReleaseStringUTFChars(env, codePkg, cp);
     const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
                         getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
-    if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0]) != 0) die("landlock");
+    if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], NULL) != 0) die("landlock");
     return 0;
 }
 

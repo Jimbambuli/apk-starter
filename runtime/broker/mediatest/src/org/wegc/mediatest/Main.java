@@ -52,7 +52,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void surfaceDestroyed(SurfaceHolder h) { log("surface destroyed"); }
 
     void run() {
-        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "broken", "surface", "player", "avplayer", "perf"};
+        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "noeos", "two", "broken", "surface", "player", "avplayer", "perf", "died"};
         for (String s : steps) {
             try {
                 switch (s) {
@@ -67,6 +67,27 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                             for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
                                 inputSurface(i.getName(), t, DIR + "in-" + (t.equals("video/avc") ? "" : "hevc-") + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
                         break;
+                    case "noeos":
+                        for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
+                            for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
+                                for (int interval = 0; interval < 2; interval++)
+                                    for (int k = 0; k < 4; k++) noEos(i.getName(), t, interval, DIR + "noeos-" + i.getName() + "-" + interval + k + ".bin");
+                        break;
+                    case "two":   // two threads at once
+                        for (String n : new String[] {"c2.wegc.vaapi.avc.encoder", "c2.wegc.vaapi.hevc.encoder"}) {
+                            if (!listed(n)) continue;
+                            Thread[] th = new Thread[2];
+                            for (int t = 0; t < 2; t++) {
+                                final int id = t;
+                                (th[t] = new Thread(() -> {
+                                    try { for (int k = 0; k < 10; k++) noEos(n, n.contains("hevc") ? "video/hevc" : "video/avc", 1, DIR + "noeos-" + n + "-t" + id + k + ".bin"); }
+                                    catch (Throwable e) { log("noeos FAILED " + e); e.printStackTrace(); }
+                                })).start();
+                            }
+                            for (Thread t : th) t.join();
+                        }
+                        break;
+                    case "died": if (listed("c2.wegc.vaapi.avc.encoder")) died("c2.wegc.vaapi.avc.encoder", "video/avc"); break;   // last: software from then on
                     case "broken": broken(); break;
                     case "surface":   // first decoder (VA-API when listed), the software one (plane upload), VP9
                         if (!waitSurface()) break;
@@ -378,6 +399,79 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         }
         c.stop(); c.release(); m.stop(); m.release(); s.release();
         log("insurface " + codec + " packets " + n + " bytes " + new File(dst).length());
+    }
+
+    // ---- an encoder that is released (k even: stopped and released) without its end of stream; the caller opens the next at once ----
+    void noEos(String codec, String mime, int interval, String dst) throws Exception {
+        int w = 320, h = 240;
+        MediaFormat f = MediaFormat.createVideoFormat(mime, w, h);
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        f.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); f.setInteger(MediaFormat.KEY_FRAME_RATE, 30); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, interval);
+        MediaCodec c = MediaCodec.createByCodecName(codec);
+        c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); c.start();
+        byte[] frame = new byte[w * h * 3 / 2];
+        java.util.Arrays.fill(frame, (byte) 128);
+        MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+        int in = 0, out = 0;
+        long end = SystemClock.elapsedRealtime() + 10000;
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(dst)) {
+            while (out < 5 && SystemClock.elapsedRealtime() < end) {
+                int i = in < 8 ? c.dequeueInputBuffer(1000) : -1;
+                if (i >= 0) {
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) frame[y * w + x] = (byte) (16 + (x + in * 8) % 220);
+                    c.getInputBuffer(i).put(frame);
+                    c.queueInputBuffer(i, 0, frame.length, in++ * 33333L, 0);
+                }
+                int k = c.dequeueOutputBuffer(bi, 1000);
+                if (k < 0) continue;
+                byte[] b = new byte[bi.size];
+                c.getOutputBuffer(k).get(b); o.write(b);
+                if ((bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) out++;
+                c.releaseOutputBuffer(k, false);
+            }
+        }
+        if (dst.endsWith("0.bin") || dst.endsWith("2.bin")) c.stop();
+        c.release();
+        log("noeos " + codec + " interval " + interval + " packets " + out);
+    }
+
+    // ---- the process of a VA-API encoder (vaenc.c) is killed in the middle of a session: an error, no zombie, the next one encodes in software ----
+    static java.util.List<Integer> helpers() {
+        java.util.List<Integer> l = new java.util.ArrayList<>();
+        for (File d : new File("/proc").listFiles()) {
+            if (!d.getName().matches("[0-9]+")) continue;
+            try {
+                String s = new String(java.nio.file.Files.readAllBytes(new File(d, "stat").toPath()));
+                if (s.contains("(wegc-vaenc)") && s.substring(s.lastIndexOf(')')).split(" ")[2].equals("" + android.os.Process.myPid())) l.add(Integer.parseInt(d.getName()));
+            } catch (java.io.IOException e) { }   // gone
+        }
+        return l;
+    }
+    void died(String codec, String mime) throws Exception {
+        int before = helpers().size(), in = 0, out = 0;
+        MediaFormat f = MediaFormat.createVideoFormat(mime, 320, 240);
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        f.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); f.setInteger(MediaFormat.KEY_FRAME_RATE, 30); f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        MediaCodec c = MediaCodec.createByCodecName(codec);
+        c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); c.start();
+        String error = "none";
+        java.util.List<Integer> running = null;
+        long end = SystemClock.elapsedRealtime() + 15000;
+        MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+        try {
+            while (SystemClock.elapsedRealtime() < end) {
+                int i = c.dequeueInputBuffer(1000);
+                if (i >= 0) c.queueInputBuffer(i, 0, 320 * 240 * 3 / 2, in++ * 33333L, 0);
+                int k = c.dequeueOutputBuffer(bi, 1000);
+                if (k < 0) continue;
+                c.releaseOutputBuffer(k, false);
+                if (++out == 3) for (int p : running = helpers()) android.os.Process.killProcess(p);
+            }
+        } catch (IllegalStateException e) { error = e.getClass().getSimpleName(); }
+        c.release();
+        log("died " + codec + " helpers " + before + " then " + (running == null ? -1 : running.size()) + " error " + error + " left " + helpers().size());
+        noEos(codec, mime, 1, DIR + "noeos-" + codec + "-died.bin");
+        log("died then helpers " + helpers().size());
     }
 
     // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames, AAC from PCM ----
