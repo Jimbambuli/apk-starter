@@ -108,10 +108,34 @@ public final class Main extends Activity {
         new SurfaceControl.Transaction().setLayer(sc, 5).setVisibility(sc, true).apply();
         return sc;
     }
+    /** How many new buffers are not zero: memory that other buffers (and textures) of this process had. */
+    static String stale() {
+        final int n = 100, s = 256;
+        java.util.ArrayList<android.hardware.HardwareBuffer> l = new java.util.ArrayList<>();
+        for (int i = 0; i < n; i++) l.add(Draw.buffer(s, s, 0xffaa5511));
+        for (android.hardware.HardwareBuffer h : l) h.close();
+        l.clear();
+        System.gc(); System.runFinalization();
+        Draw.textures(n, s);
+        int not = 0;
+        for (int i = 0; i < n; i++) {
+            android.hardware.HardwareBuffer h = android.hardware.HardwareBuffer.create(s, s, android.hardware.HardwareBuffer.RGBA_8888, 1,
+                    android.hardware.HardwareBuffer.USAGE_CPU_READ_OFTEN | android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+            l.add(h);
+            Bitmap b = Bitmap.wrapHardwareBuffer(h, null).copy(Bitmap.Config.ARGB_8888, false);
+            int[] px = new int[s * s];
+            b.getPixels(px, 0, s, 0, 0, s, s);
+            for (int p : px) if (p != 0) { not++; break; }
+        }
+        for (android.hardware.HardwareBuffer h : l) h.close();
+        return not + " of " + n;
+    }
+
     /** The middle of the view in the window's own picture (UI thread: PixelCopy of the window sees only its Surface). */
     void test() {
         try {
             log("uid " + Process.myUid() + " pid " + Process.myPid());
+            log("new buffers not zero: " + stale());
             Peer own = new Peer(getPackageName());
             log("canvas " + own.result(Draw.CANVAS, "surface", views[0].getHolder().getSurface(), "color", 0xff11aa33) + " pixel " + pixel(views[0]));
             log("gl " + own.result(Draw.GL, "surface", views[1].getHolder().getSurface(), "color", 0xff3344cc, "frames", 60) + " pixel " + pixel(views[1]));

@@ -9,6 +9,7 @@ WEGC_HWUI_RENDERER=skiagl WEGC_EXTRA="$T/broker/surf2.apk org.wegc.surf2 10181" 
 L=$O/gui/app.log
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1   $(grep -a "^SURF ${3:-none}" $L | head -1)" >> $O/summary.txt; ok=1; fi; }
 has() { grep -aqE "^SURF $1" $L; }
+chk "new buffers are zero" "has 'new buffers not zero: 0 of 100'" 'new buffers'
 chk "Canvas of another process on a SurfaceView" "has 'canvas pid [0-9]+ uid 10180 pixel ff11aa33'" canvas
 chk "GL of another process on a SurfaceView" "has 'gl frames 60 of 60 120x80 pixel ff3344cc'" gl
 chk "a buffer of another process on a layer" "has 'layer uid 10180' && grep -q 'PASS color:cc5500' $O/gui.txt" layer
