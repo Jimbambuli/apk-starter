@@ -21,5 +21,6 @@
                 <data android:scheme="wegcst" /><data android:scheme="content" />
             </intent-filter>
         </activity>
+        <activity-alias android:name="org.wegc.st.Alias" android:targetActivity="org.wegc.st.Main" android:exported="true" />
     </application>
 </manifest>

@@ -886,7 +886,9 @@ final class Am {
         if (n == null) for (Start x : PENDING.values()) if (x.ai != null && p.test(x)) n = x;   // its process starts
         return n;
     }
-    static boolean same(ActivityInfo a, ActivityInfo b) { return a.packageName.equals(b.packageName) && a.name.equals(b.name); }
+    /** The activity itself, also if an alias of it was started (ActivityRecord.mActivityComponent). */
+    static String activity(ActivityInfo a) { return a.targetActivity != null ? a.targetActivity : a.name; }
+    static boolean same(ActivityInfo a, ActivityInfo b) { return a.packageName.equals(b.packageName) && activity(a).equals(activity(b)); }
     /**
      * ActivityStarter: the activity that is there already and takes this start. Here every activity is a window of its own, so
      * of the task rules these are left: singleTask and singleInstance (the one there is gets the intent), singleTop (if it
