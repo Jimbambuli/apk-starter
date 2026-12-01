@@ -88,6 +88,7 @@ public final class A3 {
                         BrokerInput.register((android.hardware.input.IInputDevicesChangedListener) args[0], () -> new android.view.InputDevice[] {kbd, mouse, Win.keyboard});
                         return null;
                     }
+                    if (name.equals("input") && m.getName().equals("setPointerIcon")) { Cursor.set((android.view.PointerIcon) args[0]); return true; }
                     // vibrators, lights and batteries of the broker's devices
                     if (name.equals("input") && BrokerInput.FORWARD.contains(m.getName()) && BrokerInput.im() != null)
                         try { return m.invoke(BrokerInput.im(), args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
