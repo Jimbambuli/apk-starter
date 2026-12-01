@@ -326,7 +326,11 @@ static void send_packet(wegc_codec *k, const uint8_t *data, int size, uint64_t t
 static void headers(wegc_codec *k) {   /* once, before the first packet */
     if (k->headers || !k->opened) return;
     k->headers = 1;
-    if (k->ctx->extradata_size > 0) send_packet(k, k->ctx->extradata, k->ctx->extradata_size, 0, WEGC_CODEC_CONFIG);
+    if (id_of(k) == AV_CODEC_ID_FLAC && k->ctx->extradata_size == 34) {   /* Android's: the stream's beginning */
+        uint8_t b[42] = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
+        memcpy(b + 8, k->ctx->extradata, 34);
+        send_packet(k, b, sizeof b, 0, WEGC_CODEC_CONFIG);
+    } else if (k->ctx->extradata_size > 0) send_packet(k, k->ctx->extradata, k->ctx->extradata_size, 0, WEGC_CODEC_CONFIG);
 }
 static void receive_packets(wegc_codec *k) {
     headers(k);

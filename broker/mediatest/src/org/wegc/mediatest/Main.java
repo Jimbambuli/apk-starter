@@ -52,7 +52,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override public void surfaceDestroyed(SurfaceHolder h) { log("surface destroyed"); }
 
     void run() {
-        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "surface", "player", "avplayer", "perf"};
+        String[] steps = {"list", "extract", "bytes", "async", "remux", "encode", "insurface", "broken", "surface", "player", "avplayer", "perf"};
         for (String s : steps) {
             try {
                 switch (s) {
@@ -67,6 +67,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                             for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && i.getSupportedTypes()[0].equals(t))
                                 inputSurface(i.getName(), t, DIR + "in-" + (t.equals("video/avc") ? "" : "hevc-") + (i.isHardwareAccelerated() ? "hw" : "sw") + ".mp4");
                         break;
+                    case "broken": broken(); break;
                     case "surface":   // first decoder (VA-API when listed), the software one (plane upload), VP9
                         if (!waitSurface()) break;
                         surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4");
@@ -158,6 +159,53 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
 
     // ---- ByteBuffer decode: SHA-256 over all frames (I420, stride = width), compared with the host's ffmpeg ----
+    /** Damaged files (media.sh): everything that reads them ends, with whatever result; software decoders (a driver is another matter). */
+    void broken() {
+        java.io.File[] files = new java.io.File(DIR + "broken").listFiles();
+        int opened = 0, frames = 0;
+        for (java.io.File f : files) {
+            try { frames += brokenDecode(f.getPath()); opened++; } catch (Exception e) { }
+            android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+            try { r.setDataSource(f.getPath()); r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION); r.getEmbeddedPicture(); r.getFrameAtTime(1000000); } catch (Exception e) { }
+            try { r.release(); } catch (Exception e) { }
+        }
+        log("broken files " + files.length + " opened " + opened + " outputs " + frames);
+    }
+    int brokenDecode(String path) throws Exception {
+        MediaExtractor x = new MediaExtractor();
+        int outputs = 0;
+        try {
+            x.setDataSource(path);
+            for (int t = 0; t < Math.min(x.getTrackCount(), 4); t++) {
+                MediaFormat in = x.getTrackFormat(t);
+                x.selectTrack(t);
+                String name = null;
+                for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
+                    if (name == null && !i.isEncoder() && i.isSoftwareOnly() && java.util.Arrays.asList(i.getSupportedTypes()).contains(in.getString(MediaFormat.KEY_MIME))) name = i.getName();
+                if (name == null) { x.unselectTrack(t); continue; }
+                MediaCodec c = MediaCodec.createByCodecName(name);
+                try {
+                    c.configure(in, null, null, 0);
+                    c.start();
+                    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                    boolean eos = false;
+                    for (long end = SystemClock.elapsedRealtime() + 3000; SystemClock.elapsedRealtime() < end; ) {
+                        int i = eos ? -1 : c.dequeueInputBuffer(5000);
+                        if (i >= 0) {
+                            int n = x.readSampleData(c.getInputBuffer(i), 0);
+                            c.queueInputBuffer(i, 0, Math.max(n, 0), Math.max(x.getSampleTime(), 0), n < 0 ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                            eos = n < 0;
+                            x.advance();
+                        }
+                        int o = c.dequeueOutputBuffer(bi, 5000);
+                        if (o >= 0) { outputs++; c.releaseOutputBuffer(o, false); if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break; }
+                    }
+                } catch (Exception e) {
+                } finally { c.release(); x.unselectTrack(t); }
+            }
+        } finally { x.release(); }
+        return outputs;
+    }
     void bytes() throws Exception {
         decodeBytes("c2.wegc.avc.decoder", DIR + "quad.mp4");
         decodeBytes("c2.wegc.vp9.decoder", DIR + "quad.webm");

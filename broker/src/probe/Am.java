@@ -1138,6 +1138,7 @@ final class Am {
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
+        public void setTurnScreenOn(IBinder token, boolean on) {}                      // nor is its screen
         public void setShowWhenLocked(IBinder token, boolean show) {}                  // the desktop's lock screen is not Android's
         public void reportActivityFullyDrawn(IBinder token, boolean restored) {}       // launch metrics (ActivityMetricsLogger): not kept
         /** As ActivityRecord.finishIfPossible: the activity is destroyed (the client cycles through pause and stop).
