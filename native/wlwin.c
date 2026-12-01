@@ -33,6 +33,7 @@
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "cursor-shape-v1-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "vsync.h"
@@ -139,10 +140,19 @@ static void call_pointer(int32_t type, wl_fixed_t x, wl_fixed_t y, int32_t arg) 
     jcheck();
 }
 static wl_fixed_t px_, py_;
+// the desktop draws the pointer, in its own theme (cursor-shape-v1); without that protocol the compositor keeps what it shows
+static struct wp_cursor_shape_manager_v1 *csman;
+static struct wp_cursor_shape_device_v1 *csdev;
+static uint32_t enter_serial;
+static void cursor(struct wl_pointer *p, uint32_t shape) {   // wp_cursor_shape_device_v1.shape, 0: none
+    if (!shape) { wl_pointer_set_cursor(p, enter_serial, NULL, 0, 0); return; }
+    if (csman && !csdev) csdev = wp_cursor_shape_manager_v1_get_pointer(csman, p);
+    if (csdev) wp_cursor_shape_device_v1_set_shape(csdev, enter_serial, shape);
+}
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
     (void)d; px_ = x; py_ = y;
     ptr_win = s ? wl_surface_get_user_data(s) : NULL;
-    wl_pointer_set_cursor(p, serial, NULL, 0, 0);
+    enter_serial = serial; cursor(p, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     call_pointer(0, x, y, 0);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
@@ -513,6 +523,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     else if (!strcmp(ifc, "wp_presentation")) { pres = wl_registry_bind(r, name, &wp_presentation_interface, 1); wp_presentation_add_listener(pres, &pres_l, NULL); }
     else if (!strcmp(ifc, "xdg_activation_v1")) activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+    else if (!strcmp(ifc, "wp_cursor_shape_manager_v1")) csman = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
@@ -746,6 +757,10 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_display_flush(dpy);
 }
 // a surface that takes no pointer input (not-touchable window: toast); applied with its next commit
+static void nCursor(JNIEnv *env, jclass c, jint shape) {
+    (void)env; (void)c;
+    if (pointer && ptr_win) { cursor(pointer, (uint32_t)shape); wl_display_flush(dpy); }
+}
 static void nNoInput(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c; struct win *w = find_win(id);
     if (!w) return;
@@ -960,6 +975,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
         {"nNoInput", "(I)V", (void *)nNoInput},
+        {"nCursor", "(I)V", (void *)nCursor},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
