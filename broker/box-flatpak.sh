@@ -76,7 +76,7 @@ case $role in
       if [ $app = $v/app ]; then fs+=(--sandbox-expose-path-ro=$v); else fs+=(--sandbox-expose-path-ro=$app --sandbox-expose-path-ro=$lib); fi
       ln -sfn $R/ro/resource-cache $d/root/resource-cache   # idmaps of the static resource overlays
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
-      [ ${#gui[@]} -gt 0 ] && fs+=(--sandbox-flag=share-display)   # Wayland only
+      [ ${#gui[@]} -gt 0 ] && fs+=(--sandbox-expose-path=$WAYLAND_DISPLAY)   # the broker's proxies (probe.WlFocus), not the compositor's socket
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)
       [ -n "$WEGC_APP_PULSE" ] && fs+=(--sandbox-expose-path=$WEGC_APP_PULSE); unset WEGC_PULSE   # not share-sound: the server's own socket knows no permissions
       [ "$WEGC_APP_NET" = 1 ] || [ "$WEGC_JDWP" = "$pkg" ] || fs+=(--no-network)

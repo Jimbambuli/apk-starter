@@ -30,6 +30,7 @@ if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   export WEGC_A=${WEGC_A:-$W/art} WEGC_S=${WEGC_S:-$W/system} WEGC_B=${WEGC_B:-$W/broker} WEGC_J=${WEGC_J:-$W/java}
   export WEGC_N=${WEGC_N:-$W/own} WEGC_RUN=${WEGC_RUN:-$XDG_DATA_HOME/wegc/run} WEGC_REG=${WEGC_REG:-$XDG_DATA_HOME/wegc/reg}
   [ -d $W/bionic ] && export WEGC_BIO=${WEGC_BIO:-$W/bionic}; [ -d $W/digitalis ] && export WEGC_DGT=${WEGC_DGT:-$W/digitalis}
+  [ -n "$WEGC_WL" ] && export WAYLAND_DISPLAY=$WEGC_WL   # an app's proxies; Flatpak takes the variable from a sandbox without its Wayland socket
   # the sound socket of --socket=pulseaudio (the user's Flatpak permission)
   if [ -z "$WEGC_PULSE" ]; then p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native; [ -S "$p" ] && export WEGC_PULSE=$p; fi
   case $role in am-in|zygote-in|bootimage-in|dexopt-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
