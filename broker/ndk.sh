@@ -57,7 +57,7 @@ for N in $PARTS; do case $N in
       chk works 'transfer token: true false'
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
-      chk works 'surface parcel: java.lang.RuntimeException, empty valid false rest 42'
+      chk works 'surface parcel: written, empty valid false rest 42'
       chk works 'drm: false \[\] unsupported false unsupported'
       chk works 'etc1: 4x4 true true'
       chk works 'visibility: [12]'

@@ -12,6 +12,8 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
     # a crash ends a run: the rest of the class again, without what has been
     skip=; for again in $(seq 25); do
       < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
+      # the command met the broker as it ended (nothing came): again
+      [ -s $f.$again ] || < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       python3 -I $CTSD/ctsresult.py $p $f.$again $O/results.txt > $f.state; grep -q crashed $f.state || break
       skip=$(sed -n 's/^crashed //p' $f.state | head -1); [ -n "$skip" ] || break
       s2=$(awk '{print $3}' $O/results.txt | grep -F "${t%%#*}#" | paste -sd, -); skip=$s2

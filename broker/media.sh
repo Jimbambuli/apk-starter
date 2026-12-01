@@ -102,7 +102,7 @@ print('READBACK ok %d bad %d' % (ok, bad))
 PY
 { grep -E 'MEDIA |wegc-media|FATAL|UnsatisfiedLink|Caused by|SIGSEGV' $O/app.log | grep -v 'MEDIA codec ' | head -80; cat $O/files.txt $O/check.txt; } | cut -c1-300 > $O/summary.txt
 AL=$O/app.log
-# without the SurfaceView path (window layer SurfaceLayer) the picture checks are skipped, the rest still runs
+# without the SurfaceView path (the composer) the picture checks are skipped, the rest still runs
 if grep -q 'MEDIA surface created' $AL; then SURF=1; else SURF=0; echo "SKIP picture checks: no SurfaceView Surface" >> $O/summary.txt; fi
 pic() { [ $SURF = 0 ] || grep -q "$@"; }
 grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC" $AL \
