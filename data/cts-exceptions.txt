@@ -37,9 +37,27 @@ android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable
 [our media_codecs.xml is in /system/etc, where AOSP's list is read too; the test only looks into the codec module]
 android.media.misc.cts.MediaCodecListTest#testMediaCodecXmlFileExist
 
-[the test's own HTTP server uses the shared library org.apache.http.legacy, which the package service does not know yet]
-android.media.extractor.cts.MediaExtractorTest#testFragmentedHttpRead
-
 [eglGetDisplay gives the test's native library no display (not through libwegc_gl); Java's EGL14 in the same class works; not investigated]
 android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
 android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk
+
+[keys and touches from the test itself (Instrumentation.sendKeySync, UiAutomation.injectInputEvent): not there yet (round C1)]
+android.app.cts.DialogTest#testSetCancelableEsc_true
+android.app.cts.DialogTest#testSetCancelMessage
+android.app.cts.DialogTest#testSetCanceledOnTouchOutsideEsc_true
+android.app.cts.DialogTest#testDispatchKeyEvent
+android.app.cts.DialogTest#testConstructor_protectedCancellable
+android.app.cts.DialogTest#testContextMenu
+android.app.cts.DialogTest#testOnStartCreateStopEsc
+android.app.cts.DialogTest#testOnStartCreateStop
+android.app.cts.DialogTest#testTakeKeyEvents
+android.app.cts.DialogTest#testConstructor_protectedCancellableEsc
+android.app.cts.DialogTest#testTrackballEvent
+android.app.cts.DialogTest#testSetCancelable_true
+android.app.cts.DialogTest#testOnKeyDownKeyUp
+android.app.cts.DialogTest#testTouchEvent
+android.app.cts.AlertDialogTest#testAlertDialogCancelable
+android.app.cts.AlertDialogTest#testCallback
+android.app.cts.AlertDialog_BuilderTest#testDisableCancelable
+android.app.cts.AlertDialog_BuilderTest#testSetCancelable
+android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener

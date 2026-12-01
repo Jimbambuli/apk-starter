@@ -5,6 +5,8 @@ mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   case $apk in ''|\#*) continue;; esac
   [ -n "$ONLY" ] && [[ " $ONLY " != *" $apk "* ]] && continue
+  # only an APK: what the next one's tests are about
+  [ -z "$runner" ] && { $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
   p=${runner%%/*}; $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
   for m in CAMERA RECORD_AUDIO; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done
   # the media files of the package, as its AndroidTest.xml pushes them (bau --cts)
