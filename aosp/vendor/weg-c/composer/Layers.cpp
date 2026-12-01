@@ -172,6 +172,7 @@ struct Layer {
     bool mapped = false, pending = false;      // pending: a frame callback is out
     bool latched = false;                      // has a new frame that is not committed yet
     nsecs_t pendingSince = 0, latchedAt = 0;
+    uint64_t frames = 0, asked = 0, shown = 0; // new frames, of them when the frame callback was asked for, when it last came
     int32_t missed = 0;                        // frames that were not waited for to the end
     Region damage;
     bool damageAll = true;
@@ -200,7 +201,7 @@ struct Completion {
     nsecs_t latch;
     std::vector<SurfaceStats> stats;
     std::vector<std::shared_ptr<Frame>> replaced;
-    std::vector<int32_t> layers;               // with a new frame
+    std::vector<std::pair<int32_t, uint64_t>> layers;   // with a new frame: which (Layer.frames)
 };
 
 std::mutex sMutex;
@@ -429,6 +430,7 @@ void frameDone(void* d) {
     auto i = sLayers.find(static_cast<int32_t>(reinterpret_cast<intptr_t>(d)));
     if (i == sLayers.end()) return;
     i->second->pending = false;
+    i->second->shown = i->second->asked;
     i->second->missed = 0;
 }
 
@@ -751,6 +753,7 @@ bool showLocked(Layer* l, Window* w, const Item& item, float lw, float lh, bool&
         wl()->frame(l->surface, frameDone, reinterpret_cast<void*>(static_cast<intptr_t>(l->id)));
         l->pending = true;
         l->pendingSince = systemTime();
+        l->asked = l->frames;
         l->committed = l->frame;
         l->mapped = true;
     }
@@ -985,6 +988,7 @@ void applyLocked(TransactionState& t) {
                 buffer = true;
                 l->latched = true;
                 l->latchedAt = now;
+                l->frames++;
                 l->frame = std::make_shared<Frame>(Frame{s.bufferData, l->state.bufferReleaseChannel, nullptr});
                 l->lastNumber = s.bufferData->frameNumber;
                 if (s.bufferData->acquireFence) acquired = s.bufferData->acquireFence;
@@ -1013,7 +1017,7 @@ void applyLocked(TransactionState& t) {
             Completion& k = completion(cb);
             FrameEventHistoryStats ev(buffer ? l->lastNumber : 0, previousNumber, Fence::NO_FENCE, CompositorTiming(), now, now);
             k.stats.emplace_back(s.surface, acquired, Fence::NO_FENCE, 0u, kMaxAcquired, std::nullopt, ev, ReleaseCallbackId::INVALID_ID);
-            if (buffer) k.layers.push_back(l->id);
+            if (buffer) k.layers.emplace_back(l->id, l->frames);
             if (replaced && buffer) k.replaced.push_back(replaced);
         }
         maybeDestroy(l);
@@ -1033,10 +1037,10 @@ void completeLocked(nsecs_t& until) {
         bool done = !blocked.count(k.listener.get());
         if (done && !commit) {
             for (const auto& f : k.replaced) done &= f->released || !f->wl || !f->wl->busy;
-            for (int32_t id : k.layers) {
+            for (auto [id, frame] : k.layers) {
                 auto l = sLayers.find(id);
-                if (l == sLayers.end() || !l->second->pending || !l->second->mapped) continue;
-                const nsecs_t end = l->second->pendingSince + kHidden;
+                if (l == sLayers.end() || !l->second->pending || !l->second->mapped || frame <= l->second->shown) continue;
+                const nsecs_t end = k.latch + kHidden;
                 if (now >= end) continue;
                 until = std::min(until, end);
                 done = false;
