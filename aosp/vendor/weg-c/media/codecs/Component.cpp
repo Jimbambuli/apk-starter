@@ -272,9 +272,10 @@ private:
     void picture(const wegc_frame& f) {
         if (f.width <= 0 || f.height <= 0 || !mPool) return;
         std::vector<std::unique_ptr<C2Param>> updates;
-        bool resized;
+        bool resized, ten;   // ten bits only if the client asked for P010, as AOSP's decoders
         {
             Interface::Lock lock = mIntf->lock();
+            ten = f.ten_bit && mIntf->mPixelFormat->value == kFormatP010;
             resized = mIntf->mSize->width != static_cast<uint32_t>(f.width) || mIntf->mSize->height != static_cast<uint32_t>(f.height);
         }
         if (resized) {
@@ -284,7 +285,7 @@ private:
             updates.push_back(C2Param::Copy(size));
         }
         colors(f);
-        const int format = f.ten_bit ? kFormatP010 : WEGC_FORMAT_NV12;
+        const int format = ten ? kFormatP010 : WEGC_FORMAT_NV12;
         std::shared_ptr<C2GraphicBlock> b = block(f, format);
         if (!b || !draw(f, b, format)) return;
         std::shared_ptr<C2Buffer> buffer = createGraphicBuffer(b, C2Rect(static_cast<uint32_t>(f.width), static_cast<uint32_t>(f.height)));

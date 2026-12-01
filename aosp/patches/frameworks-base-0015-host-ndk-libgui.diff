@@ -23,7 +23,7 @@ index e9a605ad5..5b185a285 100644
      name: "libpowermanager_aidl",
      srcs: [
 diff --git a/core/jni/Android.bp b/core/jni/Android.bp
-index 0e8bbf5c8..404e74aec 100644
+index 0e8bbf5c8..61e66a1bc 100644
 --- a/core/jni/Android.bp
 +++ b/core/jni/Android.bp
 @@ -441,18 +441,28 @@ cc_defaults_for_libandroid_runtime {
@@ -144,7 +144,7 @@ index 0e8bbf5c8..404e74aec 100644
                  "libETC1",
                  "libdmabufinfo",
                  "libharfbuzz_subset", // PdfDocument (SkPDF)
-@@ -518,7 +582,35 @@ cc_defaults_for_libandroid_runtime {
+@@ -518,7 +582,38 @@ cc_defaults_for_libandroid_runtime {
                  "libdng_sdk",
                  "libft2",
                  "libharfbuzz_ng",
@@ -177,11 +177,14 @@ index 0e8bbf5c8..404e74aec 100644
 +                "libgui_aidl_static",
 +                "libstagefright_foundation",
 +                "libui",
++                "libwegc_crabbyavif_ffi", // HEIF, AVIF
 +                "libwegc_gralloc",
++                "libwegc_mediandk_lazy",
++                "libyuv",
                  "libhwui",
                  "libimage_type_recognition",
                  "libinput",
-@@ -550,6 +642,7 @@ cc_defaults_for_libandroid_runtime {
+@@ -550,6 +645,7 @@ cc_defaults_for_libandroid_runtime {
          host_linux: {
              srcs: [
                  "android_hardware_input_InputApplicationHandle.cpp",
@@ -189,7 +192,7 @@ index 0e8bbf5c8..404e74aec 100644
                  "android_os_MessageQueue.cpp",
                  "android_os_Parcel.cpp",
  
-@@ -565,10 +658,10 @@ cc_defaults_for_libandroid_runtime {
+@@ -565,10 +661,10 @@ cc_defaults_for_libandroid_runtime {
                  "libbinderthreadstateutils",
                  "libgui_window_info_static",
                  "libbinder",
@@ -201,7 +204,7 @@ index 0e8bbf5c8..404e74aec 100644
          },
      },
  }
-@@ -590,7 +683,7 @@ cc_library_shared {
+@@ -590,7 +686,7 @@ cc_library_shared {
              stl: "libc++_static",
          },
          host_linux: {
@@ -210,7 +213,7 @@ index 0e8bbf5c8..404e74aec 100644
          },
          darwin: {
              host_ldlibs: [
-@@ -679,3 +772,25 @@ cc_library_shared {
+@@ -679,3 +775,25 @@ cc_library_shared {
          "-Wunreachable-code",
      ],
  }

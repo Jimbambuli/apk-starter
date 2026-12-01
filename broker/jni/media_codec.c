@@ -97,10 +97,22 @@ static const AVCodec *find_encoder(enum AVCodecID id) {
     default: return NULL;
     }
 }
+/* VA-API is in FFmpeg's own decoders (AV1's does nothing else) */
+static const AVCodec *find_decoder(enum AVCodecID id, int hw) {
+    void *it = NULL; const AVCodec *c;
+    if (!hw) return avcodec_find_decoder(id);
+    while ((c = av_codec_iterate(&it))) {
+        const AVCodecHWConfig *h;
+        if (c->id == id && av_codec_is_decoder(c))
+            for (int i = 0; (h = avcodec_get_hw_config(c, i)); i++)
+                if (h->device_type == AV_HWDEVICE_TYPE_VAAPI && h->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) return c;
+    }
+    return NULL;
+}
 static void build_list(void) {
     pthread_once(&va_once, va_probe);
     for (int i = 0; i < KINDS; i++)
-        if (va_dev && kinds[i].va != VAProfileNone && va_decodes(kinds[i].va) && avcodec_find_decoder(kinds[i].id)) add("c2.wegc.vaapi.", i, ".decoder", 0, 1);
+        if (va_dev && kinds[i].va != VAProfileNone && va_decodes(kinds[i].va) && find_decoder(kinds[i].id, 1)) add("c2.wegc.vaapi.", i, ".decoder", 0, 1);
     for (int i = 0; i < KINDS; i++) if (avcodec_find_decoder(kinds[i].id)) add("c2.wegc.", i, ".decoder", 0, 0);
     if (va_dev && va_avc_enc && avcodec_find_encoder_by_name("h264_vaapi")) add("c2.wegc.vaapi.", 0, ".encoder", 1, 1);
     if (va_dev && va_hevc_enc && avcodec_find_encoder_by_name("hevc_vaapi")) add("c2.wegc.vaapi.", 1, ".encoder", 1, 1);
@@ -146,7 +158,7 @@ static enum AVPixelFormat pick_vaapi(AVCodecContext *ctx, const enum AVPixelForm
 }
 
 static int open_decoder(wegc_codec *k) {
-    const AVCodec *codec = avcodec_find_decoder(id_of(k));
+    const AVCodec *codec = find_decoder(id_of(k), k->d->hw && va_dev);
     if (!codec) return -1;
     AVCodecContext *x = k->ctx = avcodec_alloc_context3(codec);
     if (!x) return -1;
@@ -165,7 +177,8 @@ static int open_decoder(wegc_codec *k) {
             x->extra_hw_frames = 16;   /* frames the renderer holds */
             hw = 1;
         }
-        if (!hw) x->thread_count = 4;
+        if (!hw) { x->thread_count = 4; x->thread_type = FF_THREAD_SLICE; }   /* a picture comes out with its input: apps count on it */
+        if (!strcmp(codec->name, "libdav1d")) av_opt_set_int(x->priv_data, "max_frame_delay", 1, 0);
     } else {
         if (k->c.rate > 0) x->sample_rate = k->c.rate;
         if (k->c.channels > 0) av_channel_layout_default(&x->ch_layout, k->c.channels);

@@ -60,6 +60,7 @@ final class Instrument {
         b.putString("Error", error);
         try { w.instrumentationStatus(c, -1, b); } catch (RemoteException e) { }
     }
+    static boolean runs(Am.Start s) { return ACTIVE.containsKey(s); }   // work, as long as it goes on (Life)
     static void bound(Am.Start s) { ACTIVE.put(s, s.instrument); }
     static void finish(IApplicationThread t, int code, Bundle results) {
         for (Am.Start s : ACTIVE.keySet()) if (s.thread == t.asBinder()) {
