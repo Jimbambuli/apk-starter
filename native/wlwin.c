@@ -69,6 +69,7 @@ struct win {
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
     int32_t geo_w, geo_h;             // window geometry set
+    wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
     struct win *next;
 };
 static struct win *wins, *ptr_win;
@@ -787,11 +788,37 @@ static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jin
     return 0;
 }
 
+// The shadow of a window around its frame belongs to its surface (LayoutParams.surfaceInsets). The window geometry of a panel and
+// what takes input of a panel or layer are the frame; a toplevel shows the frame only (its shadow is the desktop's).
+static void nInsets(JNIEnv *env, jclass c, jint id, jint l, jint t, jint r, jint b, jint scale120) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    wegc_insets in = {l, t, r, b, scale120};
+    if (!w || !memcmp(&in, &w->in, sizeof in)) return;
+    w->in = in;
+    w->geo_w = w->in_w = 0;
+}
+#define LOGICAL(in, v) (((v) * 120 + (in)->scale120 / 2) / (in)->scale120)
+static void input_frame(struct win *x, int32_t lw, int32_t lh) {
+    wegc_insets *i = &x->in;
+    if (!i->scale120 || (x->in_w == lw && x->in_h == lh)) return;
+    struct wl_region *r = NULL;
+    if (i->left || i->top || i->right || i->bottom) {
+        r = wl_compositor_create_region(comp);
+        wl_region_add(r, LOGICAL(i, i->left), LOGICAL(i, i->top), lw - LOGICAL(i, i->left + i->right), lh - LOGICAL(i, i->top + i->bottom));
+    }
+    wl_surface_set_input_region(x->s, r);
+    if (r) wl_region_destroy(r);
+    x->in_w = lw; x->in_h = lh;
+}
+
 // the window is its own surface: what SurfaceViews, dim layers and panels put outside of it does not count (xdg_surface's default
 // is all subsurfaces, so the compositor would take them for a larger window); applied with the next commit
 static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
     if (!x->xs || lw <= 0 || lh <= 0 || (x->geo_w == lw && x->geo_h == lh)) return;
-    xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
+    const wegc_insets *i = &x->in;
+    if (x->role == ROLE_POPUP && i->scale120)
+        xdg_surface_set_window_geometry(x->xs, LOGICAL(i, i->left), LOGICAL(i, i->top), lw - LOGICAL(i, i->left + i->right), lh - LOGICAL(i, i->top + i->bottom));
+    else xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
     x->geo_w = lw; x->geo_h = lh;
 }
 
@@ -829,7 +856,14 @@ struct wl_surface *wlcomp_window(int32_t id, struct wp_viewport **vp) {
 }
 void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh) {
     struct win *w = wl_surface_get_user_data(s);
-    if (w) { set_geometry(w, lw, lh); w->mapped = 1; }
+    if (!w) return;
+    set_geometry(w, lw, lh);
+    if (w->role != ROLE_TOPLEVEL) input_frame(w, lw, lh);
+    w->mapped = 1;
+}
+const wegc_insets *wlcomp_crop(struct wl_surface *s) {
+    struct win *w = wl_surface_get_user_data(s);
+    return w && w->role == ROLE_TOPLEVEL && (w->in.left || w->in.top || w->in.right || w->in.bottom) ? &w->in : NULL;
 }
 
 static jint nOpen(JNIEnv *env, jclass c) {
@@ -975,6 +1009,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
         {"nNoInput", "(I)V", (void *)nNoInput},
+        {"nInsets", "(IIIIII)V", (void *)nInsets},
         {"nCursor", "(I)V", (void *)nCursor},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
