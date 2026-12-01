@@ -171,6 +171,7 @@ struct Layer {
     bool mapped = false, pending = false;      // pending: a frame callback is out
     bool latched = false;                      // has a new frame that is not committed yet
     nsecs_t pendingSince = 0, latchedAt = 0;
+    int32_t missed = 0;                        // frames that were not waited for to the end
     Region damage;
     bool damageAll = true;
     wp<Surface> external;                      // its producer commits on the surface itself
@@ -408,10 +409,26 @@ void destroyLocked(Layer* l) {
     sLayers.erase(l->id);
 }
 
+nsecs_t period() {   // of the display
+    static nsecs_t p = kTick, at = 0;
+    if (const nsecs_t now = systemTime(); now > at + s2ns(1)) {
+        at = now;
+        static auto get = wlwin<decltype(&wegc_output)>("wegc_output");
+        int32_t o[5] = {};
+        if (get) get(o);
+        if (o[2] > 0) p = 1000000000000LL / o[2];
+    }
+    return p;
+}
+// how long a frame waits for the one before: until that is shown, but not for a compositor that is late once
+nsecs_t patience(const Layer* l) { return l->missed ? kHidden : period() * 3 / 2; }
+
 void bufferReleased(void* d) { static_cast<WlBuffer*>(d)->busy = false; }   // in dispatch, sMutex
 void frameDone(void* d) {
     auto i = sLayers.find(static_cast<int32_t>(reinterpret_cast<intptr_t>(d)));
-    if (i != sLayers.end()) i->second->pending = false;
+    if (i == sLayers.end()) return;
+    i->second->pending = false;
+    i->second->missed = 0;
 }
 
 constexpr uint32_t opaqueFourcc(uint32_t f) {
@@ -866,9 +883,13 @@ bool readyLocked(Pending& p, std::vector<int32_t>& fds, nsecs_t& until) {
                 until = std::min(until, now);
                 return false;
             }
-            if (l->pending && l->mapped && now < l->pendingSince + kHidden) {
-                until = std::min(until, l->pendingSince + kHidden);
-                return false;
+            if (l->pending && l->mapped) {
+                const nsecs_t end = l->pendingSince + patience(l);
+                if (now < end) {
+                    until = std::min(until, end);
+                    return false;
+                }
+                l->missed++;
             }
             if (!l->mapped && now < l->latchedAt + kTick) {
                 until = std::min(until, l->latchedAt + kTick);
