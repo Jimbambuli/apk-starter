@@ -6,8 +6,7 @@
 // - vsync: vsync.c
 // - input: wl_pointer / wl_keyboard with the window id; desktop keymap (xkbcommon) as table for an Android
 //   KeyCharacterMap; zwp_text_input_v3; wl_data_device (clipboard); zwp_primary_selection_v1 (middle click)
-// - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register (no
-//   InputFlinger): InputChannel, ... answer 0/null.
+// - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register answer 0/null.
 // Everything runs on the main thread: the epoll fd returned by nOpen is watched by the main Looper.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -936,18 +935,6 @@ static jint nRegisterDefaults(JNIEnv *env, jclass c, jclass target, jobjectArray
     (*env)->ReleaseIntArrayElements(env, kinds, k, JNI_ABORT);
     return ok;
 }
-// InputEventReceiver.nativeGetFrameMetricsObserver: hwui dereferences it (CanvasContext::addFrameMetricsObserver),
-// so it must be a real observer: Java creates a HardwareRendererObserver and hands out its native instance
-static jmethodID midFmObserver;
-static jlong ierObserver(JNIEnv *env, jclass c, jlong p) { (void)c; (void)p; return (*env)->CallStaticLongMethod(env, winClass, midFmObserver); }
-static jint nRegisterSpecial(JNIEnv *env, jclass c) {
-    (void)c;
-    midFmObserver = (*env)->GetStaticMethodID(env, winClass, "frameMetricsObserver", "()J");
-    const JNINativeMethod ier[] = {{"nativeGetFrameMetricsObserver", "(J)J", (void *)ierObserver}};
-    if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/view/InputEventReceiver"), ier, 1)) return -1;
-    return 0;
-}
-
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r;
     JNIEnv *env;
@@ -994,7 +981,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
         {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},
-        {"nRegisterSpecial", "()I", (void *)nRegisterSpecial},
     };
     if ((*env)->RegisterNatives(env, winClass, wm_, sizeof wm_ / sizeof wm_[0])) return JNI_ERR;
     const JNINativeMethod ptc[] = {

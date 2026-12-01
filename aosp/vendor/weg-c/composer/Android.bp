@@ -8,7 +8,7 @@ cc_library_headers {
 
 cc_library_host_static {
     name: "libwegc_composer",
-    srcs: ["Composer.cpp", "Layers.cpp"],
+    srcs: ["Capture.cpp", "Composer.cpp", "Layers.cpp"],
     defaults: ["libgui_host_defaults"],
     header_libs: ["libwegc_gralloc_headers", "libwegc_wl_headers"],
     include_dirs: ["frameworks/base/core/jni/include"],

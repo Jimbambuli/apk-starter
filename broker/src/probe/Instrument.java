@@ -91,6 +91,10 @@ final class Instrument {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
         }
         public void syncInputTransactions(boolean anim) {}
+        /** The app whose layer it is draws the picture (vendor/weg-c/composer: for the shell). */
+        public boolean takeSurfaceControlScreenshot(android.view.SurfaceControl sc, android.window.ScreenCaptureInternal.ScreenCaptureListener l) {
+            return android.window.ScreenCaptureInternal.captureLayers(new android.window.ScreenCaptureInternal.LayerCaptureArgs.Builder(sc).setChildrenOnly(false).build(), l) == 0;
+        }
         public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) { close(sink, source); }
         public void executeShellCommandWithStderr(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source, android.os.ParcelFileDescriptor err) { close(sink, source, err); }
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }

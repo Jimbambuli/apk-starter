@@ -2,6 +2,7 @@
 // (libwlwin, native/vsync.c). DisplayEventReceiver, DisplayEventDispatcher and Choreographer are AOSP's. The connections are
 // those of SurfaceFlinger's EventThread: a vsync once per request (or every Nth, setVsyncRate), events through a BitTube.
 #include <android/gui/BnDisplayEventConnection.h>
+#include <android/gui/BnScreenCaptureListener.h>
 #include <android/gui/BnSurfaceComposer.h>
 #include <android/gui/BnSurfaceComposerClient.h>
 #include <android/gui/BnWindowInfosPublisher.h>
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <semaphore>
 #include <thread>
@@ -113,7 +115,11 @@ public:
 };
 
 // as EventThread::generateFrameTimeline: the frame for `expected` and the later ones up to kEarlyLatchMaxThreshold (100 ms)
-VsyncEventData frameTimelines(int64_t period, int64_t expected) {
+struct FrameTime {
+    int64_t id;
+    nsecs_t from;
+} sFrameTimes[256];
+VsyncEventData frameTimelines(int64_t period, int64_t expected, int64_t now) {
     VsyncEventData d{};
     d.frameInterval = period;
     d.preferredFrameTimelineIndex = 0;
@@ -121,7 +127,9 @@ VsyncEventData frameTimelines(int64_t period, int64_t expected) {
         const int64_t after = d.frameTimelinesLength * period;
         if (after >= ms2ns(100)) break;
         // what is committed before the interval it is shown after, is shown then; the compositor takes the frames a little earlier
-        d.frameTimelines[d.frameTimelinesLength++] = {.vsyncId = ++sVsyncId,
+        ++sVsyncId;
+        sFrameTimes[sVsyncId % 256] = {sVsyncId, now + after};
+        d.frameTimelines[d.frameTimelinesLength++] = {.vsyncId = sVsyncId,
                                                       .deadlineTimestamp = expected + after - std::min(period / 16, ms2ns(1)),
                                                       .expectedPresentationTime = expected + after};
     }
@@ -134,7 +142,7 @@ void onVsync(int64_t ts, int64_t period, int64_t expected) {
     bool more = false;
     {
         std::scoped_lock lock(sMutex);
-        sLast = frameTimelines(period, expected);
+        sLast = frameTimelines(period, expected, ts);
         event.header = {DisplayEventType::DISPLAY_EVENT_VSYNC, PhysicalDisplayId::fromPort(0), ts};
         event.vsync.count = ++sCount;
         event.vsync.vsyncData = sLast;
@@ -157,7 +165,7 @@ binder::Status Connection::getLatestVsyncEventData(gui::ParcelableVsyncEventData
     int64_t expected = sLast.frameTimelinesLength ? sLast.preferredExpectedPresentationTime() : 0;
     const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
     if (expected <= now) expected += (now - expected) / period * period + period;   // the next one
-    out->vsync = frameTimelines(period, expected);
+    out->vsync = frameTimelines(period, expected, now);
     return binder::Status::ok();
 }
 
@@ -281,12 +289,13 @@ class Composer : public gui::BnSurfaceComposer {
         return Status::ok();
     }
     Status getGpuContextPriority(int32_t* out) override { return *out = 0, Status::ok(); }
-    Status addWindowInfosListener(const sp<gui::IWindowInfosListener>&, gui::WindowInfosListenerInfo* out) override {
+    Status addWindowInfosListener(const sp<gui::IWindowInfosListener>& l, gui::WindowInfosListenerInfo* out) override {
+        wegc::addWindowInfosListener(l);
         out->listenerId = 0;
         out->windowInfosPublisher = sp<NoWindowInfos>::make();
         return Status::ok();
     }
-    Status removeWindowInfosListener(const sp<gui::IWindowInfosListener>&) override { return Status::ok(); }
+    Status removeWindowInfosListener(const sp<gui::IWindowInfosListener>& l) override { return wegc::removeWindowInfosListener(l), Status::ok(); }
     Status addJankListener(const sp<IBinder>&, const sp<gui::IJankListener>&) override { return Status::ok(); }
     Status flushJankData(int32_t) override { return Status::ok(); }
     Status removeJankListener(int32_t, const sp<gui::IJankListener>&, int64_t) override { return Status::ok(); }
@@ -299,11 +308,22 @@ class Composer : public gui::BnSurfaceComposer {
     Status addFpsListener(int32_t, const sp<gui::IFpsListener>&) override { return Status::ok(); }
     Status removeFpsListener(const sp<gui::IFpsListener>&) override { return Status::ok(); }
     Status getStalledTransactionInfo(int32_t, std::optional<gui::StalledTransactionInfo>*) override { return Status::ok(); }
-    Status captureLayersSync(const gui::LayerCaptureArgs&, gui::ScreenCaptureResults* out) override {
-        out->fenceResult = base::unexpected(INVALID_OPERATION);
+    Status captureLayersSync(const gui::LayerCaptureArgs& args, gui::ScreenCaptureResults* out) override {
+        struct Wait : gui::BnScreenCaptureListener {
+            Status onScreenCaptureCompleted(const gui::ScreenCaptureResults& r) override {
+                result.set_value(r);
+                return Status::ok();
+            }
+            std::promise<gui::ScreenCaptureResults> result;
+        };
+        sp<Wait> wait = sp<Wait>::make();
+        auto result = wait->result.get_future();
+        if (Status s = wegc::captureLayers(args, wait); !s.isOk()) return s;
+        if (result.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return Status::fromStatusT(TIMED_OUT);
+        *out = result.get();
         return Status::ok();
     }
-    Status captureLayers(const gui::LayerCaptureArgs&, const sp<gui::IScreenCaptureListener>& l) override { return captured(l); }
+    Status captureLayers(const gui::LayerCaptureArgs& args, const sp<gui::IScreenCaptureListener>& l) override { return wegc::captureLayers(args, l); }
     Status captureDisplay(const gui::DisplayCaptureArgs&, const sp<gui::IScreenCaptureListener>& l) override { return captured(l); }
     Status captureDisplayById(int64_t, const gui::CaptureArgs&, const sp<gui::IScreenCaptureListener>& l) override { return captured(l); }
     Status captured(const sp<gui::IScreenCaptureListener>& l) {   // an app does not see the desktop
@@ -360,6 +380,16 @@ class Composer : public gui::BnSurfaceComposer {
     Status resetForcedPacesetter() override { return no(); }
     const sp<IBinder> mDisplay = sp<BBinder>::make();
 };
+
+} // namespace
+namespace wegc {
+nsecs_t frameTime(int64_t vsyncId) {
+    std::scoped_lock lock(sMutex);
+    const FrameTime& f = sFrameTimes[static_cast<uint64_t>(vsyncId) % 256];
+    return f.id == vsyncId && vsyncId > 0 ? f.from : 0;
+}
+} // namespace wegc
+namespace {
 
 class LegacyComposer : public BnSurfaceComposer {
     status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) override {
