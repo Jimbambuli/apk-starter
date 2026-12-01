@@ -244,10 +244,18 @@ index 0f78c9e93..c5e31909c 100644
  
      gAPH_getManagerFn = (APH_getManager)dlsym(handle_, "APerformanceHint_getManager");
 diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
-index b560edf31..4c9d12727 100644
+index b560edf31..cab42fd46 100644
 --- a/core/jni/platform/host/HostRuntime.cpp
 +++ b/core/jni/platform/host/HostRuntime.cpp
-@@ -49,6 +49,7 @@ using namespace std;
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <android-base/logging.h>
++#include <android-base/file.h>
+ #include <android-base/properties.h>
+ #include <android/graphics/jni_runtime.h>
+ #include <android_runtime/AndroidRuntime.h>
+@@ -49,6 +50,7 @@ using namespace std;
   */
  
  extern int register_android_media_ImageReader(JNIEnv* env);
@@ -255,7 +263,7 @@ index b560edf31..4c9d12727 100644
  extern int register_android_media_PublicFormatUtils(JNIEnv* env);
  extern int register_android_os_Binder(JNIEnv* env);
  extern int register_libcore_util_NativeAllocationRegistry(JNIEnv* env);
-@@ -91,6 +92,11 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
+@@ -91,6 +93,11 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
  extern int register_android_hardware_SerialPort(JNIEnv* env);
  extern int register_android_hardware_SyncFence(JNIEnv* env);
  extern int register_android_os_Process(JNIEnv* env);
@@ -267,7 +275,7 @@ index b560edf31..4c9d12727 100644
  
  namespace android {
  
-@@ -119,6 +125,9 @@ extern int register_android_view_KeyEvent(JNIEnv* env);
+@@ -119,6 +126,9 @@ extern int register_android_view_KeyEvent(JNIEnv* env);
  extern int register_android_view_InputDevice(JNIEnv* env);
  extern int register_android_view_MotionEvent(JNIEnv* env);
  extern int register_android_view_Surface(JNIEnv* env);
@@ -277,7 +285,7 @@ index b560edf31..4c9d12727 100644
  extern int register_android_view_ThreadedRenderer(JNIEnv* env);
  extern int register_android_graphics_HardwareBufferRenderer(JNIEnv* env);
  extern int register_android_view_VelocityTracker(JNIEnv* env);
-@@ -127,6 +136,26 @@ extern int register_android_content_res_Configuration(JNIEnv* env);
+@@ -127,6 +137,27 @@ extern int register_android_content_res_Configuration(JNIEnv* env);
  extern int register_android_content_res_ObbScanner(JNIEnv* env);
  extern int register_android_content_res_ResourceTimer(JNIEnv* env);
  extern int register_android_os_Debug(JNIEnv* env);
@@ -295,6 +303,7 @@ index b560edf31..4c9d12727 100644
 +extern int register_android_view_TunnelModeEnabledListener(JNIEnv* env);
 +extern int register_android_window_ScreenCapture(JNIEnv* env);
 +extern int register_android_window_WindowInfosListener(JNIEnv* env);
++extern int register_android_view_InputApplicationHandle(JNIEnv* env);
 +extern int register_android_view_InputWindowHandle(JNIEnv* env);
 +extern int register_android_view_InputChannel(JNIEnv* env);
 +extern int register_android_view_InputEventReceiver(JNIEnv* env);
@@ -304,7 +313,7 @@ index b560edf31..4c9d12727 100644
  extern int register_android_os_MemoryFile(JNIEnv* env);
  extern int register_android_os_SharedMemory(JNIEnv* env);
  extern int register_android_os_Trace(JNIEnv* env);
-@@ -144,6 +173,12 @@ struct RegJNIRec {
+@@ -144,6 +175,12 @@ struct RegJNIRec {
      int (*mProc)(JNIEnv*);
  };
  
@@ -317,7 +326,7 @@ index b560edf31..4c9d12727 100644
  // Map of all possible class names to register to their corresponding JNI registration function
  // pointer The actual list of registered classes will be determined at runtime via the
  // 'native_classes' System property
-@@ -176,6 +211,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -176,6 +213,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.database.sqlite.SQLiteRawStatement",
           REG_JNI(register_android_database_SQLiteRawStatement)},
          {"android.media.ImageReader", REG_JNI(register_android_media_ImageReader)},
@@ -325,7 +334,7 @@ index b560edf31..4c9d12727 100644
          {"android.media.PublicFormatUtils", REG_JNI(register_android_media_PublicFormatUtils)},
  #ifdef __linux__
          {"android.os.Binder", REG_JNI(register_android_os_Binder)},
-@@ -195,6 +231,12 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -195,6 +233,12 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.view.InputDevice", REG_JNI(register_android_view_InputDevice)},
          {"android.view.MotionEvent", REG_JNI(register_android_view_MotionEvent)},
          {"android.view.Surface", REG_JNI(register_android_view_Surface)},
@@ -338,7 +347,7 @@ index b560edf31..4c9d12727 100644
          {"android.view.VelocityTracker", REG_JNI(register_android_view_VelocityTracker)},
          {"com.android.internal.util.VirtualRefBasePtr",
           REG_JNI(register_com_android_internal_util_VirtualRefBasePtr)},
-@@ -211,6 +253,27 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -211,6 +255,28 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.os.Trace", REG_JNI(register_android_os_Trace)},
          {"android.util.CharsetUtils", REG_JNI(register_android_util_CharsetUtils)},
          {"android.view.InputQueue", REG_JNI(register_android_view_InputQueue)},
@@ -357,6 +366,7 @@ index b560edf31..4c9d12727 100644
 +        {"android.view.TunnelModeEnabledListener", REG_JNI(register_android_view_TunnelModeEnabledListener)},
 +        {"android.window.ScreenCapture", REG_JNI(register_android_window_ScreenCapture)},
 +        {"android.window.WindowInfosListener", REG_JNI(register_android_window_WindowInfosListener)},
++        {"android.view.InputApplicationHandle", REG_JNI(register_android_view_InputApplicationHandle)},
 +        {"android.view.InputWindowHandle", REG_JNI(register_android_view_InputWindowHandle)},
 +        {"android.view.InputChannel", REG_JNI(register_android_view_InputChannel)},
 +        {"android.view.InputEventReceiver", REG_JNI(register_android_view_InputEventReceiver)},
@@ -366,7 +376,7 @@ index b560edf31..4c9d12727 100644
          {"android.view.PointerIcon", REG_JNI(register_android_view_PointerIcon)},
          {"com.android.internal.os.ApplicationSharedMemory", REG_JNI(register_com_android_internal_os_ApplicationSharedMemory)},
          {"com.android.internal.util.ArrayUtils", REG_JNI(register_com_android_internal_util_ArrayUtils)},
-@@ -399,9 +462,16 @@ static void loadIcuData() {
+@@ -399,9 +465,16 @@ static void loadIcuData() {
      }
  }
  
@@ -383,7 +393,7 @@ index b560edf31..4c9d12727 100644
  
      if (register_jni_procs(gRegJNIMap, classesToRegister, env) < 0) {
          return JNI_ERR;
-@@ -483,6 +553,9 @@ void AndroidRuntime::start(const char* className, const Vector<String8>& options
+@@ -483,6 +556,9 @@ void AndroidRuntime::start(const char* className, const Vector<String8>& options
          ALOGE("Unable to register all android native methods\n");
      }
      onStarted();
@@ -393,6 +403,45 @@ index b560edf31..4c9d12727 100644
  }
  
  AndroidRuntime::AndroidRuntime(char* argBlockStart, const size_t argBlockLength)
+@@ -508,16 +584,37 @@ public:
+     }
+ };
+ 
+-// Process.setArgV0: the task name; argv is the VM command line's
++// Process.setArgV0: the task name, and the arguments, which /proc/PID/cmdline shows (apps look for the name of their process there)
+ AndroidRuntime* AndroidRuntime::getRuntime() {
+     static HostRuntime runtime;
+     return &runtime;
+ }
++
+ void AndroidRuntime::setArgv0(const char* argv0, bool setProcName) {
+     if (setProcName) {
+         size_t len = strlen(argv0);
+         pthread_setname_np(pthread_self(), len < 16 ? argv0 : argv0 + len - 15);
+     }
++    static char* start = nullptr;
++    static size_t length = 0;
++    if (start == nullptr) {
++        std::string stat;
++        if (base::ReadFileToString("/proc/self/stat", &stat)) {
++            std::istringstream fields(stat.substr(stat.rfind(')') + 2));   // from the third: arg_start is 48, arg_end 49
++            std::string f;
++            for (int n = 3; n < 48 && fields >> f; n++) {
++            }
++            uintptr_t from = 0, to = 0;
++            if (fields >> from >> to && from != 0 && to > from + 1) {
++                start = reinterpret_cast<char*>(from);
++                length = to - from;
++            }
++        }
++    }
++    if (start != nullptr) {
++        memset(start, 0, length);
++        strncpy(start, argv0, length - 1);
++    }
+ }
+ 
+ } // namespace android
 diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
 index 56b270760..c0482e975 100644
 --- a/core/jni/platform/linux/libandroid_runtime_export.txt

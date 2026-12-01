@@ -32,6 +32,9 @@ endforeach
 shared_library('wlwin', 'wlwin.c', 'wlcomp.c', 'vsync.c', proto['linux-dmabuf-v1'], proto['alpha-modifier-v1'], proto['presentation-time'], proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
   proto['fractional-scale-v1'], proto['viewporter'], proto['primary-selection-unstable-v1'], proto['xdg-foreign-unstable-v2'], proto['xdg-dialog-v1'], proto['xdg-activation-v1'],
   include_directories: [jni, include_directories('../aosp/vendor/weg-c/composer/include')], dependencies: [wl, xkb, dependency('threads')], install: true)
+wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/linux-dmabuf-v1.xml', output: 'linux-dmabuf-v1-server-protocol.h', command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+shared_library('wegc_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/weg-c/composer/include'),
+  dependencies: [wl, dependency('wayland-server'), dependency('threads')], install: true)
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
 shared_library('media_jni', 'empty.c', install: true)

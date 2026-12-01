@@ -850,11 +850,8 @@ static jintArray nOutput(JNIEnv *env, jclass c) {
 }
 
 void wegc_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
-// for EGL without a GPU (libwegc_gl) and Vulkan
+// for Vulkan
 struct wl_display *wlwin_display(void) { return dpy; }
-/* a surface without a role (libwegc_gl: EGL surfaces without a window); never committed */
-struct wl_surface *wlwin_offscreen_surface(void) { return wl_compositor_create_surface(comp); }
-void wlwin_offscreen_destroy(struct wl_surface *s) { wl_surface_destroy(s); }
 
 static void nDispatch(JNIEnv *env, jclass c) {
     (void)c;
