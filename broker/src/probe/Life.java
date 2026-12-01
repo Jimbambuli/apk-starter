@@ -34,7 +34,7 @@ final class Life {
     /** The processes with work: those with something of their own to do, and what they use of others. */
     static Set<Am.Start> busy() {
         Set<Am.Start> b = new HashSet<>(), all = new HashSet<>(Am.ATTACHED.values());
-        for (Am.Start s : all) if (Am.hasActivity(s) || Windows.shown(s.pid) || ActiveServices.works(s) || BroadcastQueue.receiving(s)) b.add(s);
+        for (Am.Start s : all) if (Am.hasActivity(s) || Windows.shown(s.pid) || ActiveServices.works(s) || BroadcastQueue.receiving(s) || Instrument.runs(s)) b.add(s);
         for (int n = -1; n != b.size(); ) {
             n = b.size();
             for (Am.Start s : all) if (!b.contains(s) && (ActiveServices.used(s, b) || Am.providerUsed(s, b))) b.add(s);

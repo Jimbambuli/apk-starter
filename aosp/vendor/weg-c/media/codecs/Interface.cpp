@@ -16,11 +16,8 @@ using C2P = C2InterfaceHelper::C2P<T>;
 constexpr uint32_t kMaxPicture = 8192;
 constexpr size_t kMinInputBufferSize = 2 * 1024 * 1024;
 
-// what a component does in the order of the presentation: pictures it may hold back (B pictures, and those of its threads)
-uint32_t outputDelay(const wegc_codec_desc& d) {
-    const bool reorders = strstr(d.mime, "avc") || strstr(d.mime, "hevc");
-    return (reorders ? 16 : 1) + (d.hw ? 0 : 4);
-}
+// pictures a component may hold back (B pictures)
+uint32_t outputDelay(const wegc_codec_desc& d) { return strstr(d.mime, "avc") || strstr(d.mime, "hevc") ? 16 : 2; }
 
 template <typename T, typename P>
 C2R sizeSetter(bool, const C2P<P>& old, C2P<P>& me) {
