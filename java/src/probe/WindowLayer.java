@@ -82,6 +82,7 @@ final class WindowLayer {
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
         final ArrayList<Wnd> stack = new ArrayList<>();
         Task(int id) { this.id = id; reported = taskConfig(this); }
+        Rect bounds() { return new Rect(0, 0, pw(), ph()); }
         int pw() { return Math.round(lw * scale120 / 120f); }
         int ph() { return Math.round(lh * scale120 / 120f); }
         int density() { return Math.round(160 * scale120 / 120f); }
@@ -396,6 +397,7 @@ final class WindowLayer {
     /** Creates or moves the Wayland surface of a window that became visible (toplevels exist from add on). */
     static void place(Wnd w) {
         Task t = w.task;
+        Rect in = w.attrs.surfaceInsets;   // the surface lies around the frame by these (WindowState.updateSurfacePosition): a shadow
         if (w.role == LAYER) {
             Wnd root = t.root;
             if (root == null) { A3.log("WIN " + w.name() + " visible before its activity window: placed when that is added"); return; }
@@ -403,13 +405,13 @@ final class WindowLayer {
             if (modal) {
                 if (w.dimId == 0) { w.dimId = nextId++; byDim.put(w.dimId, w); }
                 int a = (w.attrs.flags & LayoutParams.FLAG_DIM_BEHIND) != 0 ? Math.round(w.attrs.dimAmount * 255) : 0;
-                Win.nSolid(w.dimId, root.id, a << 24, 0, 0, t.lw, t.lh);
+                Win.nSolid(w.dimId, root.id, a << 24, 0, 0, t.logical(root.frame.width()), t.logical(root.frame.height()));
             }
-            int x = t.logical(w.frame.left), y = t.logical(w.frame.top);
+            int x = t.logical(w.frame.left - in.left - root.frame.left), y = t.logical(w.frame.top - in.top - root.frame.top);
             if (!w.created) {
                 Win.nSub(w.id, root.id, x, y); w.created = true;
                 if ((w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) != 0) Win.nNoInput(w.id);   // touches pass through (toast)
-                A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (modal ? ", modal layer " + w.dimId : ""));
+                A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (in.left > 0 ? " insets " + in.left : "") + (modal ? ", modal layer " + w.dimId : ""));
             }
             else Win.nSubPos(w.id, root.id, x, y);
         } else if (w.role == POPUP) {
@@ -426,6 +428,7 @@ final class WindowLayer {
                 A3.log("WIN " + w.name() + " as xdg_popup on " + p.id + " at " + x + "," + y + " " + lw + "x" + lh + (grab ? " grab" : ""));
             } else Win.nPopupMove(w.id, x, y, lw, lh);
         }
+        if (w.created && (w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) == 0) Win.nInsets(w.id, in.left, in.top, in.right, in.bottom, t.scale120);
     }
 
     static void hide(Wnd w) {
@@ -459,6 +462,7 @@ final class WindowLayer {
         h.name = name;
         h.layoutParamsFlags = attrs.flags; h.layoutParamsType = attrs.type;
         h.packageName = attrs.packageName; h.ownerPid = android.os.Process.myPid(); h.ownerUid = android.os.Process.myUid();
+        h.surfaceInset = attrs.surfaceInsets.left;
         h.frame.set(frame); h.touchableRegion.set(0, 0, frame.width(), frame.height()); h.scaleFactor = 1;
         new SurfaceControl.Transaction().setInputWindowInfo(sc, h).apply();
     }
@@ -603,13 +607,19 @@ final class WindowLayer {
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
         Wnd r = t.root;
-        if (resized && !first && r != null && Gpu.nShown(id) == ((long) lw << 32 | lh) && (lw < t.lw || lh < t.lh)) {
+        if (resized && !first && r != null && shown(r, lw, lh) && (lw < t.lw || lh < t.lh)) {
             A3.log("WIN " + id + " configure " + lw + "x" + lh + ": the floating window's own size, task stays " + t.lw + "x" + t.lh);
             return;
         }
         if (resized) { t.lw = lw; t.lh = lh; }
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
         if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
+    }
+
+    /** The toplevel's content is that large (without its shadow, which is not shown). */
+    static boolean shown(Wnd r, int lw, int lh) {
+        Rect in = r.attrs.surfaceInsets;
+        return Gpu.nShown(r.id) == ((long) (lw + r.task.logical(in.left + in.right)) << 32 | (lh + r.task.logical(in.top + in.bottom)));
     }
 
     static void scale(int id, int scale120) {
@@ -717,11 +727,13 @@ final class WindowLayer {
         Wnd w; float wx, wy;
         if (byDim.containsKey(id)) {   // modal layer: the dialog gets the touch, outside its bounds (Window.shouldCloseOnTouch)
             w = byDim.get(id);
-            wx = x * w.task.scale120 / 120f - w.frame.left; wy = y * w.task.scale120 / 120f - w.frame.top;
+            Rect r = w.task.root != null ? w.task.root.frame : w.task.bounds();
+            wx = x * w.task.scale120 / 120f + r.left - w.frame.left; wy = y * w.task.scale120 / 120f + r.top - w.frame.top;
         } else {
             w = byId.get(id);
             if (w == null) return;
-            wx = x * w.task.scale120 / 120f; wy = y * w.task.scale120 / 120f;
+            Rect in = w.attrs.surfaceInsets;   // not shown of a toplevel
+            wx = x * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.left); wy = y * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.top);
         }
         lastX = wx; lastY = wy;
         long t = tNs / 1000000;

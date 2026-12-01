@@ -11,3 +11,5 @@ void wlcomp_open(struct wl_display *d, struct wl_compositor *c, struct wl_subcom
 // of wlwin.c
 struct wl_surface *wlcomp_window(int32_t id, struct wp_viewport **vp);
 void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh);   // a window's logical size, with its next commit
+typedef struct wegc_insets { int32_t left, top, right, bottom, scale120; } wegc_insets;   // pixels
+const wegc_insets *wlcomp_crop(struct wl_surface *s);   // what is not shown of a window's buffer, NULL: nothing
