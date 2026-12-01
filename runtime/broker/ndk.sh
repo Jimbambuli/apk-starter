@@ -5,8 +5,9 @@
 #   jni       native methods of the boot class path that nothing is registered for
 #   services  managers and binder services of Context.getSystemService that are not there
 #   works     what is there works (x86_64, and the NDK part as arm64)
+#   vsync, hz the display's vsync: regular, at its rate (hz: 144 Hz), on any thread; no CPU time when nobody waits
 # usage: ndk.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; PARTS=${*:-ndk arm64 jni services works}
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; PARTS=${*:-ndk arm64 jni services works vsync hz}
 B=$(readlink -f $T/broker); X=$(dirname $(readlink -f $0)); D=$T/data
 export WEGC_HWUI_RENDERER=skiagl; : > $O/summary.txt
 P=org.wegc.ndktest
@@ -26,7 +27,19 @@ works() {
   chk $1 'binder: activity remote ping 0, none null, wait found, java same, thermal yes status 0, INTERNET 0 0 CAMERA 0 -1'
   chk $1 'signals: 0 0 next 2 2 blocked 1 level 1 sigaction64 0'
   chk $1 'input: motion type 2 x 7, key type 1 code 29'
+  chk $1 'hints: manager 1 session null rate -1 headroom 95 95 window 1000 500 token 1'
   chk $1 'rest: trace 0 obb null drm 0 null -10003 crypto 0 null crc cbf43926 sync -1'
+}
+vsync() {   # LOG HZ
+  awk -v n=$1 -v hz=$2 'function chk(ok, what) { print (ok ? "ok   " : "FAIL ") n ": " what " | " $0 }
+    function near(x, y) { return x > y * 0.999 && x < y * 1.001 }
+    { sub(/^NDKT /, "") }
+    /^vsync display/ { chk(near($3, hz) && near($6, hz), "refresh rate of the display") }
+    /^vsync (main|thread|native):/ { split($0, v, /[^0-9.]+/); chk(near(v[3], 1e9 / hz) && v[4] <= 3 && v[7] < 100, "frame times on the display\047s grid") }
+    /^vsync native refresh/ { chk(near($5, 1e9 / hz), "refresh rate callback") }
+    /^vsync native, main/ { chk($(NF-1) < 66, "not held up by a busy main thread") }
+    /^vsync drawing/ { chk($3 > hz * 0.97, "a view that draws every frame") }
+    /^vsync idle/ { chk($4 < 8, "no CPU time when nobody waits") }' $O/$1.lines >> $O/summary.txt
 }
 for N in $PARTS; do case $N in
   ndk) run ndk ndk "" && gaps $O/ndk.lines $D/ndk-exceptions.txt missing;;
@@ -39,6 +52,9 @@ for N in $PARTS; do case $N in
       chk works 'memory: true true true exclusive 0'
       chk works 'priority: true'
       chk works 'system memory: descriptor refused( fonts refused)* mapping refused'
+      chk works 'java hints: null -1 headroom unsupported'
+      chk works 'transfer token: true false'
+      chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: java.lang.RuntimeException, empty valid false rest 42'
       chk works 'drm: false \[\] unsupported false unsupported'
@@ -48,6 +64,8 @@ for N in $PARTS; do case $N in
       chk works 'pdf: true true'
       chk works 'final field: written'; }
     run works64 works "abi=arm64-v8a" && works works64;;
+  vsync) run vsync vsync "" && vsync vsync 60.0;;
+  hz) WEGC_HZ=144000 run hz vsync "" && vsync hz 143.8;;
   *) echo "part? $N"; exit 2;;
 esac; done
 ! grep -q '^FAIL' $O/summary.txt && grep -q '^ok' $O/summary.txt

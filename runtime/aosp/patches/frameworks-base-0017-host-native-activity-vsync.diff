@@ -1,0 +1,204 @@
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index 81043b8e3..ca318dcbc 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -469,6 +469,7 @@ cc_defaults_for_libandroid_runtime {
+                 "android_opengl_EGL15.cpp",
+                 "android_opengl_EGLExt.cpp",
+                 // Weg C: classes of the device's list that run unchanged on the host
++                "android_app_NativeActivity.cpp",
+                 "android/opengl/poly_clip.cpp",
+                 "android/opengl/util.cpp",
+                 "android_content_res_Configuration.cpp",
+@@ -490,7 +491,11 @@ cc_defaults_for_libandroid_runtime {
+                 "platform/host/device_services_host.cpp",
+             ],
+             // Weg C: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/weg-c/gl)
+-            shared_libs: ["libwegc_gl"],
++            shared_libs: [
++                "libnativebridge", // NativeActivity
++                "libnativeloader",
++                "libwegc_gl",
++            ],
+             include_dirs: [
+                 "external/vulkan-headers/include",
+                 "frameworks/native/libs/math/include",
+@@ -512,8 +517,14 @@ cc_defaults_for_libandroid_runtime {
+                 "libjnigraphics_host",
+             ],
+             static_libs: [
++                "libandroid_runtime_libgui_host",
++                "libgui_display_events_host",
++                "libwegc_composer",
+                 "libactivitymanager_aidl",
+                 "libthermalservice_aidl_host",
++                "libPlatformProperties",
++                "libtflite_static", // MotionPredictor
++                "libtinyxml2",
+                 "libxml2",
+                 "libETC1",
+                 "libdmabufinfo",
+@@ -689,3 +700,27 @@ cc_library_shared {
+         "-Wunreachable-code",
+     ],
+ }
++
++// Weg C: the part of the host libandroid_runtime that is on libgui (not on libhostgraphics, whose headers have the same names)
++cc_library_host_static {
++    name: "libandroid_runtime_libgui_host",
++    defaults: ["libgui_display_events_host_defaults"],
++    srcs: [
++        "android_hardware_display_DisplayManagerGlobal.cpp",
++        "android_os_PerformanceHintManager.cpp",
++        "android_view_DisplayEventReceiver.cpp",
++        "android_view_MotionPredictor.cpp",
++        "android_window_InputTransferToken.cpp",
++    ],
++    local_include_dirs: ["include"],
++    header_libs: [
++        "flatbuffer_headers",
++        "tensorflow_headers",
++    ],
++    static_libs: [
++        "libgui_display_events_host",
++        "libinput",
++        "libnativehelper_jvm",
++        "libPlatformProperties",
++    ],
++}
+diff --git a/core/jni/android_os_PerformanceHintManager.cpp b/core/jni/android_os_PerformanceHintManager.cpp
+index 0f78c9e93..c5e31909c 100644
+--- a/core/jni/android_os_PerformanceHintManager.cpp
++++ b/core/jni/android_os_PerformanceHintManager.cpp
+@@ -74,7 +74,11 @@ AWD_release gAWD_releaseFn = nullptr;
+ void ensureAPerformanceHintBindingInitialized() {
+     if (gAPerformanceHintBindingInitialized) return;
+ 
++#ifdef __ANDROID__
+     void* handle_ = dlopen("libandroid.so", RTLD_NOW | RTLD_NODELETE);
++#else
++    void* handle_ = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NODELETE); // has libandroid's part
++#endif
+     LOG_ALWAYS_FATAL_IF(handle_ == nullptr, "Failed to dlopen libandroid.so!");
+ 
+     gAPH_getManagerFn = (APH_getManager)dlsym(handle_, "APerformanceHint_getManager");
+diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
+index 99ed5f170..ec078f771 100644
+--- a/core/jni/platform/host/HostRuntime.cpp
++++ b/core/jni/platform/host/HostRuntime.cpp
+@@ -91,6 +91,7 @@ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
+ extern int register_android_hardware_SerialPort(JNIEnv* env);
+ extern int register_android_hardware_SyncFence(JNIEnv* env);
+ extern int register_android_os_Process(JNIEnv* env);
++extern int register_android_hardware_display_DisplayManagerGlobal(JNIEnv* env);
+ 
+ namespace android {
+ 
+@@ -130,6 +131,11 @@ extern int register_android_content_res_Configuration(JNIEnv* env);
+ extern int register_android_content_res_ObbScanner(JNIEnv* env);
+ extern int register_android_content_res_ResourceTimer(JNIEnv* env);
+ extern int register_android_os_Debug(JNIEnv* env);
++extern int register_android_app_NativeActivity(JNIEnv* env);
++extern int register_android_os_PerformanceHintManager(JNIEnv* env);
++extern int register_android_view_DisplayEventReceiver(JNIEnv* env);
++extern int register_android_view_MotionPredictor(JNIEnv* env);
++extern int register_android_window_InputTransferToken(JNIEnv* env);
+ extern int register_android_os_MemoryFile(JNIEnv* env);
+ extern int register_android_os_SharedMemory(JNIEnv* env);
+ extern int register_android_os_Trace(JNIEnv* env);
+@@ -147,6 +153,12 @@ struct RegJNIRec {
+     int (*mProc)(JNIEnv*);
+ };
+ 
++// Weg C: registered after onStarted: their initialisation reads system properties (android.os.Build)
++static const std::unordered_map<std::string, RegJNIRec> gLateRegJNIMap = {
++        {"android.hardware.display.DisplayManagerGlobal",
++         REG_JNI(::register_android_hardware_display_DisplayManagerGlobal)},
++};
++
+ // Map of all possible class names to register to their corresponding JNI registration function
+ // pointer The actual list of registered classes will be determined at runtime via the
+ // 'native_classes' System property
+@@ -217,6 +229,11 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.os.Trace", REG_JNI(register_android_os_Trace)},
+         {"android.util.CharsetUtils", REG_JNI(register_android_util_CharsetUtils)},
+         {"android.view.InputQueue", REG_JNI(register_android_view_InputQueue)},
++        {"android.app.NativeActivity", REG_JNI(register_android_app_NativeActivity)},
++        {"android.os.PerformanceHintManager", REG_JNI(register_android_os_PerformanceHintManager)},
++        {"android.view.DisplayEventReceiver", REG_JNI(register_android_view_DisplayEventReceiver)},
++        {"android.view.MotionPredictor", REG_JNI(register_android_view_MotionPredictor)},
++        {"android.window.InputTransferToken", REG_JNI(register_android_window_InputTransferToken)},
+         {"android.view.PointerIcon", REG_JNI(register_android_view_PointerIcon)},
+         {"com.android.internal.os.ApplicationSharedMemory", REG_JNI(register_com_android_internal_os_ApplicationSharedMemory)},
+         {"com.android.internal.util.ArrayUtils", REG_JNI(register_com_android_internal_util_ArrayUtils)},
+@@ -405,9 +422,16 @@ static void loadIcuData() {
+     }
+ }
+ 
++static int register_android_late_classes(JNIEnv* env) {
++    vector<string> classesToRegister = parseCsv(getJavaProperty(env, "core_native_classes"));
++    std::erase_if(classesToRegister, [](const string& n) { return gLateRegJNIMap.count(n) == 0; });
++    return register_jni_procs(gLateRegJNIMap, classesToRegister, env);
++}
++
+ static int register_android_core_classes(JNIEnv* env) {
+     string nativesClassesString = getJavaProperty(env, "core_native_classes");
+     vector<string> classesToRegister = parseCsv(nativesClassesString);
++    std::erase_if(classesToRegister, [](const string& n) { return gLateRegJNIMap.count(n) > 0; });
+ 
+     if (register_jni_procs(gRegJNIMap, classesToRegister, env) < 0) {
+         return JNI_ERR;
+@@ -489,6 +513,9 @@ void AndroidRuntime::start(const char* className, const Vector<String8>& options
+         ALOGE("Unable to register all android native methods\n");
+     }
+     onStarted();
++    if (register_android_late_classes(env) < 0) {
++        ALOGE("Unable to register all android native methods\n");
++    }
+ }
+ 
+ AndroidRuntime::AndroidRuntime(char* argBlockStart, const size_t argBlockLength)
+diff --git a/core/jni/platform/linux/libandroid_runtime_export.txt b/core/jni/platform/linux/libandroid_runtime_export.txt
+index 7c19979ac..47e89ea83 100644
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -25,6 +25,8 @@
+     AConfiguration_*;
+     AFont*;
+     AInputEvent_*;
++    ANativeActivity_*;
++    AInputTransferToken_*;
+     AInputQueue_*;
+     AKeyEvent_*;
+     AMotionEvent_*;
+@@ -58,6 +60,9 @@
+     APerformanceHint_*;
+     AWorkDuration_*;
+     ASessionCreationConfig_*;
++    ASystemHealth_*;
++    ACpuHeadroomParams_*;
++    AGpuHeadroomParams_*;
+     # Weg C: EGL display of the window layer for the host GPU pipeline (libs/hwui/platform/host/renderthread/HostEgl.h)
+     hwui_host_set_egl_display;
+     # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
+diff --git a/native/android/Android.bp b/native/android/Android.bp
+index 7fb1fc948..2ee69795f 100644
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -234,6 +234,8 @@ cc_library_host_static {
+     defaults: ["libandroid_defaults"],
+     srcs: [
+         "input.cpp",
++        "input_transfer_token.cpp",
++        "native_activity.cpp",
+         "obb.cpp",
+         "permission_manager.cpp",
+         "sharedmem.cpp",
+@@ -257,6 +259,7 @@ cc_library_host_static {
+         "frameworks/base/core/jni",
+         "frameworks/base/core/jni/include",
+         "frameworks/base/libs/hwui",
++        "frameworks/native/libs/gui/include",
+         "frameworks/native/libs/nativedisplay/include",
+         "frameworks/native/libs/nativedisplay/include-private",
+     ],

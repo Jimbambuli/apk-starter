@@ -5,6 +5,7 @@
 # The broker's /dev/input is a private directory with symlinks to just these nodes (box.sh WEGC_INPUT, WEGC_INPUT_NODES):
 # it never sees the desktop's input devices. Pad 0 is there at the start, pad 1 is plugged in and out while the app runs
 # (EventHub's inotify on /dev/input). The app runs in gui.sh (private headless KWin, focused window).
+# Then pad 0 to a native app (org.wegc.nattest).
 # usage: input.sh TREE OUTDIR    exit 0 if every expected line is in the app/broker logs (OUTDIR/summary.txt)
 trap "" PIPE   # the uinput helper may have ended (its time limit) before "quit"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker)
@@ -41,6 +42,13 @@ w 'PAD cancelled'; sleep 0.5
 sleep 0.5; rm $O/dev/input/event-wegc1; w 'PAD removed'
 EOF
 WEGC_GUI_DRIVE="bash $O/drive.sh" bash $B/gui.sh $T $O/gui $B/gamepad.apk org.wegc.gamepad 10130 "" > $O/gui.txt 2>&1
+# the same pad 0 to a native app (NativeActivity, AInputQueue)
+cat > $O/drive2.sh <<EOF
+c() { echo "\$*" > $O/ctl; sleep 0.15; }
+sleep 1
+c 0 key 304 1; c 0 key 304 0; c 0 abs 0 32767; c 0 abs 0 0; c 0 abs 2 255; c 0 abs 2 0; c 0 abs 16 1; c 0 abs 16 0; sleep 0.5
+EOF
+WEGC_HWUI_RENDERER=skiagl WEGC_GUI_DRIVE="bash $O/drive2.sh" bash $B/gui.sh $T $O/native $B/nattest.apk org.wegc.nattest 10151 "" > $O/native.txt 2>&1
 echo quit >&7; exec 7>&-; wait $UP; cat $O/uinput.log
 A=$O/gui/app.log BL=$O/gui/broker.log; ok=0
 chk() { local f=$1; shift; if grep -qE "$1" $f; then echo "ok   $2"; else echo "FAIL $2   ($1)"; ok=1; fi; }
@@ -62,6 +70,11 @@ chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 4' "generic pad BUTTON_A"
 chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010( .*)? Z=1.000' "generic ABS_Z -> Z 1.0"
 chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010 .*RX=-1.000' "generic ABS_RX -> RX -1.0"
 chk $A 'PAD removed id 4' "hotplug removed"
+N=$O/native/app.log
+chk $N 'NAT key down code 96 scan 304 .* source 501 flags 8' "native app: BUTTON_A"
+chk $N 'NAT motion action 2 source 1000010 .* axes 1.00,0.00,0.00,0.00' "native app: joystick X"
+chk $N 'NAT motion action 2 source 1000010 .* axes 0.00,0.00,1.00,0.00' "native app: LTRIGGER"
+chk $N 'NAT motion action 2 source 1000010 .* axes 0.00,0.00,0.00,1.00' "native app: HAT_X"
 chk $A 'PAD vibrators id 2 \[0, 1\] default true amplitude true' "rumble: two vibrators"
 chk $O/uinput.log 'ff 0 strong 32768 weak 32768 ms 300' "rumble: one shot with amplitude 128"
 chk $O/uinput.log 'ff 0 strong 65280 weak 16384 ms 200' "rumble: stereo (strong, weak)"

@@ -145,8 +145,8 @@ public final class A3 {
         d.logicalWidth = d.appWidth = d.largestNominalAppWidth = d.smallestNominalAppWidth = W;
         d.logicalHeight = d.appHeight = d.largestNominalAppHeight = d.smallestNominalAppHeight = H;
         d.logicalDensityDpi = dens; d.physicalXDpi = d.physicalYDpi = dens;
-        d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, 60f)};
-        d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = 60f;
+        d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, WindowLayer.outHz)};
+        d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = WindowLayer.outHz;
         return d;
     }
 
@@ -319,7 +319,7 @@ public final class A3 {
             if (Files.exists(Paths.get(out, "quit"))) {
                 int[] st = Win.nStats();
                 WindowLayer.Wnd w1 = WindowLayer.byId.get(1);
-                log(String.format("FRAMES window1 presented=%d ui_draws=%d vsyncs=%d by_frame_callback=%d by_timer=%d refresh_mHz=%d",
+                log(String.format("FRAMES window1 presented=%d ui_draws=%d vsyncs=%d presentation_feedback=%d unpaced=%d refresh_mHz=%d",
                         n[0] + 1, w1 != null ? w1.uiDraws : -1, st[0], st[1], st[2], st[3]));
                 log(stats("FRAMEGAP window1 present-to-present", gap, n[0]));
                 log("END windows=" + WindowLayer.byId.size() + " activities=" + Apps.records.size());

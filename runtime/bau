@@ -2,7 +2,7 @@
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
 # usage: bau [--arch x86_64|aarch64] [--no-smoke]
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
-#   the NDK, native methods and services against the known gaps (ndk), system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
+#   the NDK, native methods and services against the known gaps (ndk), a native app (native), system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
 #   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
 #   may and the command line of 0.9.5 (starter), whose APKs are verified when (sign)
@@ -117,6 +117,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-ndk      # the NDK's names, the framework's native methods and the system services, compared with the known gaps; what is there works
   if bash $TREE/broker/ndk.sh $TREE $O > $O.txt 2>&1; then echo "ndk      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "ndk      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-native   # a native app (NativeActivity) x86_64 and arm64, vsync at rest
+  if bash $TREE/broker/native.sh $TREE $O > $O.txt 2>&1; then echo "native   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "native   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-sys      # network, audio (private PipeWire), JobScheduler/AlarmManager/WorkManager
   if bash $TREE/broker/sys.sh $TREE $O > $O.txt 2>&1; then echo "sys      ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "sys      FAILED ($O/summary.txt)"; grep SYS $O/summary.txt | tail -20; exit 1; fi

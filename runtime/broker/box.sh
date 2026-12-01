@@ -39,7 +39,7 @@ fi
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
 A=/apex/com.android.art S=$WEGC_S B=$WEGC_B R=$WEGC_RUN
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (probe.Life)
-CORE=android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
+CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(printf %s: $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar)
 # framework on the boot class path as on Android (app class loaders have the boot loader as parent)
@@ -77,7 +77,7 @@ if [ -n "$WEGC_BIO" ]; then
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
-[ "$role" = zygote ] && CORE=$CORE,android.view.InputQueue,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
+[ "$role" = zygote ] && CORE=$CORE,android.hardware.display.DisplayManagerGlobal,android.app.NativeActivity,android.view.InputQueue,android.view.MotionPredictor,android.window.InputTransferToken,android.os.PerformanceHintManager,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
 [ -n "$WEGC_WV" ] && wv=(--ro-bind $WEGC_WV /system/webview --setenv WEGC_WV /system/webview) || wv=()
@@ -205,5 +205,5 @@ case $role in
 esac
 vm; exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $WEGC_A $A --symlink /system /apex/system --setenv WEGC_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system \
-  "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B --setenv WLWIN_TIMER_INTERVALS 2 \
+  "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}"

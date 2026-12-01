@@ -110,8 +110,6 @@ JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalPath)(JNIEnv* env, jclass c, j
 JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalFd)(JNIEnv* env, jclass c, jint fd) { return JNI_FALSE; }
 JNIEXPORT jbyteArray JNICALL INC(nativeUnsafeGetFileSignature)(JNIEnv* env, jclass c, jstring path) { return NULL; }
 
-// PerformanceHintManager: no hint service (power HAL), so there is no manager (Context.getSystemService: null), as on such a device
-static jlong nAcquireManager(JNIEnv* env, jclass c) { return 0; }
 
 // SystemSensorManager (android_hardware_SensorManager.cpp): sensors and event queues of probe.SensorClient (the broker's
 // SensorService); no dynamic or runtime sensors, no data injection, direct channels unsupported.
@@ -156,7 +154,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     JNIEnv* env;
     if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     log_to_own_stderr();
-    reg(env, "android/os/PerformanceHintManager", "nativeAcquireManager", "()J", nAcquireManager);
     const char* SM = "android/hardware/SystemSensorManager";
     cSensors = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/SensorClient"));
     mSensorAt = (*env)->GetStaticMethodID(env, cSensors, "sensorAt", "(Landroid/hardware/Sensor;I)Z");
