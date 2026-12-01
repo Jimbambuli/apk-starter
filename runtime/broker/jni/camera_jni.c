@@ -17,6 +17,7 @@
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswscale/swscale.h>
+#include "vaenc.h"
 
 /* ================================================================ 1. the stream */
 
@@ -417,6 +418,7 @@ static const JNINativeMethod cap_methods[] = {
 struct enc {   /* one thread feeds video, one audio; the muxer is shared (lock) */
     int fd; AVFormatContext *fmt; AVIOContext *io; pthread_mutex_t lock;
     AVCodecContext *x; AVStream *st;   /* video, or NULL */
+    vaenc *va; uint8_t *params; int params_n, va_bad;   /* VA-API's, in its own process: x is only its description */
     struct SwsContext *sws; AVFrame *f; AVPacket *pkt; long frames; int64_t last_pts, bytes, max;   /* max: of the file, 0 none */
     AVCodecContext *ax; AVStream *ast; AVFrame *af; AVPacket *apkt; int fill; int64_t samples;   /* audio, or NULL */
 };
@@ -432,24 +434,40 @@ static int64_t io_seek(void *o, int64_t off, int whence) {
 }
 /* bytes of the file so far: the samples plus the index the muxer still has to write */
 static int64_t file_size(struct enc *s) { return s->bytes + 4096 + s->frames * 20 + (s->ax ? s->samples / s->af->nb_samples * 12 : 0); }
+static int put(struct enc *s, AVCodecContext *x, AVStream *st, AVPacket *pkt) {   /* pkt is taken */
+    av_packet_rescale_ts(pkt, x->time_base, st->time_base);
+    pkt->stream_index = st->index;
+    pthread_mutex_lock(&s->lock);
+    if (s->max && file_size(s) + pkt->size > s->max) { pthread_mutex_unlock(&s->lock); av_packet_unref(pkt); return 0; }   /* the file is full: what the encoder still has is lost */
+    s->bytes += pkt->size;
+    int w = av_interleaved_write_frame(s->fmt, pkt);
+    pthread_mutex_unlock(&s->lock);
+    return w < 0 ? -1 : 0;
+}
 static int drain(struct enc *s, AVCodecContext *x, AVStream *st, AVPacket *pkt) {
     int r;
-    while ((r = avcodec_receive_packet(x, pkt)) == 0) {
-        av_packet_rescale_ts(pkt, x->time_base, st->time_base);
-        pkt->stream_index = st->index;
-        pthread_mutex_lock(&s->lock);
-        if (s->max && file_size(s) + pkt->size > s->max) { pthread_mutex_unlock(&s->lock); av_packet_unref(pkt); continue; }   /* the file is full: what the encoder still has is lost */
-        s->bytes += pkt->size;
-        int w = av_interleaved_write_frame(s->fmt, pkt);
-        pthread_mutex_unlock(&s->lock);
-        if (w < 0) return -1;
-    }
+    while ((r = avcodec_receive_packet(x, pkt)) == 0) if (put(s, x, st, pkt) < 0) return -1;
     return r == AVERROR(EAGAIN) || r == AVERROR_EOF ? 0 : r;
+}
+/* of the VA-API encoder; before the file has its header: parameter sets, and the picture they came with, which is not recorded */
+static void va_packet(void *u, const uint8_t *data, int32_t size, int64_t tag, int32_t flags) {
+    struct enc *s = u;
+    if (flags & VAENC_CONFIG) {
+        if (!s->params && (s->params = av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE))) { memcpy(s->params, data, size); s->params_n = size; }
+        return;
+    }
+    if (!s->st) return;
+    if (av_new_packet(s->pkt, size) < 0) { s->va_bad = 1; return; }
+    memcpy(s->pkt->data, data, size);
+    s->pkt->pts = s->pkt->dts = tag;
+    if (flags & VAENC_KEY) s->pkt->flags |= AV_PKT_FLAG_KEY;
+    if (put(s, s->x, s->st, s->pkt) < 0) s->va_bad = 1;
 }
 static void enc_free(struct enc *s) {
     if (s->f) av_frame_free(&s->f);
     if (s->af) av_frame_free(&s->af);
     av_packet_free(&s->pkt); av_packet_free(&s->apkt);
+    vaenc_close(s->va); av_free(s->params);
     if (s->x) avcodec_free_context(&s->x);
     if (s->ax) avcodec_free_context(&s->ax);
     if (s->io) { av_freep(&s->io->buffer); avio_context_free(&s->io); }
@@ -459,7 +477,7 @@ static void enc_free(struct enc *s) {
     close(s->fd);
     free(s);
 }
-/* 0, or -1: this encoder cannot. Software only: VA-API's encoders hang the video unit of a Radeon (VCN page faults, GPU reset; cause not known) */
+/* 0, or -1: this encoder cannot */
 static int try_video(struct enc *s, const char *name, int w, int h, int fps, int bitrate) {
     const AVCodec *codec = avcodec_find_encoder_by_name(name);
     if (!codec) return -1;
@@ -478,17 +496,38 @@ static int try_video(struct enc *s, const char *name, int w, int h, int fps, int
     s->x = x;
     return 0;
 }
-/* codec: MediaRecorder.VideoEncoder (0 DEFAULT and 2 H264, 5 HEVC) */
+/* VA-API's (vaenc.h); 0, or -1: it cannot */
+static int try_va(struct enc *s, int hevc, int w, int h, int fps, int bitrate) {
+    if (getenv("WEGC_MEDIA_NO_VAAPI")) return -1;
+    const vaenc_config c = {.hevc = hevc, .width = w, .height = h, .bitrate = bitrate > 0 ? bitrate : 2000000, .fps_milli = (fps > 0 ? fps : 30) * 1000, .gop = fps > 0 ? fps : 30,
+        .profile = hevc ? AV_PROFILE_HEVC_MAIN : AV_PROFILE_H264_CONSTRAINED_BASELINE, .color_range = AVCOL_RANGE_MPEG, .color_primaries = AVCOL_PRI_UNSPECIFIED,
+        .color_transfer = AVCOL_TRC_UNSPECIFIED, .color_matrix = AVCOL_SPC_SMPTE170M};
+    if (!(s->va = vaenc_open(&c, va_packet, s))) return -1;
+    if (hevc) {   /* its parameter sets come with a picture: a black one */
+        const size_t y = (size_t)vaenc_pitch(&c) * h;
+        memset(vaenc_picture(s->va), 16, y); memset(vaenc_picture(s->va) + y, 128, vaenc_out(&c) - y);
+        if (vaenc_frame(s->va, 0, 0, 0) < 0 || vaenc_flush(s->va) < 0) s->params_n = 0;
+    }
+    AVCodecContext *x = s->params_n ? avcodec_alloc_context3(avcodec_find_encoder_by_name(hevc ? "hevc_vaapi" : "h264_vaapi")) : NULL;
+    if (!x) { vaenc_close(s->va); s->va = NULL; av_freep(&s->params); return -1; }
+    x->width = w; x->height = h; x->pix_fmt = AV_PIX_FMT_NV12; x->time_base = (AVRational){1, 1000000}; x->framerate = (AVRational){fps > 0 ? fps : 30, 1};
+    x->bit_rate = c.bitrate; x->profile = c.profile; x->colorspace = AVCOL_SPC_SMPTE170M; x->color_range = AVCOL_RANGE_MPEG;
+    x->extradata = s->params; x->extradata_size = s->params_n; s->params = NULL;
+    s->x = x;
+    return 0;
+}
+/* codec: MediaRecorder.VideoEncoder (0 DEFAULT and 2 H264, 5 HEVC); as MediaCodecList::findMatchingCodecs hardware first */
 static int open_video(struct enc *s, int vcodec, int w, int h, int fps, int bitrate) {
     static const char *const avc[] = {"libx264", "libopenh264"}, *const hevc[] = {"libx265", NULL};
     const char *const *l = vcodec == 5 ? hevc : avc;
+    try_va(s, vcodec == 5, w, h, fps, bitrate);
     for (int i = 0; i < 2 && l[i] && !s->x; i++) try_video(s, l[i], w, h, fps, bitrate);
     if (!s->x) { LOG("no encoder for video codec %d %dx%d", vcodec, w, h); return -1; }
     s->st = avformat_new_stream(s->fmt, NULL);
     avcodec_parameters_from_context(s->st->codecpar, s->x);
     if (vcodec == 5 && av_codec_get_id(s->fmt->oformat->codec_tag, MKTAG('h', 'v', 'c', '1'))) s->st->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');   /* as MPEG4Writer */
     s->st->time_base = s->x->time_base;
-    s->f = av_frame_alloc(); s->f->format = AV_PIX_FMT_YUV420P; s->f->width = w; s->f->height = h; av_frame_get_buffer(s->f, 32);
+    s->f = av_frame_alloc(); s->f->format = s->x->pix_fmt; s->f->width = w; s->f->height = h; av_frame_get_buffer(s->f, 32);
     LOG("recorder: %s %dx%d %d fps %d bit/s", s->x->codec->name, w, h, fps, (int)s->x->bit_rate);
     return 0;
 }
@@ -540,10 +579,17 @@ static jint encFrame(JNIEnv *e, jclass k, jlong h, jobject buf, jint stride, jin
     const uint8_t *src = (*e)->GetDirectBufferAddress(e, buf);
     if (!s || !src || pts <= s->last_pts) return -1;
     s->sws = sws_getCachedContext(s->sws, w, hh, AV_PIX_FMT_RGBA, s->x->width, s->x->height, s->f->format, SWS_BILINEAR, NULL, NULL, NULL);
-    av_frame_make_writable(s->f);
-    sws_scale(s->sws, (const uint8_t *const[]){src}, (const int[]){stride}, 0, hh, s->f->data, s->f->linesize);
+    uint8_t *const *dst = s->f->data; const int *dls = s->f->linesize;
+    uint8_t *vd[4] = {0}; int vl[4] = {0};
+    if (s->va) {
+        vl[0] = vl[1] = (s->x->width + 63) & ~63;   /* vaenc_pitch */
+        vd[0] = vaenc_picture(s->va); vd[1] = vd[0] + (size_t)vl[0] * s->x->height;
+        dst = vd; dls = vl;
+    } else av_frame_make_writable(s->f);
+    sws_scale(s->sws, (const uint8_t *const[]){src}, (const int[]){stride}, 0, hh, dst, dls);
     s->f->pts = pts; s->last_pts = pts;
-    int r = avcodec_send_frame(s->x, s->f) < 0 || drain(s, s->x, s->st, s->pkt) < 0 ? -1 : 0;
+    int r = s->va ? vaenc_frame(s->va, pts, pts, 0) < 0 || s->va_bad ? -1 : 0
+        : avcodec_send_frame(s->x, s->f) < 0 || drain(s, s->x, s->st, s->pkt) < 0 ? -1 : 0;
     if (r) return r;
     s->frames++;
     return 0;
@@ -589,7 +635,8 @@ static jlong encClose(JNIEnv *e, jclass k, jlong h) {
     struct enc *s = (struct enc *)(intptr_t)h;
     if (!s) return 0;
     if (s->ax) { audio_frame(s); avcodec_send_frame(s->ax, NULL); drain(s, s->ax, s->ast, s->apkt); }
-    if (s->x && s->frames) { avcodec_send_frame(s->x, NULL); drain(s, s->x, s->st, s->pkt); }
+    if (s->va && s->frames) vaenc_drain(s->va);
+    else if (s->x && s->frames) { avcodec_send_frame(s->x, NULL); drain(s, s->x, s->st, s->pkt); }
     av_write_trailer(s->fmt);
     avio_flush(s->io);
     long n = s->x ? s->frames : (long)s->samples;
