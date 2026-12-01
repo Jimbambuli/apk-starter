@@ -52,7 +52,7 @@ if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   [ -n "$WEGC_OUT" ] && gui+=(--bind $WEGC_OUT $WEGC_OUT)
   GCP=:$WEGC_J/wegc.dex GLD=$WEGC_N/lib:
   # app processes: the same classes as run.sh (graphics/input classes initialised with their natives)
-  [ "$role" = zygote ] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.media.ImageReader,android.media.ImageWriter,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
+  [ "$role" = zygote ] && CORE=$CORE,android.hardware.camera2.utils.SurfaceUtils,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.media.ImageReader,android.media.ImageWriter,android.media.PublicFormatUtils,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder
   # GL/EGL of apps (GLSurfaceView, EGL14, GLES*; host libandroid_runtime, frameworks-base-0007)
   [ "$role" = zygote ] && CORE=$CORE,com.google.android.gles_jni.EGLImpl,com.google.android.gles_jni.GLImpl,android.opengl.EGL14,android.opengl.EGL15,android.opengl.EGLExt,android.opengl.GLUtils,android.opengl.GLES10,android.opengl.GLES10Ext,android.opengl.GLES11,android.opengl.GLES11Ext,android.opengl.GLES20,android.opengl.GLES30,android.opengl.GLES31,android.opengl.GLES31Ext,android.opengl.GLES32
 fi

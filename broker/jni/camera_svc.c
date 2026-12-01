@@ -194,57 +194,15 @@ static const JNINativeMethod md_methods[] = {
     {"nativeGetTypeFromTag", "(IJ)I", (void *)mdGetTypeFromTag},
 };
 
-/* ================================================================ 2. CameraDeviceImpl FMQ, SurfaceUtils */
+/* ================================================================ 2. CameraDeviceImpl FMQ */
 
 static jlong fmqCreate(JNIEnv *e, jclass c, jobject p) { (void)e; (void)c; (void)p; return 0; }
 static jlong fmqRead(JNIEnv *e, jclass c, jlong p, jlong n) { (void)c; (void)p; (void)n; throw_(e, "java/lang/IllegalStateException", "no result queue"); return 0; }
 static void fmqClose(JNIEnv *e, jclass c, jlong p) { (void)e; (void)c; (void)p; }
 
-static ANativeWindow *anw_checked(JNIEnv *e, jobject s) {
-    ANativeWindow *w = anw_of(e, s);
-    if (!w) throw_(e, "java/lang/IllegalArgumentException", "Surface had no valid native window.");
-    return w;
-}
-static jint suType(JNIEnv *e, jclass c, jobject s) {
-    (void)c; ANativeWindow *w = anw_checked(e, s);
-    int v = w ? surface_format(w) : 0;
-    anw_put(w);
-    return v;
-}
-static jint suDataspace(JNIEnv *e, jclass c, jobject s) {
-    (void)c; ANativeWindow *w = anw_checked(e, s); int v = 0;
-    if (w) w->query(w, NATIVE_WINDOW_DEFAULT_DATASPACE, &v);
-    anw_put(w);
-    return v;
-}
-static jlong suUsage(JNIEnv *e, jclass c, jobject s) {
-    (void)c; ANativeWindow *w = anw_checked(e, s); uint64_t u = 0;
-    if (w && native_window_get_consumer_usage(w, &u) != 0) { int v = 0; w->query(w, NATIVE_WINDOW_CONSUMER_USAGE_BITS, &v); u = (uint32_t)v; }
-    anw_put(w);
-    return (jlong)u;
-}
-static jint suDimens(JNIEnv *e, jclass c, jobject s, jintArray dims) {
-    (void)c; ANativeWindow *w = anw_checked(e, s);
-    if (!w) return -EINVAL;
-    jint v[2] = {0, 0};
-    w->query(w, NATIVE_WINDOW_WIDTH, &v[0]);
-    w->query(w, NATIVE_WINDOW_HEIGHT, &v[1]);
-    anw_put(w);
-    (*e)->SetIntArrayRegion(e, dims, 0, 2, v);
-    return 0;
-}
-static jlong suId(JNIEnv *e, jclass c, jobject s) { (void)c; ANativeWindow *w = anw_of(e, s); anw_put(w); return (jlong)(intptr_t)w; }
-
 static const JNINativeMethod fmq_methods[] = {
     {"nativeCreateFMQReader", "(Landroid/os/Parcel;)J", (void *)fmqCreate},
     {"nativeReadResultMetadata", "(JJ)J", (void *)fmqRead}, {"nativeClose", "(J)V", (void *)fmqClose},
-};
-static const JNINativeMethod su_methods[] = {
-    {"nativeDetectSurfaceType", "(Landroid/view/Surface;)I", (void *)suType},
-    {"nativeDetectSurfaceDataspace", "(Landroid/view/Surface;)I", (void *)suDataspace},
-    {"nativeDetectSurfaceUsageFlags", "(Landroid/view/Surface;)J", (void *)suUsage},
-    {"nativeDetectSurfaceDimens", "(Landroid/view/Surface;[I)I", (void *)suDimens},
-    {"nativeGetSurfaceId", "(Landroid/view/Surface;)J", (void *)suId},
 };
 
 /* ================================================================ 3. PipeWire */
@@ -557,7 +515,6 @@ static jint nRegisterCamera2(JNIEnv *e, jclass k) {
     (void)k;
     if ((*e)->RegisterNatives(e, (*e)->FindClass(e, "android/hardware/camera2/impl/CameraMetadataNative"), md_methods, sizeof md_methods / sizeof md_methods[0])) return -1;
     if ((*e)->RegisterNatives(e, (*e)->FindClass(e, "android/hardware/camera2/impl/CameraDeviceImpl"), fmq_methods, 3)) return -2;
-    if ((*e)->RegisterNatives(e, (*e)->FindClass(e, "android/hardware/camera2/utils/SurfaceUtils"), su_methods, 5)) return -3;
     return 0;
 }
 
