@@ -254,69 +254,100 @@ static AVPacket *encode_jpeg(struct cap *c, int w, int h, int quality, int orien
 
 struct jpeg_blob { uint16_t jpeg_blob_id; uint32_t jpeg_size; };   /* camera3_jpeg_blob_v2 */
 
+/* The windows frames go to, connected as camera (BufferQueue: one producer) from the first frame to nRelease */
+static pthread_mutex_t win_m = PTHREAD_MUTEX_INITIALIZER;
+static ANativeWindow *wins[16];
+static int win_connect(ANativeWindow *w) {
+    int free_ = -1;
+    for (int i = 0; i < 16; i++) { if (wins[i] == w) return 0; if (!wins[i]) free_ = i; }
+    if (free_ < 0) return -ENOMEM;
+    int r = native_window_api_connect(w, NATIVE_WINDOW_API_CAMERA);
+    if (r) return r;
+    w->common.incRef(&w->common);
+    wins[free_] = w;
+    return 0;
+}
+static void pwRelease(JNIEnv *e, jclass k, jobject surface) {
+    (void)k;
+    ANativeWindow *w = anw_of(e, surface);
+    pthread_mutex_lock(&win_m);
+    for (int i = 0; i < 16; i++) if (w && wins[i] == w) {
+        wins[i] = NULL;
+        native_window_api_disconnect(w, NATIVE_WINDOW_API_CAMERA);
+        w->common.decRef(&w->common);
+    }
+    pthread_mutex_unlock(&win_m);
+    anw_put(w);
+}
+
 /* during onFrame: the current frame into one Surface of the request, as the HAL fills a stream buffer:
- * dequeueBuffer, write, timestamp, queueBuffer. The buffer memory: the host BufferQueue (layoutlib's hostgraphics,
- * frameworks-base-0008, -0012, -0013) has GraphicBuffers of the default size whose pixels are ANativeWindowBuffer.reserved[0]
- * (no gralloc mapping on the host; a handle: the mapping of a dmabuf): RGBA, or 4:2:0 as GraphicBuffer.h lays it out (Y then CrCb; YV12: Y, Cr, Cb). BLOB: JPEG with the camera3 blob trailer at the end of a square RGBA buffer of
- * jpegBufferSize (ImageReader reads it as width * height * 4 bytes, usingRGBAOverride); RGBA/RGBX/BGRA: scaled. Returns 0,
- * or <0 (format not built, no buffer: the frame's buffer is lost for this target) */
+ * dequeueBuffer, lock, write, timestamp, queueBuffer. BLOB: JPEG with the camera3 blob trailer at the end of a buffer of
+ * jpegBufferSize bytes; YCbCr 4:2:0 and RGBA/RGBX/BGRA: scaled. Returns 0, or <0 (format not built, no buffer: the frame's
+ * buffer is lost for this target) */
+#define SW_WRITE 0x30   /* GRALLOC_USAGE_SW_WRITE_OFTEN */
+static int (*buffer_lock)(ANativeWindowBuffer *, uint64_t, void **);
+static int (*buffer_lock_ycbcr)(ANativeWindowBuffer *, uint64_t, struct android_ycbcr *);
+static void (*buffer_unlock)(ANativeWindowBuffer *);
 static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint quality, jint orientation, jint jpegBufferSize, jint transform, jlong ts) {
     (void)k;
     struct cap *c = h ? ((struct cam *)(intptr_t)h)->app : NULL;
     ANativeWindow *w = anw_of(e, surface);
     if (!c || !c->cur || !w) { anw_put(w); return -EINVAL; }
+    if (!buffer_unlock) {
+        void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
+        buffer_lock = rt ? dlsym(rt, "wegc_buffer_lock") : NULL; buffer_lock_ycbcr = rt ? dlsym(rt, "wegc_buffer_lock_ycbcr") : NULL;
+        buffer_unlock = rt ? dlsym(rt, "wegc_buffer_unlock") : NULL;
+    }
     int fmt = surface_format(w), r = -ENOTSUP;
     ANativeWindowBuffer *b = NULL;
     int fence = -1;
     int yuv = fmt == HAL_PIXEL_FORMAT_YCbCr_420_888 || fmt == HAL_PIXEL_FORMAT_YV12;
+    pthread_mutex_lock(&win_m);
     if (fmt != HAL_PIXEL_FORMAT_BLOB && !yuv && fmt != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED && fmt != HAL_PIXEL_FORMAT_RGBA_8888 && fmt != HAL_PIXEL_FORMAT_RGBX_8888 && fmt != HAL_PIXEL_FORMAT_BGRA_8888) goto out;
+    if ((r = win_connect(w)) != 0) goto out;
     int jw = 0, jh = 0;   /* a JPEG has the stream size: the consumer's default size */
     w->query(w, NATIVE_WINDOW_DEFAULT_WIDTH, &jw);
     w->query(w, NATIVE_WINDOW_DEFAULT_HEIGHT, &jh);
-    if (fmt == HAL_PIXEL_FORMAT_BLOB) {   /* RGBA override as Camera3OutputStream: a square RGBA buffer of jpegBufferSize */
-        int side = 1;
-        while ((int64_t)side * side * 4 < jpegBufferSize) side++;
-        native_window_set_buffers_dimensions(w, side, side);
-    }
+    if (fmt == HAL_PIXEL_FORMAT_BLOB) native_window_set_buffers_dimensions(w, jpegBufferSize, 1);
+    native_window_set_usage(w, SW_WRITE);
     w->perform(w, NATIVE_WINDOW_SET_DEQUEUE_TIMEOUT, (int64_t)200000000);   /* a consumer holding every buffer: drop */
-    if ((r = w->dequeueBuffer(w, &b, &fence)) != 0 || !b || !b->reserved[0]) { r = r ? r : -ENOMEM; goto out; }
+    if ((r = w->dequeueBuffer(w, &b, &fence)) != 0 || !b) { r = r ? r : -ENOMEM; goto out; }
     if (fence >= 0) { struct pollfd p = {fence, POLLIN, 0}; poll(&p, 1, 1000); close(fence); }
-    struct dma_buf_sync sync = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
-    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
-    uint8_t *px = b->reserved[0];
-    int stride = b->stride;
-    size_t bytes = (size_t)stride * b->height * 4;
+    void *px = NULL;
+    struct android_ycbcr ycc;
+    if (!buffer_unlock || (r = yuv ? buffer_lock_ycbcr(b, SW_WRITE, &ycc) : buffer_lock(b, SW_WRITE, &px)) != 0) {
+        w->cancelBuffer(w, b, -1);
+        r = r ? r : -ENOMEM;
+        goto out;
+    }
     if (fmt == HAL_PIXEL_FORMAT_BLOB) {
+        size_t bytes = (size_t)b->width;
         AVPacket *p = encode_jpeg(c, jw, jh, quality, orientation);
         if (p && p->size + sizeof(struct jpeg_blob) <= bytes) {
             memcpy(px, p->data, p->size);
             struct jpeg_blob t = {0x00FF, (uint32_t)p->size};
-            memcpy(px + bytes - sizeof t, &t, sizeof t);
+            memcpy((uint8_t *)px + bytes - sizeof t, &t, sizeof t);
             r = 0;
         } else r = -ENOSPC;
         if (p) av_packet_free(&p);
     } else if (yuv) {
-        int cw = (b->width + 1) / 2, ch = (b->height + 1) / 2; uint8_t *cr = px + (size_t)b->width * b->height;
-        if (fmt == HAL_PIXEL_FORMAT_YV12) {
-            uint8_t *dst[4] = {px, cr + cw * ch, cr}; int ls[4] = {b->width, cw, cw};
-            r = scale_to(c, AV_PIX_FMT_YUV420P, b->width, b->height, dst, ls);
-        } else {
-            uint8_t *dst[4] = {px, cr}; int ls[4] = {b->width, cw * 2};
-            r = scale_to(c, AV_PIX_FMT_NV21, b->width, b->height, dst, ls);
-        }
+        int planar = ycc.chroma_step == 1;
+        uint8_t *dst[4] = {ycc.y, planar ? ycc.cb : ycc.cr, planar ? ycc.cr : NULL};   /* chroma_step 2: CrCb */
+        int ls[4] = {(int)ycc.ystride, (int)ycc.cstride, planar ? (int)ycc.cstride : 0};
+        r = scale_to(c, planar ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_NV21, b->width, b->height, dst, ls);
     } else {
         enum AVPixelFormat pix = fmt == HAL_PIXEL_FORMAT_BGRA_8888 ? AV_PIX_FMT_BGRA : fmt == HAL_PIXEL_FORMAT_RGBX_8888 ? AV_PIX_FMT_RGB0 : AV_PIX_FMT_RGBA;
-        uint8_t *dst[4] = {px}; int ls[4] = {stride * 4};
+        uint8_t *dst[4] = {px}; int ls[4] = {b->stride * 4};
         r = scale_to(c, pix, b->width, b->height, dst, ls);
     }
-    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
+    buffer_unlock(b);
     if (r == 0) {
         native_window_set_buffers_timestamp(w, ts);
         native_window_set_buffers_transform(w, transform);
         r = w->queueBuffer(w, b, -1);
-    } else if (w->cancelBuffer) w->cancelBuffer(w, b, -1);
+    } else w->cancelBuffer(w, b, -1);
 out:
+    pthread_mutex_unlock(&win_m);
     anw_put(w);
     if (r) LOG("deliver to surface format %#x: %d", fmt, r);
     return r;
@@ -365,7 +396,7 @@ static jbyteArray pwJpeg(JNIEnv *e, jclass k, jlong h, jint w, jint hh, jint qua
     return a;
 }
 
-#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* frameworks/base hwui platform/host HostEgl.h (frameworks-base-0003) */
+#define HWUI_HOST_PERFORM_GET_EGL_WINDOW 0x57430001   /* vendor/weg-c/gpu */
 /* a Surface with a native EGL window (SurfaceView on the GPU path): the provider draws it with GL */
 static jboolean pwIsEglWindow(JNIEnv *e, jclass k, jobject surface) {
     (void)k;
@@ -380,7 +411,7 @@ static const JNINativeMethod cap_methods[] = {
     {"nStart", "(JIIIIIIILjava/lang/Object;)Z", (void *)pwStart}, {"nStop", "(J)V", (void *)pwStop},
     {"nDeliver", "(JLandroid/view/Surface;IIIIJ)I", (void *)pwDeliver}, {"nDeliverSized", "(JLandroid/view/Surface;IIIJ)I", (void *)pwDeliverSized}, {"nFrameRgba", "(JLjava/nio/ByteBuffer;II)I", (void *)pwFrameRgba},
     {"nFrameYuv", "(J[BIII)I", (void *)pwFrameYuv}, {"nJpeg", "(JIIII)[B", (void *)pwJpeg},
-    {"nIsEglWindow", "(Landroid/view/Surface;)Z", (void *)pwIsEglWindow},
+    {"nIsEglWindow", "(Landroid/view/Surface;)Z", (void *)pwIsEglWindow}, {"nRelease", "(Landroid/view/Surface;)V", (void *)pwRelease},
 };
 
 /* ================================================================ 2. MediaRecorder: into a container on a fd */

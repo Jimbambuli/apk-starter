@@ -9,16 +9,8 @@ missing java.util.jar.JarFile: getMetaInfEntryNames
 missing sun.misc.Version: getJdkSpecialVersion getJdkVersionInfo getJvmSpecialVersion getJvmVersionInfo
 missing sun.nio.ch.Net: remoteInetAddress remotePort
 
-[graphic buffers, Surface from other queues, ImageWriter: AOSP's libgui (F2c)]
-missing android.graphics.GraphicBuffer: nCreateFromHardwareBuffer nCreateGraphicBuffer nDestroyGraphicBuffer nLockCanvas nReadGraphicBufferFromParcel nUnlockCanvasAndPost nWriteGraphicBufferToParcel
-missing android.hardware.HardwareBuffer: nCreateFromGraphicBuffer nCreateHardwareBuffer nEstimateSize nGetFormat nGetHeight nGetId nGetLayers nGetNativeFinalizer nGetUsage nGetWidth nIsSupported nReadHardwareBufferFromParcel nWriteHardwareBufferToParcel
-missing android.media.ImageReader: nativeCreateImagePlanes nativeUnlockGraphicBuffer
-missing android.media.ImageReader$SurfaceImage: nativeGetHardwareBuffer
-missing android.media.ImageWriter: cancelImage nativeAttachAndQueueGraphicBuffer nativeAttachAndQueueImage nativeClassInit nativeClose nativeDequeueInputImage nativeInit nativeQueueInputImage
-missing android.media.ImageWriter$WriterSurfaceImage: nativeCreatePlanes nativeGetFormat nativeGetHardwareBuffer nativeGetHeight nativeGetWidth nativeSetFenceFd
-missing android.view.Surface: nativeAttachAndQueueBufferWithColorSpace nativeCreateFromSurfaceControl nativeGetFromSurfaceControl
-
 [composition, input between processes, screen capture: ISurfaceComposer (F2d)]
+missing android.view.Surface: nativeCreateFromSurfaceControl nativeGetFromSurfaceControl
 missing android.view.InputApplicationHandle: nativeDispose
 missing android.view.InputEventSender: nativeDispose nativeInit nativeSendKeyEvent nativeSendMotionEvent
 missing android.view.InputWindowHandle: nativeDispose

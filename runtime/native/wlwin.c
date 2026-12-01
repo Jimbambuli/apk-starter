@@ -905,6 +905,7 @@ static jintArray nOutput(JNIEnv *env, jclass c) {
 // GPU path: connection and window surface for EGL (libwegc_gpu: wl_egl_window, eglGetPlatformDisplay)
 struct wl_display *wlwin_display(void) { return dpy; }
 /* a surface without a role (libwegc_gl: EGL surfaces without a window); never committed */
+struct wl_shm *wlwin_shm(uint8_t *rgba) { *rgba = shm_rgba; return shm; }   // wlpost.c
 struct wl_surface *wlwin_offscreen_surface(void) { return wl_compositor_create_surface(comp); }
 void wlwin_offscreen_destroy(struct wl_surface *s) { wl_surface_destroy(s); }
 struct wl_surface *wlwin_surface(int32_t id) { struct win *w = find_win(id); return w ? w->s : NULL; }

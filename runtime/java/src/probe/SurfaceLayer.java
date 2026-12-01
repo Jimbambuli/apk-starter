@@ -11,7 +11,7 @@ import java.util.Map;
  * BLASTBufferQueue the app's GL/Vulkan/video draws into). Each BLAST layer becomes a wl_subsurface of its window's
  * wl_surface, at the summed positions, below the window for a negative layer (the window shows it through the hole the
  * SurfaceView clears) or above it (setZOrderOnTop). GPU path only: the content is a Mesa EGL/Vulkan window on that
- * subsurface (Gpu.create), so Surface.lockCanvas on a SurfaceView does not work. Transactions are recorded per handle
+ * subsurface (Gpu.create); frames of other producers (lockCanvas) come through the Surface's queue (wlpost.c). Transactions are recorded per handle
  * (wlwin.c scOp) and applied on the main thread, where the window layer talks Wayland.
  */
 final class SurfaceLayer {

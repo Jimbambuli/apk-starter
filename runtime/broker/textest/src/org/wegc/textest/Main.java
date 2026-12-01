@@ -149,12 +149,38 @@ public class Main extends Activity {
         paint(c = tv.lockCanvas());
         tv.unlockCanvasAndPost(c);
         shown("RGBW");
+        windowCanvas();
         log("shot canvas");
         Thread.sleep(2500);
         ui.post(() -> { tv.setAlpha(0.5f); tv.setRotation(90); });
         Thread.sleep(300);
         ui.post(() -> { tv.setAlpha(1); tv.setRotation(0); });
         return s + " updated " + updated;
+    }
+    /** a SurfaceView's own queue: CPU frames on the window (magenta, below the TextureView); one API at a time */
+    void windowCanvas() throws Exception {
+        CountDownLatch l = new CountDownLatch(1);
+        SurfaceView[] v = {null};
+        ui.post(() -> {
+            v[0] = new SurfaceView(this);
+            v[0].getHolder().addCallback(new SurfaceHolder.Callback() {
+                public void surfaceCreated(SurfaceHolder h) { }
+                public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) { l.countDown(); }
+                public void surfaceDestroyed(SurfaceHolder h) { }
+            });
+            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(200, 200);
+            p.topMargin = 320;
+            root.addView(v[0], p);
+        });
+        if (!l.await(10, TimeUnit.SECONDS)) throw new TimeoutException("no Surface");
+        SurfaceHolder h = v[0].getHolder();
+        for (int i = 0; i < 3; i++) {
+            Canvas c = h.lockCanvas();
+            expect("canvas", "200x200", c.getWidth() + "x" + c.getHeight());
+            c.drawColor(i < 2 ? Color.CYAN : Color.MAGENTA);
+            h.unlockCanvasAndPost(c);
+        }
+        try { new Gl(h.getSurface(), 0, 0, 0); throw new Exception("EGL on a window of the CPU"); } catch (IllegalStateException e) { }
     }
     String hwCanvas() throws Exception {
         Surface s = new Surface(view(400, 300));
@@ -313,7 +339,10 @@ public class Main extends Activity {
         st.getTransformMatrix(m);
         g2.drawOes(tex2, m);
         expect("picture", "YYYY", g2.read());
-        // GL producer and GL consumer
+        // GL producer and GL consumer; a Surface that lockCanvas has used stays connected to the CPU until it is released
+        try { new Gl(s, 0, 0, 0); throw new Exception("EGL on a Surface of the CPU"); } catch (IllegalStateException e) { }
+        s.release();
+        s = new Surface(st);
         Gl p = new Gl(s, 0, 0, 0);
         p.pattern();
         EGLExt.eglPresentationTimeANDROID(p.dpy, p.surf, 123456789L);

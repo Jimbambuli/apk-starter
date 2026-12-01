@@ -1,0 +1,32 @@
+diff --git a/graphics/allocator/aidl/Android.bp b/graphics/allocator/aidl/Android.bp
+index b2d53ab..348347b 100644
+--- a/graphics/allocator/aidl/Android.bp
++++ b/graphics/allocator/aidl/Android.bp
+@@ -10,6 +10,7 @@ package {
+ 
+ aidl_interface {
+     name: "android.hardware.graphics.allocator",
++    host_supported: true, // Weg C
+     vendor_available: true,
+     double_loadable: true,
+     srcs: ["android/hardware/graphics/allocator/*.aidl"],
+diff --git a/graphics/mapper/stable-c/Android.bp b/graphics/mapper/stable-c/Android.bp
+index f4196b9..35228f0 100644
+--- a/graphics/mapper/stable-c/Android.bp
++++ b/graphics/mapper/stable-c/Android.bp
+@@ -26,6 +26,7 @@ package {
+ 
+ cc_library_headers {
+     name: "libimapper_stablec",
++    host_supported: true, // Weg C
+     export_include_dirs: ["include"],
+     vendor_available: true,
+     header_libs: [
+@@ -65,6 +66,7 @@ cc_library_shared {
+ 
+ cc_library_headers {
+     name: "libimapper_providerutils",
++    host_supported: true, // Weg C
+     vendor_available: true,
+     export_include_dirs: ["implutils/include"],
+     header_libs: [

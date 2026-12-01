@@ -64,6 +64,8 @@ final class Camera {
     static native byte[] nJpeg(long h, int w, int hh, int quality, int orientation);
     static native int nFrameRgba(long h, java.nio.ByteBuffer dst, int w, int hh);
     static native boolean nIsEglWindow(Surface s);
+    /** No more frames to s: other producers may use it. */
+    static native void nRelease(Surface s);
 
     static final int CAMERA_ID_OFFSET = 100, MAX_JPEG_BUF_SIZE = 5 << 20, MIN_JPEG_BUF_SIZE = 256 * 1024;
     static final int MAX_PROCESSED_STREAM = 2, MAX_STALL_STREAM = 1;
@@ -775,6 +777,7 @@ final class Camera {
             synchronized (this) { if (closed) return; closed = true; queue.clear(); repeating = null; }
             synchronized (pwUse) { nClose(pw); }
             gl.release();
+            synchronized (this) { for (int i = 0; i < streams.size(); i++) release(streams.keyAt(i), null); }
             released(id);
             cbx.shutdown();
             D.log("app: camera " + id + " closed after " + frames + " frames");
@@ -822,7 +825,16 @@ final class Camera {
         public boolean isSessionConfigurationSupported(android.hardware.camera2.params.SessionConfiguration s) {
             return s.getSessionType() == android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR;
         }
-        public synchronized void deleteStream(int sid) { check(); streams.remove(sid); }
+        public synchronized void deleteStream(int sid) { check(); release(sid, null); streams.remove(sid); }
+        /** The surfaces of a stream that is gone or has others now. */
+        void drop(Surface s) {
+            gl.drop(s);
+            if (s.isValid()) nRelease(s);
+        }
+        private void release(int sid, OutputConfiguration now) {
+            OutputConfiguration oc = streams.get(sid);
+            if (oc != null) for (Surface s : oc.getSurfaces()) if (now == null || !now.getSurfaces().contains(s)) drop(s);
+        }
         public synchronized int createStream(OutputConfiguration oc) {
             check();
             // SessionConfigurationUtils::createSurfaceFromGbp: a format of the stream configurations, or a flexible
@@ -865,8 +877,8 @@ final class Camera {
         public void prepare(int sid) { check(); post(() -> cb.onPrepared(sid)); }
         public void tearDown(int sid) { check(); }
         public void prepare2(int max, int sid) { prepare(sid); }
-        public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) { check(); streams.put(sid, oc); }
-        public synchronized void finalizeOutputConfigurations(int sid, OutputConfiguration oc) { check(); streams.put(sid, oc); }
+        public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
+        public synchronized void finalizeOutputConfigurations(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
         public android.hardware.common.fmq.MQDescriptor<Byte, Byte> getCaptureResultMetadataQueue() { return new android.hardware.common.fmq.MQDescriptor<>(); }
         public void setCameraAudioRestriction(int m) { audioRestriction = m; }
         public int getGlobalAudioRestriction() { return audioRestriction; }
@@ -1037,7 +1049,7 @@ final class Camera {
             return sh;
         }
         /** rotation (clockwise, degrees) and mirroring of camera1's display orientation */
-        boolean draw(long pw, Surface s, long ts, int rotation, boolean mirror) {
+        synchronized boolean draw(long pw, Surface s, long ts, int rotation, boolean mirror) {
             if (dpy == null) init();
             if (cfg == null || ctx == android.opengl.EGL14.EGL_NO_CONTEXT) return false;
             android.opengl.EGLSurface es = wins.get(s);
@@ -1089,7 +1101,12 @@ final class Camera {
             if (frames++ == 0) D.log("app: camera preview into a SurfaceView by GL: " + w[0] + "x" + h[0] + " swap " + ok);
             return ok;
         }
-        void release() {
+        /** No more frames to s: other producers may use it. */
+        synchronized void drop(Surface s) {
+            android.opengl.EGLSurface es = wins.remove(s);
+            if (es != null) android.opengl.EGL14.eglDestroySurface(dpy, es);
+        }
+        synchronized void release() {
             if (dpy == null) return;
             android.opengl.EGL14.eglMakeCurrent(dpy, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT);
             for (android.opengl.EGLSurface es : wins.values()) android.opengl.EGL14.eglDestroySurface(dpy, es);

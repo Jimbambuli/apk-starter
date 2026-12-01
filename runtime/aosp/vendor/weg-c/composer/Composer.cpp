@@ -6,8 +6,9 @@
 #include <binder/Binder.h>
 #include <dlfcn.h>
 #include <gui/DisplayEventReceiver.h>
-#include <gui/ScreenCaptureResults.h>
+#include <gui/ISurfaceComposer.h>
 #include <private/gui/BitTube.h>
+#include <private/gui/ComposerService.h>
 #include <private/gui/ComposerServiceAIDL.h>
 #include <ui/DisplayId.h>
 #include <utils/Timers.h>
@@ -112,9 +113,9 @@ VsyncEventData frameTimelines(int64_t period, int64_t expected) {
     while (d.frameTimelinesLength < VsyncEventData::kFrameTimelinesCapacity) {
         const int64_t after = d.frameTimelinesLength * period;
         if (after >= ms2ns(100)) break;
-        // what is committed before the interval it is shown after, is shown then
+        // what is committed before the interval it is shown after, is shown then; the compositor takes the frames a little earlier
         d.frameTimelines[d.frameTimelinesLength++] = {.vsyncId = ++sVsyncId,
-                                                      .deadlineTimestamp = expected + after,
+                                                      .deadlineTimestamp = expected + after - std::min(period / 16, ms2ns(1)),
                                                       .expectedPresentationTime = expected + after};
     }
     return d;
@@ -174,10 +175,7 @@ sp<gui::ISurfaceComposer> ComposerServiceAIDL::getComposerService() {
     return composer;
 }
 
-// part of the interface's parcelables; there are no screen captures (libgui's needs libui's GraphicBuffer)
-namespace gui {
-status_t ScreenCaptureResults::writeToParcel(Parcel*) const { return INVALID_OPERATION; }
-status_t ScreenCaptureResults::readFromParcel(const Parcel*) { return INVALID_OPERATION; }
-} // namespace gui
+// the interface before that one, which Surface.cpp still names
+sp<ISurfaceComposer> ComposerService::getComposerService() { return nullptr; }
 
 } // namespace android

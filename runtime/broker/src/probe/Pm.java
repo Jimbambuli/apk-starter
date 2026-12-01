@@ -197,6 +197,12 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         k.p.setApplicationInfoResourcePath(dir); k.p.setApplicationInfoBaseResourcePath(apk);
         if (k.p.splitCodePaths != null) { k.p.setApplicationInfoSplitCodePaths(k.p.splitCodePaths); k.p.setApplicationInfoSplitResourcePaths(k.p.splitCodePaths); }
         ApplicationInfo ai = k.p.applicationInfo;
+        // PackageParser leaves the default process name out, PackageInfoUtils gives it (Instrumentation.startActivitySync compares)
+        if (ai.processName == null) ai.processName = k.name;
+        for (PackageParser.Activity c : k.p.activities) if (c.info.processName == null) c.info.processName = ai.processName;
+        for (PackageParser.Activity c : k.p.receivers) if (c.info.processName == null) c.info.processName = ai.processName;
+        for (PackageParser.Service c : k.p.services) if (c.info.processName == null) c.info.processName = ai.processName;
+        for (PackageParser.Provider c : k.p.providers) if (c.info.processName == null) c.info.processName = ai.processName;
         ai.uid = k.uid; ai.dataDir = ai.credentialProtectedDataDir = "/data/user/0/" + k.name;
         ai.deviceProtectedDataDir = "/data/user_de/0/" + k.name; ai.nativeLibraryDir = dir + "/lib";
         if (k.priv) { ai.flags |= ApplicationInfo.FLAG_SYSTEM; ai.privateFlags |= ApplicationInfo.PRIVATE_FLAG_PRIVILEGED; }
@@ -556,6 +562,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (a.className.equals(cn.getClassName())) return PackageParser.generateActivityInfo(a, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
+    public android.content.pm.InstrumentationInfo getInstrumentationInfoAsUser(ComponentName c, int flags, int userId) { return Instrument.info(c, flags); }
     public android.content.pm.ServiceInfo getServiceInfo(ComponentName cn, long flags, int userId) {
         flags = updateFlags(flags);
         Broker.who("package.getServiceInfo");

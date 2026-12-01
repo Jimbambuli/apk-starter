@@ -624,6 +624,12 @@ static void mc_nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; 
 static void mc_nop_ii(JNIEnv *e, jobject t, jint a, jint b) { (void)e; (void)t; (void)a; (void)b; }
 static void mc_unsupported(JNIEnv *e, jobject t) { (void)t; throw(e, "java/lang/IllegalStateException", "not supported"); }
 static void mc_unsupported_o(JNIEnv *e, jobject t, jobject o) { (void)t; (void)o; throw(e, "java/lang/IllegalStateException", "not supported"); }
+static void in_wait(JNIEnv *e, jclass k, jobject surface) {
+    (void)k;
+    void *w = surface_window(e, surface);
+    window_wait(w);
+    window_unref(w);
+}
 /* input surface: probe.InputSurface (an ImageReader's Surface, its frames come back through nFeed on its thread) */
 static jobject mc_input_surface(JNIEnv *e, jobject t) {
     Codec *k = CODEC(e, t);
@@ -1079,9 +1085,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     reg(e, "android/media/MediaMuxer", muxer_methods, sizeof muxer_methods / sizeof *muxer_methods);
     jclass in = (*e)->FindClass(e, "probe/InputSurface");
     if (in) {
-        static const JNINativeMethod im[] = {{"nFeed", "(JLjava/nio/ByteBuffer;IIIJ)Z", (void *)in_feed}, {"nEos", "(J)V", (void *)in_eos}};
+        static const JNINativeMethod im[] = {{"nFeed", "(JLjava/nio/ByteBuffer;IIIJ)Z", (void *)in_feed}, {"nEos", "(J)V", (void *)in_eos},
+            {"nWait", "(Landroid/view/Surface;)V", (void *)in_wait}};
         c_input = (*e)->NewGlobalRef(e, in);
-        (*e)->RegisterNatives(e, in, im, 2);
+        (*e)->RegisterNatives(e, in, im, 3);
     } else (*e)->ExceptionClear(e);
     return JNI_VERSION_1_6;
 }

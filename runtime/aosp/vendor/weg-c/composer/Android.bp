@@ -2,6 +2,6 @@
 cc_library_host_static {
     name: "libwegc_composer",
     srcs: ["Composer.cpp"],
-    defaults: ["libgui_display_events_host_defaults"],
-    static_libs: ["libgui_display_events_host"],
+    defaults: ["libgui_host_defaults"],
+    static_libs: ["libgui_host"],
 }

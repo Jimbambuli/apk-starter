@@ -1,15 +1,29 @@
-// Weg C step 2: Java Surface for the host GPU pipeline. An ANativeWindow (host Surface) that carries a wl_egl_window of
-// the window layer's wl_surface; hwui's EglManager (host) passes it to eglCreateWindowSurface on Mesa's Wayland EGL.
+// Weg C step 2: Java Surface for the host GPU pipeline: libgui's Surface on the wl_surface of the window layer. Whole in the host
+// libandroid_runtime (libgui is there); libwegc_gpu registers its natives.
+cc_library_host_static {
+    name: "libwegc_window",
+    srcs: ["EglWindow.cpp"],
+    defaults: ["libgui_host_defaults"],
+    header_libs: ["libwegc_gralloc_headers"],
+    static_libs: ["libgui_host"],
+}
+
 cc_library_host_shared {
     name: "libwegc_gpu",
-    srcs: ["EglWindow.cpp"],
-    cflags: ["-Wno-unused-parameter"],
-    include_dirs: ["frameworks/base/libs/hwui/platform/host"], // renderthread/HostEgl.h
-    header_libs: ["gl_headers", "jni_headers", "libhostgraphics_headers", "libnativebase_headers",
-                  "libnativedisplay_headers", "libnativewindow_headers"],
-    shared_libs: ["libandroid_runtime", "libwegc_gl"],
-    static_libs: ["libhostgraphics", "libguiflags", "libui-types", "libbase", "libutils", "libcutils", "liblog"],
+    srcs: ["Register.cpp"],
+    header_libs: ["jni_headers"],
+    shared_libs: ["libandroid_runtime"],
     compile_multilib: "64",
-    host_ldlibs: ["-ldl"],
     stl: "libc++_static",
+}
+
+// libnativewindow loads libgui for Surfaces in parcels (ANativeWindow_writeToParcel): the host libandroid_runtime has it
+cc_library_host_shared {
+    name: "libwegc_gui",
+    stem: "libgui",
+    srcs: ["Gui.cpp"],
+    shared_libs: ["libandroid_runtime"],
+    ldflags: ["-Wl,--no-as-needed"],
+    compile_multilib: "64",
+    stl: "none",
 }
