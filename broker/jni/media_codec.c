@@ -4,13 +4,11 @@
  * Names as Codec2's c2.android.* ones, own vendor part:
  *   c2.wegc.vaapi.<x>.decoder  VA-API (hardware, listed only for profiles the VA driver decodes)
  *   c2.wegc.<x>.decoder        FFmpeg software
- *   c2.wegc.vaapi.<x>.encoder  VA-API (avc, hevc: listed only if the VA driver encodes it)
  *   c2.wegc.<x>.encoder        FFmpeg software (avc: libx264 or OpenH264, hevc: libx265 if FFmpeg has it, aac ...)
  * Decoders take Android's bitstream forms: H.264/HEVC Annex B with SPS/PPS as csd or BUFFER_FLAG_CODEC_CONFIG buffers,
  * AAC raw with the AudioSpecificConfig as csd-0, Opus with OpusHead.
  */
 #include "media.h"
-#include "hevc_params.h"
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -51,7 +49,7 @@ static const struct { const char *tag, *mime; enum AVCodecID id; int video; VAPr
 
 static AVBufferRef *va_dev;   /* the process's VA-API device (render node), NULL without GPU */
 static pthread_once_t va_once = PTHREAD_ONCE_INIT;
-static VAProfile va_profiles[64]; static int va_nprofiles, va_avc_enc, va_hevc_enc;
+static VAProfile va_profiles[64]; static int va_nprofiles;
 static VADisplay va_display(void) { return ((AVVAAPIDeviceContext *)((AVHWDeviceContext *)va_dev->data)->hwctx)->display; }
 static void va_probe(void) {
     if (getenv("WEGC_MEDIA_NO_VAAPI")) return;
@@ -62,10 +60,6 @@ static void va_probe(void) {
     for (int i = 0; i < n; i++) {
         VAEntrypoint ep[32]; int ne = 0;
         if (vaMaxNumEntrypoints(dpy) > 32 || vaQueryConfigEntrypoints(dpy, all[i], ep, &ne) != VA_STATUS_SUCCESS) continue;
-        for (int j = 0; j < ne; j++) if (ep[j] == VAEntrypointEncSlice || ep[j] == VAEntrypointEncSliceLP) {
-            if (all[i] == VAProfileH264High) va_avc_enc = 1;
-            if (all[i] == VAProfileHEVCMain) va_hevc_enc = 1;
-        }
         for (int j = 0; j < ne; j++) if (ep[j] == VAEntrypointVLD) { va_profiles[va_nprofiles++] = all[i]; break; }
     }
     MLOG("VA-API: %s, %d decode profiles", vaQueryVendorString(dpy), va_nprofiles);
@@ -114,8 +108,8 @@ static void build_list(void) {
     for (int i = 0; i < KINDS; i++)
         if (va_dev && kinds[i].va != VAProfileNone && va_decodes(kinds[i].va) && find_decoder(kinds[i].id, 1)) add("c2.wegc.vaapi.", i, ".decoder", 0, 1);
     for (int i = 0; i < KINDS; i++) if (avcodec_find_decoder(kinds[i].id)) add("c2.wegc.", i, ".decoder", 0, 0);
-    if (va_dev && va_avc_enc && avcodec_find_encoder_by_name("h264_vaapi")) add("c2.wegc.vaapi.", 0, ".encoder", 1, 1);
-    if (va_dev && va_hevc_enc && avcodec_find_encoder_by_name("hevc_vaapi")) add("c2.wegc.vaapi.", 1, ".encoder", 1, 1);
+    /* not listed: VA-API's encoders. A second h264_vaapi in a process, after one that was released without its end of stream,
+     * hung the video unit of a Radeon (radeonsi, VCN 4: page faults, GPU reset); why is not known. Encoding is software. */
     for (int i = 0; i < KINDS; i++) if (find_encoder(kinds[i].id)) add("c2.wegc.", i, ".encoder", 1, 0);
 }
 int wegc_codec_list(const wegc_codec_desc **out) { pthread_once(&list_once, build_list); *out = descs; return ndescs; }
@@ -192,7 +186,7 @@ static int open_decoder(wegc_codec *k) {
 
 static int open_encoder(wegc_codec *k) {
     const wegc_codec_config *c = &k->c;
-    const AVCodec *codec = k->d->hw ? avcodec_find_encoder_by_name(id_of(k) == AV_CODEC_ID_HEVC ? "hevc_vaapi" : "h264_vaapi") : find_encoder(id_of(k));
+    const AVCodec *codec = find_encoder(id_of(k));
     if (!codec) return -1;
     AVCodecContext *x = k->ctx = avcodec_alloc_context3(codec);
     if (!x) return -1;
@@ -200,11 +194,10 @@ static int open_encoder(wegc_codec *k) {
     if (codec->capabilities & AV_CODEC_CAP_ENCODER_REORDERED_OPAQUE) x->flags |= AV_CODEC_FLAG_COPY_OPAQUE;   /* the tag */
     if (id_of(k) != AV_CODEC_ID_AMR_NB && id_of(k) != AV_CODEC_ID_AMR_WB) x->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;   /* parameter sets as csd */
     x->bit_rate = c->bitrate;
-    uint8_t *params = NULL; int np = 0;
     if (k->d->video) {
         if (c->width <= 0 || c->height <= 0) return -1;
         x->width = c->width; x->height = c->height;
-        x->pix_fmt = codec->id == AV_CODEC_ID_HEVC && c->profile == AV_PROFILE_HEVC_MAIN_10 && !k->d->hw ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P;
+        x->pix_fmt = codec->id == AV_CODEC_ID_HEVC && c->profile == AV_PROFILE_HEVC_MAIN_10 ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P;
         double fps = c->fps > 0 ? c->fps : 30;
         x->framerate = av_d2q(fps, 1000);
         x->gop_size = c->key_interval_s < 0 ? 1 << 20 : c->key_interval_s == 0 ? 1 : FFMAX(1, (int)(c->key_interval_s * fps + 0.5));
@@ -229,26 +222,6 @@ static int open_encoder(wegc_codec *k) {
             av_opt_set_int(x->priv_data, "lag-in-frames", 0, 0); av_opt_set_int(x->priv_data, "auto-alt-ref", 0, 0);
             x->thread_count = 4;
         } else if (!strcmp(codec->name, "mpeg4") && x->gop_size > 600) x->gop_size = 600;
-        if (k->d->hw) {
-            x->pix_fmt = AV_PIX_FMT_VAAPI;
-            x->profile = id_of(k) == AV_CODEC_ID_HEVC ? AV_PROFILE_HEVC_MAIN : c->profile == AV_PROFILE_H264_HIGH ? AV_PROFILE_H264_HIGH
-                : c->profile == AV_PROFILE_H264_MAIN ? AV_PROFILE_H264_MAIN : AV_PROFILE_H264_CONSTRAINED_BASELINE;
-            av_opt_set(x->priv_data, "async_depth", "1", 0);   /* every frame's packet at once, as the software encoder's zerolatency */
-            if (!va_dev || !(x->hw_frames_ctx = av_hwframe_ctx_alloc(va_dev))) return -1;
-            AVHWFramesContext *h = (AVHWFramesContext *)x->hw_frames_ctx->data;
-            h->format = AV_PIX_FMT_VAAPI; h->sw_format = AV_PIX_FMT_NV12; h->width = x->width; h->height = x->height; h->initial_pool_size = 8;
-            if (av_hwframe_ctx_init(x->hw_frames_ctx) < 0) { MLOG("%s: no VA-API surfaces", k->d->name); return -1; }
-        }
-        if (k->d->hw && id_of(k) == AV_CODEC_ID_HEVC) {   /* what the driver writes, from an encoder like this one */
-            AVCodecContext *t = avcodec_alloc_context3(codec);
-            t->time_base = x->time_base; t->flags = x->flags; t->bit_rate = x->bit_rate; t->width = x->width; t->height = x->height; t->pix_fmt = x->pix_fmt;
-            t->framerate = x->framerate; t->gop_size = x->gop_size; t->max_b_frames = 0; t->profile = x->profile;
-            t->color_range = x->color_range; t->color_primaries = x->color_primaries; t->color_trc = x->color_trc; t->colorspace = x->colorspace;
-            av_opt_set(t->priv_data, "async_depth", "1", 0);
-            t->hw_frames_ctx = av_buffer_ref(x->hw_frames_ctx);
-            if (avcodec_open2(t, codec, NULL) == 0) np = hevc_written_params(t, &params);
-            avcodec_free_context(&t);
-        }
     } else {
         x->sample_rate = c->rate > 0 ? c->rate : 44100;
         av_channel_layout_default(&x->ch_layout, c->channels > 0 ? c->channels : 1);
@@ -259,8 +232,7 @@ static int open_encoder(wegc_codec *k) {
         if (id_of(k) == AV_CODEC_ID_AAC) x->profile = AV_PROFILE_AAC_LOW;
         x->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     }
-    if (avcodec_open2(x, codec, NULL) < 0) { MLOG("%s: avcodec_open2 failed", k->d->name); av_free(params); return -1; }
-    if (np) { av_freep(&x->extradata); x->extradata = params; x->extradata_size = np; } else av_free(params);
+    if (avcodec_open2(x, codec, NULL) < 0) { MLOG("%s: avcodec_open2 failed", k->d->name); return -1; }
     if (!k->d->video) {
         AVChannelLayout in; av_channel_layout_default(&in, x->ch_layout.nb_channels);
         if (swr_alloc_set_opts2(&k->swr, &x->ch_layout, x->sample_fmt, x->sample_rate, &in, c->pcm_float ? AV_SAMPLE_FMT_FLT : AV_SAMPLE_FMT_S16, x->sample_rate, 0, NULL) < 0
@@ -296,7 +268,7 @@ void wegc_codec_flush(wegc_codec *k) {
     k->pcm_len = 0; k->enc_samples = 0; k->fed = 0;
 }
 void wegc_codec_request_key(wegc_codec *k) { k->force_key = 1; }
-void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) { if (k->opened && !k->d->hw) k->ctx->bit_rate = bitrate; }
+void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) { if (k->opened) k->ctx->bit_rate = bitrate; }
 
 /* ---------------- decoding ---------------- */
 static int bits10(const AVFrame *f) {
@@ -370,7 +342,7 @@ int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_
     if (!k->opened || p->width <= 0 || p->height <= 0) return -1;
     k->enc_tag = tag;
     headers(k);
-    enum AVPixelFormat want = k->d->hw ? AV_PIX_FMT_NV12 : x->pix_fmt, in;
+    enum AVPixelFormat want = x->pix_fmt, in;
     const uint8_t *src[4] = {p->y, p->u, p->v, NULL}; int ls[4] = {p->y_stride, p->uv_stride, p->uv_stride, 0};
     if (!p->u) in = p->ten_bit ? AV_PIX_FMT_X2BGR10LE : AV_PIX_FMT_RGBA;
     else if (p->uv_step == 4) in = AV_PIX_FMT_P010LE;
@@ -387,11 +359,6 @@ int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_
         int full = x->color_range == AVCOL_RANGE_JPEG;
         sws_setColorspaceDetails(k->sws, cs, p->u ? full : 1, cs, full, 0, 1 << 16, 1 << 16);
         sws_scale(k->sws, src, ls, 0, p->height, f->data, f->linesize);
-    }
-    if (k->d->hw) {
-        AVFrame *hf = av_frame_alloc();
-        if (!hf || av_hwframe_get_buffer(x->hw_frames_ctx, hf, 0) < 0 || av_hwframe_transfer_data(hf, f, 0) < 0) { av_frame_free(&hf); return -1; }
-        av_frame_unref(f); av_frame_move_ref(f, hf); av_frame_free(&hf);
     }
     f->pts = time_us; f->opaque = (void *)(uintptr_t)tag;
     f->color_range = x->color_range; f->color_primaries = x->color_primaries; f->color_trc = x->color_trc; f->colorspace = x->colorspace;
@@ -455,7 +422,7 @@ int wegc_codec_drain(wegc_codec *k) {
     if (k->d->encoder) {
         if (!k->d->video) encode_pcm(k, NULL, 0, k->enc_tag, 1);
         headers(k);
-        if (k->fed) { avcodec_send_frame(k->ctx, NULL); receive_packets(k); }   /* h264_vaapi crashes on a flush without frames */
+        if (k->fed) { avcodec_send_frame(k->ctx, NULL); receive_packets(k); }
         wegc_codec_flush(k);   /* ready for more input */
         return 0;
     }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
 # usage: bau [--arch x86_64|aarch64] [--no-smoke] [--cts]
-#   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, not part of the result) against the known failures (data/cts-exceptions.txt)
+#   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, their media files from dl.google.com, not part of the result) against the known failures (data/cts-exceptions.txt)
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   the NDK, native methods and services against the known gaps (ndk), a native app (native), system services (sys: network, audio, background work), media (codecs, extractor, muxer, video on a SurfaceView),
 #   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
@@ -190,6 +190,12 @@ if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
   for a in $(grep -o '^Cts[A-Za-z]*' $R/data/cts.txt | sort -u); do
     python3 -I $R/broker/ctsapk.py $X/out/target/product/generic_x86_64/testcases/$a/x86_64/$a.apk $LOGD/cts-apk/$a.apk $X/out/soong/.intermediates/frameworks/base/test-*/android.test.{base,runner,mock}.impl/android_common/dex/*.jar \
       && $JDK/bin/java -jar $X/prebuilts/sdk/tools/linux/lib/apksigner.jar sign --key $X/build/make/target/product/security/testkey.pk8 --cert $X/build/make/target/product/security/testkey.x509.pem $LOGD/cts-apk/$a.apk
+  done
+  # the media files of the packages: where their DynamicConfig.xml says, fetched once
+  export WEGC_CTS_MEDIA=$C/cts-media; mkdir -p $WEGC_CTS_MEDIA
+  for a in $(grep -o '^CtsMedia[A-Za-z]*' $R/data/cts.txt | sort -u); do
+    u=$(grep -rhoE "https://[^<]*/$a-[0-9.]+\.zip" $X/cts/tests/tests/media/*/DynamicConfig.xml | head -1); n=${u##*/}; n=${n%.zip}
+    [ -n "$n" ] && [ ! -d $WEGC_CTS_MEDIA/$n ] && curl -sSfL -o $WEGC_CTS_MEDIA/$n.zip $u && unzip -qo $WEGC_CTS_MEDIA/$n.zip -d $WEGC_CTS_MEDIA && weg $WEGC_CTS_MEDIA/$n.zip
   done
   release_slots; exec {TL}>&-; take_slots 1
   export WEGC_DEXOPT=$LOGD/dexopt WEGC_SYSTEM_BUS=unix:path=$LOGD/nobus
