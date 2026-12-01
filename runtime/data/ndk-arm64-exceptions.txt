@@ -1,0 +1,13 @@
+# NDK names that arm64 code does not find (broker/ndk.sh arm64): missing in the libraries of the translation (Berberis proxies), and why.
+# What these have and the host lacks is in ndk-exceptions.txt (a call to it ends the process)
+
+[libaaudio is our own on the desktop's sound server]
+missing aaudio: AAudioStreamBuilder_setPartialDataCallback AAudioStream_flushFromFrame AAudioStream_getPlaybackParameters AAudioStream_setPlaybackParameters
+
+[not in the translation's libraries; nothing behind it yet (F2c)]
+missing EGL: eglCreateNativeClientBufferANDROID
+missing mediandk: AImageReader_setDefaultAHardwareBufferFormat AImageReader_setDefaultBufferDataSpace AImageReader_setDefaultBufferSize AImage_getTransform
+missing vulkan: vkGetImageSubresourceLayout2EXT
+
+[zlib's own internals]
+missing z: _dist_code _length_code _tr_align _tr_flush_bits _tr_flush_block _tr_init _tr_stored_block _tr_tally

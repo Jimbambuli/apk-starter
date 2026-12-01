@@ -1,0 +1,169 @@
+package org.wegc.ndktest;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.opengl.EGL14;
+import android.opengl.EGL15;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.ETC1Util;
+import android.opengl.GLES20;
+import android.opengl.GLUtils;
+import android.opengl.Visibility;
+import android.os.Binder;
+import android.os.Debug;
+import android.os.Parcel;
+import android.os.Process;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.UUID;
+
+/** What is there works (the lines broker/ndk.sh expects). */
+final class Works {
+    static native String nativeCheck(String what, Object a, Object b);
+    static native String writable(int fd);
+    static native String mappedWritable(long from, long to, String file);
+
+    interface Check { Object run() throws Throwable; }
+    static void check(String what, Check c) {
+        Object r;
+        try { r = c.run(); } catch (Throwable t) { r = t; }
+        Main.log("works " + what + ": " + r);
+    }
+
+    static void run(Activity a) throws Throwable {
+        Bitmap two = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888);
+        two.setPixel(0, 0, Color.RED); two.setPixel(1, 0, Color.BLUE);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        two.compress(Bitmap.CompressFormat.PNG, 100, png);
+        check("pixels", () -> { ByteBuffer b = ByteBuffer.allocate(8); two.copyPixelsToBuffer(b); return Arrays.toString(b.array()); });
+        check("fonts", () -> nativeCheck("fonts", null, null));
+        check("decode", () -> nativeCheck("decode", png.toByteArray(), null));
+        check("bitmap", () -> nativeCheck("bitmap", two, null) + ", then " + Integer.toHexString(two.getPixel(1, 0)));
+        check("sharedmem", () -> nativeCheck("sharedmem", null, null));
+        check("binder", () -> nativeCheck("binder", new Binder(), Process.myUid()));
+        check("input", () -> nativeCheck("input", MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 7, 8, 0), new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
+        check("rest", () -> nativeCheck("rest", null, null));
+        check("signals", () -> nativeCheck("signals", null, null));
+        check("memory", () -> {
+            Debug.MemoryInfo m = new Debug.MemoryInfo();
+            Debug.getMemoryInfo(m);
+            return (Debug.getNativeHeapAllocatedSize() > 0) + " " + (Debug.getPss() > 1000) + " " + (m.getTotalPss() > 1000) + " exclusive " + Process.getExclusiveCores().length;
+        });
+        check("priority", () -> { Process.setThreadPriority(19); Process.setThreadPriority(-16); return Process.getThreadPriority(Process.myTid()) <= 19; });   // not allowed here: no error
+        // shared memory that comes from the system is nobody's to write: the descriptor system_server sends (made here the same way), the
+        // font map's, and what is mapped of both
+        check("system memory", () -> {
+            Class<?> c = Class.forName("com.android.internal.os.ApplicationSharedMemory");
+            java.io.FileDescriptor ro = (java.io.FileDescriptor) c.getMethod("getReadOnlyFileDescriptor").invoke(c.getMethod("create").invoke(null));
+            String s = "descriptor " + writable(android.os.ParcelFileDescriptor.dup(ro).detachFd());
+            for (File f : new File("/proc/self/fd").listFiles())
+                try { if (android.system.Os.readlink(f.getPath()).startsWith("/memfd:fontMap")) s += " fonts " + writable(Integer.parseInt(f.getName())); }
+                catch (android.system.ErrnoException e) { }
+            for (String l : java.nio.file.Files.readAllLines(java.nio.file.Paths.get("/proc/self/maps")))
+                if (l.contains("memfd:ApplicationSharedMemory") && l.contains(" r--s")) {
+                    String[] r = l.split(" ")[0].split("-");
+                    s += " mapping " + mappedWritable(Long.parseLong(r[0], 16), Long.parseLong(r[1], 16), "/proc/self/map_files/" + l.split(" ")[0]);
+                }
+            return s;
+        });
+        // what a process sends of its own: the receiver reads it (AOSP: ashmem made read-only)
+        check("cursor", () -> {
+            android.database.CursorWindow w = new android.database.CursorWindow("ndktest", 1 << 20);
+            w.setNumColumns(1); w.allocRow(); w.putBlob(new byte[100000], 0, 0);
+            String s = "";
+            for (File f : new File("/proc/self/fd").listFiles())
+                try {
+                    String n = android.system.Os.readlink(f.getPath());
+                    if (n.startsWith("/memfd:CursorWindow")) s += writable(Integer.parseInt(f.getName())) + " ";
+                } catch (android.system.ErrnoException e) { }
+            return s + w.getBlob(0, 0).length;
+        });
+        check("surface parcel", () -> {
+            Parcel p = Parcel.obtain();
+            android.media.ImageReader r = android.media.ImageReader.newInstance(8, 8, android.graphics.PixelFormat.RGBA_8888, 2);
+            String full;
+            try { r.getSurface().writeToParcel(p, 0); full = "written"; } catch (RuntimeException e) { full = e.getClass().getName(); }
+            Surface empty = new Surface(new android.graphics.SurfaceTexture(0));
+            empty.release();
+            p = Parcel.obtain();
+            empty.writeToParcel(p, 0); p.writeInt(42); p.setDataPosition(0);
+            Surface back = Surface.CREATOR.createFromParcel(p);
+            return full + ", empty valid " + back.isValid() + " rest " + p.readInt();
+        });
+        UUID widevine = new UUID(0xedef8ba979d64aceL, 0xa3c827dcd51d21edL);
+        check("drm", () -> {
+            String s = android.media.MediaDrm.isCryptoSchemeSupported(widevine) + " " + android.media.MediaDrm.getSupportedCryptoSchemes() + " ";
+            try { new android.media.MediaDrm(widevine); s += "made"; } catch (android.media.UnsupportedSchemeException e) { s += "unsupported"; }
+            s += " " + android.media.MediaCrypto.isCryptoSchemeSupported(widevine) + " ";
+            try { new android.media.MediaCrypto(widevine, new byte[0]); return s + "made"; } catch (android.media.MediaCryptoException e) { return s + "unsupported"; }
+        });
+        check("etc1", () -> {
+            ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
+            for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));
+            ETC1Util.ETC1Texture t = ETC1Util.compressTexture(in, 4, 4, 3, 12);
+            ByteBuffer o = ByteBuffer.allocateDirect(48).order(ByteOrder.nativeOrder());
+            android.opengl.ETC1.decodeImage(t.getData(), o, 4, 4, 3, 12);
+            return t.getWidth() + "x" + t.getHeight() + " " + ((o.get(0) & 255) > 180) + " " + ((o.get(1) & 255) < 40);
+        });
+        check("visibility", () -> Visibility.visibilityTest(new float[] {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, 0,
+                new float[] {0, 0, 0, 1, 0, 0, 0, 1, 0}, 0, new char[] {0, 1, 2}, 0, 3));
+        check("pdf", () -> {
+            android.graphics.pdf.PdfDocument d = new android.graphics.pdf.PdfDocument();
+            android.graphics.pdf.PdfDocument.Page p = d.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(100, 100, 1).create());
+            p.getCanvas().drawText("Wegc", 10, 50, new android.graphics.Paint());
+            d.finishPage(p);
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            d.writeTo(o);
+            d.close();
+            return o.toString("ISO-8859-1").startsWith("%PDF") + " " + (o.size() > 1000);
+        });
+        check("gl", Works::gl);
+        // a static final field can be written by apps that target Android 16 and before
+        check("final field", () -> {
+            Field f = Final.class.getDeclaredField("VALUE"), m = null;
+            f.setAccessible(true);
+            f.set(null, "written");
+            return f.get(null);
+        });
+    }
+    static final class Final { static final Object VALUE = new StringBuilder("as built"); }
+
+    /** EGL 1.4 pbuffer with GLES 2: GLUtils uploads a bitmap; EGL 1.5's calls. */
+    static String gl() {
+        EGLDisplay d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] v = new int[2], n = new int[1];
+        EGL14.eglInitialize(d, v, 0, v, 1);
+        EGLConfig[] c = new EGLConfig[1];
+        EGL14.eglChooseConfig(d, new int[] {EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE}, 0, c, 0, 1, n, 0);
+        EGLContext x = EGL14.eglCreateContext(d, c[0], EGL14.EGL_NO_CONTEXT, new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        EGLSurface s = EGL14.eglCreatePbufferSurface(d, c[0], new int[] {EGL14.EGL_WIDTH, 4, EGL14.EGL_HEIGHT, 4, EGL14.EGL_NONE}, 0);
+        EGL14.eglMakeCurrent(d, s, s, x);
+        int[] t = new int[1], fb = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
+        Bitmap b = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+        b.eraseColor(0xffff8000);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+        GLES20.glGenFramebuffers(1, fb, 0);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0]);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, t[0], 0);
+        ByteBuffer p = ByteBuffer.allocateDirect(4);
+        GLES20.glReadPixels(1, 1, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, p);
+        String r = "texture " + (p.get(0) & 255) + "," + (p.get(1) & 255) + "," + (p.get(2) & 255) + " " + GLUtils.getInternalFormat(b) + " " + GLUtils.getEGLErrorString(EGL14.EGL_BAD_MATCH)
+                + " no sync " + (EGL15.EGL_NO_SYNC != null) + " no context " + EGL15.EGL_NO_CONTEXT.equals(EGL14.EGL_NO_CONTEXT);
+        EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+        return r + " 0x" + Integer.toHexString(GLES20.glGetError());
+    }
+}

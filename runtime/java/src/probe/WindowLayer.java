@@ -487,6 +487,7 @@ final class WindowLayer {
     static void shown(Wnd w, int width, int height) {
         w.shownLw = w.task.logical(width); w.shownLh = w.task.logical(height);
         Win.nGpuWindow(w.id, w.shownLw, w.shownLh);
+        main.post(SurfaceLayer::sync);   // what of its SurfaceViews lies inside
     }
 
     static Surface bbqSurface(long bbq) {

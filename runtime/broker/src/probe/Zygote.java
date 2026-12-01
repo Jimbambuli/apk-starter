@@ -195,6 +195,10 @@ final class Zygote {
             } catch (java.io.IOException e) { D.log("broker: " + e); }
         });
     }
+    /** The compositor proxies of an app's processes: in the Flatpak a path that the portal can give to its sandbox. */
+    private static String wlDir(int uid) {
+        return FP ? System.getenv("WEGC_RUN") + "/wl/" + uid : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
+    }
     private static void start(Z z, Pm.Pkg pkg) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
         new File(d + "/iso").mkdirs();
@@ -202,10 +206,9 @@ final class Zygote {
         ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "zygote", pkg.name, String.valueOf(pkg.uid));
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + pkg.name + ".log")));
         // the app's processes reach the compositor through the broker's proxies (WlFocus), here a directory of them
-        String xdg = System.getenv("XDG_RUNTIME_DIR");
-        if (!FP && xdg != null && System.getenv("WAYLAND_DISPLAY") != null) {
-            new File(xdg + "/wegc-wl-" + pkg.uid).mkdirs();
-            pb.environment().put("WAYLAND_DISPLAY", "wegc-wl-" + pkg.uid);
+        if (System.getenv("XDG_RUNTIME_DIR") != null && System.getenv("WAYLAND_DISPLAY") != null) {
+            new File(wlDir(pkg.uid)).mkdirs();
+            pb.environment().put(FP ? "WEGC_WL" : "WAYLAND_DISPLAY", FP ? wlDir(pkg.uid) : "wegc-wl-" + pkg.uid);
         }
         // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
@@ -214,6 +217,7 @@ final class Zygote {
         // the Android version it sees (AppConfig)
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
         if (sdk != null) pb.environment().put("WEGC_SDK", sdk); else pb.environment().remove("WEGC_SDK");
+        pb.environment().put("WEGC_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");
@@ -235,7 +239,7 @@ final class Zygote {
             if (BY_UID.containsKey(z.uid)) return;
             Broker.stopUid(z.uid);
             for (String f : new String[] {dir(z.uid) + "/iso", dir(z.uid), System.getenv("WEGC_RUN") + "/pulse/" + z.uid,
-                    System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + z.uid}) new File(f).delete();
+                    wlDir(z.uid)}) new File(f).delete();
         }
         Life.changed();
     }
@@ -320,9 +324,9 @@ final class Zygote {
             String sock = dir(z.uid) + "/iso/" + s.uid + ".sock";
             Broker.serveAt(sock, s.uid);
             sockFd = nOpenPath(sock);
-        } else if (!FP) {
-            String n = WlFocus.start(s.uid, s.seq, wl, "wegc-wl-" + z.uid);
-            if (n != null) wd = "wegc-wl-" + z.uid + "/" + n;
+        } else {
+            String n = WlFocus.start(s.uid, s.seq, wl, wlDir(z.uid));
+            if (n != null) wd = (FP ? wlDir(z.uid) : "wegc-wl-" + z.uid) + "/" + n;
         }
         Integer pid = null;
         try (android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(new File(System.getenv("WEGC_RUN") + "/apps/" + logName + ".log"),

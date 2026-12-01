@@ -17,7 +17,7 @@ final class Natives {
         "android.view.SurfaceControl", "android.graphics.BLASTBufferQueue", "android.view.InputChannel",
         "android.view.InputEventReceiver", "com.android.internal.os.ClassLoaderFactory", "android.view.SurfaceSession",
         "android.window.ScreenCapture", "android.view.InputMonitor", "android.view.SurfaceControlRegistry",
-        "android.os.GraphicsEnvironment", "android.view.InputQueue", "android.app.ActivityThread",
+        "android.os.GraphicsEnvironment", "android.app.ActivityThread",
         "android.view.CompositionSamplingListener", "android.view.SurfaceControlHdrLayerInfoListener",
         "android.view.TunnelModeEnabledListener", "android.window.TaskFpsCallback",
         "android.hardware.OverlayProperties",   // SurfaceFlinger's overlay support: none (default object)
