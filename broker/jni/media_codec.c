@@ -230,6 +230,7 @@ static int open_encoder(wegc_codec *k) {
         if (avcodec_get_supported_config(x, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, &fmts, &nf) >= 0 && fmts && nf > 0)
             x->sample_fmt = ((const enum AVSampleFormat *)fmts)[0];
         if (id_of(k) == AV_CODEC_ID_AAC) x->profile = AV_PROFILE_AAC_LOW;
+        if (id_of(k) == AV_CODEC_ID_FLAC && c->pcm_float) { x->sample_fmt = AV_SAMPLE_FMT_S32; x->bits_per_raw_sample = 24; }
         x->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     }
     if (avcodec_open2(x, codec, NULL) < 0) { MLOG("%s: avcodec_open2 failed", k->d->name); return -1; }

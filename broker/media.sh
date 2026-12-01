@@ -29,26 +29,7 @@ $F -f lavfi -i "$Q" -f lavfi -i "sine=f=780:r=48000:d=3" -c:v libx264 -bf 0 -pix
 # damaged ones: bytes changed, cut off, sizes that are too large (the same every time)
 $F -f lavfi -i "sine=f=440:r=44100:d=2" -c:a libvorbis $O/a.ogg; $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.mp3; $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.flac
 $F -f lavfi -i "sine=f=440:r=44100:d=2" $O/a.wav; $F -f lavfi -i "sine=f=440:r=44100:d=2" -c:a aac $O/a.aac; $F -i $M/quad.mp4 -c:v copy -c:a copy -f mpegts $O/a.ts
-mkdir -p $M/broken; python3 -I - $M/broken $M/quad.mp4 $M/quad.webm $O/a.ogg $O/a.mp3 $O/a.flac $O/a.wav $O/a.aac $O/a.ts <<'PY'
-import os, random, sys
-r = random.Random(7)
-for f in sys.argv[2:]:
-    d = open(f, 'rb').read()
-    for k in range(6):
-        b = bytearray(d)
-        if k == 0: b = b[:len(b) // 2]
-        elif k == 1: b = b[:r.randrange(16, 400)]
-        elif k == 2:
-            for _ in range(len(b) // 100): b[r.randrange(len(b))] = r.randrange(256)
-        elif k == 3:
-            for _ in range(40): b[r.randrange(min(len(b), 3000))] = r.choice((0, 255, 127, 128))
-        elif k == 4:
-            for _ in range(12): i = r.randrange(0, len(b) - 4); b[i:i + 4] = b'\xff\xff\xff\xf0'
-        else:
-            t = len(b) - 4000 if len(b) > 8000 else 0   # moov, cues: at the end
-            for _ in range(60): b[r.randrange(t, len(b))] = r.randrange(256)
-        open(os.path.join(sys.argv[1], '%d-%s' % (k, os.path.basename(f))), 'wb').write(b)
-PY
+mkdir -p $M/broken; python3 -I $(dirname $0)/mediatest/broken.py $M/broken $M/quad.mp4 $M/quad.webm $O/a.ogg $O/a.mp3 $O/a.flac $O/a.wav $O/a.aac $O/a.ts
 if [ -n "$MEDIA_PERF" ]; then
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p $M/perf-avc.mp4
   $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=10" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 6M -pix_fmt yuv420p $M/perf-vp9.webm
