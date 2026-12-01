@@ -39,6 +39,7 @@ public class Main extends Activity {
         final Context app = getApplicationContext();
         log("start " + st);
         try { idle(app); } catch (Throwable e) { log("idle FAILED " + e); }
+        try { links(app); } catch (Throwable e) { log("links FAILED " + e); }
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
             if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
@@ -68,6 +69,15 @@ public class Main extends Activity {
         catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
         log("idle ignoring " + pm.isIgnoringBatteryOptimizations(c.getPackageName()) + " mode " + pm.isDeviceIdleMode() + " list "
                 + ((String[]) k.getMethod("getFullPowerWhitelist").invoke(s)).length + r);
+    }
+
+    /** Web links: the app's hosts, none verified or selected; no state of a package that is not there. */
+    static void links(Context c) throws Exception {
+        android.content.pm.verify.domain.DomainVerificationManager m = c.getSystemService(android.content.pm.verify.domain.DomainVerificationManager.class);
+        android.content.pm.verify.domain.DomainVerificationUserState s = m.getDomainVerificationUserState(c.getPackageName());
+        String none = "found";
+        try { m.getDomainVerificationUserState("org.example.none"); } catch (android.content.pm.PackageManager.NameNotFoundException e) { none = "not found"; }
+        log("links allowed " + s.isLinkHandlingAllowed() + " " + s.getHostToStateMap() + " " + s.getPackageName() + " other " + none);
     }
 
     static String caps(NetworkCapabilities nc) {
