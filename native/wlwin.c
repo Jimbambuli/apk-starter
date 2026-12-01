@@ -4,8 +4,7 @@
 //   dialogs and their dim/modal layer). Buffers: wl_shm (CPU copy of the hwui frame, nPresent); the interface is
 //   "present(window, pixels, size, logical size)" so a dmabuf path can replace the copy later.
 // - toplevel: title, app-id, xdg-decoration (server-side requested), wp_fractional_scale_v1 + wp_viewporter
-// - android.view.DisplayEventReceiver natives: Choreographer's vsync = wl_surface.frame callbacks of the window that
-//   presented last (fallback timer when no callback comes, e.g. nothing mapped)
+// - vsync: vsync.c
 // - input: wl_pointer / wl_keyboard with the window id; desktop keymap (xkbcommon) as table for an Android
 //   KeyCharacterMap; zwp_text_input_v3; wl_data_device (clipboard); zwp_primary_selection_v1 (middle click)
 // - default natives (nRegisterDefaults): classes the host libandroid_runtime does not register (no SurfaceFlinger,
@@ -23,7 +22,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/mman.h>
-#include <sys/timerfd.h>
+#include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -37,6 +36,8 @@
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
+#include "presentation-time-client-protocol.h"
+#include "vsync.h"
 
 static struct wl_display *dpy;
 static struct wl_compositor *comp;
@@ -54,7 +55,8 @@ static struct xdg_activation_v1 *activation;   // an app started again: its wind
 static struct zxdg_exporter_v2 *exporter; static struct zxdg_importer_v2 *importer;   // xdg-foreign (dialogs of other app processes)
 static struct xdg_wm_dialog_v1 *dialogman;   // xdg-dialog: such a child is modal
 static int32_t refresh_mhz = 60000, out_w, out_h, out_scale = 1, out_transform;
-static int32_t ep = -1, tfd = -1;
+static int32_t ep = -1, wfd = -1;   // wfd: the vsync thread read events for this one
+static struct wp_presentation *pres; static uint32_t pres_clock = UINT32_MAX;
 
 struct buf { struct wl_buffer *b; uint8_t *px; int32_t w, h, size; uint8_t busy, dead; };
 enum { ROLE_TOPLEVEL = 1, ROLE_POPUP = 2, ROLE_SUB = 3 };
@@ -71,11 +73,11 @@ struct win {
     int32_t src[4]; uint8_t nocrop;   // SurfaceView content: part shown (viewport source, w 0: all); a Vulkan swapchain sizes its buffers itself
     struct win *next;
 };
-static struct win *wins, *tick_win, *ptr_win;
+static struct win *wins, *ptr_win;
 
 static JNIEnv *cur_env; // valid during nDispatch / calls from Java (main thread)
 static jclass winClass;
-static jmethodID midPointer, midKey, midFocus, midFrameDone, midKeymap, midTextInput, midSelection, midPrimary;
+static jmethodID midPointer, midKey, midFocus, midKeymap, midTextInput, midSelection, midPrimary;
 static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone, midOutput;
 static int opened;   // nOpen is through: later output events are changes
 static uint32_t last_serial; // newest input serial (selections and popup grabs need one)
@@ -89,91 +91,7 @@ static int64_t now_ns(void) {
     return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
-// ---- DisplayEventReceiver (Choreographer vsync source) ----
-struct receiver { jobject recvWeak, dataWeak; uint8_t pending; };
-static struct receiver *receivers[4];
-static int32_t nreceivers;
-static uint8_t cb_outstanding;
-static int32_t vsync_count, vsync_by_cb, vsync_by_timer;
-static jmethodID midDispatchVsync, midWeakGet;
-static jfieldID fPrefIdx, fTlLen, fInterval, fQueued, fTimelines, fVsyncId, fExpected, fDeadline;
-
-static int32_t timer_intervals = 2; // fallback after this many refresh intervals without a frame callback
-static void arm_timer(void) {
-    struct itimerspec it = {{0, 0}, {0, timer_intervals * 1000000000LL * 1000 / refresh_mhz}};
-    timerfd_settime(tfd, 0, &it, NULL);
-}
-
-static void dispatch_vsync(JNIEnv *env, uint8_t by_cb) {
-    int64_t ts = now_ns(), interval = 1000000000LL * 1000 / refresh_mhz;
-    for (int32_t i = 0; i < nreceivers; i++) {
-        struct receiver *r = receivers[i];
-        if (!r->pending) continue;
-        r->pending = 0;
-        jobject recv = (*env)->CallObjectMethod(env, r->recvWeak, midWeakGet);
-        jobject data = (*env)->CallObjectMethod(env, r->dataWeak, midWeakGet);
-        if (!recv || !data) continue;
-        vsync_count++;
-        if (vsync_count <= 3) fprintf(stderr, "wlwin: vsync %d (%s)\n", vsync_count, by_cb ? "frame callback" : "timer");
-        if (by_cb) vsync_by_cb++; else vsync_by_timer++;
-        // as NativeDisplayEventReceiver::dispatchVsync: fill the VsyncEventData object, then dispatchVsync(JJI)
-        (*env)->SetIntField(env, data, fPrefIdx, 0);
-        (*env)->SetIntField(env, data, fTlLen, 1);
-        (*env)->SetLongField(env, data, fInterval, interval);
-        (*env)->SetIntField(env, data, fQueued, 0);
-        jobjectArray tls = (*env)->GetObjectField(env, data, fTimelines);
-        jobject tl = (*env)->GetObjectArrayElement(env, tls, 0);
-        (*env)->SetLongField(env, tl, fVsyncId, vsync_count);
-        (*env)->SetLongField(env, tl, fExpected, ts + interval);
-        (*env)->SetLongField(env, tl, fDeadline, ts + interval);
-        (*env)->CallVoidMethod(env, recv, midDispatchVsync, (jlong)ts, (jlong)0, (jint)vsync_count);
-        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
-        (*env)->DeleteLocalRef(env, tl); (*env)->DeleteLocalRef(env, tls);
-        (*env)->DeleteLocalRef(env, recv); (*env)->DeleteLocalRef(env, data);
-    }
-}
-
-static void frame_done(void *d, struct wl_callback *cb, uint32_t t) {
-    (void)d; (void)t;
-    wl_callback_destroy(cb);
-    cb_outstanding = 0;
-    struct itimerspec off = {{0, 0}, {0, 0}};
-    timerfd_settime(tfd, 0, &off, NULL);
-    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midFrameDone, (jlong)now_ns());
-    dispatch_vsync(cur_env, 1);
-}
-static const struct wl_callback_listener frame_l = {frame_done};
-
-// request the next compositor tick: a frame callback on the next commit (empty commit if nothing is drawn)
-// the frame callback goes on the window that presented last (tick_win); without one only the timer runs
-static void request_tick(uint8_t commit) {
-    if (cb_outstanding) return;
-    cb_outstanding = 1;
-    if (tick_win && tick_win->mapped) {
-        wl_callback_add_listener(wl_surface_frame(tick_win->s), &frame_l, NULL);
-        if (commit) wl_surface_commit(tick_win->s);
-    }
-    arm_timer();
-    if (dpy) wl_display_flush(dpy);
-}
-
-static jlong dInit(JNIEnv *env, jclass c, jobject recvWeak, jobject dataWeak, jobject mq, jint src, jint reg, jlong layer) {
-    (void)c; (void)mq; (void)src; (void)reg; (void)layer;
-    if (nreceivers == 4) return 0;
-    struct receiver *r = calloc(1, sizeof *r);
-    r->recvWeak = (*env)->NewGlobalRef(env, recvWeak);
-    r->dataWeak = (*env)->NewGlobalRef(env, dataWeak);
-    receivers[nreceivers++] = r;
-    return (jlong)(intptr_t)r;
-}
-static void dFree(void *p) { (void)p; } // receivers live for the process (probe)
-static jlong dFinalizer(JNIEnv *env, jclass c) { (void)env; (void)c; return (jlong)(intptr_t)&dFree; }
-static void dSchedule(JNIEnv *env, jclass c, jlong ptr) {
-    (void)env; (void)c;
-    struct receiver *r = (struct receiver *)(intptr_t)ptr;
-    r->pending = 1;
-    if (tfd >= 0) request_tick(1);
-}
+static void dFree(void *p) { (void)p; }
 static jlong scFinalizer(JNIEnv *env, jclass c) { (void)env; (void)c; return (jlong)(intptr_t)&dFree; }
 // android.os.PerfettoTrace (MessageQueue touches it on every enqueue): perfetto SDK natives are not in the host
 // libandroid_runtime; stand-ins = tracing off (as the Trace stand-ins in libprobe_a3_rt), categories never enabled.
@@ -196,7 +114,6 @@ static jboolean tpCrFalse(jlong p) { (void)p; return JNI_FALSE; }  // @CriticalN
 static void tpCrVoid(jlong p) { (void)p; }                         // @CriticalNative
 static jint tpCrZero(jlong p) { (void)p; return 0; }               // @CriticalNative
 static void tpWrite(JNIEnv *e, jclass c, jlong p, jobjectArray a) { (void)e; (void)c; (void)p; (void)a; }
-static jobject dLatest(JNIEnv *env, jclass c, jlong ptr) { (void)env; (void)c; (void)ptr; return NULL; }
 
 // ---- registry, xdg, output ----
 static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t s) { (void)d; xdg_wm_base_pong(b, s); }
@@ -209,7 +126,7 @@ static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t
 }
 static void out_mode(void *d, struct wl_output *o, uint32_t fl, int32_t w, int32_t h, int32_t r) {
     (void)d; (void)o;
-    if (fl & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; if (r > 0) refresh_mhz = r; }
+    if (fl & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; if (r > 0 && r != refresh_mhz) { refresh_mhz = r; vsync_mode(r); } }
 }
 static void out_done(void *d, struct wl_output *o) {   // all properties of a change are there (after nOpen's: the display changed)
     (void)d; (void)o;
@@ -220,6 +137,7 @@ static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, ou
 
 // ---- pointer: events carry the id of the window under the pointer (surface-local logical coordinates) ----
 static void call_pointer(int32_t type, wl_fixed_t x, wl_fixed_t y, int32_t arg) {
+    vsync_kick();
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midPointer, (jint)(ptr_win ? ptr_win->id : -1), type,
                                      (jfloat)wl_fixed_to_double(x), (jfloat)wl_fixed_to_double(y), arg, (jlong)now_ns());
     jcheck();
@@ -315,7 +233,7 @@ static jintArray nKeymapTable(JNIEnv *env, jclass c) {
     return a;
 }
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) {
-    (void)d; (void)k; (void)keys; last_serial = s;
+    (void)d; (void)k; (void)keys; last_serial = s; vsync_kick();
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midFocus, (jint)surf_id(sf), JNI_TRUE); jcheck();
 }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {
@@ -324,7 +242,7 @@ static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surfac
 }
 static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uint32_t st) {
     (void)d; (void)k; (void)t;
-    last_serial = s;
+    last_serial = s; vsync_kick();
     // evdev key code; Java maps it with Generic.kl + the keymap-derived KeyCharacterMap
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKey, (jint)key, (jint)st, (jlong)now_ns()); jcheck();
 }
@@ -582,6 +500,8 @@ static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (voi
 static const struct wl_seat_listener seat_l = {seat_caps, seat_name};
 
 static uint32_t umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
+static void pres_clock_id(void *d, struct wp_presentation *p, uint32_t clk) { (void)d; (void)p; pres_clock = clk; }
+static const struct wp_presentation_listener pres_l = {pres_clock_id};
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v) {
     (void)d;
     if (!strcmp(ifc, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
@@ -595,6 +515,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_decoration_manager_v1")) decoman = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_fractional_scale_manager_v1")) fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(ifc, "wp_viewporter")) vpman = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+    else if (!strcmp(ifc, "wp_presentation")) { pres = wl_registry_bind(r, name, &wp_presentation_interface, 1); wp_presentation_add_listener(pres, &pres_l, NULL); }
     else if (!strcmp(ifc, "xdg_activation_v1")) activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
@@ -613,6 +534,7 @@ static const struct wp_fractional_scale_v1_listener fs_l = {fs_preferred};
 static void xs_configure(void *d, struct xdg_surface *s, uint32_t serial) {
     struct win *w = d;
     xdg_surface_ack_configure(s, serial);
+    vsync_kick();
     w->configured = 1;
     if (w->role == ROLE_TOPLEVEL)
         (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midConfigure, (jint)w->id, (jint)w->cfg_w, (jint)w->cfg_h, (jint)w->cfg_states, (jint)w->deco_mode);
@@ -889,9 +811,9 @@ static jlong nPresent(JNIEnv *env, jclass c, jint id, jobject src, jint srcStrid
     wl_surface_damage_buffer(x->s, 0, 0, w, h);
     if (x->vp && lw > 0 && lh > 0) wp_viewport_set_destination(x->vp, lw, lh);
     set_geometry(x, lw, lh);
-    wl_surface_commit(x->s); // carries the frame callback requested by a pending vsync, if this is tick_win
+    wl_surface_commit(x->s);
+    wegc_vsync_drawn(x->s);
     x->mapped = 1;
-    if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
     wl_display_flush(dpy);
     return dt;
 }
@@ -902,7 +824,7 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     if (!w) return;
     while (*pp != w) pp = &(*pp)->next;
     *pp = w->next;
-    if (tick_win == w) tick_win = NULL;
+    vsync_forget(w->s);
     if (ptr_win == w) ptr_win = NULL;
     if (w->vp) wp_viewport_destroy(w->vp);
     if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
@@ -927,7 +849,7 @@ static void nUnmap(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     struct win *w = find_win(id);
     if (!w || w->role == ROLE_TOPLEVEL) return;
-    if (tick_win == w) tick_win = NULL;
+    vsync_forget(w->s);
     if (ptr_win == w) ptr_win = NULL;
     if (w->pp) { xdg_popup_destroy(w->pp); w->pp = NULL; }
     if (w->sub) { wl_subsurface_destroy(w->sub); w->sub = NULL; }
@@ -938,7 +860,7 @@ static void nUnmap(JNIEnv *env, jclass c, jint id) {
     wl_display_flush(dpy);
 }
 // GPU path: Mesa attaches and commits the buffers (RenderThread); the window layer only sets the logical size
-// (wp_viewport destination, applied with Mesa's next commit) and makes the window the vsync source.
+// (wp_viewport destination, applied with Mesa's next commit).
 static void nGpuWindow(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
     (void)env; (void)c;
     struct win *x = find_win(id);
@@ -946,7 +868,6 @@ static void nGpuWindow(JNIEnv *env, jclass c, jint id, jint lw, jint lh) {
     if (x->vp && lw > 0 && lh > 0 && (x->vp_w != lw || x->vp_h != lh)) { wp_viewport_set_destination(x->vp, lw, lh); x->vp_w = lw; x->vp_h = lh; }
     set_geometry(x, lw, lh);
     x->mapped = 1;
-    if (tick_win != x) { tick_win = x; if (cb_outstanding) { cb_outstanding = 0; request_tick(1); } }
     wl_display_flush(dpy);
 }
 
@@ -966,19 +887,18 @@ static jint nOpen(JNIEnv *env, jclass c) {
             wm ? xdg_wm_base_get_version(wm) : 0, subcomp ? "yes" : "no", decoman ? "yes" : "no", fsman ? "yes" : "no",
             vpman ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no", psd ? "yes" : "no");
     if (!comp || !wm || !shm) return -1;
-    if (getenv("WLWIN_TIMER_INTERVALS")) timer_intervals = atoi(getenv("WLWIN_TIMER_INTERVALS"));
-    tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    wfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    vsync_open(dpy, pres_clock == CLOCK_MONOTONIC ? pres : NULL, wfd);
     ep = epoll_create1(EPOLL_CLOEXEC);
     struct epoll_event e1 = {.events = EPOLLIN, .data.u32 = 1}, e2 = {.events = EPOLLIN, .data.u32 = 2};
     epoll_ctl(ep, EPOLL_CTL_ADD, wl_display_get_fd(dpy), &e1);
-    epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &e2);
-    for (int32_t i = 0; i < nreceivers; i++) if (receivers[i]->pending) request_tick(1); // vsync asked before the display existed
+    epoll_ctl(ep, EPOLL_CTL_ADD, wfd, &e2);
     wl_display_flush(dpy);
     opened = 1;
     return ep;
 }
 static jintArray nOutput(JNIEnv *env, jclass c) {
-    (void)c; jint v[5] = {out_w, out_h, refresh_mhz, out_scale, out_transform};
+    (void)c; jint v[5] = {out_w, out_h, vsync_refresh_mhz(), out_scale, out_transform};
     jintArray a = (*env)->NewIntArray(env, 5); (*env)->SetIntArrayRegion(env, a, 0, 5, v); return a;
 }
 
@@ -991,13 +911,16 @@ struct wl_surface *wlwin_surface(int32_t id) { struct win *w = find_win(id); ret
 
 static void nDispatch(JNIEnv *env, jclass c) {
     (void)c;
+    static int32_t shown_mhz;
     cur_env = env;
     struct epoll_event ev[2];
     int32_t n = epoll_wait(ep, ev, 2, 0);
     for (int32_t i = 0; i < n; i++) {
         if (ev[i].data.u32 == 2) {
             uint64_t x;
-            if (read(tfd, &x, sizeof x) == sizeof x) { cb_outstanding = 0; dispatch_vsync(env, 0); }
+            if (read(wfd, &x, sizeof x) != sizeof x) continue;
+            int32_t mhz = vsync_refresh_mhz();
+            if (mhz != shown_mhz) { shown_mhz = mhz; (*env)->CallStaticVoidMethod(env, winClass, midOutput); jcheck(); }
         }
     }
     while (wl_display_prepare_read(dpy) != 0) wl_display_dispatch_pending(dpy);
@@ -1010,7 +933,9 @@ static void nDispatch(JNIEnv *env, jclass c) {
 
 static jintArray nStats(JNIEnv *env, jclass c) {
     (void)c;
-    jint v[4] = {vsync_count, vsync_by_cb, vsync_by_timer, refresh_mhz};
+    int32_t st[3];
+    vsync_stats(st);
+    jint v[4] = {st[0], st[1], st[2], vsync_refresh_mhz()};
     jintArray a = (*env)->NewIntArray(env, 4);
     (*env)->SetIntArrayRegion(env, a, 0, 4, v);
     return a;
@@ -1179,7 +1104,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
     midKey = (*env)->GetStaticMethodID(env, winClass, "onKey", "(IIJ)V");
     midFocus = (*env)->GetStaticMethodID(env, winClass, "onFocus", "(IZ)V");
-    midFrameDone = (*env)->GetStaticMethodID(env, winClass, "onFrameDone", "(J)V");
     midKeymap = (*env)->GetStaticMethodID(env, winClass, "onKeymap", "()V");
     midTextInput = (*env)->GetStaticMethodID(env, winClass, "onTextInput", "(Ljava/lang/String;IILjava/lang/String;IIIIJ)V");
     midSelection = (*env)->GetStaticMethodID(env, winClass, "onSelection", "(ZZ)V");
@@ -1224,15 +1148,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nRegisterSpecial", "()I", (void *)nRegisterSpecial},
     };
     if ((*env)->RegisterNatives(env, winClass, wm_, sizeof wm_ / sizeof wm_[0])) return JNI_ERR;
-    jclass der = (*env)->FindClass(env, "android/view/DisplayEventReceiver");
-    // register first: GetMethodID initializes the class, and its <clinit> calls nativeGetDisplayEventReceiverFinalizer
-    const JNINativeMethod dm[] = {
-        {"nativeInit", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IIJ)J", (void *)dInit},
-        {"nativeGetDisplayEventReceiverFinalizer", "()J", (void *)dFinalizer},
-        {"nativeScheduleVsync", "(J)V", (void *)dSchedule},
-        {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void *)dLatest},
-    };
-    if ((*env)->RegisterNatives(env, der, dm, 4)) return JNI_ERR;
     const JNINativeMethod ptc[] = {
         {"native_init", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J", (void *)ptCatInit},
         {"native_delete", "()J", (void *)scFinalizer},
@@ -1268,17 +1183,5 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     const JNINativeMethod tpp[] = {{"nativePerfettoProducerInit", "(II)V", (void *)tpInit}};
     if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/tracing/perfetto/DataSource"), tds, 12)) return JNI_ERR;
     if ((*env)->RegisterNatives(env, (*env)->FindClass(env, "android/tracing/perfetto/Producer"), tpp, 1)) return JNI_ERR;
-    jclass ved = (*env)->FindClass(env, "android/view/DisplayEventReceiver$VsyncEventData");
-    jclass ftl = (*env)->FindClass(env, "android/view/DisplayEventReceiver$VsyncEventData$FrameTimeline");
-    midDispatchVsync = (*env)->GetMethodID(env, der, "dispatchVsync", "(JJI)V");
-    midWeakGet = (*env)->GetMethodID(env, (*env)->FindClass(env, "java/lang/ref/Reference"), "get", "()Ljava/lang/Object;");
-    fPrefIdx = (*env)->GetFieldID(env, ved, "preferredFrameTimelineIndex", "I");
-    fTlLen = (*env)->GetFieldID(env, ved, "frameTimelinesLength", "I");
-    fInterval = (*env)->GetFieldID(env, ved, "frameInterval", "J");
-    fQueued = (*env)->GetFieldID(env, ved, "numberQueuedBuffers", "I");
-    fTimelines = (*env)->GetFieldID(env, ved, "frameTimelines", "[Landroid/view/DisplayEventReceiver$VsyncEventData$FrameTimeline;");
-    fVsyncId = (*env)->GetFieldID(env, ftl, "vsyncId", "J");
-    fExpected = (*env)->GetFieldID(env, ftl, "expectedPresentationTime", "J");
-    fDeadline = (*env)->GetFieldID(env, ftl, "deadline", "J");
     return JNI_VERSION_1_6;
 }

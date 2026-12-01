@@ -1,5 +1,5 @@
 // JNI_OnLoad of libprobe_d_rt: AndroidRuntime start like probe a2's loader (callback probe.D.setSystemProperties()),
-// DisplayEventReceiver stand-ins as in a2, plus probe.Rpc natives:
+// plus probe.Rpc natives:
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
@@ -52,18 +52,6 @@ public:
         env->CallStaticVoidMethod(gProbe, env->GetStaticMethodID(gProbe, "setSystemProperties", "()V"));
         AndroidRuntime::onStarted();
     }
-};
-
-void noFree(void*) {}
-jlong dInit(JNIEnv*, jclass, jobject, jobject, jobject, jint, jint, jlong) { return 1; }
-jlong dFinalizer(JNIEnv*, jclass) { return reinterpret_cast<jlong>(&noFree); }
-void dSchedule(JNIEnv*, jclass, jlong) {}
-jobject dLatest(JNIEnv*, jclass, jlong) { return nullptr; }
-const JNINativeMethod gDisplayEventReceiver[] = {
-        {"nativeInit", "(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IIJ)J", (void*)dInit},
-        {"nativeGetDisplayEventReceiverFinalizer", "()J", (void*)dFinalizer},
-        {"nativeScheduleVsync", "(J)V", (void*)dSchedule},
-        {"nativeGetLatestVsyncEventData", "(J)Landroid/view/DisplayEventReceiver$VsyncEventData;", (void*)dLatest},
 };
 
 jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomingThreads) {
@@ -161,7 +149,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     ProbeRuntime runtime;
     runtime.onVmCreated(env);
     runtime.start("ProbeRuntime", args, false);
-    if (env->RegisterNatives(env->FindClass("android/view/DisplayEventReceiver"), gDisplayEventReceiver, 4) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, 3) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

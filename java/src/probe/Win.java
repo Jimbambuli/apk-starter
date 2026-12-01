@@ -33,7 +33,7 @@ public final class Win {
     static native void nGpuWindow(int id, int lw, int lh); // GPU path: logical size (viewport), vsync source
     static native int nSurfaceChild(int id, int parentId, int x, int y, boolean below); // SurfaceView content (SurfaceLayer)
     static native boolean nSurfaceChildSize(int id, int lw, int lh, int sx, int sy, int sw, int sh);   // false: cannot be cropped
-    static native int[] nStats();               // vsyncs, by frame callback, by fallback timer, refresh mHz
+    static native int[] nStats();               // vsyncs, frames presented, vsyncs without a frame callback (hidden), refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
     static native int nSetSelection(String text);
@@ -45,7 +45,6 @@ public final class Win {
     static native int nRegisterSpecial();
 
     static long lastFrameDone;
-    static final long[] doneTimes = new long[4096]; static int nDone;
     static final int[] KL = new int[1024];      // evdev code -> Android keycode, from /system/usr/keylayout/Generic.kl
     static final int[] MAP = new int[1024];     // the same for the Wayland keyboard: Generic.kl + "map key" lines of its kcm
     static final int KEYBOARD_ID = 0x40000002;           // InputDevice id of the Wayland keyboard (KeyCharacterMap from the xkb keymap)
@@ -151,7 +150,6 @@ public final class Win {
     }
     static void onSelection(boolean hasText, boolean own) { WlClipboard.selectionChanged(hasText, own); }
     static void onPrimary(boolean hasText, boolean own) { WindowLayer.primaryChanged(hasText, own); }
-    static void onFrameDone(long tNs) { if (nDone < doneTimes.length) doneTimes[nDone++] = tNs; }
 
     // ---- BLASTBufferQueue natives (wlwin.c nRegisterSpecial) ----
     static android.view.Surface bbqSurface(long bbq) { return WindowLayer.bbqSurface(bbq); }

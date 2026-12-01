@@ -1,0 +1,96 @@
+diff --git a/libs/gui/Android.bp b/libs/gui/Android.bp
+index 71f36a9..de36325 100644
+--- a/libs/gui/Android.bp
++++ b/libs/gui/Android.bp
+@@ -579,3 +579,65 @@ filegroup {
+     name: "libgui_syncfeatures_srcs",
+     srcs: ["SyncFeatures.cpp"],
+ }
++
++// Weg C: DisplayEventReceiver, DisplayEventDispatcher and Choreographer on the host, with the AIDL interfaces of the compositor;
++// the compositor itself is vendor/weg-c/composer
++cc_defaults {
++    name: "libgui_display_events_host_defaults",
++    defaults: ["android.hardware.graphics.common-ndk_static"],
++    cflags: [
++        "-D__INTRODUCED_IN(x)=",
++        "-Wno-enum-compare",
++        "-Wno-unused-parameter",
++    ],
++    header_libs: [
++        "jni_headers",
++        "libarect_headers",
++        "libbase_headers",
++        "libcutils_headers",
++        "libhardware_headers",
++        "libnativebase_headers",
++        "libnativedisplay_headers",
++        "libnativewindow_headers",
++        "libsystem_headers",
++    ],
++    include_dirs: [
++        "frameworks/native/include",
++        "frameworks/native/libs/gui/include",
++        "frameworks/native/libs/math/include",
++        "frameworks/native/libs/nativedisplay/include-private",
++        "frameworks/native/libs/ui/include",
++    ],
++    static_libs: [
++        "android.hardware.graphics.common@1.2",
++        "libbase",
++        "libbinder",
++        "libcutils",
++        "libgui_window_info_static",
++        "libguiflags",
++        "liblog",
++        "libsurfaceflingerflags",
++        "libui-types",
++        "libutils",
++    ],
++    stl: "libc++_static",
++}
++
++cc_library_host_static {
++    name: "libgui_display_events_host",
++    defaults: ["libgui_display_events_host_defaults"],
++    srcs: [
++        "BitTube.cpp",
++        "Choreographer.cpp",
++        "DisplayEventDispatcher.cpp",
++        "DisplayEventReceiver.cpp",
++        "LayerMetadata.cpp",
++        "VsyncEventData.cpp",
++        ":framework_native_aidl_gui",
++        ":libnativedisplay_choreographer_srcs",
++    ],
++    aidl: {
++        export_aidl_headers: true,
++        libs: ["libgui_aidl"],
++    },
++}
+diff --git a/libs/nativedisplay/Android.bp b/libs/nativedisplay/Android.bp
+index f99de75..8a6ae18 100644
+--- a/libs/nativedisplay/Android.bp
++++ b/libs/nativedisplay/Android.bp
+@@ -101,3 +101,9 @@ filegroup {
+         "surfacetexture/EGLConsumer.cpp",
+     ],
+ }
++
++// Weg C: AChoreographer on the host (frameworks/native/libs/gui)
++filegroup {
++    name: "libnativedisplay_choreographer_srcs",
++    srcs: ["AChoreographer.cpp"],
++}
+diff --git a/services/surfaceflinger/Android.bp b/services/surfaceflinger/Android.bp
+index ece1033..dd2e769 100644
+--- a/services/surfaceflinger/Android.bp
++++ b/services/surfaceflinger/Android.bp
+@@ -23,6 +23,7 @@ cc_aconfig_library {
+     name: "libsurfaceflingerflags",
+     aconfig_declarations: "surfaceflinger_flags",
+     vendor_available: true,
++    host_supported: true, // Weg C: DisplayEventDispatcher
+ }
+ 
+ cc_defaults {

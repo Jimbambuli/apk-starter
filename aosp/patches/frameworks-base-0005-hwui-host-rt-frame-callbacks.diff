@@ -1,28 +1,116 @@
+diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
+index c3319a0c5..5261b2dac 100644
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -93,6 +93,7 @@ cc_defaults {
+             include_dirs: [
+                 "external/vulkan-headers/include",
+                 "frameworks/av/media/ndk/include",
++                "frameworks/native/libs/nativedisplay/include-private", // Weg C: AChoreographer
+             ],
+             cflags: [
+                 "-Wno-unused-variable",
+diff --git a/libs/hwui/platform/host/renderthread/RenderThread.cpp b/libs/hwui/platform/host/renderthread/RenderThread.cpp
+index 5b83210f2..55c67025c 100644
 --- a/libs/hwui/platform/host/renderthread/RenderThread.cpp
 +++ b/libs/hwui/platform/host/renderthread/RenderThread.cpp
-@@ -16,9 +16,15 @@
+@@ -16,16 +16,26 @@
  
  #include "renderthread/RenderThread.h"
  
++#include <private/android/choreographer.h>
++#include <utils/Looper.h>
++#include <utils/Timers.h>
++
++#include <chrono>
++#include <limits>
++
++#include "DeviceInfo.h"
 +#include "FrameInfo.h"
++#include "Properties.h"
  #include "Readback.h"
  #include "renderstate/RenderState.h"
  #include "renderthread/VulkanManager.h"
 +#include "utils/TimeUtils.h"
-+
-+#include <utils/Timers.h>
-+
-+#include <limits>
  #ifdef HWUI_HOST_GPU
  #include <GLES2/gl2.h>
  #include <include/gpu/ganesh/GrContextOptions.h>
-@@ -34,6 +40,28 @@
+ #include <include/gpu/ganesh/gl/GrGLDirectContext.h>
+ #include <include/gpu/ganesh/gl/GrGLInterface.h>
+ 
+-#include "DeviceInfo.h"
+ #include "renderthread/EglManager.h"
+ #endif
+ 
+@@ -34,8 +44,93 @@ namespace uirenderer {
  namespace renderthread {
  
  static bool gHasRenderThreadInstance = false;
 +
-+// Weg C: the host has no AChoreographer; RenderThread-driven animations (AnimatedVectorDrawable, ripples,
-+// RenderNodeAnimator) are paced by a 16 ms timer like renderthread/RenderThread.cpp's DummyVsyncSource.
+ static JVMAttachHook gOnStartHook = nullptr;
+ 
++// Weg C: vsync and frame callbacks as renderthread/RenderThread.cpp
++void RenderThread::extendedFrameCallback(const AChoreographerFrameCallbackData* cbData,
++                                         void* data) {
++    RenderThread* rt = reinterpret_cast<RenderThread*>(data);
++    size_t preferredFrameTimelineIndex =
++            AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex(cbData);
++    AVsyncId vsyncId = AChoreographerFrameCallbackData_getFrameTimelineVsyncId(
++            cbData, preferredFrameTimelineIndex);
++    int64_t frameDeadline = AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(
++            cbData, preferredFrameTimelineIndex);
++    int64_t frameTimeNanos = AChoreographerFrameCallbackData_getFrameTimeNanos(cbData);
++    // TODO(b/193273294): Remove when shared memory in use w/ expected present time always current.
++    int64_t frameInterval = AChoreographer_getFrameInterval(rt->mChoreographer);
++    rt->frameCallback(vsyncId, frameDeadline, frameTimeNanos, frameInterval);
++}
++
++void RenderThread::frameCallback(int64_t vsyncId, int64_t frameDeadline, int64_t frameTimeNanos,
++                                 int64_t frameInterval) {
++    mVsyncRequested = false;
++    if (timeLord().vsyncReceived(frameTimeNanos, frameTimeNanos, vsyncId, frameDeadline,
++                                 frameInterval) &&
++        !mFrameCallbackTaskPending) {
++        mFrameCallbackTaskPending = true;
++
++        using SteadyClock = std::chrono::steady_clock;
++        using Nanos = std::chrono::nanoseconds;
++        using toNsecs_t = std::chrono::duration<nsecs_t, std::nano>;
++
++        const auto frameTimeTimePoint = SteadyClock::time_point(Nanos(frameTimeNanos));
++        const auto deadlineTimePoint = SteadyClock::time_point(Nanos(frameDeadline));
++
++        const auto timeUntilDeadline = deadlineTimePoint - frameTimeTimePoint;
++        const auto runAt = (frameTimeTimePoint + (timeUntilDeadline / 4));
++
++        queue().postAt(toNsecs_t(runAt.time_since_epoch()).count(),
++                       [this]() { dispatchFrameCallbacks(); });
++    }
++}
++
++void RenderThread::refreshRateCallback(int64_t vsyncPeriod, void* data) {
++    RenderThread* rt = reinterpret_cast<RenderThread*>(data);
++    DeviceInfo::get()->onRefreshRateChanged(vsyncPeriod);
++    rt->setupFrameInterval();
++}
++
++class ChoreographerSource : public VsyncSource {
++public:
++    ChoreographerSource(RenderThread* renderThread) : mRenderThread(renderThread) {}
++
++    virtual void requestNextVsync() override {
++        AChoreographer_postVsyncCallback(mRenderThread->mChoreographer,
++                                         RenderThread::extendedFrameCallback, mRenderThread);
++    }
++
++    virtual void drainPendingEvents() override {
++        AChoreographer_handlePendingEvents(mRenderThread->mChoreographer, mRenderThread);
++    }
++
++private:
++    RenderThread* mRenderThread;
++};
++
 +class DummyVsyncSource : public VsyncSource {
 +public:
 +    DummyVsyncSource(RenderThread* renderThread) : mRenderThread(renderThread) {}
@@ -35,25 +123,48 @@
 +        });
 +    }
 +
-+    // Android's dummy delivers a frame here at once; with the immediate dispatch below that renders back to back
-+    // (seen: ~530 frames/s). No event queue on the host, so nothing to drain: frames come from requestNextVsync.
-+    virtual void drainPendingEvents() override {}
++    virtual void drainPendingEvents() override {
++        mRenderThread->frameCallback(UiFrameInfoBuilder::INVALID_VSYNC_ID,
++                                     std::numeric_limits<int64_t>::max(),
++                                     systemTime(SYSTEM_TIME_MONOTONIC), 16_ms);
++    }
 +
 +private:
 +    RenderThread* mRenderThread;
 +};
- static JVMAttachHook gOnStartHook = nullptr;
- 
++
  bool RenderThread::hasInstance() {
-@@ -76,6 +104,7 @@
+     return gHasRenderThreadInstance;
+ }
+@@ -73,7 +168,27 @@ RenderThread::RenderThread()
+ 
+ RenderThread::~RenderThread() {}
+ 
++void RenderThread::initializeChoreographer() {
++    LOG_ALWAYS_FATAL_IF(mVsyncSource, "Initializing a second Choreographer?");
++
++    // Weg C: a process without the window layer has no vsync
++    mChoreographer = Properties::isolatedProcess ? nullptr : AChoreographer_create();
++    if (mChoreographer) {
++        AChoreographer_registerRefreshRateCallback(mChoreographer,
++                                                   RenderThread::refreshRateCallback, this);
++
++        // Register the FD
++        mLooper->addFd(AChoreographer_getFd(mChoreographer), 0, Looper::EVENT_INPUT,
++                       RenderThread::choreographerCallback, this);
++        mVsyncSource = new ChoreographerSource(this);
++    } else {
++        mVsyncSource = new DummyVsyncSource(this);
++    }
++}
++
  void RenderThread::initThreadLocals() {
++    setupFrameInterval();
++    initializeChoreographer();
      mRenderState = new RenderState(*this);
      mCacheManager = new CacheManager(*this);
-+    mVsyncSource = new DummyVsyncSource(this);
  #ifdef HWUI_HOST_GPU
-     mEglManager = new EglManager();
- #endif
-@@ -175,19 +204,83 @@
+@@ -175,19 +290,94 @@ bool RenderThread::threadLoop() {
      while (true) {
          waitForWork();
          processQueue();
@@ -77,18 +188,29 @@
  }
  
 -void RenderThread::postFrameCallback(IFrameCallback* callback) {}
-+// Weg C: frame callbacks as renderthread/RenderThread.cpp (vsync from DummyVsyncSource above).
-+void RenderThread::frameCallback(int64_t vsyncId, int64_t frameDeadline, int64_t frameTimeNanos,
-+                                 int64_t frameInterval) {
-+    mVsyncRequested = false;
-+    if (timeLord().vsyncReceived(frameTimeNanos, frameTimeNanos, vsyncId, frameDeadline,
-+                                 frameInterval) &&
-+        !mFrameCallbackTaskPending) {
-+        mFrameCallbackTaskPending = true;
-+        // Android posts at frameTime + (deadline - frameTime) / 4 from the Choreographer's frame timeline; the dummy
-+        // source has no deadline (INT64_MAX), so dispatch right away.
-+        queue().post([this]() { dispatchFrameCallbacks(); });
++int RenderThread::choreographerCallback(int fd, int events, void* data) {
++    if (events & (Looper::EVENT_ERROR | Looper::EVENT_HANGUP)) {
++        ALOGE("Display event receiver pipe was closed or an error occurred.  "
++              "events=0x%x",
++              events);
++        return 0;  // remove the callback
 +    }
++
++    if (!(events & Looper::EVENT_INPUT)) {
++        ALOGW("Received spurious callback for unhandled poll event.  "
++              "events=0x%x",
++              events);
++        return 1;  // keep the callback
++    }
++    RenderThread* rt = reinterpret_cast<RenderThread*>(data);
++    AChoreographer_handlePendingEvents(rt->mChoreographer, data);
++
++    return 1;
++}
++
++void RenderThread::setupFrameInterval() {
++    nsecs_t frameIntervalNanos = DeviceInfo::getVsyncPeriod();
++    mTimeLord.setFrameInterval(frameIntervalNanos);
 +}
 +
 +void RenderThread::dispatchFrameCallbacks() {
@@ -140,3 +262,87 @@
  
  sk_sp<Bitmap> RenderThread::allocateHardwareBitmap(SkBitmap& skBitmap) {
      return nullptr;
+diff --git a/libs/hwui/platform/host/thread/ThreadBase.h b/libs/hwui/platform/host/thread/ThreadBase.h
+index b4e7bd349..2f3581f8b 100644
+--- a/libs/hwui/platform/host/thread/ThreadBase.h
++++ b/libs/hwui/platform/host/thread/ThreadBase.h
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright (C) 2024 The Android Open Source Project
++ * Copyright (C) 2017 The Android Open Source Project
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -17,6 +17,7 @@
+ #ifndef HWUI_THREADBASE_H
+ #define HWUI_THREADBASE_H
+ 
++#include <utils/Looper.h>
+ #include <utils/Thread.h>
+ 
+ #include <algorithm>
+@@ -30,11 +31,17 @@ class ThreadBase : public Thread {
+     PREVENT_COPY_AND_ASSIGN(ThreadBase);
+ 
+ public:
+-    ThreadBase() : Thread(false), mQueue([this]() { mCondition.notify_all(); }, mLock) {}
++    ThreadBase()
++            : Thread(false)
++            , mLooper(new Looper(false))
++            , mQueue([this]() { mLooper->wake(); }, mLock) {}
+ 
+     WorkQueue& queue() { return mQueue; }
+ 
+-    void requestExit() { Thread::requestExit(); }
++    void requestExit() {
++        Thread::requestExit();
++        mLooper->wake();
++    }
+ 
+     void start(const char* name = "ThreadBase") { Thread::run(name); }
+ 
+@@ -44,31 +51,37 @@ public:
+ 
+ protected:
+     void waitForWork() {
+-        std::unique_lock lock{mLock};
+-        nsecs_t nextWakeup = mQueue.nextWakeup(lock);
+-        std::chrono::nanoseconds duration = std::chrono::nanoseconds::max();
++        nsecs_t nextWakeup;
++        {
++            std::unique_lock lock{mLock};
++            nextWakeup = mQueue.nextWakeup(lock);
++        }
++        int timeout = -1;
+         if (nextWakeup < std::numeric_limits<nsecs_t>::max()) {
+-            nsecs_t timeout = nextWakeup - WorkQueue::clock::now();
++            timeout = ns2ms(nextWakeup - WorkQueue::clock::now());
+             if (timeout < 0) timeout = 0;
+-            duration = std::chrono::nanoseconds(timeout);
+         }
+-        mCondition.wait_for(lock, duration);
++        int result = mLooper->pollOnce(timeout);
++        LOG_ALWAYS_FATAL_IF(result == Looper::POLL_ERROR, "RenderThread Looper POLL_ERROR!");
+     }
+ 
+     void processQueue() { mQueue.process(); }
+ 
+     virtual bool threadLoop() override {
++        Looper::setForThread(mLooper);
+         while (!exitPending()) {
+             waitForWork();
+             processQueue();
+         }
++        Looper::setForThread(nullptr);
+         return false;
+     }
+ 
++    sp<Looper> mLooper;
++
+ private:
+     WorkQueue mQueue;
+     std::mutex mLock;
+-    std::condition_variable mCondition;
+ };
+ 
+ }  // namespace android::uirenderer

@@ -18,7 +18,7 @@ public final class Gpu {
             System.loadLibrary("wegc_gpu"); loaded = true;
             // eglSwapInterval 0 (hwui's own switch): with interval 1 Mesa's eglSwapBuffers waits for the Wayland frame
             // callback, which never comes for a hidden surface (popup_done) -> RenderThread and then the UI thread hang
-            // (demo: second menu). Frames are paced by Choreographer (vsync from the window layer's frame callbacks).
+            // (demo: second menu). Frames are paced by Choreographer (vsync.c).
             try { java.lang.reflect.Method m = android.graphics.HardwareRenderer.class.getDeclaredMethod("disableVsync");
                   m.setAccessible(true); m.invoke(null); }
             catch (ReflectiveOperationException e) { throw new RuntimeException(e); }

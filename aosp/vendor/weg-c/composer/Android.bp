@@ -1,0 +1,7 @@
+// The compositor as libgui sees it (whole in the host libandroid_runtime), under AOSP's DisplayEventReceiver and Choreographer.
+cc_library_host_static {
+    name: "libwegc_composer",
+    srcs: ["Composer.cpp"],
+    defaults: ["libgui_display_events_host_defaults"],
+    static_libs: ["libgui_display_events_host"],
+}
