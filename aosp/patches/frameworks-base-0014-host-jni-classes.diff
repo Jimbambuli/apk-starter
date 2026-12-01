@@ -1,5 +1,5 @@
 diff --git a/core/jni/Android.bp b/core/jni/Android.bp
-index 0b21755a5..0ae1700db 100644
+index 733c83265..0e8bbf5c8 100644
 --- a/core/jni/Android.bp
 +++ b/core/jni/Android.bp
 @@ -438,6 +438,10 @@ cc_defaults_for_libandroid_runtime {
@@ -13,7 +13,7 @@ index 0b21755a5..0ae1700db 100644
              ],
              srcs: [
                  "platform/host/HostRuntime.cpp",
-@@ -464,6 +468,26 @@ cc_defaults_for_libandroid_runtime {
+@@ -463,6 +467,26 @@ cc_defaults_for_libandroid_runtime {
                  "android_opengl_EGL14.cpp",
                  "android_opengl_EGL15.cpp",
                  "android_opengl_EGLExt.cpp",
@@ -40,9 +40,9 @@ index 0b21755a5..0ae1700db 100644
              ],
              // Weg C: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/weg-c/gl)
              shared_libs: ["libwegc_gl"],
-@@ -473,8 +497,24 @@ cc_defaults_for_libandroid_runtime {
+@@ -471,8 +495,24 @@ cc_defaults_for_libandroid_runtime {
+                 "frameworks/native/libs/math/include",
                  "frameworks/native/libs/nativebase/include",
-                 "frameworks/native/libs/nativedisplay/include", // Weg C: SurfaceTexture
                  "frameworks/native/libs/nativewindow/include",
 +                // Weg C: headers of device libraries (Debug, Process; platform/host/device_services_host.cpp)
 +                "frameworks/base/core/jni/platform/host/include",
@@ -80,7 +80,7 @@ index 8d91e6354..4e5c83b3b 100644
  
  namespace android {
 diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
-index 81cfd8a80..99ed5f170 100644
+index e8b2b5f1f..b560edf31 100644
 --- a/core/jni/platform/host/HostRuntime.cpp
 +++ b/core/jni/platform/host/HostRuntime.cpp
 @@ -87,6 +87,10 @@ extern int register_android_opengl_jni_GLES32(JNIEnv* env);
@@ -94,7 +94,7 @@ index 81cfd8a80..99ed5f170 100644
  
  namespace android {
  
-@@ -121,6 +125,20 @@ extern int register_android_graphics_SurfaceTexture(JNIEnv* env);
+@@ -118,6 +122,20 @@ extern int register_android_view_Surface(JNIEnv* env);
  extern int register_android_view_ThreadedRenderer(JNIEnv* env);
  extern int register_android_graphics_HardwareBufferRenderer(JNIEnv* env);
  extern int register_android_view_VelocityTracker(JNIEnv* env);
@@ -115,7 +115,7 @@ index 81cfd8a80..99ed5f170 100644
  extern int register_com_android_internal_util_VirtualRefBasePtr(JNIEnv* env);
  
  #define REG_JNI(name) \
-@@ -186,6 +204,23 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -180,6 +198,23 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.view.VelocityTracker", REG_JNI(register_android_view_VelocityTracker)},
          {"com.android.internal.util.VirtualRefBasePtr",
           REG_JNI(register_com_android_internal_util_VirtualRefBasePtr)},
@@ -139,7 +139,7 @@ index 81cfd8a80..99ed5f170 100644
          {"libcore.util.NativeAllocationRegistry",
           REG_JNI(register_libcore_util_NativeAllocationRegistry)},
  };
-@@ -479,6 +514,18 @@ public:
+@@ -473,6 +508,18 @@ public:
      }
  };
  
@@ -256,26 +256,24 @@ index 000000000..0c5309cd7
 +#endif
 +extern int androidSetThreadPriority(pid_t tid, int prio);
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
-index 8426e17d9..ac36b167c 100644
+index bd3247db6..04b77d0a0 100644
 --- a/libs/hwui/Android.bp
 +++ b/libs/hwui/Android.bp
-@@ -490,7 +490,10 @@ cc_defaults {
+@@ -491,6 +491,9 @@ cc_defaults {
              srcs: ["platform/darwin/utils/SharedLib.cpp"],
          },
          host: {
--            srcs: ["jni/android_graphics_TextureLayer.cpp"], // Weg C: TextureView
 +            srcs: [
-+                "jni/android_graphics_TextureLayer.cpp", // Weg C: TextureView
-+                "jni/pdf/PdfDocument.cpp", // ... SkPDF
++                "jni/pdf/PdfDocument.cpp", // Weg C: SkPDF
 +            ],
              cflags: [
                  "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: see core/jni/Android.bp
                  "-Wno-unused-const-variable",
 diff --git a/libs/hwui/apex/LayoutlibLoader.cpp b/libs/hwui/apex/LayoutlibLoader.cpp
-index 39c610a32..21553a178 100644
+index 540a13bfc..f9b4fd5d2 100644
 --- a/libs/hwui/apex/LayoutlibLoader.cpp
 +++ b/libs/hwui/apex/LayoutlibLoader.cpp
-@@ -79,6 +79,7 @@ extern int register_android_graphics_text_MeasuredText(JNIEnv* env);
+@@ -77,6 +77,7 @@ extern int register_android_graphics_text_MeasuredText(JNIEnv* env);
  extern int register_android_graphics_text_TextShaper(JNIEnv* env);
  extern int register_android_graphics_text_GraphemeBreak(JNIEnv* env);
  
@@ -283,7 +281,7 @@ index 39c610a32..21553a178 100644
  extern int register_android_util_PathParser(JNIEnv* env);
  extern int register_android_view_DisplayListCanvas(JNIEnv* env);
  extern int register_android_view_RenderNode(JNIEnv* env);
-@@ -156,6 +157,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+@@ -153,6 +154,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
          {"android.graphics.text.TextRunShaper", REG_JNI(register_android_graphics_text_TextShaper)},
          {"android.graphics.text.GraphemeBreak",
           REG_JNI(register_android_graphics_text_GraphemeBreak)},

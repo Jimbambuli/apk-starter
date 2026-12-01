@@ -1,0 +1,53 @@
+diff --git a/Android.bp b/Android.bp
+index 92c4633..9023957 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -2335,6 +2335,9 @@ cc_library_static {
+           "src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp", // Weg C: Ganesh GL on the host
+           "src/sksl/codegen/SkSLWGSLCodeGenerator.cpp", // Weg C: Ganesh GL on the host
+           "src/gpu/android/AHardwareBufferUtils.cpp", // Weg C: TextureView on the host
++          "src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp", // Weg C: ... hardware buffers
++          "src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp", // Weg C
++          "src/image/SkImage_AndroidFactories.cpp", // Weg C
+           "src/gpu/ganesh/GrAHardwareBufferUtils.cpp", // Weg C: TextureView on the host
+           "src/gpu/ganesh/gl/AHardwareBufferGL.cpp", // Weg C: TextureView on the host
+           "src/text/gpu/DistanceFieldAdjustTable.cpp", // Weg C: Ganesh GL on the host
+diff --git a/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp b/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
+index 073a281..e355a1e 100644
+--- a/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
++++ b/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "src/gpu/ganesh/GrAHardwareBufferImageGenerator.h"
+ 
+diff --git a/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp b/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
+index ba630e5..39de0bb 100644
+--- a/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
++++ b/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "include/android/AHardwareBufferUtils.h"
+ #include "include/android/GrAHardwareBufferUtils.h"
+diff --git a/src/image/SkImage_AndroidFactories.cpp b/src/image/SkImage_AndroidFactories.cpp
+index 57d7173..1eb4824 100644
+--- a/src/image/SkImage_AndroidFactories.cpp
++++ b/src/image/SkImage_AndroidFactories.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "include/android/SkImageAndroid.h"
+ 

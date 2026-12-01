@@ -5,7 +5,7 @@
 //   the ANativeWindow of a BufferQueue (SurfaceTexture, ImageReader) as EGL window, and pbuffers (Mesa's Wayland platform
 //   has none): a wl_egl_window on a wl_surface without a role, so nothing is shown; eglSwapBuffers copies framebuffer 0
 //   into a buffer of the queue (Mesa swaps only to make the framebuffer larger)
-//   EGL_NATIVE_BUFFER_ANDROID: the dmabuf in the buffer's handle (frameworks/base/libs/hostgraphics/GraphicBuffer.cpp)
+//   EGL_NATIVE_BUFFER_ANDROID: the dmabuf in the buffer's handle (vendor/weg-c/gralloc)
 #define EGL_EGLEXT_PROTOTYPES
 #define GL_GLEXT_PROTOTYPES
 #include <EGL/egl.h>
@@ -15,10 +15,9 @@
 #include <GLES/gl.h>
 #include <cutils/native_handle.h>
 #include <dlfcn.h>
-#include <linux/types.h>
+#include <hardware/gralloc.h>
 #include <poll.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <unistd.h>
 #include <atomic>
 #include <map>
@@ -27,14 +26,7 @@
 #include <vector>
 #include <system/window.h>
 
-// linux/dma-buf.h, which the host toolchain's headers lack
-struct dma_buf_sync { __u64 flags; };
-#define DMA_BUF_SYNC_READ (1 << 0)
-#define DMA_BUF_SYNC_WRITE (2 << 0)
-#define DMA_BUF_SYNC_RW (DMA_BUF_SYNC_READ | DMA_BUF_SYNC_WRITE)
-#define DMA_BUF_SYNC_START (0 << 2)
-#define DMA_BUF_SYNC_END (1 << 2)
-#define DMA_BUF_IOCTL_SYNC _IOW('b', 0, struct dma_buf_sync)
+#include "wegc_gralloc.h"
 
 void* wegc_gl_sym(const char* name);
 #define REAL(name) static auto real = reinterpret_cast<decltype(&name)>(wegc_gl_sym(#name))
@@ -48,6 +40,12 @@ static void* wlwin(const char* name) {
 static void* wlwin_display() {
     auto display = reinterpret_cast<void* (*)()>(wlwin("wlwin_display"));
     return display ? display() : nullptr;
+}
+
+// of the host libandroid_runtime (vendor/weg-c/gpu), which has the buffers
+static void* runtime(const char* name) {
+    void* lib = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
+    return lib ? dlsym(lib, name) : nullptr;
 }
 
 static ANativeWindow* window_of(void* win) {
@@ -121,7 +119,7 @@ struct WlEglWindow {   // wayland-egl-backend.h, version 3
     void (*destroy_window_callback)(void*);
     void* surface;
 };
-struct Shown { void* surface; EGLint interval = 1; };
+struct Shown { void* surface; ANativeWindow* window = nullptr; EGLint interval = 1; };
 std::mutex sShownMu;
 std::map<EGLSurface, Shown> sShown;
 // Before a frame: the swap interval. Mesa's is 0 (it would wait for the compositor's frame callback, which a hidden window does
@@ -190,6 +188,11 @@ void set_current(Offscreen* o) {
     if (old && --old->current == 0 && old->destroyed) free_offscreen(old);
 }
 
+// the size of the next buffer: the producer's (native_window_set_buffers_dimensions) or the consumer's
+void next_size(ANativeWindow* window, EGLint* w, EGLint* h) {
+    static auto size = reinterpret_cast<void (*)(ANativeWindow*, int*, int*)>(runtime("wegc_window_size"));
+    if (size) size(window, w, h);
+}
 EGLSurface create_offscreen(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, EGLint width, EGLint height,
                             const EGLint* attribs) {
     auto surface = reinterpret_cast<void* (*)()>(wlwin("wlwin_offscreen_surface"));
@@ -218,9 +221,15 @@ EGLSurface create_offscreen(EGLDisplay dpy, EGLConfig config, ANativeWindow* win
 // Android's libEGL: the window of a BufferQueue; a released SurfaceTexture is no valid window
 EGLSurface create_producer(EGLDisplay dpy, EGLConfig config, ANativeWindow* window, const EGLint* attribs) {
     if (native_window_api_connect(window, NATIVE_WINDOW_API_EGL) != 0) return fail(EGL_BAD_NATIVE_WINDOW), EGL_NO_SURFACE;
+    // as Android's libEGL: the format of the config; a consumer that reads with the CPU gets memory, not the GPU's
+    EGLint alpha = 0;
+    eglGetConfigAttrib(dpy, config, EGL_ALPHA_SIZE, &alpha);
+    native_window_set_buffers_format(window, alpha > 0 ? HAL_PIXEL_FORMAT_RGBA_8888 : HAL_PIXEL_FORMAT_RGBX_8888);
+    uint64_t usage = 0;
+    native_window_get_consumer_usage(window, &usage);
+    native_window_set_usage(window, usage & GRALLOC_USAGE_SW_READ_MASK ? GRALLOC_USAGE_SW_WRITE_OFTEN : GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE);
     int w = 0, h = 0;
-    window->query(window, NATIVE_WINDOW_WIDTH, &w);
-    window->query(window, NATIVE_WINDOW_HEIGHT, &h);
+    next_size(window, &w, &h);
     EGLSurface s = create_offscreen(dpy, config, window, w, h, attribs);
     if (s == EGL_NO_SURFACE) native_window_api_disconnect(window, NATIVE_WINDOW_API_EGL);
     return s;
@@ -319,12 +328,13 @@ void read_pixels(Offscreen* o, ANativeWindowBuffer* b, bool es3) {
     int w = o->width < b->width ? o->width : b->width, h = o->height < b->height ? o->height : b->height;
     std::vector<uint32_t> rows(static_cast<size_t>(w) * h);
     glReadPixels(0, o->height - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rows.data());
-    dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
-    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
-    auto* px = static_cast<uint32_t*>(b->reserved[0]);
-    for (int y = 0; y < h; y++) memcpy(px + static_cast<size_t>(y) * b->stride, &rows[static_cast<size_t>(h - 1 - y) * w], w * 4ull);
-    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-    if (b->handle) ioctl(b->handle->data[0], DMA_BUF_IOCTL_SYNC, &sync);
+    static auto lock = reinterpret_cast<int (*)(ANativeWindowBuffer*, uint64_t, void**)>(runtime("wegc_buffer_lock"));
+    static auto unlock = reinterpret_cast<void (*)(ANativeWindowBuffer*)>(runtime("wegc_buffer_unlock"));
+    void* px = nullptr;
+    if (!lock || lock(b, GRALLOC_USAGE_SW_WRITE_OFTEN, &px) != 0) return;
+    for (int y = 0; y < h; y++)
+        memcpy(static_cast<uint32_t*>(px) + static_cast<size_t>(y) * b->stride, &rows[static_cast<size_t>(h - 1 - y) * w], w * 4ull);
+    unlock(b);
 }
 
 // the size the consumer (or the producer, native_window_set_buffers_dimensions) wants for the next buffer. Mesa keeps its
@@ -333,8 +343,7 @@ void read_pixels(Offscreen* o, ANativeWindowBuffer* b, bool es3) {
 void update_size(Offscreen* o) {
     if (o != sCurrent || !o->window) return;
     int w = o->width, h = o->height;
-    o->window->query(o->window, NATIVE_WINDOW_WIDTH, &w);
-    o->window->query(o->window, NATIVE_WINDOW_HEIGHT, &h);
+    next_size(o->window, &w, &h);
     if (w <= 0 || h <= 0) return;
     o->width = w;
     o->height = h;
@@ -373,7 +382,8 @@ EGLBoolean swap(Offscreen* o) {
         Bindings saved(es3);
         glDisable(GL_SCISSOR_TEST);
         fence = -1;
-        if (es3 && b->handle) fence = blit(o, b);
+        const wegc_buffer* buffer = wegc_buffer_of(b->handle);
+        if (es3 && buffer && buffer->dmabuf) fence = blit(o, b);
         else read_pixels(o, b, es3);
     }
     if (w->queueBuffer(w, b, fence) != 0) return fail(EGL_BAD_NATIVE_WINDOW);
@@ -382,19 +392,48 @@ EGLBoolean swap(Offscreen* o) {
 }
 bool emulates_pbuffers() { return wlwin_display() != nullptr; }
 
-// EGL_NATIVE_BUFFER_ANDROID as a dmabuf import
-template <typename T> bool dmabuf_attribs(EGLClientBuffer buffer, T out[]) {
+// EGL_NATIVE_BUFFER_ANDROID as a dmabuf import; with EGL_PROTECTED_CONTENT_EXT: there are no such buffers
+template <typename T> bool dmabuf_attribs(EGLClientBuffer buffer, const T* in, T out[]) {
     auto* b = reinterpret_cast<ANativeWindowBuffer*>(buffer);
-    if (!b || b->common.magic != ANDROID_NATIVE_BUFFER_MAGIC || !b->handle || b->handle->numFds < 1) return false;
-    const T a[] = {EGL_WIDTH, static_cast<T>(b->width), EGL_HEIGHT, static_cast<T>(b->height),
-                   EGL_LINUX_DRM_FOURCC_EXT, 0x34324241 /* ABGR8888 */, EGL_DMA_BUF_PLANE0_FD_EXT, b->handle->data[0],
-                   EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0, EGL_DMA_BUF_PLANE0_PITCH_EXT, static_cast<T>(b->stride * 4),
-                   EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, 0 /* linear */, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, 0, EGL_NONE};
-    memcpy(out, a, sizeof a);
+    if (!b || b->common.magic != ANDROID_NATIVE_BUFFER_MAGIC) return false;
+    const wegc_buffer* w = wegc_buffer_of(b->handle);
+    if (!w || !w->dmabuf || !w->fourcc) return false;
+    for (; in && *in != EGL_NONE; in += 2)
+        if (*in == EGL_PROTECTED_CONTENT_EXT && in[1] == EGL_TRUE) return false;
+    auto put = [&out](T a, T v) { *out++ = a; *out++ = v; };
+    put(EGL_WIDTH, static_cast<T>(w->width));
+    put(EGL_HEIGHT, static_cast<T>(w->height));
+    put(EGL_LINUX_DRM_FOURCC_EXT, static_cast<T>(w->fourcc));
+    static constexpr T kPlane[3][5] = {
+            {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
+            {EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT},
+            {EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT}};
+    for (uint32_t i = 0; i < w->planes; i++) {
+        put(kPlane[i][0], wegc_buffer_fd(b->handle));
+        put(kPlane[i][1], static_cast<T>(w->offset[i]));
+        put(kPlane[i][2], static_cast<T>(w->pitch[i]));
+        put(kPlane[i][3], 0);   // linear
+        put(kPlane[i][4], 0);
+    }
+    *out = EGL_NONE;
     return true;
 }
 } // namespace
 
+// the window layer's wl_egl_window: as Android's libEGL, the window is connected to one API and one surface
+template <typename F> static EGLSurface create_shown(void* win, void* eglWindow, F real) {
+    ANativeWindow* w = window_of(win);
+    if (w && native_window_api_connect(w, NATIVE_WINDOW_API_EGL) != 0) return fail(EGL_BAD_ALLOC), EGL_NO_SURFACE;
+    EGLSurface surface = real();
+    if (surface == EGL_NO_SURFACE) {
+        if (w) native_window_api_disconnect(w, NATIVE_WINDOW_API_EGL);
+        return surface;
+    }
+    if (w) w->common.incRef(&w->common);
+    std::lock_guard<std::mutex> l(sShownMu);
+    sShown[surface] = {static_cast<WlEglWindow*>(eglWindow)->surface, w};
+    return surface;
+}
 extern "C" {
 EGLint eglGetError(void) {
     REAL(eglGetError);
@@ -402,28 +441,24 @@ EGLint eglGetError(void) {
     sError = EGL_SUCCESS;
     return e != EGL_SUCCESS ? e : real();
 }
-static EGLSurface shown(EGLSurface surface, void* eglWindow) {
-    if (surface != EGL_NO_SURFACE) { std::lock_guard<std::mutex> l(sShownMu); sShown[surface] = {static_cast<WlEglWindow*>(eglWindow)->surface}; }
-    return surface;
-}
 EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint* attribs) {
     REAL(eglCreateWindowSurface);
     void* w = reinterpret_cast<void*>(win);
     void* native = native_of(w);
     if (native == w && window_of(w)) return create_producer(dpy, config, window_of(w), attribs);
-    return shown(real(dpy, config, reinterpret_cast<EGLNativeWindowType>(native), attribs), native);
+    return create_shown(w, native, [&] { return real(dpy, config, reinterpret_cast<EGLNativeWindowType>(native), attribs); });
 }
 EGLSurface eglCreatePlatformWindowSurface(EGLDisplay dpy, EGLConfig config, void* win, const EGLAttrib* attribs) {
     REAL(eglCreatePlatformWindowSurface);
     void* native = native_of(win);
     if (native == win && window_of(win)) return create_producer(dpy, config, window_of(win), nullptr);
-    return shown(real(dpy, config, native, attribs), native);
+    return create_shown(win, native, [&] { return real(dpy, config, native, attribs); });
 }
 EGLSurface eglCreatePlatformWindowSurfaceEXT(EGLDisplay dpy, EGLConfig config, void* win, const EGLint* attribs) {
     REAL(eglCreatePlatformWindowSurfaceEXT);
     void* native = native_of(win);
     if (native == win && window_of(win)) return create_producer(dpy, config, window_of(win), attribs);
-    return shown(real(dpy, config, native, attribs), native);
+    return create_shown(win, native, [&] { return real(dpy, config, native, attribs); });
 }
 EGLSurface eglCreatePbufferSurface(EGLDisplay dpy, EGLConfig config, const EGLint* attribs) {
     REAL(eglCreatePbufferSurface);
@@ -452,9 +487,26 @@ EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint attribute
     if (r && attribute == EGL_SURFACE_TYPE && (*value & EGL_WINDOW_BIT) && emulates_pbuffers()) *value |= EGL_PBUFFER_BIT;
     return r;
 }
+// as Android's libEGL: a hint for it, which drivers refuse
+EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share, const EGLint* attribs) {
+    REAL(eglCreateContext);
+    std::vector<EGLint> a;
+    for (; attribs && *attribs != EGL_NONE; attribs += 2)
+        if (*attribs != EGL_TELEMETRY_HINT_ANDROID) a.insert(a.end(), {attribs[0], attribs[1]});
+    a.push_back(EGL_NONE);
+    return real(dpy, config, share, a.data());
+}
 EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface) {
     REAL(eglDestroySurface);
-    { std::lock_guard<std::mutex> l(sShownMu); sShown.erase(surface); }
+    ANativeWindow* window = nullptr;
+    {
+        std::lock_guard<std::mutex> l(sShownMu);
+        auto i = sShown.find(surface);
+        if (i != sShown.end()) {
+            window = i->second.window;
+            sShown.erase(i);
+        }
+    }
     Offscreen* o = find(surface);
     if (o) {
         std::lock_guard<std::mutex> l(sOffMu);
@@ -465,6 +517,10 @@ EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface) {
         std::lock_guard<std::mutex> l(sOffMu);
         o->destroyed = true;
         if (o->current == 0) free_offscreen(o);
+    }
+    if (window) {
+        native_window_api_disconnect(window, NATIVE_WINDOW_API_EGL);
+        window->common.decRef(&window->common);
     }
     return r;
 }
@@ -540,20 +596,21 @@ EGLBoolean eglPresentationTimeANDROID(EGLDisplay, EGLSurface surface, EGLnsecsAN
     return EGL_TRUE;
 }
 EGLClientBuffer eglGetNativeClientBufferANDROID(const AHardwareBuffer* buffer) {
-    return reinterpret_cast<EGLClientBuffer>(const_cast<AHardwareBuffer*>(buffer));   // hostgraphics: the ANativeWindowBuffer
+    static auto of = reinterpret_cast<ANativeWindowBuffer* (*)(const AHardwareBuffer*)>(runtime("wegc_native_buffer"));
+    return buffer && of ? reinterpret_cast<EGLClientBuffer>(of(buffer)) : (fail(EGL_BAD_PARAMETER), nullptr);
 }
 EGLImage eglCreateImage(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLAttrib* attribs) {
     REAL(eglCreateImage);
     if (target != EGL_NATIVE_BUFFER_ANDROID) return real(dpy, ctx, target, buffer, attribs);
-    EGLAttrib a[20];
-    if (!dmabuf_attribs(buffer, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE;
+    EGLAttrib a[40];
+    if (!dmabuf_attribs(buffer, attribs, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE;
     return real(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, a);
 }
 EGLImageKHR eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLint* attribs) {
     REAL(eglCreateImageKHR);
     if (target != EGL_NATIVE_BUFFER_ANDROID) return real(dpy, ctx, target, buffer, attribs);
-    EGLint a[20];
-    if (!dmabuf_attribs(buffer, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE_KHR;
+    EGLint a[40];
+    if (!dmabuf_attribs(buffer, attribs, a)) return fail(EGL_BAD_PARAMETER), EGL_NO_IMAGE_KHR;
     return real(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, a);
 }
 const char* eglQueryString(EGLDisplay dpy, EGLint name) {
@@ -574,7 +631,7 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
 #define OWN(f) {#f, reinterpret_cast<__eglMustCastToProperFunctionPointerType>(f)}
     static const struct { const char* name; __eglMustCastToProperFunctionPointerType f; } own[] = {
         OWN(eglGetDisplay), OWN(eglInitialize), OWN(eglTerminate), OWN(eglGetError), OWN(eglCreateWindowSurface),
-        OWN(eglCreatePlatformWindowSurface), OWN(eglCreatePlatformWindowSurfaceEXT), OWN(eglCreatePbufferSurface),
+        OWN(eglCreatePlatformWindowSurface), OWN(eglCreatePlatformWindowSurfaceEXT), OWN(eglCreatePbufferSurface), OWN(eglCreateContext),
         OWN(eglChooseConfig), OWN(eglGetConfigAttrib), OWN(eglDestroySurface), OWN(eglMakeCurrent), OWN(eglReleaseThread),
         OWN(eglQuerySurface), OWN(eglSwapInterval), OWN(eglSwapBuffers), OWN(eglSwapBuffersWithDamageKHR), OWN(eglSwapBuffersWithDamageEXT),
         OWN(eglSetDamageRegionKHR), OWN(eglPresentationTimeANDROID), OWN(eglGetNativeClientBufferANDROID), OWN(eglCreateImage), OWN(eglCreateImageKHR),
@@ -584,6 +641,15 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
     for (auto& o : own)
         if (name && !strcmp(name, o.name)) return o.f;
     return real(name);
+}
+}
+
+void eglBeginFrame(EGLDisplay, EGLSurface) {}   // hwui (C++ linkage in its header)
+namespace android {   // private/EGL/display.h: the tests' count of initialisations
+EGLint egl_get_init_count(EGLDisplay dpy) {
+    std::lock_guard<std::mutex> l(sInitMu);
+    auto i = sInitCount.find(dpy);
+    return i == sInitCount.end() ? 0 : i->second;
 }
 }
 

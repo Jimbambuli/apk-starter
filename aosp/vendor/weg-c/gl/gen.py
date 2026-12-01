@@ -13,7 +13,7 @@ files = [('EGL', 'EGL/egl.h'), ('EGL', 'EGL/eglext.h'), ('GL', 'GLES3/gl32.h'), 
          ('GL1', 'GLES/gl.h'), ('GL1', 'GLES/glext.h')]
 # written by hand in android_window.cpp (Android native windows and buffers, surfaces of a BufferQueue, pbuffers, the
 # default display on the window layer's display, reference-counted eglInitialize/eglTerminate)
-own = {'eglGetDisplay', 'eglCreateWindowSurface', 'eglCreatePlatformWindowSurface', 'eglCreatePlatformWindowSurfaceEXT',
+own = {'eglGetDisplay', 'eglCreateContext', 'eglCreateWindowSurface', 'eglCreatePlatformWindowSurface', 'eglCreatePlatformWindowSurfaceEXT',
        'eglInitialize', 'eglTerminate', 'eglGetProcAddress', 'eglQueryString', 'eglGetError', 'eglChooseConfig',
        'eglGetConfigAttrib', 'eglCreatePbufferSurface', 'eglDestroySurface', 'eglMakeCurrent', 'eglReleaseThread',
        'eglQuerySurface', 'eglSwapInterval', 'eglSwapBuffers', 'eglSwapBuffersWithDamageKHR', 'eglSwapBuffersWithDamageEXT',

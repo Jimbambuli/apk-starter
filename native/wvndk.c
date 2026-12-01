@@ -239,18 +239,6 @@ _Bool AMediaCrypto_requiresSecureDecoderComponent(const char *mime) { return 0; 
 void *AMediaCrypto_new(const uint8_t *uuid, const void *init, size_t size) { return NULL; }
 void AMediaCrypto_delete(void *crypto) {}
 
-/* Graphic buffers for native code, as long as there is no gralloc (libnativewindow, libmediandk): none can be made, so there is never
- * one to work on. What an app does with such an error is its business; a call must not end it. */
-#define NO_BUFFER(n) int n(void) { return -ENODEV; }
-NO_BUFFER(AHardwareBuffer_allocate) NO_BUFFER(AHardwareBuffer_lock) NO_BUFFER(AHardwareBuffer_lockPlanes) NO_BUFFER(AHardwareBuffer_lockAndGetInfo)
-NO_BUFFER(AHardwareBuffer_unlock) NO_BUFFER(AHardwareBuffer_sendHandleToUnixSocket) NO_BUFFER(AHardwareBuffer_recvHandleFromUnixSocket)
-NO_BUFFER(AHardwareBuffer_getId)
-int AHardwareBuffer_isSupported(const void *desc) { return 0; }
-void *AHardwareBuffer_fromHardwareBuffer(JNIEnv *e, jobject hb) { return NULL; }
-jobject AHardwareBuffer_toHardwareBuffer(JNIEnv *e, void *hb) { return NULL; }
-int AImageReader_new(int32_t w, int32_t h, int32_t format, int32_t images, void **reader) { *reader = NULL; return -10002 /* AMEDIA_ERROR_UNSUPPORTED */; }
-int AImageReader_newWithUsage(int32_t w, int32_t h, int32_t format, uint64_t usage, int32_t images, void **reader) { *reader = NULL; return -10002; }
-
 /* System properties for bionic code: libc_bio keeps them in-process and only knows what the host side publishes
  * (btl_system_property_set, as ATL's SystemProperties does). On a device init loads build.prop for every process;
  * here the same file (/system/build.prop of our sysroot), limited to what native code asks for (libc_bio holds 64):

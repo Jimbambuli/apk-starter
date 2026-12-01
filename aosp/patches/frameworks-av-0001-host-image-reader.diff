@@ -1,0 +1,33 @@
+diff --git a/media/ndk/Android.bp b/media/ndk/Android.bp
+index b3a2276..714cc91 100644
+--- a/media/ndk/Android.bp
++++ b/media/ndk/Android.bp
+@@ -275,3 +275,28 @@ cc_library_static {
+         "com.android.media.swcodec",
+     ],
+ }
++
++// Weg C: AImage and AImageReader for the host libandroid_runtime (libgui is there)
++cc_library_host_static {
++    name: "libmediandk_image_host",
++    defaults: ["libgui_host_defaults"],
++    srcs: [
++        "NdkImage.cpp",
++        "NdkImageReader.cpp",
++    ],
++    include_dirs: [
++        "frameworks/av/media/module/foundation/include",
++        "frameworks/base/core/jni",
++        "system/media/camera/include",
++    ],
++    local_include_dirs: [
++        "include",
++        "include_platform",
++    ],
++    cflags: ["-DEXPORT=__attribute__((visibility(\"default\")))"],
++    static_libs: [
++        "libgrallocusage",
++        "libgui_host",
++        "libstagefright_foundation",
++    ],
++}
