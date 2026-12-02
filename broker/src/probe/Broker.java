@@ -26,6 +26,21 @@ final class Broker {
      * service(). A supplier that gives null: the desktop does not have it, "no such service".
      */
     static final Map<String, java.util.function.Supplier<IBinder>> LAZY = new ConcurrentHashMap<>();
+    /** A module whose binder every app takes when it starts, without calling it (bindApplication: TrafficStats.init takes
+     *  netstats): it stands for the module and makes it on the first call. */
+    static final class OnCall extends Binder {
+        private final String name;
+        private final java.util.function.Supplier<IBinder> make;
+        private IBinder made;
+        OnCall(String name, String descriptor, java.util.function.Supplier<IBinder> make) { super(descriptor); this.name = name; this.make = make; }
+        private synchronized IBinder made() {
+            if (made == null) { made = make.get(); D.log("broker: service " + name + " created"); }
+            return made;
+        }
+        @Override protected boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            return made().transact(code, d, r, f);
+        }
+    }
     static IBinder service(String n) {
         IBinder b = SERVICES.get(n);
         java.util.function.Supplier<IBinder> s = b == null ? LAZY.get(n) : null;
@@ -345,7 +360,7 @@ final class Broker {
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
         LAZY.put("batterystats", Services.BatteryStats::new);
         LAZY.put("connectivity", Connectivity::new);
-        LAZY.put("netstats", NetStats::new);
+        SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
         LAZY.put("pac_proxy", PacProxy::new);
         LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
