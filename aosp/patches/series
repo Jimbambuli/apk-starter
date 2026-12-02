@@ -19,7 +19,6 @@ art art-0002-thread-niceness-within-rlimit.diff
 art art-0003-host-native-bridge-registernatives.diff
 system/tools/aidl system-tools-aidl-0001-java-rpc-proxies.diff
 build/soong build-soong-0001-java-aidl-rpc.diff
-system/core system-core-0001-thread-priority-within-rlimit.diff
 art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff
 external/skia external-skia-0002-host-ahardwarebuffer.diff
