@@ -177,3 +177,31 @@ android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromS
 
 [shell permission identity (UiAutomation) is not there yet: BIND_IMS_SERVICE for the RTP notices (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testSetOnRtpRxNoticeListenerWithPermission
+
+[ContextTest: the shell's identity and commands (adoptShellPermissionIdentity, runShellCommand, package com.android.shell) are not there yet (CTS groundwork round)]
+android.content.cts.ContextTest#testRegisterReceiverForAllUsers
+android.content.cts.ContextTest#testCreatePackageContext
+android.content.cts.ContextTest#testCreatePackageContextAsUser
+android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndAllowedAppOp
+android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndDefaultAppOp
+android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndErroredAppOp
+android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp
+android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp_NotGranted
+android.content.cts.ContextTest#testStartInstrumentation
+android.content.cts.ContextTest#testRegisterReceiver_exported_broadcastReceived
+android.content.cts.ContextTest#testRegisterReceiver_exportedUnaudited_broadcastReceived
+
+[ContextTest: the helper apps of the module (its IPC service, the content URI test service) are not installed by broker/ctstest.sh]
+android.content.cts.ContextTest#testCheckCallingOrSelfPermission_ipc
+android.content.cts.ContextTest#testCheckCallingPermission_ipc
+android.content.cts.ContextTest#testEnforceCallingOrSelfPermission_ipc
+android.content.cts.ContextTest#testEnforceCallingPermission_ipc
+android.content.cts.ContextTest#testCheckContentUriPermissionFull_withGrantsAndGeneralAccess
+
+[ContextTest: not built: the wallpaper service, startActivityAsUser, the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
+android.content.cts.ContextTest#testAccessWallpaper
+android.content.cts.ContextTest#testGetWallpaperDesiredMinimumHeightAndWidth
+android.content.cts.ContextTest#testStartActivityAsUser
+android.content.cts.ContextTest#testCreateAttributionContextFromParams
+android.content.cts.ContextTest#testBindAllowFreezeProhibited
+android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited

@@ -269,12 +269,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     synchronized void publish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
         Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        changed(k.name);
         u.put(k.uid, k);
         byName = n; byUid = u;
     }
     synchronized void unpublish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
         n.remove(k.name); u.remove(k.uid);
+        changed(k.name);
         byName = n; byUid = u;
     }
 
@@ -787,10 +789,125 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { Pkg k = forUid(uid); return k != null && hasCert(signing(k), cert, type); }
     /** ComputerEngine.getTargetSdkVersion: -1 for an unknown package. */
     public int getTargetSdkVersion(String pkg) { Pkg k = byName.get(pkg); return k == null ? -1 : k.p.applicationInfo.targetSdkVersion; }
-    /** Application enabled state: never changed here (setApplicationEnabledSetting not built), so the default. */
+    /** Application enabled states set by the apps (as component states: for the broker's lifetime). */
+    final Map<String, Integer> appEnabledStates = new java.util.concurrent.ConcurrentHashMap<>();
     public int getApplicationEnabledSetting(String pkg, int userId) {
         if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown package: " + pkg);
-        return PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+        return appEnabledStates.getOrDefault(pkg, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+    }
+    /** PMS.setApplicationEnabledSetting: an app may change its own state (CHANGE_COMPONENT_ENABLED_STATE is not for apps).
+     *  Kept and reported; a disabled app is not hidden or stopped here. */
+    public void setApplicationEnabledSetting(String pkg, int state, int flags, int userId, String callingPackage) {
+        Pkg k = byName.get(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown package: " + pkg);
+        if (state < PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || state > PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED)
+            throw new IllegalArgumentException("Invalid new component state: " + state);
+        if (UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
+            throw new SecurityException("Attempt to change component state; pid=" + android.os.Binder.getCallingPid() + ", uid="
+                    + android.os.Binder.getCallingUid() + ", package=" + pkg);
+        appEnabledStates.put(pkg, state);
+    }
+    /** PMS.setComponentEnabledSettings: each setting as setComponentEnabledSetting; none twice. */
+    public void setComponentEnabledSettings(List<android.content.pm.PackageManager.ComponentEnabledSetting> settings, int userId, String callingPackage) {
+        if (settings == null || settings.isEmpty()) throw new IllegalArgumentException("The list of enabled settings is empty");
+        Set<String> seen = new HashSet<>();
+        for (PackageManager.ComponentEnabledSetting s : settings) {
+            String key = s.isComponent() ? s.getComponentName().flattenToString() : s.getPackageName();
+            if (!seen.add(key)) throw new IllegalArgumentException("The component " + key + " is duplicated");
+        }
+        for (PackageManager.ComponentEnabledSetting s : settings)
+            if (s.isComponent()) setComponentEnabledSetting(s.getComponentName(), s.getEnabledState(), s.getEnabledFlags(), userId, callingPackage);
+            else setApplicationEnabledSetting(s.getPackageName(), s.getEnabledState(), s.getEnabledFlags(), userId, callingPackage);
+    }
+    /** PMS.getPackagesHoldingPermissions: packages to which one of the permissions is granted. */
+    public ParceledListSlice<PackageInfo> getPackagesHoldingPermissions(String[] perms, long flags, int userId) {
+        List<PackageInfo> l = new ArrayList<>();
+        for (Pkg k : byName.values()) for (String p : perms) if (k.granted.contains(p)) { l.add(packageInfo(k, flags, userId)); break; }
+        return new ParceledListSlice<>(l);
+    }
+    /** ComponentResolver.queryProviders: enabled providers, of a process and uid if given, with a meta-data key if given. */
+    public ParceledListSlice<android.content.pm.ProviderInfo> queryContentProviders(String proc, int uid, long flags, String metaDataKey) {
+        flags = updateFlags(flags);
+        List<android.content.pm.ProviderInfo> l = new ArrayList<>();
+        for (Pkg k : byName.values()) {
+            if (uid >= 0 && UserHandle.getAppId(uid) != UserHandle.getAppId(k.uid)) continue;
+            for (PackageParser.Provider x : k.p.providers) {
+                if (!enabled(x) || metaDataKey != null && (x.metaData == null || !x.metaData.containsKey(metaDataKey))) continue;
+                android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, 0);
+                if (pi != null && (proc == null || proc.equals(pi.processName))) l.add(pi);
+            }
+        }
+        l.sort((a, b) -> a.name.compareTo(b.name));   // as the AOSP list (sorted by name)
+        return new ParceledListSlice<>(l);
+    }
+    /** PMS.getChangedPackages: packages installed, updated or removed since the sequence number (this boot), else null. */
+    final List<String> changes = new ArrayList<>();
+    public android.content.pm.ChangedPackages getChangedPackages(int seq, int userId) {
+        synchronized (changes) {
+            if (seq < 0) throw new IllegalArgumentException("sequenceNumber must be >= 0");
+            if (seq >= changes.size()) return null;
+            return new android.content.pm.ChangedPackages(changes.size(), new ArrayList<>(new LinkedHashSet<>(changes.subList(seq, changes.size()))));
+        }
+    }
+    void changed(String pkg) { synchronized (changes) { changes.add(pkg); } }
+    /** PMS.canPackageQuery: no package visibility filtering here (getInstalledPackages), every installed package is seen. */
+    public boolean[] canPackageQuery(String source, String[] targets, int userId) {
+        Pkg k = byName.get(source);
+        if (k == null || UserHandle.getAppId(android.os.Binder.getCallingUid()) != UserHandle.getAppId(k.uid))
+            throw new SecurityException("Calling uid " + android.os.Binder.getCallingUid() + " does not own package " + source);
+        boolean[] r = new boolean[targets.length];
+        for (int i = 0; i < targets.length; i++) {
+            if (!byName.containsKey(targets[i])) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException("Package " + targets[i] + " not found"));
+            r[i] = true;
+        }
+        return r;
+    }
+    /** PackageUserState.isStopped: not started since its install (system image apps begin stopped). */
+    public boolean isPackageStoppedForUser(String pkg, int userId) {
+        Pkg k = byName.get(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown target package: " + pkg);
+        return !k.started;
+    }
+    /** ModuleInfoProvider: no mainline modules are listed here. */
+    public List<android.content.pm.ModuleInfo> getInstalledModules(int flags) { return new ArrayList<>(); }
+    public android.content.pm.ModuleInfo getModuleInfo(String pkg, int flags) { return null; }
+    /** No OTA upgrade runs here. */
+    public boolean isDeviceUpgrading() { return false; }
+    /** PMS.getPackageInfoVersioned: the package if its version code matches (VERSION_CODE_HIGHEST: any). */
+    public PackageInfo getPackageInfoVersioned(android.content.pm.VersionedPackage v, long flags, int userId) {
+        Pkg k = byName.get(v.getPackageName());
+        if (k == null || v.getLongVersionCode() != PackageManager.VERSION_CODE_HIGHEST && v.getLongVersionCode() != k.p.getLongVersionCode()) return null;
+        return packageInfo(k, flags, userId);
+    }
+    /** PMS.queryInstrumentationAsUser: the instrumentations of the installed packages (of one target package if given). */
+    public ParceledListSlice<android.content.pm.InstrumentationInfo> queryInstrumentationAsUser(String target, int flags, int userId) {
+        List<android.content.pm.InstrumentationInfo> l = new ArrayList<>();
+        for (Pkg k : byName.values()) for (PackageParser.Instrumentation i : k.p.instrumentation)
+            if (target == null || target.equals(i.info.targetPackage)) l.add(Instrument.info(new ComponentName(k.name, i.info.name), flags));
+        return new ParceledListSlice<>(l);
+    }
+    /** ResolveIntentHelper.queryIntentActivityOptionsInternal: the specific intents first (each with its index), then the
+     *  general query without the activities already listed. */
+    public ParceledListSlice<ResolveInfo> queryIntentActivityOptions(ComponentName caller, Intent[] specifics, String[] specificTypes,
+            Intent intent, String type, long flags, int userId) {
+        List<ResolveInfo> l = new ArrayList<>();
+        Set<ComponentName> have = new HashSet<>();
+        if (specifics != null) for (int i = 0; i < specifics.length; i++) {
+            Intent s = specifics[i];
+            if (s == null) continue;
+            ResolveInfo ri = resolveIntent(s, specificTypes != null ? specificTypes[i] : null, flags, userId);
+            if (ri == null || ri.activityInfo == null) continue;
+            ComponentName cn = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
+            if (cn.equals(caller) || !have.add(cn)) continue;
+            ri.specificIndex = i;
+            l.add(ri);
+        }
+        for (ResolveInfo ri : query(intent, type, flags, userId)) {
+            if (ri.activityInfo == null) continue;
+            ComponentName cn = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
+            if (!cn.equals(caller) && have.add(cn)) l.add(ri);
+        }
+        return new ParceledListSlice<>(l);
     }
     /** No safe mode boot, no suspended packages, no device admin. */
     public boolean isSafeMode() { return false; }

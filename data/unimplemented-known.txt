@@ -10,13 +10,11 @@ IServiceManager.getDeclaredInstances
 IServiceManager.getConnectionInfo
 
 [not built: start info of apps (ApplicationStartInfo), the system's own grant check without non-system grants, an
- activity's local relaunch, the velocity tracker strategy of the broker's own input service (apps ask their local one),
- audio routes for MediaRouter]
+ activity's local relaunch, the velocity tracker strategy of the broker's own input service (apps ask their local one)]
 IActivityManager.reportStartInfoViewTimestamps
 IUriGrantsManager.checkGrantUriPermission_ignoreNonSystem
 IActivityClientController.activityLocalRelaunch
 IInputManager.getVelocityTrackerStrategy
-IAudioService.startWatchingRoutes
 
 [test networks (TestNetworkManager, TAP interfaces) are not there]
 IConnectivityManager.startOrGetTestNetworkService

@@ -67,14 +67,16 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
     }
 
     /** Whether uid may use uri of provider pi itself (owner, provider permission, or a grant): may it pass it on. */
-    static boolean hasAccess(ProviderInfo pi, Uri uri, int uid, int mode) {
+    static boolean hasAccess(ProviderInfo pi, Uri uri, int uid, int mode) { return holds(pi, uid, mode) || check(uri, uid, mode) == PackageManager.PERMISSION_GRANTED; }
+    /** checkHoldingPermissions: the owner, or the provider's read/write permission (not a grant). */
+    static boolean holds(ProviderInfo pi, int uid, int mode) {
         if (pi.applicationInfo.uid == uid) return true;
         boolean ok = true;
         if ((mode & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
             ok = Am.checkComponentPermission(pi.readPermission, -1, uid, 0, pi.applicationInfo.uid, pi.exported) == PackageManager.PERMISSION_GRANTED;
         if (ok && (mode & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0)
             ok = Am.checkComponentPermission(pi.writePermission, -1, uid, 0, pi.applicationInfo.uid, pi.exported) == PackageManager.PERMISSION_GRANTED;
-        return ok || check(uri, uid, mode) == PackageManager.PERMISSION_GRANTED;
+        return ok;
     }
 
     /** As UriGrantsManagerService.checkGrantUriPermissionFromIntent + grantUriPermissionUncheckedFromIntent: the data
@@ -104,6 +106,30 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
                 if ((intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) g.persistable |= mode;
             }
             D.log("broker: uri grant " + u + " mode " + mode + " from uid " + fromUid + " to " + toPkg + " (uid " + toUid + ")");
+        }
+    }
+
+    /** UriGrantsManagerService.revokeUriPermission: a caller with access to the provider of uri revokes the grants of uri
+     *  (and of Uris below it) to targetPkg (null: to every package); one without revokes only what it was given itself. */
+    static void revoke(int callingUid, String targetPkg, Uri uri, int mode) {
+        mode &= RW;
+        ProviderInfo pi = Am.pm.resolveContentProvider(uri.getAuthority(), 0, 0);
+        if (pi == null) { D.log("broker: revokeUriPermission: no provider for " + uri); return; }
+        boolean owner = holds(pi, callingUid, mode);
+        List<String> base = uri.getPathSegments();
+        synchronized (GRANTS) {
+            boolean changed = false;
+            for (java.util.Iterator<Grant> i = GRANTS.iterator(); i.hasNext(); ) {
+                Grant g = i.next();
+                if (!java.util.Objects.equals(g.uri.getAuthority(), uri.getAuthority())) continue;
+                List<String> p = g.uri.getPathSegments();
+                if (p.size() < base.size() || !p.subList(0, base.size()).equals(base)) continue;
+                if (owner ? targetPkg != null && !targetPkg.equals(g.pkg) : g.uid != callingUid) continue;
+                g.modes &= ~mode; g.persistable &= ~mode; g.persisted &= ~mode;
+                if (g.modes == 0) i.remove();
+                changed = true;
+            }
+            if (changed) save();
         }
     }
 
