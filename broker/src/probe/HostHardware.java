@@ -9,6 +9,7 @@ final class HostHardware {
     static boolean location, light, proximity, orientation, bluez /* runs */, bluetooth, bluetoothLe /* it has an adapter */;
     private static boolean fprint /* runs, or can be started */, fingerprint /* it has a reader */;
     static boolean nfc /* neard has an adapter */;
+    static boolean wifi /* the kernel has a Wi-Fi device (cfg80211: /sys/class/ieee80211) */;
     private static boolean mm /* ModemManager runs */; private static long mmAsked;
     static String modemText /* the interfaces and capabilities of its modem at the start, if it has one */; private static boolean modem /* it has one now */;
     private static final java.nio.file.Path SEEN = java.nio.file.Paths.get("/data/system/modem");
@@ -16,6 +17,8 @@ final class HostHardware {
     static void probe() {
         java.util.concurrent.Future<String> activatable = beside(() -> bus("ListActivatableNames"));
         String running = String.valueOf(bus("ListNames"));
+        String[] phys = new java.io.File("/sys/class/ieee80211").list();
+        wifi = phys != null && phys.length > 0;
         // each answers for itself, beside the others; iio-sensor-proxy, BlueZ and ModemManager run when there is something (udev, the desktop): never started from here
         java.util.List<java.util.concurrent.Future<?>> all = new java.util.ArrayList<>();
         if (bluez = running.contains("'" + Bluez.NAME + "'")) all.add(beside(() -> { bluetooth(); return null; }));

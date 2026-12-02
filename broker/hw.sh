@@ -6,7 +6,8 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/brok
 [ -d $O/sys ] && weg $O/sys > /dev/null
 IIO=$O/sys/bus/iio/devices/iio:device0; mkdir -p $IIO; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
 ( cd $IIO; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
-# a USB device (vendor-specific, one interface, two bulk endpoints) as the kernel shows it
+# a Wi-Fi device (FEATURE_WIFI); a USB device (vendor-specific, one interface, two bulk endpoints) as the kernel shows it
+mkdir -p $O/sys/class/ieee80211/phy0
 U=$O/sys/bus/usb/devices/1-1; mkdir -p $U/1-1:1.0
 ( cd $U; echo 1 > busnum; echo 2 > devnum; echo Weg-C > manufacturer; echo Testgerät > product; echo S123 > serial; echo 1 > bConfigurationValue
   printf '\x12\x01\x00\x02\x00\x00\x00\x40\x34\x12\x78\x56\x00\x01\x01\x02\x03\x01\x09\x02\x20\x00\x01\x01\x00\x80\x32\x09\x04\x00\x00\x02\xff\x00\x00\x00\x07\x05\x81\x02\x00\x02\x00\x07\x05\x02\x02\x00\x02\x00' > descriptors

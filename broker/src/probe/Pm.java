@@ -644,7 +644,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
         HostHardware.done();
         Sensors.systemFeatures(f);
-        Sensors.feature(f, PackageManager.FEATURE_WIFI);   // without a Wi-Fi device: switched off (probe.Wifi)
+        if (HostHardware.wifi) Sensors.feature(f, PackageManager.FEATURE_WIFI);   // as a device without Wi-Fi: no WifiManager then
         if (HostHardware.bluetooth) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH);
         if (HostHardware.bluetoothLe) Sensors.feature(f, PackageManager.FEATURE_BLUETOOTH_LE);
         if (HostHardware.modemText != null) Telephony.features(f);
