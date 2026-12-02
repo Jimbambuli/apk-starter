@@ -191,7 +191,7 @@ static int open_decoder(wegc_codec *k) {
     return 0;
 }
 
-static int gop_of(const wegc_codec_config *c, double fps) { return c->key_interval_s < 0 ? 1 << 20 : c->key_interval_s == 0 ? 1 : FFMAX(1, (int)FFMIN(1 << 20, c->key_interval_s * fps + 0.5)); }
+static int gop_of(const wegc_codec_config *c, double fps) { return c->intra_refresh > 0 ? c->intra_refresh : c->key_interval_s < 0 ? 1 << 20 : c->key_interval_s == 0 ? 1 : FFMAX(1, (int)FFMIN(1 << 20, c->key_interval_s * fps + 0.5)); }
 static void va_packet(void *u, const uint8_t *data, int32_t size, int64_t tag, int32_t flags);
 static int open_va_encoder(wegc_codec *k) {
     const wegc_codec_config *c = &k->c;
@@ -199,7 +199,7 @@ static int open_va_encoder(wegc_codec *k) {
     const int hevc = id_of(k) == AV_CODEC_ID_HEVC;
     k->vc = (vaenc_config){.hevc = hevc, .width = c->width, .height = c->height, .bitrate = c->bitrate, .fps_milli = (int32_t)(fps * 1000), .gop = gop_of(c, fps),
         .profile = hevc ? AV_PROFILE_HEVC_MAIN : c->profile == AV_PROFILE_H264_HIGH || c->profile == AV_PROFILE_H264_MAIN ? c->profile : AV_PROFILE_H264_CONSTRAINED_BASELINE,
-        .cbr = c->constant_bitrate, .color_range = c->color_range < 0 ? AVCOL_RANGE_UNSPECIFIED : c->color_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG,
+        .level = hevc ? 0 : c->level, .cbr = c->constant_bitrate, .color_range = c->color_range < 0 ? AVCOL_RANGE_UNSPECIFIED : c->color_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG,
         .color_primaries = c->color_primaries < 0 ? AVCOL_PRI_UNSPECIFIED : c->color_primaries, .color_transfer = c->color_transfer < 0 ? AVCOL_TRC_UNSPECIFIED : c->color_transfer,
         .color_matrix = c->color_matrix < 0 ? AVCOL_SPC_UNSPECIFIED : c->color_matrix};
     if (!(k->va = vaenc_open(&k->vc, va_packet, k))) { MLOG("%s: no VA-API encoder for %dx%d, software", k->d->name, c->width, c->height); return -1; }
@@ -212,7 +212,7 @@ static int open_encoder(wegc_codec *k) {
     if (!codec) return -1;
     AVCodecContext *x = k->ctx = avcodec_alloc_context3(codec);
     if (!x) return -1;
-    x->time_base = (AVRational){1, 1000000};
+    x->time_base = codec->id == AV_CODEC_ID_MPEG4 ? (AVRational){1, 60000} : (AVRational){1, 1000000};   /* its denominator has 16 bits */
     if (codec->capabilities & AV_CODEC_CAP_ENCODER_REORDERED_OPAQUE) x->flags |= AV_CODEC_FLAG_COPY_OPAQUE;   /* the tag */
     if (id_of(k) != AV_CODEC_ID_AMR_NB && id_of(k) != AV_CODEC_ID_AMR_WB) x->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;   /* parameter sets as csd */
     x->bit_rate = c->bitrate;
@@ -233,6 +233,8 @@ static int open_encoder(wegc_codec *k) {
             av_opt_set(x->priv_data, "preset", "veryfast", 0); av_opt_set(x->priv_data, "tune", "zerolatency", 0);
             av_opt_set(x->priv_data, "profile", c->profile == AV_PROFILE_H264_HIGH ? "high" : c->profile == AV_PROFILE_H264_MAIN ? "main" : "baseline", 0);
             av_opt_set(x->priv_data, "forced-idr", "1", 0);
+            if (c->level > 0) x->level = c->level;
+            if (c->intra_refresh > 0) av_opt_set(x->priv_data, "intra-refresh", "1", 0);
             if (c->constant_quality >= 0) { av_opt_set_int(x->priv_data, "crf", 51 - c->constant_quality * 51 / 100, 0); x->bit_rate = 0; }
         } else if (!strcmp(codec->name, "libx265")) {
             av_opt_set(x->priv_data, "preset", "ultrafast", 0); av_opt_set(x->priv_data, "tune", "zerolatency", 0);
@@ -293,7 +295,6 @@ void wegc_codec_flush(wegc_codec *k) {
     k->pcm_len = 0; k->enc_samples = 0; k->fed = 0;
 }
 void wegc_codec_request_key(wegc_codec *k) { k->force_key = 1; }
-void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) { if (k->opened) k->ctx->bit_rate = bitrate; }
 
 /* ---------------- decoding ---------------- */
 static int bits10(const AVFrame *f) {
@@ -383,7 +384,15 @@ static int convert(wegc_codec *k, const wegc_picture *p, enum AVPixelFormat want
     const int *cs = sws_getCoefficients(matrix == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : matrix == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_ITU601);
     int full = range == AVCOL_RANGE_JPEG;
     sws_setColorspaceDetails(k->sws, cs, p->u ? full : 1, cs, full, 0, 1 << 16, 1 << 16);
+    AVFrame *pad = NULL;   /* swscale reads up to a vector beyond a row: a picture without room after its rows goes into a copy that has it */
+    if (p->y_stride < FFALIGN(p->width * (p->u ? 1 : 4), 64) + 64 && (pad = av_frame_alloc())) {
+        pad->format = in; pad->width = p->width; pad->height = p->height;
+        if (av_frame_get_buffer(pad, 64) < 0) { av_frame_free(&pad); return -1; }
+        av_image_copy(pad->data, pad->linesize, src, ls, in, p->width, p->height);
+        for (int i = 0; i < 4; i++) { src[i] = pad->data[i]; ls[i] = pad->linesize[i]; }
+    }
     sws_scale(k->sws, src, ls, 0, p->height, dst, dls);
+    av_frame_free(&pad);
     return 0;
 }
 int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_t time_us) {
@@ -402,7 +411,7 @@ int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_
     av_frame_unref(f);
     f->format = x->pix_fmt; f->width = x->width; f->height = x->height;
     if (av_frame_get_buffer(f, 0) < 0 || convert(k, p, x->pix_fmt, x->width, x->height, f->data, f->linesize, x->color_range, x->colorspace) < 0) return -1;
-    f->pts = time_us; f->opaque = (void *)(uintptr_t)tag;
+    f->pts = av_rescale_q(time_us, (AVRational){1, 1000000}, x->time_base); f->opaque = (void *)(uintptr_t)tag;
     f->color_range = x->color_range; f->color_primaries = x->color_primaries; f->color_trc = x->color_trc; f->colorspace = x->colorspace;
     f->pict_type = k->force_key ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
     k->force_key = 0;
@@ -412,6 +421,18 @@ int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_
     k->fed = 1;
     receive_packets(k);
     return 0;
+}
+void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) {
+    k->c.bitrate = bitrate;
+    if (k->va) vaenc_bitrate(k->va, bitrate);
+    if (!k->opened) return;
+    k->ctx->bit_rate = bitrate;
+    if (!k->d->video || !k->fed || !strcmp(k->ctx->codec->name, "libx264") || !strcmp(k->ctx->codec->name, "mpeg4")) return;   /* they take it */
+    avcodec_send_frame(k->ctx, NULL);   /* the others: another encoder, from a key picture on */
+    receive_packets(k);
+    AVCodecContext *old = k->ctx; k->ctx = NULL; k->opened = 0; k->fed = 0;
+    avcodec_free_context(&old);
+    open_encoder(k);
 }
 /* PCM (16 bit, or float) interleaved, in frames of frame_size samples */
 static int encode_pcm(wegc_codec *k, const uint8_t *data, int size, uint64_t tag, int last) {

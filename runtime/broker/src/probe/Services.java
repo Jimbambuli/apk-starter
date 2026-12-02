@@ -53,6 +53,28 @@ final class Services {
         public android.view.textservice.SpellCheckerInfo[] getEnabledSpellCheckers(int u) { return new android.view.textservice.SpellCheckerInfo[0]; }
     }
 
+    /** MediaMetricsManagerService: session ids; what is reported for them goes nowhere. */
+    static final class MediaMetrics extends android.media.metrics.IMediaMetricsManager.Stub {
+        static String id() {   // 96 bits
+            byte[] b = new byte[12];
+            new java.security.SecureRandom().nextBytes(b);
+            return android.util.Base64.encodeToString(b, android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+        }
+        public String getPlaybackSessionId(int u) { return id(); }
+        public String getRecordingSessionId(int u) { return id(); }
+        public String getTranscodingSessionId(int u) { return id(); }
+        public String getEditingSessionId(int u) { return id(); }
+        public String getBundleSessionId(int u) { return id(); }
+        public void releaseSessionId(String s, int u) {}
+        public void reportPlaybackMetrics(String s, android.media.metrics.PlaybackMetrics m, int u) {}
+        public void reportBundleMetrics(String s, android.os.PersistableBundle m, int u) {}
+        public void reportNetworkEvent(String s, android.media.metrics.NetworkEvent e, int u) {}
+        public void reportPlaybackErrorEvent(String s, android.media.metrics.PlaybackErrorEvent e, int u) {}
+        public void reportPlaybackStateEvent(String s, android.media.metrics.PlaybackStateEvent e, int u) {}
+        public void reportTrackChangeEvent(String s, android.media.metrics.TrackChangeEvent e, int u) {}
+        public void reportEditingEndedEvent(String s, android.media.metrics.EditingEndedEvent e, int u) {}
+    }
+
     /** StorageManagerService: the primary emulated shared storage of user 0 (/storage/emulated/0, mounted), app
      *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). Scoped storage (FUSE) is not
      *  built: every app sees the whole shared storage. No other volumes. */
@@ -63,6 +85,16 @@ final class Services {
         /** StorageManagerService: credential-encrypted storage of the one user (0, always unlocked: the desktop session);
          *  StrictMode of system apps asks on access to /data/user/0 */
         public boolean isCeStorageUnlocked(int userId) { return userId == 0; }
+        /** OBB containers: vold mounts them on a device; not here, so StorageManager's listener hears that it could not
+         *  (OnObbStateChangeListener.ERROR_COULD_NOT_MOUNT), an unmount that nothing is mounted. */
+        public void mountObb(String rawPath, String canonicalPath, android.os.storage.IObbActionListener token, int nonce, android.content.res.ObbInfo info) throws RemoteException {
+            token.onObbResult(rawPath, nonce, android.os.storage.OnObbStateChangeListener.ERROR_COULD_NOT_MOUNT);
+        }
+        public void unmountObb(String rawPath, boolean force, android.os.storage.IObbActionListener token, int nonce) throws RemoteException {
+            token.onObbResult(rawPath, nonce, android.os.storage.OnObbStateChangeListener.ERROR_NOT_MOUNTED);
+        }
+        public boolean isObbMounted(String rawPath) { return false; }
+        public String getMountedObbPath(String rawPath) { return null; }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }

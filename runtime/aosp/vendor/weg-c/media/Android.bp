@@ -45,6 +45,8 @@ cc_defaults {
         "frameworks/av/media/libstagefright/omx/include",
         "frameworks/av/media/libstagefright/timedtext/include",
         "frameworks/av/media/libstagefright/timedtext/include/timedtext",
+        "frameworks/av/media/libstagefright/rtsp/include",
+        "frameworks/av/media/libstagefright/rtsp",
         "frameworks/av/media/libstagefright/webm/include",
         "frameworks/av/media/libstagefright/webm/include/webm",
         "frameworks/av/media/libstagefright/xmlparser/include",
@@ -56,6 +58,7 @@ cc_defaults {
         "frameworks/av/media/libmediaplayerservice",
         "frameworks/av/media/libmediaplayerservice/datasource/include",
         "frameworks/av/media/libmediaplayerservice/include",
+        "frameworks/av/media/utils/include",
         "frameworks/av/media/module/aidlpersistentsurface/include",
         "frameworks/av/media/module/bqhelper/include",
         "frameworks/av/media/module/esds/include",
@@ -75,9 +78,11 @@ cc_defaults {
         "frameworks/av/include",
         "frameworks/base/core/jni",
         "frameworks/base/core/jni/include",
+        "frameworks/base/libs/content/include",
         "frameworks/base/libs/hwui/apex/include",
         "frameworks/base/media/java/android/media/quality/include",
         "frameworks/native/include/media/openmax",
+        "frameworks/native/libs/permission/include",
         "system/libhidl/transport/allocator/1.0/utils/include",
         "system/libhidl/libhidlmemory",
         "system/libhidl/libhidlmemory/include",
@@ -101,7 +106,9 @@ cc_defaults {
     static_libs: [
         "aconfig_mediacodec_flags_c_lib_wegc",
         "android.hardware.cas.native@1.0",
+        "android.hardware.common-V2-cpp",
         "android.hardware.common-V2-ndk",
+        "android.hardware.common.fmq-V1-cpp",
         "android.hardware.common.fmq-V1-ndk",
         "android.hardware.graphics.bufferqueue@2.0",
         "android.hardware.graphics.mapper@2.0",
@@ -268,6 +275,15 @@ genrule {
         "-e 's/^namespace android \\{/&\\nsp<IBinder> wegcMediaService();/' $$f > $(genDir)/service/$$(basename $$f); done",
 }
 
+// a camera MediaRecorder opens itself is an android.hardware.Camera of the process (RecorderCamera.cpp)
+genrule {
+    name: "libwegc_camera_source_srcs",
+    srcs: ["av/media/libstagefright/CameraSource.cpp"],
+    out: ["recorder/CameraSource.cpp"],
+    cmd: "sed -e 's/= Camera::connect(/= wegcConnectCamera(/' " +
+        "-e 's/^namespace android {/&\\nsp<Camera> wegcConnectCamera(int, int, const content::res::CameraCompatibilityInfo\\&, bool, const content::AttributionSourceState\\&);/' $(in) > $(out)",
+}
+
 // messages and metadata in parcels, as on a device
 genrule {
     name: "libwegc_media_foundation_srcs",
@@ -293,6 +309,7 @@ cc_library_host_static {
         "av/media/libdatasource/*.cpp",
         ":libwegc_media_foundation_srcs",
         ":libwegc_media_service_srcs",
+        ":libwegc_camera_source_srcs",
         ":mediaextractorservice_aidl",
         ":libmedia_omx_aidl",
         "av/media/libmedia/*.cpp",
@@ -309,13 +326,16 @@ cc_library_host_static {
         "av/media/libstagefright/xmlparser/*.cpp",
         "av/media/module/aidlpersistentsurface/*.cpp",
         "av/media/module/aidlpersistentsurface/wrapper/*.cpp",
-        "av/camera/ICamera.cpp",
-        "av/camera/ICameraClient.cpp",
-        "av/camera/ICameraRecordingProxy.cpp",
         "av/media/libmediahelper/AudioParameter.cpp",
+        "av/media/audioaidlconversion/AidlConversionCppNdk.cpp",
+        "av/media/libaudiofoundation/AudioContainers.cpp",
+        "av/media/libmediaplayerservice/DeathNotifier.cpp",
+        "av/media/libmediaplayerservice/MediaRecorderClient.cpp",
         "av/media/libmediaplayerservice/MetadataRetrieverClient.cpp",
         "av/media/libmediaplayerservice/datasource/*.cpp",
         "av/media/libmediaplayerservice/StagefrightMetadataRetriever.cpp",
+        "av/media/libmediaplayerservice/StagefrightRecorder.cpp",
+        "av/media/libstagefright/rtsp/ARTPWriter.cpp",
         "av/media/module/bqhelper/*.cpp",
         "av/media/module/foundation/*.cpp",
         "av/media/module/id3/*.cpp",
@@ -328,20 +348,20 @@ cc_library_host_static {
         "native/libs/binder/MemoryBase.cpp",
         "native/libs/binder/MemoryDealer.cpp",
         "native/libs/binder/MemoryHeapBase.cpp",
+        "native/libs/binder/ParcelFileDescriptor.cpp",
         "native/libs/gui/Flags.cpp",
+        "native/libs/gui/view/Surface.cpp",
         "native/libs/gui/bufferqueue/2.0/B2HGraphicBufferProducer.cpp",
         "native/libs/ui/DebugUtils.cpp",
         "ogg/src/bitwise.c",
         "ogg/src/framing.c",
     ],
     exclude_srcs: [
+        "av/media/libstagefright/CameraSource.cpp",
         "av/media/libmedia/MidiIoWrapper.cpp",
         "av/media/libmedia/IMediaDeathNotifier.cpp",
         "av/media/libmedia/mediametadataretriever.cpp",
         "av/media/libmedia/mediaplayer.cpp",
-        "av/media/libmedia/mediarecorder.cpp",
-        "av/media/libstagefright/AudioSource.cpp",
-        "av/media/libstagefright/CameraSource*.cpp",
         "av/media/libstagefright/MediaCodecList.cpp",
         "av/media/libstagefright/MediaExtractorFactory.cpp",
         "av/media/libstagefright/MediaSync.cpp",
@@ -351,8 +371,48 @@ cc_library_host_static {
         "av/media/module/foundation/MetaDataBase.cpp",
         "av/media/libstagefright/StagefrightMediaScanner.cpp",
     ],
+    static_libs: ["libwegc_camera_client"], // its generated headers
     aidl: {
         export_aidl_headers: true,
+    },
+}
+
+// the client side of the camera service (CameraSource of MediaRecorder)
+cc_library_host_static {
+    name: "libwegc_camera_client",
+    cpp_std: "gnu++23",
+    defaults: ["wegc_media_defaults"],
+    srcs: [
+        ":libcamera_client_aidl",
+        ":platform-compat-native-aidl",
+        "av/camera/Camera.cpp",
+        "av/camera/CameraBase.cpp",
+        "av/camera/CameraMetadata.cpp",
+        "av/camera/CameraParameters.cpp",
+        "av/camera/CameraParameters2.cpp",
+        "av/camera/CameraSessionStats.cpp",
+        "av/camera/CameraUtils.cpp",
+        "av/camera/CaptureResult.cpp",
+        "av/camera/ICamera.cpp",
+        "av/camera/ICameraClient.cpp",
+        "av/camera/ICameraRecordingProxy.cpp",
+        "av/camera/VendorTagDescriptor.cpp",
+        "av/camera/camera2/*.cpp",
+        "base/libs/content/CameraCompatibilityInfo.cpp",
+    ],
+    include_dirs: ["system/media/private/camera/include"],
+    aidl: {
+        export_aidl_headers: true,
+        include_dirs: [
+            "frameworks/av/camera/aidl",
+            "frameworks/native/aidl/gui",
+            "frameworks/base/native/android",
+            "frameworks/base/native/android/aidl",
+            "frameworks/base/native/android/aidl/android/content/res",
+            "frameworks/native/libs/permission/aidl",
+            "hardware/interfaces/common/fmq/aidl",
+            "hardware/interfaces/common/aidl",
+        ],
     },
 }
 
@@ -361,20 +421,34 @@ genrule {
     srcs: [
         "base/media/jni/android_media_MediaDataSource.cpp",
         "base/media/jni/android_media_MediaHTTPConnection.cpp",
+        "base/media/jni/android_media_MediaRecorder.cpp",
     ],
     out: [
         "jni/android_media_MediaDataSource.cpp",
         "jni/android_media_MediaHTTPConnection.cpp",
+        "jni/android_media_MediaRecorder.cpp",
     ],
     cmd: "for f in $(in); do (echo '#include <jni.h>'; echo 'JNIEnv* wegcJniEnv(); // Jni.cpp'; sed 's/AndroidRuntime::getJNIEnv()/wegcJniEnv()/' $$f) > $(genDir)/jni/$$(basename $$f); done",
 }
 
-// libmediandk (without DRM: there is no plugin) and media_jni
+// the camera service through Java (its lookup there makes the process's provider known)
+genrule {
+    name: "libwegc_camera_ndk_srcs",
+    srcs: ["av/camera/ndk/impl/ACameraManager.cpp"],
+    out: ["camera/ACameraManager.cpp"],
+    cmd: "sed -e 's/sm->checkService(String16(kCameraServiceName))/wegcCameraService()/' " +
+        "-e 's/^namespace android {/&\\nsp<IBinder> wegcCameraService();/' $(in) > $(out)",
+}
+
+// libmediandk (without DRM: there is no plugin), libcamera2ndk and media_jni
 cc_library_host_static {
     name: "libwegc_media_api",
     defaults: ["wegc_media_defaults"],
     cflags: ["-DEXPORT=__attribute__((visibility(\"default\")))"],
     srcs: [
+        "av/camera/ndk/*.cpp",
+        "av/camera/ndk/impl/*.cpp",
+        ":libwegc_camera_ndk_srcs",
         "av/media/ndk/*.cpp",
         "base/media/jni/android_media_CodecCapabilities.cpp",
         "base/media/jni/android_media_MediaCodec.cpp",
@@ -384,22 +458,34 @@ cc_library_host_static {
         "base/media/jni/android_media_MediaMetadataRetriever.cpp",
         "base/media/jni/android_media_MediaMetricsJNI.cpp",
         "base/media/jni/android_media_MediaMuxer.cpp",
+        "base/media/jni/android_media_MediaProfiles.cpp",
         "base/media/jni/android_media_Streams.cpp",
+        "AudioRecord.cpp",
         "Jni.cpp",
         "NoDrm.cpp",
+        "RecorderCamera.cpp",
         "Service.cpp",
     ],
     exclude_srcs: [
+        "av/camera/ndk/impl/ACameraManager.cpp",
         "av/media/ndk/NdkImage.cpp", // in the host libandroid_runtime
         "av/media/ndk/NdkImageReader.cpp",
         "av/media/ndk/NdkMediaCrypto.cpp",
         "av/media/ndk/NdkMediaDrm.cpp",
     ],
-    include_dirs: ["frameworks/base/media/jni"],
+    include_dirs: [
+        "frameworks/av/camera/ndk",
+        "frameworks/av/camera/ndk/impl",
+        "frameworks/av/camera/ndk/include",
+        "frameworks/base/media/jni",
+        "system/media/private/camera/include",
+    ],
     local_include_dirs: ["base/media/jni"],
     static_libs: [ // their generated headers
+        "android.companion.virtual.virtualdevice_aidl-cpp",
         "android.hardware.drm-V2-ndk",
         "android.hardware.tv.tuner-V3-ndk",
+        "libwegc_camera_client",
         "libwegc_media_core",
     ],
 }
@@ -414,13 +500,17 @@ cc_library_host_shared {
     static_libs: [
         "libwegc_ccodec",
         "libwegc_media_core",
+        "libwegc_camera_client",
         "libwegc_codec2",
         "libwegc_codecs",
         "libwegc_renderfright",
+        "android.companion.virtual.virtualdevice_aidl-cpp",
         "aconfig_mediacodec_flags_c_lib_wegc",
         "android.hardware.cas@1.0",
         "android.hardware.cas.native@1.0",
+        "android.hardware.common-V2-cpp",
         "android.hardware.common-V2-ndk",
+        "android.hardware.common.fmq-V1-cpp",
         "android.hardware.common.fmq-V1-ndk",
         "android.hardware.drm@1.0",
         "android.hardware.graphics.bufferqueue@1.0",
@@ -462,6 +552,7 @@ cc_library_host_shared {
         "libhidlbase",
         "libpiex",
         "libbinary_parse",
+        "libcamera_metadata",
         "libimage_type_recognition",
         "libtiff_directory",
         "libyuv",

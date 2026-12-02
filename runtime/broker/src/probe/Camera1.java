@@ -73,12 +73,6 @@ final class Camera1 {
         if (c == null) throw new RuntimeException("Camera is being used after Camera.release() was called");
         return c.op(op, a, b, o);
     }
-    static Camera1 forRecorder(Object camera) {
-        Camera1 c = of(camera);
-        if (c == null) throw new RuntimeException("setCamera failed.");
-        return c;
-    }
-
     final Object ref;   // the Camera's weak reference (postEventFromNative)
     Camera.Device dev; Camera.Hal hal; String id;
     final LinkedHashMap<String, String> params = new LinkedHashMap<>();
@@ -239,6 +233,7 @@ final class Camera1 {
             case "previewEnabled": return previewing;
             case "setHasPreviewCallback": synchronized (this) { oneShot = a != 0 && b == 0; manual = a != 0 && b != 0; if (!manual) buffers.clear(); } return null;
             case "_addCallbackBuffer": if (b == MSG_PREVIEW_FRAME) synchronized (this) { buffers.add((byte[]) o); } return null;
+            case "record": record((Surface) o, a, b); return null;   // MediaRecorder (vendor/weg-c/media/RecorderCamera.cpp)
             case "native_autoFocus":   // fixed focus: at once, and focused
                 if (!previewing) throw new RuntimeException("autoFocus failed");
                 event(MSG_FOCUS, 1, 0, null); return null;

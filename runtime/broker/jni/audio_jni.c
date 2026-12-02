@@ -19,6 +19,7 @@ static JavaVM *jvm;
 
 #include "audio_sys.h"
 #include "audio_stream.h"
+#include "audio_params.h"
 
 static int channels_of(int mask, int index_mask) {
     return __builtin_popcount(index_mask ? index_mask : mask);
@@ -37,6 +38,7 @@ typedef struct {
     Stream *st; int mode, playing, enc; uint8_t *data; size_t data_len;   /* MODE_STATIC: the shared buffer */
     int loop_start, loop_end, loop_count, marker, period, start_threshold; int64_t static_pos;
     pthread_t feeder; int feeding, stop_feed;
+    Shapers shapers; Speed speed;
 } Track;
 #define TRACK(e, t) ((Track *)(intptr_t)get_long(e, t, "mNativeTrackInJavaObj"))
 
@@ -50,7 +52,7 @@ static jint at_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArra
     char name[64]; snprintf(name, sizeof name, "AudioTrack");
     Stream *st = st_open(0, r, ch, fmt, bufbytes > 0 ? bufbytes : 4096, name);
     if (!st) return -20;                                                 /* AUDIOTRACK_ERROR_SETUP_NATIVEINITFAILED */
-    Track *k = calloc(1, sizeof *k); k->st = st; k->mode = mode; k->enc = fmt; k->loop_end = -1;
+    Track *k = calloc(1, sizeof *k); k->st = st; k->mode = mode; k->enc = fmt; k->loop_end = -1; k->speed = SPEED_DEFAULT;
     (*e)->SetIntArrayRegion(e, rate, 0, 1, &r);
     jint s; (*e)->GetIntArrayRegion(e, session, 0, 1, &s); if (s == 0) { s = session_id(); (*e)->SetIntArrayRegion(e, session, 0, 1, &s); }
     set_long(e, t, "mNativeTrackInJavaObj", (jlong)(intptr_t)k);
@@ -66,39 +68,39 @@ static void *at_feed(void *u) {   /* MODE_STATIC: play the buffer (with loops), 
             break;
         }
         size_t n = end - pos; if (n > 4096) n = 4096;
-        long w = st_write(k->st, k->data + pos, n, 1);
+        long w = speed_write(k->st, &k->speed, k->data + pos, n, 1);
         if (w <= 0) break;
         pos += w;
     }
-    if (!k->stop_feed) st_drain(k->st);
+    if (!k->stop_feed) { speed_drain(k->st, &k->speed); st_drain(k->st); }
     k->feeding = 0;
     return NULL;
 }
 static void at_stop_feed(Track *k) { if (k->feeder) { k->stop_feed = 1; pthread_join(k->feeder, NULL); k->feeder = 0; k->stop_feed = 0; } }
 static void at_start(JNIEnv *e, jobject t) {
     Track *k = TRACK(e, t); if (!k) return;
-    k->playing = 1; st_cork(k->st, 0);
+    k->playing = 1; shaper_playing(&k->shapers, 1); st_cork(k->st, 0);
     if (k->mode == 0 && !k->feeding) { at_stop_feed(k); k->feeding = 1; pthread_create(&k->feeder, NULL, at_feed, k); }
 }
 static void at_stop(JNIEnv *e, jobject t) {   /* streaming: what was written still plays (AudioTrack.stop) */
     Track *k = TRACK(e, t); if (!k) return;
     at_stop_feed(k);
-    if (k->mode == 1 && k->playing) st_drain(k->st);
-    k->playing = 0; st_cork(k->st, 1); st_flush(k->st); k->static_pos = 0;
+    if (k->mode == 1 && k->playing) { speed_drain(k->st, &k->speed); st_drain(k->st); }
+    k->playing = 0; shaper_playing(&k->shapers, 0); st_cork(k->st, 1); st_flush(k->st); speed_flush(&k->speed); k->static_pos = 0;
 }
-static void at_pause(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); if (k) { k->playing = 0; st_cork(k->st, 1); } }
-static void at_flush(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); if (k && !k->playing) st_flush(k->st); }
+static void at_pause(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); if (k) { k->playing = 0; shaper_playing(&k->shapers, 0); st_cork(k->st, 1); } }
+static void at_flush(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); if (k && !k->playing) { st_flush(k->st); speed_flush(&k->speed); } }
 static void at_release(JNIEnv *e, jobject t) {
     Track *k = TRACK(e, t); if (!k) return;
     set_long(e, t, "mNativeTrackInJavaObj", 0);
-    at_stop_feed(k); st_close(k->st); free(k->data); free(k);
+    at_stop_feed(k); shaper_free(&k->shapers); speed_flush(&k->speed); st_close(k->st); free(k->data); free(k);
 }
 static jint at_write_bytes(JNIEnv *e, Track *k, const uint8_t *p, jint n, jboolean blocking) {
     if (k->mode == 0) {   /* static: the data replaces the buffer (written at its start, as AudioTrack JNI does) */
         uint8_t *d = malloc(n); memcpy(d, p, n);
         free(k->data); k->data = d; k->data_len = n; return n;
     }
-    return (jint)st_write(k->st, p, n, blocking);
+    return (jint)speed_write(k->st, &k->speed, p, n, blocking);
 }
 #define AT_WRITE(name, jt, getter, release, unit) \
 static jint name(JNIEnv *e, jobject t, jt a, jint off, jint n, jint fmt, jboolean blocking) { \
@@ -138,13 +140,13 @@ static jint at_get_period(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return
 static jint at_set_position(JNIEnv *e, jobject t, jint p) {
     Track *k = TRACK(e, t); if (!k || k->mode != 0 || k->playing) return -3; k->static_pos = p; return 0;
 }
-static jint at_get_position(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return k ? (jint)(st_position(k->st) + (k->mode == 0 ? k->static_pos : 0)) : 0; }
+static jint at_get_position(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return k ? (jint)(speed_position(k->st, &k->speed) + (k->mode == 0 ? k->static_pos : 0)) : 0; }
 static jint at_latency(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return k ? st_latency_ms(k->st) : 0; }
 static jint at_zero(JNIEnv *e, jobject t) { (void)e; (void)t; return 0; }
 static jint at_get_timestamp(JNIEnv *e, jobject t, jlongArray a) {
     Track *k = TRACK(e, t); if (!k || !k->playing) return -2;   /* ERROR: no timestamp before playback */
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    jlong v[2] = { st_position(k->st), (jlong)ts.tv_sec * 1000000000 + ts.tv_nsec };
+    jlong v[2] = { speed_position(k->st, &k->speed), (jlong)ts.tv_sec * 1000000000 + ts.tv_nsec };
     (*e)->SetLongArrayRegion(e, a, 0, 2, v); return 0;
 }
 static jint at_set_loop(JNIEnv *e, jobject t, jint s, jint end, jint n) {
@@ -169,6 +171,23 @@ static void nop_ii(JNIEnv *e, jobject t, jint a, jint b) { (void)e; (void)t; (vo
 static jint at_threshold_set(JNIEnv *e, jobject t, jint n) { Track *k = TRACK(e, t); if (k) k->start_threshold = n; return n; }
 static jint at_threshold_get(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return k ? (k->start_threshold ? k->start_threshold : (jint)k->st->buffer_frames) : 0; }
 static jint at_aux_level(JNIEnv *e, jobject t, jfloat l) { (void)e; (void)t; (void)l; return 0; }
+static jint at_shaper(JNIEnv *e, jobject t, jobject config, jobject op) {
+    Track *k = TRACK(e, t); return k ? shaper_apply(e, &k->shapers, k->st, k->playing, config, op) : -38;   /* INVALID_OPERATION */
+}
+static jobject at_shaper_state(JNIEnv *e, jobject t, jint id) { Track *k = TRACK(e, t); return k ? shaper_state(e, &k->shapers, id) : NULL; }
+static jobject at_get_params(JNIEnv *e, jobject t) {
+    Track *k = TRACK(e, t);
+    if (!k) { (*e)->ThrowNew(e, (*e)->FindClass(e, "java/lang/IllegalStateException"), "AudioTrack not initialized"); return NULL; }
+    return speed_to(e, &k->speed);
+}
+static void at_set_params(JNIEnv *e, jobject t, jobject params) {
+    Track *k = TRACK(e, t);
+    if (!k) { (*e)->ThrowNew(e, (*e)->FindClass(e, "java/lang/IllegalStateException"), "AudioTrack not initialized"); return; }
+    Speed s = k->speed;
+    if (!speed_from(e, &s, params)) { (*e)->ThrowNew(e, (*e)->FindClass(e, "java/lang/IllegalArgumentException"), "arguments out of range"); return; }
+    k->speed.speed = s.speed; k->speed.pitch = s.pitch; k->speed.stretch = s.stretch; k->speed.fallback = s.fallback;
+    if (!k->speed.s && !speed_is_one(&s)) k->speed.in = k->st->written;   /* the position goes on from here */
+}
 static jobject null_obj(JNIEnv *e, jobject t) { (void)e; (void)t; return NULL; }
 
 static const JNINativeMethod track_methods[] = {
@@ -179,6 +198,9 @@ static const JNINativeMethod track_methods[] = {
     {"native_write_byte", "([BIIIZ)I", at_write_byte}, {"native_write_native_bytes", "(Ljava/nio/ByteBuffer;IIIZ)I", at_write_native},
     {"native_write_short", "([SIIIZ)I", at_write_short}, {"native_write_float", "([FIIIZ)I", at_write_float},
     {"native_setVolume", "(FF)V", at_set_volume},
+    {"native_applyVolumeShaper", "(Landroid/media/VolumeShaper$Configuration;Landroid/media/VolumeShaper$Operation;)I", at_shaper},
+    {"native_getVolumeShaperState", "(I)Landroid/media/VolumeShaper$State;", at_shaper_state},
+    {"native_get_playback_params", "()Landroid/media/PlaybackParams;", at_get_params}, {"native_set_playback_params", "(Landroid/media/PlaybackParams;)V", at_set_params},
     {"native_get_buffer_size_frames", "()I", at_buffer_frames}, {"native_set_buffer_size_frames", "(I)I", at_set_buffer_frames},
     {"native_get_buffer_capacity_frames", "()I", at_capacity},
     {"native_set_playback_rate", "(I)I", at_set_rate}, {"native_get_playback_rate", "()I", at_get_rate},

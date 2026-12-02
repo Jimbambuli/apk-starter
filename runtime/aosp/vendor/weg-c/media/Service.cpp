@@ -1,7 +1,8 @@
 // The services AOSP's media libraries look for, in the process: the Codec2 stores (codecs/) as their AIDL service, and of
-// mediaserver what has no other part here: the codec list and metadata retrievers. There are no metrics.
+// mediaserver what has no other part here: the codec list, metadata retrievers and recorders. There are no metrics.
 #define LOG_TAG "wegc-media"
 #include <aidl/android/media/BnResourceManagerService.h>
+#include <android_util_Binder.h>
 #include <android/binder_manager.h>
 #include <codec2/aidl/ComponentStore.h>
 #include <media/IMediaHTTPService.h>
@@ -16,14 +17,21 @@
 #include <drm/DrmManagerClient.h>
 
 #include "MediaPlayerFactory.h"
+#include "MediaRecorderClient.h"
 #include "MetadataRetrieverClient.h"
 #include "wegc_codecs.h"
+
+JNIEnv* wegcJniEnv();   // Jni.cpp
 
 namespace android {
 
 // MetadataRetrieverClient is MediaPlayerService's friend
 class MediaPlayerService : public BnMediaPlayerService {
-    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState&) override { return nullptr; }
+public:
+    void removeMediaRecorderClient(const wp<MediaRecorderClient>&);
+
+private:
+    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState& who) override { return new MediaRecorderClient(this, who); }
     sp<IMediaMetadataRetriever> createMetadataRetriever() override { return new MetadataRetrieverClient(getpid()); }
     sp<IMediaPlayer> create(const sp<IMediaPlayerClient>&, audio_session_t, const content::AttributionSourceState&) override {
         return nullptr;
@@ -35,6 +43,8 @@ class MediaPlayerService : public BnMediaPlayerService {
     void addBatteryData(uint32_t) override {}
     status_t pullBatteryData(Parcel*) override { return INVALID_OPERATION; }
 };
+
+void MediaPlayerService::removeMediaRecorderClient(const wp<MediaRecorderClient>&) {}
 
 sp<IBinder> wegcMediaService() {
     static sp<MediaPlayerService> service = sp<MediaPlayerService>::make();
@@ -110,6 +120,21 @@ extern "C" void wegcMedia_forEachDeclaredInstance(const char* interface, void* c
 }
 
 namespace android {
+
+// instead of IServiceManager (Android.bp)
+sp<IBinder> wegcCameraService() {
+    JNIEnv* env = wegcJniEnv();
+    jclass c = env->FindClass("android/os/ServiceManager");
+    jstring name = env->NewStringUTF("media.camera");
+    jobject b = env->CallStaticObjectMethod(c, env->GetStaticMethodID(c, "getService", "(Ljava/lang/String;)Landroid/os/IBinder;"), name);
+    sp<IBinder> service;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    else if (b != nullptr) service = ibinderForJavaObject(env, b);
+    env->DeleteLocalRef(b);
+    env->DeleteLocalRef(name);
+    env->DeleteLocalRef(c);
+    return service;
+}
 
 // what plays a file here, as far as metadata retrievers ask
 player_type MediaPlayerFactory::getPlayerType(const sp<IMediaPlayer>&, const char*) { return NU_PLAYER; }

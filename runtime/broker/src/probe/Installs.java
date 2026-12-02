@@ -342,6 +342,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     /** BroadcastHelper.sendPackageBroadcast: data package:NAME, from the system, also to stopped/background apps. */
     static void packageBroadcast(String action, String pkg, Bundle extras) {
         Intent i = new Intent(action, Uri.fromParts("package", pkg, null)).putExtras(extras).addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
+        Am.pm.notifyMonitors(i);
         long id = Binder.clearCallingIdentity();
         try { BroadcastQueue.broadcast(null, i, null, null, 0, null, null, null, null, null, false, false, Process.myUid(), Process.myPid(), 0); }
         finally { Binder.restoreCallingIdentity(id); }

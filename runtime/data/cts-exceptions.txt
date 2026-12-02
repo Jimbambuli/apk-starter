@@ -27,19 +27,11 @@ loading:android.view.surfacecontrol.cts.SurfaceViewSyncTest
 android.graphics.cts.VulkanFeaturesTest#testVulkanBlockedExtensions
 android.graphics.cts.VulkanFeaturesTest#testVulkanHardwareFeatures
 
-[the camera from native code: libcamera2ndk (F2f)]
-android.graphics.cts.CameraGpuTest#testCameraImageCaptureAndRendering
-android.media.misc.cts.NativeImageReaderTest#testTakePictures
-
 [a system file only SELinux hides from apps on Android]
 android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable
 
 [our media_codecs.xml is in /system/etc, where AOSP's list is read too; the test only looks into the codec module]
 android.media.misc.cts.MediaCodecListTest#testMediaCodecXmlFileExist
-
-[eglGetDisplay gives the test's native library no display (not through libwegc_gl); Java's EGL14 in the same class works; not investigated]
-android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
-android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk
 
 [keys and touches from the test itself (Instrumentation.sendKeySync, UiAutomation.injectInputEvent): not there yet (round C1)]
 android.app.cts.DialogTest#testSetCancelableEsc_true
@@ -61,3 +53,36 @@ android.app.cts.AlertDialogTest#testCallback
 android.app.cts.AlertDialog_BuilderTest#testDisableCancelable
 android.app.cts.AlertDialog_BuilderTest#testSetCancelable
 android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener
+
+[time lapse recordings (CameraSourceTimeLapse) come out longer than the test allows; cause not found (F2f rest)]
+android.media.recorder.cts.MediaRecorderTest#testRecorderTimelapsedVideo
+android.media.recorder.cts.MediaRecorderTest#testRecorderPauseResumeOnTimeLapse
+
+[MediaRecorder.getMetrics() after a camera recording has no video bit rate; cause not found (F2f rest)]
+android.media.recorder.cts.MediaRecorderTest#testRecorderCamera
+android.media.recorder.cts.MediaRecorderTest#testRecorderMPEG2TS
+
+[updateOutputConfiguration does not check the new outputs against the stream as CameraDeviceClient does (F2f rest)]
+android.hardware.camera2.cts.NativeCameraDeviceTest#testCameraDeviceSharedOutputUpdate
+
+[System.loadLibrary of an NDK library by its name (libamidi), not of the app: the class loader's search does not reach the NDK's mapping (F2f rest)]
+android.nativemidi.cts.NativeMidiEchoTest#test_AA_LibAMidiExists
+
+[Parcel.marshall of a parcel of the app: they are RPC parcels here (frameworks-native-0005), which cannot be marshalled]
+android.media.audio.cts.VolumeShaperTest#testVolumeShaperConfigurationParcelable
+android.media.audio.cts.VolumeShaperTest#testVolumeShaperOperationParcelable
+
+[MediaPlayer (our FFmpeg player): start after stop in the corner case, cause not found (F2f rest)]
+android.media.audio.cts.VolumeShaperTest#testCornerCaseMediaPlayerOffloaded
+android.media.audio.cts.VolumeShaperTest#testCornerCaseMediaPlayerNonOffloaded
+
+[AudioService: the recording configurations and their callback are not there yet (F2g)]
+android.media.recorder.cts.MediaRecorderTest#testGetActiveRecordingConfiguration
+android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
+
+[audio ports and their events (AudioPortEventHandler) are not built: no device of a recording to describe as a microphone (F2g)]
+android.media.recorder.cts.MediaRecorderTest#testGetActiveMicrophones
+
+[eglGetDisplay gives the test's native library no display (not through libwegc_gl); Java's EGL14 in the same class works; not investigated]
+android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
+android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk

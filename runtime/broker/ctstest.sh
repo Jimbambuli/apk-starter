@@ -1,5 +1,22 @@
 # ctstest.sh (for pkg.sh, from cts.sh): the CTS packages of data/cts.txt through `am instrument`, every result into O/results.txt
 # (RESULT package class#method), RESULT: ok, FAIL, skip (assumption or ignored), crash (the process ended in it)
+# A camera and a microphone for them: a private PipeWire (no devices of the machine) with a test picture and a test tone.
+PWC=$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d; mkdir -p $PWC
+echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $PWC/90-wegc.conf
+export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR DBUS_SYSTEM_BUS_ADDRESS=$WEGC_SYSTEM_BUS; unset PIPEWIRE_REMOTE PULSE_SERVER   # never the machine's system bus (Avahi)
+pipewire > $O/pipewire.log 2>&1 & DEV=$!
+for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done
+ wireplumber > $O/wireplumber.log 2>&1 & DEV="$DEV $!"; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & DEV="$DEV $!"
+for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
+pactl load-module module-null-sink sink_name=wegc-testmic > /dev/null; pactl set-default-sink wegc-testmic; pactl set-default-source wegc-testmic.monitor
+for c in 1 2 3; do   # the third is an external camera (FEATURE_CAMERA_EXTERNAL)
+gst-launch-1.0 -q videotestsrc is-live=true pattern=smpte ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! pipewiresink mode=provide client-name=wegc-testcam$c \
+  stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam$c,node.description=Weg-C-Testkamera$c >> $O/gst.log 2>&1 & DEV="$DEV $!"
+done
+gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=660 volume=0.5 ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! pulsesink device=wegc-testmic > $O/gst-mic.log 2>&1 & DEV="$DEV $!"
+for i in $(seq 50); do pw-cli ls Node 2>/dev/null | grep -q wegc-testcam3 && break; sleep 0.1; done
+export WEGC_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0 PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
 CTS=${WEGC_CTS:?directory with the CTS APKs}; : > $O/results.txt
 mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
@@ -18,6 +35,7 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
       < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       # the command met the broker as it ended (nothing came): again
       [ -s $f.$again ] || < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
+      cp $WEGC_HOME/broker.log $f.$again.broker 2>/dev/null   # the next command may start another broker
       python3 -I $CTSD/ctsresult.py $p $f.$again $O/results.txt > $f.state; grep -q crashed $f.state || break
       skip=$(sed -n 's/^crashed //p' $f.state | head -1); [ -n "$skip" ] || break
       s2=$(awk '{print $3}' $O/results.txt | grep -F "${t%%#*}#" | paste -sd, -); skip=$s2
@@ -25,4 +43,6 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   done
   $CLI uninstall $p > /dev/null 2>&1
 done
+$CLI stop > /dev/null 2>&1
+kill $DEV
 python3 -I $CTSD/ctsresult.py compare $O/results.txt $CTSD/../data/cts-exceptions.txt

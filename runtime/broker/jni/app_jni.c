@@ -137,6 +137,9 @@ static void nDestroyQueue(JNIEnv* env, jclass c, jlong q) { (*env)->CallStaticVo
 static jint nFlushSensor(JNIEnv* env, jclass c, jlong q) { return (*env)->CallStaticIntMethod(env, cSensors, mFlushSensors, q); }
 static jint nInjectSensorData(JNIEnv* env, jclass c, jlong q, jint h, jfloatArray v, jint a, jlong t) { return -EPERM; }
 
+// MediaMetrics.Item.record: there is no media.metrics service to take the item (a device without it drops them as well)
+static jint nSubmitMetrics(JNIEnv* env, jclass c, jobject buffer, jint length) { (void)env; (void)c; (void)buffer; (void)length; return 0; }
+
 // framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
@@ -205,6 +208,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, PI, "nativeGetByteBlockHash", "(J)I", PIC(nativeGetByteBlockHash));
     reg(env, PI, "nativeSetNonce", "(JIJ)Z", PIC(nativeSetNonce));
     reg(env, PI, "nativeGetNonce", "(JI)J", PIC(nativeGetNonce));
+    reg(env, "android/media/MediaMetrics", "native_submit_bytebuffer", "(Ljava/nio/ByteBuffer;I)I", nSubmitMetrics);
     reg(env, "android/app/ActivityThread", "nPurgePendingResources", "()V", Java_android_app_ActivityThread_nPurgePendingResources);
     reg(env, "android/app/ActivityThread", "nInitZygoteChildHeapProfiling", "()V", Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling);
     reg(env, "android/app/Activity", "getDlWarning", "()Ljava/lang/String;", Java_android_app_Activity_getDlWarning);

@@ -1061,18 +1061,20 @@ final class Am {
     }
     static final Map<Integer, Long> LAST_ACTIVE = new ConcurrentHashMap<>();
     /** One of the uid's activities is resumed or on its way there. */
+    /** OomAdjuster: a process with an instrumentation is in the foreground state with all capabilities. */
+    static boolean uidInstrumented(int uid) { return ATTACHED.values().stream().anyMatch(s -> s.uid == uid && !s.died && s.instrument != null); }
     static boolean uidResumed(int uid) { return TOKENS.values().stream().anyMatch(s -> s.uid == uid && !s.died && !s.paused); }
     /** UidRecord not idle (ActivityManagerConstants.BACKGROUND_SETTLE_TIME after the foreground): a resumed activity or a
      *  foreground service, now or within the last minute. */
     static boolean uidActive(int uid) {
         Long t = LAST_ACTIVE.get(uid);
-        return uidResumed(uid) || ActiveServices.foreground(uid) || (t != null && SystemClock.elapsedRealtime() - t < backgroundSettleTime());
+        return uidResumed(uid) || ActiveServices.foreground(uid) || uidInstrumented(uid) || (t != null && SystemClock.elapsedRealtime() - t < backgroundSettleTime());
     }
     /** OomAdjuster's PROCESS_CAPABILITY_FOREGROUND_CAMERA/_MICROPHONE as AppOpsUidStateTracker sees them: a visible activity or a
      *  foreground service (any: no service types here), now or within TOP_STATE_SETTLE_TIME/FG_SERVICE_STATE_SETTLE_TIME. */
     static boolean uidForeground(int uid) {
         Long t = LAST_ACTIVE.get(uid);
-        return uidResumed(uid) || Windows.shownByUid(uid) || ActiveServices.foreground(uid) || (t != null && SystemClock.elapsedRealtime() - t < 5000);
+        return uidResumed(uid) || Windows.shownByUid(uid) || ActiveServices.foreground(uid) || uidInstrumented(uid) || (t != null && SystemClock.elapsedRealtime() - t < 5000);
     }
     /** The developer settings' activity_manager_constants, as ActivityManagerConstants reads it. */
     static long backgroundSettleTime() {

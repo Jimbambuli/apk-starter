@@ -31,6 +31,9 @@ void scaleWindow(int32_t window, int32_t scale120);
 void unbindWindow(int32_t window);
 bool shownSize(int32_t window, int32_t* w, int32_t* h);   // logical, as last committed
 
+// what is below the layer drawn into the Surface (a virtual display), null: no more
+bool bindVirtual(const sp<IBinder>& handle, const sp<Surface>& target, int32_t width, int32_t height);
+
 // a producer that commits its frames itself (a Vulkan swapchain): the layer's wl_surface; null: not a layer of this process
 wl_surface* externalSurface(const sp<IBinder>& handle, const sp<Surface>& window);
 

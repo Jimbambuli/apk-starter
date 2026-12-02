@@ -17,6 +17,8 @@ typedef struct wegc_codec_config {
     int width, height, bitrate;
     float fps, key_interval_s;   /* key_interval_s < 0: only the first; 0: every frame */
     int profile;                 /* of FFmpeg, -1: default */
+    int level;                   /* H.264: level_idc (9: 1b), 0: the one the stream needs */
+    int intra_refresh;           /* pictures in which every block is refreshed once, instead of key pictures; 0: none (software H.264 only) */
     int constant_quality;        /* 0..100, -1: by bitrate */
     int constant_bitrate;
     int rate, channels, pcm_float, adts;

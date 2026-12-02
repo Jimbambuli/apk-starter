@@ -68,7 +68,8 @@ public final class A3 {
                     // result receivers (e.g. AutofillManager's SyncResultReceiver waits 5 s): answered at once, empty
                     if (args != null) for (Object x : args)
                         if (x instanceof com.android.internal.os.IResultReceiver) ((com.android.internal.os.IResultReceiver) x).send(0, null);
-                    if (m.getName().equals("getDisplayInfo")) return displayInfo();
+                    if (name.equals("display")) { Object v = VirtualDisplays.answer(m.getName(), args); if (v != NONE) return v; }
+                    if (m.getName().equals("getDisplayInfo")) return (Integer) args[0] == 0 ? displayInfo() : null;
                     if (m.getName().equals("getDisplayIds")) return new int[] {0};
                     if (name.equals("display") && m.getName().startsWith("registerCallback")) {   // also WithEventMask: one callback per process
                         android.hardware.display.IDisplayManagerCallback cb = (android.hardware.display.IDisplayManagerCallback) args[0];
