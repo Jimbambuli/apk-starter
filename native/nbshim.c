@@ -101,11 +101,34 @@ static bool initialize(const void *cbs, const char *dir, const char *isa)
 	if (!r) guest = NULL;   /* x86_64 libraries still work */
 	return true;
 }
+static void *exported_ns(const char *n);
+/* The host libnativeloader has no class loader namespaces and passes none (NativeBridgeLoadLibrary). An arm64 library goes
+ * into a namespace for its directory instead, as on Android into its class loader's: library path the directory, type
+ * shared with Berberis' default namespace (its paths and libraries, as libnativeloader's shared namespaces), so the guest
+ * linker finds the app's other libraries there (NEEDED, dlopen by name). */
+static void *dir_ns(const char *path)
+{
+	static struct { char dir[1024]; void *ns; } nss[16]; static int nns;
+	char d[1024]; const char *s = strrchr(path, '/'); void *ns = NULL;
+	if (!s || (size_t)(s - path) >= sizeof d) return NULL;
+	memcpy(d, path, s - path); d[s - path] = 0;
+	pthread_mutex_lock(&mu);
+	for (int i = 0; i < nns && !ns; i++) if (!strcmp(nss[i].dir, d)) ns = nss[i].ns;
+	if (!ns && nns < (int)(sizeof nss / sizeof *nss)) {
+		ns = G(CREATENS, void *(*)(const char *, const char *, const char *, uint64_t, const char *, void *))(
+			"classloader-namespace", d, d, 2 /* ANDROID_NAMESPACE_TYPE_SHARED */, d, exported_ns("default"));
+		if (ns) { snprintf(nss[nns].dir, sizeof nss[nns].dir, "%s", d); nss[nns++].ns = ns; }
+	}
+	pthread_mutex_unlock(&mu);
+	return ns;
+}
 static void *load(const char *path, int flag)
 {
 	if (machine(path) == EM_X86_64) return own_load(path, flag);
-	void *h = guest ? G(LOAD, void *(*)(const char *, int))(path, flag) : NULL;
-	fprintf(stderr, "nbshim: arm64 library %s through Berberis: %s\n", path, h ? "loaded" : "failed");
+	void *ns = guest ? dir_ns(path) : NULL;
+	void *h = !guest ? NULL : ns ? G(LOADEXT, void *(*)(const char *, int, void *))(path, flag, ns)
+	                             : G(LOAD, void *(*)(const char *, int))(path, flag);
+	fprintf(stderr, "nbshim: arm64 library %s through Berberis: %s\n", path, h ? "loaded" : guest ? G(ERR, const char *(*)(void))() : "failed");
 	return h;
 }
 static void *load_ext(const char *path, int flag, void *ns)
