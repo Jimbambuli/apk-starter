@@ -55,6 +55,25 @@ final class Works {
         check("binder", () -> nativeCheck("binder", new Binder(), Process.myUid()));
         check("input", () -> nativeCheck("input", MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 7, 8, 0), new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
         check("rest", () -> nativeCheck("rest", null, null));
+        // RenderScript (the CPU driver): an intrinsic, and a script (rs/invert.rscript) compiled by bcc and linked by ld.mc
+        check("renderscript", () -> {
+            android.renderscript.RenderScript rs = android.renderscript.RenderScript.create(a);
+            Bitmap rb = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888);   // not "two": the bitmap check changes it
+            rb.setPixel(0, 0, Color.RED); rb.setPixel(1, 0, Color.BLUE);
+            android.renderscript.Allocation in = android.renderscript.Allocation.createFromBitmap(rs, rb);
+            android.renderscript.Allocation out = android.renderscript.Allocation.createTyped(rs, in.getType());
+            android.renderscript.ScriptIntrinsicColorMatrix m = android.renderscript.ScriptIntrinsicColorMatrix.create(rs);
+            m.setGreyscale();
+            m.forEach(in, out);
+            Bitmap g = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888);
+            out.copyTo(g);
+            new ScriptC_invert(rs).forEach_invert(in, out);
+            Bitmap i = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888);
+            out.copyTo(i);
+            rs.destroy();
+            return "grey " + Integer.toHexString(g.getPixel(0, 0)) + " " + Integer.toHexString(g.getPixel(1, 0))
+                    + ", inverted " + Integer.toHexString(i.getPixel(0, 0)) + " " + Integer.toHexString(i.getPixel(1, 0));
+        });
         check("signals", () -> nativeCheck("signals", null, null));
         check("buffers", () -> nativeCheck("buffers", null, null));
         check("hints", () -> nativeCheck("hints", Class.forName("android.window.InputTransferToken").getDeclaredConstructor().newInstance(), null));
