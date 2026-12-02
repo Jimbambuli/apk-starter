@@ -1,6 +1,6 @@
 #!/bin/bash
 # System smoke test on an assembled tree (headless): org.wegc.systest checks network (ConnectivityManager from the host
-# network, DNS, HTTPS with the AOSP CA store), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2),
+# network, DNS, HTTPS with the AOSP CA store, NsdManager discovery and registration), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2),
 # AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
 # Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
@@ -90,6 +90,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net callback onLost' $O/app.log \
   && grep -q 'SYS net dnsresolver raw rcode 0 answer true [1-9]' $O/app.log \
   && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log \
+  && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _wegctest._tcp' $O/app.log \
+  && grep -q 'SYS nsd discovery stopped _wegctest._tcp' $O/app.log && grep -q 'SYS nsd unregistered wegc-systest' $O/app.log \
   && grep -q 'SYS audio track wrote 72000' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \

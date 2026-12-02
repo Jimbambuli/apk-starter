@@ -136,7 +136,6 @@ missing com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldStrin
 missing com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow: native_delete native_get_extra_ptr native_init native_set_process_flow native_set_process_terminating_flow
 missing com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack: native_delete native_get_extra_ptr native_init
 missing com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto: native_add_field native_clear_fields native_delete native_get_extra_ptr native_init
-missing com.android.internal.net.NetworkUtilsInternal: protectFromVpn setAllowNetworkingForProcess
 missing com.android.internal.os.FuseAppLoop: native_delete native_new native_replyGetAttr native_replyLookup native_replyOpen native_replyRead native_replySimple native_replyWrite native_start
 missing com.android.internal.os.KernelAllocationStats: getDmabufAllocations getGpuAllocations
 missing com.android.internal.os.KernelCpuBpfTracking: getFreqsClustersInternal getFreqsInternal isSupported startTrackingInternal

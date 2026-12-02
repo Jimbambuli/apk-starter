@@ -7,7 +7,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
@@ -87,6 +87,10 @@ build() {
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
   mkdir -p $OUT/system/etc/permissions; { echo "<permissions>"; sed -n '/<library/,/\/>/p' $X/frameworks/base/data/etc/platform.xml; echo "</permissions>"; } > $OUT/system/etc/permissions/platform.xml
+  # NsdService (probe.Nsd) as the Tethering APEX has it: its code, and its resources app (probe.Pm: an app of the APEX)
+  $cp $I/packages/modules/Connectivity/service/service-connectivity/android_common_apex31/dex/service-connectivity.jar $OUT/system/framework/
+  mkdir -p $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources
+  $cp $I/packages/modules/Connectivity/service/ServiceConnectivityResources/ServiceConnectivityResources/android_common_apex31/ServiceConnectivityResources.apk $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources/
   for l in $SDKLIBS $TESTLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.impl/android_common/dex/$l.jar") $OUT/system/framework/; done
   for l in $SDKLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.xml/android_common/$l.xml") $OUT/system/etc/permissions/; done
   $cp $PO/system/build.prop $OUT/system/

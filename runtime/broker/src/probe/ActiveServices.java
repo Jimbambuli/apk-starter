@@ -32,6 +32,8 @@ final class ActiveServices {
         boolean isolated;   // android:isolatedProcess: its own process with an isolated uid (Am.isolatedProcess)
         android.app.IApplicationThread app;
         boolean created, startRequested, delayedStop, foreground;
+        int fgsType;          // of startForeground (ServiceRecord.foregroundServiceType)
+        long activeSince = android.os.SystemClock.elapsedRealtime(), lastActivity = activeSince;
         int lastStartId;
         final List<android.app.ServiceStartArgs> pendingStarts = new ArrayList<>();
         final Map<Intent.FilterComparison, Bind> bindings = new HashMap<>();
@@ -102,6 +104,39 @@ final class ActiveServices {
             return null;
         }
         return si;
+    }
+
+    /** ActiveServices.getRunningServiceInfoLocked for an app (since O): its own services, as makeRunningServiceInfoLocked. */
+    static List<android.app.ActivityManager.RunningServiceInfo> running(int uid, int max) {
+        List<android.app.ActivityManager.RunningServiceInfo> l = new ArrayList<>();
+        synchronized (LOCK) {
+            for (Sr r : SERVICES.values()) {
+                if (l.size() >= max) break;
+                if (r.pkg == null || r.pkg.uid != uid || !(r.created || r.startRequested)) continue;
+                android.app.ActivityManager.RunningServiceInfo i = new android.app.ActivityManager.RunningServiceInfo();
+                i.service = r.name; i.uid = r.pkg.uid; i.process = r.proc; i.foreground = r.foreground; i.started = r.startRequested;
+                i.activeSince = r.activeSince; i.lastActivityTime = r.lastActivity;
+                for (Bind b : r.bindings.values()) i.clientCount += b.conns.size();
+                for (Am.Start s : Am.ATTACHED.values()) if (r.app != null && s.thread == r.app.asBinder()) i.pid = s.pid;
+                if (r.foreground) i.flags |= android.app.ActivityManager.RunningServiceInfo.FLAG_FOREGROUND;
+                if (r.startRequested) i.flags |= android.app.ActivityManager.RunningServiceInfo.FLAG_STARTED;
+                l.add(i);
+            }
+        }
+        return l;
+    }
+    /** ActiveServices.peekServiceLocked: the binder of the binding for that intent, if the service is bound. */
+    static IBinder peek(Intent intent, String type, int uid, int pid) {
+        String[] denied = new String[1];
+        ServiceInfo si = resolve(intent, type, uid, pid, denied);
+        if (si == null && denied[0] != null)
+            throw new SecurityException("Permission Denial: Accessing service from pid=" + pid + ", uid=" + uid + " requires " + denied[0]);
+        if (si == null) return null;
+        synchronized (LOCK) {
+            Sr r = SERVICES.get(new ComponentName(si.applicationInfo.packageName, si.name).flattenToString());
+            Bind b = r == null ? null : r.bindings.get(new Intent.FilterComparison(intent));
+            return b == null ? null : b.binder;
+        }
     }
 
     /** Key and name as ActiveServices: the package of the ApplicationInfo (the caller's for an external service). */

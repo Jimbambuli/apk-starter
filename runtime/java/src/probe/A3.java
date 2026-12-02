@@ -37,7 +37,8 @@ public final class A3 {
     /**
      * In-process stand-ins for system services (what the Vermittler would serve): ServiceManager answers every name
      * with a local Binder; Stub.asInterface() asks it for its AIDL descriptor, and it hands out a java.lang.reflect.Proxy
-     * of exactly that unchanged interface. Every method is logged once and answers the Java default (0/false/null).
+     * of exactly that unchanged interface. Every method is logged once; one without an answer of its own gets the Java
+     * default (0/false/null) only if StandInDefaults lists it, else it is UNIMPLEMENTED (unknown).
      */
     static final Object NONE = new Object();   // hook result: no special answer
     static android.os.ParcelFileDescriptor epPfd;
@@ -77,6 +78,8 @@ public final class A3 {
                         return null;
                     }
                     if (m.getName().equals("getOverlaySupport")) return android.hardware.OverlayProperties.getDefault(); // no HW overlays
+                    // DisplayManagerService without a Wi-Fi display adapter: an empty status (feature state unavailable)
+                    if (name.equals("display") && m.getName().equals("getWifiDisplayStatus")) return new android.hardware.display.WifiDisplayStatus();
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)
@@ -108,7 +111,7 @@ public final class A3 {
                         String sub = m.getName().equals("getActivityClientController") ? "activity_client" : name + "/" + m.getName();
                         return SUBS.computeIfAbsent(sub, StandIn::new).queryLocalInterface(rt.getName());
                     }
-                    return defaults(m.getReturnType());
+                    return unknown(name, m);
                 });
             } catch (ClassNotFoundException e) { log("IPC " + name + ": no interface " + descriptor); return null; }
             return itf;
@@ -173,6 +176,18 @@ public final class A3 {
 
     static final java.util.Map<String, StandIn> SUBS = new java.util.concurrent.ConcurrentHashMap<>();
     static final java.util.Set<String> SEEN = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /** A method of a stand-in without an answer of its own: the Java default only where that is the right answer
+     *  (StandInDefaults: what a device without that part answers); anything else is logged once as UNIMPLEMENTED and fails
+     *  as the broker's methods do (UnsupportedOperationException). */
+    static Object unknown(String service, java.lang.reflect.Method m) {
+        String what = service + "." + m.getName();
+        if (StandInDefaults.OK.contains(what)) return defaults(m.getReturnType());
+        if (SEEN.add("unimpl/" + what)) log("UNIMPLEMENTED " + what);
+        // the stand-ins of the headless probe (A3.services: every service) keep answering the default
+        String base = service.contains("/") ? service.substring(0, service.indexOf('/')) : service;
+        if (!AppUi.LOCAL.contains(base) && !base.equals("session")) return defaults(m.getReturnType());
+        throw new UnsupportedOperationException("wegc: " + what + " not implemented");
+    }
 
     static android.content.IContentProvider provider(String auth) {
         final android.os.Binder b = new android.os.Binder();

@@ -35,7 +35,7 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         String steps = getIntent().getStringExtra("org.wegc.steps");
-        final String st = steps == null ? "net,audio,jobs,keystore" : steps;
+        final String st = steps == null ? "net,nsd,audio,jobs,keystore" : steps;
         final Context app = getApplicationContext();
         log("start " + st);
         try { idle(app); } catch (Throwable e) { log("idle FAILED " + e); }
@@ -43,6 +43,7 @@ public class Main extends Activity {
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
             if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
+            if (st.contains("nsd")) try { nsd(app); } catch (Throwable e) { log("nsd FAILED " + e); e.printStackTrace(); }
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
             try { localSocket(); } catch (Throwable e) { log("localsocket FAILED " + e); e.printStackTrace(); }
             if (st.contains("keystore")) try { keystore(); } catch (Throwable e) { log("keystore FAILED " + e); e.printStackTrace(); }
@@ -230,6 +231,38 @@ public class Main extends Activity {
 
     /** AndroidKeyStore: keys stay in the broker; a key made in an earlier run (same data dir) is found again. */
     /** LocalServerSocket/LocalSocket (abstract and file system): data, descriptor, peer credentials. */
+    /** NsdManager: a discovery starts and stops, a service registers (its callback, either way) and unregisters. */
+    static void nsd(Context c) throws Exception {
+        android.net.nsd.NsdManager nm = c.getSystemService(android.net.nsd.NsdManager.class);
+        log("nsd manager " + (nm != null));
+        final java.util.concurrent.LinkedBlockingQueue<String> ev = new java.util.concurrent.LinkedBlockingQueue<>();
+        android.net.nsd.NsdManager.DiscoveryListener dl = new android.net.nsd.NsdManager.DiscoveryListener() {
+            @Override public void onDiscoveryStarted(String t) { ev.add("discovery started " + t); }
+            @Override public void onDiscoveryStopped(String t) { ev.add("discovery stopped " + t); }
+            @Override public void onStartDiscoveryFailed(String t, int e) { ev.add("discovery start failed " + e); }
+            @Override public void onStopDiscoveryFailed(String t, int e) { ev.add("discovery stop failed " + e); }
+            @Override public void onServiceFound(android.net.nsd.NsdServiceInfo i) { ev.add("found " + i.getServiceName()); }
+            @Override public void onServiceLost(android.net.nsd.NsdServiceInfo i) { ev.add("lost " + i.getServiceName()); }
+        };
+        nm.discoverServices("_wegctest._tcp", android.net.nsd.NsdManager.PROTOCOL_DNS_SD, dl);
+        log("nsd " + ev.poll(10, java.util.concurrent.TimeUnit.SECONDS));
+        nm.stopServiceDiscovery(dl);
+        log("nsd " + ev.poll(10, java.util.concurrent.TimeUnit.SECONDS));
+        android.net.nsd.NsdServiceInfo si = new android.net.nsd.NsdServiceInfo();
+        si.setServiceName("wegc-systest"); si.setServiceType("_wegctest._tcp"); si.setPort(4242);
+        android.net.nsd.NsdManager.RegistrationListener rl = new android.net.nsd.NsdManager.RegistrationListener() {
+            @Override public void onServiceRegistered(android.net.nsd.NsdServiceInfo i) { ev.add("registered " + i.getServiceName()); }
+            @Override public void onRegistrationFailed(android.net.nsd.NsdServiceInfo i, int e) { ev.add("registration failed " + e); }
+            @Override public void onServiceUnregistered(android.net.nsd.NsdServiceInfo i) { ev.add("unregistered " + i.getServiceName()); }
+            @Override public void onUnregistrationFailed(android.net.nsd.NsdServiceInfo i, int e) { ev.add("unregistration failed " + e); }
+        };
+        nm.registerService(si, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, rl);
+        String r = ev.poll(3, java.util.concurrent.TimeUnit.SECONDS);   // registered once probed on a network; none in the test
+        log("nsd register " + (r != null ? r : "pending"));
+        nm.unregisterService(rl);
+        log("nsd " + ev.poll(10, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
     static void localSocket() throws Exception {
         android.net.LocalServerSocket ss = new android.net.LocalServerSocket("org.wegc.systest.ls");
         Thread t = new Thread(() -> {
