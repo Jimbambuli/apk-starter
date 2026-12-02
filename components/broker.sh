@@ -56,7 +56,7 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -Wl,-soname,libwegc_audiosys.so -o $OUT/libwegc_audiosys.so $R/broker/jni/audio_sys.c
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc -I$X/external/sonic -L$OUT -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 -lpthread
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) -L$OUT \
-    -I$X/external/sonic -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl
+    -I$X/external/sonic -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl -lm
   # SoundPool (SoundPool.<clinit> loads "soundpool"): its natives on the same sound streams, samples decoded by FFmpeg
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
@@ -71,7 +71,7 @@ build() {
   NW="$NW -I$X/system/core/libsystem/include -I$X/frameworks/native/libs/arect/include"
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW -I$R/aosp/vendor/weg-c/media/include $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
     -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_codec.c $R/broker/jni/vaenc.c $R/broker/jni/media_render.c \
-    $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
+    $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl -lm
   # the process of a VA-API encoder, beside the library that starts it (libwegc_media)
   cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
