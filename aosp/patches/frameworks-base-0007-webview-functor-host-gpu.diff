@@ -165,19 +165,18 @@ index 4c526412a..83158dd58 100644
      mRecorder.drawWebView(functorDrawable);
  #endif
 diff --git a/native/webview/plat_support/Android.bp b/native/webview/plat_support/Android.bp
-index 2e94e8452..8208f1ed3 100644
+index 2e94e8452..0601fad18 100644
 --- a/native/webview/plat_support/Android.bp
 +++ b/native/webview/plat_support/Android.bp
-@@ -78,3 +78,47 @@ cc_library_shared {
+@@ -78,3 +78,16 @@ cc_library_shared {
      // To remove warnings from skia header files
      cflags: ["-Wno-unused-parameter"],
  }
 +
-+// Weg C: the same library for the host (hwui, GraphicsJNI and Skia live in the host libandroid_runtime; no
-+// GraphicBuffer there). Installed under the device name (stem), which the WebView provider loads.
-+cc_library_host_shared {
-+    name: "libwebviewchromium_plat_support_host",
-+    stem: "libwebviewchromium_plat_support",
++// Weg C: the sources of the same library for the host (module libwebviewchromium_plat_support_host: vendor/weg-c/webview;
++// hwui, GraphicsJNI and Skia live in the host libandroid_runtime, no GraphicBuffer there)
++filegroup {
++    name: "libwebviewchromium_plat_support_host_srcs",
 +    srcs: [
 +        "draw_functor.cpp",
 +        "draw_gl_functor.cpp",
@@ -185,36 +184,6 @@ index 2e94e8452..8208f1ed3 100644
 +        "jni_entry_point.cpp",
 +        "graphics_utils.cpp",
 +    ],
-+    header_libs: ["libhwui_internal_headers", "libnativehelper_header_only", "libnativewindow_headers", "vulkan_headers"],
-+    // hwui, GraphicsJNI and Skia are called in libandroid_runtime (its export list); Skia's headers as libskia exports them
-+    include_dirs: [
-+        "external/skia",
-+        "external/skia/linux",
-+        "external/skia/client_utils/android",
-+        "external/skia/include/android",
-+        "external/skia/include/codec",
-+        "external/skia/include/config",
-+        "external/skia/include/core",
-+        "external/skia/include/docs",
-+        "external/skia/include/effects",
-+        "external/skia/include/encode",
-+        "external/skia/include/gpu",
-+        "external/skia/include/pathops",
-+        "external/skia/include/ports",
-+        "external/skia/include/svg",
-+        "external/skia/include/utils",
-+        "external/skia/include/utils/mac",
-+        "external/skia/modules/skottie/include",
-+        "external/skia/modules/skparagraph/include",
-+        "external/skia/modules/skshaper/include",
-+        "external/skia/modules/svg/include",
-+    ],
-+    static_libs: ["libandroidfw", "libminikin", "libutils", "libcutils", "libbase", "libui-types"],
-+    shared_libs: ["libandroid_runtime", "liblog"],
-+    compile_multilib: "64",
-+    stl: "libc++_static",
-+    // bionic's availability macro used by the NDK headers (android/surface_control.h)
-+    cflags: ["-Wno-unused-parameter", "-D__INTRODUCED_IN(x)="],
 +}
 diff --git a/native/webview/plat_support/draw_functor.cpp b/native/webview/plat_support/draw_functor.cpp
 index 5d3e24c38..e4cc7614b 100644
