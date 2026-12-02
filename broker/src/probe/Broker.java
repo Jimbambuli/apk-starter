@@ -347,6 +347,7 @@ final class Broker {
         LAZY.put("connectivity", Connectivity::new);
         LAZY.put("netstats", NetStats::new);
         LAZY.put("pac_proxy", PacProxy::new);
+        LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
         LAZY.put("platform_compat", Services.Compat::new);
         LAZY.put("media.camera", Camera.Service::new);
