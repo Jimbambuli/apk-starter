@@ -210,8 +210,6 @@ def build(a: argparse.Namespace) -> None:
         shutil.copytree(tmp / "NOTICES", lic / "NOTICES")
 
     def do_atl() -> None:
-        apply_patch(atl, repo / "build-aux/atl-egl-null-arrays.patch", "-p1", env)
-        apply_patch(atl, repo / "build-aux/atl-jni-jboolean-normalize.patch", "-p1", env)
         jars = {}
         for name, url, sha in read_jars(source):
             jars[name] = bld / "jars" / name
