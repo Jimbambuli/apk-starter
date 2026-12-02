@@ -1,0 +1,16 @@
+diff --git a/core/jni/android_os_Parcel.cpp b/core/jni/android_os_Parcel.cpp
+--- a/core/jni/android_os_Parcel.cpp
++++ b/core/jni/android_os_Parcel.cpp
+@@ -562,10 +562,8 @@ static Parcel* parcel_for_marshall(JNIEnv* env, jlong nativePtr) {
+        return NULL;
+     }
+ 
+-    if (parcel->isForRpc()) {
+-        jniThrowException(env, "java/lang/RuntimeException", "Tried to marshall an RPC Parcel.");
+-        return NULL;
+-    }
++    // Weg C: every Parcel of an app process is in the RPC format of its session (frameworks-native-0005); without
++    // objects its bytes are those of the kernel format, so it is marshalled as on a device (objects: exception below)
+ 
+     if (parcel->objectsCount())
+     {

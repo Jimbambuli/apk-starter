@@ -1,0 +1,71 @@
+diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -1111,7 +1111,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
+ #endif // BINDER_WITH_KERNEL_IPC
+     } else if (const auto* rpcFields = maybeRpcFields()) {
+         for (uint32_t pos : rpcFields->mObjectPositions) {
+-            if (offset <= pos && pos < limit) {
++            // Weg C: the whole object (type, fd index) in the range, as for flat_binder_object above
++            if (offset <= pos && pos + 2 * sizeof(int32_t) <= limit) {
+                 const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
+                 if (*type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
+                     *result = true;
+@@ -1198,6 +1199,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
+ 
+ #endif // BINDER_WITH_KERNEL_IPC
+ 
++// Weg C (no kernel binder, all IPC of a process goes over RPC binder): writeInterfaceToken/enforceInterface use the
++// StrictMode/WorkSource/vendor header over RPC binder as well, so that the Parcel layout and the propagation of the
++// StrictMode policy are as over the kernel driver (upstream RPC binder writes the interface token only).
++#ifdef BINDER_WITH_KERNEL_IPC
++constexpr bool kRpcHeader = true;
++#else
++constexpr bool kRpcHeader = false;
++#endif
++
+ // Write RPC headers.  (previously just the interface token)
+ status_t Parcel::writeInterfaceToken(const String16& interface)
+ {
+@@ -1205,7 +1215,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
+ }
+ 
+ status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
+-    if (auto* kernelFields = maybeKernelFields()) {
++    if (auto* kernelFields = maybeKernelFields(); kernelFields != nullptr || kRpcHeader) {
+ #ifdef BINDER_WITH_KERNEL_IPC
+         const IPCThreadState* threadState = IPCThreadState::self();
+         writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
+@@ -1273,7 +1283,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+                               size_t len,
+                               IPCThreadState* threadState) const
+ {
+-    if (auto* kernelFields = maybeKernelFields()) {
++    if (auto* kernelFields = maybeKernelFields(); kernelFields != nullptr || kRpcHeader) {
+ #ifdef BINDER_WITH_KERNEL_IPC
+         // StrictModePolicy.
+         int32_t strictPolicy = readInt32();
+diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
+--- a/libs/binder/RpcState.cpp
++++ b/libs/binder/RpcState.cpp
+@@ -1370,10 +1370,20 @@ processTransactInternalTailCall:
+                             static_cast<uid_t>(transaction->reserved[1]),
+                             static_cast<pid_t>(transaction->reserved[2]));
+                 }
++                // Weg C, as IPCThreadState::executeCommand: the header read by enforceInterface sets the StrictMode
++                // policy and the WorkSource for this call only; one-way calls run without StrictMode
++                IPCThreadState* ipc = IPCThreadState::self();
++                const int32_t origStrictModePolicy = ipc->getStrictModePolicy();
++                const int32_t origTransactionBinderFlags = ipc->getLastTransactionBinderFlags();
++                const int64_t origWorkSource = ipc->clearCallingWorkSource();
++                ipc->setLastTransactionBinderFlags(static_cast<int32_t>(transaction->flags));
+ #endif // BINDER_WITH_KERNEL_IPC
+                 replyStatus = target->transact(transaction->code, data, &reply, transaction->flags);
+ #ifdef BINDER_WITH_KERNEL_IPC
+                 if (forwarded) IPCThreadState::self()->restoreCallingIdentity(origIdentity);
++                ipc->setStrictModePolicy(origStrictModePolicy);
++                ipc->setLastTransactionBinderFlags(origTransactionBinderFlags);
++                ipc->restoreCallingWorkSource(origWorkSource);
+ #endif // BINDER_WITH_KERNEL_IPC
+ 
+                 connection->allowNested = origAllowNested;
