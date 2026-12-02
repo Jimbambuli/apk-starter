@@ -369,7 +369,7 @@ final class Broker {
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
         LAZY.put("media_session", MediaSessions::new);
-        LAZY.put("sensorservice", Sensors::new);
+        LAZY.put("sensorservice", Sensors::service);
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
         LAZY.put("wifi", Wifi::new);
         for (String a : Wifi.ACTIONS) EVENTS.put(a, new Event("wifi", null, 0));   // not for manifest receivers alone
