@@ -1,6 +1,8 @@
+diff --git a/libs/nativehelper_jvm/JniConstants.c b/libs/nativehelper_jvm/JniConstants.c
+index ca58f6107..55c7128c0 100644
 --- a/libs/nativehelper_jvm/JniConstants.c
 +++ b/libs/nativehelper_jvm/JniConstants.c
-@@ -110,12 +110,17 @@
+@@ -110,12 +110,17 @@ static jfieldID FindField(JNIEnv* env, jclass cls,
      } else {
          field = (*env)->GetFieldID(env, cls, name, signature);
      }
