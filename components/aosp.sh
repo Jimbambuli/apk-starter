@@ -8,7 +8,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -86,6 +86,8 @@ build() {
   $cp $PO/system/build.prop $OUT/system/
   python3 -I $R/aosp/vendor/weg-c/media/codecs_xml.py $X/frameworks/av/media/libstagefright/data/media_codecs_sw.xml > $OUT/system/etc/media_codecs.xml
   $cp $R/data/media_profiles.xml $OUT/system/etc/
+  # the compat changes of all modules, as PlatformCompat reads them from system/etc/compatconfig (probe.Services.Compat)
+  mkdir -p $OUT/system/etc/compatconfig; $cp $X/out/soong/compat_config/merged_compat_config.xml $OUT/system/etc/compatconfig/
   # unchanged AOSP system apps (platform-signed with the build's key, as framework-res): file picker (Storage Access
   # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers, the SMS database
   mkdir -p $OUT/system/priv-app
