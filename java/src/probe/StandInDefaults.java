@@ -36,15 +36,26 @@ final class StandInDefaults {
         "input_method.showInputMethodPickerFromClient", "input_method.setAdditionalInputMethodSubtypes",
         "input_method.setExplicitlyEnabledInputMethodSubtypes", "input_method/getImeTrackerService.onStart",
         "input_method/getImeTrackerService.onProgress", "session.notifyImeWindowVisibilityChangedFromClient",
+        "input_method.getInputMethodWindowVisibleHeight", "input_method.reportPerceptible", "input_method.removeImeSurfaceFromWindow",
+        "input_method.isImeTraceEnabled",
         // no stylus handwriting
         "input_method.acceptStylusHandwritingDelegation", "input_method.prepareStylusHandwritingDelegation",
-        "input_method.startStylusHandwriting",
+        "input_method.startStylusHandwriting", "input_method.isStylusHandwritingAvailableAsUser",
         // the window is not panned for a rectangle, holds no draw wake lock, has no window id for focus observers
         "session.onRectangleOnScreenRequested", "session.pokeDrawLock", "session.getWindowId",
-        // no system drag and drop between windows yet: nothing to cancel, nothing dropped
-        "session.cancelDragAndDrop", "session.dropForAccessibility",
+        // no system drag and drop between windows yet: no drag starts (null), nothing to cancel, nothing dropped
+        "session.cancelDragAndDrop", "session.dropForAccessibility", "session.performDrag", "session.reportDropResult",
+        "session.dragRecipientEntered", "session.dragRecipientExited",
         // no wallpaper
         "session.sendWallpaperCommand", "session.setWallpaperPosition", "session.setShouldZoomOutWallpaper",
+        "session.setWallpaperZoomOut", "session.setWallpaperDisplayOffset",
+        // reports for system gestures, picture-in-picture keep-clear areas, insets of system windows and their animation,
+        // touch regions of the system's window list: there are none of these here, the window layer takes input itself
+        "session.reportSystemGestureExclusionChanged", "session.reportDecorViewGestureInterceptionChanged",
+        "session.reportKeepClearAreasChanged", "session.setInsets", "session.updateAnimatingTypes",
+        "session.updateTapExcludeRegion", "session.clearTouchableRegion", "session.updateInputChannel",
+        // the desktop moves windows and keeps focus; a draw is never cancelled by the system
+        "session.startMovingTask", "session.finishMovingTask", "session.moveFocusToAdjacentWindow", "session.cancelDraw",
         // open, the default stands for now: events injected into the own windows (CTS groundwork round: Instrumentation
         // key and touch events) are not delivered (false: not injected); the local keyboard reports no keys to hasKeys
         "input.injectInputEventToTarget", "input.hasKeys"));
