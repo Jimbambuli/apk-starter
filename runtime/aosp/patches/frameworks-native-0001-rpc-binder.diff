@@ -1,0 +1,854 @@
+diff --git a/libs/binder/IPCThreadState.cpp b/libs/binder/IPCThreadState.cpp
+index 12c91ae..cb3b3b7 100644
+--- a/libs/binder/IPCThreadState.cpp
++++ b/libs/binder/IPCThreadState.cpp
+@@ -568,6 +568,21 @@ int64_t IPCThreadState::clearCallingIdentity()
+     return token;
+ }
+ 
++int64_t IPCThreadState::setRpcCallingIdentity(uid_t uid, pid_t pid) {
++    int64_t token = packCallingIdentity(mHasExplicitIdentity, mCallingUid, mCallingPid);
++    mCallingUid = uid;
++    mCallingSid = nullptr;
++    mCallingPid = pid;
++    mHasExplicitIdentity = false;
++    return token;
++}
++
++const void* IPCThreadState::setRpcServingStackPointer(const void* sp) {
++    const void* orig = mServingStackPointer;
++    mServingStackPointer = sp;
++    return orig;
++}
++
+ bool IPCThreadState::hasExplicitIdentity() {
+     return mHasExplicitIdentity;
+ }
+diff --git a/libs/binder/JvmUtils.h b/libs/binder/JvmUtils.h
+index 169db28..4be17cb 100644
+--- a/libs/binder/JvmUtils.h
++++ b/libs/binder/JvmUtils.h
+@@ -13,13 +13,13 @@
+  * See the License for the specific language governing permissions and
+  * limitations under the License.
+  */
+-#if defined(__ANDROID__) && !defined(__ANDROID_RECOVERY__)
++#if (defined(__ANDROID__) || defined(__linux__)) && !defined(__ANDROID_RECOVERY__)
+ #include <dlfcn.h>
+ #include <jni.h>
+ extern "C" JavaVM* AndroidRuntimeGetJavaVM();
+ #endif
+ namespace {
+-#if !defined(__ANDROID__) || defined(__ANDROID_RECOVERY__)
++#if !(defined(__ANDROID__) || defined(__linux__)) || defined(__ANDROID_RECOVERY__)
+ static void* getJavaVM() {
+     return nullptr;
+ }
+@@ -28,10 +28,20 @@ bool isThreadAttachedToJVM() {
+ }
+ #else
+ static JavaVM* getJavaVM() {
++#if defined(__ANDROID__)
+     static auto fn = reinterpret_cast<decltype(&AndroidRuntimeGetJavaVM)>(
+             dlsym(RTLD_DEFAULT, "AndroidRuntimeGetJavaVM"));
+     if (fn == nullptr) return nullptr;
+     return fn();
++#else
++    // host: AndroidRuntimeGetJavaVM is not exported from the host libandroid_runtime
++    static auto fn = reinterpret_cast<decltype(&JNI_GetCreatedJavaVMs)>(
++            dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs"));
++    JavaVM* vm = nullptr;
++    jsize n = 0;
++    if (fn == nullptr || fn(&vm, 1, &n) != JNI_OK || n < 1) return nullptr;
++    return vm;
++#endif
+ }
+ 
+ bool isThreadAttachedToJVM() {
+diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
+index a9eaf07..e80559d 100644
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -30,6 +30,7 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <algorithm>
++#include <mutex>
+ 
+ #include <binder/Binder.h>
+ #include <binder/BpBinder.h>
+@@ -255,13 +256,21 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
+     if (local) local->setParceled();
+ 
+     if (auto* rpcFields = maybeRpcFields()) {
+-        if (binder) {
++        // a binder of another session: its forwarder (RpcSession::setForwardForeignBinders)
++        const sp<IBinder> sent = RpcState::binderForSession(rpcFields->mSession, binder);
++        if (sent != binder && sent->localBinder()) sent->localBinder()->setParceled();
++        if (sent) {
+             size_t dataPos = mDataPos;
+             status_t status = writeInt32(RpcFields::TYPE_BINDER); // non-null
+             if (status != OK) return status;
+             uint64_t address;
+-            status = rpcFields->mSession->state()->onBinderLeaving(rpcFields->mSession, binder,
++            status = rpcFields->mSession->state()->onBinderLeaving(rpcFields->mSession, sent,
+                                                                    &address);
++            if (status == DEAD_OBJECT) { // the session has ended: the call fails, not the writing
++                setDataPosition(dataPos);
++                status = writeInt32(RpcFields::TYPE_BINDER_NULL);
++                return status != OK ? status : finishFlattenBinder(nullptr);
++            }
+             if (status != OK) return status;
+             status = writeUint64(address);
+             if (status != OK) return status;
+@@ -277,7 +286,7 @@ status_t Parcel::flattenBinder(const sp<IBinder>& binder) {
+             status_t status = writeInt32(RpcFields::TYPE_BINDER_NULL); // null
+             if (status != OK) return status;
+         }
+-        return finishFlattenBinder(binder);
++        return finishFlattenBinder(sent);
+     }
+ 
+ #ifdef BINDER_WITH_KERNEL_IPC
+@@ -595,15 +604,62 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+     // writeStrongBinder. Consider re-implementing this in terms of copying data, except
+     // at object offsets, where we write the object again.
+ 
+-    if (isForRpc() != parcel->isForRpc()) {
++    // Data without binder objects or fds has the same format in both contexts and sessions (e.g. a
++    // lazily unparcelled Bundle read from an RPC parcel, copied into a fresh or another session's parcel)
++    bool dataOnly = true;
++    if (const auto* rpcFields = parcel->maybeRpcFields()) {
++        for (uint32_t pos : rpcFields->mObjectPositions) {
++            if (pos >= offset && pos < offset + len) dataOnly = false;
++        }
++    } else if (const auto* kernelFields = parcel->maybeKernelFields()) {
++        for (size_t i = 0; i < kernelFields->mObjectsSize; i++) {
++            if (kernelFields->mObjects[i] >= offset && kernelFields->mObjects[i] < offset + len) dataOnly = false;
++        }
++    }
++    // Weg C: a fresh Parcel that gets objects of an RPC Parcel (Bundle.readFromParcelInner copies a lazily unparcelled
++    // Bundle into Parcel.obtain(); a process serving several sessions has no default session) takes the source's session
++    if (!dataOnly && !isForRpc() && parcel->isForRpc() && mData == nullptr) {
++        markForRpc(parcel->maybeRpcFields()->mSession);
++    }
++    if (isForRpc() != parcel->isForRpc() && !dataOnly) {
+         ALOGE("Cannot append Parcel from one context to another. They may be different formats, "
+               "and objects are specific to a context.");
+         return BAD_TYPE;
+     }
+     if (isForRpc()) {
+-        if (maybeRpcFields()->mSession != parcel->maybeRpcFields()->mSession) {
+-            ALOGE("Cannot append Parcels from different sessions");
+-            return BAD_TYPE;
++        if (!dataOnly && maybeRpcFields()->mSession != parcel->maybeRpcFields()->mSession) {
++            // a parcel of another session (a process forwarding calls between sessions): data
++            // copied, objects written again for this session (binders: flattenBinder, fds: dup)
++            if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) return BAD_TYPE;
++            if (len > INT32_MAX || offset > parcel->mDataSize || len > parcel->mDataSize - offset) {
++                return BAD_VALUE;
++            }
++            const size_t savedPos = parcel->mDataPos;
++            auto restorePos = make_scope_guard([&]() { parcel->mDataPos = savedPos; });
++            size_t at = offset;
++            for (uint32_t pos : parcel->maybeRpcFields()->mObjectPositions) {
++                if (pos < at || pos >= offset + len) continue;
++                if (pos > at) {
++                    if (status_t st = appendFrom(parcel, at, pos - at); st != OK) return st;
++                }
++                parcel->mDataPos = pos;
++                int32_t type = 0;
++                if (status_t st = parcel->readRpcObjectType(&type); st != OK) return st;
++                parcel->mDataPos = pos;
++                if (type == RpcFields::TYPE_BINDER) {
++                    sp<IBinder> b;
++                    if (status_t st = parcel->unflattenBinder(&b); st != OK) return st;
++                    if (status_t st = flattenBinder(b); st != OK) return st;
++                } else if (type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
++                    int fd = parcel->readFileDescriptor();
++                    if (fd < 0) return BAD_VALUE;
++                    if (status_t st = writeDupFileDescriptor(fd); st != OK) return st;
++                } else {
++                    return BAD_TYPE;
++                }
++                at = parcel->mDataPos;
++            }
++            return at < offset + len ? appendFrom(parcel, at, offset + len - at) : OK;
+         }
+         if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) {
+             ALOGE("Can only build a Parcel when preparing to send it.");
+@@ -651,6 +707,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+     if (mDataPos > mDataSize) mDataSize = mDataPos;
+ 
+     err = NO_ERROR;
++    if (dataOnly) return err;
+ 
+     if (auto* kernelFields = maybeKernelFields()) {
+ #ifdef BINDER_WITH_KERNEL_IPC
+@@ -776,7 +833,18 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+                 if (objectType == RpcFields::TYPE_BINDER) {
+                     uint64_t addr = 0;
+                     if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
+-                    sp<IBinder> binder = rpcFields->mSession->state()->lookupAddress(addr);
++                    sp<IBinder> binder;
++                    if (otherRpcFields->mSendState == RpcFields::RpcSendState::RECEIVED) {
++                        // Weg C: lookupAddress only knows binders this process sent; a received Parcel holds its
++                        // binders itself (acquired once, in rpcSetDataReference)
++                        const size_t savedOtherPos = parcel->mDataPos;
++                        parcel->mDataPos = objPos;
++                        status_t status = parcel->unflattenBinder(&binder);
++                        parcel->mDataPos = savedOtherPos;
++                        if (status != OK) return status;
++                    } else {
++                        binder = rpcFields->mSession->state()->lookupAddress(addr);
++                    }
+                     if (binder == nullptr) {
+                         ALOGE("Invalid state could not find address: %" PRIu64
+                               ". Terminating!" PRIu64,
+@@ -1043,7 +1111,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
+ #endif // BINDER_WITH_KERNEL_IPC
+     } else if (const auto* rpcFields = maybeRpcFields()) {
+         for (uint32_t pos : rpcFields->mObjectPositions) {
+-            if (offset <= pos && pos < limit) {
++            // Weg C: the whole object (type, fd index) in the range, as for flat_binder_object above
++            if (offset <= pos && pos + 2 * sizeof(int32_t) <= limit) {
+                 const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
+                 if (*type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
+                     *result = true;
+@@ -1068,6 +1137,22 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
+     }
+ }
+ 
++// Weg C: see Parcel.h; set once by the process' RPC client before Parcels are used across processes
++// (never destroyed: no exit-time destructors in libbinder)
++static std::mutex& defaultRpcSessionMutex() {
++    static std::mutex* m = new std::mutex;
++    return *m;
++}
++static sp<RpcSession>& defaultRpcSession() {
++    static sp<RpcSession>* s = new sp<RpcSession>;
++    return *s;
++}
++
++void Parcel::setDefaultRpcSession(const sp<RpcSession>& session) {
++    std::lock_guard<std::mutex> _l(defaultRpcSessionMutex());
++    defaultRpcSession() = session;
++}
++
+ void Parcel::markForRpc(const sp<RpcSession>& session) {
+     LOG_ALWAYS_FATAL_IF(mData != nullptr && mOwner == nullptr,
+                         "format must be set before data is written OR on IPC data");
+@@ -1114,6 +1199,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
+ 
+ #endif // BINDER_WITH_KERNEL_IPC
+ 
++// Weg C (no kernel binder, all IPC of a process goes over RPC binder): writeInterfaceToken/enforceInterface use the
++// StrictMode/WorkSource/vendor header over RPC binder as well, so that the Parcel layout and the propagation of the
++// StrictMode policy are as over the kernel driver (upstream RPC binder writes the interface token only).
++#ifdef BINDER_WITH_KERNEL_IPC
++constexpr bool kRpcHeader = true;
++#else
++constexpr bool kRpcHeader = false;
++#endif
++
+ // Write RPC headers.  (previously just the interface token)
+ status_t Parcel::writeInterfaceToken(const String16& interface)
+ {
+@@ -1121,7 +1215,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
+ }
+ 
+ status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
+-    if (auto* kernelFields = maybeKernelFields()) {
++    if (auto* kernelFields = maybeKernelFields(); kernelFields != nullptr || kRpcHeader) {
+ #ifdef BINDER_WITH_KERNEL_IPC
+         const IPCThreadState* threadState = IPCThreadState::self();
+         writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
+@@ -1189,7 +1283,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+                               size_t len,
+                               IPCThreadState* threadState) const
+ {
+-    if (auto* kernelFields = maybeKernelFields()) {
++    if (auto* kernelFields = maybeKernelFields(); kernelFields != nullptr || kRpcHeader) {
+ #ifdef BINDER_WITH_KERNEL_IPC
+         // StrictModePolicy.
+         int32_t strictPolicy = readInt32();
+@@ -3692,7 +3786,14 @@ void Parcel::initState()
+     mDataPos = 0;
+     ALOGV("initState Setting data size of %p to %zu", this, mDataSize);
+     ALOGV("initState Setting data pos of %p to %zu", this, mDataPos);
+-    mVariantFields.emplace<KernelFields>();
++    {
++        std::lock_guard<std::mutex> _l(defaultRpcSessionMutex());
++        if (defaultRpcSession() != nullptr) {
++            mVariantFields.emplace<RpcFields>(defaultRpcSession());
++        } else {
++            mVariantFields.emplace<KernelFields>();
++        }
++    }
+     mAllowFds = true;
+     mDeallocZero = false;
+     mOwner = nullptr;
+diff --git a/libs/binder/RpcServer.cpp b/libs/binder/RpcServer.cpp
+index 7a4e384..404d6e0 100644
+--- a/libs/binder/RpcServer.cpp
++++ b/libs/binder/RpcServer.cpp
+@@ -439,6 +439,12 @@ void RpcServer::establishConnection(
+     status_t status = OK;
+ 
+     int clientFdForLog = clientFd.fd.get();
++#ifdef __linux__
++    ucred peerCred{};
++    socklen_t peerCredLen = sizeof(peerCred);
++    bool hasPeerCred = reinterpret_cast<const sockaddr*>(addr.data())->sa_family == AF_UNIX &&
++            getsockopt(clientFdForLog, SOL_SOCKET, SO_PEERCRED, &peerCred, &peerCredLen) == 0;
++#endif
+     auto client = server->mCtx->newTransport(std::move(clientFd), server->mShutdownTrigger.get());
+     if (client == nullptr) {
+         ALOGE("Dropping accept4()-ed socket because sslAccept fails");
+@@ -569,6 +575,10 @@ void RpcServer::establishConnection(
+                 return;
+             }
+ 
++#ifdef __linux__
++            if (hasPeerCred) session->setCallerIdentity(peerCred.pid, peerCred.uid);
++#endif
++
+             // if null, falls back to server root
+             sp<IBinder> sessionSpecificRoot;
+             if (server->mRootObjectFactory != nullptr) {
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+index d017173..c15dbda 100644
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -35,7 +35,7 @@
+ 
+ #include "BuildFlags.h"
+ #include "FdTrigger.h"
+-#if defined(__ANDROID__) && !defined(__ANDROID_RECOVERY__)
++#if (defined(__ANDROID__) || defined(__linux__)) && !defined(__ANDROID_RECOVERY__)
+ #include "JvmUtils.h"
+ #endif
+ #include "OS.h"
+@@ -280,7 +280,14 @@ status_t RpcSession::transact(const sp<IBinder>& binder, uint32_t code, const Pa
+ 
+ status_t RpcSession::sendDecStrong(const BpBinder* binder) {
+     // target is 0 because this is used to free BpBinder objects
+-    return sendDecStrongToTarget(binder->getPrivateAccessor().rpcAddress(), 0 /*target*/);
++    ExclusiveConnection connection;
++    status_t status = ExclusiveConnection::find(sp<RpcSession>::fromExisting(this),
++                                                ConnectionUse::CLIENT_REFCOUNT, &connection);
++    if (status != OK) return status;
++    // only while the address is still this proxy's (see RpcState::onBinderEntering)
++    return state()->sendDecStrongToTarget(connection.get(), sp<RpcSession>::fromExisting(this),
++                                          binder->getPrivateAccessor().rpcAddress(), 0 /*target*/,
++                                          binder);
+ }
+ 
+ status_t RpcSession::sendDecStrongToTarget(uint64_t address, size_t target) {
+@@ -341,6 +348,27 @@ void RpcSession::preJoinThreadOwnership(RpcMaybeThread thread) {
+     }
+ }
+ 
++void RpcSession::setCallerIdentity(pid_t pid, uid_t uid) {
++    mCaller.store(static_cast<uint64_t>(uid) << 32 | static_cast<uint32_t>(pid));
++    mHasCaller.store(true);
++}
++
++void RpcSession::setTrustForwardedCaller(bool trust) {
++    mTrustForwardedCaller.store(trust);
++}
++
++bool RpcSession::trustsForwardedCaller() {
++    return mTrustForwardedCaller.load();
++}
++
++bool RpcSession::getCallerIdentity(pid_t* pid, uid_t* uid) {
++    if (!mHasCaller.load()) return false;
++    uint64_t c = mCaller.load();
++    *pid = static_cast<pid_t>(c & 0xffffffffu);
++    *uid = static_cast<uid_t>(c >> 32);
++    return true;
++}
++
+ RpcSession::PreJoinSetupResult RpcSession::preJoinSetup(
+         std::unique_ptr<RpcTransport> rpcTransport) {
+     // must be registered to allow arbitrary client code executing commands to
+@@ -363,7 +391,7 @@ RpcSession::PreJoinSetupResult RpcSession::preJoinSetup(
+ }
+ 
+ namespace {
+-#if !defined(__ANDROID__) || defined(__ANDROID_RECOVERY__)
++#if !(defined(__ANDROID__) || defined(__linux__)) || defined(__ANDROID_RECOVERY__)
+ class JavaThreadAttacher {};
+ #else
+ // RAII object for attaching / detaching current thread to JVM if Android Runtime exists. If
+diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
+index 9574ea9..d135940 100644
+--- a/libs/binder/RpcState.cpp
++++ b/libs/binder/RpcState.cpp
+@@ -29,8 +29,13 @@
+ #include "RpcWireFormat.h"
+ #include "Utils.h"
+ 
++#include <map>
++#include <mutex>
+ #include <random>
++#include <set>
+ #include <string>
++#include <thread>
++#include "JvmUtils.h"
+ 
+ #include <inttypes.h>
+ 
+@@ -76,6 +81,143 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
+     LOG_ALWAYS_FATAL("Invalid FileDescriptorTransportMode: %d", static_cast<int>(mode));
+ }
+ 
++namespace {
++// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, pid
++constexpr uint32_t kForwardedCallerMagic = 0x63676577; // "wegc"
++std::atomic<bool> gForwardForeignBinders = false;
++// set by a forwarder for the one transaction it sends (taken by RpcState::transactAddress)
++struct ForwardedCaller {
++    bool set = false;
++    uid_t uid = 0;
++    pid_t pid = 0;
++};
++thread_local ForwardedCaller tForwardedCaller;
++
++class RpcForwarder;
++std::mutex& gForwardersMutex = *new std::mutex;
++auto& gForwarders = *new std::map<const IBinder*, wp<RpcForwarder>>;       // remote binder -> its forwarder
++auto& gForwarderTargets = *new std::map<const BBinder*, const IBinder*>;   // forwarder -> its remote binder
++
++// Local stand-in for a binder of another session: every call (data and reply copied between the
++// sessions, binder objects and fds written again, see Parcel::appendFrom) goes on to the target
++// with the caller's identity; the target's death goes on to every session it was sent to.
++class RpcForwarder : public BBinder, public IBinder::DeathRecipient {
++public:
++    explicit RpcForwarder(const sp<IBinder>& target) : mTarget(target) {}
++    void link() { mTarget->linkToDeath(sp<RpcForwarder>::fromExisting(this), this); }
++    void sentTo(const sp<RpcSession>& session) { mSessions.insert(session); } // gForwardersMutex held
++    void binderDied(const wp<IBinder>&) override {
++        std::set<wp<RpcSession>> sessions;
++        {
++            std::lock_guard<std::mutex> l(gForwardersMutex);
++            sessions.swap(mSessions);
++        }
++        // not on the thread that ends the target's session: a peer may be busy
++        for (const wp<RpcSession>& w : sessions) {
++            if (sp<RpcSession> s = w.promote(); s != nullptr) {
++                std::thread([s, self = sp<RpcForwarder>::fromExisting(this)]() mutable {
++                    // a broken session ends here: its death recipients and what it held may be Java's
++                    JNIEnv* env;
++                    JavaVM* vm = isThreadAttachedToJVM() ? nullptr : getJavaVM();
++                    if (vm != nullptr && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) vm = nullptr;
++                    RpcState::sendObituary(s, self);
++                    s.clear();
++                    self.clear();
++                    if (vm != nullptr) vm->DetachCurrentThread();
++                }).detach();
++            }
++        }
++    }
++    ~RpcForwarder() override {
++        mTarget->unlinkToDeath(nullptr, this);
++        std::lock_guard<std::mutex> l(gForwardersMutex);
++        auto it = gForwarders.find(mTarget.get());
++        if (it != gForwarders.end() && it->second.unsafe_get() == this) gForwarders.erase(it);
++        gForwarderTargets.erase(this);
++    }
++
++protected:
++    status_t onTransact(uint32_t code, const Parcel& data, Parcel* reply, uint32_t flags) override {
++        Parcel d;
++        d.markForBinder(mTarget);
++        if (status_t st = d.appendFrom(&data, 0, data.dataSize()); st != OK) return st;
++        IPCThreadState* ipc = IPCThreadState::self();
++        const ForwardedCaller saved = tForwardedCaller;
++        tForwardedCaller = {true, ipc->getCallingUid(), ipc->getCallingPid()};
++        Parcel r;
++        status_t st = mTarget->transact(code, d, &r, flags);
++        tForwardedCaller = saved;
++        if (st != OK || (flags & IBinder::FLAG_ONEWAY) || reply == nullptr) return st;
++        return reply->appendFrom(&r, 0, r.dataSize());
++    }
++
++private:
++    const sp<IBinder> mTarget;
++    std::set<wp<RpcSession>> mSessions; // with gForwardersMutex
++};
++} // namespace
++
++void RpcSession::setForwardForeignBinders(bool enable) {
++    gForwardForeignBinders.store(enable);
++}
++
++sp<IBinder> RpcState::binderForSession(const sp<RpcSession>& session, const sp<IBinder>& binder) {
++    if (binder == nullptr || !gForwardForeignBinders.load()) return binder;
++    std::lock_guard<std::mutex> l(gForwardersMutex);
++    if (BpBinder* bp = binder->remoteBinder(); bp != nullptr && bp->isRpcBinder()) {
++        if (bp->getPrivateAccessor().rpcSession() == session) return binder;
++        if (auto it = gForwarders.find(binder.get()); it != gForwarders.end()) {
++            if (sp<RpcForwarder> f = it->second.promote(); f != nullptr) {
++                f->sentTo(session);
++                return f;
++            }
++        }
++        sp<RpcForwarder> f = sp<RpcForwarder>::make(binder);
++        f->link();
++        f->sentTo(session);
++        gForwarders[binder.get()] = f;
++        gForwarderTargets[f.get()] = binder.get();
++        return f;
++    }
++    if (BBinder* local = binder->localBinder(); local != nullptr) {
++        if (auto it = gForwarderTargets.find(local); it != gForwarderTargets.end()) {
++            BpBinder* target = const_cast<IBinder*>(it->second)->remoteBinder();
++            if (target->getPrivateAccessor().rpcSession() == session) return sp<IBinder>::fromExisting(target);
++            static_cast<RpcForwarder*>(local)->sentTo(session);
++        }
++    }
++    return binder;
++}
++
++void RpcState::sendObituary(const sp<RpcSession>& session, const sp<IBinder>& binder) {
++    RpcDecStrong body = {};
++    {
++        RpcState* state = session->state().get();
++        RpcMutexLockGuard _l(state->mNodeMutex);
++        if (state->mTerminated) return;
++        bool found = false;
++        for (const auto& [addr, node] : state->mNodeForAddress) {
++            if (node.sentRef == binder) {
++                body.address = RpcWireAddress::fromRaw(addr);
++                found = true;
++            }
++        }
++        if (!found) return; // not held any more
++    }
++    RpcSession::ExclusiveConnection connection;
++    if (RpcSession::ExclusiveConnection::find(session, RpcSession::ConnectionUse::CLIENT_ASYNC,
++                                              &connection) != OK) {
++        return;
++    }
++    RpcWireHeader cmd = {
++            .command = RPC_COMMAND_OBITUARY,
++            .bodySize = sizeof(RpcDecStrong),
++    };
++    iovec iovs[]{{&cmd, sizeof(cmd)}, {&body, sizeof(body)}};
++    (void)session->state()->rpcSend(connection.get(), session, "obituary", iovs, countof(iovs),
++                                    std::nullopt);
++}
++
+ RpcState::RpcState() {}
+ RpcState::~RpcState() {}
+ 
+@@ -198,6 +340,15 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
+     if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
+         *out = it->second.binder.promote();
+ 
++        // A proxy whose last strong ref just went (its dec strong is still to come): a new proxy
++        // for the address, as ProcessState::getStrongProxyForHandle does for a kernel handle. The
++        // node's refcounts go on with the new proxy; the old one's dec strong leaves them alone.
++        const bool ours = ((addr.options & RPC_WIRE_ADDRESS_OPTION_FOR_SERVER) != 0) ==
++                (session->server() != nullptr);
++        if (*out == nullptr && !ours) {
++            it->second.binder = *out = BpBinder::PrivateAccessor::create(session, it->first);
++        }
++
+         // implicitly have strong RPC refcount, since we received this binder
+         it->second.timesRecd++;
+         return OK;
+@@ -630,9 +781,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+         }
+     });
+ 
++    Parcel unwanted; // as the kernel's binder: a reply nobody wants
+     if (!(flags & IBinder::FLAG_ONEWAY)) {
+-        LOG_ALWAYS_FATAL_IF(reply == nullptr,
+-                            "Reply parcel must be used for synchronous transaction.");
++        if (reply == nullptr) reply = &unwanted;
+     }
+ 
+     uint64_t asyncNumber = 0;
+@@ -692,6 +843,12 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+             // bodySize didn't overflow => this cast is safe
+             .parcelDataSize = static_cast<uint32_t>(data.dataSize()),
+     };
++    if (tForwardedCaller.set) { // a forwarder's call (taken once: not for nested calls of this thread)
++        transaction.reserved[0] = kForwardedCallerMagic;
++        transaction.reserved[1] = static_cast<uint32_t>(tForwardedCaller.uid);
++        transaction.reserved[2] = static_cast<uint32_t>(tForwardedCaller.pid);
++        tForwardedCaller.set = false;
++    }
+ 
+     iovec iovs[]{
+             {&command, sizeof(RpcWireHeader)},
+@@ -869,7 +1026,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
+ 
+ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
+                                          const sp<RpcSession>& session, uint64_t addr,
+-                                         size_t target) {
++                                         size_t target, const IBinder* proxy) {
+     RpcDecStrong body = {
+             .address = RpcWireAddress::fromRaw(addr),
+     };
+@@ -880,6 +1037,8 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
+         auto it = mNodeForAddress.find(addr);
+         LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
+                             "Sending dec strong on unknown address %" PRIu64, addr);
++        // a proxy that was replaced while it went (onBinderEntering): the refcounts are the new one's
++        if (proxy != nullptr && it->second.binder.unsafe_get() != proxy) return OK;
+ 
+         LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
+                             it->second.timesRecd, target);
+@@ -953,12 +1112,27 @@ status_t RpcState::processCommand(
+                        "used to distinguish callers)",
+     };
+     const IPCThreadState::SpGuard* origGuard;
+-    if (kernelBinderState != nullptr) {
++    pid_t callerPid;
++    uid_t callerUid;
++    int64_t origIdentity = 0;
++    const void* origServingSp = nullptr;
++    const bool hasCaller = session->getCallerIdentity(&callerPid, &callerUid);
++    if (hasCaller) {
++        // known peer (RpcSession::setCallerIdentity): getCallingUid/Pid answer as for kernel binder
++        kernelBinderState = IPCThreadState::self();
++        origGuard = kernelBinderState->pushGetCallingSpGuard(nullptr);
++        origIdentity = kernelBinderState->setRpcCallingIdentity(callerUid, callerPid);
++        origServingSp = kernelBinderState->setRpcServingStackPointer(__builtin_frame_address(0));
++    } else if (kernelBinderState != nullptr) {
+         origGuard = kernelBinderState->pushGetCallingSpGuard(&spGuard);
+     }
+ 
+     auto guardUnguard = make_scope_guard([&]() {
+         if (kernelBinderState != nullptr) {
++            if (hasCaller) {
++                kernelBinderState->restoreCallingIdentity(origIdentity);
++                kernelBinderState->setRpcServingStackPointer(origServingSp);
++            }
+             kernelBinderState->restoreGetCallingSpGuard(origGuard);
+         }
+     });
+@@ -979,6 +1153,9 @@ status_t RpcState::processCommand(
+         case RPC_COMMAND_DEC_STRONG:
+             result = processDecStrong(connection, session, command);
+             break;
++        case RPC_COMMAND_OBITUARY:
++            result = processObituary(connection, session, command);
++            break;
+         default:
+             // We should always know the version of the opposing side, and since the
+             // RPC-binder-level wire protocol is not self synchronizing, we have no way
+@@ -1183,7 +1360,31 @@ processTransactInternalTailCall:
+                 bool origAllowNested = connection->allowNested;
+                 connection->allowNested = !oneway;
+ 
++#ifdef BINDER_WITH_KERNEL_IPC
++                // a forwarded call of a trusted peer: its original caller's identity
++                const bool forwarded = transaction->reserved[0] == kForwardedCallerMagic &&
++                        session->trustsForwardedCaller();
++                int64_t origIdentity = 0;
++                if (forwarded) {
++                    origIdentity = IPCThreadState::self()->setRpcCallingIdentity(
++                            static_cast<uid_t>(transaction->reserved[1]),
++                            static_cast<pid_t>(transaction->reserved[2]));
++                }
++                // Weg C, as IPCThreadState::executeCommand: the header read by enforceInterface sets the StrictMode
++                // policy and the WorkSource for this call only; one-way calls run without StrictMode
++                IPCThreadState* ipc = IPCThreadState::self();
++                const int32_t origStrictModePolicy = ipc->getStrictModePolicy();
++                const int32_t origTransactionBinderFlags = ipc->getLastTransactionBinderFlags();
++                const int64_t origWorkSource = ipc->clearCallingWorkSource();
++                ipc->setLastTransactionBinderFlags(static_cast<int32_t>(transaction->flags));
++#endif // BINDER_WITH_KERNEL_IPC
+                 replyStatus = target->transact(transaction->code, data, &reply, transaction->flags);
++#ifdef BINDER_WITH_KERNEL_IPC
++                if (forwarded) IPCThreadState::self()->restoreCallingIdentity(origIdentity);
++                ipc->setStrictModePolicy(origStrictModePolicy);
++                ipc->setLastTransactionBinderFlags(origTransactionBinderFlags);
++                ipc->restoreCallingWorkSource(origWorkSource);
++#endif // BINDER_WITH_KERNEL_IPC
+ 
+                 connection->allowNested = origAllowNested;
+             } else {
+@@ -1407,6 +1608,31 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
+     return doDecStrong(session, RpcWireAddress::toRaw(body.address), body.amount);
+ }
+ 
++status_t RpcState::processObituary(const sp<RpcSession::RpcConnection>& connection,
++                                   const sp<RpcSession>& session, const RpcWireHeader& command) {
++    if (command.bodySize != sizeof(RpcDecStrong) || !session->trustsForwardedCaller()) {
++        ALOGE("Unexpected obituary of %" PRId32 " bytes. Terminating!", command.bodySize);
++        (void)session->shutdownAndWait(false);
++        return BAD_VALUE;
++    }
++    RpcDecStrong body;
++    iovec iov{&body, sizeof(RpcDecStrong)};
++    if (status_t status = rpcRec(connection, session, "obituary body", &iov, 1, nullptr);
++        status != OK) {
++        return status;
++    }
++    sp<IBinder> binder;
++    {
++        RpcMutexLockGuard _l(mNodeMutex);
++        auto it = mNodeForAddress.find(RpcWireAddress::toRaw(body.address));
++        if (it != mNodeForAddress.end()) binder = it->second.binder.promote();
++    }
++    if (binder != nullptr && binder->remoteBinder() != nullptr) {
++        binder->remoteBinder()->sendObituary();
++    }
++    return OK;
++}
++
+ status_t RpcState::doDecStrong(const sp<RpcSession>& session, uint64_t addr, uint32_t amount) {
+     RpcMutexUniqueLock _l(mNodeMutex);
+     if (mTerminated) return DEAD_OBJECT;
+diff --git a/libs/binder/RpcState.h b/libs/binder/RpcState.h
+index 8749794..f0d9bcd 100644
+--- a/libs/binder/RpcState.h
++++ b/libs/binder/RpcState.h
+@@ -113,7 +113,12 @@ public:
+      */
+     [[nodiscard]] status_t sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
+                                                  const sp<RpcSession>& session, uint64_t address,
+-                                                 size_t target);
++                                                 size_t target, const IBinder* proxy = nullptr);
++
++    /**
++     * Tells the peer that binder (a forwarder it may hold) is dead.
++     */
++    static void sendObituary(const sp<RpcSession>& session, const sp<IBinder>& binder);
+ 
+     enum class CommandType {
+         ANY,
+@@ -126,6 +131,13 @@ public:
+ 
+     [[nodiscard]] sp<IBinder> lookupAddress(uint64_t address);
+ 
++    /**
++     * The binder to write into a parcel of session: binder itself, or with forwarding on
++     * (RpcSession::setForwardForeignBinders) the forwarder of another session's binder, or the
++     * binder of a forwarder that goes back to that binder's session.
++     */
++    static sp<IBinder> binderForSession(const sp<RpcSession>& session, const sp<IBinder>& binder);
++
+     /**
+      * Called by Parcel for outgoing binders. This implies one refcount of
+      * ownership to the outgoing binder.
+@@ -227,6 +239,9 @@ private:
+     [[nodiscard]] status_t processDecStrong(const sp<RpcSession::RpcConnection>& connection,
+                                             const sp<RpcSession>& session,
+                                             const RpcWireHeader& command);
++    [[nodiscard]] status_t processObituary(const sp<RpcSession::RpcConnection>& connection,
++                                           const sp<RpcSession>& session,
++                                           const RpcWireHeader& command);
+     [[nodiscard]] status_t doDecStrong(const sp<RpcSession>& session, uint64_t address,
+                                        uint32_t amount);
+ 
+diff --git a/libs/binder/RpcWireFormat.h b/libs/binder/RpcWireFormat.h
+index 0396e5b..eefc6f3 100644
+--- a/libs/binder/RpcWireFormat.h
++++ b/libs/binder/RpcWireFormat.h
+@@ -95,6 +95,11 @@ enum : uint32_t {
+      * want to create a 'Parcel' object for every decref)
+      */
+     RPC_COMMAND_DEC_STRONG,
++    /**
++     * follows is RpcDecStrong (address; no amount): the process of a forwarded
++     * binder is gone (RpcSession::setForwardForeignBinders)
++     */
++    RPC_COMMAND_OBITUARY,
+ };
+ 
+ enum : uint64_t {
+diff --git a/libs/binder/include/binder/IPCThreadState.h b/libs/binder/include/binder/IPCThreadState.h
+index 83f8b60..5cd32e5 100644
+--- a/libs/binder/include/binder/IPCThreadState.h
++++ b/libs/binder/include/binder/IPCThreadState.h
+@@ -150,6 +150,12 @@ public:
+     // Restores PID/UID (not SID)
+     LIBBINDER_EXPORTED void restoreCallingIdentity(int64_t token);
+     LIBBINDER_EXPORTED bool hasExplicitIdentity();
++    // Sets the caller identity while an RPC binder command of a session with a known caller
++    // (RpcSession::setCallerIdentity) is processed; returns the token for restoreCallingIdentity.
++    int64_t setRpcCallingIdentity(uid_t uid, pid_t pid);
++    // Marks this thread as serving that RPC binder command (as executeCommand does for BR_TRANSACTION), so that
++    // getServingStackPointer (Binder.isDirectlyHandlingTransaction) answers as for kernel binder; returns the old value.
++    const void* setRpcServingStackPointer(const void* sp);
+ 
+     // For main functions - dangerous for libraries to use
+     LIBBINDER_EXPORTED status_t setupPolling(int* fd);
+diff --git a/libs/binder/include/binder/Parcel.h b/libs/binder/include/binder/Parcel.h
+index a9da8fd..05f45ec 100644
+--- a/libs/binder/include/binder/Parcel.h
++++ b/libs/binder/include/binder/Parcel.h
+@@ -134,6 +134,11 @@ public:
+     // markForBinder or markForRpc).
+     LIBBINDER_EXPORTED bool isForRpc() const;
+ 
++    // Weg C (no kernel binder, one RPC session per process): Parcels created or recycled afterwards are crafted for
++    // this session (as if markForRpc had been called), so that code obtaining Parcels without a target binder
++    // (AIDL proxies compiled into apps: Parcel.obtain()) can transact over RPC binder. nullptr: kernel format again.
++    LIBBINDER_EXPORTED static void setDefaultRpcSession(const sp<RpcSession>& session);
++
+     // Writes the IPC/RPC header.
+     LIBBINDER_EXPORTED status_t writeInterfaceToken(const String16& interface);
+     LIBBINDER_EXPORTED status_t writeInterfaceToken(const char16_t* str, size_t len);
+diff --git a/libs/binder/include/binder/RpcSession.h b/libs/binder/include/binder/RpcSession.h
+index f2af544..3e0c10e 100644
+--- a/libs/binder/include/binder/RpcSession.h
++++ b/libs/binder/include/binder/RpcSession.h
+@@ -23,6 +23,7 @@
+ #include <utils/Errors.h>
+ #include <utils/RefBase.h>
+ 
++#include <atomic>
+ #include <map>
+ #include <optional>
+ #include <type_traits>
+@@ -116,6 +117,31 @@ public:
+      * Set the transport for sending and receiving file descriptors.
+      */
+     LIBBINDER_EXPORTED void setFileDescriptorTransportMode(FileDescriptorTransportMode mode);
++
++    /**
++     * Identity of the peer process, returned by IPCThreadState::getCallingUid/getCallingPid
++     * while a command of this session is processed. Without one, those calls abort in RPC
++     * context. Server sessions on Unix domain sockets start with the peer's SO_PEERCRED; the
++     * owner may replace it (e.g. map a user namespace uid) in its per-session root factory.
++     * The getter is not const: the host libandroid_runtime exports only _ZN7android10RpcSession*.
++     */
++    LIBBINDER_EXPORTED void setCallerIdentity(pid_t pid, uid_t uid);
++    LIBBINDER_EXPORTED bool getCallerIdentity(pid_t* pid, uid_t* uid);
++
++    /**
++     * Process-wide: a binder of one session written into a parcel of another session is replaced by
++     * a local forwarder (one per remote binder), which passes each call on to the binder's session
++     * with the caller's identity (see setTrustForwardedCaller). A forwarder sent back to its binder's
++     * own session is replaced by that binder. Off by default (libbinder refuses such parcels).
++     */
++    LIBBINDER_EXPORTED static void setForwardForeignBinders(bool enable);
++    /**
++     * Transactions arriving on this session may carry a forwarded caller identity (from a peer that
++     * forwards, see setForwardForeignBinders); it is then used instead of the session's caller
++     * identity. Only for sessions to a trusted peer.
++     */
++    LIBBINDER_EXPORTED void setTrustForwardedCaller(bool trust);
++    LIBBINDER_EXPORTED bool trustsForwardedCaller();
+     LIBBINDER_EXPORTED FileDescriptorTransportMode getFileDescriptorTransportMode();
+ 
+     /**
+@@ -394,6 +420,10 @@ private:
+     size_t mMaxOutgoingConnections = kDefaultMaxOutgoingConnections;
+     std::optional<uint32_t> mProtocolVersion;
+     FileDescriptorTransportMode mFileDescriptorTransportMode = FileDescriptorTransportMode::NONE;
++    // caller identity, read for every command without mMutex: uid << 32 | pid, valid if mHasCaller
++    std::atomic<uint64_t> mCaller = 0;
++    std::atomic<bool> mHasCaller = false;
++    std::atomic<bool> mTrustForwardedCaller = false;
+ 
+     RpcConditionVariable mAvailableConnectionCv; // for mWaitingThreads
+ 

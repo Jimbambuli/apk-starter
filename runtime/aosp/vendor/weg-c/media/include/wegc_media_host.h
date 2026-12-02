@@ -13,6 +13,16 @@
 typedef unsigned int uint_t;
 #ifdef __cplusplus
 extern "C" int android_get_application_target_sdk_version();   // Jni.cpp
+struct _JNIEnv;
+typedef _JNIEnv JNIEnv;
+JNIEnv* wegcJniEnv();   // Jni.cpp
+#define WEGC_JNIENV wegcJniEnv()   // for android_media_*.cpp of frameworks/base/media/jni
+namespace android {
+template <typename T> class sp;
+class IBinder;
+sp<IBinder> wegcMediaService();   // Service.cpp
+sp<IBinder> wegcCameraService();
+}
 #include "wegc_host_libc.h"
 #include <string.h>
 #include <strings.h>

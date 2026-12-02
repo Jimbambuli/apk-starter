@@ -1,14 +1,6 @@
 --- a/runtime/thread.cc
 +++ b/runtime/thread.cc
-@@ -19,6 +19,7 @@
- #include <limits.h>  // for INT_MAX
- #include <pthread.h>
- #include <signal.h>
-+#include <sys/resource.h>
- #include <stdlib.h>
- #include <sys/resource.h>
- #include <sys/time.h>
-@@ -5157,10 +5158,24 @@
+@@ -5157,10 +5157,24 @@
  }
  
  int Thread::SetNativeNiceness(int niceness) {

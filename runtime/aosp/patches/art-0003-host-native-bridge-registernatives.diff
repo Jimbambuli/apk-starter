@@ -5,7 +5,7 @@
    static const void* GenerateNativeBridgeTrampoline(const void* fn_ptr, ArtMethod* method)
        REQUIRES_SHARED(Locks::mutator_lock_) {
 -#if defined(ART_TARGET_ANDROID)
-+    // Weg C: also on the host, whose runtime loads app libraries through the native bridge (no zygote, no namespaces)
++    // Weg C: also on the host, whose runtime loads app libraries through the native bridge (a zygote per app, no namespaces)
      uint32_t shorty_length;
      const char* shorty = method->GetShorty(&shorty_length);
      android::JNICallType jni_call_type = method->IsCriticalNative() ?

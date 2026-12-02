@@ -1,5 +1,5 @@
 diff --git a/libs/gui/Android.bp b/libs/gui/Android.bp
-index bf89825..ac0ebf0 100644
+index bf89825..09f4fb4 100644
 --- a/libs/gui/Android.bp
 +++ b/libs/gui/Android.bp
 @@ -62,6 +62,7 @@ cc_aconfig_library {
@@ -18,7 +18,7 @@ index bf89825..ac0ebf0 100644
  
      shared_libs: [
          "libbinder",
-@@ -573,3 +575,91 @@ cc_library_static {
+@@ -573,3 +575,80 @@ cc_library_static {
  }
  
  subdirs = ["tests"]
@@ -84,32 +84,59 @@ index bf89825..ac0ebf0 100644
 +    stl: "libc++_static",
 +}
 +
-+// the composer is in the process (vendor/weg-c/composer), no service of another one
-+genrule {
-+    name: "libgui_host_composer_client",
-+    srcs: ["SurfaceComposerClient.cpp"],
-+    out: ["SurfaceComposerClientHost.cpp"],
-+    cmd: "sed -e 's/waitForService<\\(gui::\\)\\?ISurfaceComposer>(name)/interface_cast<\\1ISurfaceComposer>(wegcComposer(name))/' " +
-+        "-e 's/^namespace android {/&\\nsp<IBinder> wegcComposer(const String16\\& name);/' $(in) > $(out)",
-+}
-+
 +cc_library_host_static {
 +    name: "libgui_host",
 +    defaults: ["libgui_host_defaults"],
 +    srcs: [
 +        ":libgui-sources",
-+        ":libgui_host_composer_client",
 +        ":libnativedisplay_choreographer_srcs",
 +        ":libnativedisplay_surfacetexture_srcs",
 +    ],
-+    exclude_srcs: ["SurfaceComposerClient.cpp"],
-+    cflags: ["-include wegc_host_libc.h"],
++    cflags: ["-include wegc_host_libc.h", "-DWEGC_HOST_COMPOSER"],
 +    header_libs: ["libwegc_wl_headers"],
 +    aidl: {
 +        export_aidl_headers: true,
 +        libs: ["libgui_aidl"],
 +    },
 +}
+diff --git a/libs/gui/SurfaceComposerClient.cpp b/libs/gui/SurfaceComposerClient.cpp
+index 8546b0c..fce81b2 100644
+--- a/libs/gui/SurfaceComposerClient.cpp
++++ b/libs/gui/SurfaceComposerClient.cpp
+@@ -71,6 +71,9 @@
+ #define BUFFER_CACHE_MAX_SIZE 4096
+ 
+ namespace android {
++#ifdef WEGC_HOST_COMPOSER
++sp<IBinder> wegcComposer(const String16& name); // vendor/weg-c/composer
++#endif
+ 
+ using aidl::android::hardware::graphics::common::DisplayDecorationSupport;
+ using gui::FocusRequest;
+@@ -107,7 +110,11 @@ ComposerService::ComposerService() : Singleton<ComposerService>() {
+ 
+ bool ComposerService::connectLocked() {
+     const String16 name("SurfaceFlinger");
++#ifdef WEGC_HOST_COMPOSER // the composer is in the process, no service of another one
++    mComposerService = interface_cast<ISurfaceComposer>(wegcComposer(name));
++#else
+     mComposerService = waitForService<ISurfaceComposer>(name);
++#endif
+     if (mComposerService == nullptr) {
+         return false; // fatal error or permission problem
+     }
+@@ -153,7 +160,11 @@ ComposerServiceAIDL::ComposerServiceAIDL() : Singleton<ComposerServiceAIDL>() {
+ 
+ bool ComposerServiceAIDL::connectLocked() {
+     const String16 name("SurfaceFlingerAIDL");
++#ifdef WEGC_HOST_COMPOSER // the composer is in the process, no service of another one
++    mComposerService = interface_cast<gui::ISurfaceComposer>(wegcComposer(name));
++#else
+     mComposerService = waitForService<gui::ISurfaceComposer>(name);
++#endif
+     if (mComposerService == nullptr) {
+         return false; // fatal error or permission problem
+     }
 diff --git a/libs/gui/sysprop/Android.bp b/libs/gui/sysprop/Android.bp
 index 386767b..323e462 100644
 --- a/libs/gui/sysprop/Android.bp

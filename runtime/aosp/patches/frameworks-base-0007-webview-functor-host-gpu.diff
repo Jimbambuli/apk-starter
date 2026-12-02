@@ -1,8 +1,8 @@
 diff --git a/libs/hwui/Android.bp b/libs/hwui/Android.bp
-index c3319a0..0b9275d 100644
+index 5261b2dac..bd3247db6 100644
 --- a/libs/hwui/Android.bp
 +++ b/libs/hwui/Android.bp
-@@ -714,7 +714,9 @@ cc_defaults {
+@@ -715,7 +715,9 @@ cc_defaults {
                  "platform/host/renderthread/RenderThread.cpp",
                  "platform/host/ProfileDataContainer.cpp",
                  "platform/host/Readback.cpp",
@@ -14,7 +14,7 @@ index c3319a0..0b9275d 100644
                  "pipeline/skia/SkiaGpuPipeline.cpp",
                  "pipeline/skia/SkiaOpenGLPipeline.cpp",
 diff --git a/libs/hwui/WebViewFunctorManager.cpp b/libs/hwui/WebViewFunctorManager.cpp
-index 7e1eb70..5379265 100644
+index 7e1eb70ca..5379265f1 100644
 --- a/libs/hwui/WebViewFunctorManager.cpp
 +++ b/libs/hwui/WebViewFunctorManager.cpp
 @@ -16,7 +16,9 @@
@@ -130,7 +130,7 @@ index 7e1eb70..5379265 100644
  
  void WebViewFunctor::reportRenderingThreads(const pid_t* thread_ids, size_t size) {
 diff --git a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
-index 4c52641..83158dd 100644
+index 4c526412a..83158dd58 100644
 --- a/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
 +++ b/libs/hwui/pipeline/skia/SkiaRecordingCanvas.cpp
 @@ -41,8 +41,10 @@
@@ -165,7 +165,7 @@ index 4c52641..83158dd 100644
      mRecorder.drawWebView(functorDrawable);
  #endif
 diff --git a/native/webview/plat_support/Android.bp b/native/webview/plat_support/Android.bp
-index 2e94e84..8208f1e 100644
+index 2e94e8452..8208f1ed3 100644
 --- a/native/webview/plat_support/Android.bp
 +++ b/native/webview/plat_support/Android.bp
 @@ -78,3 +78,47 @@ cc_library_shared {
@@ -217,7 +217,7 @@ index 2e94e84..8208f1e 100644
 +    cflags: ["-Wno-unused-parameter", "-D__INTRODUCED_IN(x)="],
 +}
 diff --git a/native/webview/plat_support/draw_functor.cpp b/native/webview/plat_support/draw_functor.cpp
-index 5d3e24c..e4cc761 100644
+index 5d3e24c38..e4cc7614b 100644
 --- a/native/webview/plat_support/draw_functor.cpp
 +++ b/native/webview/plat_support/draw_functor.cpp
 @@ -21,8 +21,8 @@
@@ -232,7 +232,7 @@ index 5d3e24c..e4cc761 100644
  namespace android {
  namespace {
 diff --git a/native/webview/plat_support/draw_gl_functor.cpp b/native/webview/plat_support/draw_gl_functor.cpp
-index be36b67..f09d198 100644
+index be36b6742..f09d19876 100644
 --- a/native/webview/plat_support/draw_gl_functor.cpp
 +++ b/native/webview/plat_support/draw_gl_functor.cpp
 @@ -29,8 +29,8 @@
@@ -247,7 +247,7 @@ index be36b67..f09d198 100644
  namespace android {
  namespace {
 diff --git a/native/webview/plat_support/graphics_utils.cpp b/native/webview/plat_support/graphics_utils.cpp
-index 8d7a59e..e9bdbd1 100644
+index 8d7a59e46..e9bdbd1d8 100644
 --- a/native/webview/plat_support/graphics_utils.cpp
 +++ b/native/webview/plat_support/graphics_utils.cpp
 @@ -26,7 +26,9 @@
