@@ -175,6 +175,91 @@ static const char *signals(void)
 	return out;
 }
 
+/* libc: locks with a timeout on bionic's objects (a held one times out), semaphores, posix_spawn with its attributes and
+ * file actions, signal names, long double (binary128), funopen64, what glibc names differently */
+#include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <spawn.h>
+#include <sys/epoll.h>
+#include <sys/wait.h>
+#include <time.h>
+static ssize_t fr_pos;
+static void noop(void) {}
+static int fr_read(void *c, char *b, int n) { int k = 0; for (; k < n && fr_pos < 3; k++) b[k] = "abc"[fr_pos++]; return k; }
+static const char *libc(void)
+{
+	F("libc.so", int, pthread_mutex_timedlock_monotonic_np, pthread_mutex_t *, const struct timespec *);
+	F("libc.so", int, pthread_rwlock_timedwrlock_monotonic_np, pthread_rwlock_t *, const struct timespec *);
+	F("libc.so", int, sem_timedwait_monotonic_np, sem_t *, const struct timespec *);
+	F("libc.so", int, sig2str, int, char *);
+	F("libc.so", int, str2sig, const char *, int *);
+	F("libc.so", int, isfinitel, long double);
+	F("libc.so", int, isnormall, long double);
+	F("libc.so", int, __isfinite, double);
+	F("libc.so", void *, funopen64, const void *, int (*)(void *, char *, int), void *, void *, void *);
+	F("libc.so", int, tcgetwinsize, int, void *);
+	F("libc.so", int, at_quick_exit, void (*)(void));
+	F("libc.so", int, epoll_pwait2, int, struct epoll_event *, int, const struct timespec *, const sigset_t *);
+	F("libc.so", int, res_init, void);
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	t.tv_nsec += 20000000;
+	if (t.tv_nsec >= 1000000000) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+	pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+	pthread_mutex_lock(&m);
+	int ml = pthread_mutex_timedlock_monotonic_np(&m, &t);
+	pthread_mutex_unlock(&m);
+	pthread_rwlock_t l = PTHREAD_RWLOCK_INITIALIZER;
+	pthread_rwlock_rdlock(&l);
+	int lt = pthread_rwlock_trywrlock(&l), lw = pthread_rwlock_timedwrlock_monotonic_np(&l, &t);
+	pthread_rwlock_unlock(&l);
+	sem_t s;
+	int v = -1;
+	sem_init(&s, 0, 2);
+	sem_wait(&s); sem_wait(&s);
+	sem_getvalue(&s, &v);
+	int sw = sem_timedwait_monotonic_np(&s, &t) == -1 ? errno : 0;
+	sem_destroy(&s);
+	errno = 0;
+	int so = sem_open("/x", 0) == SEM_FAILED ? errno : 0;
+	posix_spawnattr_t a;
+	posix_spawn_file_actions_t f;
+	sigset_t mask;
+	short fl = 0;
+	pid_t pid = 0;
+	int st = -1;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGUSR1);
+	posix_spawnattr_init(&a);
+	posix_spawnattr_setsigmask(&a, &mask);
+	posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSIGMASK);
+	posix_spawnattr_getflags(&a, &fl);
+	posix_spawn_file_actions_init(&f);
+	posix_spawn_file_actions_addopen(&f, 1, "/dev/null", O_WRONLY, 0);
+	char *argv[] = {"sh", "-c", "exit 7", NULL};
+	int sp = posix_spawnp(&pid, "sh", &f, &a, argv, NULL);
+	if (!sp) waitpid(pid, &st, 0);
+	posix_spawn_file_actions_destroy(&f);
+	posix_spawnattr_destroy(&a);
+	char n1[16] = "", n2[16] = "";
+	int rt = 0, segv = 0;
+	sig2str(SIGSEGV, n1); sig2str(SIGRTMIN + 2, n2); str2sig("RTMIN+2", &rt); str2sig("11", &segv);
+	fr_pos = 0;
+	char b[8] = "";
+	FILE *fp = funopen64(NULL, fr_read, NULL, NULL, NULL);
+	size_t got = fp ? fread(b, 1, sizeof b - 1, fp) : 0;
+	if (fp) fclose(fp);
+	int ep = epoll_create1(0), pw = epoll_pwait2(ep, &(struct epoll_event){0}, 1, &(struct timespec){0}, NULL);
+	close(ep);
+	snprintf(out, sizeof out, "mutex %d rwlock %d %d sem %d %d open %d spawn %d flags %d exit %d names %s %s %d %d long %d %d %d finite %d funopen %zu %s winsize %d quick %d pwait2 %d res %d",
+		 ml, lt, lw, v, sw, so, sp, fl, WIFEXITED(st) ? WEXITSTATUS(st) : -1, n1, n2, rt == SIGRTMIN + 2, segv,
+		 isfinitel(1e4000L), isnormall(1e-4940L), isfinitel(1.0L / 0.0L), __isfinite(1e300), got, b,
+		 tcgetwinsize(-1, &(char[16]){0}) == -1 ? errno : 0, at_quick_exit(noop) == 0, pw, res_init());
+	return out;
+}
+
 /* no tracing; no DRM; a missing OBB */
 static const char *rest(void)
 {
@@ -323,6 +408,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jcl
 	else if (!strcmp(w, "input")) r = input(e, a, b);
 	else if (!strcmp(w, "rest")) r = rest();
 	else if (!strcmp(w, "signals")) r = signals();
+	else if (!strcmp(w, "libc")) r = libc();
 	else if (!strcmp(w, "hints")) r = hints(e, a);
 	else if (!strcmp(w, "buffers")) r = buffers();
 	(*e)->ReleaseStringUTFChars(e, what, w);
