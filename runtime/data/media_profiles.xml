@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MediaProfiles of MediaRecorder: what the codec layer encodes (a missing encoder fails in prepare). The cameras' qualities are
+     those of the cameras that are there (probe.Profiles); the one here is the one MediaProfiles wants to have. -->
+<!DOCTYPE MediaSettings [
+<!ELEMENT MediaSettings (CamcorderProfiles, EncoderOutputFileFormat+, VideoEncoderCap+, AudioEncoderCap+, VideoDecoderCap, AudioDecoderCap)>
+<!ELEMENT CamcorderProfiles (EncoderProfile+, ImageEncoding+, ImageDecoding, Camera)>
+<!ELEMENT EncoderProfile (Video, Audio)>
+<!ATTLIST EncoderProfile quality CDATA #REQUIRED fileFormat CDATA #REQUIRED duration CDATA #REQUIRED cameraId CDATA #IMPLIED>
+<!ELEMENT Video EMPTY>
+<!ATTLIST Video codec CDATA #REQUIRED bitRate CDATA #REQUIRED width CDATA #REQUIRED height CDATA #REQUIRED frameRate CDATA #REQUIRED>
+<!ELEMENT Audio EMPTY>
+<!ATTLIST Audio codec CDATA #REQUIRED bitRate CDATA #REQUIRED sampleRate CDATA #REQUIRED channels CDATA #REQUIRED>
+<!ELEMENT ImageEncoding EMPTY>
+<!ATTLIST ImageEncoding quality CDATA #REQUIRED>
+<!ELEMENT EncoderOutputFileFormat EMPTY>
+<!ATTLIST EncoderOutputFileFormat name CDATA #REQUIRED>
+<!ELEMENT VideoEncoderCap EMPTY>
+<!ATTLIST VideoEncoderCap name CDATA #REQUIRED enabled CDATA #REQUIRED minBitRate CDATA #REQUIRED maxBitRate CDATA #REQUIRED minFrameWidth CDATA #REQUIRED maxFrameWidth CDATA #REQUIRED minFrameHeight CDATA #REQUIRED maxFrameHeight CDATA #REQUIRED minFrameRate CDATA #REQUIRED maxFrameRate CDATA #REQUIRED>
+<!ELEMENT AudioEncoderCap EMPTY>
+<!ATTLIST AudioEncoderCap name CDATA #REQUIRED enabled CDATA #REQUIRED minBitRate CDATA #REQUIRED maxBitRate CDATA #REQUIRED minSampleRate CDATA #REQUIRED maxSampleRate CDATA #REQUIRED minChannels CDATA #REQUIRED maxChannels CDATA #REQUIRED>
+<!ELEMENT VideoDecoderCap EMPTY>
+<!ATTLIST VideoDecoderCap name CDATA #REQUIRED enabled CDATA #REQUIRED>
+<!ELEMENT AudioDecoderCap EMPTY>
+<!ATTLIST AudioDecoderCap name CDATA #REQUIRED enabled CDATA #REQUIRED>
+]>
+<MediaSettings>
+    <CamcorderProfiles cameraId="0">
+        <EncoderProfile quality="low" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="high" fileFormat="mp4" duration="30">
+            <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="48000" channels="1" />
+        </EncoderProfile>
+        <ImageEncoding quality="90" />
+        <ImageEncoding quality="80" />
+        <ImageEncoding quality="70" />
+    </CamcorderProfiles>
+    <EncoderOutputFileFormat name="3gp" />
+    <EncoderOutputFileFormat name="mp4" />
+    <VideoEncoderCap name="h264" enabled="true" minBitRate="64000" maxBitRate="100000000" minFrameWidth="64" maxFrameWidth="4096" minFrameHeight="64" maxFrameHeight="4096" minFrameRate="1" maxFrameRate="120" />
+    <VideoEncoderCap name="hevc" enabled="true" minBitRate="64000" maxBitRate="100000000" minFrameWidth="64" maxFrameWidth="4096" minFrameHeight="64" maxFrameHeight="4096" minFrameRate="1" maxFrameRate="120" />
+    <VideoEncoderCap name="vp8" enabled="true" minBitRate="64000" maxBitRate="40000000" minFrameWidth="64" maxFrameWidth="2048" minFrameHeight="64" maxFrameHeight="2048" minFrameRate="1" maxFrameRate="60" />
+    <VideoEncoderCap name="m4v" enabled="true" minBitRate="64000" maxBitRate="384000" minFrameWidth="16" maxFrameWidth="352" minFrameHeight="16" maxFrameHeight="288" minFrameRate="1" maxFrameRate="30" />
+    <AudioEncoderCap name="aac" enabled="true" minBitRate="8000" maxBitRate="320000" minSampleRate="8000" maxSampleRate="48000" minChannels="1" maxChannels="2" />
+    <AudioEncoderCap name="amrnb" enabled="true" minBitRate="5525" maxBitRate="12200" minSampleRate="8000" maxSampleRate="8000" minChannels="1" maxChannels="1" />
+    <AudioEncoderCap name="amrwb" enabled="true" minBitRate="6600" maxBitRate="23850" minSampleRate="16000" maxSampleRate="16000" minChannels="1" maxChannels="1" />
+    <VideoDecoderCap name="wmv" enabled="false" />
+    <AudioDecoderCap name="wma" enabled="false" />
+</MediaSettings>

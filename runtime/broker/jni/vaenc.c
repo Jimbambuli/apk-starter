@@ -124,6 +124,7 @@ int32_t vaenc_frame(vaenc *v, int64_t tag, int64_t time_us, int32_t key) {
 }
 int32_t vaenc_drain(vaenc *v) { const vaenc_msg m = {.type = VAENC_DRAIN}; return request(v, &m, -1); }
 int32_t vaenc_flush(vaenc *v) { const vaenc_msg m = {.type = VAENC_FLUSH}; return request(v, &m, -1); }
+int32_t vaenc_bitrate(vaenc *v, int32_t bitrate) { const vaenc_msg m = {.type = VAENC_BITRATE, .c.bitrate = bitrate}; return request(v, &m, -1); }
 void vaenc_close(vaenc *v) {
     if (!v) return;
     if (v->sock >= 0) { shutdown(v->sock, SHUT_RDWR); close(v->sock); }

@@ -17,6 +17,7 @@ struct Drawn {
     uint32_t transform = 0;     // HAL_TRANSFORM_*
     float r = 0, g = 0, b = 0, alpha = 1;
     bool opaque = false, filter = false;
+    bool operator==(const Drawn&) const = default;
 };
 sp<GraphicBuffer> drawLayers(const std::vector<Drawn>& layers, int32_t width, int32_t height);   // bottom to top; null: no GL
 

@@ -10,6 +10,7 @@ keytext() {
   # ANativeWindow headers of the AOSP tree (Vulkan layer)
   [ $ARCH = x86_64 ] && (cd $X && find frameworks/native/libs/nativewindow/include frameworks/native/libs/nativebase/include \
     frameworks/native/libs/arect/include system/core/libcutils/include system/core/libsystem/include -name '*.h' | LC_ALL=C sort | xargs sha256sum) || true
+  [ $ARCH = x86_64 ] && (cd $X && sha256sum frameworks/base/native/android/net.c frameworks/native/include/android/multinetwork.h) || true   # libwvndk's net.c
 }
 build() {
   local B=$BUILD/native-$ARCH

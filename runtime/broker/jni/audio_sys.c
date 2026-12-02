@@ -1,7 +1,7 @@
 /*
  * What every app process has of android.media before it plays or decodes anything: AudioSystem's answers, and the entry
  * points of the classes whose natives are in libraries of their own (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright: libpulse,
- * FFmpeg, AOSP's media stack), loaded when the app first uses one, as the camera's (libwegc_camera). Loading replaces these natives.
+ * FFmpeg, AOSP's media stack), loaded when the app first uses one. Loading replaces these natives.
  */
 #include <jni.h>
 #include <stdint.h>
@@ -158,12 +158,6 @@ static jboolean load(JNIEnv *e, const char *lib) {   /* false: UnsatisfiedLinkEr
     (*e)->CallStaticVoidMethod(e, d_class, (*e)->GetStaticMethodID(e, d_class, "load", "(Ljava/lang/String;)V"), s);
     return !(*e)->ExceptionCheck(e);
 }
-/* MediaRecorder's class initializer (also of apps that only use AudioRecord's sources): its natives are libwegc_camera's,
- * loaded now (they replace this one) */
-static void mr_init(JNIEnv *e, jclass c) {
-    (void)c;
-    (*e)->CallStaticVoidMethod(e, d_class, (*e)->GetStaticMethodID(e, d_class, "recorder", "()V"));
-}
 /* class initializers: native_init of the library */
 static void init(JNIEnv *e, jclass c, const char *lib) {
     if (load(e, lib)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
@@ -172,6 +166,15 @@ static void init(JNIEnv *e, jclass c, const char *lib) {
 static jboolean load_media(JNIEnv *e) { return load(e, "wegc_media") && load(e, "wegc_stagefright"); }
 static void media_init(JNIEnv *e, jclass c) {
     if (load_media(e)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
+}
+/* MediaRecorder: its class initializer runs for AudioRecord too (the audio sources), so only with the first recorder */
+#define SETUP_RECORDER "(Ljava/lang/Object;Ljava/lang/String;Landroid/os/Parcel;)V"
+static void mr_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
+static void mr_setup(JNIEnv *e, jobject t, jobject weak, jstring pkg, jobject parcel) {
+    if (!load_media(e)) return;
+    jclass c = (*e)->FindClass(e, "android/media/MediaRecorder");
+    (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
+    (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, c, "native_setup", SETUP_RECORDER), weak, pkg, parcel);
 }
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
 #define SETUP_MUXER "(Ljava/io/FileDescriptor;I)J"
@@ -204,7 +207,7 @@ static jint min_buff(JNIEnv *e, jclass c, jint rate, jint channels, jint format)
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_min_buff_size", "(III)I"), rate, channels, format) : -1;
 }
 static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }   /* the finalizer of one whose constructor threw */
-static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init} };
+static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init}, {"native_setup", SETUP_RECORDER, mr_setup} };
 static const JNINativeMethod codec_methods[] = { {"native_init", "()V", media_init} };
 static const JNINativeMethod player_methods[] = { {"native_init", "()V", player_init} };
 static const JNINativeMethod muxer_methods[] = { {"nativeSetup", SETUP_MUXER, mx_setup} };
@@ -291,10 +294,12 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
-    reg(e, "android/media/MediaRecorder", recorder_methods, 1);
+    reg(e, "android/media/MediaRecorder", recorder_methods, sizeof recorder_methods / sizeof *recorder_methods);
     reg(e, "android/media/MediaPlayer", player_methods, 1);
     reg(e, "android/media/MediaCodecList", codec_methods, 1);
     reg(e, "android/media/MediaCodec", codec_methods, 1);
+    reg(e, "android/media/EncoderCapabilities", codec_methods, 1);
+    reg(e, "android/media/DecoderCapabilities", codec_methods, 1);
     reg(e, "android/media/MediaExtractor", codec_methods, 1);
     reg(e, "android/media/MediaMetadataRetriever", codec_methods, 1);
     reg(e, "android/media/MediaHTTPConnection", codec_methods, 1);

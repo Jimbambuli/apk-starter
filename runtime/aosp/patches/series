@@ -31,6 +31,7 @@ external/skia external-skia-0003-host-rgba.diff
 art art-0006-host-sdk-version.diff
 art art-0007-host-nativebridge-visible.diff
 frameworks/native frameworks-native-0010-host-libgui-libui.diff
+frameworks/native frameworks-native-0011-rpc-binder-null-reply.diff
 system/core system-core-0003-host-libsync-grallocusage.diff
 hardware/interfaces hardware-interfaces-0001-host-gralloc.diff
 external/skia external-skia-0004-host-ahardwarebuffer-surfaces.diff

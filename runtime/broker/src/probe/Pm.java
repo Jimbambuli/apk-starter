@@ -651,6 +651,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (HostHardware.nfc) Sensors.feature(f, PackageManager.FEATURE_NFC);
         if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
+        Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
+        if (System.getenv("WEGC_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
+        Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (probe.Midi)
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }
@@ -846,8 +849,23 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Preferred preferred = new Preferred();
     public String getAppPredictionServicePackageName() { return null; }   // config_defaultAppPredictionService: none
     /** PackageMonitor of the choosers: accepted, packages do not change under an open chooser here (not told of changes). */
-    public void registerPackageMonitorCallback(android.os.IRemoteCallback callback, int userId) {}
-    public void unregisterPackageMonitorCallback(android.os.IRemoteCallback callback) {}
+    /** PackageMonitorCallbackHelper: PackageMonitors (of the broker's modules, as of system_server's services) hear of package changes. */
+    final android.os.RemoteCallbackList<android.os.IRemoteCallback> monitors = new android.os.RemoteCallbackList<>();
+    public void registerPackageMonitorCallback(android.os.IRemoteCallback callback, int userId) { monitors.register(callback, userId); }
+    public void unregisterPackageMonitorCallback(android.os.IRemoteCallback callback) { monitors.unregister(callback); }
+    void notifyMonitors(Intent intent) {
+        Intent i = new Intent(intent).putExtra(Intent.EXTRA_USER_HANDLE, 0);
+        synchronized (monitors) {
+            int n = monitors.beginBroadcast();
+            try {
+                for (int k = 0; k < n; k++) {
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putParcelable(PackageManager.EXTRA_PACKAGE_MONITOR_CALLBACK_RESULT, i);
+                    try { monitors.getBroadcastItem(k).sendResult(b); } catch (android.os.RemoteException e) { /* gone */ }
+                }
+            } finally { monitors.finishBroadcast(); }
+        }
+    }
     /** The choosers' "always" (SET_PREFERRED_APPLICATIONS) and "last chosen". */
     static void enforcePreferred() {
         if (Am.checkComponentPermission(android.Manifest.permission.SET_PREFERRED_APPLICATIONS, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true)

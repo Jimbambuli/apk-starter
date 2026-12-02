@@ -357,7 +357,20 @@ final class Camera {
                 r.writeNoException();
                 return true;
             }
+            if (code == VENDOR_TAGS || code == VENDOR_TAG_CACHE) {   // as CameraService's C++ parcelables write none: their count, 0
+                d.enforceInterface("android.hardware.ICameraService");
+                r.writeNoException(); r.writeInt(1); r.writeInt(0);
+                return true;
+            }
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static final int VENDOR_TAGS = transaction("getCameraVendorTagDescriptor"), VENDOR_TAG_CACHE = transaction("getCameraVendorTagCache");
+        static int transaction(String method) {
+            try {
+                java.lang.reflect.Field f = ICameraService.Stub.class.getDeclaredField("TRANSACTION_" + method);
+                f.setAccessible(true);
+                return f.getInt(null);
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         }
 
         // ---- the desktop's cameras
@@ -688,7 +701,7 @@ final class Camera {
     static synchronized void registerProvider(IBinder service) {
         if (provider != null) return;
         load();
-        D.recorder();   // libwegc_camera: the stream
+        D.camera();   // libwegc_camera: the stream
         provider = new Provider();
         Parcel d = Parcel.obtain(service), r = Parcel.obtain();   // crafted for the broker's RPC session
         try {
@@ -732,7 +745,68 @@ final class Camera {
     /** One open camera: ICameraDeviceUser as CameraDeviceClient/Camera3Device answer it, frames from PipeWire. */
     static final class Device extends ICameraDeviceUser.Stub {
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
+            if (code == SUBMIT || code == SUBMIT_LIST) return submit(code, d, r);
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        static final int SUBMIT = transaction("submitRequest"), SUBMIT_LIST = transaction("submitRequestList");
+        static int transaction(String method) {
+            try {
+                java.lang.reflect.Field f = ICameraDeviceUser.Stub.class.getDeclaredField("TRANSACTION_" + method);
+                f.setAccessible(true);
+                return f.getInt(null);
+            } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        }
+        /** Requests as libcamera2ndk sends them too: targets as stream and surface index (CameraDeviceClient takes both). */
+        boolean submit(int code, android.os.Parcel d, android.os.Parcel r) {
+            d.enforceInterface(DESCRIPTOR);
+            try {
+                CaptureRequest[] list;
+                if (code == SUBMIT) list = new CaptureRequest[] {d.readInt() != 0 ? request(d) : null};
+                else {
+                    int n = d.readInt();
+                    list = n < 0 ? null : new CaptureRequest[n];
+                    for (int i = 0; i < n; i++) list[i] = d.readInt() != 0 ? request(d) : null;
+                }
+                boolean streaming = d.readBoolean();
+                SubmitInfo s = code == SUBMIT ? submitRequest(list[0], streaming) : submitRequestList(list, streaming);
+                r.writeNoException();
+                r.writeTypedObject(s, 0);
+            } catch (RuntimeException e) { r.writeException(e); }
+            return true;
+        }
+        /** CaptureRequest.readFromParcel, and stream/surface index pairs for the targets they name. */
+        CaptureRequest request(android.os.Parcel d) {
+            android.os.Parcel j = android.os.Parcel.obtain();
+            try {
+                int n = d.readInt();
+                j.writeInt(n);
+                for (int i = 0; i < n; i++) {
+                    j.writeString(d.readString());
+                    CameraMetadataNative m = new CameraMetadataNative();
+                    m.readFromParcel(d);
+                    m.writeToParcel(j, 0);
+                }
+                j.writeInt(d.readInt());   // reprocess
+                ArrayList<Surface> targets = new ArrayList<>();
+                int ns = d.readInt();
+                for (int i = 0; i < ns; i++) { d.readString(); targets.add(Surface.CREATOR.createFromParcel(d)); }
+                int ni = d.readInt();
+                for (int i = 0; i < ni; i++) {
+                    int stream = d.readInt(), surface = d.readInt();
+                    OutputConfiguration oc;
+                    synchronized (this) { oc = streams.get(stream); }
+                    if (oc == null || surface < 0 || surface >= oc.getSurfaces().size())
+                        throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Request targets Surface that is not part of current capture session");
+                    targets.add(oc.getSurfaces().get(surface));
+                }
+                j.writeParcelableArray(targets.toArray(new Surface[0]), 0);
+                j.writeInt(0);
+                int tag = d.readInt();
+                j.writeInt(tag);
+                if (tag == 1) j.writeString(d.readString());
+                j.setDataPosition(0);
+                return CaptureRequest.CREATOR.createFromParcel(j);
+            } finally { j.recycle(); }
         }
         static final class Req { final int id; final CaptureRequest[] list; int next; Req(int id, CaptureRequest[] l) { this.id = id; list = l; } }
         final ICameraDeviceCallbacks cb; final String id; final long pw; final Node node; final Hal hal;
@@ -879,7 +953,22 @@ final class Camera {
         public void prepare2(int max, int sid) { prepare(sid); }
         public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
         public synchronized void finalizeOutputConfigurations(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
-        public android.hardware.common.fmq.MQDescriptor<Byte, Byte> getCaptureResultMetadataQueue() { return new android.hardware.common.fmq.MQDescriptor<>(); }
+        /** A result queue as Camera3Device's (read pointer, write pointer, data): results come in the callback, never through it. */
+        public android.hardware.common.fmq.MQDescriptor<Byte, Byte> getCaptureResultMetadataQueue() {
+            android.hardware.common.fmq.MQDescriptor<Byte, Byte> q = new android.hardware.common.fmq.MQDescriptor<>();
+            try (android.os.SharedMemory m = android.os.SharedMemory.create("camera results", 16 + 4096)) {
+                q.handle = new android.hardware.common.NativeHandle();
+                q.handle.fds = new ParcelFileDescriptor[] {ParcelFileDescriptor.dup(m.getFileDescriptor())};
+                q.handle.ints = new int[0];
+            } catch (android.system.ErrnoException | java.io.IOException e) { return new android.hardware.common.fmq.MQDescriptor<>(); }
+            q.grantors = new android.hardware.common.fmq.GrantorDescriptor[3];
+            for (int i = 0; i < 3; i++) {
+                q.grantors[i] = new android.hardware.common.fmq.GrantorDescriptor();
+                q.grantors[i].offset = i * 8; q.grantors[i].extent = i < 2 ? 8 : 4096;
+            }
+            q.quantum = 1;
+            return q;
+        }
         public void setCameraAudioRestriction(int m) { audioRestriction = m; }
         public int getGlobalAudioRestriction() { return audioRestriction; }
         public android.hardware.camera2.ICameraOfflineSession switchToOffline(ICameraDeviceCallbacks c, int[] ids) {
@@ -888,8 +977,15 @@ final class Camera {
         public boolean isPrimaryClient() { return true; }
 
         int streamOf(Surface s) {
-            for (int i = 0; i < streams.size(); i++) for (Surface x : streams.valueAt(i).getSurfaces()) if (x == s || x.equals(s)) return streams.keyAt(i);
+            for (int i = 0; i < streams.size(); i++) if (own(streams.keyAt(i), s) != null) return streams.keyAt(i);
             return -1;
+        }
+        /** The stream's Surface that is this one or another of the same queue (CameraDeviceClient: the producer's binder). */
+        Surface own(int sid, Surface s) {
+            for (Surface x : streams.get(sid).getSurfaces()) if (x == s) return x;
+            if (s.isValid()) for (Surface x : streams.get(sid).getSurfaces())
+                if (x.isValid() && android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(x) == android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(s)) return x;
+            return null;
         }
         /** CameraUtils::getRotationTransform for a sensor in the display's orientation: the preview of a front camera is mirrored. */
         int transform(int sid) {
@@ -981,11 +1077,19 @@ final class Camera {
             CaptureRequest cr = (CaptureRequest) q[1];
             Byte jq = cr.get(CaptureRequest.JPEG_QUALITY);
             Integer jo = cr.get(CaptureRequest.JPEG_ORIENTATION);
-            for (Surface s : cr.getTargets()) {
+            for (Surface target : cr.getTargets()) {
                 int sid;
-                synchronized (this) { sid = streamOf(s); }
-                if (sid < 0) continue;
-                Size z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s);
+                Surface s;
+                synchronized (this) { sid = streamOf(target); s = sid < 0 ? null : own(sid, target); }
+                if (s == null) continue;
+                Size z;
+                try { z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s); }
+                catch (IllegalArgumentException e) { z = null; }   // abandoned by its consumer: the buffer is lost, as on a device
+                if (z == null) {
+                    final int fsid = sid;
+                    post(() -> cb.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_BUFFER, new CaptureResultExtras(((Req) fq[0]).id, (Integer) fq[2], 0, 0, ffn, 1, fsid, null, ffn - 1, -1, -1, false, 0)));
+                    continue;
+                }
                 // Camera3Device::getJpegBufferSize: scaled by the resolution between 256 KiB and JPEG_MAX_SIZE
                 float scale = (float) z.getWidth() * z.getHeight() / ((float) hal.max.w * hal.max.h);
                 int jpegSize = Math.max(MIN_JPEG_BUF_SIZE, (int) (scale * (MAX_JPEG_BUF_SIZE - MIN_JPEG_BUF_SIZE) + MIN_JPEG_BUF_SIZE));

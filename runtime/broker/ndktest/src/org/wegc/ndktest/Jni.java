@@ -47,9 +47,9 @@ final class Jni {
         stubs.add(Main.entry(Main.class.getDeclaredMethod("unregistered")));
         // what loads on first use (probe.D: sound, player, codecs, camera), as an app's first call does
         Class<?> d = Class.forName("probe.D", true, ClassLoader.getSystemClassLoader());
-        Method load = d.getDeclaredMethod("load", String.class), rec = d.getDeclaredMethod("recorder");
+        Method load = d.getDeclaredMethod("load", String.class), rec = d.getDeclaredMethod("camera");
         load.setAccessible(true); rec.setAccessible(true);
-        for (String l : new String[] {"wegc_audio", "wegc_player", "wegc_media"}) load.invoke(null, l);
+        for (String l : new String[] {"wegc_audio", "wegc_player", "wegc_media", "wegc_stagefright"}) load.invoke(null, l);
         rec.invoke(null);
         Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "media.camera");   // this process's camera provider
         List<String> jars = new ArrayList<>();

@@ -33,6 +33,7 @@ run() {   # run NAME PERMISSION CAPS [MODE] [RECORD_AUDIO]: one broker + app run
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_CONFIG_HOME=$RUN/home/.config XDG_DATA_HOME=$RUN/home/.local/share XDG_CACHE_HOME=$RUN/home/.cache
 export PIPEWIRE_RUNTIME_DIR=$RUN/xdg WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$D/hooks QT_QPA_PLATFORM=wayland
 unset PIPEWIRE_REMOTE PULSE_SERVER WAYLAND_DISPLAY DISPLAY
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
 pipewire > $D/pipewire.log 2>&1 & PW1=\$!; wireplumber > $D/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $D/pipewire-pulse.log 2>&1 & PW3=\$!
 for i in \$(seq 100); do [ -S $RUN/xdg/pipewire-0 ] && break; sleep 0.1; done
 CAMSINK='pipewiresink mode=provide client-name=wegc-testcam stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam,node.description=Weg-C-Testkamera'
@@ -162,13 +163,13 @@ for d in $M $O/nova; do ffmpeg -v error -ss 1.5 -i $d/clip-hevc.mp4 -frames:v 1 
 import sys
 d = sys.stdin.buffer.read(); w, h = 640, 480
 print('hevc frame bars ' + ' '.join(''.join('1' if v > 128 else '0' for v in d[(h // 4 * w + w * (2 * i + 1) // 14) * 3:][:3]) for i in range(7)))" > $d/hevc.txt 2>&1; done
-chk hevc-encoder 'recorder: (hevc_vaapi|libx265)|no encoder for video codec 5' $M/app.log
-if grep -qE 'recorder: (hevc_vaapi|libx265)' $M/app.log; then
+chk hevc-encoder 'encoder (hevc_vaapi|libx265) open' $M/app.log
+if grep -qE 'encoder (hevc_vaapi|libx265) open' $M/app.log; then
   chk hevc 'CAM recorded clip-hevc.mp4 .* bytes [1-9][0-9]+' $M/app.log
   chk hevc-frame 'hevc frame bars 111 110 011 010 101 100 001' $M/hevc.txt
   chk hevc-file 'codec_name=hevc.codec_tag_string=hvc1.* hevc$' $M/clips.txt
 fi
-grep -q 'recorder: libx265' $O/nova/app.log && chk hevc-software-frame 'hevc frame bars 111 110 011 010 101 100 001' $O/nova/hevc.txt
+grep -q 'encoder libx265 open' $O/nova/app.log && chk hevc-software-frame 'hevc frame bars 111 110 011 010 101 100 001' $O/nova/hevc.txt
 chk pause 'codec_name=h264.*duration=(2\.[6-9]|3\.[01])[0-9]* .*codec_name=aac.*duration=(2\.[6-9]|3\.[01])[0-9]* +pause$' $M/clips.txt
 chk maxduration-told 'CAM recorder info 800' $M/app.log
 chk maxduration 'codec_name=h264.*duration=1\.[3-6][0-9]* .* maxd$' $M/clips.txt
