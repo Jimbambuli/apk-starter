@@ -102,7 +102,14 @@ public final class D {
         setServiceManager(Local.wrap(brokerSm));
     }
 
-    static Context systemContext() throws Throwable {
+    /** The process's system context (ActivityThread.getSystemContext), made once: a second ActivityThread as the current
+     *  one would lose the broker's initial application (DeviceConfig, Settings.Config: currentApplication() null). */
+    private static Context system;
+    static synchronized Context systemContext() throws Throwable {
+        if (system == null) system = newSystemContext();
+        return system;
+    }
+    private static Context newSystemContext() throws Throwable {
         Class<?> atc = Class.forName("android.app.ActivityThread");
         java.lang.reflect.Constructor<?> k = atc.getDeclaredConstructor(); k.setAccessible(true);
         Object at = k.newInstance();
