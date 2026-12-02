@@ -284,6 +284,7 @@ final class Am {
                 s.thread = thread.asBinder();
                 if (s.instrument != null) Instrument.bound(s);
                 synchronized (PROCS) { PROCS.put(s.proc, thread); PROC_OF_PID.put(s.pid, s.proc); ATTACHED.put(s.pid, s); STARTING.remove(s.proc); work = new ArrayList<>(s.onAttach); }
+                UidObservers.attached(s.uid);
                 if (s.ai != null) launch(thread, s);
                 for (ProcAction a : work) {
                     try { a.run(thread); } catch (RuntimeException e) { D.log("broker: after attach of " + s.proc + ": " + e); }
@@ -491,6 +492,12 @@ final class Am {
             o.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND; o.importanceReasonCode = 0;
             o.processState = ActivityManager.PROCESS_STATE_TOP;
         }
+        /** Uid observers (UidObservers): addOnUidImportanceListener, NsdService. */
+        public void registerUidObserver(android.app.IUidObserver o, int which, int cutpoint, String pkg) { UidObservers.register(o, which, cutpoint, null); }
+        public IBinder registerUidObserverForUids(android.app.IUidObserver o, int which, int cutpoint, String pkg, int[] uids) { return UidObservers.register(o, which, cutpoint, uids); }
+        public void unregisterUidObserver(android.app.IUidObserver o) { UidObservers.unregister(o); }
+        public void addUidToObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, true); }
+        public void removeUidFromObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, false); }
         /** ActivityManagerService.isUserAMonkey: no monkey runs and there is no activity controller. */
         public boolean isUserAMonkey() { return false; }
         /** ProcessList.getMemoryInfo: the kernel's figures (Process natives: /proc/meminfo) and the thresholds of the
@@ -1055,6 +1062,7 @@ final class Am {
             BroadcastQueue.processDied(s);
             ActiveServices.processDied(s);
             boolean last = ATTACHED.values().stream().noneMatch(x -> x.uid == s.uid);
+            if (last) UidObservers.gone(s.uid);
             for (Broker.Died d : Broker.ON_PROCESS_DIED) try { d.processDied(s.uid, s.pid, last); } catch (RuntimeException e) { D.log("broker: " + android.util.Log.getStackTraceString(e)); }
         }
         Life.changed();

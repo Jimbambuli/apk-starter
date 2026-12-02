@@ -130,6 +130,7 @@ case $role in
     # the desktop's autostart directory (probe.Autostart), likewise
     [ -d "$WEGC_AUTOSTART" ] && ex+=(--bind $WEGC_AUTOSTART $WEGC_AUTOSTART)
     ln -sfn $BI $R/broker/dalvik-cache   # services.jar's code
+    ex+=(--ro-bind $S/apex/com.android.tethering /apex/com.android.tethering)   # the apps of the APEX (probe.Pm: NsdService's resources)
     args=(broker /data/app $R/sock)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
