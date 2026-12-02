@@ -1,0 +1,50 @@
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index c87080d76..9ccb66ae0 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -652,6 +652,15 @@ cc_defaults_for_libandroid_runtime {
+                 "android_net_LocalSocketImpl.cpp",
+                 "android_os_MessageQueue.cpp",
+                 "android_os_Parcel.cpp",
++                // Weg C: HIDL as on a device without hwservicemanager (MediaCas: NoSuchElementException)
++                "android_os_HidlMemory.cpp",
++                "android_os_HidlSupport.cpp",
++                "android_os_HwBinder.cpp",
++                "android_os_HwBlob.cpp",
++                "android_os_HwParcel.cpp",
++                "android_os_HwRemoteBinder.cpp",
++                "android_os_NativeHandle.cpp",
++                "hwbinder/EphemeralStorage.cpp",
+ 
+                 "android_view_InputChannel.cpp",
+                 "android_view_InputEventReceiver.cpp",
+diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
+index 08a941b6c..52c8b9529 100644
+--- a/core/jni/platform/host/HostRuntime.cpp
++++ b/core/jni/platform/host/HostRuntime.cpp
+@@ -115,6 +115,12 @@ extern int register_android_database_SQLiteRawStatement(JNIEnv* env);
+ extern int register_android_os_FileObserver(JNIEnv* env);
+ extern int register_android_os_MessageQueue(JNIEnv* env);
+ extern int register_android_os_Parcel(JNIEnv* env);
++extern int register_android_os_HidlMemory(JNIEnv* env);
++extern int register_android_os_HidlSupport(JNIEnv* env);
++extern int register_android_os_HwBinder(JNIEnv* env);
++extern int register_android_os_HwBlob(JNIEnv* env);
++extern int register_android_os_HwParcel(JNIEnv* env);
++extern int register_android_os_HwRemoteBinder(JNIEnv* env);
+ extern int register_android_os_SystemClock(JNIEnv* env);
+ extern int register_android_os_SystemProperties(JNIEnv* env);
+ extern int register_android_text_AndroidCharacter(JNIEnv* env);
+@@ -221,6 +227,12 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.os.FileObserver", REG_JNI(register_android_os_FileObserver)},
+         {"android.os.MessageQueue", REG_JNI(register_android_os_MessageQueue)},
+         {"android.os.Parcel", REG_JNI(register_android_os_Parcel)},
++        {"android.os.HidlMemory", REG_JNI(register_android_os_HidlMemory)},
++        {"android.os.HidlSupport", REG_JNI(register_android_os_HidlSupport)},
++        {"android.os.HwBinder", REG_JNI(register_android_os_HwBinder)},
++        {"android.os.HwBlob", REG_JNI(register_android_os_HwBlob)},
++        {"android.os.HwParcel", REG_JNI(register_android_os_HwParcel)},
++        {"android.os.HwRemoteBinder", REG_JNI(register_android_os_HwRemoteBinder)},
+ #endif
+         {"android.os.SystemClock", REG_JNI(register_android_os_SystemClock)},
+         {"android.os.SystemProperties", REG_JNI(register_android_os_SystemProperties)},
