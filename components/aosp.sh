@@ -7,7 +7,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
@@ -53,7 +53,7 @@ build() {
   $cp $HX/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar $OUT/art/framework/
   $cp $HX/bin/{dalvikvm64,dex2oat64,idmap2} $OUT/art/bin/
   local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
-    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libwegc_shaper.so libwegc_amidi.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
+    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libwegc_shaper.so libwegc_amidi.so libneuralnetworks.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
   # media extractors: loaded with the first file that is opened (MediaExtractorFactory)
   mkdir -p $OUT/art/lib64/extractors; for l in $EXTRACTORS; do $cp -L $HX/lib64/extractors/$l.so $OUT/art/lib64/extractors/; done
   for l in $OUT/art/bin/* $OUT/art/lib64/extractors/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
