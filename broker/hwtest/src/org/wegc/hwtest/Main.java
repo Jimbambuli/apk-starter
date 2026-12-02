@@ -26,8 +26,16 @@ public class Main extends Activity implements SensorEventListener2 {
         TextView t = new TextView(this); t.setText("hardware test"); setContentView(t);
         sensors();
         display();
-        for (Runnable r : new Runnable[] {() -> Place.start(this), () -> Wifi.start(this), () -> Media.start(this), () -> Usb.start(this), () -> Midi.start(this)})
+        for (Runnable r : new Runnable[] {() -> Place.start(this), () -> Wifi.start(this), () -> Media.start(this), () -> Usb.start(this), () -> Midi.start(this), Main::cas})
             try { r.run(); } catch (RuntimeException e) { log("FAILED " + android.util.Log.getStackTraceString(e)); }
+    }
+
+    /** MediaCas on a device without a CAS service (no AIDL one, no hwservicemanager): no plugins, a system id refused */
+    static void cas() {
+        android.media.MediaCas.PluginDescriptor[] p = android.media.MediaCas.enumeratePlugins();
+        String made;
+        try { new android.media.MediaCas(0x1234).close(); made = "made"; } catch (android.media.MediaCasException.UnsupportedCasException e) { made = "UnsupportedCasException"; }
+        log("cas plugins " + (p == null ? "null" : String.valueOf(p.length)) + " supported " + android.media.MediaCas.isSystemIdSupported(0x1234) + " new " + made);
     }
 
     void sensors() {
