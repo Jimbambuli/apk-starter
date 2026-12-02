@@ -1,0 +1,123 @@
+diff --git a/src/api-impl-jni/android_view_Window.c b/src/api-impl-jni/android_view_Window.c
+index eac4da5..d9e9a3b 100644
+--- a/src/api-impl-jni/android_view_Window.c
++++ b/src/api-impl-jni/android_view_Window.c
+@@ -162,7 +162,7 @@ static jboolean send_drag_event(struct drop_state *state, int action, double x,
+ 		}
+ 	}
+ 	jboolean ret = (*env)->CallBooleanMethod(env, state->window, _METHOD(_CLASS(state->window), "handleDragEvent", "(IFF[Ljava/lang/String;Z)Z"),
+-	                                         action, (jfloat)x, (jfloat)y, paths, drop_result);
++	                                         action, (jfloat)x, (jfloat)y, paths, drop_result ? JNI_TRUE : JNI_FALSE);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+diff --git a/src/api-impl-jni/defines.h b/src/api-impl-jni/defines.h
+index 4abfa32..12dda5c 100644
+--- a/src/api-impl-jni/defines.h
++++ b/src/api-impl-jni/defines.h
+@@ -35,12 +35,12 @@
+ #define _GET_LONG_FIELD(object, field)                    ((*env)->GetLongField(env, object, _FIELD_ID(_CLASS(object), field, "J")))
+ #define _SET_INT_FIELD(object, field, value)              ((*env)->SetIntField(env, object, _FIELD_ID(_CLASS(object), field, "I"), value))
+ #define _GET_INT_FIELD(object, field)                     ((*env)->GetIntField(env, object, _FIELD_ID(_CLASS(object), field, "I")))
+-#define _SET_BOOL_FIELD(object, field, value)             ((*env)->SetBooleanField(env, object, _FIELD_ID(_CLASS(object), field, "Z"), value))
++#define _SET_BOOL_FIELD(object, field, value)             ((*env)->SetBooleanField(env, object, _FIELD_ID(_CLASS(object), field, "Z"), (value) ? JNI_TRUE : JNI_FALSE))
+ #define _GET_BOOL_FIELD(object, field)                    ((*env)->GetBooleanField(env, object, _FIELD_ID(_CLASS(object), field, "Z")))
+ #define _GET_FLOAT_FIELD(object, field)                   ((*env)->GetFloatField(env, object, _FIELD_ID(_CLASS(object), field, "F")))
+ #define _SET_FLOAT_FIELD(object, field, value)            ((*env)->SetFloatField(env, object, _FIELD_ID(_CLASS(object), field, "F"), value))
+ #define _SET_STATIC_INT_FIELD(class, field, value)        ((*env)->SetStaticIntField(env, class, _STATIC_FIELD_ID(class, field, "I"), value))
+-#define _SET_STATIC_BOOL_FIELD(class, field, value)       ((*env)->SetStaticBooleanField(env, class, _STATIC_FIELD_ID(class, field, "Z"), value))
++#define _SET_STATIC_BOOL_FIELD(class, field, value)       ((*env)->SetStaticBooleanField(env, class, _STATIC_FIELD_ID(class, field, "Z"), (value) ? JNI_TRUE : JNI_FALSE))
+ #define _SET_STATIC_OBJ_FIELD(class, field, type, value)  ((*env)->SetStaticObjectField(env, class, _STATIC_FIELD_ID(class, field, type), value))
+ #define _GET_STATIC_OBJ_FIELD(class, field, type)         ((*env)->GetStaticObjectField(env, class, _STATIC_FIELD_ID(class, field, type)))
+ #define _GET_BYTE_ARRAY_ELEMENTS(b_array)                 ((*env)->GetByteArrayElements(env, b_array, NULL))
+diff --git a/src/api-impl-jni/hardware/com_android_server_biometrics_FprintdSensor.c b/src/api-impl-jni/hardware/com_android_server_biometrics_FprintdSensor.c
+index 865e08e..8306b55 100644
+--- a/src/api-impl-jni/hardware/com_android_server_biometrics_FprintdSensor.c
++++ b/src/api-impl-jni/hardware/com_android_server_biometrics_FprintdSensor.c
+@@ -120,7 +120,7 @@ static void report(struct session *s, const char *result, gboolean done)
+ 	jclass class = (*env)->GetObjectClass(env, s->listener);
+ 	jmethodID method = (*env)->GetMethodID(env, class, "onStatus", "(Ljava/lang/String;Z)V");
+ 	jstring result_jstr = (*env)->NewStringUTF(env, result);
+-	(*env)->CallVoidMethod(env, s->listener, method, result_jstr, done);
++	(*env)->CallVoidMethod(env, s->listener, method, result_jstr, done ? JNI_TRUE : JNI_FALSE);
+ 	if ((*env)->ExceptionCheck(env))
+ 		(*env)->ExceptionDescribe(env);
+ 	(*env)->DeleteLocalRef(env, result_jstr);
+diff --git a/src/api-impl-jni/nfc/com_android_server_nfc_NeardAdapter.c b/src/api-impl-jni/nfc/com_android_server_nfc_NeardAdapter.c
+index a25909d..eef2e53 100644
+--- a/src/api-impl-jni/nfc/com_android_server_nfc_NeardAdapter.c
++++ b/src/api-impl-jni/nfc/com_android_server_nfc_NeardAdapter.c
+@@ -206,7 +206,7 @@ static void report_tag(JNIEnv *env, jobject listener, GVariant *objects, const c
+ 	jstring protocol_jstr = (*env)->NewStringUTF(env, protocol ?: "");
+ 	g_free(type);
+ 	g_free(protocol);
+-	(*env)->CallVoidMethod(env, listener, method, path_jstr, uid, type_jstr, protocol_jstr, read_only, records, payloads);
++	(*env)->CallVoidMethod(env, listener, method, path_jstr, uid, type_jstr, protocol_jstr, read_only ? JNI_TRUE : JNI_FALSE, records, payloads);
+ 	if ((*env)->ExceptionCheck(env))
+ 		(*env)->ExceptionDescribe(env);
+ 	(*env)->DeleteLocalRef(env, path_jstr);
+diff --git a/src/api-impl-jni/widgets/android_webkit_WebView.c b/src/api-impl-jni/widgets/android_webkit_WebView.c
+index 3ac2a51..1715cae 100644
+--- a/src/api-impl-jni/widgets/android_webkit_WebView.c
++++ b/src/api-impl-jni/widgets/android_webkit_WebView.c
+@@ -730,7 +730,7 @@ static void mouse_target_changed_cb(WebKitWebView *web_view, WebKitHitTestResult
+ 	jstring jlink = link ? _JSTRING(link) : NULL;
+ 	jstring jlabel = label ? _JSTRING(label) : NULL;
+ 	jstring jimage = image ? _JSTRING(image) : NULL;
+-	J__WebView__internalHitTest(env, this, jlink, jlabel, jimage, webkit_hit_test_result_context_is_editable(hit_test_result));
++	J__WebView__internalHitTest(env, this, jlink, jlabel, jimage, !!webkit_hit_test_result_context_is_editable(hit_test_result));
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+@@ -1032,7 +1032,7 @@ static gboolean run_file_chooser_cb(WebKitWebView *web_view, WebKitFileChooserRe
+ 	jobjectArray types = (*env)->NewObjectArray(env, count, (*env)->FindClass(env, "java/lang/String"), NULL);
+ 	for (guint i = 0; i < count; i++)
+ 		(*env)->SetObjectArrayElement(env, types, i, _JSTRING(mime_types[i]));
+-	J__WebView__internalShowFileChooser(env, this, _INTPTR(g_object_ref(request)), webkit_file_chooser_request_get_select_multiple(request), types);
++	J__WebView__internalShowFileChooser(env, this, _INTPTR(g_object_ref(request)), !!webkit_file_chooser_request_get_select_multiple(request), types);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+@@ -1111,8 +1111,8 @@ static gboolean permission_request_cb(WebKitWebView *web_view, WebKitPermissionR
+ 	} else {
+ 		WebKitUserMediaPermissionRequest *media_request = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+ 		J__WebView__internalPermissionRequest(env, this, _INTPTR(g_object_ref(request)), _JSTRING(origin),
+-		                                      webkit_user_media_permission_is_for_video_device(media_request),
+-		                                      webkit_user_media_permission_is_for_audio_device(media_request));
++		                                      !!webkit_user_media_permission_is_for_video_device(media_request),
++		                                      !!webkit_user_media_permission_is_for_audio_device(media_request));
+ 	}
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+@@ -1164,7 +1164,7 @@ static gboolean geolocation_start_cb(WebKitGeolocationManager *manager, gpointer
+ 	JNIEnv *env = get_jni_env();
+ 	jclass class = (*env)->GetObjectClass(env, geolocation_provider);
+ 	(*env)->CallVoidMethod(env, geolocation_provider, (*env)->GetMethodID(env, class, "start", "(JZ)V"), _INTPTR(manager),
+-	                       webkit_geolocation_manager_get_enable_high_accuracy(manager));
++	                       webkit_geolocation_manager_get_enable_high_accuracy(manager) ? JNI_TRUE : JNI_FALSE);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+@@ -1271,7 +1271,7 @@ static gboolean user_message_received_cb(WebKitWebView *web_view, WebKitUserMess
+ 	jobject this = webview_jobject(env, wrapper);
+ 	if (!this)
+ 		return TRUE;
+-	J__WebView__internalWebMessage(env, this, _JSTRING(name), _JSTRING(data), _JSTRING(origin), main_frame, (jlong)frame, (jlong)document);
++	J__WebView__internalWebMessage(env, this, _JSTRING(name), _JSTRING(data), _JSTRING(origin), main_frame ? JNI_TRUE : JNI_FALSE, (jlong)frame, (jlong)document);
+ 	if ((*env)->ExceptionCheck(env)) {
+ 		(*env)->ExceptionDescribe(env);
+ 		(*env)->ExceptionClear(env);
+diff --git a/tools/jni_upcall_gen/src/JNIUpcallWrapperGenerator.java b/tools/jni_upcall_gen/src/JNIUpcallWrapperGenerator.java
+index 6e0846a..517e0b3 100644
+--- a/tools/jni_upcall_gen/src/JNIUpcallWrapperGenerator.java
++++ b/tools/jni_upcall_gen/src/JNIUpcallWrapperGenerator.java
+@@ -397,7 +397,8 @@ public class JNIUpcallWrapperGenerator {
+ 			for (int i = 0; i < argTypes.length; i++) {
+ 				String argName = (args != null) ? args.get(i).name : "_arg" + i;
+ 				params.append(String.format(", %s %s", toJniType(argTypes[i]), argName));
+-				passedParams.append(String.format(", %s", argName));
++				String passed = argTypes[i].getSort() == Type.BOOLEAN ? String.format("(%s ? JNI_TRUE : JNI_FALSE)", argName) : argName;
++				passedParams.append(String.format(", %s", passed));
+ 			}
+ 		}
+ 		String g = ("__attribute__((always_inline)) inline jmethodID J_get_method__" + mangledClassName + "__" + mangledMethodName + "(JNIEnv *env)\n"
