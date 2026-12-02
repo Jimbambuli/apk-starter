@@ -49,9 +49,8 @@ missing android.media.tv.tuner.filter.TimeFilter: nativeClearTimestamp nativeClo
 [PdfEditor (hidden, the print spooler's): not built; PdfRenderer (pdfium) and PdfDocument are there]
 missing android.graphics.pdf.PdfEditor: nativeClose nativeGetPageCount nativeGetPageCropBox nativeGetPageMediaBox nativeGetPageSize nativeOpen nativeRemovePage nativeScaleForPrinting nativeSetPageCropBox nativeSetPageMediaBox nativeSetTransformAndClip nativeWrite
 
-[GIF decoder behind Movie, graphics statistics of the system: not built]
+[graphics statistics of the system: not built]
 missing android.graphics.GraphicsStatsService: nAddToDump nCreateDump nFinishDump nFinishDumpInMemory nGetAshmemSize nSaveBuffer nativeDestructor nativeInit
-missing android.graphics.Movie: decodeByteArray duration height isOpaque nDraw nativeDecodeAsset nativeDecodeStream nativeDestructor setTime width
 missing android.graphics.Paint: nGetRunCharacterAdvance
 
 [RenderScript: deprecated, not built]
