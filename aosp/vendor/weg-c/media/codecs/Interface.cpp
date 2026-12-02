@@ -263,9 +263,10 @@ void Interface::videoEncoder() {
     addParameter(DefineParam(mUsage, C2_PARAMKEY_INPUT_STREAM_USAGE)
                          .withConstValue(new C2StreamUsageTuning::input(0u, static_cast<uint64_t>(C2MemoryUsage::CPU_READ)))
                          .build());
+    const bool odd = strstr(desc.mime, "vp8") || strstr(desc.mime, "vp9");   // libvpx takes odd sizes (media_codecs.xml: alignment 1x1)
     addParameter(DefineParam(mInputSize, C2_PARAMKEY_PICTURE_SIZE)
                          .withDefault(new C2StreamPictureSizeInfo::input(0u, 320, 240))
-                         .withFields({C2F(mInputSize, width).inRange(2, 4096, 2), C2F(mInputSize, height).inRange(2, 4096, 2)})
+                         .withFields({C2F(mInputSize, width).inRange(2, 4096, odd ? 1 : 2), C2F(mInputSize, height).inRange(2, 4096, odd ? 1 : 2)})
                          .withSetter(sizeSetter<void, C2StreamPictureSizeInfo::input>)
                          .build());
     addParameter(DefineParam(mFrameRate, C2_PARAMKEY_FRAME_RATE)

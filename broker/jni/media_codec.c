@@ -384,7 +384,15 @@ static int convert(wegc_codec *k, const wegc_picture *p, enum AVPixelFormat want
     const int *cs = sws_getCoefficients(matrix == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : matrix == AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_ITU601);
     int full = range == AVCOL_RANGE_JPEG;
     sws_setColorspaceDetails(k->sws, cs, p->u ? full : 1, cs, full, 0, 1 << 16, 1 << 16);
+    AVFrame *pad = NULL;   /* swscale reads up to a vector beyond a row: a picture without room after its rows goes into a copy that has it */
+    if (p->y_stride < FFALIGN(p->width * (p->u ? 1 : 4), 64) + 64 && (pad = av_frame_alloc())) {
+        pad->format = in; pad->width = p->width; pad->height = p->height;
+        if (av_frame_get_buffer(pad, 64) < 0) { av_frame_free(&pad); return -1; }
+        av_image_copy(pad->data, pad->linesize, src, ls, in, p->width, p->height);
+        for (int i = 0; i < 4; i++) { src[i] = pad->data[i]; ls[i] = pad->linesize[i]; }
+    }
     sws_scale(k->sws, src, ls, 0, p->height, dst, dls);
+    av_frame_free(&pad);
     return 0;
 }
 int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_t time_us) {
