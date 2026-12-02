@@ -114,6 +114,12 @@ JNIEXPORT jbyteArray JNICALL INC(nativeUnsafeGetFileSignature)(JNIEnv* env, jcla
 // MediaMetrics.Item.record: there is no media.metrics service to take the item (a device without it drops them as well)
 static jint nSubmitMetrics(JNIEnv* env, jclass c, jobject buffer, jint length) { (void)env; (void)c; (void)buffer; (void)length; return 0; }
 
+// NetworkUtilsInternal (com_android_internal_net_NetworkUtilsInternal.cpp, netd client): there is no VPN here, so a socket is
+// protected from one as it is (netd would mark it); processes are not kept from networking per process (the sandbox is)
+static jboolean nProtectFd(JNIEnv* env, jclass c, jint fd) { (void)env; (void)c; (void)fd; return JNI_TRUE; }
+static jboolean nProtect(JNIEnv* env, jclass c, jobject fd) { (void)env; (void)c; (void)fd; return JNI_TRUE; }
+static void nAllowNetworking(JNIEnv* env, jclass c, jboolean allow) { (void)env; (void)c; (void)allow; }
+
 // framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
@@ -155,6 +161,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, PI, "nativeSetNonce", "(JIJ)Z", PIC(nativeSetNonce));
     reg(env, PI, "nativeGetNonce", "(JI)J", PIC(nativeGetNonce));
     reg(env, "android/media/MediaMetrics", "native_submit_bytebuffer", "(Ljava/nio/ByteBuffer;I)I", nSubmitMetrics);
+    reg(env, "com/android/internal/net/NetworkUtilsInternal", "protectFromVpn", "(I)Z", nProtectFd);
+    reg(env, "com/android/internal/net/NetworkUtilsInternal", "protectFromVpn", "(Ljava/io/FileDescriptor;)Z", nProtect);
+    reg(env, "com/android/internal/net/NetworkUtilsInternal", "setAllowNetworkingForProcess", "(Z)V", nAllowNetworking);
     reg(env, "android/app/ActivityThread", "nPurgePendingResources", "()V", Java_android_app_ActivityThread_nPurgePendingResources);
     reg(env, "android/app/ActivityThread", "nInitZygoteChildHeapProfiling", "()V", Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling);
     reg(env, "android/app/Activity", "getDlWarning", "()Ljava/lang/String;", Java_android_app_Activity_getDlWarning);
