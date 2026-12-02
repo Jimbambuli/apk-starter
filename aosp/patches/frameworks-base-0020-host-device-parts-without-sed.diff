@@ -1,0 +1,1146 @@
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -435,6 +435,7 @@
+         },
+         host: {
+             cflags: [
++                "-DWEGC_ANDROID_PATHS", // Weg C: the parts for devices in android_media_ImageReader/Utils, android_view_Surface
+                 "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: host libandroid_runtime runs under ART (@CriticalNative without JNIEnv/jclass)
+                 "-Wno-unused-const-variable",
+                 "-Wno-unused-function",
+@@ -446,15 +447,8 @@
+                 "-DM_LOG_STATS=-205",
+                 "-include arpa/inet.h", // htonl (android_hardware_SensorManager.cpp): bionic's headers bring it along
+             ],
+-            exclude_srcs: [
+-                "android_media_ImageReader.cpp",
+-                "android_media_Utils.cpp",
+-                "android_view_Surface.cpp",
+-            ],
+             srcs: [
+                 "platform/host/HostRuntime.cpp",
+-                ":libandroid_runtime_surface_srcs_host",
+-                ":libandroid_runtime_image_srcs_host",
+                 "android_media_ImageWriter.cpp",
+                 // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
+                 // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd), sensors on libsensor; choreographer and
+@@ -699,7 +693,7 @@
+             stl: "libc++_static",
+         },
+         host_linux: {
+-            version_script: ":libandroid_runtime_export_host",
++            version_script: "platform/linux/libandroid_runtime_export.txt",
+         },
+         darwin: {
+             host_ldlibs: [
+@@ -789,24 +783,3 @@
+     ],
+ }
+ 
+-// Weg C: what AOSP has for devices in these files, on the host's libgui
+-genrule {
+-    name: "libandroid_runtime_image_srcs_host",
+-    srcs: [
+-        "android_media_ImageReader.cpp",
+-        "android_media_Utils.cpp",
+-    ],
+-    out: [
+-        "host/android_media_ImageReader.cpp",
+-        "host/android_media_Utils.cpp",
+-    ],
+-    cmd: "for f in $(in); do sed 's/^#ifdef __ANDROID__/#if 1/' $$f > $(genDir)/host/$$(basename $$f); done",
+-}
+-
+-// Weg C: AOSP's source with the parts for devices
+-genrule {
+-    name: "libandroid_runtime_surface_srcs_host",
+-    srcs: ["android_view_Surface.cpp"],
+-    out: ["host/android_view_Surface.cpp"],
+-    cmd: "sed -e 's/^#ifdef __ANDROID__.*/#if 1/' $(in) > $(out)",
+-}
+--- a/core/jni/android_media_ImageReader.cpp
++++ b/core/jni/android_media_ImageReader.cpp
+@@ -26,7 +26,7 @@
+ #include <android_runtime/android_view_Surface.h>
+ #include <com_android_graphics_libgui_flags.h>
+ #include <cutils/atomic.h>
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ #include <grallocusage/GrallocUsageConversion.h>
+ #else
+ #define GRALLOC_USAGE_PROTECTED 0
+@@ -39,7 +39,7 @@
+ #include <jni.h>
+ #include <jni_wrappers.h>
+ #include <nativehelper/JNIHelp.h>
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ #include <private/android/AHardwareBufferHelpers.h>
+ #endif
+ #include <stdint.h>
+@@ -430,7 +430,7 @@
+     String8 consumerName = String8::format("ImageReader-%dx%df%xm%d-%d-%d",
+             width, height, nativeHalFormat, maxImages, getpid(),
+             createProcessUniqueId());
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     uint64_t consumerUsage =
+             android_hardware_HardwareBuffer_convertToGrallocUsageBits(ndkUsage);
+ #else
+@@ -791,7 +791,7 @@
+     return true;
+ }
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static void ImageReader_unlockGraphicBuffer(JNIEnv* env, jobject /*thiz*/,
+         jobject buffer) {
+     sp<GraphicBuffer> graphicBuffer =
+@@ -984,7 +984,7 @@
+     }
+ }
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static jobject Image_getHardwareBuffer(JNIEnv* env, jobject thiz) {
+     BufferItem* buffer = Image_getBufferItem(env, thiz);
+     if (buffer == nullptr) {
+@@ -1011,7 +1011,7 @@
+          {"nativeImageSetup", "(Landroid/media/Image;)I", (void*)ImageReader_imageSetup},
+          {"nativeGetSurface", "()Landroid/view/Surface;", (void*)ImageReader_getSurface},
+          {"nativeDetachImage", "(Landroid/media/Image;Z)I", (void*)ImageReader_detachImage},
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+          {"nativeCreateImagePlanes",
+           "(ILandroid/graphics/GraphicBuffer;IIIIII)[Landroid/media/ImageReader$ImagePlane;",
+           (void*)ImageReader_createImagePlanes},
+@@ -1027,7 +1027,7 @@
+         {"nativeGetHeight", "()I", (void*)Image_getHeight},
+         {"nativeGetFormat", "(I)I", (void*)Image_getFormat},
+         {"nativeGetFenceFd", "()I", (void*)Image_getFenceFd},
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         {"nativeGetHardwareBuffer", "()Landroid/hardware/HardwareBuffer;",
+          (void*)Image_getHardwareBuffer},
+ #endif
+--- a/core/jni/android_media_Utils.cpp
++++ b/core/jni/android_media_Utils.cpp
+@@ -19,7 +19,7 @@
+ 
+ #include "android_media_Utils.h"
+ 
+-#ifdef __ANDROID__ // Layoutlib does not support hardware
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware
+ #include <aidl/android/hardware/graphics/common/PixelFormat.h>
+ #include <aidl/android/hardware/graphics/common/PlaneLayoutComponentType.h>
+ #include <ui/GraphicBufferMapper.h>
+@@ -36,7 +36,7 @@
+ 
+ // -----------Utility functions used by ImageReader/Writer JNI-----------------
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ using AidlPixelFormat = aidl::android::hardware::graphics::common::PixelFormat;
+ #else
+ namespace AidlPixelFormat {
+@@ -525,7 +525,7 @@
+     return OK;
+ }
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static status_t extractP010Gralloc4PlaneLayout(
+         sp<GraphicBuffer> buffer, void *pData, int format, LockedImage *outputImage) {
+     using aidl::android::hardware::graphics::common::PlaneLayoutComponent;
+@@ -711,7 +711,7 @@
+             ALOGE("Lock buffer failed!");
+             return res;
+         }
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         if (isPossibly10BitYUV(format)) {
+             if (format == HAL_PIXEL_FORMAT_YCBCR_P010 &&
+                 OK == extractP010Gralloc4PlaneLayout(buffer, pData, format, outputImage)) {
+--- a/core/jni/android_view_Surface.cpp
++++ b/core/jni/android_view_Surface.cpp
+@@ -28,7 +28,7 @@
+ #include <android_runtime/android_graphics_SurfaceTexture.h>
+ #include <android_runtime/android_view_Surface.h>
+ #include <android_runtime/Log.h>
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ #include <private/android/AHardwareBufferHelpers.h>
+ 
+ #include "android_os_Parcel.h"
+@@ -37,7 +37,7 @@
+ #include <gui/BLASTBufferQueue.h>
+ #endif
+ #include <gui/Surface.h>
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ #include <gui/SurfaceControl.h>
+ #include <gui/view/Surface.h>
+ #endif
+@@ -72,7 +72,7 @@
+     jfieldID bottom;
+ } gRectClassInfo;
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ class JNamedColorSpace {
+ public:
+     // ColorSpace.Named.SRGB.ordinal() = 0;
+@@ -151,7 +151,7 @@
+ 
+ // ----------------------------------------------------------------------------
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static jlong nativeCreateFromSurfaceTexture(JNIEnv* env, jclass clazz,
+         jobject surfaceTextureObj) {
+     sp<IGraphicBufferProducer> producer(SurfaceTexture_getProducer(env, surfaceTextureObj));
+@@ -278,7 +278,7 @@
+ }
+ 
+ // ----------------------------------------------------------------------------
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static jlong nativeCreateFromSurfaceControl(JNIEnv* env, jclass clazz,
+         jlong surfaceControlNativeObj) {
+     sp<SurfaceControl> ctrl(reinterpret_cast<SurfaceControl *>(surfaceControlNativeObj));
+@@ -422,7 +422,7 @@
+     return surface->disconnect(-1, IGraphicBufferProducer::DisconnectMode::AllLocal);
+ }
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static jint nativeAttachAndQueueBufferWithColorSpace(JNIEnv* env, jclass clazz, jlong nativeObject,
+                                                      jobject hardwareBuffer, jint colorSpaceId) {
+     Surface* surface = reinterpret_cast<Surface*>(nativeObject);
+@@ -469,7 +469,7 @@
+ // ----------------------------------------------------------------------------
+ 
+ static const JNINativeMethod gSurfaceMethods[] = {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         {"nativeCreateFromSurfaceTexture", "(Landroid/graphics/SurfaceTexture;)J",
+          (void*)nativeCreateFromSurfaceTexture},
+ #endif
+@@ -481,7 +481,7 @@
+         {"nativeUnlockCanvasAndPost", "(JLandroid/graphics/Canvas;)V",
+          (void*)nativeUnlockCanvasAndPost},
+         {"nativeAllocateBuffers", "(J)V", (void*)nativeAllocateBuffers},
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         {"nativeCreateFromSurfaceControl", "(J)J", (void*)nativeCreateFromSurfaceControl},
+         {"nativeGetFromSurfaceControl", "(JJ)J", (void*)nativeGetFromSurfaceControl},
+         {"nativeReadFromParcel", "(JLandroid/os/Parcel;)J", (void*)nativeReadFromParcel},
+@@ -492,14 +492,14 @@
+         {"nativeGetNextFrameNumber", "(J)J", (void*)nativeGetNextFrameNumber},
+         {"nativeSetScalingMode", "(JI)I", (void*)nativeSetScalingMode},
+         {"nativeForceScopedDisconnect", "(J)I", (void*)nativeForceScopedDisconnect},
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         {"nativeAttachAndQueueBufferWithColorSpace", "(JLandroid/hardware/HardwareBuffer;I)I",
+          (void*)nativeAttachAndQueueBufferWithColorSpace},
+ #endif
+         {"nativeSetSharedBufferModeEnabled", "(JZ)I", (void*)nativeSetSharedBufferModeEnabled},
+         {"nativeSetAutoRefreshEnabled", "(JZ)I", (void*)nativeSetAutoRefreshEnabled},
+         {"nativeSetFrameRate", "(JFII)I", (void*)nativeSetFrameRate},
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         {"nativeGetFromBlastBufferQueue", "(JJ)J", (void*)nativeGetFromBlastBufferQueue},
+ #endif
+         {"nativeDestroy", "(J)V", (void*)nativeDestroy},
+--- a/core/jni/platform/linux/libandroid_runtime_export.txt
++++ b/core/jni/platform/linux/libandroid_runtime_export.txt
+@@ -16,6 +16,300 @@
+ 
+ {
+   global:
++    # Weg C: what apps and our libraries use from this library
++    # probe d (Weg C broker): RPC binder (libbinder over Unix sockets) for Java Binder objects
++    _ZN7android20javaObjectForIBinder*;
++    _ZN7android20ibinderForJavaObject*;
++    _ZN7android10RpcSession*;
++    _ZN7android9RpcServer*;
++    # Weg C: for the host libwebviewchromium_plat_support (WebView draw functors, software draw)
++    _ZN7android10uirenderer*WebViewFunctor_*;
++    _ZN11GraphicsJNI15getNativeCanvas*;
++    _ZN18SkCanvasStateUtils18ReleaseCanvasState*;
++    _ZNK12SkColorSpace*;
++    _ZN12SkColorSpace*;
++    # Weg C: RPC binder default session for Parcels (frameworks-native-0004), set by libprobe_d_rt
++    _ZN7android6Parcel20setDefaultRpcSession*;
++    # Weg C: the NDK's libandroid (frameworks/base/native/android, platform/host/ndk_host.cpp)
++    ALooper_*;
++    AAsset*;
++    AConfiguration_*;
++    ASensor*;
++    AChoreographer*;
++    APerformanceHint_*;
++    AWorkDuration_*;
++    ASessionCreationConfig_*;
++    AFont*;
++    AInputEvent_*;
++    ANativeActivity_*;
++    AInputTransferToken_*;
++    AInputQueue_*;
++    AKeyEvent_*;
++    AMotionEvent_*;
++    AObb*;
++    APermissionManager_*;
++    ASharedMemory_*;
++    ADisplay*;
++    AInputReceiver*;
++    ASurfaceControl_*;
++    ASurfaceTransaction*;
++    ASurfaceTexture_*;
++    ASystemFont*;
++    AThermal_*;
++    ATrace_*;
++    # libjnigraphics
++    AImageDecoder*;
++    AndroidBitmap_*;
++    # libbinder_ndk
++    ABBinder_*;
++    ABinderProcess_*;
++    ABinderRpc_*;
++    ABpBinder_*;
++    AIBinder_*;
++    AParcel*;
++    APersistableBundle_*;
++    AServiceManager_*;
++    AStatus_*;
++    # the process's C++ service manager, set by libprobe_d_rt
++    _ZN7android24setDefaultServiceManager*;
++    _ZN7android21defaultServiceManager*;
++    _ZN7android51getServiceManagerShimFromAidlServiceManagerForTests*;
++    _ZN7android2os15IServiceManager*;
++    ASystemHealth_*;
++    ACpuHeadroomParams_*;
++    AGpuHeadroomParams_*;
++    # Weg C: vendor/weg-c/gpu: the window layer's Surfaces; libnativewindow, libsync
++    wegc_*;
++    android_view_Surface_*Parcel;
++    AHardwareBuffer_*;
++    AImage_*;
++    AImageReader_*;
++    sync_*;
++    # Weg C: vendor/weg-c/media, vendor/weg-c/codecs: libutils, libbinder, libui, libgui as AOSP's libraries export them
++    _ZN7android7BBinder*;
++    _ZNK7android7BBinder*;
++    _ZTVN7android7BBinder*;
++    _ZThn*N*7android7BBinder*;
++    _ZTv*N*7android7BBinder*;
++    _ZTTN7android7BBinder*;
++    _ZN7android9BpRefBase*;
++    _ZNK7android9BpRefBase*;
++    _ZTVN7android9BpRefBase*;
++    _ZThn*N*7android9BpRefBase*;
++    _ZTv*N*7android9BpRefBase*;
++    _ZTTN7android9BpRefBase*;
++    _ZN7android10BufferItem*;
++    _ZNK7android10BufferItem*;
++    _ZTVN7android10BufferItem*;
++    _ZThn*N*7android10BufferItem*;
++    _ZTv*N*7android10BufferItem*;
++    _ZTTN7android10BufferItem*;
++    _ZN7android18BufferItemConsumer*;
++    _ZNK7android18BufferItemConsumer*;
++    _ZTVN7android18BufferItemConsumer*;
++    _ZThn*N*7android18BufferItemConsumer*;
++    _ZTv*N*7android18BufferItemConsumer*;
++    _ZTTN7android18BufferItemConsumer*;
++    _ZN7android12ConsumerBase*;
++    _ZNK7android12ConsumerBase*;
++    _ZTVN7android12ConsumerBase*;
++    _ZThn*N*7android12ConsumerBase*;
++    _ZTv*N*7android12ConsumerBase*;
++    _ZTTN7android12ConsumerBase*;
++    _ZN7android16ConsumerListener*;
++    _ZNK7android16ConsumerListener*;
++    _ZTVN7android16ConsumerListener*;
++    _ZThn*N*7android16ConsumerListener*;
++    _ZTv*N*7android16ConsumerListener*;
++    _ZTTN7android16ConsumerListener*;
++    _ZN7android10ColorSpace*;
++    _ZNK7android10ColorSpace*;
++    _ZTVN7android10ColorSpace*;
++    _ZThn*N*7android10ColorSpace*;
++    _ZTv*N*7android10ColorSpace*;
++    _ZTTN7android10ColorSpace*;
++    _ZN7android22FrameEventHistoryDelta*;
++    _ZNK7android22FrameEventHistoryDelta*;
++    _ZTVN7android22FrameEventHistoryDelta*;
++    _ZThn*N*7android22FrameEventHistoryDelta*;
++    _ZTv*N*7android22FrameEventHistoryDelta*;
++    _ZTTN7android22FrameEventHistoryDelta*;
++    _ZN7android16FrameEventsDelta*;
++    _ZNK7android16FrameEventsDelta*;
++    _ZTVN7android16FrameEventsDelta*;
++    _ZThn*N*7android16FrameEventsDelta*;
++    _ZTv*N*7android16FrameEventsDelta*;
++    _ZTTN7android16FrameEventsDelta*;
++    _ZN7android10GLConsumer*;
++    _ZNK7android10GLConsumer*;
++    _ZTVN7android10GLConsumer*;
++    _ZThn*N*7android10GLConsumer*;
++    _ZTv*N*7android10GLConsumer*;
++    _ZTTN7android10GLConsumer*;
++    _ZN7android13GraphicBuffer*;
++    _ZNK7android13GraphicBuffer*;
++    _ZTVN7android13GraphicBuffer*;
++    _ZThn*N*7android13GraphicBuffer*;
++    _ZTv*N*7android13GraphicBuffer*;
++    _ZTTN7android13GraphicBuffer*;
++    _ZN7android22GraphicBufferAllocator*;
++    _ZNK7android22GraphicBufferAllocator*;
++    _ZTVN7android22GraphicBufferAllocator*;
++    _ZThn*N*7android22GraphicBufferAllocator*;
++    _ZTv*N*7android22GraphicBufferAllocator*;
++    _ZTTN7android22GraphicBufferAllocator*;
++    _ZN7android19GraphicBufferMapper*;
++    _ZNK7android19GraphicBufferMapper*;
++    _ZTVN7android19GraphicBufferMapper*;
++    _ZThn*N*7android19GraphicBufferMapper*;
++    _ZTv*N*7android19GraphicBufferMapper*;
++    _ZTTN7android19GraphicBufferMapper*;
++    _ZN7android7IBinder*;
++    _ZNK7android7IBinder*;
++    _ZTVN7android7IBinder*;
++    _ZThn*N*7android7IBinder*;
++    _ZTv*N*7android7IBinder*;
++    _ZTTN7android7IBinder*;
++    _ZN7android22IGraphicBufferProducer*;
++    _ZNK7android22IGraphicBufferProducer*;
++    _ZTVN7android22IGraphicBufferProducer*;
++    _ZThn*N*7android22IGraphicBufferProducer*;
++    _ZTv*N*7android22IGraphicBufferProducer*;
++    _ZTTN7android22IGraphicBufferProducer*;
++    _ZN7android10IInterface*;
++    _ZNK7android10IInterface*;
++    _ZTVN7android10IInterface*;
++    _ZThn*N*7android10IInterface*;
++    _ZTv*N*7android10IInterface*;
++    _ZTTN7android10IInterface*;
++    _ZN7android7IMemory*;
++    _ZNK7android7IMemory*;
++    _ZTVN7android7IMemory*;
++    _ZThn*N*7android7IMemory*;
++    _ZTv*N*7android7IMemory*;
++    _ZTTN7android7IMemory*;
++    _ZN7android14IPCThreadState*;
++    _ZNK7android14IPCThreadState*;
++    _ZTVN7android14IPCThreadState*;
++    _ZThn*N*7android14IPCThreadState*;
++    _ZTv*N*7android14IPCThreadState*;
++    _ZTTN7android14IPCThreadState*;
++    _ZN7android18LWProducerListener*;
++    _ZNK7android18LWProducerListener*;
++    _ZTVN7android18LWProducerListener*;
++    _ZThn*N*7android18LWProducerListener*;
++    _ZTv*N*7android18LWProducerListener*;
++    _ZTTN7android18LWProducerListener*;
++    _ZN7android10MemoryBase*;
++    _ZNK7android10MemoryBase*;
++    _ZTVN7android10MemoryBase*;
++    _ZThn*N*7android10MemoryBase*;
++    _ZTv*N*7android10MemoryBase*;
++    _ZTTN7android10MemoryBase*;
++    _ZN7android12MemoryDealer*;
++    _ZNK7android12MemoryDealer*;
++    _ZTVN7android12MemoryDealer*;
++    _ZThn*N*7android12MemoryDealer*;
++    _ZTv*N*7android12MemoryDealer*;
++    _ZTTN7android12MemoryDealer*;
++    _ZN7android14MemoryHeapBase*;
++    _ZNK7android14MemoryHeapBase*;
++    _ZTVN7android14MemoryHeapBase*;
++    _ZThn*N*7android14MemoryHeapBase*;
++    _ZTv*N*7android14MemoryHeapBase*;
++    _ZTTN7android14MemoryHeapBase*;
++    _ZN7android12NativeHandle*;
++    _ZNK7android12NativeHandle*;
++    _ZTVN7android12NativeHandle*;
++    _ZThn*N*7android12NativeHandle*;
++    _ZTv*N*7android12NativeHandle*;
++    _ZTTN7android12NativeHandle*;
++    _ZN7android6Parcel*;
++    _ZNK7android6Parcel*;
++    _ZTVN7android6Parcel*;
++    _ZThn*N*7android6Parcel*;
++    _ZTv*N*7android6Parcel*;
++    _ZTTN7android6Parcel*;
++    _ZN7android15PermissionCache*;
++    _ZNK7android15PermissionCache*;
++    _ZTVN7android15PermissionCache*;
++    _ZThn*N*7android15PermissionCache*;
++    _ZTv*N*7android15PermissionCache*;
++    _ZTTN7android15PermissionCache*;
++    _ZN7android6Region*;
++    _ZNK7android6Region*;
++    _ZTVN7android6Region*;
++    _ZThn*N*7android6Region*;
++    _ZTv*N*7android6Region*;
++    _ZTTN7android6Region*;
++    _ZN7android16SortedVectorImpl*;
++    _ZNK7android16SortedVectorImpl*;
++    _ZTVN7android16SortedVectorImpl*;
++    _ZThn*N*7android16SortedVectorImpl*;
++    _ZTv*N*7android16SortedVectorImpl*;
++    _ZTTN7android16SortedVectorImpl*;
++    _ZN7android7Surface*;
++    _ZNK7android7Surface*;
++    _ZTVN7android7Surface*;
++    _ZThn*N*7android7Surface*;
++    _ZTv*N*7android7Surface*;
++    _ZTTN7android7Surface*;
++    _ZN7android6Thread*;
++    _ZNK7android6Thread*;
++    _ZTVN7android6Thread*;
++    _ZThn*N*7android6Thread*;
++    _ZTv*N*7android6Thread*;
++    _ZTTN7android6Thread*;
++    _ZN7android6binder*;
++    _ZNK7android6binder*;
++    _ZN7android10conversion*;
++    _ZNK7android10conversion*;
++    _ZN7android14mediaflagtools*;
++    _ZNK7android14mediaflagtools*;
++    _ZN7android8gralloc4*;
++    _ZNK7android8gralloc4*;
++    _ZN7android8internal9Stability*;
++    _ZNK7android8internal9Stability*;
++    _ZN7android2ui9Transform*;
++    _ZNK7android2ui9Transform*;
++    _ZN7android9SingletonINS_*;
++    _ZN7android14statusToString*;
++    _ZN7android14isFormatOpaque*;
++    _ZN7android15elapsedRealtime*;
++    _ZN7android19elapsedRealtimeNano*;
++    _ZN7android19lockImageFromBuffer*;
++    _ZN7android21report_sysprop_change*;
++    _ZN7android22checkCallingPermission*;
++    _ZN7android*mapHalFormatDataspaceToPublicFormat*;
++    _ZN7android*AHardwareBuffer_*;
++    _ZN7android*android_hardware_HardwareBuffer_*;
++    _ZN7android*createHalToken*;
++    ABitmap*;
++    androidGetThreadId;
++    strzcmp16;
++    systemTime;
++    _ZN7android*mapPublicFormat*;
++    _ZN7android*android_view_Surface_get*;
++    _ZN7android*android_view_Surface_createFromSurface*;
++    _ZN7android*createJavaParcelObject*;
++    _ZN7android*parcelForJavaObject*;
++    _ZN7android8String16*;
++    _ZNK7android8String16*;
++    _ZNK7android5Fence*;
++    _ZTVN7android5Fence*;
++    androidSetThreadName;
++    _ZNK7android7String8*;
++    _ZN7android12uptimeMillis*;
++    _Z27AIBinder_fromPlatformBinder*;
++    _Z25AIBinder_toPlatformBinder*;
++    _ZN7android8hardware8graphics11bufferqueue4V1_05utils*;
++    _ZN7android8hardware8graphics11bufferqueue4V2_05utils*;
++    _ZT*N7android8hardware8graphics11bufferqueue4V1_05utils24H2B*;
++    androidCreateRawThreadEtc;
++    androidSetCreateThreadFunc;
++    # Weg C: librs_jni (RenderScript: A3D files from assets)
++    _ZN7android25AssetManagerForJavaObject*;
++    _ZNK7android13AssetManager24Open*;
+     # symbols needed for the JNI operations
+     JNI_OnLoad;
+     ANativeWindow*;
+--- a/libs/hwui/Android.bp
++++ b/libs/hwui/Android.bp
+@@ -500,14 +500,7 @@
+             srcs: ["platform/darwin/utils/SharedLib.cpp"],
+         },
+         host: {
+-            exclude_srcs: [ // Weg C: hardware bitmaps
+-                "jni/Bitmap.cpp",
+-                "jni/HardwareBufferHelpers.cpp",
+-                "jni/android_graphics_HardwareRenderer.cpp",
+-            ],
+             srcs: [
+-                ":libhwui_jni_buffer_srcs_host",
+-                ":libhwui_jni_device_srcs_host",
+                 "jni/android_graphics_TextureLayer.cpp", // Weg C: TextureView
+                 "jni/pdf/PdfDocument.cpp", // ... SkPDF
+                 "jni/GIFMovie.cpp", // ... Movie (giflib)
+@@ -516,6 +509,7 @@
+             ],
+             include_dirs: ["external/giflib"], // libgif: core/jni
+             cflags: [
++                "-DWEGC_ANDROID_PATHS", // Weg C: the parts for devices of the hardware bitmaps and buffers
+                 "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: see core/jni/Android.bp
+                 "-Wno-unused-const-variable",
+                 "-Wno-unused-function",
+@@ -732,13 +726,8 @@
+ 
+             local_include_dirs: ["platform/host"],
+ 
+-            exclude_srcs: [ // Weg C: hardware bitmaps and buffers
+-                "hwui/Bitmap.cpp",
+-                "renderthread/RenderProxy.cpp",
+-            ],
+             srcs: [
+-                ":libhwui_buffer_srcs_host",
+-                ":libhwui_device_srcs_host",
++                "HardwareBitmapUploader.cpp",
+                 "platform/host/renderthread/CacheManager.cpp",
+                 "platform/host/renderthread/HintSessionWrapper.cpp",
+                 "platform/host/renderthread/ReliableSurface.cpp",
+@@ -763,6 +752,7 @@
+ 
+             cflags: [
+                 "-DHWUI_HOST_GPU",
++                "-DWEGC_ANDROID_PATHS", // Weg C: the parts for devices of the hardware bitmaps and buffers
+                 "-Wno-implicit-fallthrough", // as on Android (EglManager.cpp)
+                 "-DHWUI_NULL_GPU",
+                 "-DNULL_GPU_MAX_TEXTURE_SIZE=4096",
+@@ -936,51 +926,3 @@
+     ],
+ }
+ 
+-// Weg C: AOSP's sources with the parts for devices (platform/host/device_sources.sed)
+-genrule_defaults {
+-    name: "libhwui_device_srcs_host_defaults",
+-    tool_files: ["platform/host/device_sources.sed"],
+-    cmd: "for f in $(in); do sed -f $(location platform/host/device_sources.sed) $$f > $(genDir)/host/$$(basename $$f); done",
+-}
+-
+-genrule {
+-    name: "libhwui_device_srcs_host",
+-    defaults: ["libhwui_device_srcs_host_defaults"],
+-    srcs: [
+-        "HardwareBitmapUploader.cpp",
+-        "hwui/Bitmap.cpp",
+-    ],
+-    out: [
+-        "host/HardwareBitmapUploader.cpp",
+-        "host/Bitmap.cpp",
+-    ],
+-}
+-
+-genrule {
+-    name: "libhwui_jni_device_srcs_host",
+-    defaults: ["libhwui_device_srcs_host_defaults"],
+-    srcs: [
+-        "jni/Bitmap.cpp",
+-        "jni/HardwareBufferHelpers.cpp",
+-    ],
+-    out: [
+-        "host/Bitmap.cpp",
+-        "host/HardwareBufferHelpers.cpp",
+-    ],
+-}
+-
+-genrule {
+-    name: "libhwui_buffer_srcs_host",
+-    tool_files: ["platform/host/device_buffers.sed"],
+-    srcs: ["renderthread/RenderProxy.cpp"],
+-    out: ["host/RenderProxy.cpp"],
+-    cmd: "sed -f $(location platform/host/device_buffers.sed) $(in) > $(out)",
+-}
+-
+-genrule {
+-    name: "libhwui_jni_buffer_srcs_host",
+-    tool_files: ["platform/host/device_buffers.sed"],
+-    srcs: ["jni/android_graphics_HardwareRenderer.cpp"],
+-    out: ["host/android_graphics_HardwareRenderer.cpp"],
+-    cmd: "sed -f $(location platform/host/device_buffers.sed) $(in) > $(out)",
+-}
+--- a/libs/hwui/HardwareBitmapUploader.cpp
++++ b/libs/hwui/HardwareBitmapUploader.cpp
+@@ -38,7 +38,9 @@
+ 
+ #include "hwui/Bitmap.h"
+ #include "renderthread/EglManager.h"
++#ifndef WEGC_ANDROID_PATHS // Weg C: GL only, there is no Vulkan pipeline
+ #include "renderthread/VulkanManager.h"
++#endif
+ #include "thread/ThreadBase.h"
+ #include "utils/TimeUtils.h"
+ 
+@@ -228,6 +230,7 @@
+     renderthread::EglManager mEglManager;
+ };
+ 
++#ifndef WEGC_ANDROID_PATHS
+ class VkUploader : public AHBUploader {
+ private:
+     void onDestroy() override {
+@@ -294,6 +297,7 @@
+     wp<renderthread::VulkanManager> mVulkanManagerWeak;
+     std::mutex mVkLock;
+ };
++#endif
+ 
+ static bool checkSupport(AHardwareBuffer_Format format) {
+     AHardwareBuffer_Desc desc = {
+@@ -434,7 +438,11 @@
+         if (usingGL) {
+             sUploader = new EGLUploader();
+         } else {
++#ifdef WEGC_ANDROID_PATHS
++            sUploader = nullptr;
++#else
+             sUploader = new VkUploader();
++#endif
+         }
+     }
+ }
+--- a/libs/hwui/hwui/Bitmap.cpp
++++ b/libs/hwui/hwui/Bitmap.cpp
+@@ -23,7 +23,7 @@
+ #include "utils/Color.h"
+ #include <utils/Trace.h>
+ 
+-#ifdef __ANDROID__  // Layoutlib does not support render thread
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)  // Layoutlib does not support render thread
+ #include <com_android_graphics_surfaceflinger_flags.h>
+ #include <private/android/AHardwareBufferHelpers.h>
+ #include <ui/GraphicBuffer.h>
+@@ -77,7 +77,7 @@
+ 
+ namespace android {
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ static uint64_t AHardwareBuffer_getAllocationSize(AHardwareBuffer* aHardwareBuffer) {
+     GraphicBuffer* buffer = AHardwareBuffer_to_GraphicBuffer(aHardwareBuffer);
+     auto& mapper = GraphicBufferMapper::get();
+@@ -182,7 +182,7 @@
+ }
+ 
+ sk_sp<Bitmap> Bitmap::allocateAshmemBitmap(size_t size, const SkImageInfo& info, size_t rowBytes) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     // Create new ashmem region with read/write priv
+     uint64_t id = getId(PixelStorageType::Ashmem);
+     auto ashmemId = getAshmemId("allocate", id, info.width(), info.height(), size);
+@@ -209,9 +209,13 @@
+ }
+ 
+ sk_sp<Bitmap> Bitmap::allocateHardwareBitmap(const SkBitmap& bitmap) {
+-#ifdef __ANDROID__  // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)  // Layoutlib does not support hardware acceleration
++#ifdef WEGC_ANDROID_PATHS // no hardware bitmaps on the CPU pipeline: layoutlib's copy
++    if (uirenderer::Properties::getRenderPipelineType() == uirenderer::RenderPipelineType::SkiaGL)
++#endif
+     return uirenderer::HardwareBitmapUploader::allocateHardwareBitmap(bitmap);
+-#else
++#endif
++#ifndef __ANDROID__
+     sk_sp<Bitmap> dest = Bitmap::allocateHeapBitmap(bitmap.info());
+ 
+     // HardwareBitmapUploader::allocateHardwareBitmap(SkBitmap&) copies Bitmap contents
+@@ -249,7 +253,7 @@
+ }
+ 
+ 
+-#ifdef __ANDROID__ // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware acceleration
+ sk_sp<Bitmap> Bitmap::createFrom(AHardwareBuffer* hardwareBuffer, sk_sp<SkColorSpace> colorSpace,
+                                  BitmapPalette palette) {
+     AHardwareBuffer_Desc bufferDesc;
+@@ -359,7 +363,7 @@
+     traceBitmapCreate();
+ }
+ 
+-#ifdef __ANDROID__ // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware acceleration
+ Bitmap::Bitmap(AHardwareBuffer* buffer, const SkImageInfo& info, size_t rowBytes,
+                BitmapPalette palette)
+         : SkPixelRef(info.width(), info.height(), nullptr, rowBytes)
+@@ -392,12 +396,12 @@
+             break;
+         case PixelStorageType::Heap:
+             free(mPixelStorage.heap.address);
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) && !defined(WEGC_ANDROID_PATHS)
+             mallopt(M_PURGE, 0);
+ #endif
+             break;
+         case PixelStorageType::Hardware:
+-#ifdef __ANDROID__ // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware acceleration
+             auto buffer = mPixelStorage.hardware.buffer;
+             AHardwareBuffer_release(buffer);
+             mPixelStorage.hardware.buffer = nullptr;
+@@ -429,7 +433,7 @@
+             return mPixelStorage.heap.size;
+         case PixelStorageType::Ashmem:
+             return mPixelStorage.ashmem.size;
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         case PixelStorageType::Hardware:
+             return mPixelStorage.hardware.size;
+ #endif
+@@ -451,7 +455,7 @@
+ }
+ 
+ void Bitmap::getSkBitmap(SkBitmap* outBitmap) {
+-#ifdef __ANDROID__ // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware acceleration
+     if (isHardware()) {
+         outBitmap->allocPixels(mInfo);
+         uirenderer::renderthread::RenderProxy::copyHWBitmapInto(this, outBitmap);
+@@ -467,7 +471,7 @@
+     bounds->setIWH(width(), height());
+ }
+ 
+-#ifdef __ANDROID__ // Layoutlib does not support hardware acceleration
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support hardware acceleration
+ AHardwareBuffer* Bitmap::hardwareBuffer() {
+     if (isHardware()) {
+         return mPixelStorage.hardware.buffer;
+@@ -486,7 +490,7 @@
+         // Note we don't cache in this case, because the raster image holds a pointer to this Bitmap
+         // internally and ~Bitmap won't be invoked.
+         // TODO: refactor Bitmap to not derive from SkPixelRef, which would allow caching here.
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+         // pinnable images are only supported with the Ganesh GPU backend compiled in.
+         image = SkImages::PinnableRasterFromBitmap(skiaBitmap);
+ #else
+@@ -635,7 +639,7 @@
+ }
+ 
+ bool Bitmap::compress(JavaCompressFormat format, int32_t quality, SkWStream* stream) {
+-#ifdef __ANDROID__  // TODO: This isn't built for host for some reason?
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)  // TODO: This isn't built for host for some reason?
+     if (hasGainmap()) {
+         SkBitmap baseBitmap = getSkBitmap();
+         SkBitmap gainmapBitmap = gainmap()->bitmap->getSkBitmap();
+--- a/libs/hwui/jni/android_graphics_HardwareRenderer.cpp
++++ b/libs/hwui/jni/android_graphics_HardwareRenderer.cpp
+@@ -731,7 +731,7 @@
+ 
+ static jobject android_view_ThreadedRenderer_createHardwareBitmapFromRenderNode(JNIEnv* env,
+         jobject clazz, jlong renderNodePtr, jint jwidth, jint jheight) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     RenderNode* renderNode = reinterpret_cast<RenderNode*>(renderNodePtr);
+     if (jwidth <= 0 || jheight <= 0) {
+         ALOGW("Invalid width %d or height %d", jwidth, jheight);
+--- a/libs/hwui/jni/Bitmap.cpp
++++ b/libs/hwui/jni/Bitmap.cpp
+@@ -1325,7 +1325,7 @@
+ 
+ static jobject Bitmap_wrapHardwareBufferBitmap(JNIEnv* env, jobject, jobject hardwareBuffer,
+                                                jlong colorSpacePtr) {
+-#ifdef __ANDROID__ // Layoutlib does not support graphic buffer
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support graphic buffer
+     AHardwareBuffer* buffer = uirenderer::HardwareBufferHelpers::AHardwareBuffer_fromHardwareBuffer(
+             env, hardwareBuffer);
+     sk_sp<Bitmap> bitmap = Bitmap::createFrom(buffer,
+@@ -1341,7 +1341,7 @@
+ }
+ 
+ static jobject Bitmap_getHardwareBuffer(JNIEnv* env, jobject, jlong bitmapPtr) {
+-#ifdef __ANDROID__ // Layoutlib does not support graphic buffer
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS) // Layoutlib does not support graphic buffer
+     LocalScopedBitmap bitmapHandle(bitmapPtr);
+     if (!bitmapHandle->isHardware()) {
+         jniThrowException(env, "java/lang/IllegalStateException",
+--- a/libs/hwui/jni/HardwareBufferHelpers.cpp
++++ b/libs/hwui/jni/HardwareBufferHelpers.cpp
+@@ -16,12 +16,12 @@
+ 
+ #include "HardwareBufferHelpers.h"
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ #include <dlfcn.h>
+ #endif
+ #include <log/log.h>
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+ typedef AHardwareBuffer* (*AHB_from_HB)(JNIEnv*, jobject);
+ typedef jobject (*AHB_to_HB)(JNIEnv*, AHardwareBuffer*);
+ static AHB_from_HB fromHardwareBuffer = nullptr;
+@@ -29,8 +29,12 @@
+ #endif
+ 
+ void android::uirenderer::HardwareBufferHelpers::init() {
+-#ifdef __ANDROID__  // Layoutlib does not support graphic buffer or parcel
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)  // Layoutlib does not support graphic buffer or parcel
++#ifdef WEGC_ANDROID_PATHS
++    void* handle_ = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NODELETE); // has libandroid's part
++#else
+     void* handle_ = dlopen("libandroid.so", RTLD_NOW | RTLD_NODELETE);
++#endif
+     fromHardwareBuffer = (AHB_from_HB)dlsym(handle_, "AHardwareBuffer_fromHardwareBuffer");
+     LOG_ALWAYS_FATAL_IF(fromHardwareBuffer == nullptr,
+                         "Failed to find required symbol AHardwareBuffer_fromHardwareBuffer!");
+@@ -43,7 +47,7 @@
+ 
+ AHardwareBuffer* android::uirenderer::HardwareBufferHelpers::AHardwareBuffer_fromHardwareBuffer(
+         JNIEnv* env, jobject hardwarebuffer) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     LOG_ALWAYS_FATAL_IF(fromHardwareBuffer == nullptr,
+                         "Failed to find symbol AHardwareBuffer_fromHardwareBuffer, did you forget "
+                         "to call HardwareBufferHelpers::init?");
+@@ -57,7 +61,7 @@
+ 
+ jobject android::uirenderer::HardwareBufferHelpers::AHardwareBuffer_toHardwareBuffer(
+         JNIEnv* env, AHardwareBuffer* ahardwarebuffer) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     LOG_ALWAYS_FATAL_IF(toHardwareBuffer == nullptr,
+                         "Failed to find symbol AHardwareBuffer_toHardwareBuffer, did you forget to "
+                         "call HardwareBufferHelpers::init?");
+--- a/libs/hwui/renderthread/RenderProxy.cpp
++++ b/libs/hwui/renderthread/RenderProxy.cpp
+@@ -100,7 +100,7 @@
+ }
+ 
+ void RenderProxy::setHardwareBuffer(AHardwareBuffer* buffer) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     if (buffer) {
+         AHardwareBuffer_acquire(buffer);
+     }
+@@ -223,7 +223,7 @@
+ }
+ 
+ void RenderProxy::detachSurfaceTexture(DeferredLayerUpdater* layer) {
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     return mRenderThread.queue().runSync([&]() { layer->detachSurfaceTexture(); });
+ #endif
+ }
+--- a/media/jni/android_media_MediaDataSource.cpp
++++ b/media/jni/android_media_MediaDataSource.cpp
+@@ -29,6 +29,10 @@
+ #include <media/stagefright/foundation/ADebug.h>
+ #include <nativehelper/ScopedLocalRef.h>
+ 
++#ifndef WEGC_JNIENV // Weg C: the JNIEnv of the thread in the process (wegc_media_host.h)
++#define WEGC_JNIENV AndroidRuntime::getJNIEnv()
++#endif
++
+ namespace android {
+ 
+ JMediaDataSource::JMediaDataSource(JNIEnv* env, jobject source)
+@@ -58,7 +62,7 @@
+ }
+ 
+ JMediaDataSource::~JMediaDataSource() {
+-    JNIEnv* env = AndroidRuntime::getJNIEnv();
++    JNIEnv* env = WEGC_JNIENV;
+     env->DeleteGlobalRef(mMediaDataSourceObj);
+     env->DeleteGlobalRef(mByteArrayObj);
+ }
+@@ -78,7 +82,7 @@
+         size = kBufferSize;
+     }
+ 
+-    JNIEnv* env = AndroidRuntime::getJNIEnv();
++    JNIEnv* env = WEGC_JNIENV;
+     jint numread = env->CallIntMethod(mMediaDataSourceObj, mReadMethod,
+             (jlong)offset, mByteArrayObj, (jint)0, (jint)size);
+     if (env->ExceptionCheck()) {
+@@ -121,7 +125,7 @@
+         return OK;
+     }
+ 
+-    JNIEnv* env = AndroidRuntime::getJNIEnv();
++    JNIEnv* env = WEGC_JNIENV;
+     *size = env->CallLongMethod(mMediaDataSourceObj, mGetSizeMethod);
+     if (env->ExceptionCheck()) {
+         ALOGW("An exception occurred in getSize()");
+@@ -146,7 +150,7 @@
+ void JMediaDataSource::close() {
+     Mutex::Autolock lock(mLock);
+ 
+-    JNIEnv* env = AndroidRuntime::getJNIEnv();
++    JNIEnv* env = WEGC_JNIENV;
+     env->CallVoidMethod(mMediaDataSourceObj, mCloseMethod);
+     // The closed state is effectively the same as an error state.
+     mJavaObjStatus = UNKNOWN_ERROR;
+--- a/media/jni/android_media_MediaHTTPConnection.cpp
++++ b/media/jni/android_media_MediaHTTPConnection.cpp
+@@ -29,6 +29,10 @@
+ #include "jni.h"
+ #include <nativehelper/JNIHelp.h>
+ 
++#ifndef WEGC_JNIENV // Weg C: the JNIEnv of the thread in the process (wegc_media_host.h)
++#define WEGC_JNIENV AndroidRuntime::getJNIEnv()
++#endif
++
+ namespace android {
+ 
+ JMediaHTTPConnection::JMediaHTTPConnection(JNIEnv *env, jobject thiz)
+@@ -51,7 +55,7 @@
+ }
+ 
+ JMediaHTTPConnection::~JMediaHTTPConnection() {
+-    JNIEnv *env = AndroidRuntime::getJNIEnv();
++    JNIEnv *env = WEGC_JNIENV;
+ 
+     env->DeleteGlobalRef(mByteArrayObj);
+     mByteArrayObj = NULL;
+--- a/media/jni/android_media_MediaRecorder.cpp
++++ b/media/jni/android_media_MediaRecorder.cpp
+@@ -48,6 +48,10 @@
+ #include <android_os_Parcel.h>
+ #include <com_android_graphics_libgui_flags.h> // Remove with WB_MEDIA_MIGRATION.
+ 
++#ifndef WEGC_JNIENV // Weg C: the JNIEnv of the thread in the process (wegc_media_host.h)
++#define WEGC_JNIENV AndroidRuntime::getJNIEnv()
++#endif
++
+ // ----------------------------------------------------------------------------
+ 
+ using namespace android;
+@@ -110,7 +114,7 @@
+ JNIMediaRecorderListener::~JNIMediaRecorderListener()
+ {
+     // remove global references
+-    JNIEnv *env = AndroidRuntime::getJNIEnv();
++    JNIEnv *env = WEGC_JNIENV;
+     env->DeleteGlobalRef(mObject);
+     env->DeleteGlobalRef(mClass);
+ }
+@@ -119,7 +123,7 @@
+ {
+     ALOGV("JNIMediaRecorderListener::notify");
+ 
+-    JNIEnv *env = AndroidRuntime::getJNIEnv();
++    JNIEnv *env = WEGC_JNIENV;
+     env->CallStaticVoidMethod(mClass, fields.post_event, mObject, msg, ext1, ext2, NULL);
+ }
+ 
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -228,14 +228,6 @@
+     ],
+ }
+ 
+-// without the headers of the configstore HAL, of which it uses nothing
+-genrule {
+-    name: "libandroid_surface_control_host",
+-    srcs: ["surface_control.cpp"],
+-    out: ["surface_control_host.cpp"],
+-    cmd: "sed -e '/configstore/d' $(in) > $(out)",
+-}
+-
+ // ... and those that need more headers: input events, OBB files, permissions, sensors (libsensor), shared memory, system fonts,
+ // thermal service, tracing
+ cc_library_host_static {
+@@ -251,7 +243,7 @@
+         "permission_manager.cpp",
+         "sensor.cpp",
+         "sharedmem.cpp",
+-        ":libandroid_surface_control_host",
++        "surface_control.cpp",
+         "surface_control_input_receiver.cpp",
+         "display_luts.cpp",
+         "system_fonts.cpp",
+@@ -259,6 +251,7 @@
+         "trace.cpp",
+     ],
+     cflags: [
++        "-DWEGC_ANDROID_PATHS", // Weg C: surface_control.cpp without the configstore HAL
+         "-D__INTRODUCED_IN(x)=",
+         "-Wno-unused-parameter",
+     ],
+--- a/native/android/surface_control.cpp
++++ b/native/android/surface_control.cpp
+@@ -15,12 +15,16 @@
+  */
+ 
+ #include <android/gui/LutProperties.h>
++#ifndef WEGC_ANDROID_PATHS // Weg C: without the headers of the configstore HAL, of which it uses nothing
+ #include <android/hardware/configstore/1.0/ISurfaceFlingerConfigs.h>
++#endif
+ #include <android/native_window.h>
+ #include <android/surface_control.h>
+ #include <android/surface_control_jni.h>
+ #include <android_runtime/android_view_SurfaceControl.h>
++#ifndef WEGC_ANDROID_PATHS // Weg C: without the headers of the configstore HAL, of which it uses nothing
+ #include <configstore/Utils.h>
++#endif
+ #include <cutils/ashmem.h>
+ #include <display_luts_private.h>
+ #include <gui/HdrMetadata.h>
+@@ -35,8 +39,10 @@
+ 
+ #include <utility>
+ 
++#ifndef WEGC_ANDROID_PATHS // Weg C: without the headers of the configstore HAL, of which it uses nothing
+ using namespace android::hardware::configstore;
+ using namespace android::hardware::configstore::V1_0;
++#endif
+ using namespace android;
+ 
+ using Transaction = SurfaceComposerClient::Transaction;
+--- a/native/graphics/jni/Android.bp
++++ b/native/graphics/jni/Android.bp
+@@ -176,9 +176,9 @@
+     srcs: [
+         "aassetstreamadaptor.cpp",
+         "bitmap.cpp",
+-        ":libjnigraphics_imagedecoder_host",
++        "imagedecoder.cpp",
+     ],
+-    cflags: ["-D__INTRODUCED_IN(x)="],
++    cflags: ["-D__INTRODUCED_IN(x)=", "-DWEGC_ANDROID_PATHS"],
+     header_libs: [
+         "android_graphics_apex_headers",
+         "jni_headers",
+@@ -193,11 +193,3 @@
+     ],
+     stl: "libc++_static",
+ }
+-
+-// Weg C: with what it has for devices (AAssets)
+-genrule {
+-    name: "libjnigraphics_imagedecoder_host",
+-    srcs: ["imagedecoder.cpp"],
+-    out: ["host/imagedecoder.cpp"],
+-    cmd: "sed 's/^#ifdef __ANDROID__/#if 1/' $(in) > $(out)",
+-}
+--- a/native/graphics/jni/imagedecoder.cpp
++++ b/native/graphics/jni/imagedecoder.cpp
+@@ -133,7 +133,7 @@
+     }
+     *outDecoder = nullptr;
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) || defined(WEGC_ANDROID_PATHS)
+     auto stream = std::make_unique<AAssetStreamAdaptor>(asset);
+     return createFromStream(std::move(stream), outDecoder);
+ #else
+--- a/libs/hwui/platform/host/device_sources.sed
++++ /dev/null
+@@ -1,13 +0,0 @@
+-# Weg C: what these files have for devices only, on the host's libui and libgui (host_sources in ../../Android.bp)
+-s/^#ifdef __ANDROID__.*/#if 1/
+-s/"libandroid\.so"/"libandroid_runtime.so"/
+-/mallopt(M_PURGE, 0);/d
+-# GL only: there is no Vulkan pipeline
+-/VulkanManager\.h/d
+-/^class VkUploader/,/^};/d
+-s/new VkUploader()/nullptr/
+-# the CPU pipeline has no hardware bitmaps: layoutlib's copy
+-/^sk_sp<Bitmap> Bitmap::allocateHardwareBitmap/,/^}/ {
+-    s/return uirenderer::Hard/if (uirenderer::Properties::getRenderPipelineType() == uirenderer::RenderPipelineType::SkiaGL) &/
+-    s/^#else/#endif\n#if 1/
+-}
+--- a/libs/hwui/platform/host/device_buffers.sed
++++ /dev/null
+@@ -1,4 +0,0 @@
+-# Weg C: as device_sources.sed, of these files only what is about buffers and SurfaceTextures
+-/::setHardwareBuffer(/,/^}/ s/^#ifdef __ANDROID__.*/#if 1/
+-/::detachSurfaceTexture(/,/^}/ s/^#ifdef __ANDROID__.*/#if 1/
+-/createHardwareBitmapFromRenderNode(/,/^}/ s/^#ifdef __ANDROID__.*/#if 1/

@@ -34,10 +34,22 @@ apply_series() {
     rm -f $idx
   done
 }
+# Build check: no genrule of ours edits AOSP sources at build time (sed/awk/perl over them). Changes to AOSP sources are patches
+# (aosp/patches), hooks live in aosp/vendor/weg-c. Looks at our vendor Android.bp files and at the Android.bp lines our series added.
+check_no_aosp_sed() {
+  local bad p out re='(^|[^[:alnum:]_.-])(sed|awk|perl)([^[:alnum:]_-]|$)'
+  bad=$(grep -rnE "$re" --include=Android.bp $R/aosp/vendor/weg-c || true)$'\n'
+  for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u); do
+    out=$(git -C $X/$p diff -U0 HEAD -- '*.bp' | grep -E "^\+[^+].*$re" | sed "s|^|$p: |" || true)
+    bad+="$out"$'\n'
+  done
+  [ -z "${bad//$'\n'/}" ] || { echo "check_no_aosp_sed: a genrule edits AOSP sources at build time; make it a patch or a hook in aosp/vendor/weg-c:"; echo "$bad" | head -20; return 1; }
+}
 build() {
   # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
   local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
   apply_series
+  check_no_aosp_sed || return 1
   # only our own vendor/weg-c subdirs; others' subdirs stay
   local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rlc --delete $d $X/vendor/weg-c/$(basename $d)/; done
   take_slots ${WEGC_AOSP_SLOTS:-3}   # fewer when other work shares the machine (not in the key: same output)
