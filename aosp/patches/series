@@ -45,3 +45,6 @@ frameworks/native frameworks-native-0012-host-libsensor.diff
 frameworks/base frameworks-base-0017-host-libsensor.diff
 frameworks/base frameworks-base-0018-host-hidl.diff
 frameworks/base frameworks-base-0019-hwui-host-cpu-draw.diff
+frameworks/native frameworks-native-0013-host-composer-without-sed.diff
+frameworks/av frameworks-av-0002-host-media-hooks-without-sed.diff
+frameworks/base frameworks-base-0020-host-device-parts-without-sed.diff

@@ -1,0 +1,187 @@
+--- a/camera/ndk/impl/ACameraManager.cpp
++++ b/camera/ndk/impl/ACameraManager.cpp
+@@ -174,7 +174,11 @@
+ 
+     sp<IServiceManager> sm = defaultServiceManager();
+     sp<IBinder> binder;
++#ifdef WEGC_HOST_MEDIA // the camera service through Java (its lookup there makes the process's provider known)
++    binder = wegcCameraService();
++#else
+     binder = sm->checkService(String16(kCameraServiceName));
++#endif
+     if (binder == nullptr) {
+         ALOGE("%s: Could not get CameraService instance.", __FUNCTION__);
+         return nullptr;
+--- a/media/libmedia/IMediaDeathNotifier.cpp
++++ b/media/libmedia/IMediaDeathNotifier.cpp
+@@ -37,7 +37,11 @@
+     Mutex::Autolock _l(sServiceLock);
+     if (sMediaPlayerService == 0) {
+         sp<IServiceManager> sm = defaultServiceManager();
++#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
++        sp<IBinder> binder = wegcMediaService();
++#else
+         sp<IBinder> binder = sm->waitForService(String16("media.player"));
++#endif
+         if (binder == nullptr) {
+             return nullptr;
+         }
+--- a/media/libmedia/mediametadataretriever.cpp
++++ b/media/libmedia/mediametadataretriever.cpp
+@@ -43,7 +43,11 @@
+     if (sService == 0) {
+         sp<IServiceManager> sm = defaultServiceManager();
+         sp<IBinder> binder;
++#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
++        binder = wegcMediaService();
++#else
+         binder = sm->waitForService(String16("media.player"));
++#endif
+         if (binder == nullptr) {
+             return nullptr;
+         }
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -47,6 +47,9 @@
+ #endif
+ 
+ namespace android {
++#ifdef WEGC_HOST_MEDIA // a camera MediaRecorder opens itself is an android.hardware.Camera of the process (RecorderCamera.cpp)
++sp<Camera> wegcConnectCamera(int, int, const content::res::CameraCompatibilityInfo&, bool, const content::AttributionSourceState&);
++#endif
+ 
+ static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
+ 
+@@ -159,7 +162,13 @@
+         clientAttribution.deviceId = kDefaultDeviceId;
+         clientAttribution.packageName = clientName;
+         clientAttribution.token = sp<BBinder>::make();
+-        mCamera = Camera::connect(cameraId, /*targetSdkVersion*/__ANDROID_API_FUTURE__,
++        mCamera =
++#ifdef WEGC_HOST_MEDIA
++                wegcConnectCamera(cameraId,
++#else
++                Camera::connect(cameraId,
++#endif
++ /*targetSdkVersion*/__ANDROID_API_FUTURE__,
+                 content::res::CameraCompatibilityInfo(), /*forceSlowJpegMode*/false,
+                 clientAttribution);
+         if (mCamera == 0) return -EBUSY;
+--- a/media/libstagefright/MediaCodecList.cpp
++++ b/media/libstagefright/MediaCodecList.cpp
+@@ -170,7 +170,11 @@
+             }
+         }
+         if (mRemoteInstance == nullptr) {
++#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
++            mMediaPlayer = wegcMediaService();
++#else
+             mMediaPlayer = defaultServiceManager()->getService(String16("media.player"));
++#endif
+             sp<IMediaPlayerService> service =
+                 interface_cast<IMediaPlayerService>(mMediaPlayer);
+             if (service.get() != nullptr) {
+--- a/media/libstagefright/MediaExtractorFactory.cpp
++++ b/media/libstagefright/MediaExtractorFactory.cpp
+@@ -47,6 +47,9 @@
+     if (!property_get_bool("media.stagefright.extractremote", true)) {
+         // local extractor
+         ALOGW("creating media extractor in calling process");
++#ifdef WEGC_HOST_MEDIA // the extractors of the process are loaded with the first file
++        LoadExtractors();
++#endif
+         return CreateFromService(source, mime);
+     } else {
+         // remote extractor
+@@ -291,7 +294,11 @@
+             .flags = ANDROID_DLEXT_USE_NAMESPACE,
+             .library_namespace = mediaNs,
+         };
++#ifdef WEGC_HOST_MEDIA // beside the libraries of the process
++        RegisterExtractors("/apex/com.android.art/lib"
++#else
+         RegisterExtractors("/apex/com.android.media/lib"
++#endif
+ #ifdef __LP64__
+                 "64"
+ #endif
+--- a/media/module/foundation/AMessage.cpp
++++ b/media/module/foundation/AMessage.cpp
+@@ -33,7 +33,7 @@
+ 
+ #include <media/stagefright/foundation/hexdump.h>
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ #include <binder/Parcel.h>
+ #endif
+ 
+@@ -670,7 +670,7 @@
+     return s;
+ }
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ // static
+ sp<AMessage> AMessage::FromParcel(const Parcel &parcel, size_t maxNestingLevel) {
+     int32_t what = parcel.readInt32();
+--- a/media/module/foundation/AString.cpp
++++ b/media/module/foundation/AString.cpp
+@@ -27,7 +27,7 @@
+ #include "ADebug.h"
+ #include "AString.h"
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ #include <binder/Parcel.h>
+ #endif
+ 
+@@ -365,7 +365,7 @@
+     return !strcasecmp(mData + mSize - suffixLen, suffix);
+ }
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ // static
+ AString AString::FromParcel(const Parcel &parcel) {
+     size_t size = static_cast<size_t>(parcel.readInt32());
+--- a/media/module/foundation/MetaDataBase.cpp
++++ b/media/module/foundation/MetaDataBase.cpp
+@@ -30,7 +30,7 @@
+ #include <media/stagefright/foundation/hexdump.h>
+ #include <media/stagefright/MetaDataBase.h>
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ #include <binder/Parcel.h>
+ #endif
+ 
+@@ -462,7 +462,7 @@
+     }
+ }
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ status_t MetaDataBase::writeToParcel(Parcel &parcel) {
+     status_t ret;
+     std::lock_guard<std::mutex> guard(mInternalData->mLock);
+--- a/media/module/foundation/MetaData.cpp
++++ b/media/module/foundation/MetaData.cpp
+@@ -28,7 +28,7 @@
+ #include <media/stagefright/foundation/hexdump.h>
+ #include <media/stagefright/MetaData.h>
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ #include <binder/Parcel.h>
+ #endif
+ 
+@@ -48,7 +48,7 @@
+ MetaData::~MetaData() {
+ }
+ 
+-#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
+ /* static */
+ sp<MetaData> MetaData::createFromParcel(const Parcel &parcel) {
+ 
