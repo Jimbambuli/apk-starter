@@ -70,8 +70,8 @@ final class BroadcastQueue {
         if (exported && notExported) throw new IllegalArgumentException("Receiver can't specify both RECEIVER_EXPORTED and RECEIVER_NOT_EXPORTED flag");
         boolean onlyProtected = true;
         for (int i = 0; i < filter.countActions(); i++) if (!Am.pm.protectedBroadcasts.contains(filter.getAction(i))) onlyProtected = false;
-        // AMS: since U a receiver for non-system broadcasts must say whether it is exported
-        if (!exported && !notExported && !onlyProtected && k != null && k.p.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        // AMS: since U a receiver for non-system broadcasts must say whether it is exported (not a query of sticky ones)
+        if (receiver != null && !exported && !notExported && !onlyProtected && k != null && k.p.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
             throw new SecurityException(callerPackage + ": One of RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED should be specified when a receiver isn't being registered exclusively for system broadcasts");
         if (!notExported) exported = true;
         for (int i = 0; i < filter.countActions(); i++) Broker.receiver(filter.getAction(i), uid);   // the module that sends it (sticky state first)

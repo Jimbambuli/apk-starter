@@ -244,6 +244,60 @@ final class Am {
             Broker.who("activity.checkUriPermission");
             return UriGrants.check(uri, uid, mode);
         }
+        /** UriGrantsManagerService.checkContentUriPermissionFull: the uid's own access to the provider counts too. */
+        public int checkContentUriPermissionFull(android.net.Uri uri, int pid, int uid, int mode, int userId) {
+            if (uid < 0) return PackageManager.PERMISSION_DENIED;   // Process.INVALID_UID: no access, whatever the Uri
+            int app = android.os.UserHandle.getAppId(uid);
+            if (app == android.os.Process.ROOT_UID || app == android.os.Process.SYSTEM_UID) return PackageManager.PERMISSION_GRANTED;
+            if (uri == null || !android.content.ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || (mode & UriGrants.RW) == 0)
+                throw new IllegalArgumentException("The supplied URI '" + uri + "' is not a content URI or the supplied mode flags '" + mode + "' are not access mode flags.");
+            android.content.pm.ProviderInfo pi = pm.resolveContentProvider(uri.getAuthority(), 0, 0);
+            if (pi == null) return PackageManager.PERMISSION_DENIED;
+            return UriGrants.hasAccess(pi, uri, uid, mode) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        }
+        /** Context.grantUriPermission: as an Intent with the Uri and the flags to targetPkg (AMS.grantUriPermission). */
+        public void grantUriPermission(IApplicationThread caller, String targetPkg, android.net.Uri uri, int mode, int userId) {
+            int uid = Binder.getCallingUid();
+            if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call grantUriPermission");
+            if (targetPkg == null) throw new IllegalArgumentException("null target");
+            if (uri == null) throw new IllegalArgumentException("null uri");
+            if ((mode & ~(UriGrants.RW | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)) != 0)
+                throw new IllegalArgumentException("Invalid mode flags: 0x" + Integer.toHexString(mode));
+            Pm.Pkg k = pm.byName.get(targetPkg);
+            if (k == null) { D.log("broker: grantUriPermission: no package " + targetPkg); return; }
+            Intent i = new Intent(); i.setData(uri); i.setFlags(mode);
+            UriGrants.grantFromIntent(uid, i, k.uid, targetPkg);
+        }
+        /** Context.revokeUriPermission (UriGrantsManagerService.revokeUriPermission). */
+        public void revokeUriPermission(IApplicationThread caller, String targetPkg, android.net.Uri uri, int mode, int userId) {
+            int uid = Binder.getCallingUid();
+            if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call revokeUriPermission");
+            if (uri == null) throw new IllegalArgumentException("null uri");
+            if ((mode & UriGrants.RW) == 0) return;
+            UriGrants.revoke(uid, targetPkg, uri, mode);
+        }
+        /** ActivityManager.killBackgroundProcesses: KILL_BACKGROUND_PROCESSES; desktop apps are never cached in the background
+         *  (getRunningAppProcesses: foreground), so there is none to end. */
+        public void killBackgroundProcesses(String pkg, int userId) {
+            int uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.KILL_BACKGROUND_PROCESSES, Binder.getCallingPid(), uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: killBackgroundProcesses() from pid=" + Binder.getCallingPid() + ", uid=" + uid
+                        + " requires " + android.Manifest.permission.KILL_BACKGROUND_PROCESSES);
+        }
+        /** ActivityManager.getRunningServices: since O only the caller's own services (ActiveServices.getRunningServiceInfoLocked). */
+        public java.util.List<ActivityManager.RunningServiceInfo> getServices(int max, int flags) {
+            return ActiveServices.running(Binder.getCallingUid(), max);
+        }
+        /** BroadcastReceiver.peekService: the binder of a service already bound with that intent, else null. */
+        public IBinder peekService(Intent service, String type, String pkg) {
+            return ActiveServices.peek(service, type, Binder.getCallingUid(), Binder.getCallingPid());
+        }
+        /** Service.getForegroundServiceType. */
+        public int getForegroundServiceType(android.content.ComponentName cn, IBinder token) {
+            return token instanceof ActiveServices.Sr ? ((ActiveServices.Sr) token).fgsType : android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE;
+        }
+        /** The client intent of a binding by the system (Intent.EXTRA_CLIENT_INTENT); the system binds no services with one here. */
+        public android.app.PendingIntent getRunningServiceControlPanel(android.content.ComponentName cn) { return null; }
         public int[] checkUriPermissions(java.util.List<android.net.Uri> uris, int pid, int uid, int mode, int userId, IBinder callerToken) {
             int[] r = new int[uris.size()];
             for (int i = 0; i < r.length; i++) r[i] = UriGrants.check(uris.get(i), uid, mode);
@@ -561,6 +615,7 @@ final class Am {
                 ActiveServices.Sr r = (ActiveServices.Sr) token;
                 if (r.foreground && id == 0) LAST_ACTIVE.put(r.pkg.uid, SystemClock.elapsedRealtime());
                 r.foreground = id != 0;
+                r.fgsType = id == 0 ? 0 : fgsType == android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST ? r.si.getForegroundServiceType() : fgsType;
             }
         }
 
@@ -568,6 +623,11 @@ final class Am {
         public Intent registerReceiverWithFeature(IApplicationThread caller, String callerPackage, String featureId, String receiverId,
                 android.content.IIntentReceiver receiver, android.content.IntentFilter filter, String permission, int userId, int flags) {
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            // UserController.handleIncomingUser(ALLOW_FULL_ONLY): another or every user only with INTERACT_ACROSS_USERS_FULL
+            if (userId != 0 && userId != android.os.UserHandle.USER_CURRENT && userId != android.os.UserHandle.USER_CURRENT_OR_SELF
+                    && checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: registerReceiver asks to run as user " + userId + " but is calling from uid " + uid
+                        + "; this requires " + android.Manifest.permission.INTERACT_ACROSS_USERS_FULL);
             long id = Binder.clearCallingIdentity();
             try { return BroadcastQueue.register(caller, callerPackage, receiver, filter, permission, flags, uid, pid); }
             finally { Binder.restoreCallingIdentity(id); }
