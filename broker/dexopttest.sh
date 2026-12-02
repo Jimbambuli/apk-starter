@@ -27,9 +27,13 @@ $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install-4.txt 2>&1;
 # ... an app without code, started while others are compiled: verified first, compiled later
 { $CLI uninstall $P; $CLI install $T/broker/split.apk $T/broker/split_de.apk; $CLI stop; } > /dev/null 2>&1; find $WEGC_HOME/reg -path '*/oat*' -depth -delete
 run 4b; cp $OAT/state $O/state-4b.txt; waitlog $BL "dexopt: $P speed" 120; end 4b
-# 5 broken files: the app starts
-for b in odex vdex; do head -c 4096 /dev/urandom | dd of=$OAT/x86_64/base.$b conv=notrunc status=none; $CLI list > /dev/null; run 5-$b; end 5-$b; done
-head -c 1000000 /dev/urandom | dd of=$DX/$K/x86_64/boot.art bs=4096 seek=100 conv=notrunc status=none; $CLI list > $O/list-5.txt 2>&1; $CLI list > $O/list-5b.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; end 5-damaged
+# 5 broken files: the app starts. The damage is the same in every run: bytes of a compressed jar of the tree
+JAR=$T/system/framework/framework.jar
+for b in odex vdex; do dd if=$JAR of=$OAT/x86_64/base.$b bs=4096 skip=50 count=1 conv=notrunc status=none; $CLI list > /dev/null; run 5-$b; end 5-$b; done
+dd if=$JAR of=$DX/$K/x86_64/boot.art bs=4096 skip=100 seek=100 count=244 conv=notrunc status=none; $CLI list > $O/list-5.txt 2>&1
+# not the failed start that was to come: what runs then (once seen: the broker did not answer within 30 s, F2f4)
+waitlog $O/list-5.txt 'did not' 40 > /dev/null; grep -q 'did not start' $O/list-5.txt || { ps -eo pid,ppid,pgid,stat,wchan:32,etimes,args > $O/ps-5.txt; cp $BL $O/broker-5-first.log; }
+$CLI list > $O/list-5b.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; end 5-damaged
 truncate -s 100000 $DX/$K/x86_64/boot-framework.art; $CLI list > /dev/null; run 5-art; end 5-art
 weg $DX/$K > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; end 5-again
 # 6 another version: the new image, the old one gone; every package again; the app starts meanwhile
