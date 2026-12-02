@@ -1,0 +1,170 @@
+diff --git a/core/jni/Android.bp b/core/jni/Android.bp
+index f671cef18..c87080d76 100644
+--- a/core/jni/Android.bp
++++ b/core/jni/Android.bp
+@@ -444,6 +444,7 @@ cc_defaults_for_libandroid_runtime {
+                 "-D__ANDROID_API_U__=34",
+                 "-D__INTRODUCED_IN(x)=",
+                 "-DM_LOG_STATS=-205",
++                "-include arpa/inet.h", // htonl (android_hardware_SensorManager.cpp): bionic's headers bring it along
+             ],
+             exclude_srcs: [
+                 "android_media_ImageReader.cpp",
+@@ -456,7 +457,7 @@ cc_defaults_for_libandroid_runtime {
+                 ":libandroid_runtime_image_srcs_host",
+                 "android_media_ImageWriter.cpp",
+                 // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
+-                // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd); sensors, choreographer and
++                // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd), sensors on libsensor; choreographer and
+                 // performance hints without their device services (platform/host/ndk_host.cpp)
+                 ":libandroid_ndk_host_srcs",
+                 "platform/host/ndk_host.cpp",
+@@ -508,6 +509,7 @@ cc_defaults_for_libandroid_runtime {
+                 "android_content_res_Configuration.cpp",
+                 "android_content_res_ObbScanner.cpp",
+                 "android_content_res_ResourceTimer.cpp",
++                "android_hardware_SensorManager.cpp",
+                 "android_hardware_SerialPort.cpp",
+                 "android_hardware_SyncFence.cpp",
+                 "android_os_Debug.cpp",
+@@ -608,6 +610,7 @@ cc_defaults_for_libandroid_runtime {
+                 "libgralloctypes",
+                 "libgrallocusage",
+                 "libgui_host",
++                "libsensor_host", // SystemSensorManager
+                 "libgui_aidl_static",
+                 "libstagefright_foundation",
+                 "libui",
+diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
+index cab42fd46..08a941b6c 100644
+--- a/core/jni/platform/host/HostRuntime.cpp
++++ b/core/jni/platform/host/HostRuntime.cpp
+@@ -90,6 +90,7 @@ extern int register_android_opengl_jni_EGL14(JNIEnv* env);
+ extern int register_android_opengl_jni_EGL15(JNIEnv* env);
+ extern int register_android_opengl_jni_EGLExt(JNIEnv* env);
+ // ... and classes of the device's list, too, whose functions are in the global namespace
++extern int register_android_hardware_SensorManager(JNIEnv* env);
+ extern int register_android_hardware_SerialPort(JNIEnv* env);
+ extern int register_android_hardware_SyncFence(JNIEnv* env);
+ extern int register_android_os_Process(JNIEnv* env);
+@@ -246,6 +247,7 @@ static const std::unordered_map<std::string, RegJNIRec> gRegJNIMap = {
+         {"android.content.res.Configuration", REG_JNI(register_android_content_res_Configuration)},
+         {"android.content.res.ObbScanner", REG_JNI(register_android_content_res_ObbScanner)},
+         {"android.content.res.ResourceTimer", REG_JNI(register_android_content_res_ResourceTimer)},
++        {"android.hardware.SystemSensorManager", REG_JNI(::register_android_hardware_SensorManager)},
+         {"android.hardware.SerialPort", REG_JNI(::register_android_hardware_SerialPort)},
+         {"android.hardware.SyncFence", REG_JNI(::register_android_hardware_SyncFence)},
+         {"android.os.Debug", REG_JNI(register_android_os_Debug)},
+diff --git a/core/jni/platform/host/ndk_host.cpp b/core/jni/platform/host/ndk_host.cpp
+index fdaf51ec5..4dfb6c178 100644
+--- a/core/jni/platform/host/ndk_host.cpp
++++ b/core/jni/platform/host/ndk_host.cpp
+@@ -1,75 +1,18 @@
+ /*
+- * Weg C: the parts of the NDK's libandroid whose AOSP implementation needs a device service (SensorService,
+- * the power HAL), for apps on the host. The rest of libandroid (ALooper, AAsset*,
+- * AConfiguration) is AOSP's own frameworks/base/native/android, built into this library.
+- * - ASensorManager: a device without sensors (empty list, no default sensor; event queues work but stay empty).
++ * Weg C: the parts of the NDK's libandroid whose AOSP implementation needs a device service (the power HAL), for apps
++ * on the host. The rest of libandroid (ALooper, AAsset*, AConfiguration, ASensorManager on the broker's SensorService)
++ * is AOSP's own frameworks/base/native/android, built into this library.
+  * - APerformanceHint: as AOSP without a power HAL (no sessions, preferred rate -1, features unsupported), also for
+  *   android.os.PerformanceHintManager; ASystemHealth: headroom not supported (ENOTSUP).
+  */
+ #ifndef __INTRODUCED_IN
+ #define __INTRODUCED_IN(x)
+ #endif
+-#include <android/looper.h>
+ #include <android/performance_hint.h>
+-#include <android/sensor.h>
+ #include <android/system_health.h>
+ #include <errno.h>
+ #include <jni.h>
+-#include <sys/eventfd.h>
+ #include <unistd.h>
+-#include <utils/Looper.h>
+-
+-using android::Looper;
+-using android::sp;
+-
+-// ---- sensors: none ----
+-struct ASensorManager { int unused; };
+-struct ASensorEventQueue { sp<Looper> looper; int fd; };
+-static ASensorManager sManager;
+-static ASensorRef const sNoSensors[1] = {nullptr};
+-
+-ASensorManager* ASensorManager_getInstance() { return &sManager; }
+-ASensorManager* ASensorManager_getInstanceForPackage(const char*) { return &sManager; }
+-int ASensorManager_getSensorList(ASensorManager*, ASensorList* list) { if (list) *list = sNoSensors; return 0; }
+-ssize_t ASensorManager_getDynamicSensorList(ASensorManager*, ASensorList* list) { if (list) *list = sNoSensors; return 0; }
+-ASensor const* ASensorManager_getDefaultSensor(ASensorManager*, int) { return nullptr; }
+-ASensor const* ASensorManager_getDefaultSensorEx(ASensorManager*, int, bool) { return nullptr; }
+-ASensorEventQueue* ASensorManager_createEventQueue(ASensorManager*, ALooper* looper, int ident, ALooper_callbackFunc cb, void* data) {
+-    if (!looper) return nullptr;
+-    auto* q = new ASensorEventQueue{sp<Looper>::fromExisting(reinterpret_cast<Looper*>(looper)), eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
+-    q->looper->addFd(q->fd, ident, ALOOPER_EVENT_INPUT, reinterpret_cast<android::Looper_callbackFunc>(cb), data);
+-    return q;
+-}
+-int ASensorManager_destroyEventQueue(ASensorManager*, ASensorEventQueue* q) {
+-    if (!q) return -EINVAL;
+-    q->looper->removeFd(q->fd); close(q->fd); delete q;
+-    return 0;
+-}
+-int ASensorManager_createSharedMemoryDirectChannel(ASensorManager*, int, size_t) { return -EINVAL; }
+-int ASensorManager_createHardwareBufferDirectChannel(ASensorManager*, AHardwareBuffer const*, size_t) { return -EINVAL; }
+-void ASensorManager_destroyDirectChannel(ASensorManager*, int) {}
+-int ASensorManager_configureDirectReport(ASensorManager*, ASensor const*, int, int) { return -EINVAL; }
+-// a sensor can only be invalid here (there are none): AOSP's answers for a null sensor
+-int ASensorEventQueue_registerSensor(ASensorEventQueue*, ASensor const*, int32_t, int64_t) { return -EINVAL; }
+-int ASensorEventQueue_enableSensor(ASensorEventQueue*, ASensor const*) { return -EINVAL; }
+-int ASensorEventQueue_disableSensor(ASensorEventQueue*, ASensor const*) { return -EINVAL; }
+-int ASensorEventQueue_setEventRate(ASensorEventQueue*, ASensor const*, int32_t) { return -EINVAL; }
+-int ASensorEventQueue_hasEvents(ASensorEventQueue* q) { return q ? 0 : -EINVAL; }
+-ssize_t ASensorEventQueue_getEvents(ASensorEventQueue* q, ASensorEvent*, size_t) { return q ? 0 : -EINVAL; }
+-int ASensorEventQueue_requestAdditionalInfoEvents(ASensorEventQueue* q, bool) { return q ? 0 : -EINVAL; }
+-const char* ASensor_getName(ASensor const*) { return nullptr; }
+-const char* ASensor_getVendor(ASensor const*) { return nullptr; }
+-int ASensor_getType(ASensor const*) { return ASENSOR_TYPE_INVALID; }
+-float ASensor_getResolution(ASensor const*) { return ASENSOR_RESOLUTION_INVALID; }
+-int ASensor_getMinDelay(ASensor const*) { return ASENSOR_DELAY_INVALID; }
+-int ASensor_getFifoMaxEventCount(ASensor const*) { return ASENSOR_FIFO_COUNT_INVALID; }
+-int ASensor_getFifoReservedEventCount(ASensor const*) { return ASENSOR_FIFO_COUNT_INVALID; }
+-const char* ASensor_getStringType(ASensor const*) { return nullptr; }
+-int ASensor_getReportingMode(ASensor const*) { return AREPORTING_MODE_INVALID; }
+-bool ASensor_isWakeUpSensor(ASensor const*) { return false; }
+-bool ASensor_isDirectChannelTypeSupported(ASensor const*, int) { return false; }
+-int ASensor_getHighestDirectReportRateLevel(ASensor const*) { return ASENSOR_DIRECT_RATE_STOP; }
+-int ASensor_getHandle(ASensor const*) { return ASENSOR_INVALID; }
+ 
+ // ---- performance hints: no power HAL ----
+ struct APerformanceHintManager { int unused; };
+diff --git a/native/android/Android.bp b/native/android/Android.bp
+index 12b82b76f..a2b145f76 100644
+--- a/native/android/Android.bp
++++ b/native/android/Android.bp
+@@ -236,7 +236,8 @@ genrule {
+     cmd: "sed -e '/configstore/d' $(in) > $(out)",
+ }
+ 
+-// ... and those that need more headers: input events, OBB files, permissions, shared memory, system fonts, thermal service, tracing
++// ... and those that need more headers: input events, OBB files, permissions, sensors (libsensor), shared memory, system fonts,
++// thermal service, tracing
+ cc_library_host_static {
+     name: "libandroid_ndk_host",
+     defaults: ["libandroid_defaults"],
+@@ -248,6 +249,7 @@ cc_library_host_static {
+         "native_window_jni.cpp",
+         "obb.cpp",
+         "permission_manager.cpp",
++        "sensor.cpp",
+         "sharedmem.cpp",
+         ":libandroid_surface_control_host",
+         "surface_control_input_receiver.cpp",
+@@ -287,6 +289,7 @@ cc_library_host_static {
+         "liblog",
+         "libminikin",
+         "libnativehelper_jvm",
++        "libsensor_host",
+         "libthermalservice_aidl_host",
+         "libutils",
+         "libxml2",
