@@ -6,8 +6,8 @@ import os, re, sys, time
 from gi.repository import Gio, GLib
 
 out = sys.argv[1]
-SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode'}   # made on demand for the app (every app asks connectivity for the proxy)
-LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl'}   # our own libraries in the broker
+SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'wegc.thread_priority'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/wegcprio.c)
+LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl', 'libwegcprio'}   # our own libraries in the broker (libwegcprio: preloaded)
 NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc_camsvc')
 THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',
            'FileObserver', 'process reaper', 'process-launche', 'zygote-cmd', 'zygote-10140', 'zygote-idle', 'broadcast'}

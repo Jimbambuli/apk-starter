@@ -793,9 +793,9 @@ index 000000000..7a33e0f66
 +const char* get_sched_policy_profile_name(SchedPolicy) { return ""; }
 +const char* get_cpuset_policy_profile_name(SchedPolicy) { return ""; }
 +
-+// libutils: as on a device, but priorities above the desktop's limit (RLIMIT_NICE) are not an error
++// libutils (Threads.cpp has it for devices only): as there, -ENOSYS is INVALID_OPERATION; raising: jni/wegcprio.c
 +int androidSetThreadPriority(pid_t tid, int prio) {
-+    return setpriority(PRIO_PROCESS, tid, prio) == 0 || errno == EACCES || errno == EPERM ? 0 : -ENOSYS;
++    return setpriority(PRIO_PROCESS, tid, prio) == 0 ? 0 : -ENOSYS;
 +}
 diff --git a/core/jni/platform/host/include/sys/pidfd.h b/core/jni/platform/host/include/sys/pidfd.h
 new file mode 100644

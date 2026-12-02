@@ -36,7 +36,7 @@ case $role in
     ln -sfn $R/ro/resource-cache $R/broker/resource-cache
     mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $R/broker/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA
     ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $R/media/0 /storage/emulated/0
-    args=(broker /data/app $R/sock)
+    args=(broker /data/app $R/sock); export LD_PRELOAD=$B/libwegcprio.so   # thread priority of its own threads (jni/prio.c)
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
     [ -n "$WEGC_SYSTEM_BUS" ] && export DBUS_SYSTEM_BUS_ADDRESS=$WEGC_SYSTEM_BUS
     [ -n "$WEGC_PIPEWIRE" ] && export PIPEWIRE_REMOTE=$WEGC_PIPEWIRE;;
