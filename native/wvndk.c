@@ -178,22 +178,50 @@ int ASensor_getReportingMode(ASensor const *s) { return s ? s->flags >> 1 & 7 : 
 _Bool ASensor_isWakeUpSensor(ASensor const *s) { return s && (s->flags & 1); }
 int ASensor_getHandle(ASensor const *s) { return s ? s->handle : -1; }
 
-/* ---- android/multinetwork.h (libandroid) ----
- * Chromium resolves names with android_getaddrinfofornetwork (dlsym). One network here (the host's): bionic's
- * getaddrinfo of libc_bio (bionic struct addrinfo layout, freed by the caller with bionic freeaddrinfo). */
-struct addrinfo;
-int bionic_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
-int android_getaddrinfofornetwork(uint64_t network, const char *node, const char *service, const struct addrinfo *hints,
-				  struct addrinfo **res)
-{
-	(void)network;
-	int r = bionic_getaddrinfo(node, service, hints, res);
-	if (getenv("WVNDK_TRACE"))
-		fprintf(stderr, "wvndk: android_getaddrinfofornetwork(%llu, %s) -> %d\n", (unsigned long long)network, node ? node : "", r);
-	return r;
-}
-int android_setsocknetwork(uint64_t network, int fd) { (void)network; (void)fd; return 0; }
+/* ---- android/multinetwork.h (libandroid): AOSP's net.c on netd_shim.c ---- */
 
+
+/* ---- android/storage_manager.h (libandroid) ----
+ * OBB files are mounted by vold through StorageManagerService, which is not here: as a device on which the mount fails, each
+ * request is answered on another thread (StorageManager's listener) with AOBB_STATE_ERROR_COULD_NOT_MOUNT, an unmount with
+ * AOBB_STATE_ERROR_NOT_MOUNTED. OBB files are still readable as files (and with AObbScanner). */
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+typedef void (*obb_cb)(const char *filename, const int32_t state, void *data);
+struct AStorageManager { int unused; };
+struct obb_answer { obb_cb cb; void *data; int32_t state; char *file; };
+static void *obb_tell(void *a)
+{
+	struct obb_answer *o = a;
+	o->cb(o->file, o->state, o->data);
+	free(o->file);
+	free(o);
+	return NULL;
+}
+static void obb_answer(const char *file, obb_cb cb, void *data, int32_t state)
+{
+	pthread_t t;
+	struct obb_answer *o = calloc(1, sizeof *o);
+	if (!cb || !o || !(o->file = strdup(file ? file : ""))) { free(o); return; }
+	o->cb = cb; o->data = data; o->state = state;
+	if (pthread_create(&t, NULL, obb_tell, o) == 0) pthread_detach(t);
+	else { free(o->file); free(o); }
+}
+struct AStorageManager *AStorageManager_new(void) { return calloc(1, sizeof(struct AStorageManager)); }
+void AStorageManager_delete(struct AStorageManager *m) { free(m); }
+void AStorageManager_mountObb(struct AStorageManager *m, const char *file, const char *key, obb_cb cb, void *data)
+{
+	(void)m; (void)key;
+	obb_answer(file, cb, data, 21 /* AOBB_STATE_ERROR_COULD_NOT_MOUNT */);
+}
+void AStorageManager_unmountObb(struct AStorageManager *m, const char *file, const int force, obb_cb cb, void *data)
+{
+	(void)m; (void)force;
+	obb_answer(file, cb, data, 23 /* AOBB_STATE_ERROR_NOT_MOUNTED */);
+}
+int AStorageManager_isObbMounted(struct AStorageManager *m, const char *file) { (void)m; (void)file; return 0; }
+const char *AStorageManager_getMountedObbPath(struct AStorageManager *m, const char *file) { (void)m; (void)file; return NULL; }
 
 /* System properties for bionic code: libc_bio keeps them in-process and only knows what the host side publishes
  * (btl_system_property_set, as ATL's SystemProperties does). On a device init loads build.prop for every process;

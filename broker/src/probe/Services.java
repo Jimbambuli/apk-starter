@@ -85,6 +85,16 @@ final class Services {
         /** StorageManagerService: credential-encrypted storage of the one user (0, always unlocked: the desktop session);
          *  StrictMode of system apps asks on access to /data/user/0 */
         public boolean isCeStorageUnlocked(int userId) { return userId == 0; }
+        /** OBB containers: vold mounts them on a device; not here, so StorageManager's listener hears that it could not
+         *  (OnObbStateChangeListener.ERROR_COULD_NOT_MOUNT), an unmount that nothing is mounted. */
+        public void mountObb(String rawPath, String canonicalPath, android.os.storage.IObbActionListener token, int nonce, android.content.res.ObbInfo info) throws RemoteException {
+            token.onObbResult(rawPath, nonce, android.os.storage.OnObbStateChangeListener.ERROR_COULD_NOT_MOUNT);
+        }
+        public void unmountObb(String rawPath, boolean force, android.os.storage.IObbActionListener token, int nonce) throws RemoteException {
+            token.onObbResult(rawPath, nonce, android.os.storage.OnObbStateChangeListener.ERROR_NOT_MOUNTED);
+        }
+        public boolean isObbMounted(String rawPath) { return false; }
+        public String getMountedObbPath(String rawPath) { return null; }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
