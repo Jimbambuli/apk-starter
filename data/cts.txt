@@ -6,10 +6,16 @@ CtsSurfaceControlTests android.view.surfacecontrol.cts/androidx.test.runner.Andr
 CtsViewTestCases android.view.cts/androidx.test.runner.AndroidJUnitRunner android.view.cts.InputQueueTest android.view.cts.KeyEventTest android.view.cts.MotionEventTest android.view.cts.KeyCharacterMapTest android.view.cts.TextureViewTest android.view.cts.TextureViewSnapshotTest android.view.cts.PixelCopyTest
 CtsOpenGLTestCases android.opengl.cts/androidx.test.runner.AndroidJUnitRunner android.opengl.cts.GLSurfaceViewTest android.opengl.cts.EglSurfacesTest android.opengl.cts.EglContextTest android.opengl.cts.EglConfigTest
 CtsMediaMiscTestCases android.media.misc.cts/androidx.test.runner.AndroidJUnitRunner android.media.misc.cts.NativeImageReaderTest android.media.misc.cts.MediaCodecListTest android.media.misc.cts.MediaFormatTest android.media.misc.cts.MediaMetadataRetrieverTest
-CtsMediaCodecTestCases android.media.codec.cts/androidx.test.runner.AndroidJUnitRunner android.media.codec.cts.MediaCodecTest android.media.codec.cts.EncodeDecodeTest android.media.codec.cts.DecodeEditEncodeTest
-CtsMediaEncoderTestCases android.media.encoder.cts/androidx.test.runner.AndroidJUnitRunner android.media.encoder.cts.VideoEncoderCapabilitiesTest android.media.encoder.cts.SurfaceEncodeTimestampTest
+CtsMediaCodecTestCases android.media.codec.cts/androidx.test.runner.AndroidJUnitRunner android.media.codec.cts.MediaCodecTest android.media.codec.cts.EncodeDecodeTest android.media.codec.cts.DecodeEditEncodeTest android.media.codec.cts.EncodeVirtualDisplayTest android.media.codec.cts.EncodeVirtualDisplayWithCompositionTest
+CtsMediaEncoderTestCases android.media.encoder.cts/androidx.test.runner.AndroidJUnitRunner android.media.encoder.cts.VideoEncoderCapabilitiesTest android.media.encoder.cts.SurfaceEncodeTimestampTest android.media.encoder.cts.VideoEncoderTest
 CtsMediaExtractorTestCases android.media.extractor.cts/androidx.test.runner.AndroidJUnitRunner android.media.extractor.cts.MediaExtractorTest
 CtsMediaMuxerTestCases android.media.muxer.cts/androidx.test.runner.AndroidJUnitRunner android.media.muxer.cts.MediaMuxerTest android.media.muxer.cts.NativeMuxerTest
+CtsMediaRecorderTestCases android.media.recorder.cts/androidx.test.runner.AndroidJUnitRunner android.media.recorder.cts.MediaRecorderTest android.media.recorder.cts.MediaRecorderRandomTest
+CtsMediaAudioTestCases android.media.audio.cts/androidx.test.runner.AndroidJUnitRunner android.media.audio.cts.VolumeShaperTest
+CtsCameraTestCases android.camera.cts/androidx.test.runner.AndroidJUnitRunner android.hardware.camera2.cts.NativeCameraManagerTest android.hardware.camera2.cts.NativeCameraDeviceTest android.hardware.camera2.cts.NativeImageReaderTest android.hardware.camera2.cts.NativeStillCaptureTest
+CtsMidiTestCases android.midi.cts/androidx.test.runner.AndroidJUnitRunner android.midi.cts.MidiEchoTest android.midi.cts.MidiProAudioTest
+CtsNativeMidiTestCases android.nativemidi.cts/androidx.test.runner.AndroidJUnitRunner android.nativemidi.cts.NativeMidiEchoTest
+CtsNNAPIJavaTestCases android.neuralnetworks.cts/androidx.test.runner.AndroidJUnitRunner android.neuralnetworks.cts.ModelAssetTest
 CtsUsesLibraryApp com.android.cts.useslibrary/androidx.test.runner.AndroidJUnitRunner com.android.cts.useslibrary.UsesLibraryTest
 CtsAppTestStubs
 CtsAppTestCases android.app.cts/androidx.test.runner.AndroidJUnitRunner android.app.cts.DialogTest android.app.cts.AlertDialogTest android.app.cts.AlertDialog_BuilderTest
