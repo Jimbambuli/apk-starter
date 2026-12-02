@@ -37,3 +37,4 @@ hardware/interfaces hardware-interfaces-0001-host-gralloc.diff
 external/skia external-skia-0004-host-ahardwarebuffer-surfaces.diff
 frameworks/av frameworks-av-0001-host-image-reader.diff
 external/pdfium external-pdfium-0001-host-pdfclient.diff
+libcore libcore-0001-host-numeric-ipv4-as-bionic.diff
