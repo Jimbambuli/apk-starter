@@ -397,6 +397,18 @@ static const char *buffers(void)
 	return out;
 }
 
+/* android/multinetwork.h: the network Java bound the process to (a: its handle), then unbound here */
+static const char *procnet(JNIEnv *e, jobject a)
+{
+	F("libandroid.so", int, android_getprocnetwork, uint64_t *);
+	F("libandroid.so", int, android_setprocnetwork, uint64_t);
+	const uint64_t java = (uint64_t)(*e)->CallLongMethod(e, a, (*e)->GetMethodID(e, (*e)->FindClass(e, "java/lang/Long"), "longValue", "()J"));
+	uint64_t h = 1, h2 = 1;
+	const int g = android_getprocnetwork(&h), s = android_setprocnetwork(0), g2 = android_getprocnetwork(&h2);
+	snprintf(out, sizeof out, "ndk %d same %d, unbound %d %d %llu", g, java != 0 && h == java, s, g2, (unsigned long long)h2);
+	return out;
+}
+
 JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jclass c, jstring what, jobject a, jobject b)
 {
 	const char *w = (*e)->GetStringUTFChars(e, what, NULL), *r = "?";
@@ -407,6 +419,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jcl
 	else if (!strcmp(w, "binder")) r = binder(e, a, (uid_t)(*e)->CallIntMethod(e, b, (*e)->GetMethodID(e, (*e)->FindClass(e, "java/lang/Integer"), "intValue", "()I")));   /* arm64 code in a Flatpak sees the desktop user's as getuid() */
 	else if (!strcmp(w, "input")) r = input(e, a, b);
 	else if (!strcmp(w, "rest")) r = rest();
+	else if (!strcmp(w, "procnet")) r = procnet(e, a);
 	else if (!strcmp(w, "signals")) r = signals();
 	else if (!strcmp(w, "libc")) r = libc();
 	else if (!strcmp(w, "hints")) r = hints(e, a);

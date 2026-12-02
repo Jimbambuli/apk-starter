@@ -6,10 +6,10 @@ S=$1 D=$2; I=$S/inc; J="-I$I/jni"
 AV="libavformat libavcodec libswresample libswscale libavutil"
 NW="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__INTRODUCED_IN_LLNDK(x)= -D__REMOVED_IN(x)= -I$I/nativewindow -I$I/nativebase -I$I/libcutils -I$I/libsystem -I$I/arect"
 cc -O2 -shared -fPIC -Wall $J -I$S/jni $(pkg-config --cflags libpulse) -L$D -o $D/libwegc_audio.so $S/jni/audio_jni.c $S/jni/sonic.c -lwegc_audiosys $(pkg-config --libs libpulse) -lpthread
-cc -O2 -shared -fPIC -Wall $J -I$S/jni $(pkg-config --cflags libpulse $AV) -L$D -o $D/libwegc_player.so $S/jni/player_jni.c $S/jni/sonic.c -lwegc_audiosys $(pkg-config --libs libpulse $AV) -lpthread -ldl
+cc -O2 -shared -fPIC -Wall $J -I$S/jni $(pkg-config --cflags libpulse $AV) -L$D -o $D/libwegc_player.so $S/jni/player_jni.c $S/jni/sonic.c -lwegc_audiosys $(pkg-config --libs libpulse $AV) -lpthread -ldl -lm
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags libpulse $AV) -o $D/libsoundpool.so $S/jni/soundpool.c $(pkg-config --libs libpulse $AV) -lpthread
 cc -O2 -shared -fPIC -Wall $J $NW $(pkg-config --cflags $AV libva libdrm egl glesv2) -Wl,-soname,libwegc_media.so -o $D/libwegc_media.so \
-  $S/jni/media_codec.c $S/jni/vaenc.c $S/jni/media_render.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl
+  $S/jni/media_codec.c $S/jni/vaenc.c $S/jni/media_render.c $(pkg-config --libs $AV libva egl glesv2) -lpthread -ldl -lm
 cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $D/wegc-vaenc $S/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
 CI="$NW -D__ANDROID_API__=10000 -I$I/cinc -I$I/camera -I$I/camera_private"
 cc -O2 -fPIC -w $CI -c -o camera_metadata.o $S/jni/camera_metadata.c

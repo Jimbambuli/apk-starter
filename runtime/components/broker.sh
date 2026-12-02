@@ -44,6 +44,9 @@ build() {
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
+  # the desktop's MIDI ports in MidiService (probe.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_alsamidi.so $R/broker/jni/alsamidi.c -lasound
+  mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/broker/jni/seqecho.c -lasound
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
   mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
@@ -56,7 +59,7 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -Wl,-soname,libwegc_audiosys.so -o $OUT/libwegc_audiosys.so $R/broker/jni/audio_sys.c
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc -I$X/external/sonic -L$OUT -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 -lpthread
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) -L$OUT \
-    -I$X/external/sonic -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl
+    -I$X/external/sonic -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl -lm
   # SoundPool (SoundPool.<clinit> loads "soundpool"): its natives on the same sound streams, samples decoded by FFmpeg
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
@@ -71,7 +74,7 @@ build() {
   NW="$NW -I$X/system/core/libsystem/include -I$X/frameworks/native/libs/arect/include"
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW -I$R/aosp/vendor/weg-c/media/include $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
     -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_codec.c $R/broker/jni/vaenc.c $R/broker/jni/media_render.c \
-    $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
+    $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl -lm
   # the process of a VA-API encoder, beside the library that starts it (libwegc_media)
   cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh

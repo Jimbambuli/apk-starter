@@ -1,7 +1,7 @@
 // The connectivity module's JNI libraries from AOSP's unchanged sources ("conn": packages/modules/Connectivity) for the
 // host runtime: NetworkUtils (process network, DnsResolver) and TrafficStats (socket tags), both on libandroid's net.c
 // ("base": frameworks/base) and netd_shim.c (the netd client: one network, the host's resolver; also built into libwvndk
-// for bionic code)
+// for bionic code, which asks this library for the process's network)
 cc_library_host_shared {
     name: "libwegc_netd",
     srcs: [

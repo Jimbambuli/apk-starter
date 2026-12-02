@@ -951,7 +951,32 @@ final class Camera {
         public void prepare(int sid) { check(); post(() -> cb.onPrepared(sid)); }
         public void tearDown(int sid) { check(); }
         public void prepare2(int max, int sid) { prepare(sid); }
-        public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
+        /** CameraDeviceClient::updateOutputConfiguration: the first surface names the stream, none of another stream; a surface
+         *  that goes must not be a target of the repeating or a queued request (Camera3Device::updateStream: -EBUSY). */
+        public synchronized void updateOutputConfiguration(int sid, OutputConfiguration oc) {
+            check();
+            java.util.List<Surface> now = oc.getSurfaces();
+            if (now.isEmpty()) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "surfaces must not be empty");
+            int first = streamOf(now.get(0));
+            if (first < 0) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "OutputConfiguration is invalid");
+            if (first != sid) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Stream id is invalid");
+            for (Surface s : now) { int o = streamOf(s); if (o >= 0 && o != sid) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, "Target Surface is invalid"); }
+            for (Surface s : streams.get(sid).getSurfaces()) {
+                boolean stays = false;
+                for (Surface n : now) stays |= same(s, n);
+                if (!stays && pending(s)) throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
+                        "Camera " + id + ": Error updating stream: Device or resource busy (-16)");
+            }
+            release(sid, oc); streams.put(sid, oc);
+        }
+        /** RequestThread::isOutputSurfacePending */
+        private boolean pending(Surface s) {
+            java.util.List<CaptureRequest> l = new ArrayList<>();
+            if (repeating != null) l.addAll(java.util.Arrays.asList(repeating.list));
+            for (Object[] q : queue) l.add((CaptureRequest) q[1]);
+            for (CaptureRequest r : l) for (Surface t : r.getTargets()) if (same(s, t)) return true;
+            return false;
+        }
         public synchronized void finalizeOutputConfigurations(int sid, OutputConfiguration oc) { check(); release(sid, oc); streams.put(sid, oc); }
         /** A result queue as Camera3Device's (read pointer, write pointer, data): results come in the callback, never through it. */
         public android.hardware.common.fmq.MQDescriptor<Byte, Byte> getCaptureResultMetadataQueue() {
@@ -983,9 +1008,11 @@ final class Camera {
         /** The stream's Surface that is this one or another of the same queue (CameraDeviceClient: the producer's binder). */
         Surface own(int sid, Surface s) {
             for (Surface x : streams.get(sid).getSurfaces()) if (x == s) return x;
-            if (s.isValid()) for (Surface x : streams.get(sid).getSurfaces())
-                if (x.isValid() && android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(x) == android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(s)) return x;
+            for (Surface x : streams.get(sid).getSurfaces()) if (same(x, s)) return x;
             return null;
+        }
+        static boolean same(Surface a, Surface b) {
+            return a == b || a.isValid() && b.isValid() && android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(a) == android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(b);
         }
         /** CameraUtils::getRotationTransform for a sensor in the display's orientation: the preview of a front camera is mirrored. */
         int transform(int sid) {

@@ -82,6 +82,6 @@ if cbio.found() and art.length() > 0
     netc = [aosp / 'frameworks/base/native/android/net.c', aosp / 'vendor/weg-c/net/netd_shim.c']   # android/multinetwork.h of AOSP, unchanged
   endif
   shared_library('wvndk', 'wvndk.c', netc, include_directories: [jni, netinc, include_directories(aosp / 'frameworks/native/include', is_system: true)],
-    c_args: ['-D__INTRODUCED_IN(x)='], dependencies: [cbio, cc.find_library('resolv')], install: true,
+    c_args: ['-D__INTRODUCED_IN(x)=', '-DWEGC_NETD_OF_PROCESS'], dependencies: [cbio, cc.find_library('resolv'), cc.find_library('dl')], install: true,
     link_args: ['-L' + art[0], '-Wl,--push-state,--no-as-needed', '-landroid_runtime', '-Wl,--pop-state'])
 endif

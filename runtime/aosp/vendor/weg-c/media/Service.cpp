@@ -31,7 +31,18 @@ public:
     void removeMediaRecorderClient(const wp<MediaRecorderClient>&);
 
 private:
-    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState& who) override { return new MediaRecorderClient(this, who); }
+    // a recorder of this process: MediaRecorder calls it directly, not through mediaserver's binder, which hands
+    // getMetrics' reply back at its start (BBinder::transact); android_media_MediaRecorder reads it from there
+    class Recorder : public MediaRecorderClient {
+    public:
+        Recorder(const sp<MediaPlayerService>& s, const content::AttributionSourceState& who) : MediaRecorderClient(s, who) {}
+        status_t getMetrics(Parcel* reply) override {
+            const status_t r = MediaRecorderClient::getMetrics(reply);
+            reply->setDataPosition(0);
+            return r;
+        }
+    };
+    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState& who) override { return new Recorder(this, who); }
     sp<IMediaMetadataRetriever> createMetadataRetriever() override { return new MetadataRetrieverClient(getpid()); }
     sp<IMediaPlayer> create(const sp<IMediaPlayerClient>&, audio_session_t, const content::AttributionSourceState&) override {
         return nullptr;

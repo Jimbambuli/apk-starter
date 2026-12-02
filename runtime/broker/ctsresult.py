@@ -8,7 +8,7 @@ import re, sys
 def main():
     if sys.argv[1] == 'compare': return compare(sys.argv[2], sys.argv[3])
     pkg, out, res = sys.argv[1:4]
-    cur, started, done, finished = {}, None, [], False
+    cur, started, done, finished, crashed = {}, None, [], False, None
     key = None
     for l in open(out, errors='replace'):
         l = l.rstrip('\n')
@@ -23,8 +23,11 @@ def main():
                 done.append(({0: 'ok', -3: 'skip', -4: 'skip'}.get(code, 'FAIL'), name)); started = None
             cur = {}; key = None; continue
         if l.startswith('INSTRUMENTATION_CODE: -1'): finished = True
+        # the runner reported the crash as the test's failure (in a callback, not in the test's thread): the run ended there too
+        if l.startswith('INSTRUMENTATION_RESULT: shortMsg=Process crashed') and not started and done: crashed = done[-1][1]
         if key: cur[key] += '\n' + l
     if started: done.append(('crash', started)); print('crashed', started)
+    elif crashed: print('crashed', crashed)
     if not done and not finished: done.append(('FAIL', 'run'))
     with open(res, 'a') as f:
         for r, n in done: f.write('%s %s %s\n' % (r, pkg, n))

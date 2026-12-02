@@ -2,8 +2,8 @@ package probe;
 
 /**
  * MidiManager's service: AOSP's MidiService (services.jar) unchanged, started as SystemServiceManager does for user 0. It
- * finds the apps' MidiDeviceService/MidiUmpDeviceService and connects apps to them; devices of the desktop's ALSA are not
- * brought in (no USB host service here).
+ * finds the apps' MidiDeviceService/MidiUmpDeviceService and connects apps to them; the desktop's MIDI ports come from
+ * the ALSA sequencer (AlsaMidi).
  */
 final class Midi {
     /** The broker's main thread does not run its Looper: the connections to the apps' services come on a thread of their own. */
@@ -25,6 +25,7 @@ final class Midi {
                     new android.content.pm.UserInfo(0, null, android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL));
             m.invoke(s, user, false);
             m.invoke(s, user, true);
+            AlsaMidi.start(s);   // the desktop's MIDI devices (ALSA sequencer), as UsbAlsaManager adds USB ones
             return s;
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
     }

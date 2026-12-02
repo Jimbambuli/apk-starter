@@ -1,0 +1,94 @@
+diff --git a/android_api/libEGL/proxy/trampolines_arm64_to_x86_64-inl.h b/android_api/libEGL/proxy/trampolines_arm64_to_x86_64-inl.h
+index 72998df..99440b2 100644
+--- a/android_api/libEGL/proxy/trampolines_arm64_to_x86_64-inl.h
++++ b/android_api/libEGL/proxy/trampolines_arm64_to_x86_64-inl.h
+@@ -48,6 +48,7 @@ const KnownTrampoline kKnownTrampolines[] = {
+ {"eglCreateContext", GetTrampolineFunc<auto(void*, void*, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+ {"eglCreateImage", GetTrampolineFunc<auto(void*, void*, uint32_t, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+ {"eglCreateImageKHR", GetTrampolineFunc<auto(void*, void*, uint32_t, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
++{"eglCreateNativeClientBufferANDROID", GetTrampolineFunc<auto(void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+ {"eglCreatePbufferFromClientBuffer", GetTrampolineFunc<auto(void*, uint32_t, void*, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+ {"eglCreatePbufferSurface", GetTrampolineFunc<auto(void*, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+ {"eglCreatePixmapSurface", GetTrampolineFunc<auto(void*, void*, void*, void*) -> void*>(), reinterpret_cast<void*>(NULL)},
+diff --git a/android_api/libEGL/stubs_arm64.cc b/android_api/libEGL/stubs_arm64.cc
+index 4da3689..84423c0 100644
+--- a/android_api/libEGL/stubs_arm64.cc
++++ b/android_api/libEGL/stubs_arm64.cc
+@@ -65,6 +65,7 @@ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCopyBuffers);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreateContext);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreateImage);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreateImageKHR);
++DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreateNativeClientBufferANDROID);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreatePbufferFromClientBuffer);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreatePbufferSurface);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(eglCreatePixmapSurface);
+@@ -185,6 +186,7 @@ static void __attribute__((constructor(0))) init_stub_library() {
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreateContext);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreateImage);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreateImageKHR);
++  INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreateNativeClientBufferANDROID);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreatePbufferFromClientBuffer);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreatePbufferSurface);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libEGL.so", eglCreatePixmapSurface);
+diff --git a/android_api/libmediandk/proxy/trampolines_arm64_to_x86_64-inl.h b/android_api/libmediandk/proxy/trampolines_arm64_to_x86_64-inl.h
+index c406687..e39a28e 100644
+--- a/android_api/libmediandk/proxy/trampolines_arm64_to_x86_64-inl.h
++++ b/android_api/libmediandk/proxy/trampolines_arm64_to_x86_64-inl.h
+@@ -43,6 +43,9 @@ const KnownTrampoline kKnownTrampolines[] = {
+ {"AImageReader_newWithDataSpace", GetTrampolineFunc<auto(int32_t, int32_t, uint64_t, int32_t, uint32_t, int32_t, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImageReader_newWithUsage", GetTrampolineFunc<auto(int32_t, int32_t, int32_t, uint64_t, int32_t, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImageReader_setBufferRemovedListener", DoCustomTrampoline_AImageReader_setBufferRemovedListener, reinterpret_cast<void*>(DoBadThunk)},
++{"AImageReader_setDefaultAHardwareBufferFormat", GetTrampolineFunc<auto(void*, uint32_t) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
++{"AImageReader_setDefaultBufferDataSpace", GetTrampolineFunc<auto(void*, uint32_t) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
++{"AImageReader_setDefaultBufferSize", GetTrampolineFunc<auto(void*, uint32_t, uint32_t) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImageReader_setImageListener", DoCustomTrampoline_AImageReader_setImageListener, reinterpret_cast<void*>(DoBadThunk)},
+ {"AImageReader_setUsage", GetTrampolineFunc<auto(void*, uint64_t) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImage_delete", GetTrampolineFunc<auto(void*) -> void>(), reinterpret_cast<void*>(NULL)},
+@@ -57,6 +60,7 @@ const KnownTrampoline kKnownTrampolines[] = {
+ {"AImage_getPlanePixelStride", GetTrampolineFunc<auto(void*, int32_t, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImage_getPlaneRowStride", GetTrampolineFunc<auto(void*, int32_t, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImage_getTimestamp", GetTrampolineFunc<auto(void*, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
++{"AImage_getTransform", GetTrampolineFunc<auto(void*, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AImage_getWidth", GetTrampolineFunc<auto(void*, void*) -> uint32_t>(), reinterpret_cast<void*>(NULL)},
+ {"AMediaCodecActionCode_isRecoverable", GetTrampolineFunc<auto(int32_t) -> uint8_t>(), reinterpret_cast<void*>(NULL)},
+ {"AMediaCodecActionCode_isTransient", GetTrampolineFunc<auto(int32_t) -> uint8_t>(), reinterpret_cast<void*>(NULL)},
+diff --git a/android_api/libmediandk/stubs_arm64.cc b/android_api/libmediandk/stubs_arm64.cc
+index 2a2d773..c5cf553 100644
+--- a/android_api/libmediandk/stubs_arm64.cc
++++ b/android_api/libmediandk/stubs_arm64.cc
+@@ -60,6 +60,9 @@ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_new);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_newWithDataSpace);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_newWithUsage);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setBufferRemovedListener);
++DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setDefaultAHardwareBufferFormat);
++DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setDefaultBufferDataSpace);
++DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setDefaultBufferSize);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setImageListener);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImageReader_setUsage);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_delete);
+@@ -74,6 +77,7 @@ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getPlaneData);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getPlanePixelStride);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getPlaneRowStride);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getTimestamp);
++DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getTransform);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AImage_getWidth);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AMediaCodecActionCode_isRecoverable);
+ DEFINE_INTERCEPTABLE_STUB_FUNCTION(AMediaCodecActionCode_isTransient);
+@@ -431,6 +435,9 @@ static void __attribute__((constructor(0))) init_stub_library() {
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_newWithDataSpace);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_newWithUsage);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setBufferRemovedListener);
++  INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setDefaultAHardwareBufferFormat);
++  INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setDefaultBufferDataSpace);
++  INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setDefaultBufferSize);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setImageListener);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImageReader_setUsage);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_delete);
+@@ -445,6 +452,7 @@ static void __attribute__((constructor(0))) init_stub_library() {
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_getPlanePixelStride);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_getPlaneRowStride);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_getTimestamp);
++  INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_getTransform);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AImage_getWidth);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AMediaCodecActionCode_isRecoverable);
+   INIT_INTERCEPTABLE_STUB_FUNCTION("libmediandk.so", AMediaCodecActionCode_isTransient);

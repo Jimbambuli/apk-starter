@@ -110,6 +110,18 @@ public class Main extends Activity {
         java.net.InetAddress[] a = java.net.InetAddress.getAllByName(host);
         log("net dns " + host + " -> " + a.length + " addresses in " + (SystemClock.elapsedRealtime() - t) + " ms");
         if (n != null) log("net dns via network " + n.getAllByName(host).length + " addresses");
+        // DnsResolver: the raw answer of a query (AAAA and A as InetAddresses)
+        java.util.concurrent.CountDownLatch dq = new java.util.concurrent.CountDownLatch(2);
+        android.net.DnsResolver.Callback<byte[]> raw = new android.net.DnsResolver.Callback<byte[]>() {
+            @Override public void onAnswer(byte[] answer, int rcode) { log("net dnsresolver raw rcode " + rcode + " answer " + (answer.length > 12) + " " + ((answer[6] << 8) | (answer[7] & 0xff)) + " records"); dq.countDown(); }
+            @Override public void onError(android.net.DnsResolver.DnsException e) { log("net dnsresolver raw error " + e.code + " " + e); dq.countDown(); }
+        };
+        android.net.DnsResolver.getInstance().rawQuery(n, host, android.net.DnsResolver.CLASS_IN, android.net.DnsResolver.TYPE_A, android.net.DnsResolver.FLAG_EMPTY, Runnable::run, null, raw);
+        android.net.DnsResolver.getInstance().query(n, host, android.net.DnsResolver.FLAG_EMPTY, Runnable::run, null, new android.net.DnsResolver.Callback<java.util.List<java.net.InetAddress>>() {
+            @Override public void onAnswer(java.util.List<java.net.InetAddress> answer, int rcode) { log("net dnsresolver query rcode " + rcode + " " + answer.size() + " addresses"); dq.countDown(); }
+            @Override public void onError(android.net.DnsResolver.DnsException e) { log("net dnsresolver query error " + e.code + " " + e); dq.countDown(); }
+        });
+        log("net dnsresolver answered " + dq.await(10, java.util.concurrent.TimeUnit.SECONDS));
         java.net.URL u = new java.net.URL("https://" + host + "/");
         javax.net.ssl.HttpsURLConnection h = (javax.net.ssl.HttpsURLConnection) (n != null ? n.openConnection(u) : u.openConnection());
         h.setConnectTimeout(10000); h.setReadTimeout(10000);

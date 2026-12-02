@@ -22,7 +22,7 @@
 # own (flatpak-spawn), which outlives the command's instance.
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), run/ (broker and app data), broker.log.
 # The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
-# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), the camera (WEGC_PIPEWIRE:
+# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), MIDI (WEGC_MIDI: /dev/snd/seq), the camera (WEGC_PIPEWIRE:
 # $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal"), the entry that starts it with the
 # desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
 set -e
@@ -146,6 +146,7 @@ run_broker() {
   local p=${PULSE_SERVER#unix:} v; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
   [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
   [ -d /dev/input ] && export WEGC_INPUT=${WEGC_INPUT-/dev/input}
+  [ -c /dev/snd/seq ] && export WEGC_MIDI=${WEGC_MIDI-/dev/snd/seq}
   [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export WEGC_PIPEWIRE=${WEGC_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
   if [ -f /.flatpak-info ]; then v=portal; else v=$D; fi
   export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$v} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
@@ -153,7 +154,7 @@ run_broker() {
   export WEGC_AUTOSTART=${WEGC_AUTOSTART-$v}
   [ "${WEGC_AUTOSTART#/}" = "$WEGC_AUTOSTART" ] || mkdir -p "$WEGC_AUTOSTART"
   [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
-  for v in WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
+  for v in WEGC_PULSE WEGC_INPUT WEGC_MIDI WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
   bash $WEGC_B/box.sh broker || true   # waited for: its sandbox ends with this process
   # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
