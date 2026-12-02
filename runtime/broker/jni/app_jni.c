@@ -111,32 +111,6 @@ JNIEXPORT jboolean JNICALL INC(nativeIsIncrementalFd)(JNIEnv* env, jclass c, jin
 JNIEXPORT jbyteArray JNICALL INC(nativeUnsafeGetFileSignature)(JNIEnv* env, jclass c, jstring path) { return NULL; }
 
 
-// SystemSensorManager (android_hardware_SensorManager.cpp): sensors and event queues of probe.SensorClient (the broker's
-// SensorService); no dynamic or runtime sensors, no data injection, direct channels unsupported.
-#define SSM(m) Java_android_hardware_SystemSensorManager_##m
-static jclass cSensors;
-static jmethodID mSensorAt, mInitQueue, mEnableSensor, mDisableSensor, mFlushSensors, mCloseQueue;
-static void SSM(nativeClassInit)(JNIEnv* env, jclass c) {}
-static jlong SSM(nativeCreate)(JNIEnv* env, jclass c, jstring op) { return 1; }
-static jboolean SSM(nativeGetSensorAtIndex)(JNIEnv* env, jclass c, jlong m, jobject s, jint i) {
-    return (*env)->CallStaticBooleanMethod(env, cSensors, mSensorAt, s, i);
-}
-static void SSM(nativeGetDynamicSensors)(JNIEnv* env, jclass c, jlong m, jobject l) {}
-static void SSM(nativeGetRuntimeSensors)(JNIEnv* env, jclass c, jlong m, jint d, jobject l) {}
-static jboolean SSM(nativeIsDataInjectionEnabled)(JNIEnv* env, jclass c, jlong m) { return JNI_FALSE; }
-static jint SSM(nativeCreateDirectChannel)(JNIEnv* env, jclass c, jlong m, jint d, jlong size, jint type, jint fd, jobject hb) { return -ENODEV; }
-static void SSM(nativeDestroyDirectChannel)(JNIEnv* env, jclass c, jlong m, jint h) {}
-static jint SSM(nativeConfigDirectChannel)(JNIEnv* env, jclass c, jlong m, jint h, jint s, jint r) { return -ENODEV; }
-static jint SSM(nativeSetOperationParameter)(JNIEnv* env, jclass c, jlong m, jint h, jint t, jfloatArray f, jintArray i) { return -ENODEV; }
-static jlong nInitQueue(JNIEnv* env, jclass c, jlong m, jobject weak, jobject mq, jstring pkg, jint mode, jstring op, jstring tag) {
-    return (*env)->CallStaticLongMethod(env, cSensors, mInitQueue, weak, mq, op);
-}
-static jint nEnableSensor(JNIEnv* env, jclass c, jlong q, jint h, jint us, jint latency) { return (*env)->CallStaticIntMethod(env, cSensors, mEnableSensor, q, h, us); }
-static jint nDisableSensor(JNIEnv* env, jclass c, jlong q, jint h) { return (*env)->CallStaticIntMethod(env, cSensors, mDisableSensor, q, h); }
-static void nDestroyQueue(JNIEnv* env, jclass c, jlong q) { (*env)->CallStaticVoidMethod(env, cSensors, mCloseQueue, q); }
-static jint nFlushSensor(JNIEnv* env, jclass c, jlong q) { return (*env)->CallStaticIntMethod(env, cSensors, mFlushSensors, q); }
-static jint nInjectSensorData(JNIEnv* env, jclass c, jlong q, jint h, jfloatArray v, jint a, jlong t) { return -EPERM; }
-
 // MediaMetrics.Item.record: there is no media.metrics service to take the item (a device without it drops them as well)
 static jint nSubmitMetrics(JNIEnv* env, jclass c, jobject buffer, jint length) { (void)env; (void)c; (void)buffer; (void)length; return 0; }
 
@@ -157,34 +131,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     JNIEnv* env;
     if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     log_to_own_stderr();
-    const char* SM = "android/hardware/SystemSensorManager";
-    cSensors = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/SensorClient"));
-    mSensorAt = (*env)->GetStaticMethodID(env, cSensors, "sensorAt", "(Landroid/hardware/Sensor;I)Z");
-    mInitQueue = (*env)->GetStaticMethodID(env, cSensors, "init", "(Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;Ljava/lang/String;)J");
-    mEnableSensor = (*env)->GetStaticMethodID(env, cSensors, "enable", "(JII)I");
-    mDisableSensor = (*env)->GetStaticMethodID(env, cSensors, "disable", "(JI)I");
-    mFlushSensors = (*env)->GetStaticMethodID(env, cSensors, "flush", "(J)I");
-    mCloseQueue = (*env)->GetStaticMethodID(env, cSensors, "close", "(J)V");
-    const char* SQ = "android/hardware/SystemSensorManager$BaseEventQueue";
-    reg(env, SQ, "nativeInitBaseEventQueue", "(JLjava/lang/ref/WeakReference;Landroid/os/MessageQueue;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)J", nInitQueue);
-    reg(env, SQ, "nativeEnableSensor", "(JIII)I", nEnableSensor);
-    reg(env, SQ, "nativeDisableSensor", "(JI)I", nDisableSensor);
-    reg(env, SQ, "nativeDestroySensorEventQueue", "(J)V", nDestroyQueue);
-    reg(env, SQ, "nativeFlushSensor", "(J)I", nFlushSensor);
-    reg(env, SQ, "nativeInjectSensorData", "(JI[FIJ)I", nInjectSensorData);
-    reg(env, SM, "nativeClassInit", "()V", SSM(nativeClassInit));
-    reg(env, SM, "nativeCreate", "(Ljava/lang/String;)J", SSM(nativeCreate));
-    reg(env, SM, "nativeGetSensorAtIndex", "(JLandroid/hardware/Sensor;I)Z", SSM(nativeGetSensorAtIndex));
-    reg(env, SM, "nativeGetDefaultDeviceSensorAtIndex", "(JLandroid/hardware/Sensor;I)Z", SSM(nativeGetSensorAtIndex));
-    reg(env, SM, "nativeGetDynamicSensors", "(JLjava/util/List;)V", SSM(nativeGetDynamicSensors));
-    reg(env, SM, "nativeGetRuntimeSensors", "(JILjava/util/List;)V", SSM(nativeGetRuntimeSensors));
-    reg(env, SM, "nativeIsDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
-    reg(env, SM, "nativeIsReplayDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
-    reg(env, SM, "nativeIsHalBypassReplayDataInjectionEnabled", "(J)Z", SSM(nativeIsDataInjectionEnabled));
-    reg(env, SM, "nativeCreateDirectChannel", "(JIJIILandroid/hardware/HardwareBuffer;)I", SSM(nativeCreateDirectChannel));
-    reg(env, SM, "nativeDestroyDirectChannel", "(JI)V", SSM(nativeDestroyDirectChannel));
-    reg(env, SM, "nativeConfigDirectChannel", "(JIII)I", SSM(nativeConfigDirectChannel));
-    reg(env, SM, "nativeSetOperationParameter", "(JII[F[I)I", SSM(nativeSetOperationParameter));
     reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
         "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);

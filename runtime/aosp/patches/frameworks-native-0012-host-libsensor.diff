@@ -1,0 +1,52 @@
+diff --git a/libs/sensor/Android.bp b/libs/sensor/Android.bp
+index a687a37..796ed68 100644
+--- a/libs/sensor/Android.bp
++++ b/libs/sensor/Android.bp
+@@ -80,3 +80,47 @@ cc_library {
+         "libhardware",
+     ],
+ }
++
++// Weg C: libsensor in the host libandroid_runtime, on its libbinder (the process's one): SystemSensorManager and the NDK's
++// ASensorManager of apps on the broker's SensorService
++cc_library_host_static {
++    name: "libsensor_host",
++    cflags: [
++        "-Wall",
++        "-Werror",
++    ],
++    cppflags: [
++        "-Wextra",
++    ],
++    srcs: [
++        "BitTube.cpp",
++        "ISensorEventConnection.cpp",
++        "ISensorServer.cpp",
++        "Sensor.cpp",
++        "SensorEventQueue.cpp",
++        "SensorManager.cpp",
++    ],
++    header_libs: ["libhardware_headers"],
++    // what libandroid_runtime has not already
++    whole_static_libs: [
++        "android.companion.virtual.virtualdevice_aidl-cpp",
++        "android.permission.flags-aconfig-cc",
++        "framework-permission-aidl-cpp", // libpermission's
++        "libpermission",
++        "libsensor_flags_c_lib",
++    ],
++    static_libs: [
++        "libaconfig_storage_read_api_cc",
++        "libbinder",
++        "libcutils",
++        "liblog",
++        "libutils",
++        "server_configurable_flags",
++    ],
++    export_include_dirs: ["include"],
++    export_static_lib_headers: [
++        "libbinder",
++        "libpermission",
++    ],
++    export_header_lib_headers: ["libhardware_headers"],
++}
