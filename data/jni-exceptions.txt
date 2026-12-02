@@ -46,8 +46,7 @@ missing android.media.tv.tuner.filter.MediaEvent: nativeFinalize nativeGetAudioH
 missing android.media.tv.tuner.filter.SharedFilter: nativeFlushSharedFilter nativeSharedClose nativeSharedRead nativeStartSharedFilter nativeStopSharedFilter
 missing android.media.tv.tuner.filter.TimeFilter: nativeClearTimestamp nativeClose nativeGetSourceTime nativeGetTimestamp nativeSetTimestamp
 
-[PDF editing and rendering of the PDF module (pdfium), not built; PdfDocument is there]
-missing android.graphics.pdf.PdfDocumentProxy: addPageAnnotation addPageObject clickOnPage cloneWithoutSecurity createFromFd destroy getFormType getFormWidgetInfo getFormWidgetInfos getPageAltText getPageAnnotations getPageGotoLinks getPageHeight getPageLinks getPageObjects getPageText getPageWidth getTopPageObjectAtPosition isPdfLinearized releasePage removePageAnnotation removePageObject render retainPage saveToFd scaleForPrinting searchPageText selectPageText setFormFieldSelectedIndices setFormFieldText updatePageAnnotation updatePageObject
+[PdfEditor (hidden, the print spooler's): not built; PdfRenderer (pdfium) and PdfDocument are there]
 missing android.graphics.pdf.PdfEditor: nativeClose nativeGetPageCount nativeGetPageCropBox nativeGetPageMediaBox nativeGetPageSize nativeOpen nativeRemovePage nativeScaleForPrinting nativeSetPageCropBox nativeSetPageMediaBox nativeSetTransformAndClip nativeWrite
 
 [GIF decoder behind Movie, graphics statistics of the system: not built]
