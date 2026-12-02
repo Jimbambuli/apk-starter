@@ -817,7 +817,8 @@ final class WindowLayer {
     }
 
     /** New task bounds/density: every window of the task gets IWindow.resized (as WMS after a task resize), unless the
-     *  task's activity is relaunched for it (ATMS: ActivityRecord.ensureActivityConfiguration). */
+     *  task's activity is relaunched for it (ATMS: ActivityRecord.ensureActivityConfiguration). The draw is to be reported, as
+     *  WMS asks in the task's change transition (a native activity hears WINDOW_REDRAW_NEEDED). */
     static void resizeTask(Task t) {
         resizeOne(t);
         for (Task g : guests(t)) { follow(g); resizeOne(g); }
@@ -828,7 +829,7 @@ final class WindowLayer {
         for (Wnd w : new ArrayList<>(t.stack)) {
             WindowRelayoutResult r = new WindowRelayoutResult();
             fill(w, r);
-            try { w.client.resized(r, false, true, 0, false, false); }
+            try { w.client.resized(r, true, true, 0, false, false); }
             catch (android.os.RemoteException e) { throw new RuntimeException(e); }
         }
     }

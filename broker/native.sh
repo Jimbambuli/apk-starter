@@ -22,6 +22,9 @@ life() {
   chk "pointer down with position" "motion action 0 source [0-9a-f]+ pointers 1 x 100 y 120 "
   chk "wheel" "motion action 8 source 2002 .* scroll -[12] "
   chk "the window got its size" "surface 640x[0-9]+ window 640x"
+  # as on Android (emulator, freeform window): AConfiguration from the activity's AssetManager keeps the start's values
+  chk "configuration change: AConfiguration as at the start" "config 480x640 dp density 160"
+  ok $(sed -n '/^NAT cmd CONFIG_CHANGED/,$p' $O/$N/app.log | grep -ac '^NAT cmd WINDOW_REDRAW_NEEDED' | awk '{print ($1 > 0) ? 1 : 0}') "resize: the window is to be drawn again (WINDOW_REDRAW_NEEDED)"
   ok $(grep -a 'NAT frames 120 in' $O/$N/app.log | sed -n 's/.* in \([0-9.]*\) periods, left out \([0-9]*\),.*/\1 \2/p' | head -1 | awk '{print ($1 >= 118 && $1 <= 135) ? 1 : 0}') "120 frames, one per period"
 }
 for N in $PARTS; do case $N in
