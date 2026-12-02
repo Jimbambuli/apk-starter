@@ -105,6 +105,7 @@ android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_w
 
 [MediaPlayer is our FFmpeg player (not NuPlayer): no subtitle or timed text tracks, no MediaDataSource, no data: URIs, no MIDI files, seeks land on the time asked for (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testDeselectTrackForSubtitleTracks
+android.media.player.cts.MediaPlayerTest#testChangeSubtitleTrack
 android.media.player.cts.MediaPlayerTest#testOnSubtitleDataListener
 android.media.player.cts.MediaPlayerTest#testGetTrackInfoForVideoWithSubtitleTracks
 android.media.player.cts.MediaPlayerTest#testChangeTimedTextTrack
@@ -113,6 +114,7 @@ android.media.player.cts.MediaPlayerTest#testSeekWithTimedText
 android.media.player.cts.MediaPlayerTest#testGetTrackInfoForVideoWithTimedText
 android.media.player.cts.MediaPlayerTest#testDeselectTrackForTimedTextTrack
 android.media.player.cts.MediaPlayerTest#testNullMediaDataSourceIsRejected
+android.media.player.cts.MediaPlayerTest#testMediaDataSourceIsClosedOnReset
 android.media.player.cts.MediaPlayerTest#testPlaybackFromAMediaDataSource
 android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceReturnsAnError
 android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceThrows
@@ -139,3 +141,6 @@ android.hardware.camera2.cts.CameraManagerTest#testCameraManagerWithDnD
 
 [ACameraMetadata_fromCameraCharacteristics of the second camera: SIGSEGV in CameraMetadata::find (ACameraMetadata::filterUnsupportedFeatures); not investigated further (F2f5 rest)]
 android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromSdk
+
+[shell permission identity (UiAutomation) is not there yet: BIND_IMS_SERVICE for the RTP notices (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testSetOnRtpRxNoticeListenerWithPermission
