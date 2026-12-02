@@ -1,4 +1,5 @@
 diff --git a/core/jni/android_os_Parcel.cpp b/core/jni/android_os_Parcel.cpp
+index f776f8cec..b99d948b9 100644
 --- a/core/jni/android_os_Parcel.cpp
 +++ b/core/jni/android_os_Parcel.cpp
 @@ -562,10 +562,8 @@ static Parcel* parcel_for_marshall(JNIEnv* env, jlong nativePtr) {

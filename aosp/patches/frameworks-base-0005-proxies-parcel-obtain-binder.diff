@@ -1,18 +1,5 @@
-Hand-written framework proxies: obtain the request Parcel for the remote binder
-
-AIDL-generated proxies call Parcel.obtain(asBinder()) so that the Parcel is
-marked for the binder's transport (kernel or RPC binder). These hand-written
-proxies used Parcel.obtain(), which is only valid for kernel binder; over an
-RPC binder libbinder refuses the transaction ("Parcel not crafted for RPC
-call", BAD_TYPE). Use Parcel.obtain(IBinder) like the AIDL stubs. Reply
-Parcels stay as they are (AIDL proxies use Parcel.obtain() for them too).
-
-Touched: ContentProviderProxy, BulkCursorProxy, BaseParceledListSlice,
-ParcelableUsageEventList, AssistStructure.ParcelTransferReader,
-ActivityManager.notifySystemPropertiesChanged, ParcelableListBinder.send.
-
 diff --git a/core/java/android/app/ActivityManager.java b/core/java/android/app/ActivityManager.java
-index 501394b..eb25496 100644
+index 501394bb5..eb2549605 100644
 --- a/core/java/android/app/ActivityManager.java
 +++ b/core/java/android/app/ActivityManager.java
 @@ -6830,7 +6830,7 @@ public class ActivityManager {
@@ -25,7 +12,7 @@ index 501394b..eb25496 100644
                  binder.transact(IBinder.SYSPROPS_TRANSACTION, data, null /* reply */,
                          0 /* flags */);
 diff --git a/core/java/android/app/assist/AssistStructure.java b/core/java/android/app/assist/AssistStructure.java
-index 1af2437..aca7c60 100644
+index 1af2437a5..aca7c6064 100644
 --- a/core/java/android/app/assist/AssistStructure.java
 +++ b/core/java/android/app/assist/AssistStructure.java
 @@ -436,7 +436,7 @@ public class AssistStructure implements Parcelable {
@@ -38,7 +25,7 @@ index 1af2437..aca7c60 100644
                  data.writeInterfaceToken(DESCRIPTOR);
                  data.writeStrongBinder(mTransferToken);
 diff --git a/core/java/android/app/usage/ParcelableUsageEventList.java b/core/java/android/app/usage/ParcelableUsageEventList.java
-index 7bc6cb9..5e0208a 100644
+index 7bc6cb9f6..5e0208a2b 100644
 --- a/core/java/android/app/usage/ParcelableUsageEventList.java
 +++ b/core/java/android/app/usage/ParcelableUsageEventList.java
 @@ -82,7 +82,7 @@ public final class ParcelableUsageEventList implements Parcelable {
@@ -51,7 +38,7 @@ index 7bc6cb9..5e0208a 100644
              data.writeInt(i);
              try {
 diff --git a/core/java/android/content/ContentProviderNative.java b/core/java/android/content/ContentProviderNative.java
-index 87a17ca..900be23 100644
+index 87a17caae..900be23f7 100644
 --- a/core/java/android/content/ContentProviderNative.java
 +++ b/core/java/android/content/ContentProviderNative.java
 @@ -470,7 +470,7 @@ final class ContentProviderProxy implements IContentProvider
@@ -244,7 +231,7 @@ index 87a17ca..900be23 100644
          try {
              data.writeInterfaceToken(IContentProvider.descriptor);
 diff --git a/core/java/android/content/pm/BaseParceledListSlice.java b/core/java/android/content/pm/BaseParceledListSlice.java
-index c309129..778fc18 100644
+index c3091295b..778fc18e1 100644
 --- a/core/java/android/content/pm/BaseParceledListSlice.java
 +++ b/core/java/android/content/pm/BaseParceledListSlice.java
 @@ -95,7 +95,7 @@ abstract class BaseParceledListSlice<T> implements Parcelable {
@@ -257,7 +244,7 @@ index c309129..778fc18 100644
              data.writeInt(i);
              try {
 diff --git a/core/java/android/database/BulkCursorNative.java b/core/java/android/database/BulkCursorNative.java
-index d93793a..7094bff 100644
+index d93793aaf..7094bff75 100644
 --- a/core/java/android/database/BulkCursorNative.java
 +++ b/core/java/android/database/BulkCursorNative.java
 @@ -156,7 +156,7 @@ final class BulkCursorProxy implements IBulkCursor {
@@ -324,7 +311,7 @@ index d93793a..7094bff 100644
          try {
              data.writeInterfaceToken(IBulkCursor.descriptor);
 diff --git a/media/java/android/media/session/ParcelableListBinder.java b/media/java/android/media/session/ParcelableListBinder.java
-index d788284..751f946 100644
+index d78828462..751f94695 100644
 --- a/media/java/android/media/session/ParcelableListBinder.java
 +++ b/media/java/android/media/session/ParcelableListBinder.java
 @@ -119,7 +119,7 @@ public class ParcelableListBinder<T extends Parcelable> extends Binder {

@@ -1,12 +1,13 @@
 diff --git a/Android.bp b/Android.bp
-index 2eed822..ffa6bf4 100644
+index 2eed822..33234cc 100644
 --- a/Android.bp
 +++ b/Android.bp
-@@ -2073,7 +2073,280 @@ cc_library_static {
+@@ -2073,7 +2073,291 @@ cc_library_static {
          ],
        },
        host_linux: {
-+        header_libs: ["gl_headers"], // Weg C: EGL/GLES headers for Ganesh GL
++        header_libs: ["gl_headers", "libarect_headers", "libnativewindow_headers"], // Weg C: EGL/GLES headers for Ganesh GL, AHardwareBuffer
++        include_dirs: ["external/rust/crabbyavif/include"], // Weg C
          srcs: [
 +          "src/gpu/AtlasTypes.cpp", // Weg C: Ganesh GL on the host
 +          "src/gpu/Blend.cpp", // Weg C: Ganesh GL on the host
@@ -267,6 +268,16 @@ index 2eed822..ffa6bf4 100644
 +          "src/sksl/codegen/SkSLPipelineStageCodeGenerator.cpp", // Weg C: Ganesh GL on the host
 +          "src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp", // Weg C: Ganesh GL on the host
 +          "src/sksl/codegen/SkSLWGSLCodeGenerator.cpp", // Weg C: Ganesh GL on the host
++          "src/gpu/android/AHardwareBufferUtils.cpp", // Weg C: TextureView on the host
++          "src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp", // Weg C: ... hardware buffers
++          "src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp", // Weg C
++          "src/codec/SkCrabbyAvifCodec.cpp", // Weg C: HEIF, AVIF (vendor/weg-c/avif)
++          "src/codec/SkJpegMultiPicture.cpp", // Weg C
++          "src/codec/SkJpegSegmentScan.cpp", // Weg C
++          "src/encode/SkJpegGainmapEncoder.cpp", // Weg C
++          "src/image/SkImage_AndroidFactories.cpp", // Weg C
++          "src/gpu/ganesh/GrAHardwareBufferUtils.cpp", // Weg C: TextureView on the host
++          "src/gpu/ganesh/gl/AHardwareBufferGL.cpp", // Weg C: TextureView on the host
 +          "src/text/gpu/DistanceFieldAdjustTable.cpp", // Weg C: Ganesh GL on the host
 +          "src/text/gpu/GlyphVector.cpp", // Weg C: Ganesh GL on the host
 +          "src/text/gpu/SDFMaskFilter.cpp", // Weg C: Ganesh GL on the host
@@ -283,11 +294,37 @@ index 2eed822..ffa6bf4 100644
            "src/codec/SkRawCodec.cpp",
            "src/ports/SkDebug_stdio.cpp",
            "src/ports/SkOSFile_posix.cpp",
+diff --git a/include/android/AHardwareBufferUtils.h b/include/android/AHardwareBufferUtils.h
+index fef3531..2443580 100644
+--- a/include/android/AHardwareBufferUtils.h
++++ b/include/android/AHardwareBufferUtils.h
+@@ -10,7 +10,7 @@
+ #include "include/core/SkColorType.h"
+ #include "include/core/SkTypes.h"
+ 
+-#if __ANDROID_API__ >= 26
++#if __ANDROID_API__ >= 26 || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ namespace AHardwareBufferUtils {
+ 
+diff --git a/include/android/GrAHardwareBufferUtils.h b/include/android/GrAHardwareBufferUtils.h
+index 88711cf..746fcf7 100644
+--- a/include/android/GrAHardwareBufferUtils.h
++++ b/include/android/GrAHardwareBufferUtils.h
+@@ -9,7 +9,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "include/gpu/ganesh/GrBackendSurface.h"
+ #include "include/gpu/ganesh/GrTypes.h"
 diff --git a/linux/include/config/SkUserConfig.h b/linux/include/config/SkUserConfig.h
-index dd453bc..8052e0d 100644
+index dd453bc..3421e10 100644
 --- a/linux/include/config/SkUserConfig.h
 +++ b/linux/include/config/SkUserConfig.h
-@@ -91,6 +91,15 @@
+@@ -91,8 +91,22 @@
  #define SK_HAS_WUFFS_LIBRARY
  #endif
  
@@ -300,6 +337,105 @@ index dd453bc..8052e0d 100644
 +#define SK_GL
 +#endif
 +
++// ... and AHardwareBuffers (hwui TextureView layers; libhostgraphics)
++#define SK_HOST_AHARDWAREBUFFER
++#define SK_CODEC_DECODES_AVIF   // and HEIF (vendor/weg-c/avif)
++
++// Weg C: N32 is RGBA as on Android (what apps see of ARGB_8888 bitmaps: copyPixelsToBuffer, AndroidBitmap, GLUtils)
  #ifndef SK_R32_SHIFT
- #define SK_R32_SHIFT 16
+-#define SK_R32_SHIFT 16
++#define SK_R32_SHIFT 0
  #endif
+ 
+ #ifndef SK_SUPPORT_PDF
+diff --git a/src/codec/SkCodec.cpp b/src/codec/SkCodec.cpp
+index f765dcb..c16e35e 100644
+--- a/src/codec/SkCodec.cpp
++++ b/src/codec/SkCodec.cpp
+@@ -110,7 +110,7 @@ static std::vector<Decoder>* get_decoders_for_editing() {
+             decoders->push_back(SkWbmpDecoder::Decoder());
+ #endif
+ #if defined(SK_CODEC_DECODES_AVIF)
+-#if defined(SK_BUILD_FOR_ANDROID_FRAMEWORK)
++#if defined(SK_BUILD_FOR_ANDROID_FRAMEWORK) || defined(SK_HOST_AHARDWAREBUFFER)
+             decoders->push_back(SkAvifDecoder::CrabbyAvif::Decoder());
+ #else
+             decoders->push_back(SkAvifDecoder::LibAvif::Decoder());
+diff --git a/src/gpu/android/AHardwareBufferUtils.cpp b/src/gpu/android/AHardwareBufferUtils.cpp
+index 2b91c88..0271e03 100644
+--- a/src/gpu/android/AHardwareBufferUtils.cpp
++++ b/src/gpu/android/AHardwareBufferUtils.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/android/AHardwareBufferUtils.h"
+ 
+-#if __ANDROID_API__ >= 26
++#if __ANDROID_API__ >= 26 || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include <android/hardware_buffer.h>
+ 
+diff --git a/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp b/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
+index 073a281..e355a1e 100644
+--- a/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
++++ b/src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "src/gpu/ganesh/GrAHardwareBufferImageGenerator.h"
+ 
+diff --git a/src/gpu/ganesh/GrAHardwareBufferUtils.cpp b/src/gpu/ganesh/GrAHardwareBufferUtils.cpp
+index f390a16..ccb2c0d 100644
+--- a/src/gpu/ganesh/GrAHardwareBufferUtils.cpp
++++ b/src/gpu/ganesh/GrAHardwareBufferUtils.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/android/GrAHardwareBufferUtils.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ #define GL_GLEXT_PROTOTYPES
+ #define EGL_EGLEXT_PROTOTYPES
+ 
+diff --git a/src/gpu/ganesh/gl/AHardwareBufferGL.cpp b/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
+index 678c15d..84b6055 100644
+--- a/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
++++ b/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/android/GrAHardwareBufferUtils.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ #define GL_GLEXT_PROTOTYPES
+ #define EGL_EGLEXT_PROTOTYPES
+ 
+diff --git a/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp b/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
+index ba630e5..39de0bb 100644
+--- a/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
++++ b/src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "include/android/AHardwareBufferUtils.h"
+ #include "include/android/GrAHardwareBufferUtils.h"
+diff --git a/src/image/SkImage_AndroidFactories.cpp b/src/image/SkImage_AndroidFactories.cpp
+index 57d7173..1eb4824 100644
+--- a/src/image/SkImage_AndroidFactories.cpp
++++ b/src/image/SkImage_AndroidFactories.cpp
+@@ -7,7 +7,7 @@
+ 
+ #include "include/core/SkTypes.h"
+ 
+-#if defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26
++#if (defined(SK_BUILD_FOR_ANDROID) && __ANDROID_API__ >= 26) || defined(SK_HOST_AHARDWAREBUFFER)
+ 
+ #include "include/android/SkImageAndroid.h"
+ 
