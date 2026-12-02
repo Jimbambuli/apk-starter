@@ -10,8 +10,13 @@ for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; 
  wireplumber > $O/wireplumber.log 2>&1 & DEV="$DEV $!"; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & DEV="$DEV $!"
 for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=wegc-testmic > /dev/null; pactl set-default-sink wegc-testmic; pactl set-default-source wegc-testmic.monitor
-for c in 1 2 3; do   # the third is an external camera (FEATURE_CAMERA_EXTERNAL)
-gst-launch-1.0 -q videotestsrc is-live=true pattern=smpte ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! pipewiresink mode=provide client-name=wegc-testcam$c \
+# The third is an external camera (FEATURE_CAMERA_EXTERNAL). As a camera, a test camera gives no old frames: with buffers of
+# pipewiresink's pool the live source waits for one while no stream takes frames, and then makes all it missed within
+# milliseconds (after a 10 minute pause 14752 frames into a 3 s recording); with its own buffers and the leaky queue it
+# never waits, frames nobody takes are dropped.
+for c in 1 2 3; do
+gst-launch-1.0 -q videotestsrc is-live=true pattern=smpte ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! \
+  queue leaky=downstream max-size-buffers=1 max-size-bytes=0 max-size-time=0 ! pipewiresink mode=provide use-bufferpool=false client-name=wegc-testcam$c \
   stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam$c,node.description=Weg-C-Testkamera$c >> $O/gst.log 2>&1 & DEV="$DEV $!"
 done
 gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=660 volume=0.5 ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! pulsesink device=wegc-testmic > $O/gst-mic.log 2>&1 & DEV="$DEV $!"
@@ -30,11 +35,13 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   for d in ${WEGC_CTS_MEDIA:+$WEGC_CTS_MEDIA/$apk-*/}; do [ -d $d ] && mkdir -p $O/run/wegc/run/storage/test && cp -r --reflink=auto $d $O/run/wegc/run/storage/test/; done
   n=0
   for t in $tests; do n=$((n + 1)); f=$O/$apk-$n.txt
+    # CLASS:SECONDS: a class that takes longer than LIMIT as a whole (data/cts.txt)
+    lim=${LIMIT:-600}; [ "${t##*:}" != "$t" ] && { lim=${t##*:}; t=${t%:*}; }
     # a crash ends a run: the rest of the class again, without what has been
     skip=; for again in $(seq 25); do
-      < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
+      < /dev/null timeout $lim $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       # the command met the broker as it ended (nothing came): again
-      [ -s $f.$again ] || < /dev/null timeout ${LIMIT:-600} $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
+      [ -s $f.$again ] || < /dev/null timeout $lim $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       cp $WEGC_HOME/broker.log $f.$again.broker 2>/dev/null   # the next command may start another broker
       python3 -I $CTSD/ctsresult.py $p $f.$again $O/results.txt > $f.state; grep -q crashed $f.state || break
       skip=$(sed -n 's/^crashed //p' $f.state | head -1); [ -n "$skip" ] || break
