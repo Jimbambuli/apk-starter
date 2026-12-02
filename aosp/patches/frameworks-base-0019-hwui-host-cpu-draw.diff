@@ -1,0 +1,310 @@
+diff --git a/libs/hwui/DeferredLayerUpdater.cpp b/libs/hwui/DeferredLayerUpdater.cpp
+--- a/libs/hwui/DeferredLayerUpdater.cpp
++++ b/libs/hwui/DeferredLayerUpdater.cpp
+@@ -33,9 +33,38 @@
+ 
+ using namespace android::uirenderer::renderthread;
+ 
++#ifndef __ANDROID__
++#include <android/hardware_buffer.h>
++#include <SkImage.h>
++#include <SkPixmap.h>
++#include <sync/sync.h>
++
++#include "utils/Color.h"
++#endif
++
+ namespace android {
+ namespace uirenderer {
+ 
++#ifndef __ANDROID__
++sk_sp<SkImage> DeferredLayerUpdater::makeCpuImage(AHardwareBuffer* buffer,
++                                                  android_dataspace dataspace) {
++    AHardwareBuffer_Desc desc;
++    AHardwareBuffer_describe(buffer, &desc);
++    SkColorType colorType = BufferFormatToColorType(desc.format);
++    void* pixels = nullptr;
++    if (colorType == kUnknown_SkColorType ||
++        AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels)) {
++        return nullptr;
++    }
++    SkImageInfo info = SkImageInfo::Make(desc.width, desc.height, colorType, kPremul_SkAlphaType,
++                                         DataSpaceToColorSpace(dataspace));
++    sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(
++            SkPixmap(info, pixels, desc.stride * info.bytesPerPixel()));
++    AHardwareBuffer_unlock(buffer, nullptr);
++    return image;
++}
++#endif
++
+ DeferredLayerUpdater::DeferredLayerUpdater(RenderState& renderState)
+         : mRenderState(renderState)
+         , mBlend(false)
+@@ -124,7 +153,9 @@
+         err = renderState.getRenderThread().vulkanManager().createReleaseFence(
+                 releaseFence, renderState.getRenderThread().getGrContext());
+ #else
+-        err = INVALID_OPERATION; // Weg C (host): GL only
++        // Weg C (host): the CPU pipeline is done with the buffer, apply() copies its pixels
++        *releaseFence = -1;
++        err = OK;
+ #endif
+     }
+     return err;
+@@ -142,17 +173,13 @@
+         err = renderState.getRenderThread().vulkanManager().fenceWait(
+                 fence, renderState.getRenderThread().getGrContext());
+ #else
+-        err = INVALID_OPERATION; // Weg C (host): GL only
++        err = sync_wait(fence, -1) ? UNKNOWN_ERROR : OK; // Weg C (host): CPU pipeline
+ #endif
+     }
+     return err;
+ }
+ 
+ void DeferredLayerUpdater::apply() {
+-#ifndef __ANDROID__
+-    // Weg C (host): the CPU pipeline draws no layers, as a TextureView without hardware acceleration
+-    if (!mRenderState.getRenderThread().getGrContext()) return;
+-#endif
+     if (!mLayer) {
+         mLayer = new Layer(mRenderState, mColorFilter, mAlpha, mMode);
+     }
+@@ -187,7 +214,12 @@
+ 
+             if (hardwareBuffer) {
+                 mCurrentSlot = slot;
+-                sk_sp<SkImage> layerImage = mImageSlots[slot].createIfNeeded(
++                sk_sp<SkImage> layerImage =
++#ifndef __ANDROID__
++                        Properties::getRenderPipelineType() == RenderPipelineType::SkiaCpu
++                                ? makeCpuImage(hardwareBuffer, dataspace) :
++#endif
++                        mImageSlots[slot].createIfNeeded(
+                         hardwareBuffer, dataspace, newContent,
+                         mRenderState.getRenderThread().getGrContext());
+                 AHardwareBuffer_Desc bufferDesc;
+diff --git a/libs/hwui/DeferredLayerUpdater.h b/libs/hwui/DeferredLayerUpdater.h
+--- a/libs/hwui/DeferredLayerUpdater.h
++++ b/libs/hwui/DeferredLayerUpdater.h
+@@ -136,6 +136,14 @@
+                                        int* releaseFence, void* handle);
+     static status_t fenceWait(int fence, void* handle);
+ 
++#ifndef __ANDROID__
++public:
++    // Weg C (host): the CPU pipeline's image of a buffer, a copy of its pixels (also Readback)
++    static sk_sp<SkImage> makeCpuImage(AHardwareBuffer* buffer, android_dataspace dataspace);
++
++private:
++#endif
++
+     /**
+      * DeferredLayerUpdater stores the SkImages that have been allocated by the BufferQueue
+      * for each buffer slot.
+diff --git a/libs/hwui/Readback.cpp b/libs/hwui/Readback.cpp
+--- a/libs/hwui/Readback.cpp
++++ b/libs/hwui/Readback.cpp
+@@ -55,6 +55,18 @@
+ 
+ #define ARECT_ARGS(r) float((r).left), float((r).top), float((r).right), float((r).bottom)
+ 
++// Weg C (host): the CPU pipeline reads back through raster surfaces
++static sk_sp<SkSurface> tmpRenderTarget(GrRecordingContext* context, skgpu::Budgeted budgeted,
++                                        const SkImageInfo& info, int sampleCount,
++                                        GrSurfaceOrigin origin, const SkSurfaceProps* props) {
++#ifndef __ANDROID__
++    if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaCpu) {
++        return SkSurfaces::Raster(info, props);
++    }
++#endif
++    return SkSurfaces::RenderTarget(context, budgeted, info, sampleCount, origin, props);
++}
++
+ void Readback::copySurfaceInto(ANativeWindow* window, const std::shared_ptr<CopyRequest>& request) {
+     ATRACE_CALL();
+     // Setup the source
+@@ -111,8 +123,17 @@
+ 
+     sk_sp<SkColorSpace> colorSpace =
+             DataSpaceToColorSpace(static_cast<android_dataspace>(dataspace));
++#ifndef __ANDROID__
++    sk_sp<SkImage> image =
++            Properties::getRenderPipelineType() == RenderPipelineType::SkiaCpu
++                    ? DeferredLayerUpdater::makeCpuImage(sourceBuffer.get(),
++                                                         static_cast<android_dataspace>(dataspace))
++                    : SkImages::DeferredFromAHardwareBuffer(sourceBuffer.get(),
++                                                            kPremul_SkAlphaType, colorSpace);
++#else
+     sk_sp<SkImage> image = SkImages::DeferredFromAHardwareBuffer(sourceBuffer.get(),
+                                                                  kPremul_SkAlphaType, colorSpace);
++#endif
+ 
+     if (!image.get()) {
+         return request->onCopyFinished(CopyResult::UnknownError);
+@@ -175,14 +196,14 @@
+     SkBitmap skBitmap = request->getDestinationBitmap(srcRect.width(), srcRect.height());
+     SkBitmap* bitmap = &skBitmap;
+     sk_sp<SkSurface> tmpSurface =
+-            SkSurfaces::RenderTarget(mRenderThread.getGrContext(), skgpu::Budgeted::kYes,
++            tmpRenderTarget(mRenderThread.getGrContext(), skgpu::Budgeted::kYes,
+                                      bitmap->info(), 0, kTopLeft_GrSurfaceOrigin, nullptr);
+ 
+     // if we can't generate a GPU surface that matches the destination bitmap (e.g. 565) then we
+     // attempt to do the intermediate rendering step in 8888
+     if (!tmpSurface.get()) {
+         SkImageInfo tmpInfo = bitmap->info().makeColorType(SkColorType::kN32_SkColorType);
+-        tmpSurface = SkSurfaces::RenderTarget(mRenderThread.getGrContext(),
++        tmpSurface = tmpRenderTarget(mRenderThread.getGrContext(),
+                                               skgpu::Budgeted::kYes,
+                                               tmpInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
+         if (!tmpSurface.get()) {
+@@ -280,7 +301,11 @@
+ 
+ CopyResult Readback::copyLayerInto(DeferredLayerUpdater* deferredLayer, SkBitmap* bitmap) {
+     ATRACE_CALL();
+-    if (!mRenderThread.getGrContext()) {
++    if (!mRenderThread.getGrContext()
++#ifndef __ANDROID__
++        && Properties::getRenderPipelineType() != RenderPipelineType::SkiaCpu // Weg C (host)
++#endif
++    ) {
+         return CopyResult::UnknownError;
+     }
+ 
+@@ -316,8 +341,9 @@
+         mRenderThread.requireVkContext();
+     }
+ #else
+-    if (Properties::getRenderPipelineType() != RenderPipelineType::SkiaGL) return CopyResult::UnknownError;
+-    mRenderThread.requireGlContext();
++    if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaGL) {
++        mRenderThread.requireGlContext();
++    }
+ #endif
+     int imgWidth = image->width();
+     int imgHeight = image->height();
+@@ -355,7 +381,7 @@
+      * a scaling issue (b/62262733) that was encountered when sampling from an EGLImage into a
+      * software buffer.
+      */
+-    sk_sp<SkSurface> tmpSurface = SkSurfaces::RenderTarget(mRenderThread.getGrContext(),
++    sk_sp<SkSurface> tmpSurface = tmpRenderTarget(mRenderThread.getGrContext(),
+                                                            skgpu::Budgeted::kYes,
+                                                            bitmap->info(),
+                                                            0,
+@@ -365,7 +391,7 @@
+     // attempt to do the intermediate rendering step in 8888
+     if (!tmpSurface.get()) {
+         SkImageInfo tmpInfo = bitmap->info().makeColorType(SkColorType::kN32_SkColorType);
+-        tmpSurface = SkSurfaces::RenderTarget(mRenderThread.getGrContext(),
++        tmpSurface = tmpRenderTarget(mRenderThread.getGrContext(),
+                                               skgpu::Budgeted::kYes,
+                                               tmpInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
+         if (!tmpSurface.get()) {
+diff --git a/libs/hwui/pipeline/skia/GLFunctorDrawable.cpp b/libs/hwui/pipeline/skia/GLFunctorDrawable.cpp
+--- a/libs/hwui/pipeline/skia/GLFunctorDrawable.cpp
++++ b/libs/hwui/pipeline/skia/GLFunctorDrawable.cpp
+@@ -35,6 +35,14 @@
+ #include "SkRect.h"
+ #include "renderthread/CanvasContext.h"
+ #include "utils/GLUtils.h"
++#ifndef __ANDROID__
++#include <SkBitmap.h>
++#include <SkImage.h>
++#include <SkRegion.h>
++
++#include "Properties.h"
++#include "renderthread/RenderThread.h"
++#endif
+ 
+ namespace android {
+ namespace uirenderer {
+@@ -60,6 +68,38 @@
+ 
+ void GLFunctorDrawable::onDraw(SkCanvas* canvas) {
+     GrDirectContext* directContext = GrAsDirectContext(canvas->recordingContext());
++#ifndef __ANDROID__
++    // Weg C (host): the CPU pipeline draws the functor (GL only) into an offscreen surface of the render
++    // thread's GL context and copies its pixels into the canvas
++    if (directContext == nullptr &&
++        Properties::getRenderPipelineType() == RenderPipelineType::SkiaCpu) {
++        const SkIRect clip = canvas->getDeviceClipBounds();
++        if (clip.isEmpty()) return;
++        renderthread::RenderThread& thread = renderthread::RenderThread::getInstance();
++        thread.requireGlContext();
++        const SkImageInfo info = SkImageInfo::MakeN32Premul(clip.width(), clip.height(),
++                                                            canvas->imageInfo().refColorSpace());
++        sk_sp<SkSurface> gpuSurface =
++                SkSurfaces::RenderTarget(thread.getGrContext(), skgpu::Budgeted::kYes, info);
++        SkBitmap bitmap;
++        if (!gpuSurface || !bitmap.tryAllocPixels(info)) return;
++        SkCanvas* gpuCanvas = gpuSurface->getCanvas();
++        gpuCanvas->clear(SK_ColorTRANSPARENT);
++        SkRegion clipRegion;
++        canvas->temporary_internal_getRgnClip(&clipRegion);
++        clipRegion.translate(-clip.fLeft, -clip.fTop);
++        gpuCanvas->clipRegion(clipRegion);
++        gpuCanvas->translate(-clip.fLeft, -clip.fTop);
++        gpuCanvas->concat(canvas->getLocalToDevice());
++        onDraw(gpuCanvas);
++        if (!gpuSurface->readPixels(bitmap, 0, 0)) return;
++        canvas->save();
++        canvas->resetMatrix();
++        canvas->drawImage(bitmap.asImage(), clip.fLeft, clip.fTop);
++        canvas->restore();
++        return;
++    }
++#endif
+     if (directContext == nullptr) {
+         // We're dumping a picture, render a light-blue rectangle instead
+         // TODO: Draw the WebView text on top? Seemingly complicated as SkPaint doesn't
+diff --git a/libs/hwui/pipeline/skia/LayerDrawable.cpp b/libs/hwui/pipeline/skia/LayerDrawable.cpp
+--- a/libs/hwui/pipeline/skia/LayerDrawable.cpp
++++ b/libs/hwui/pipeline/skia/LayerDrawable.cpp
+@@ -110,10 +110,12 @@
+                               const SkRect* srcRect,
+                               const SkRect* dstRect,
+                               bool useLayerTransform) {
++#ifdef __ANDROID__ // Weg C (host): the CPU pipeline draws layers of raster images (DeferredLayerUpdater)
+     if (context == nullptr) {
+         ALOGD("Attempting to draw LayerDrawable into an unsupported surface");
+         return false;
+     }
++#endif
+     // transform the matrix based on the layer
+     // SkMatrix layerTransform = layer->getTransform();
+     const uint32_t windowTransform = layer->getWindowTransform();
+diff --git a/libs/hwui/platform/host/renderthread/RenderThread.cpp b/libs/hwui/platform/host/renderthread/RenderThread.cpp
+--- a/libs/hwui/platform/host/renderthread/RenderThread.cpp
++++ b/libs/hwui/platform/host/renderthread/RenderThread.cpp
+@@ -362,10 +362,6 @@
+ }
+ 
+ void RenderThread::postFrameCallback(IFrameCallback* callback) {
+-    // Weg C: only for SkiaGL (own buffers: the EGL window). The host SkiaCpuPipeline draws every frame into one
+-    // buffer that the window layer copies after the UI frame's complete callback; RenderThread-only frames would be
+-    // copied while being drawn (torn frames, seen in the demo), so it keeps the layoutlib behaviour.
+-    if (Properties::getRenderPipelineType() != RenderPipelineType::SkiaGL) return;
+     mPendingRegistrationFrameCallbacks.insert(callback);
+ }
+ 
+diff --git a/libs/hwui/renderthread/RenderThread.h b/libs/hwui/renderthread/RenderThread.h
+--- a/libs/hwui/renderthread/RenderThread.h
++++ b/libs/hwui/renderthread/RenderThread.h
+@@ -49,6 +49,7 @@
+ 
+ namespace skiapipeline {
+ class VkFunctorDrawHandler;
++class GLFunctorDrawable;
+ }
+ 
+ namespace VectorDrawable {
+@@ -148,6 +149,7 @@
+     friend class android::uirenderer::TestUtils;
+     friend class android::uirenderer::WebViewFunctor;
+     friend class android::uirenderer::skiapipeline::VkFunctorDrawHandler;
++    friend class android::uirenderer::skiapipeline::GLFunctorDrawable;  // Weg C (host): CPU pipeline
+     friend class android::uirenderer::VectorDrawable::Tree;
+     friend class sp<RenderThread>;
+ 
