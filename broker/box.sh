@@ -147,6 +147,8 @@ case $role in
     # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
     [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input)
     for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
+    # MIDI (probe.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (WEGC_MIDI)
+    [ -n "$WEGC_MIDI" ] && ex+=(--dev-bind $WEGC_MIDI /dev/snd/seq)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
