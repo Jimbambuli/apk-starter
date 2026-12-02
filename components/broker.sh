@@ -44,6 +44,9 @@ build() {
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
+  # the desktop's MIDI ports in MidiService (probe.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_alsamidi.so $R/broker/jni/alsamidi.c -lasound
+  mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/broker/jni/seqecho.c -lasound
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
   mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)

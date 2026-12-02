@@ -26,7 +26,7 @@ public class Main extends Activity implements SensorEventListener2 {
         TextView t = new TextView(this); t.setText("hardware test"); setContentView(t);
         sensors();
         display();
-        for (Runnable r : new Runnable[] {() -> Place.start(this), () -> Wifi.start(this), () -> Media.start(this), () -> Usb.start(this)})
+        for (Runnable r : new Runnable[] {() -> Place.start(this), () -> Wifi.start(this), () -> Media.start(this), () -> Usb.start(this), () -> Midi.start(this)})
             try { r.run(); } catch (RuntimeException e) { log("FAILED " + android.util.Log.getStackTraceString(e)); }
     }
 

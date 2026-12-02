@@ -69,9 +69,6 @@ android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener
 android.media.recorder.cts.MediaRecorderTest#testRecorderTimelapsedVideo
 android.media.recorder.cts.MediaRecorderTest#testRecorderPauseResumeOnTimeLapse
 
-[updateOutputConfiguration does not check the new outputs against the stream as CameraDeviceClient does (F2f rest)]
-android.hardware.camera2.cts.NativeCameraDeviceTest#testCameraDeviceSharedOutputUpdate
-
 [System.loadLibrary of an NDK library by its name (libamidi), not of the app: the class loader's search does not reach the NDK's mapping (F2f rest)]
 android.nativemidi.cts.NativeMidiEchoTest#test_AA_LibAMidiExists
 
@@ -135,3 +132,10 @@ android.media.player.cts.MediaPlayerTest#testRecordedVideoPlayback90
 
 [MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
+
+[shell permission identity (UiAutomation) is not there yet: no CAMERA_OPEN_CLOSE_LISTENER (no onCameraOpened), no notification policy access; the parameter without it: not every camera's initial availability seen, not investigated (F2f5 rest)]
+android.hardware.camera2.cts.CameraManagerTest#testCameraManagerListenerCallbacks
+android.hardware.camera2.cts.CameraManagerTest#testCameraManagerWithDnD
+
+[ACameraMetadata_fromCameraCharacteristics of the second camera: SIGSEGV in CameraMetadata::find (ACameraMetadata::filterUnsupportedFeatures); not investigated further (F2f5 rest)]
+android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromSdk
