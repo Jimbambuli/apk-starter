@@ -1,5 +1,5 @@
 [wrap-git]
 directory = android_translation_layer
 url = https://github.com/Jimbambuli/android_translation_layer.git
-revision = a950405bf1f94bd2143dc67904bba088e18f7c08
+revision = 2a45291ee8731053d97c8895f9f358775b058cef
 depth = 1
