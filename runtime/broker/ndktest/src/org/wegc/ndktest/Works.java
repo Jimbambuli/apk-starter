@@ -75,6 +75,7 @@ final class Works {
                     + ", inverted " + Integer.toHexString(i.getPixel(0, 0)) + " " + Integer.toHexString(i.getPixel(1, 0));
         });
         check("signals", () -> nativeCheck("signals", null, null));
+        check("libc", () -> nativeCheck("libc", null, null));
         check("buffers", () -> nativeCheck("buffers", null, null));
         check("hints", () -> nativeCheck("hints", Class.forName("android.window.InputTransferToken").getDeclaredConstructor().newInstance(), null));
         check("java hints", () -> {

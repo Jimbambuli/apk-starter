@@ -5,7 +5,6 @@ import android.hardware.Sensor;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
-import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.system.ErrnoException;
@@ -24,15 +23,22 @@ import java.util.concurrent.TimeUnit;
  * HAL for IIO does: accelerometer, gyroscope, magnetometer, pressure, light) and iio-sensor-proxy
  * (net.hadess.SensorProxy on the system bus, also for sensors that are no IIO devices): light, proximity and the device
  * orientation. Both as in ATL (0.9.5). A proxy sensor is claimed while an app has it enabled.
- * As SensorService: an event connection per SensorEventQueue, its events are ASensorEvents on a SOCK_SEQPACKET socket
- * pair (BitTube), an on-change sensor's first event is its current value, periods are clamped to the sensor's minDelay
- * and maxDelay, and a connection ends with its process. Clients: probe.SensorClient (SystemSensorManager's natives) and
- * the NDK (native/wvndk.c). Not built: sensor fusion (rotation vector, gravity ...), direct channels, injection.
+ * As SensorService, with its binder interfaces (ISensorServer, ISensorEventConnection): an event connection per
+ * SensorEventQueue, its events are ASensorEvents on a SOCK_SEQPACKET socket pair (BitTube), an on-change sensor's first
+ * event is its current value, periods are clamped to the sensor's minDelay and maxDelay, and a connection ends with its
+ * process. Clients: AOSP's libsensor in the apps (SystemSensorManager's natives, the NDK's ASensorManager). Not built:
+ * sensor fusion (rotation vector, gravity ...), dynamic and runtime sensors, direct channels, injection.
  */
 final class Sensors extends Binder {
     static final String DESCRIPTOR = "android.gui.SensorServer";
-    static final int LIST = IBinder.FIRST_CALL_TRANSACTION, OPEN = LIST + 1;                 // the service
-    static final int ENABLE = IBinder.FIRST_CALL_TRANSACTION, FLUSH = ENABLE + 1, CLOSE = ENABLE + 2;   // a connection
+    static final int GET_SENSOR_LIST = IBinder.FIRST_CALL_TRANSACTION, CREATE_SENSOR_EVENT_CONNECTION = GET_SENSOR_LIST + 1,
+            GET_DYNAMIC_SENSOR_LIST = GET_SENSOR_LIST + 3, CREATE_SENSOR_DIRECT_CONNECTION = GET_SENSOR_LIST + 4,
+            SET_OPERATION_PARAMETER = GET_SENSOR_LIST + 5, GET_RUNTIME_SENSOR_LIST = GET_SENSOR_LIST + 6,
+            ENABLE_HAL_BYPASS_REPLAY_DATA_INJECTION = GET_SENSOR_LIST + 8;   // the service
+    static final String CONN_DESCRIPTOR = "android.gui.SensorEventConnection";
+    static final int GET_SENSOR_CHANNEL = IBinder.FIRST_CALL_TRANSACTION, ENABLE_DISABLE = GET_SENSOR_CHANNEL + 1,
+            SET_EVENT_RATE = GET_SENSOR_CHANNEL + 2, FLUSH_SENSOR = GET_SENSOR_CHANNEL + 3, CONFIGURE_CHANNEL = GET_SENSOR_CHANNEL + 4,
+            DESTROY = GET_SENSOR_CHANNEL + 5;   // a connection
     static final int EVENT_SIZE = 104;   // sizeof(ASensorEvent)
     static final int FLAG_WAKE_UP = 1, FLAG_ON_CHANGE = 1 << 1, TYPE_DEVICE_ORIENTATION = 27;
 
@@ -236,22 +242,46 @@ final class Sensors extends Binder {
         });
     }
 
-    // ---- connections
+    /** SensorService for the broker: the module's instance; a process's connections end with it. */
+    static Sensors service() {
+        Sensors s = new Sensors();
+        Broker.ON_PROCESS_DIED.add((uid, pid, last) -> {
+            for (Conn c : s.conns.toArray(new Conn[0])) if (c.pid == pid) c.destroy();
+        });
+        return s;
+    }
+    final Set<Conn> conns = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    final class Conn extends Binder implements IBinder.DeathRecipient {
-        final int uid = Binder.getCallingUid();
-        final FileDescriptor fd;
+    // ---- connections: ISensorEventConnection (frameworks/native/libs/sensor/ISensorEventConnection.cpp)
+
+    final class Conn extends Binder {
+        final int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        final FileDescriptor fd, receive;   // the BitTube's ends
         final String pkg;
-        Conn(FileDescriptor fd, String pkg) { this.fd = fd; this.pkg = pkg; }
+        Conn(FileDescriptor fd, FileDescriptor receive, String pkg) { this.fd = fd; this.receive = receive; this.pkg = pkg; attachInterface(null, CONN_DESCRIPTOR); }
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            if (code == ENABLE) {   // handle, period in us; -1: disable
-                int h = d.readInt(), us = d.readInt();
-                r.writeInt(us < 0 ? disable(h) : enable(h, us));
-            } else if (code == FLUSH) r.writeInt(flush());
-            else if (code == CLOSE) binderDied();
-            else return super.onTransact(code, d, r, f);
+            if (code == DESTROY) { destroy(); return true; }   // no interface token (BpSensorEventConnection::destroy)
+            if (code < GET_SENSOR_CHANNEL || code > CONFIGURE_CHANNEL) return super.onTransact(code, d, r, f);
+            d.enforceInterface(CONN_DESCRIPTOR);
+            switch (code) {
+                case GET_SENSOR_CHANNEL:   // BitTube::writeToParcel: the receiving end
+                    synchronized (fd) {
+                        if (!receive.valid()) throw new IllegalStateException("connection destroyed");
+                        r.writeFileDescriptor(receive);
+                    }
+                    break;
+                case ENABLE_DISABLE: {
+                    int h = d.readInt(); boolean on = d.readInt() != 0; long ns = d.readLong(); d.readLong(); d.readInt();
+                    r.writeInt(on ? enable(h, us(ns)) : disable(h));
+                    break;
+                }
+                case SET_EVENT_RATE: { int h = d.readInt(); r.writeInt(rate(h, us(d.readLong()))); break; }
+                case FLUSH_SENSOR: r.writeInt(flush()); break;
+                default: r.writeInt(-OsConstants.ENOSYS);   // CONFIGURE_CHANNEL: INVALID_OPERATION, as for every event connection
+            }
             return true;
         }
+        int us(long ns) { return (int) Math.min(Integer.MAX_VALUE, Math.max(0, ns / 1000)); }
         int enable(int h, int us) {
             Source s = sources.get(h);
             if (s == null) return -OsConstants.EINVAL;
@@ -264,6 +294,19 @@ final class Sensors extends Binder {
                 if (!first) s.rate();
                 D.log("broker: sensors: uid " + uid + " enables " + s.name + " period " + us + " us");
                 if (s.onChange()) { float[] v = s.current(); if (v != null) send(s.handle, s.type, v, SystemClock.elapsedRealtimeNanos()); }
+            }
+            return 0;
+        }
+        /** SensorService::setEventRate: only for a sensor this connection has enabled */
+        int rate(int h, int us) {
+            Source s = sources.get(h);
+            if (s == null) return -OsConstants.EINVAL;
+            synchronized (s) {
+                if (!s.on.containsKey(this)) return -OsConstants.EINVAL;
+                us = Math.max(us, s.minDelay);
+                if (s.maxDelay > 0) us = Math.min(us, s.maxDelay);
+                s.on.put(this, us);
+                s.rate();
             }
             return 0;
         }
@@ -297,12 +340,16 @@ final class Sensors extends Binder {
         }
         void write(ByteBuffer b) {
             try { Os.write(fd, b.array(), 0, EVENT_SIZE); }
-            catch (ErrnoException e) { if (e.errno != OsConstants.EAGAIN) Dbus.EXEC.execute(this::binderDied); }   // EAGAIN: the app does not read, the event is dropped
+            catch (ErrnoException e) { if (e.errno != OsConstants.EAGAIN) Dbus.EXEC.execute(this::destroy); }   // EAGAIN: the app does not read, the event is dropped
             catch (java.io.InterruptedIOException e) { }
         }
-        @Override public void binderDied() {
+        /** The last reference of the app went (BpSensorEventConnection::onLastStrongRef), or its process. */
+        void destroy() {
+            if (!conns.remove(this)) return;
             for (Source s : sources.values()) if (s.on.containsKey(this)) disable(s.handle);
-            synchronized (fd) { if (fd.valid()) try { Os.close(fd); } catch (ErrnoException e) { } }
+            synchronized (fd) {
+                for (FileDescriptor x : new FileDescriptor[] {fd, receive}) if (x.valid()) try { Os.close(x); } catch (ErrnoException e) { }
+            }
         }
     }
 
@@ -313,31 +360,63 @@ final class Sensors extends Binder {
         for (Conn c : l) c.send(s.handle, s.type, v, ns);
     }
 
+    // ---- the service: ISensorServer (frameworks/native/libs/sensor/ISensorServer.cpp)
+
+    static final String[] STRING_TYPES = new String[TYPE_DEVICE_ORIENTATION + 1];
+    static {
+        STRING_TYPES[Sensor.TYPE_ACCELEROMETER] = Sensor.STRING_TYPE_ACCELEROMETER; STRING_TYPES[Sensor.TYPE_GYROSCOPE] = Sensor.STRING_TYPE_GYROSCOPE;
+        STRING_TYPES[Sensor.TYPE_MAGNETIC_FIELD] = Sensor.STRING_TYPE_MAGNETIC_FIELD; STRING_TYPES[Sensor.TYPE_PRESSURE] = Sensor.STRING_TYPE_PRESSURE;
+        STRING_TYPES[Sensor.TYPE_LIGHT] = Sensor.STRING_TYPE_LIGHT; STRING_TYPES[Sensor.TYPE_PROXIMITY] = Sensor.STRING_TYPE_PROXIMITY;
+        STRING_TYPES[TYPE_DEVICE_ORIENTATION] = "android.sensor.device_orientation";
+    }
+    static void string8(ByteBuffer b, String s) {
+        byte[] u = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        b.putInt(u.length).put(u);
+        while (b.position() % 4 != 0) b.put((byte) 0);
+    }
+    /** Parcel::write(const LightFlattenable&) of a Sensor (Sensor::flatten): the length, the bytes padded to 4 */
+    static void writeSensor(Parcel r, Source s) {
+        ByteBuffer b = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        string8(b, s.name);
+        string8(b, s.vendor);
+        b.putInt(1 /* version */).putInt(s.handle).putInt(s.type).putFloat(0 /* min value */).putFloat(s.maxRange).putFloat(s.resolution)
+                .putFloat(0 /* power */).putInt(s.minDelay).putInt(0).putInt(0 /* FIFO reserved, max */);
+        string8(b, STRING_TYPES[s.type]);
+        string8(b, "");   // required permission
+        b.put((byte) 0).putInt(-1 /* AppOpsManager::OP_NONE */).putInt(s.maxDelay).putInt(s.flags).put(new byte[16] /* uuid */).putInt(0 /* id */);
+        int len = b.position();
+        while (b.position() % 4 != 0) b.put((byte) 0);
+        r.writeInt(len);
+        for (int i = 0; i < b.position(); i += 4) r.writeInt(b.getInt(i));
+    }
+
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-        if (code == LIST) {
-            Broker.who("sensorservice.getSensorList");
-            r.writeInt(sources.size());
-            for (Source s : sources.values()) {
-                r.writeInt(s.handle); r.writeInt(s.type); r.writeString(s.name); r.writeString(s.vendor); r.writeFloat(s.maxRange);
-                r.writeFloat(s.resolution); r.writeInt(s.minDelay); r.writeInt(s.maxDelay); r.writeInt(s.flags);
-            }
-            return true;
-        }
-        if (code == OPEN) {
-            Broker.who("sensorservice.createSensorEventConnection");
-            FileDescriptor a = new FileDescriptor(), b = new FileDescriptor();
-            String pkg = d.readString();
-            IBinder token = d.readStrongBinder();
-            try {
-                Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET | OsConstants.SOCK_NONBLOCK | OsConstants.SOCK_CLOEXEC, 0, a, b);
-                Conn c = new Conn(a, pkg);
-                token.linkToDeath(c, 0);
+        if (code < GET_SENSOR_LIST || code > ENABLE_HAL_BYPASS_REPLAY_DATA_INJECTION) return super.onTransact(code, d, r, f);
+        d.enforceInterface(DESCRIPTOR);
+        switch (code) {
+            case GET_SENSOR_LIST:
+                Broker.who("sensorservice.getSensorList");
+                r.writeInt(sources.size());
+                for (Source s : sources.values()) writeSensor(r, s);
+                break;
+            case GET_DYNAMIC_SENSOR_LIST: case GET_RUNTIME_SENSOR_LIST: r.writeInt(0); break;   // none
+            case CREATE_SENSOR_EVENT_CONNECTION: {
+                Broker.who("sensorservice.createSensorEventConnection");
+                String pkg = d.readString8();
+                int mode = d.readInt();
+                if (mode != 0) { r.writeStrongBinder(null); break; }   // data injection is never on
+                FileDescriptor a = new FileDescriptor(), b = new FileDescriptor();
+                try { Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_SEQPACKET | OsConstants.SOCK_NONBLOCK | OsConstants.SOCK_CLOEXEC, 0, a, b); }
+                catch (ErrnoException e) { throw new RemoteException(e.toString()); }
+                Conn c = new Conn(a, b, pkg);
+                conns.add(c);
                 r.writeStrongBinder(c);
-                try (ParcelFileDescriptor p = ParcelFileDescriptor.dup(b)) { r.writeFileDescriptor(p.getFileDescriptor()); }
-                Os.close(b);
-            } catch (ErrnoException | java.io.IOException e) { throw new RemoteException(e.toString()); }
-            return true;
+                break;
+            }
+            case CREATE_SENSOR_DIRECT_CONNECTION: r.writeStrongBinder(null); break;   // no direct channels
+            case SET_OPERATION_PARAMETER: r.writeInt(-OsConstants.EINVAL); break;
+            default: r.writeInt(0);   // data injection: not enabled
         }
-        return super.onTransact(code, d, r, f);
+        return true;
     }
 }
