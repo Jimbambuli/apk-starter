@@ -140,6 +140,7 @@ case $role in
     # desktop user may write them); WEGC_SYSFS (tests): a directory in its place (the apps' /sys, the GPU, stays the real one)
     if [ -n "$WEGC_SYSFS" ]; then gui+=(--bind $WEGC_SYSFS /sys --ro-bind /sys /run/wegc/sys --setenv WEGC_REALSYS /run/wegc/sys); else gui+=(--bind /sys /sys); fi
     # what box.sh zygote binds into apps has to exist in here too (apps are started from inside this sandbox)
+    [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind-try /dev/dri /dev/dri)   # the WebView provider's GPU thread (zygote)
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)
     # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it

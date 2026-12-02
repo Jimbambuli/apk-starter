@@ -44,3 +44,4 @@ external/compiler-rt external-compiler-rt-0001-host-bsymbolic.diff
 frameworks/native frameworks-native-0012-host-libsensor.diff
 frameworks/base frameworks-base-0017-host-libsensor.diff
 frameworks/base frameworks-base-0018-host-hidl.diff
+frameworks/base frameworks-base-0019-hwui-host-cpu-draw.diff
