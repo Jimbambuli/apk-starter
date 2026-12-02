@@ -89,10 +89,14 @@ final class Am {
     static MediaStoreStandIn media;
     static final Acc ACC = new Acc();
     static java.io.FileDescriptor sharedMemoryFd;
-    /** Compat changes off for every app (bindApplication's disabled list; PlatformCompat computes it on Android): text
-     *  toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM) need SystemUI, which the desktop does not have:
-     *  apps show their toasts themselves (Toast.TN, ITransientNotification) in their own window, as before Android 11. */
-    static final long[] DISABLED_COMPAT_CHANGES = {147798919L};
+    /** Compat changes off for an app (bindApplication's disabled list): those PlatformCompat has off for its target SDK
+     *  (Services.Compat), and for every app text toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM), which
+     *  need SystemUI, which the desktop does not have: apps show their toasts themselves (Toast.TN,
+     *  ITransientNotification) in their own window, as before Android 11. */
+    static long[] disabledCompatChanges(int targetSdk) {
+        return java.util.stream.LongStream.concat(java.util.stream.LongStream.of(147798919L),
+                java.util.Arrays.stream(Services.Compat.disabled(targetSdk))).distinct().sorted().toArray();
+    }
 
     /** As ActivityManagerService at start: ApplicationSharedMemory with the system features cache, read-only fd for apps. */
     static void initSharedMemory() throws java.io.IOException {
@@ -269,12 +273,12 @@ final class Am {
                 Configuration cfg = config();
                 // as AMS.attachApplicationLocked: the providers of this process are installed by bindApplication
                 java.util.List<android.content.pm.ProviderInfo> providers = s.appInfo != null ? new ArrayList<>() : pm.providersFor(s.pkg, s.proc);
-                thread.bindApplication(s.procName != null ? s.procName : s.proc,
-                        s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0),
+                android.content.pm.ApplicationInfo app = s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0);
+                thread.bindApplication(s.procName != null ? s.procName : s.proc, app,
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
                         0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(s.pkg.name),
-                        Build.UNKNOWN, null, null, DISABLED_COMPAT_CHANGES, new long[0], false, FontMap.get(), sharedMemoryFd,
+                        Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();
