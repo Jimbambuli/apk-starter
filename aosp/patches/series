@@ -6,6 +6,7 @@ frameworks/base frameworks-base-0006-host-gles-jni.diff
 frameworks/base frameworks-base-0007-webview-functor-host-gpu.diff
 frameworks/base frameworks-base-0008-host-ndk-libgui-cpu-draw.diff
 frameworks/base frameworks-base-0009-parcel-marshall-rpc-without-objects.diff
+frameworks/base frameworks-base-0010-hwui-host-cpu-hardware-bitmap-readback.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0002-inputreader-wegc-host.diff
 frameworks/native frameworks-native-0003-host-thermal-srcs.diff
