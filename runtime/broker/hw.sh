@@ -6,7 +6,8 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/brok
 [ -d $O/sys ] && weg $O/sys > /dev/null
 IIO=$O/sys/bus/iio/devices/iio:device0; mkdir -p $IIO; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
 ( cd $IIO; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
-# a USB device (vendor-specific, one interface, two bulk endpoints) as the kernel shows it
+# a Wi-Fi device (FEATURE_WIFI); a USB device (vendor-specific, one interface, two bulk endpoints) as the kernel shows it
+mkdir -p $O/sys/class/ieee80211/phy0
 U=$O/sys/bus/usb/devices/1-1; mkdir -p $U/1-1:1.0
 ( cd $U; echo 1 > busnum; echo 2 > devnum; echo Weg-C > manufacturer; echo Testgerät > product; echo S123 > serial; echo 1 > bConfigurationValue
   printf '\x12\x01\x00\x02\x00\x00\x00\x40\x34\x12\x78\x56\x00\x01\x01\x02\x03\x01\x09\x02\x20\x00\x01\x01\x00\x80\x32\x09\x04\x00\x00\x02\xff\x00\x00\x00\x07\x05\x81\x02\x00\x02\x00\x07\x05\x02\x02\x00\x02\x00' > descriptors
@@ -43,7 +44,10 @@ EOF
 run() {   # run NAME PERMS [apk abi]
   WEGC_GUI_DRIVE="bash $O/drive.sh" bash $B/gui.sh $T $O/$1 $B/hwtest.apk org.wegc.hwtest 10150 "$2" > $O/$1.txt 2>&1
 }
+# MIDI: a test program's port on the ALSA sequencer (WEGC_MIDI); the machine's other ports are only listed, never opened
+SE=; if [ -r /dev/snd/seq ] && [ -w /dev/snd/seq ]; then $B/test/seqecho 120 > $O/seqecho.txt 2>&1 & SE=$!; export WEGC_MIDI=/dev/snd/seq; fi
 run granted "android.permission.ACCESS_FINE_LOCATION=granted android.permission.ACCESS_COARSE_LOCATION=granted"
+[ -n "$SE" ] && { kill $SE; wait $SE 2>/dev/null; unset WEGC_MIDI; }
 A=$O/granted/app.log
 run() {   # denied: the same app without the permissions, only until its window is there
   bash $B/gui.sh $T $O/$1 $B/hwtest.apk org.wegc.hwtest 10150 "$2" "waitlog:HW wifi dhcp" > $O/$1.txt 2>&1
@@ -105,6 +109,12 @@ chk $A 'HW usb 1 devices' "USB device of /sys"
 chk $A 'HW usb first /dev/bus/usb/001/002 4660:22136 class 0 Weg-C Testgerät 1.00 config 1 \[0 255 Daten 129/2/512 2/2/512\] same true' "USB device as UsbHostManager has it"
 chk $A 'HW usb permission false open gave null serial refused' "USB: no permission, openDevice null (UsbManager catches the SecurityException), no serial"
 chk $A 'HW usb answer granted false device true' "USB permission request answered: not granted"
+chk $A 'HW cas plugins null supported false new UnsupportedCasException' "MediaCas as on a device without a CAS service (HIDL: NoSuchElementException)"
+if [ -n "$SE" ]; then
+chk $A 'HW midi device wegc-echo type 2 in 1 out 1 port echo' "MIDI: a program's ALSA sequencer port as a device"
+chk $O/seqecho.txt 'got type 6 from' "MIDI: an app's note on the port"
+chk $A 'HW midi got 90 3d 64' "MIDI: the port's answer to the app"
+else echo "skip MIDI: no ALSA sequencer here"; fi
 } > $O/summary.txt
 cat $O/summary.txt
 exit $ok

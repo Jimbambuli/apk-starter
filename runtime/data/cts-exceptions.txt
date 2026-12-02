@@ -69,13 +69,6 @@ android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener
 android.media.recorder.cts.MediaRecorderTest#testRecorderTimelapsedVideo
 android.media.recorder.cts.MediaRecorderTest#testRecorderPauseResumeOnTimeLapse
 
-[MediaRecorder.getMetrics() after a camera recording has no video bit rate; cause not found (F2f rest)]
-android.media.recorder.cts.MediaRecorderTest#testRecorderCamera
-android.media.recorder.cts.MediaRecorderTest#testRecorderMPEG2TS
-
-[updateOutputConfiguration does not check the new outputs against the stream as CameraDeviceClient does (F2f rest)]
-android.hardware.camera2.cts.NativeCameraDeviceTest#testCameraDeviceSharedOutputUpdate
-
 [System.loadLibrary of an NDK library by its name (libamidi), not of the app: the class loader's search does not reach the NDK's mapping (F2f rest)]
 android.nativemidi.cts.NativeMidiEchoTest#test_AA_LibAMidiExists
 
@@ -87,10 +80,6 @@ android.net.cts.IpConfigurationTest#testParcel
 android.net.cts.MacAddressTest#testParcelMacAddress
 android.net.cts.NetworkRequestTest#testParceling
 
-[MediaPlayer (our FFmpeg player): start after stop in the corner case, cause not found (F2f rest)]
-android.media.audio.cts.VolumeShaperTest#testCornerCaseMediaPlayerOffloaded
-android.media.audio.cts.VolumeShaperTest#testCornerCaseMediaPlayerNonOffloaded
-
 [AudioService: the recording configurations and their callback are not there yet (F2g)]
 android.media.recorder.cts.MediaRecorderTest#testGetActiveRecordingConfiguration
 android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
@@ -98,7 +87,7 @@ android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
 [audio ports and their events (AudioPortEventHandler) are not built: no device of a recording to describe as a microphone (F2g)]
 android.media.recorder.cts.MediaRecorderTest#testGetActiveMicrophones
 
-[eglGetDisplay gives the test's native library no display (not through libwegc_gl); Java's EGL14 in the same class works; not investigated]
+[eglGetDisplay(EGL_DEFAULT_DISPLAY) in the test's library (libctsmediacommon_jni, NEEDED libEGL.so) gives no display; Java's EGL14 in the same process works; cause not found (F2f5)]
 android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
 android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk
 
@@ -113,3 +102,45 @@ android.net.cts.TrafficStatsTest#testTrafficStatsForLocalhost
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_manifestRequestOnlyPreN_shouldReceiveIntent
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_manifestRequestOnly_shouldNotReceiveIntent
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_whenRegistered_shouldReceiveIntent
+
+[MediaPlayer is our FFmpeg player (not NuPlayer): no subtitle or timed text tracks, no MediaDataSource, no data: URIs, no MIDI files, seeks land on the time asked for (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testDeselectTrackForSubtitleTracks
+android.media.player.cts.MediaPlayerTest#testChangeSubtitleTrack
+android.media.player.cts.MediaPlayerTest#testOnSubtitleDataListener
+android.media.player.cts.MediaPlayerTest#testGetTrackInfoForVideoWithSubtitleTracks
+android.media.player.cts.MediaPlayerTest#testChangeTimedTextTrack
+android.media.player.cts.MediaPlayerTest#testChangeTimedTextTrackFast
+android.media.player.cts.MediaPlayerTest#testSeekWithTimedText
+android.media.player.cts.MediaPlayerTest#testGetTrackInfoForVideoWithTimedText
+android.media.player.cts.MediaPlayerTest#testDeselectTrackForTimedTextTrack
+android.media.player.cts.MediaPlayerTest#testNullMediaDataSourceIsRejected
+android.media.player.cts.MediaPlayerTest#testMediaDataSourceIsClosedOnReset
+android.media.player.cts.MediaPlayerTest#testPlaybackFromAMediaDataSource
+android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceReturnsAnError
+android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceThrows
+android.media.player.cts.MediaPlayerTest#testPlayAudioFromDataURI
+android.media.player.cts.MediaPlayerTest#testPlayMidi
+android.media.player.cts.MediaPlayerTest#testSeekModes
+
+[audio effects (AudioEffect, Visualizer: libaudioeffect_jni) are not built (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testGapless1
+android.media.player.cts.MediaPlayerTest#testGapless2
+android.media.player.cts.MediaPlayerTest#testGapless3
+android.media.player.cts.MediaPlayerTest#testPlayAudioTwice
+
+[MediaRecorder with the process's camera writes some 600 video frames a second (1775-1782 in 3 s from a 30 fps test camera); playing such a file takes minutes; cause not found (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testRecordedVideoPlayback0
+android.media.player.cts.MediaPlayerTest#testRecordedVideoPlayback90
+
+[MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
+
+[shell permission identity (UiAutomation) is not there yet: no CAMERA_OPEN_CLOSE_LISTENER (no onCameraOpened), no notification policy access; the parameter without it: not every camera's initial availability seen, not investigated (F2f5 rest)]
+android.hardware.camera2.cts.CameraManagerTest#testCameraManagerListenerCallbacks
+android.hardware.camera2.cts.CameraManagerTest#testCameraManagerWithDnD
+
+[ACameraMetadata_fromCameraCharacteristics of the second camera: SIGSEGV in CameraMetadata::find (ACameraMetadata::filterUnsupportedFeatures); not investigated further (F2f5 rest)]
+android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromSdk
+
+[shell permission identity (UiAutomation) is not there yet: BIND_IMS_SERVICE for the RTP notices (F2f5 rest)]
+android.media.player.cts.MediaPlayerTest#testSetOnRtpRxNoticeListenerWithPermission

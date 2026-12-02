@@ -17,8 +17,10 @@
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libswresample/swresample.h>
+#include <libavutil/display.h>
 #include <libavutil/opt.h>
 #include <dlfcn.h>
+#include <math.h>
 
 static JavaVM *jvm;
 
@@ -37,7 +39,6 @@ static jlong get_long(JNIEnv *e, jobject o, const char *f) {
 static jboolean at_set_device(JNIEnv *e, jobject t, jint id) { (void)e; (void)t; (void)id; return JNI_FALSE; }
 static jintArray routed(JNIEnv *e, jobject t) { (void)t; return (*e)->NewIntArray(e, 0); }
 static void nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; }
-static jobject null_obj(JNIEnv *e, jobject t) { (void)e; (void)t; return NULL; }
 
 /* ================= MediaPlayer (FFmpeg demuxer and audio decoder; picture: libwegc_media) ================= */
 enum { MEDIA_PREPARED = 1, MEDIA_PLAYBACK_COMPLETE = 2, MEDIA_SEEK_COMPLETE = 4, MEDIA_SET_VIDEO_SIZE = 5, MEDIA_ERROR = 100,
@@ -67,17 +68,23 @@ typedef struct {
     void *anw, *vs; int vstream, vw, vh, vstarted; int64_t wall_base_us, wall_t0;   /* picture; clock without sound */
     pthread_t thread; int thread_on;
     Shapers shapers; Speed speed; int64_t base_us, pos0;   /* the clock: media time at the stream position pos0 */
+    int64_t play_us, play_t0;   /* time spent playing (metrics), since play_t0 while it plays */
+    jobject next;               /* setNextMediaPlayer: started when this one completes */
 } Player;
 static jclass mp_class, d_class; static jmethodID mp_post;
 #define PLAYER(e, t) ((Player *)(intptr_t)get_long(e, t, "mNativeContext"))
 
 static __thread int attached_here;   /* our own threads attach on their first event and detach before they end */
-static void mp_event(Player *p, int what, int a1, int a2) {
+static JNIEnv *env(void) {
     JNIEnv *e;
     if ((*jvm)->GetEnv(jvm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) {
         JavaVMAttachArgs a = { JNI_VERSION_1_6, "MediaPlayer", NULL };
         (*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&e, &a); attached_here = 1;
     }
+    return e;
+}
+static void mp_event(Player *p, int what, int a1, int a2) {
+    JNIEnv *e = env();
     (*e)->CallStaticVoidMethod(e, mp_class, mp_post, p->weak, what, a1, a2, NULL);
     if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); }
 }
@@ -126,7 +133,9 @@ static int mp_open(Player *p) {
     p->fmt = avformat_alloc_context();
     if (p->fd >= 0) {
         FdIo *f = av_mallocz(sizeof *f); f->fd = p->fd; f->off = p->off; f->len = p->len;
-        if (f->len <= 0) { off_t end = lseek(p->fd, 0, SEEK_END); f->len = end - p->off; }
+        /* no more than the file has (FileSource): setDataSource(FileDescriptor) passes 0x7ffffffffffffff for "all of it" */
+        const off_t end = lseek(p->fd, 0, SEEK_END);
+        if (f->len <= 0 || (end >= f->off && f->len > end - f->off)) f->len = end - f->off;
         p->io = avio_alloc_context(av_malloc(65536), 65536, 0, f, fdio_read, NULL, fdio_seek);
         p->fmt->pb = p->io;
     }
@@ -134,8 +143,15 @@ static int mp_open(Player *p) {
     if (avformat_find_stream_info(p->fmt, NULL) < 0) return -1;
     const AVCodec *c = NULL;
     p->vstream = av_find_best_stream(p->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-    if (p->vstream >= 0) { p->vw = p->fmt->streams[p->vstream]->codecpar->width; p->vh = p->fmt->streams[p->vstream]->codecpar->height; }
-    else p->vw = p->vh = 0;
+    if (p->vstream >= 0) {
+        const AVCodecParameters *v = p->fmt->streams[p->vstream]->codecpar;
+        p->vw = v->width; p->vh = v->height;
+        /* the size as shown: turned by a quarter, width and height change places (NuPlayer::updateVideoSize) */
+        const AVPacketSideData *m = av_packet_side_data_get(v->coded_side_data, v->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+        if (m && m->size >= 9 * sizeof(int32_t) && ((int)lrint(fabs(av_display_rotation_get((const int32_t *)m->data))) % 180) == 90) {
+            const int w = p->vw; p->vw = p->vh; p->vh = w;
+        }
+    } else p->vw = p->vh = 0;
     p->duration_ms = p->fmt->duration > 0 ? p->fmt->duration / 1000 : 0;
     mp_at(p, 0); p->vstarted = 0;
     p->stream = av_find_best_stream(p->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &c, 0);
@@ -159,6 +175,17 @@ static int mp_open(Player *p) {
     p->prepared = 1;
     mp_video_open(p);
     return 0;
+}
+static void play_off(Player *p) { if (p->play_t0) { p->play_us += mono_us() - p->play_t0; p->play_t0 = 0; } }
+static void player_start(Player *p);
+/* the next player (setNextMediaPlayer) starts as this one completes (MediaPlayerService::Client::notify) */
+static void start_next(Player *p) {
+    if (!p->next) return;
+    JNIEnv *e = env();
+    Player *n = (Player *)(intptr_t)get_long(e, p->next, "mNativeContext");
+    if (!n || !n->prepared || n->playing) return;
+    player_start(n);
+    mp_event(n, MEDIA_INFO, 2 /* MEDIA_INFO_STARTED_AS_NEXT */, 0);
 }
 /* decoder thread: decode, convert to s16, write to the stream (blocking); EOF: drain, loop or complete */
 static void *mp_run(void *u) {
@@ -198,9 +225,10 @@ static void *mp_run(void *u) {
                 if (p->vs) vsink.flush(p->vs);
                 mp_at(p, 0); continue;
             }
-            pthread_mutex_lock(&p->lock); p->completed = 1; p->playing = 0; pthread_mutex_unlock(&p->lock);
+            pthread_mutex_lock(&p->lock); p->completed = 1; p->playing = 0; play_off(p); pthread_mutex_unlock(&p->lock);
             shaper_playing(&p->shapers, 0);
             if (p->st) st_cork(p->st, 1);
+            start_next(p);
             mp_event(p, MEDIA_PLAYBACK_COMPLETE, 0, 0);
             continue;
         }
@@ -249,7 +277,7 @@ static void mp_reset_source(Player *p) {
     mp_stop_thread(p); mp_close(p);
     p->vw = p->vh = 0;
     if (p->fd >= 0) close(p->fd);
-    p->fd = -1; free(p->url); p->url = NULL; p->playing = p->paused = p->completed = 0; p->speed = SPEED_DEFAULT;
+    p->fd = -1; free(p->url); p->url = NULL; p->playing = p->paused = p->completed = 0; p->speed = SPEED_DEFAULT; p->play_us = p->play_t0 = 0;
 }
 static void mp_set_fd(JNIEnv *e, jobject t, jobject fdo, jlong off, jlong len) {
     Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return; }
@@ -290,41 +318,58 @@ static jint mp_prepare_async_j(JNIEnv *e, jobject t, jobject parcel) {
     pthread_t th; pthread_create(&th, NULL, mp_prepare_async, p); pthread_detach(th);
     return 0;
 }
-static void mp_start(JNIEnv *e, jobject t) {
-    Player *p = PLAYER(e, t); if (!p || !p->prepared) { throw(e, "java/lang/IllegalStateException", NULL); return; }
+/* a call in a state that does not take it (mediaplayer.cpp: INVALID_OPERATION): no exception, an error event
+ * (android_media_MediaPlayer process_media_player_call) */
+static void invalid(Player *p) { mp_event(p, MEDIA_ERROR, -38 /* INVALID_OPERATION */, 0); }
+static void player_start(Player *p) {
     pthread_mutex_lock(&p->lock);
     if (p->completed) { p->completed = 0; p->seek_ms = 0; }
-    p->playing = 1; p->paused = 0; p->wall_t0 = mono_us(); pthread_cond_broadcast(&p->cond); pthread_mutex_unlock(&p->lock);
+    p->playing = 1; p->paused = 0; p->wall_t0 = mono_us(); if (!p->play_t0) p->play_t0 = p->wall_t0;
+    pthread_cond_broadcast(&p->cond); pthread_mutex_unlock(&p->lock);
     shaper_playing(&p->shapers, 1);
     if (p->st) st_cork(p->st, 0);
 }
+/* prepared, paused, completed or playing (MediaPlayer::start); stopped or not prepared: an error event */
+static void mp_start(JNIEnv *e, jobject t) {
+    Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return; }
+    if (!p->prepared) { invalid(p); return; }
+    player_start(p);
+}
+/* playing (MediaPlayer::pause); paused or completed: nothing; else an error event */
 static void mp_pause(JNIEnv *e, jobject t) {
-    Player *p = PLAYER(e, t); if (!p || !p->prepared) return;
-    pthread_mutex_lock(&p->lock); p->wall_base_us = mp_clock(p); p->paused |= p->playing; p->playing = 0; pthread_mutex_unlock(&p->lock);
+    Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return; }
+    if (p->paused || p->completed) return;
+    if (!p->prepared || !p->playing) { invalid(p); return; }
+    pthread_mutex_lock(&p->lock); p->wall_base_us = mp_clock(p); p->paused = 1; p->playing = 0; play_off(p); pthread_mutex_unlock(&p->lock);
     shaper_playing(&p->shapers, 0);
     if (p->st) st_cork(p->st, 1);
 }
-static void mp_stop(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); if (p) { mp_stop_thread(p); mp_close(p); p->playing = p->completed = 0; } }
+static void mp_stop(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); if (p) { mp_stop_thread(p); mp_close(p); play_off(p); p->playing = p->paused = p->completed = 0; } }
 static jboolean mp_is_playing(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p && p->playing; }
 static jint mp_position(JNIEnv *e, jobject t) {
     Player *p = PLAYER(e, t); if (!p || !p->prepared) return 0;
+    const int64_t seek = p->seek_ms;
+    if (seek >= 0) return (jint)seek;   /* a seek not yet done: its target (MediaPlayer::getCurrentPosition, mCurrentPosition) */
     if (p->completed) return (jint)p->duration_ms;
     return (jint)(mp_clock(p) / 1000);
 }
 static jint mp_duration(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p && p->prepared ? (jint)p->duration_ms : -1; }
 static void mp_seek(JNIEnv *e, jobject t, jlong ms, jint mode) {
-    (void)mode; Player *p = PLAYER(e, t); if (!p || !p->prepared) { throw(e, "java/lang/IllegalStateException", NULL); return; }
+    (void)mode; Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return; }
+    if (!p->prepared) { invalid(p); return; }
     pthread_mutex_lock(&p->lock); p->seek_ms = ms < 0 ? 0 : ms; pthread_cond_broadcast(&p->cond); pthread_mutex_unlock(&p->lock);
 }
+static void drop_next(JNIEnv *e, Player *p) { if (p->next) { (*e)->DeleteGlobalRef(e, p->next); p->next = NULL; } }
 static void mp_release(JNIEnv *e, jobject t) {
     Player *p = PLAYER(e, t); if (!p) return;
     set_long(e, t, "mNativeContext", 0);
-    mp_reset_source(p);
+    mp_reset_source(p); drop_next(e, p);
     shaper_free(&p->shapers);
     if (p->anw) vsink.unref(p->anw);
     (*e)->DeleteGlobalRef(e, p->weak); free(p);
 }
-static void mp_reset(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); if (p) mp_reset_source(p); }
+/* MediaPlayer::reset_l: back to idle, not looping */
+static void mp_reset(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); if (p) { mp_reset_source(p); drop_next(e, p); p->looping = 0; } }
 static void mp_set_looping(JNIEnv *e, jobject t, jboolean l) { Player *p = PLAYER(e, t); if (p) p->looping = l; }
 static jboolean mp_is_looping(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p && p->looping; }
 static void mp_volume(JNIEnv *e, jobject t, jfloat l, jfloat r) { Player *p = PLAYER(e, t); if (p) { p->vol_l = l; p->vol_r = r; if (p->st) st_volume(p->st, l, r); } }
@@ -372,6 +417,45 @@ static jint mp_invoke(JNIEnv *e, jobject t, jobject req, jobject reply) {   /* G
     return 0;
 }
 static jint mp_zero_p(JNIEnv *e, jobject t, jobject p) { (void)e; (void)t; (void)p; return 0; }
+/* the MIME types of MediaFormat (MediaDefs) */
+static const char *mime_of(enum AVCodecID id) {
+    switch (id) {
+    case AV_CODEC_ID_H264: return "video/avc"; case AV_CODEC_ID_HEVC: return "video/hevc"; case AV_CODEC_ID_VP8: return "video/x-vnd.on2.vp8";
+    case AV_CODEC_ID_VP9: return "video/x-vnd.on2.vp9"; case AV_CODEC_ID_AV1: return "video/av01"; case AV_CODEC_ID_MPEG4: return "video/mp4v-es";
+    case AV_CODEC_ID_H263: return "video/3gpp"; case AV_CODEC_ID_MPEG2VIDEO: return "video/mpeg2";
+    case AV_CODEC_ID_AAC: return "audio/mp4a-latm"; case AV_CODEC_ID_MP3: return "audio/mpeg"; case AV_CODEC_ID_OPUS: return "audio/opus";
+    case AV_CODEC_ID_VORBIS: return "audio/vorbis"; case AV_CODEC_ID_FLAC: return "audio/flac"; case AV_CODEC_ID_AMR_NB: return "audio/3gpp";
+    case AV_CODEC_ID_AMR_WB: return "audio/amr-wb"; case AV_CODEC_ID_PCM_ALAW: return "audio/g711-alaw"; case AV_CODEC_ID_PCM_MULAW: return "audio/g711-mlaw";
+    default: return avcodec_get_type(id) == AVMEDIA_TYPE_VIDEO ? "video/unknown" : "audio/raw";
+    }
+}
+/* getMetrics: what NuPlayerDriver::updateMetrics records (as MediaMetricsJNI::writeMetricsToBundle hands it over); no codec
+ * names, no frame counts */
+static jobject mp_metrics(JNIEnv *e, jobject t) {
+    Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return NULL; }
+    jclass c = (*e)->FindClass(e, "android/os/PersistableBundle");
+    jobject b = (*e)->NewObject(e, c, (*e)->GetMethodID(e, c, "<init>", "()V"));
+    jmethodID ps = (*e)->GetMethodID(e, c, "putString", "(Ljava/lang/String;Ljava/lang/String;)V");
+    jmethodID pi = (*e)->GetMethodID(e, c, "putInt", "(Ljava/lang/String;I)V"), pl = (*e)->GetMethodID(e, c, "putLong", "(Ljava/lang/String;J)V");
+#define PUT(m, k, ...) do { jstring s_ = (*e)->NewStringUTF(e, k); (*e)->CallVoidMethod(e, b, m, s_, __VA_ARGS__); (*e)->DeleteLocalRef(e, s_); } while (0)
+#define PUTS(k, v) do { jstring v_ = (*e)->NewStringUTF(e, v); PUT(ps, k, v_); (*e)->DeleteLocalRef(e, v_); } while (0)
+    PUTS("_key", "nuplayer");
+    pthread_mutex_lock(&p->lock);
+    const int64_t playing = p->play_us + (p->play_t0 ? mono_us() - p->play_t0 : 0);
+    pthread_mutex_unlock(&p->lock);
+    if (p->fmt && p->vstream >= 0) {
+        const AVCodecParameters *v = p->fmt->streams[p->vstream]->codecpar;
+        PUTS("android.media.mediaplayer.video.mime", mime_of(v->codec_id));
+        PUT(pi, "android.media.mediaplayer.width", v->width); PUT(pi, "android.media.mediaplayer.height", v->height);
+    }
+    if (p->fmt && p->stream >= 0) PUTS("android.media.mediaplayer.audio.mime", mime_of(p->fmt->streams[p->stream]->codecpar->codec_id));
+    PUT(pl, "android.media.mediaplayer.durationMs", (jlong)(p->prepared ? p->duration_ms : -1));
+    PUT(pl, "android.media.mediaplayer.playingMs", (jlong)((playing + 500) / 1000));
+    PUTS("android.media.mediaplayer.dataSource", "GenericSource");
+#undef PUTS
+#undef PUT
+    return b;
+}
 static jboolean mp_metadata(JNIEnv *e, jobject t, jboolean a, jboolean b, jobject p) { (void)e; (void)t; (void)a; (void)b; (void)p; return JNI_FALSE; }
 static jboolean mp_set_param(JNIEnv *e, jobject t, jint k, jobject p) { (void)e; (void)t; (void)k; (void)p; return JNI_FALSE; }
 /* setDisplay/setSurface: the picture goes to this Surface from now on (null: no picture) */
@@ -399,7 +483,17 @@ static void mp_surface(JNIEnv *e, jobject t, jobject s) {
 }
 static jint mp_video_w(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p ? p->vw : 0; }
 static jint mp_video_h(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p ? p->vh : 0; }
-static void mp_next(JNIEnv *e, jobject t, jobject n) { (void)e; (void)t; (void)n; }
+/* android_media_MediaPlayer_setNextMediaPlayer, MediaPlayer::setNextMediaPlayer */
+static void mp_next(JNIEnv *e, jobject t, jobject n) {
+    Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", "This player not initialized"); return; }
+    Player *q = n ? PLAYER(e, n) : NULL;
+    if (n && !q) { throw(e, "java/lang/IllegalStateException", "That player not initialized"); return; }
+    if (q == p) { throw(e, "java/lang/IllegalArgumentException", "Next player can't be self"); return; }
+    if (p->fd < 0 && !p->url) { throw(e, "java/lang/IllegalArgumentException", "setNextMediaPlayer failed.: status=0xFFFFFFED"); return; }   /* NO_INIT */
+    if (q && (!q->prepared || q->playing)) { throw(e, "java/lang/IllegalStateException", NULL); return; }   /* not prepared, paused or completed */
+    if (p->next) (*e)->DeleteGlobalRef(e, p->next);
+    p->next = n ? (*e)->NewGlobalRef(e, n) : NULL;
+}
 static void mp_aux(JNIEnv *e, jobject t, jfloat l) { (void)e; (void)t; (void)l; }
 static void mp_notify_at(JNIEnv *e, jobject t, jlong at) { (void)e; (void)t; (void)at; }
 static void mp_dev_cb(JNIEnv *e, jobject t, jboolean on) { (void)e; (void)t; (void)on; }
@@ -413,7 +507,7 @@ static const JNINativeMethod player_methods[] = {
     {"_prepare", "(Landroid/os/Parcel;)I", mp_prepare}, {"_prepareAsync", "(Landroid/os/Parcel;)I", mp_prepare_async_j},
     {"_start", "()V", mp_start}, {"_stop", "()V", mp_stop}, {"_pause", "()V", mp_pause},
     {"getVideoWidth", "()I", mp_video_w}, {"getVideoHeight", "()I", mp_video_h},
-    {"native_getMetrics", "()Landroid/os/PersistableBundle;", null_obj},
+    {"native_getMetrics", "()Landroid/os/PersistableBundle;", mp_metrics},
     {"_seekTo", "(JI)V", mp_seek}, {"_notifyAt", "(J)V", mp_notify_at}, {"isPlaying", "()Z", mp_is_playing},
     {"getCurrentPosition", "()I", mp_position}, {"getDuration", "()I", mp_duration},
     {"_setAudioStreamType", "(I)V", mp_stream_type}, {"_getAudioStreamType", "()I", mp_get_stream_type},

@@ -55,6 +55,12 @@ final class Works {
         check("binder", () -> nativeCheck("binder", new Binder(), Process.myUid()));
         check("input", () -> nativeCheck("input", MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 7, 8, 0), new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
         check("rest", () -> nativeCheck("rest", null, null));
+        check("procnet", () -> {   // one process network for Java (ConnectivityManager) and the NDK (android/multinetwork.h)
+            android.net.ConnectivityManager cm = a.getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network n = cm.getActiveNetwork();
+            boolean bound = cm.bindProcessToNetwork(n);
+            return "bound " + bound + " " + nativeCheck("procnet", n == null ? 0L : n.getNetworkHandle(), null) + ", java now " + cm.getBoundNetworkForProcess();
+        });
         // RenderScript (the CPU driver): an intrinsic, and a script (rs/invert.rscript) compiled by bcc and linked by ld.mc
         check("renderscript", () -> {
             android.renderscript.RenderScript rs = android.renderscript.RenderScript.create(a);

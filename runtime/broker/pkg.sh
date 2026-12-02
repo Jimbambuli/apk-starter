@@ -7,7 +7,7 @@
 #   drive PACKAGE ACTION...   appdrive.py on that app's windows (OUTDIR/drive-PACKAGE.txt; returns 1 on a FAIL)
 #   waitlog FILE REGEX [S]    wait until REGEX is in FILE (default 60 s)
 #   desktop_exec PACKAGE      run the Exec line of the app's desktop entry, as the desktop's menu does
-# The broker gets no input devices, sound or camera of this machine unless the caller names them (WEGC_INPUT, PULSE_SERVER,
+# The broker gets no input devices, MIDI, sound or camera of this machine unless the caller names them (WEGC_INPUT, WEGC_MIDI, PULSE_SERVER,
 # WEGC_PIPEWIRE). env: WEGC_STARTER_APK (the starter app), WEGC_HWUI_RENDERER, LANG are passed on.
 # usage: pkg.sh TREE OUTDIR SCRIPT    exit status of SCRIPT; at the end the broker is stopped (apk-starter stop)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); S=$(readlink -f $3)
@@ -18,7 +18,7 @@ mkdir -p $RUN/xdg $RUN/home/.config $O/hooks; chmod 700 $RUN/xdg
 rm -f $O/*.log $O/shot-*.png $O/drive-*.txt
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache QT_QPA_PLATFORM=wayland LANG=${LANG:-C.UTF-8}
-export WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks WEGC_INPUT=${WEGC_INPUT-} WEGC_PIPEWIRE=${WEGC_PIPEWIRE-}
+export WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks WEGC_INPUT=${WEGC_INPUT-} WEGC_MIDI=${WEGC_MIDI-} WEGC_PIPEWIRE=${WEGC_PIPEWIRE-}
 cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done

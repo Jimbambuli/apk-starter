@@ -78,6 +78,8 @@ fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
 [ "$role" = zygote ] && CORE=$CORE,android.hardware.display.DisplayManagerGlobal,android.hardware.SystemSensorManager,android.app.NativeActivity,android.view.InputQueue,android.view.MotionPredictor,android.window.InputTransferToken,android.os.PerformanceHintManager,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView,android.hardware.OverlayProperties,android.util.Size,android.view.CompositionSamplingListener,android.view.SurfaceControl,android.graphics.BLASTBufferQueue,android.view.InputApplicationHandle,android.view.InputWindowHandle,android.view.SurfaceControlActivePictureListener,android.view.SurfaceControlHdrLayerInfoListener,android.view.SurfaceSession,android.view.TunnelModeEnabledListener,android.window.ScreenCapture,android.window.WindowInfosListener,android.view.InputChannel,android.view.InputEventReceiver,android.view.InputEventSender,android.view.WindowManagerGlobal
+# HIDL as on a device without hwservicemanager (MediaCas looks for it)
+[ "$role" = zygote ] && CORE=$CORE,android.os.HwBinder,android.os.HwParcel,android.os.HwBlob,android.os.HwRemoteBinder,android.os.HidlSupport,android.os.HidlMemory
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # am instrument: UiAutomation's screenshots (probe.Instrument)
 [[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture
@@ -147,6 +149,8 @@ case $role in
     # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
     [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input)
     for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
+    # MIDI (probe.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (WEGC_MIDI)
+    [ -n "$WEGC_MIDI" ] && ex+=(--dev-bind $WEGC_MIDI /dev/snd/seq)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)

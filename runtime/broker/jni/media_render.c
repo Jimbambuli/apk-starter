@@ -22,6 +22,8 @@
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
 #include <drm_fourcc.h>
+#include <math.h>
+#include <libavutil/display.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_vaapi.h>
 #include <libavutil/pixdesc.h>
@@ -70,10 +72,11 @@ static int wgl_load(void) {
 typedef struct { AVFrame *f; int64_t t; } Item;
 struct Renderer {
     ANativeWindow *anw; int queue, w, h;   /* queue: a BufferQueue, not a window */
+    int rot;                               /* the picture turned clockwise as shown (0, 90, 180, 270) */
     EGLDisplay dpy; EGLContext ctx; EGLSurface surf;
     PFNEGLCREATEIMAGEKHRPROC create_image; PFNEGLDESTROYIMAGEKHRPROC destroy_image;
     PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target_tex;
-    GLuint prog, tex[3], vbo; GLint u_nv12, u_m, u_off;
+    GLuint prog, tex[3], vbo; GLint u_nv12, u_m, u_off, u_rot, u_rc;
     pthread_t th; pthread_mutex_t m; pthread_cond_t cv; int quit, ok, ready;
     Item q[RQ]; int qn;
     int64_t shown, dropped, import_ns, draw_ns, n_vaapi, n_sw;
@@ -81,7 +84,8 @@ struct Renderer {
 };
 
 static const char *vs_src =
-    "#version 300 es\nin vec2 p; out vec2 uv;\nvoid main() { uv = vec2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5); gl_Position = vec4(p, 0.0, 1.0); }\n";
+    "#version 300 es\nin vec2 p; out vec2 uv; uniform mat2 rot; uniform vec2 rc;\n"
+    "void main() { uv = rot * vec2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5) + rc; gl_Position = vec4(p, 0.0, 1.0); }\n";
 static const char *fs_src =
     "#version 300 es\nprecision highp float; in vec2 uv; out vec4 o;\n"
     "uniform sampler2D ty, tu, tv; uniform int nv12; uniform mat3 m; uniform vec3 off;\n"
@@ -120,6 +124,7 @@ static int gl_setup(Renderer *r) {
     glUniform1i(glGetUniformLocation(r->prog, "ty"), 0); glUniform1i(glGetUniformLocation(r->prog, "tu"), 1);
     glUniform1i(glGetUniformLocation(r->prog, "tv"), 2);
     r->u_nv12 = glGetUniformLocation(r->prog, "nv12"); r->u_m = glGetUniformLocation(r->prog, "m"); r->u_off = glGetUniformLocation(r->prog, "off");
+    r->u_rot = glGetUniformLocation(r->prog, "rot"); r->u_rc = glGetUniformLocation(r->prog, "rc");
     glGenTextures(3, r->tex);
     for (int i = 0; i < 3; i++) {
         glActiveTexture(GL_TEXTURE0 + i); glBindTexture(GL_TEXTURE_2D, r->tex[i]);
@@ -232,8 +237,13 @@ static void draw(Renderer *r, AVFrame *f, int64_t t) {
     }
     int64_t t1 = now_ns();
     set_matrix(r, f);
+    /* where each point shown takes its color from, turned clockwise: 90 (v, 1-u), 180 (1-u, 1-v), 270 (1-v, u) */
+    static const float rot[4][6] = {{1, 0, 0, 1, 0, 0}, {0, -1, 1, 0, 0, 1}, {-1, 0, 0, -1, 1, 1}, {0, 1, -1, 0, 1, 0}};
+    const float *q = rot[r->rot / 90 & 3];
+    glUniformMatrix2fv(r->u_rot, 1, GL_FALSE, q); glUniform2f(r->u_rc, q[4], q[5]);
+    const int bw = r->rot % 180 ? f->height : f->width, bh = r->rot % 180 ? f->width : f->height;
     EGLint w = 0, h = 0;
-    if (r->queue && (r->w != f->width || r->h != f->height)) native_window_set_buffers_dimensions(r->anw, r->w = f->width, r->h = f->height);
+    if (r->queue && (r->w != bw || r->h != bh)) native_window_set_buffers_dimensions(r->anw, r->w = bw, r->h = bh);
     wgl.query(r->dpy, r->surf, EGL_WIDTH, &w); wgl.query(r->dpy, r->surf, EGL_HEIGHT, &h);
     glViewport(0, 0, w, h);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -367,6 +377,9 @@ VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock
     if (!d) { MLOG("player: no decoder for %s", avcodec_get_name(par->codec_id)); return NULL; }
     Renderer *r = rn_open(anw);
     if (!r) return NULL;
+    /* the file's display matrix (a phone's portrait recording): shown turned, as NuPlayer has the Surface turn it */
+    const AVPacketSideData *dm = av_packet_side_data_get(par->coded_side_data, par->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+    if (dm && dm->size >= 9 * sizeof(int32_t)) r->rot = ((int)lrint(-av_display_rotation_get((const int32_t *)dm->data)) % 360 + 360) % 360 / 90 * 90;
     VideoSink *v = calloc(1, sizeof *v);
     v->r = r; v->anw = anw; v->tb = tb; v->clock = clock; v->clock_u = clock_u;
     pthread_mutex_init(&v->m, NULL); pthread_cond_init(&v->cv, NULL);
