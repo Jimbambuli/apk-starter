@@ -88,6 +88,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net callback onAvailable' $O/app.log \
   && grep -q 'SYS net callback onCapabilitiesChanged wifi=true ethernet=false internet=true validated=true notMetered=false' $O/app.log \
   && grep -q 'SYS net callback onLost' $O/app.log \
+  && grep -q 'SYS net dnsresolver raw rcode 0 answer true [1-9]' $O/app.log \
+  && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log \
   && grep -q 'SYS audio track wrote 72000' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \

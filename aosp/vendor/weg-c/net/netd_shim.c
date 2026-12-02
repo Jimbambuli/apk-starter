@@ -16,12 +16,27 @@
 #include <unistd.h>
 #include "netd/NetdClient.h"
 
-static unsigned proc_net, dns_net;
 int setNetworkForSocket(unsigned netId, int fd) { (void)netId; (void)fd; return 0; }
+#ifdef WEGC_NETD_OF_PROCESS
+/* the build for bionic code (libwvndk): the process has one network choice, the one libwegc_netd keeps for Java's
+ * NetworkUtils (bindProcessToNetwork) and the NDK alike */
+#include <dlfcn.h>
+static void *netd(const char *name) {
+    static void *lib;
+    if (!lib) lib = dlopen("libwegc_netd.so", RTLD_NOW);
+    return lib ? dlsym(lib, name) : NULL;
+}
+int setNetworkForProcess(unsigned netId) { int (*f)(unsigned) = netd("setNetworkForProcess"); return f ? f(netId) : -ENOSYS; }
+unsigned getNetworkForProcess(void) { unsigned (*f)(void) = netd("getNetworkForProcess"); return f ? f() : 0; }
+int setNetworkForResolv(unsigned netId) { int (*f)(unsigned) = netd("setNetworkForResolv"); return f ? f(netId) : -ENOSYS; }
+int getNetworkForDns(unsigned *netId) { int (*f)(unsigned *) = netd("getNetworkForDns"); if (f) return f(netId); *netId = 0; return 0; }
+#else
+static unsigned proc_net, dns_net;
 int setNetworkForProcess(unsigned netId) { proc_net = netId; return 0; }
 unsigned getNetworkForProcess(void) { return proc_net; }
 int setNetworkForResolv(unsigned netId) { dns_net = netId; return 0; }
 int getNetworkForDns(unsigned *netId) { *netId = dns_net ? dns_net : proc_net; return 0; }
+#endif
 
 struct query { int fd; size_t len; uint8_t msg[]; };
 static void *send_query(void *a)
