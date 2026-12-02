@@ -366,6 +366,7 @@ final class Broker {
         LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
         LAZY.put("platform_compat", Services.Compat::new);
+        LAZY.put("wegc.thread_priority", Priority::new);   // raising a thread priority of an app (jni/wegcprio.c)
         LAZY.put("media.camera", Camera.Service::new);
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);

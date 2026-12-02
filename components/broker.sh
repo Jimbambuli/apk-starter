@@ -51,7 +51,9 @@ build() {
   mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
-  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c   # getuid() of isolated processes, of all in a Flatpak
+  # getuid() of isolated processes, of all in a Flatpak; setpriority() of apps (thread priority over the broker)
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c $R/broker/jni/wegcprio.c
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c -lpthread   # ... of the broker (rtkit/portal)
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio
   # protocol: PipeWire), MediaPlayer (with FFmpeg)

@@ -14,7 +14,6 @@ frameworks/native frameworks-native-0004-host-libgui-libui.diff
 frameworks/native frameworks-native-0005-host-libsensor.diff
 external/skia external-skia-0001-host-ganesh-gl-ahardwarebuffer-rgba.diff
 art art-0001-host-i18n-data-unchanged.diff
-art art-0002-thread-niceness-within-rlimit.diff
 art art-0003-host-native-bridge-registernatives.diff
 art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff
