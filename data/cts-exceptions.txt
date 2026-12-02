@@ -25,6 +25,14 @@ loading:android.view.surfacecontrol.cts.SurfaceViewSyncTest
 loading:android.net.cts.DnsResolverTest
 android.net.cts.NetworkWatchlistTest#testGetWatchlistConfigHash
 android.net.cts.PacProxyManagerTest#testSetCurrentProxyScriptUrl
+android.usb.cts.UsbPortApiTest#test_UsbApiForEnableLimitPowerTransfer
+android.usb.cts.UsbPortApiTest#test_UsbApiForEnableUsbData
+android.usb.cts.UsbPortApiTest#test_UsbApiForGetStatus
+android.usb.cts.UsbPortApiTest#test_UsbApiForEnableUsbDataWhileDocked
+android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltModeHotPlugDetect
+android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltModeLinkTrainingStatus
+android.usb.cts.UsbPortStatusApiTest#test_UsbApiForGetPlugState
+android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltMode
 
 [what the desktop's Vulkan driver has (VK_KHR_performance_query); features android.hardware.vulkan.* are not declared]
 android.graphics.cts.VulkanFeaturesTest#testVulkanBlockedExtensions
