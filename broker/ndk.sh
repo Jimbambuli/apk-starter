@@ -64,8 +64,11 @@ for N in $PARTS; do case $N in
       chk works 'visibility: [12]'
       chk works 'gl: texture 255,128,0 6408 EGL_BAD_MATCH no sync .* 0x0'
       chk works 'pdf: true true'
-      chk works 'final field: written'; }
-    run works64 works "abi=arm64-v8a" && works works64;;
+      chk works 'final field: written'
+      chk works 'libc: mutex 110 rwlock 16 110 sem 0 110 open 38 spawn 0 flags 8 exit 7 names SEGV RTMIN\+2 1 11 long 1 0 0 finite 1 funopen 3 abc winsize 9 quick 1 pwait2 0 res 0'; }
+    # arm64: bionic itself under Digitalis; there its sh child (exit 127) and epoll_pwait2 (-1) do not get through the translation
+    run works64 works "abi=arm64-v8a" && { works works64
+      chk works64 'libc: mutex 110 rwlock 16 110 sem 0 110 open 38 spawn 0 flags 8 exit 127 names SEGV RTMIN\+2 1 11 long 1 0 0 finite 1 funopen 3 abc winsize 9 quick 1 pwait2 -1 res 0'; };;
   vsync) run vsync vsync "" && vsync vsync 60.0;;
   hz) WEGC_HZ=144000 run hz vsync "" && vsync hz 143.8;;
   *) echo "part? $N"; exit 2;;
