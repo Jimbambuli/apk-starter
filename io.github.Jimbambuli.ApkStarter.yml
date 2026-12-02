@@ -276,6 +276,10 @@ modules:
         url: https://github.com/Jimbambuli/android_translation_layer.git
         branch: fix-r22
         commit: a950405bf1f94bd2143dc67904bba088e18f7c08
+      - type: patch
+        path: build-aux/atl-egl-null-arrays.patch
+      - type: patch
+        path: build-aux/atl-jni-jboolean-normalize.patch
 
   # atl-doctor (public, fixed commit): JVMTI agent and trace counter for Log/Debug, its Python package for the
   # Debug recorder and packer (`atl-doctor pack`), and the stub list of exactly this ATL (for stub hits). The whole
