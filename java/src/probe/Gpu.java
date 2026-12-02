@@ -10,8 +10,14 @@ public final class Gpu {
     static native void nUnbind(int id);
     static native long nShown(int id);   // logical width << 32 | height of the last frame, 0: none yet
 
-    static boolean bind(android.view.SurfaceControl sc, int id, int scale120) {
+    /** What is below the layer drawn into the Surface whenever it changes (a virtual display); null: no more. */
+    static native boolean nVirtual(long surfaceControl, android.view.Surface target, int width, int height);
+
+    static void load() {
         if (!loaded) { System.loadLibrary("wegc_gpu"); loaded = true; }
+    }
+    static boolean bind(android.view.SurfaceControl sc, int id, int scale120) {
+        load();
         return nBind(sc.mNativeObject, id, scale120);
     }
 }

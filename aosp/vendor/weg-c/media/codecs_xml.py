@@ -5,6 +5,8 @@ s = open(sys.argv[1]).read().replace('c2.android.', 'c2.wegc.')
 for name in 'iamf.decoder', 'mpeg2.decoder', 'apv.decoder', 'apv.encoder', 'av1.encoder', 'av1-dav1d.decoder':   # not ours
     s = re.sub(r' *<MediaCodec name="c2\.wegc\.%s".*?</MediaCodec>\n' % re.escape(name), '', s, flags=re.S)
 
+s = re.sub(r'("c2\.wegc\.hevc\.encoder".*?<Limit name="size" min=)"2x2"', r'\1"16x16"', s, flags=re.S)   # libx265's
+
 
 def hardware(kind):
     out = ''

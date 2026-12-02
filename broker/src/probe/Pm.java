@@ -651,6 +651,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (HostHardware.nfc) Sensors.feature(f, PackageManager.FEATURE_NFC);
         if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
+        Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
+        if (System.getenv("WEGC_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }

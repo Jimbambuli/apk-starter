@@ -25,7 +25,7 @@ CAMMD=$X/system/media/camera
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
 keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
-  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
+  (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $X/external/sonic/sonic.[ch] $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; sha256sum $CONN $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$TELJ:$S/android.jar -d $W/cls \
@@ -53,9 +53,9 @@ build() {
   # protocol: PipeWire), MediaPlayer (with FFmpeg)
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -Wl,-soname,libwegc_audiosys.so -o $OUT/libwegc_audiosys.so $R/broker/jni/audio_sys.c
-  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc -L$OUT -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c -lwegc_audiosys -l:libpulse.so.0 -lpthread
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc -I$X/external/sonic -L$OUT -o $OUT/libwegc_audio.so $R/broker/jni/audio_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 -lpthread
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) -L$OUT \
-    -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl
+    -I$X/external/sonic -o $OUT/libwegc_player.so $R/broker/jni/player_jni.c $X/external/sonic/sonic.c -lwegc_audiosys -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread -ldl
   # SoundPool (SoundPool.<clinit> loads "soundpool"): its natives on the same sound streams, samples decoded by FFmpeg
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$W/inc $(pkg-config --cflags libavformat libavcodec libswresample) \
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
@@ -71,8 +71,8 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $NW -I$R/aosp/vendor/weg-c/media/include $(pkg-config --cflags libavformat libavcodec libswscale libva libdrm egl glesv2) \
     -Wl,-soname,libwegc_media.so -o $OUT/libwegc_media.so $R/broker/jni/media_codec.c $R/broker/jni/vaenc.c $R/broker/jni/media_render.c \
     $(pkg-config --libs libavformat libavcodec libswresample libswscale libavutil libva egl glesv2) -lpthread -ldl
-  # the process of a VA-API encoder, beside the libraries that start it (libwegc_media, libwegc_camera)
-  cc -O2 -Wall $(pkg-config --cflags libavcodec libavutil) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil)
+  # the process of a VA-API encoder, beside the library that starts it (libwegc_media)
+  cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
   cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
@@ -85,8 +85,7 @@ build() {
   cp -P $SB/libOpenSLES.so $SB/libOpenSLES.so.1 $SB/libOpenSLES.so.1.0.1 $OUT/
   cc -O2 -Wall -shared -fPIC -Wl,-soname,libwegc_sles.so -o $OUT/libwegc_sles.so $R/broker/jni/sles_iid.c -Wl,--no-as-needed $OUT/libOpenSLES.so.1
   cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
-  # camera: CameraMetadataNative/SurfaceUtils natives, CameraService's PipeWire side (broker), the provider and
-  # MediaRecorder (apps); camera_metadata.c with a log shim (ALOGE to stderr)
+  # camera: CameraMetadataNative/SurfaceUtils natives, CameraService's PipeWire side (broker), the provider (apps); camera_metadata.c with a log shim (ALOGE to stderr)
   local NW=$X/frameworks/native/libs
   mkdir -p $W/cinc/log; printf '#include <stddef.h>\n#include <stdio.h>\n#define ALOGE(...) (fprintf(stderr, "camera_metadata: " __VA_ARGS__), fputc(10, stderr))\n#define android_errorWriteLog(t, s) ((void)0)\n' > $W/cinc/log/log.h
   local CI="-D_Nonnull= -D_Nullable= -D__INTRODUCED_IN(x)= -D__REMOVED_IN(x)= -D__ANDROID_API__=10000 -I$W/cinc -I$CAMMD/include -I$X/system/media/private/camera/include -I$NW/nativewindow/include -I$NW/nativebase/include -I$NW/arect/include -I$X/system/core/libcutils/include -I$X/system/core/libsystem/include"
@@ -94,12 +93,12 @@ build() {
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
     -o $OUT/libwegc_camsvc.so $R/broker/jni/camera_svc.c $W/camera_metadata.o -l:libpipewire-0.3.so.0 -lpthread
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
-    $(pkg-config --cflags libavformat libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c $R/broker/jni/vaenc.c \
-    -l:libpipewire-0.3.so.0 $(pkg-config --libs libavformat libavcodec libswscale libavutil) -lpthread
+    $(pkg-config --cflags libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c \
+    -l:libpipewire-0.3.so.0 $(pkg-config --libs libavcodec libswscale libavutil) -lpthread
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,camera.h,camera_svc.c,camera_jni.c} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,audio_params.h,camera.h,camera_svc.c,camera_jni.c} $X/external/sonic/sonic.{c,h} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp $R/aosp/vendor/weg-c/media/include/wegc_codec.h $FS/jni/; cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do

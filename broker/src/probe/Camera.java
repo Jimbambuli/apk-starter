@@ -688,7 +688,7 @@ final class Camera {
     static synchronized void registerProvider(IBinder service) {
         if (provider != null) return;
         load();
-        D.recorder();   // libwegc_camera: the stream
+        D.camera();   // libwegc_camera: the stream
         provider = new Provider();
         Parcel d = Parcel.obtain(service), r = Parcel.obtain();   // crafted for the broker's RPC session
         try {
@@ -888,8 +888,15 @@ final class Camera {
         public boolean isPrimaryClient() { return true; }
 
         int streamOf(Surface s) {
-            for (int i = 0; i < streams.size(); i++) for (Surface x : streams.valueAt(i).getSurfaces()) if (x == s || x.equals(s)) return streams.keyAt(i);
+            for (int i = 0; i < streams.size(); i++) if (own(streams.keyAt(i), s) != null) return streams.keyAt(i);
             return -1;
+        }
+        /** The stream's Surface that is this one or another of the same queue (CameraDeviceClient: the producer's binder). */
+        Surface own(int sid, Surface s) {
+            for (Surface x : streams.get(sid).getSurfaces()) if (x == s) return x;
+            if (s.isValid()) for (Surface x : streams.get(sid).getSurfaces())
+                if (x.isValid() && android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(x) == android.hardware.camera2.utils.SurfaceUtils.getSurfaceId(s)) return x;
+            return null;
         }
         /** CameraUtils::getRotationTransform for a sensor in the display's orientation: the preview of a front camera is mirrored. */
         int transform(int sid) {
@@ -981,11 +988,19 @@ final class Camera {
             CaptureRequest cr = (CaptureRequest) q[1];
             Byte jq = cr.get(CaptureRequest.JPEG_QUALITY);
             Integer jo = cr.get(CaptureRequest.JPEG_ORIENTATION);
-            for (Surface s : cr.getTargets()) {
+            for (Surface target : cr.getTargets()) {
                 int sid;
-                synchronized (this) { sid = streamOf(s); }
-                if (sid < 0) continue;
-                Size z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s);
+                Surface s;
+                synchronized (this) { sid = streamOf(target); s = sid < 0 ? null : own(sid, target); }
+                if (s == null) continue;
+                Size z;
+                try { z = android.hardware.camera2.utils.SurfaceUtils.getSurfaceSize(s); }
+                catch (IllegalArgumentException e) { z = null; }   // abandoned by its consumer: the buffer is lost, as on a device
+                if (z == null) {
+                    final int fsid = sid;
+                    post(() -> cb.onDeviceError(ICameraDeviceCallbacks.ERROR_CAMERA_BUFFER, new CaptureResultExtras(((Req) fq[0]).id, (Integer) fq[2], 0, 0, ffn, 1, fsid, null, ffn - 1, -1, -1, false, 0)));
+                    continue;
+                }
                 // Camera3Device::getJpegBufferSize: scaled by the resolution between 256 KiB and JPEG_MAX_SIZE
                 float scale = (float) z.getWidth() * z.getHeight() / ((float) hal.max.w * hal.max.h);
                 int jpegSize = Math.max(MIN_JPEG_BUF_SIZE, (int) (scale * (MAX_JPEG_BUF_SIZE - MIN_JPEG_BUF_SIZE) + MIN_JPEG_BUF_SIZE));

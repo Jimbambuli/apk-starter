@@ -138,16 +138,16 @@ public final class D {
     static void load(String lib) {
         long t = System.nanoTime();
         System.loadLibrary(lib);
+        if (lib.equals("wegc_stagefright")) Camera1.install();   // it has MediaProfiles' natives too: the camera's are ours (Profiles)
         log("app: lib" + lib + " on first use (" + (System.nanoTime() - t) / 1000 + " us)");
     }
 
-    private static boolean recorder;
-    /** Camera stream and MediaRecorder (libwegc_camera), when an app first uses either (called by MediaRecorder's native_init
-     *     *  in audio_sys.c too). */
-    static synchronized void recorder() {
-        if (recorder) return;
-        recorder = true;
-        try { System.loadLibrary("wegc_camera"); Recorder.install(); } catch (Throwable e) { log("app: no camera/recorder: " + e); }
+    private static boolean camera;
+    /** Camera stream (libwegc_camera), when an app first uses one. */
+    static synchronized void camera() {
+        if (camera) return;
+        camera = true;
+        try { System.loadLibrary("wegc_camera"); } catch (Throwable e) { log("app: no camera: " + e); }
     }
 
     /** A new app process (forked from the app's zygote after appPreload): broker as ServiceManager, then

@@ -52,7 +52,7 @@ typedef struct {
     pa_stream *s; int record, rate, channels, frame; pa_sample_format_t fmt;
     uint32_t buffer_frames; int64_t written, base;   /* frames written since start/flush; position base */
     const uint8_t *peek; size_t peek_len, peek_off;  /* record: current fragment */
-    float vol_l, vol_r;
+    float vol_l, vol_r, shape;   /* shape: of volume shapers */
     /* playback without a sound server (none on the desktop, or the launcher gave none): the samples are consumed at
      * the stream's rate and dropped, like a device whose output is muted; apps see a working stream as on Android */
     int nul, corked; int64_t nul_base, nul_t0;
@@ -92,7 +92,7 @@ static Stream *st_open(int record, int rate, int channels, int enc, uint32_t buf
     Stream *st = calloc(1, sizeof *st);
     st->record = record; st->rate = rate; st->channels = channels; st->fmt = f; st->frame = bps * channels;
     st->buffer_frames = buffer_bytes / st->frame; if (st->buffer_frames < (uint32_t)rate / 50) st->buffer_frames = rate / 50;
-    st->vol_l = st->vol_r = 1;
+    st->vol_l = st->vol_r = st->shape = 1;
     if (!server) { st->nul = 1; st->corked = 1; st->nul_t0 = st_now_us(); LOG("stream %s: no sound server, output dropped", name); return st; }
     pa_sample_spec ss = { f, rate, channels };
     pa_channel_map map; pa_channel_map_init_auto(&map, channels, PA_CHANNEL_MAP_DEFAULT);
@@ -156,6 +156,13 @@ static void st_close(Stream *st) {
     pa_threaded_mainloop_unlock(ml);
     free(st);
 }
+static size_t st_room(Stream *st) {   /* bytes that can be written at once */
+    if (st->nul) return (size_t)((int64_t)st->buffer_frames - (st->written - nul_consumed(st))) * st->frame;
+    pa_threaded_mainloop_lock(ml);
+    const size_t w = pa_stream_writable_size(st->s);
+    pa_threaded_mainloop_unlock(ml);
+    return w == (size_t)-1 ? 0 : w;
+}
 /* bytes written (whole frames); blocking waits for room */
 static long st_write(Stream *st, const uint8_t *p, size_t len, int blocking) {
     size_t done = 0; len -= len % st->frame;
@@ -216,6 +223,7 @@ static int64_t st_position(Stream *st) {
 static void st_volume(Stream *st, float l, float r) {
     st->vol_l = l; st->vol_r = r;
     if (st->nul) return;
+    l *= st->shape; r *= st->shape;
     pa_cvolume v; pa_cvolume_init(&v); v.channels = st->channels;
     for (int i = 0; i < st->channels; i++) v.values[i] = pa_sw_volume_from_linear(st->channels == 1 ? (l > r ? l : r) : (i & 1 ? r : l));
     pa_threaded_mainloop_lock(ml);

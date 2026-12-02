@@ -53,6 +53,28 @@ final class Services {
         public android.view.textservice.SpellCheckerInfo[] getEnabledSpellCheckers(int u) { return new android.view.textservice.SpellCheckerInfo[0]; }
     }
 
+    /** MediaMetricsManagerService: session ids; what is reported for them goes nowhere. */
+    static final class MediaMetrics extends android.media.metrics.IMediaMetricsManager.Stub {
+        static String id() {   // 96 bits
+            byte[] b = new byte[12];
+            new java.security.SecureRandom().nextBytes(b);
+            return android.util.Base64.encodeToString(b, android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+        }
+        public String getPlaybackSessionId(int u) { return id(); }
+        public String getRecordingSessionId(int u) { return id(); }
+        public String getTranscodingSessionId(int u) { return id(); }
+        public String getEditingSessionId(int u) { return id(); }
+        public String getBundleSessionId(int u) { return id(); }
+        public void releaseSessionId(String s, int u) {}
+        public void reportPlaybackMetrics(String s, android.media.metrics.PlaybackMetrics m, int u) {}
+        public void reportBundleMetrics(String s, android.os.PersistableBundle m, int u) {}
+        public void reportNetworkEvent(String s, android.media.metrics.NetworkEvent e, int u) {}
+        public void reportPlaybackErrorEvent(String s, android.media.metrics.PlaybackErrorEvent e, int u) {}
+        public void reportPlaybackStateEvent(String s, android.media.metrics.PlaybackStateEvent e, int u) {}
+        public void reportTrackChangeEvent(String s, android.media.metrics.TrackChangeEvent e, int u) {}
+        public void reportEditingEndedEvent(String s, android.media.metrics.EditingEndedEvent e, int u) {}
+    }
+
     /** StorageManagerService: the primary emulated shared storage of user 0 (/storage/emulated/0, mounted), app
      *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). Scoped storage (FUSE) is not
      *  built: every app sees the whole shared storage. No other volumes. */

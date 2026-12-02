@@ -71,6 +71,27 @@ C2R codedAspectsSetter(bool, C2P<C2StreamColorAspectsInfo::output>& me, const C2
     return C2R::Ok();
 }
 
+C2R intraRefreshSetter(bool, C2P<C2StreamIntraRefreshTuning::output>& me) {   // as AOSP's
+    if (me.v.period < 1) {
+        me.set().mode = C2Config::INTRA_REFRESH_DISABLED;
+        me.set().period = 0;
+    } else {
+        me.set().mode = C2Config::INTRA_REFRESH_ARBITRARY;
+    }
+    return C2R::Ok();
+}
+
+// the level asked for (0: none, or too low for the pictures): level_idc of C2Config::LEVEL_AVC_1 on, with MaxFS and MaxMBPS of table A-1
+int avcLevel(C2Config::level_t asked, int width, int height, float fps) {
+    static const int table[][3] = {{10, 99, 1485}, {9, 99, 1485}, {11, 396, 3000}, {12, 396, 6000}, {13, 396, 11880}, {20, 396, 11880}, {21, 792, 19800},
+            {22, 1620, 20250}, {30, 1620, 40500}, {31, 3600, 108000}, {32, 5120, 216000}, {40, 8192, 245760}, {41, 8192, 245760}, {42, 8704, 522240},
+            {50, 22080, 589824}, {51, 36864, 983040}};   // 5.2 is the default, which nobody asked for
+    const size_t i = static_cast<size_t>(asked) - C2Config::LEVEL_AVC_1;
+    if (i >= sizeof table / sizeof *table) return 0;
+    const int blocks = (width + 15) / 16 * ((height + 15) / 16);
+    return blocks <= table[i][1] && blocks * fps <= table[i][2] ? table[i][0] : 0;
+}
+
 template <typename P>
 C2R profileSetter(bool, const C2P<P>& old, C2P<P>& me) {
     if (!me.F(me.v.profile).supportsAtAll(me.v.profile)) me.set().profile = old.v.profile;
@@ -267,6 +288,14 @@ void Interface::videoEncoder() {
                              .withSetter(Setter<decltype(*mQuality)>::NonStrictValueWithNoDeps)
                              .build());
     }
+    if (!desc.hw && strstr(desc.mime, "avc")) {
+        addParameter(DefineParam(mIntraRefresh, C2_PARAMKEY_INTRA_REFRESH)
+                             .withDefault(new C2StreamIntraRefreshTuning::output(0u, C2Config::INTRA_REFRESH_DISABLED, 0.))
+                             .withFields({C2F(mIntraRefresh, mode).oneOf({C2Config::INTRA_REFRESH_DISABLED, C2Config::INTRA_REFRESH_ARBITRARY}),
+                                          C2F(mIntraRefresh, period).any()})
+                             .withSetter(intraRefreshSetter)
+                             .build());
+    }
     addParameter(DefineParam(mBitrate, C2_PARAMKEY_BITRATE)
                          .withDefault(new C2StreamBitrateInfo::output(0u, 2000000))
                          .withFields({C2F(mBitrate, value).inRange(4096, 240000000)})
@@ -401,7 +430,9 @@ wegc_codec_config Interface::settings() const {
                 case C2Config::PROFILE_AVC_HIGH: c.profile = 100; break;
                 default: break;
             }
+            if (strstr(desc.mime, "avc")) c.level = avcLevel(mOutputProfileLevel->level, c.width, c.height, c.fps);
         }
+        if (mIntraRefresh) c.intra_refresh = static_cast<int>(mIntraRefresh->period + 0.5f);
     }
     if (mBitrate) c.bitrate = mBitrate->value;
     if (mSampleRate) {

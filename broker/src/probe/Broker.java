@@ -322,6 +322,7 @@ final class Broker {
         LAZY.put("statusbar", StatusBar::new);
         LAZY.put("uimode", Services.UiMode::new);
         LAZY.put("textservices", Services.TextServices::new);
+        LAZY.put("media_metrics", Services.MediaMetrics::new);
         SERVICES.put("mount", new Services.Storage());
         SERVICES.put("uri_grants", new UriGrants());
         LAZY.put("overlay", Services.Overlays::new);

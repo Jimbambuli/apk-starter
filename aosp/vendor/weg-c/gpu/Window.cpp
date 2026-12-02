@@ -12,6 +12,9 @@
 
 native_handle_t* wegc_wrap(const wegc_planes* p, uint64_t usage);   // Gralloc.cpp
 
+namespace android {
+sp<Surface> android_view_Surface_getSurface(JNIEnv* env, jobject surface);
+}
 using namespace android;
 
 namespace {
@@ -24,6 +27,10 @@ void nUnbind(JNIEnv*, jclass, jint id) { wegc::unbindWindow(id); }
 jlong nShown(JNIEnv*, jclass, jint id) {
     int32_t w = 0, h = 0;
     return wegc::shownSize(id, &w, &h) ? static_cast<jlong>(w) << 32 | h : 0;
+}
+jboolean nVirtual(JNIEnv* env, jclass, jlong sc, jobject surface, jint width, jint height) {
+    auto* c = reinterpret_cast<SurfaceControl*>(sc);
+    return c && wegc::bindVirtual(c->getHandle(), surface ? android_view_Surface_getSurface(env, surface) : nullptr, width, height);
 }
 } // namespace
 
@@ -126,7 +133,8 @@ extern "C" __attribute__((visibility("default"), used)) const void* const wegc_s
 
 extern "C" __attribute__((visibility("default"))) jint wegc_window_register(JNIEnv* env) {
     const JNINativeMethod m[] = {{"nBind", "(JII)Z", (void*)nBind}, {"nScale", "(II)V", (void*)nScale},
-                                 {"nUnbind", "(I)V", (void*)nUnbind}, {"nShown", "(I)J", (void*)nShown}};
+                                 {"nUnbind", "(I)V", (void*)nUnbind}, {"nShown", "(I)J", (void*)nShown},
+                                 {"nVirtual", "(JLandroid/view/Surface;II)Z", (void*)nVirtual}};
     jclass c = env->FindClass("probe/Gpu");
-    return c ? env->RegisterNatives(c, m, 4) : JNI_ERR;
+    return c ? env->RegisterNatives(c, m, 5) : JNI_ERR;
 }

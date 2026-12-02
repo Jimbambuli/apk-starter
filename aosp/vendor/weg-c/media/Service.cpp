@@ -1,5 +1,5 @@
 // The services AOSP's media libraries look for, in the process: the Codec2 stores (codecs/) as their AIDL service, and of
-// mediaserver what has no other part here: the codec list and metadata retrievers. There are no metrics.
+// mediaserver what has no other part here: the codec list, metadata retrievers and recorders. There are no metrics.
 #define LOG_TAG "wegc-media"
 #include <aidl/android/media/BnResourceManagerService.h>
 #include <android/binder_manager.h>
@@ -16,6 +16,7 @@
 #include <drm/DrmManagerClient.h>
 
 #include "MediaPlayerFactory.h"
+#include "MediaRecorderClient.h"
 #include "MetadataRetrieverClient.h"
 #include "wegc_codecs.h"
 
@@ -23,7 +24,11 @@ namespace android {
 
 // MetadataRetrieverClient is MediaPlayerService's friend
 class MediaPlayerService : public BnMediaPlayerService {
-    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState&) override { return nullptr; }
+public:
+    void removeMediaRecorderClient(const wp<MediaRecorderClient>&);
+
+private:
+    sp<IMediaRecorder> createMediaRecorder(const content::AttributionSourceState& who) override { return new MediaRecorderClient(this, who); }
     sp<IMediaMetadataRetriever> createMetadataRetriever() override { return new MetadataRetrieverClient(getpid()); }
     sp<IMediaPlayer> create(const sp<IMediaPlayerClient>&, audio_session_t, const content::AttributionSourceState&) override {
         return nullptr;
@@ -35,6 +40,8 @@ class MediaPlayerService : public BnMediaPlayerService {
     void addBatteryData(uint32_t) override {}
     status_t pullBatteryData(Parcel*) override { return INVALID_OPERATION; }
 };
+
+void MediaPlayerService::removeMediaRecorderClient(const wp<MediaRecorderClient>&) {}
 
 sp<IBinder> wegcMediaService() {
     static sp<MediaPlayerService> service = sp<MediaPlayerService>::make();

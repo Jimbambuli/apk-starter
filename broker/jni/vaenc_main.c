@@ -9,6 +9,7 @@
 #include "vaenc.h"
 #include "seal.h"
 #include "hevc_params.h"
+#include <dlfcn.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include <sys/socket.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
+#include <va/va.h>
 
 #define SOCK 3
 #define VLOG(...) do { fprintf(stderr, "wegc-vaenc: " __VA_ARGS__); fputc('\n', stderr); } while (0)
@@ -27,6 +29,41 @@ static vaenc_config c;
 static uint8_t *map; static uint32_t used;   /* of the room for packets, in this request */
 static int32_t fed, headers;
 
+/* Another bit rate in the session: FFmpeg sends the rate control's parameters with IDR pictures only, so this program's own
+ * vaCreateBuffer and vaBeginPicture stand before libva's: they keep what FFmpeg sent and send it with the new rate along with the next picture */
+static struct { uint32_t type; VAEncMiscParameterRateControl rc; } rc_buffer;
+static struct { uint32_t type; VAEncMiscParameterHRD hrd; } hrd_buffer;
+static int32_t rc_rate, rc_new;   /* of rc_buffer (the target); 0: nothing to send */
+VAStatus vaCreateBuffer(VADisplay d, VAContextID x, VABufferType type, unsigned int size, unsigned int n, void *data, VABufferID *id) {
+    static VAStatus (*next)(VADisplay, VAContextID, VABufferType, unsigned int, unsigned int, void *, VABufferID *);
+    if (!next) next = dlsym(RTLD_NEXT, "vaCreateBuffer");
+    if (type == VAEncMiscParameterBufferType && data) {
+        const VAEncMiscParameterBuffer *m = data;
+        if (m->type == VAEncMiscParameterTypeRateControl && size >= sizeof rc_buffer) { memcpy(&rc_buffer, data, sizeof rc_buffer); rc_rate = c.bitrate; }
+        if (m->type == VAEncMiscParameterTypeHRD && size >= sizeof hrd_buffer) memcpy(&hrd_buffer, data, sizeof hrd_buffer);
+    }
+    return next(d, x, type, size, n, data, id);
+}
+static void send_misc(VADisplay d, VAContextID x, void *data, unsigned int size) {
+    VABufferID b;
+    if (vaCreateBuffer(d, x, VAEncMiscParameterBufferType, size, 1, data, &b) == VA_STATUS_SUCCESS) { vaRenderPicture(d, x, &b, 1); vaDestroyBuffer(d, b); }
+}
+VAStatus vaBeginPicture(VADisplay d, VAContextID x, VASurfaceID s) {
+    static VAStatus (*next)(VADisplay, VAContextID, VASurfaceID);
+    if (!next) next = dlsym(RTLD_NEXT, "vaBeginPicture");
+    const VAStatus r = next(d, x, s);
+    if (r == VA_STATUS_SUCCESS && rc_new && rc_rate) {
+        const double f = (double)rc_new / rc_rate;
+        rc_buffer.rc.bits_per_second = (uint32_t)(rc_buffer.rc.bits_per_second * f);
+        hrd_buffer.hrd.buffer_size = (uint32_t)(hrd_buffer.hrd.buffer_size * f);
+        hrd_buffer.hrd.initial_buffer_fullness = (uint32_t)(hrd_buffer.hrd.initial_buffer_fullness * f);
+        c.bitrate = rc_new; rc_new = 0;
+        send_misc(d, x, &rc_buffer, sizeof rc_buffer);
+        if (hrd_buffer.hrd.buffer_size) send_misc(d, x, &hrd_buffer, sizeof hrd_buffer);
+    }
+    return r;
+}
+
 static int32_t open_encoder(void) {
     const AVCodec *codec = avcodec_find_encoder_by_name(c.hevc ? "hevc_vaapi" : "h264_vaapi");
     if (!codec || !(x = avcodec_alloc_context3(codec))) return -1;
@@ -34,6 +71,8 @@ static int32_t open_encoder(void) {
     x->framerate = av_d2q(c.fps_milli / 1000.0, 1000);
     x->flags |= AV_CODEC_FLAG_GLOBAL_HEADER | AV_CODEC_FLAG_COPY_OPAQUE;   /* parameter sets as codec specific data; the tag */
     x->width = c.width; x->height = c.height; x->pix_fmt = AV_PIX_FMT_VAAPI; x->profile = c.profile;
+    if (c.level > 9) x->level = c.level;   /* 1b: FFmpeg finds it itself */
+    rc_rate = rc_new = 0; hrd_buffer.hrd.buffer_size = 0;
     x->bit_rate = c.bitrate; x->gop_size = c.gop; x->max_b_frames = 0;
     if (c.cbr) { x->rc_max_rate = x->bit_rate; x->rc_buffer_size = c.bitrate; }
     x->color_range = c.color_range; x->color_primaries = c.color_primaries; x->color_trc = c.color_transfer; x->colorspace = c.color_matrix;
@@ -83,7 +122,7 @@ static int32_t do_open(const vaenc_msg *m, int32_t fd) {
     c = m->c;
     struct stat st;
     if (!in(c.hevc, 0, 1) || !in(c.width, 1, VAENC_MAX) || !in(c.height, 1, VAENC_MAX) || !in(c.bitrate, 1, 1000000000) || !in(c.fps_milli, 1, 1000000)
-        || !in(c.gop, 1, 1 << 20) || !in(c.profile, 1, 1 << 12) || !in(c.cbr, 0, 1) || !in(c.color_range, 0, AVCOL_RANGE_NB - 1)
+        || !in(c.gop, 1, 1 << 20) || !in(c.profile, 1, 1 << 12) || !in(c.level, 0, 255) || !in(c.cbr, 0, 1) || !in(c.color_range, 0, AVCOL_RANGE_NB - 1)
         || !in(c.color_primaries, 0, 255) || !in(c.color_transfer, 0, 255) || !in(c.color_matrix, 0, 255)) return -1;
     const int32_t seals = fcntl(fd, F_GET_SEALS);   /* -1: no memfd */
     if (seals < 0 || !(seals & F_SEAL_SHRINK) || fstat(fd, &st) != 0 || st.st_size != (off_t)vaenc_size(&c)) return -1;
@@ -119,6 +158,11 @@ static int32_t do_end(int32_t drain) {   /* the encoder is opened again with the
     if (x && drain && fed) { avcodec_send_frame(x, NULL); r = packets(); }
     avcodec_free_context(&x);
     return r;
+}
+static int32_t do_bitrate(int32_t rate) {
+    if (!map || !in(rate, 1, 1000000000)) return -1;
+    if (x) rc_new = rate; else c.bitrate = rate;
+    return 0;
 }
 
 /* one message and what came along; its length, 0: the end */
@@ -158,6 +202,7 @@ int main(void) {
         case VAENC_FRAME: done.status = do_frame(&m); break;
         case VAENC_DRAIN: done.status = do_end(1); break;
         case VAENC_FLUSH: done.status = do_end(0); break;
+        case VAENC_BITRATE: done.status = do_bitrate(m.c.bitrate); break;
         }
         if (fd >= 0) close(fd);
         if (answer(&done) < 0) break;
