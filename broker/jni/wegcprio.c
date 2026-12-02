@@ -17,7 +17,10 @@
 
 typedef int32_t (*wegc_raise_fn)(pid_t tid, int32_t prio);
 static wegc_raise_fn _Atomic raise_fn;
-void wegc_set_raise(wegc_raise_fn f) { raise_fn = f; }
+/* The process that set it: a child forked later inherits the hook and the binder connection's socket, and a request
+ * from it would interleave with the parent's traffic on that socket (the session breaks). A child: the kernel's answer. */
+static pid_t _Atomic raise_pid;
+void wegc_set_raise(wegc_raise_fn f) { raise_pid = getpid(); raise_fn = f; }
 
 static __thread int32_t raising;   /* the request itself does not ask again */
 
@@ -25,7 +28,7 @@ int setpriority(__priority_which_t which, id_t who, int prio) {
     int (*real)(__priority_which_t, id_t, int) = (int (*)(__priority_which_t, id_t, int))dlsym(RTLD_NEXT, "setpriority");
     int32_t r = real(which, who, prio);
     wegc_raise_fn f = raise_fn;
-    if (r == 0 || errno != EACCES || which != PRIO_PROCESS || f == NULL || raising) return r;
+    if (r == 0 || errno != EACCES || which != PRIO_PROCESS || f == NULL || raising || getpid() != raise_pid) return r;
     raising = 1;
     int32_t e = f(who == 0 ? gettid() : (pid_t)who, (int32_t)prio);
     raising = 0;
