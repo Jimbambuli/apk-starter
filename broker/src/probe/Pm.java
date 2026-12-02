@@ -47,7 +47,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean noAbi;       // has native code, none for this device
         String kept;         // uninstalled, its data kept (DELETE_KEEP_DATA): "VERSION:SIGNER,..."; p is null then
         boolean notLoaded;   // likewise (kept), for this broker: its files are not what was installed
+        String apex;         // an app of an APEX: its APK there (APEX_APPS), not in the registry
     }
+    /** Apps of APEXes this runtime has (components/aosp.sh): NsdService finds its resources by this path (DeviceConfigUtils). */
+    static final String[][] APEX_APPS = {{"com.android.connectivity.resources",
+            "/apex/com.android.tethering/priv-app/ServiceConnectivityResources/ServiceConnectivityResources.apk"}};
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
     volatile Map<Integer, Pkg> byUid = new HashMap<>();
@@ -178,6 +182,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     + k.p.activities.size() + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + (k.priv ? " privileged" : "")
                     + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
         }
+        // the apps of APEXes (system image, not the registry): found by their path as PackageManagerService scans /apex/*/priv-app
+        for (String[] a : APEX_APPS) {
+            if (!new File(a[1]).exists()) continue;
+            Pkg k = new Pkg(); k.name = a[0]; k.apex = a[1]; k.priv = true;
+            for (k.uid = android.os.Process.FIRST_APPLICATION_UID; uids.containsKey(k.uid) || kept.values().stream().anyMatch(x -> x.uid == k.uid); k.uid++) {}
+            scan(k, false);
+            names.put(k.name, k); uids.put(k.uid, k);
+        }
         byName = names; byUid = uids;
         staticOverlays();
     }
@@ -188,7 +200,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      * dirs, native libraries (base and splits), install-time permission state.
      */
     void scan(Pkg k, boolean fresh) throws Exception {
-        String dir = reg + "/" + k.name, apk = dir + "/base.apk";
+        String dir = k.apex != null ? new File(k.apex).getParent() : reg + "/" + k.name, apk = k.apex != null ? k.apex : dir + "/base.apk";
         k.p = new PackageParser().parsePackage(new File(dir), 0);
         if (!k.name.equals(k.p.packageName)) throw new IllegalStateException(apk + " is " + k.p.packageName);
         Signers.collect(k, fresh);
@@ -228,6 +240,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     synchronized void saveConf() throws java.io.IOException {
         StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
         List<Pkg> all = new ArrayList<>(byName.values()); all.addAll(kept.values());
+        all.removeIf(k -> k.apex != null);   // part of the system image
         for (Pkg k : all) {
             sb.append(k.name).append(' ').append(k.uid);
             for (Map.Entry<String, Boolean> e : new TreeMap<>(k.runtime).entrySet()) sb.append(' ').append(e.getKey()).append(e.getValue() ? "=granted" : "=denied");

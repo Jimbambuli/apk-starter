@@ -361,6 +361,7 @@ final class Broker {
         LAZY.put("batterystats", Services.BatteryStats::new);
         LAZY.put("connectivity", Connectivity::new);
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
+        LAZY.put("servicediscovery", Nsd::start);
         LAZY.put("pac_proxy", PacProxy::new);
         LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
