@@ -1,6 +1,5 @@
 frameworks/base frameworks-base-0001-host-art-critical-native.diff
 frameworks/base frameworks-base-0002-hwui-host-gpu.diff
-frameworks/base frameworks-base-0003-nativehelper-jvm-art-filedescriptor.diff
 frameworks/base frameworks-base-0004-hwui-host-rt-frame-callbacks.diff
 frameworks/base frameworks-base-0005-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0006-host-gles-jni.diff

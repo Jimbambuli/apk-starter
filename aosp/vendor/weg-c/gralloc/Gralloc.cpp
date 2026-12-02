@@ -1,4 +1,4 @@
-// Graphics buffers of this process for AOSP's libui: IAllocator (allocator.h of Gralloc5.cpp: wegc_allocator) and IMapper 5.
+// Graphics buffers of this process for AOSP's libui: IAllocator and IMapper 5 (see wegc_gralloc_* below).
 // A buffer the GPU uses is a linear dmabuf of gbm on the render node of the display, any other a memfd; both can be mapped (not
 // the frames of EGL's window surfaces, which Mesa makes: wegc_wrap), go
 // to other processes as file descriptors and carry what EGL, Vulkan, VA-API and the compositor need (include/wegc_gralloc.h).
@@ -622,17 +622,36 @@ private:
 
 } // namespace
 
-namespace android {
-// Gralloc5.cpp
-std::shared_ptr<IAllocator> wegc_allocator() {
-    static const auto* a = new std::shared_ptr<IAllocator>(ndk::SharedRefBase::make<Allocator>());
-    return *a;
+// Gralloc5.cpp (libui, AOSP's, unchanged) finds IAllocator through the service manager and loads the mapper library that the
+// allocator names. The host has no service manager: libui's cflags (frameworks-native-0004) send these three calls here, where
+// the allocator and the mapper of this process answer as the service and the library would.
+static const char kAllocatorName[] = "android.hardware.graphics.allocator.IAllocator/default";
+
+extern "C" bool wegc_gralloc_isDeclared(const char* instance) {
+    return strcmp(instance, kAllocatorName) == 0;
 }
-AIMapper_Error wegc_mapper(AIMapper** out) {
+
+extern "C" AIBinder* wegc_gralloc_waitForService(const char* instance) {
+    if (strcmp(instance, kAllocatorName) != 0) return nullptr;
+    static const auto* a = new std::shared_ptr<IAllocator>(ndk::SharedRefBase::make<Allocator>());
+    // asBinder() hands out the only strong reference of the binder object: keep it, or the binder goes with the temporary
+    static const auto* binder = new ndk::SpAIBinder((*a)->asBinder());
+    AIBinder* b = binder->get();
+    AIBinder_incStrong(b);   // the caller owns one reference, as with the service manager's
+    return b;
+}
+
+// "the mapper library": this library, which exports AIMapper_loadIMapper (libandroid_runtime_export.txt)
+extern "C" void* wegc_gralloc_openPassthroughHal(const char*, const char*, int flags) {
+    Dl_info info;
+    if (!dladdr(reinterpret_cast<void*>(&wegc_gralloc_isDeclared), &info)) return nullptr;
+    return dlopen(info.dli_fname, flags | RTLD_NOLOAD);
+}
+
+extern "C" AIMapper_Error AIMapper_loadIMapper(AIMapper** out) {
     static auto* provider = new IMapperProvider<Mapper>();
     return provider->load(out);
 }
-} // namespace android
 
 // a frame that Mesa made (gbm_surface) as the handle of a buffer; the caller keeps its fd
 native_handle_t* wegc_wrap(const wegc_planes* p, uint64_t usage) {

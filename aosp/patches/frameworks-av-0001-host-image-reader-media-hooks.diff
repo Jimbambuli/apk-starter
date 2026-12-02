@@ -1,5 +1,5 @@
 diff --git a/camera/ndk/impl/ACameraManager.cpp b/camera/ndk/impl/ACameraManager.cpp
-index 9d67c90..f825e71 100644
+index 9d67c902a..f825e715f 100644
 --- a/camera/ndk/impl/ACameraManager.cpp
 +++ b/camera/ndk/impl/ACameraManager.cpp
 @@ -174,7 +174,11 @@ sp<hardware::ICameraService> CameraManagerGlobal::getCameraServiceLocked() {
@@ -15,7 +15,7 @@ index 9d67c90..f825e71 100644
          ALOGE("%s: Could not get CameraService instance.", __FUNCTION__);
          return nullptr;
 diff --git a/media/libmedia/IMediaDeathNotifier.cpp b/media/libmedia/IMediaDeathNotifier.cpp
-index 0a5abd8..2ac9630 100644
+index 0a5abd809..2ac963014 100644
 --- a/media/libmedia/IMediaDeathNotifier.cpp
 +++ b/media/libmedia/IMediaDeathNotifier.cpp
 @@ -37,7 +37,11 @@ IMediaDeathNotifier::getMediaPlayerService()
@@ -31,7 +31,7 @@ index 0a5abd8..2ac9630 100644
              return nullptr;
          }
 diff --git a/media/libmedia/mediametadataretriever.cpp b/media/libmedia/mediametadataretriever.cpp
-index 9196f9f..f72e8d6 100644
+index 9196f9f97..f72e8d6fb 100644
 --- a/media/libmedia/mediametadataretriever.cpp
 +++ b/media/libmedia/mediametadataretriever.cpp
 @@ -43,7 +43,11 @@ const sp<IMediaPlayerService> MediaMetadataRetriever::getService()
@@ -47,7 +47,7 @@ index 9196f9f..f72e8d6 100644
              return nullptr;
          }
 diff --git a/media/libmediametrics/Android.bp b/media/libmediametrics/Android.bp
-index 3dc4587..dc4abf9 100644
+index 3dc4587fb..dc4abf926 100644
 --- a/media/libmediametrics/Android.bp
 +++ b/media/libmediametrics/Android.bp
 @@ -73,6 +73,7 @@ cc_library {
@@ -59,7 +59,7 @@ index 3dc4587..dc4abf9 100644
      local_include_dir: "aidl",
      vendor_available: true,
 diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
-index f0ef6e5..d34a58d 100644
+index f0ef6e5d6..d34a58d6f 100644
 --- a/media/libstagefright/CameraSource.cpp
 +++ b/media/libstagefright/CameraSource.cpp
 @@ -47,6 +47,9 @@
@@ -88,7 +88,7 @@ index f0ef6e5..d34a58d 100644
                  clientAttribution);
          if (mCamera == 0) return -EBUSY;
 diff --git a/media/libstagefright/MediaCodecList.cpp b/media/libstagefright/MediaCodecList.cpp
-index daad2c6..64ba892 100644
+index daad2c648..64ba89219 100644
 --- a/media/libstagefright/MediaCodecList.cpp
 +++ b/media/libstagefright/MediaCodecList.cpp
 @@ -170,7 +170,11 @@ public:
@@ -104,7 +104,7 @@ index daad2c6..64ba892 100644
                  interface_cast<IMediaPlayerService>(mMediaPlayer);
              if (service.get() != nullptr) {
 diff --git a/media/libstagefright/MediaExtractorFactory.cpp b/media/libstagefright/MediaExtractorFactory.cpp
-index e1c713f..0f4cdc3 100644
+index e1c713fcc..0f4cdc3e7 100644
 --- a/media/libstagefright/MediaExtractorFactory.cpp
 +++ b/media/libstagefright/MediaExtractorFactory.cpp
 @@ -47,6 +47,9 @@ sp<IMediaExtractor> MediaExtractorFactory::Create(
@@ -130,7 +130,7 @@ index e1c713f..0f4cdc3 100644
                  "64"
  #endif
 diff --git a/media/module/aidlpersistentsurface/Android.bp b/media/module/aidlpersistentsurface/Android.bp
-index 8b273f3..f58523f 100644
+index 8b273f3fb..f58523f9b 100644
 --- a/media/module/aidlpersistentsurface/Android.bp
 +++ b/media/module/aidlpersistentsurface/Android.bp
 @@ -1,5 +1,6 @@
@@ -141,7 +141,7 @@ index 8b273f3..f58523f 100644
      local_include_dir: "aidl",
      min_sdk_version: "29",
 diff --git a/media/module/codecs/flac/dec/Android.bp b/media/module/codecs/flac/dec/Android.bp
-index 83fcc01..8e1e9c4 100644
+index 83fcc0176..8e1e9c4f4 100644
 --- a/media/module/codecs/flac/dec/Android.bp
 +++ b/media/module/codecs/flac/dec/Android.bp
 @@ -64,6 +64,11 @@ cc_library {
@@ -157,7 +157,7 @@ index 83fcc01..8e1e9c4 100644
              enabled: false,
          },
 diff --git a/media/module/extractors/Android.bp b/media/module/extractors/Android.bp
-index cbaabe3..1687583 100644
+index cbaabe30f..1687583d2 100644
 --- a/media/module/extractors/Android.bp
 +++ b/media/module/extractors/Android.bp
 @@ -56,6 +56,9 @@ cc_defaults {
@@ -171,7 +171,7 @@ index cbaabe3..1687583 100644
                  "libutils",
                  "libmediandk_format",
 diff --git a/media/module/foundation/AMessage.cpp b/media/module/foundation/AMessage.cpp
-index 7cc7c41..452a1fb 100644
+index 7cc7c4172..452a1fbb0 100644
 --- a/media/module/foundation/AMessage.cpp
 +++ b/media/module/foundation/AMessage.cpp
 @@ -33,7 +33,7 @@
@@ -193,7 +193,7 @@ index 7cc7c41..452a1fb 100644
  sp<AMessage> AMessage::FromParcel(const Parcel &parcel, size_t maxNestingLevel) {
      int32_t what = parcel.readInt32();
 diff --git a/media/module/foundation/AString.cpp b/media/module/foundation/AString.cpp
-index 2f8011d..c9986dd 100644
+index 2f8011df6..c9986dd2e 100644
 --- a/media/module/foundation/AString.cpp
 +++ b/media/module/foundation/AString.cpp
 @@ -27,7 +27,7 @@
@@ -215,7 +215,7 @@ index 2f8011d..c9986dd 100644
  AString AString::FromParcel(const Parcel &parcel) {
      size_t size = static_cast<size_t>(parcel.readInt32());
 diff --git a/media/module/foundation/MetaData.cpp b/media/module/foundation/MetaData.cpp
-index 77913d5..ed8b508 100644
+index 77913d5cb..ed8b50839 100644
 --- a/media/module/foundation/MetaData.cpp
 +++ b/media/module/foundation/MetaData.cpp
 @@ -28,7 +28,7 @@
@@ -237,7 +237,7 @@ index 77913d5..ed8b508 100644
  sp<MetaData> MetaData::createFromParcel(const Parcel &parcel) {
  
 diff --git a/media/module/foundation/MetaDataBase.cpp b/media/module/foundation/MetaDataBase.cpp
-index 60478c9..97fe0bf 100644
+index 60478c9aa..97fe0bf1a 100644
 --- a/media/module/foundation/MetaDataBase.cpp
 +++ b/media/module/foundation/MetaDataBase.cpp
 @@ -30,7 +30,7 @@
@@ -259,40 +259,25 @@ index 60478c9..97fe0bf 100644
      status_t ret;
      std::lock_guard<std::mutex> guard(mInternalData->mLock);
 diff --git a/media/ndk/Android.bp b/media/ndk/Android.bp
-index b3a2276..149bdae 100644
+index b3a2276ab..cbf04854b 100644
 --- a/media/ndk/Android.bp
 +++ b/media/ndk/Android.bp
-@@ -275,3 +275,28 @@ cc_library_static {
+@@ -275,3 +275,13 @@ cc_library_static {
          "com.android.media.swcodec",
      ],
  }
 +
-+// Weg C: AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there)
-+cc_library_host_static {
-+    name: "libmediandk_image_host",
-+    defaults: ["libgui_host_defaults"],
++// Weg C: AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there; module
++// libmediandk_image_host: vendor/weg-c/gui)
++filegroup {
++    name: "libmediandk_image_host_srcs",
 +    srcs: [
 +        "NdkImage.cpp",
 +        "NdkImageReader.cpp",
 +    ],
-+    include_dirs: [
-+        "frameworks/av/media/module/foundation/include",
-+        "frameworks/base/core/jni",
-+        "system/media/camera/include",
-+    ],
-+    local_include_dirs: [
-+        "include",
-+        "include_platform",
-+    ],
-+    cflags: ["-DEXPORT=__attribute__((visibility(\"default\")))"],
-+    static_libs: [
-+        "libgrallocusage",
-+        "libgui_host",
-+        "libstagefright_foundation",
-+    ],
 +}
 diff --git a/services/mediaresourcemanager/Android.bp b/services/mediaresourcemanager/Android.bp
-index 9509ccb..f40baed 100644
+index 9509ccb7a..f40baed4d 100644
 --- a/services/mediaresourcemanager/Android.bp
 +++ b/services/mediaresourcemanager/Android.bp
 @@ -37,6 +37,7 @@ filegroup {
