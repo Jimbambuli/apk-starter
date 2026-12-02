@@ -1,0 +1,33 @@
+// PdfRenderer: the PDF module's libpdfclient from AOSP's unchanged sources ("client" is a link to them) on pdfium,
+// for the host; the bitmaps' functions (libjnigraphics) are those of the host libandroid_runtime
+cc_library_host_shared {
+    name: "libwegc_pdfclient",
+    stem: "libpdfclient",
+    srcs: [
+        "client/*.cc",
+        "client/utils/*.cc",
+    ],
+    exclude_srcs: ["client/*_test.cc"],
+    local_include_dirs: ["client"],
+    include_dirs: ["frameworks/native/include"], // android/bitmap.h
+    header_libs: ["jni_headers"],
+    static_libs: [
+        "libbase",
+        "libpdfium_static",
+    ],
+    shared_libs: [
+        "libandroid_runtime",
+        "libft2",
+        "libicu",
+        "libjpeg",
+        "liblog",
+        "libz",
+    ],
+    cflags: [
+        "-Werror",
+        "-Wno-unused-parameter",
+    ],
+    version_script: "client/jni.lds",
+    compile_multilib: "64",
+    stl: "libc++_static",
+}

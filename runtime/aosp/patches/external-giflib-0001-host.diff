@@ -1,0 +1,25 @@
+diff --git a/Android.bp b/Android.bp
+index efac59e..247e693 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -17,6 +17,7 @@ license {
+ 
+ cc_library_static {
+     name: "libgif",
++    host_supported: true, // Weg C: android.graphics.Movie in the host hwui
+ 
+     sdk_version: "9",
+ 
+@@ -38,6 +39,12 @@ cc_library_static {
+     ],
+ 
+     export_include_dirs: ["."],
++    target: {
++        host: { // Weg C: the host's glibc has no reallocarray: giflib's own
++            srcs: ["openbsd-reallocarray.c"],
++            cflags: ["-UHAVE_REALLOCARRAY"],
++        },
++    },
+ 
+     visibility: [
+         "//frameworks/base/core/jni",

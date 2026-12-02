@@ -6,6 +6,11 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/brok
 [ -d $O/sys ] && weg $O/sys > /dev/null
 IIO=$O/sys/bus/iio/devices/iio:device0; mkdir -p $IIO; rm -f $O/ctl $O/summary.txt $O/sysbus $O/mpris.txt
 ( cd $IIO; echo wegc-accel > name; echo 0.0098 > in_accel_scale; echo 0 > in_accel_x_raw; echo 100 > in_accel_y_raw; echo -1000 > in_accel_z_raw )
+# a USB device (vendor-specific, one interface, two bulk endpoints) as the kernel shows it
+U=$O/sys/bus/usb/devices/1-1; mkdir -p $U/1-1:1.0
+( cd $U; echo 1 > busnum; echo 2 > devnum; echo Weg-C > manufacturer; echo Testgerät > product; echo S123 > serial; echo 1 > bConfigurationValue
+  printf '\x12\x01\x00\x02\x00\x00\x00\x40\x34\x12\x78\x56\x00\x01\x01\x02\x03\x01\x09\x02\x20\x00\x01\x01\x00\x80\x32\x09\x04\x00\x00\x02\xff\x00\x00\x00\x07\x05\x81\x02\x00\x02\x00\x07\x05\x02\x02\x00\x02\x00' > descriptors
+  echo Daten > 1-1:1.0/interface )
 mkfifo $O/ctl
 python3 -I $B/hwfake.py $O/sysbus < $O/ctl > $O/fake.log 2>&1 &
 FP=$!
@@ -96,6 +101,10 @@ chk $A 'HW wifi results mode changed:$' "no scan results while location is off"
 chk $N 'HW wifi info ssid <unknown ssid> bssid 02:00:00:00:00:00 rssi -52' "no permission: redacted connection info"
 chk $N 'HW wifi results start:$' "no permission: no scan results"
 chk $N 'HW wifi startScan false' "no permission: no scan"
+chk $A 'HW usb 1 devices' "USB device of /sys"
+chk $A 'HW usb first /dev/bus/usb/001/002 4660:22136 class 0 Weg-C Testgerät 1.00 config 1 \[0 255 Daten 129/2/512 2/2/512\] same true' "USB device as UsbHostManager has it"
+chk $A 'HW usb permission false open gave null serial refused' "USB: no permission, openDevice null (UsbManager catches the SecurityException), no serial"
+chk $A 'HW usb answer granted false device true' "USB permission request answered: not granted"
 } > $O/summary.txt
 cat $O/summary.txt
 exit $ok

@@ -76,10 +76,12 @@ if cbio.found() and art.length() > 0
   # libc of bionic code: what libc_bio and glibc lack, and the calls with a sigset_t
   shared_library('wegc_c', 'bionic_c.c', dependencies: cbio, install: true)
   netc = []
+  netinc = []
   if aosp != ''
-    netc = [aosp / 'frameworks/base/native/android/net.c', 'netd_shim.c']   # android/multinetwork.h of AOSP, unchanged
+    netinc = [include_directories(aosp / 'vendor/weg-c/net/netd', is_system: true)]
+    netc = [aosp / 'frameworks/base/native/android/net.c', aosp / 'vendor/weg-c/net/netd_shim.c']   # android/multinetwork.h of AOSP, unchanged
   endif
-  shared_library('wvndk', 'wvndk.c', netc, include_directories: [jni, include_directories('netd'), include_directories(aosp / 'frameworks/native/include', is_system: true)],
+  shared_library('wvndk', 'wvndk.c', netc, include_directories: [jni, netinc, include_directories(aosp / 'frameworks/native/include', is_system: true)],
     c_args: ['-D__INTRODUCED_IN(x)='], dependencies: [cbio, cc.find_library('resolv')], install: true,
     link_args: ['-L' + art[0], '-Wl,--push-state,--no-as-needed', '-landroid_runtime', '-Wl,--pop-state'])
 endif

@@ -45,7 +45,7 @@ vsync() {   # LOG HZ
 for N in $PARTS; do case $N in
   ndk) run ndk ndk "" && gaps $O/ndk.lines $D/ndk-exceptions.txt missing;;
   arm64) run arm64 ndk "abi=arm64-v8a" && gaps $O/arm64.lines $D/ndk-arm64-exceptions.txt missing;;
-  jni) run jni jni "" && { nm -D --defined-only $T/art/lib64/*.so | sed -n 's/.* T \(Java_\)/\1/p' > $O/exports.txt
+  jni) run jni jni "" && { nm -D --defined-only $T/art/lib64/*.so | sed -n 's/.* T \(Java_[^@]*\).*/\1/p' > $O/exports.txt
       gaps $O/jni.lines $D/jni-exceptions.txt @$O/exports.txt missing; }; grep '^NDKT native methods' $O/jni.lines >> $O/summary.txt;;
   services) run services services "" && gaps $O/services.lines $D/service-exceptions.txt no-manager no-service;;
   works) run works works "" && { works works
