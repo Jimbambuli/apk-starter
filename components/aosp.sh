@@ -41,7 +41,10 @@ build() {
   # only our own vendor/weg-c subdirs; others' subdirs stay
   local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rlc --delete $d $X/vendor/weg-c/$(basename $d)/; done
   take_slots 3
-  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
+  # FORCE_BUILD_LLVM_COMPONENTS: AOSP's switch for the host's LLVM and clang from their sources instead of the SDK's prebuilt ones, which need
+  # libncurses.so.5 (not on the build machine, not in the Flatpak runtime); llvm-rs-cc of CtsRenderscriptTestCases runs on them.
+  # Every m in this tree sets it (bau --cts too): another value makes Soong analyse everything again.
+  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
     && nice -n 19 ionice -c3 m -j12 $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
   local HX=$X/out/host/linux-x86 PO=$X/out/target/product/generic_x86_64 I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
