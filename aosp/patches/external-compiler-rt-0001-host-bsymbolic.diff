@@ -1,0 +1,14 @@
+--- a/Android.bp
++++ b/Android.bp
+@@ -404,6 +404,11 @@
+         android_x86_64: {
+             srcs: ["lib/builtins/ppc/floatditf.c"],
+         },
++        linux_glibc: {
++            // Weg C: calls inside it stay its own: the half-precision conversions of libgcc_s.so.1 (GCC 12: _Float16 in
++            // SSE registers), loaded before it, are not those its __gnu_h2f_ieee and __gnu_f2h_ieee take integers for
++            ldflags: ["-Wl,-Bsymbolic"],
++        },
+         windows: {
+             enabled: true,
+             // Only build enable_execute_stack.c on non-Windows hosts.
