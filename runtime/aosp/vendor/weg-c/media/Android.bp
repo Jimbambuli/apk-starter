@@ -15,6 +15,7 @@ cc_defaults {
         "-DDISABLE_AUDIO_SYSTEM_OFFLOAD",
         "-Wno-multichar",
         "-Wno-error",
+        "-DWEGC_HOST_MEDIA", // the hooks in AOSP's sources (patches frameworks-av-0002, frameworks-base-0020)
     ],
     include_dirs: [
         "frameworks/av/media/codec2/core/include",
@@ -254,62 +255,11 @@ cc_library_host_static {
     static_libs: ["libwegc_media_core"], // its generated headers
 }
 
-// mediaserver is in the process (Service.cpp), the extractors beside these libraries
-genrule {
-    name: "libwegc_media_service_srcs",
-    srcs: [
-        "av/media/libmedia/IMediaDeathNotifier.cpp",
-        "av/media/libmedia/mediametadataretriever.cpp",
-        "av/media/libstagefright/MediaCodecList.cpp",
-        "av/media/libstagefright/MediaExtractorFactory.cpp",
-    ],
-    out: [
-        "service/IMediaDeathNotifier.cpp",
-        "service/mediametadataretriever.cpp",
-        "service/MediaCodecList.cpp",
-        "service/MediaExtractorFactory.cpp",
-    ],
-    cmd: "for f in $(in); do sed -E -e 's/(sm->waitForService|defaultServiceManager\\(\\)->getService)\\(String16\\(\"media.player\"\\)\\)/wegcMediaService()/' " +
-        "-e 's|\"/apex/com.android.media/lib\"|\"/apex/com.android.art/lib\"|' " +
-        "-e 's/^ *return CreateFromService\\(source, mime\\);/LoadExtractors();&/' " +
-        "-e 's/^namespace android \\{/&\\nsp<IBinder> wegcMediaService();/' $$f > $(genDir)/service/$$(basename $$f); done",
-}
-
-// a camera MediaRecorder opens itself is an android.hardware.Camera of the process (RecorderCamera.cpp)
-genrule {
-    name: "libwegc_camera_source_srcs",
-    srcs: ["av/media/libstagefright/CameraSource.cpp"],
-    out: ["recorder/CameraSource.cpp"],
-    cmd: "sed -e 's/= Camera::connect(/= wegcConnectCamera(/' " +
-        "-e 's/^namespace android {/&\\nsp<Camera> wegcConnectCamera(int, int, const content::res::CameraCompatibilityInfo\\&, bool, const content::AttributionSourceState\\&);/' $(in) > $(out)",
-}
-
-// messages and metadata in parcels, as on a device
-genrule {
-    name: "libwegc_media_foundation_srcs",
-    srcs: [
-        "av/media/module/foundation/AMessage.cpp",
-        "av/media/module/foundation/AString.cpp",
-        "av/media/module/foundation/MetaData.cpp",
-        "av/media/module/foundation/MetaDataBase.cpp",
-    ],
-    out: [
-        "foundation/AMessage.cpp",
-        "foundation/AString.cpp",
-        "foundation/MetaData.cpp",
-        "foundation/MetaDataBase.cpp",
-    ],
-    cmd: "for f in $(in); do sed 's/defined(__ANDROID__)/1/' $$f > $(genDir)/foundation/$$(basename $$f); done",
-}
-
 cc_library_host_static {
     name: "libwegc_media_core",
     defaults: ["wegc_media_defaults"],
     srcs: [
         "av/media/libdatasource/*.cpp",
-        ":libwegc_media_foundation_srcs",
-        ":libwegc_media_service_srcs",
-        ":libwegc_camera_source_srcs",
         ":mediaextractorservice_aidl",
         ":libmedia_omx_aidl",
         "av/media/libmedia/*.cpp",
@@ -357,18 +307,9 @@ cc_library_host_static {
         "ogg/src/framing.c",
     ],
     exclude_srcs: [
-        "av/media/libstagefright/CameraSource.cpp",
         "av/media/libmedia/MidiIoWrapper.cpp",
-        "av/media/libmedia/IMediaDeathNotifier.cpp",
-        "av/media/libmedia/mediametadataretriever.cpp",
         "av/media/libmedia/mediaplayer.cpp",
-        "av/media/libstagefright/MediaCodecList.cpp",
-        "av/media/libstagefright/MediaExtractorFactory.cpp",
         "av/media/libstagefright/MediaSync.cpp",
-        "av/media/module/foundation/AMessage.cpp",
-        "av/media/module/foundation/AString.cpp",
-        "av/media/module/foundation/MetaData.cpp",
-        "av/media/module/foundation/MetaDataBase.cpp",
         "av/media/libstagefright/StagefrightMediaScanner.cpp",
     ],
     static_libs: ["libwegc_camera_client"], // its generated headers
@@ -416,30 +357,6 @@ cc_library_host_static {
     },
 }
 
-genrule {
-    name: "libwegc_media_jni_srcs",
-    srcs: [
-        "base/media/jni/android_media_MediaDataSource.cpp",
-        "base/media/jni/android_media_MediaHTTPConnection.cpp",
-        "base/media/jni/android_media_MediaRecorder.cpp",
-    ],
-    out: [
-        "jni/android_media_MediaDataSource.cpp",
-        "jni/android_media_MediaHTTPConnection.cpp",
-        "jni/android_media_MediaRecorder.cpp",
-    ],
-    cmd: "for f in $(in); do (echo '#include <jni.h>'; echo 'JNIEnv* wegcJniEnv(); // Jni.cpp'; sed 's/AndroidRuntime::getJNIEnv()/wegcJniEnv()/' $$f) > $(genDir)/jni/$$(basename $$f); done",
-}
-
-// the camera service through Java (its lookup there makes the process's provider known)
-genrule {
-    name: "libwegc_camera_ndk_srcs",
-    srcs: ["av/camera/ndk/impl/ACameraManager.cpp"],
-    out: ["camera/ACameraManager.cpp"],
-    cmd: "sed -e 's/sm->checkService(String16(kCameraServiceName))/wegcCameraService()/' " +
-        "-e 's/^namespace android {/&\\nsp<IBinder> wegcCameraService();/' $(in) > $(out)",
-}
-
 // libmediandk (without DRM: there is no plugin), libcamera2ndk and media_jni
 cc_library_host_static {
     name: "libwegc_media_api",
@@ -448,12 +365,13 @@ cc_library_host_static {
     srcs: [
         "av/camera/ndk/*.cpp",
         "av/camera/ndk/impl/*.cpp",
-        ":libwegc_camera_ndk_srcs",
         "av/media/ndk/*.cpp",
         "base/media/jni/android_media_CodecCapabilities.cpp",
         "base/media/jni/android_media_MediaCodec.cpp",
         "base/media/jni/android_media_MediaCodecList.cpp",
-        ":libwegc_media_jni_srcs",
+        "base/media/jni/android_media_MediaDataSource.cpp",
+        "base/media/jni/android_media_MediaHTTPConnection.cpp",
+        "base/media/jni/android_media_MediaRecorder.cpp",
         "base/media/jni/android_media_MediaExtractor.cpp",
         "base/media/jni/android_media_MediaMetadataRetriever.cpp",
         "base/media/jni/android_media_MediaMetricsJNI.cpp",
@@ -467,7 +385,6 @@ cc_library_host_static {
         "Service.cpp",
     ],
     exclude_srcs: [
-        "av/camera/ndk/impl/ACameraManager.cpp",
         "av/media/ndk/NdkImage.cpp", // in the host libandroid_runtime
         "av/media/ndk/NdkImageReader.cpp",
         "av/media/ndk/NdkMediaCrypto.cpp",

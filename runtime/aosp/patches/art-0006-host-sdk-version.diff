@@ -6,7 +6,7 @@ index 6c671da..4e285ee 100644
        active_transaction_(false),
        verify_(verifier::VerifyMode::kNone),
        target_sdk_version_(static_cast<uint32_t>(SdkVersion::kUnset)),
-+      // Weg C (host): there are no system properties yet; what depends on the Android version is as on 16 (writes to final fields)
++      // Weg C (host): system properties are those of the host libbase (SetProperty, vendor/weg-c/media/Jni.cpp); what depends on the Android version is as on 16 (writes to final fields)
        sdk_version_(
            android::base::GetUintProperty(
 -              "ro.build.version.sdk", static_cast<uint32_t>(SdkVersion::kUnset))),
