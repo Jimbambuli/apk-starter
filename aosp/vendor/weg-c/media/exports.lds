@@ -1,5 +1,7 @@
 {
     global:
+        ACamera*;
+        ACapture*;
         ACodec*;
         AMEDIA*;
         AMedia*;

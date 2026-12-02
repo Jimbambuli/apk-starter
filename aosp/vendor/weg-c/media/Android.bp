@@ -431,12 +431,24 @@ genrule {
     cmd: "for f in $(in); do (echo '#include <jni.h>'; echo 'JNIEnv* wegcJniEnv(); // Jni.cpp'; sed 's/AndroidRuntime::getJNIEnv()/wegcJniEnv()/' $$f) > $(genDir)/jni/$$(basename $$f); done",
 }
 
-// libmediandk (without DRM: there is no plugin) and media_jni
+// the camera service through Java (its lookup there makes the process's provider known)
+genrule {
+    name: "libwegc_camera_ndk_srcs",
+    srcs: ["av/camera/ndk/impl/ACameraManager.cpp"],
+    out: ["camera/ACameraManager.cpp"],
+    cmd: "sed -e 's/sm->checkService(String16(kCameraServiceName))/wegcCameraService()/' " +
+        "-e 's/^namespace android {/&\\nsp<IBinder> wegcCameraService();/' $(in) > $(out)",
+}
+
+// libmediandk (without DRM: there is no plugin), libcamera2ndk and media_jni
 cc_library_host_static {
     name: "libwegc_media_api",
     defaults: ["wegc_media_defaults"],
     cflags: ["-DEXPORT=__attribute__((visibility(\"default\")))"],
     srcs: [
+        "av/camera/ndk/*.cpp",
+        "av/camera/ndk/impl/*.cpp",
+        ":libwegc_camera_ndk_srcs",
         "av/media/ndk/*.cpp",
         "base/media/jni/android_media_CodecCapabilities.cpp",
         "base/media/jni/android_media_MediaCodec.cpp",
@@ -455,14 +467,22 @@ cc_library_host_static {
         "Service.cpp",
     ],
     exclude_srcs: [
+        "av/camera/ndk/impl/ACameraManager.cpp",
         "av/media/ndk/NdkImage.cpp", // in the host libandroid_runtime
         "av/media/ndk/NdkImageReader.cpp",
         "av/media/ndk/NdkMediaCrypto.cpp",
         "av/media/ndk/NdkMediaDrm.cpp",
     ],
-    include_dirs: ["frameworks/base/media/jni"],
+    include_dirs: [
+        "frameworks/av/camera/ndk",
+        "frameworks/av/camera/ndk/impl",
+        "frameworks/av/camera/ndk/include",
+        "frameworks/base/media/jni",
+        "system/media/private/camera/include",
+    ],
     local_include_dirs: ["base/media/jni"],
     static_libs: [ // their generated headers
+        "android.companion.virtual.virtualdevice_aidl-cpp",
         "android.hardware.drm-V2-ndk",
         "android.hardware.tv.tuner-V3-ndk",
         "libwegc_camera_client",
@@ -484,6 +504,7 @@ cc_library_host_shared {
         "libwegc_codec2",
         "libwegc_codecs",
         "libwegc_renderfright",
+        "android.companion.virtual.virtualdevice_aidl-cpp",
         "aconfig_mediacodec_flags_c_lib_wegc",
         "android.hardware.cas@1.0",
         "android.hardware.cas.native@1.0",

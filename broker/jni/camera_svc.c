@@ -71,7 +71,7 @@ static void mdUpdate(JNIEnv *e, jclass c, jlong dst, jlong src) {
 static void mdWriteToParcel(JNIEnv *e, jclass c, jobject parcel, jlong p) {
     (void)c;
     jclass pc = (*e)->GetObjectClass(e, parcel);
-    jmethodID wi = (*e)->GetMethodID(e, pc, "writeInt", "(I)V"), wb = (*e)->GetMethodID(e, pc, "writeByteArray", "([B)V");
+    jmethodID wi = (*e)->GetMethodID(e, pc, "writeInt", "(I)V"), wb = (*e)->GetMethodID(e, pc, "writeBlob", "([B)V");
     struct md *m = MD(p);
     if (!m || !m->b) { (*e)->CallVoidMethod(e, parcel, wi, 0); return; }
     camera_metadata_t *compact = copy_camera_metadata(malloc(get_camera_metadata_compact_size(m->b)),
@@ -80,18 +80,19 @@ static void mdWriteToParcel(JNIEnv *e, jclass c, jobject parcel, jlong p) {
     jbyteArray a = (*e)->NewByteArray(e, (jsize)(size + al));
     (*e)->SetByteArrayRegion(e, a, 0, (jsize)size, (const jbyte *)compact);
     free(compact);
-    (*e)->CallVoidMethod(e, parcel, wi, (jint)(size + al));
-    (*e)->CallVoidMethod(e, parcel, wb, a);
+    (*e)->CallVoidMethod(e, parcel, wb, a);   /* as CameraMetadata::writeToParcel: its size, the blob */
     (*e)->CallVoidMethod(e, parcel, wi, 0);   /* offset of the metadata in the blob */
 }
 static void mdReadFromParcel(JNIEnv *e, jclass c, jobject parcel, jlong p) {
     (void)c;
     jclass pc = (*e)->GetObjectClass(e, parcel);
-    jmethodID ri = (*e)->GetMethodID(e, pc, "readInt", "()I"), rb = (*e)->GetMethodID(e, pc, "createByteArray", "()[B");
+    jmethodID ri = (*e)->GetMethodID(e, pc, "readInt", "()I"), rb = (*e)->GetMethodID(e, pc, "readBlob", "()[B");
+    jmethodID dp = (*e)->GetMethodID(e, pc, "dataPosition", "()I"), sdp = (*e)->GetMethodID(e, pc, "setDataPosition", "(I)V");
     struct md *m = MD(p);
-    jint size = (*e)->CallIntMethod(e, parcel, ri);
+    jint at = (*e)->CallIntMethod(e, parcel, dp), size = (*e)->CallIntMethod(e, parcel, ri);
     if (m->b) { free_camera_metadata(m->b); m->b = NULL; }
     if (size == 0) return;
+    (*e)->CallVoidMethod(e, parcel, sdp, at);   /* the size is the blob's (CameraMetadata::readFromParcel) */
     jbyteArray a = (*e)->CallObjectMethod(e, parcel, rb);
     jint off = (*e)->CallIntMethod(e, parcel, ri);
     if (!a || off < 0 || off >= (*e)->GetArrayLength(e, a)) { throw_(e, "java/lang/IllegalArgumentException", "Failed to read metadata from parcel"); return; }

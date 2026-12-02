@@ -12,6 +12,7 @@
 #include <android/api-level.h>
 typedef unsigned int uint_t;
 #ifdef __cplusplus
+extern "C" int android_get_application_target_sdk_version();   // Jni.cpp
 #include "wegc_host_libc.h"
 #include <string.h>
 #include <strings.h>
