@@ -85,7 +85,7 @@ static void shaper_free(Shapers *s) {
 /* ---- speed and pitch ---- */
 typedef struct { float speed, pitch; jint stretch, fallback; sonicStream s; int64_t in; } Speed;   /* in: frames of the app since start/flush */
 #define SPEED_DEFAULT (Speed){.speed = 1, .pitch = 1, .fallback = 2 /* AUDIO_FALLBACK_MODE_FAIL */}
-enum { PP_FALLBACK = 1, PP_STRETCH = 2, PP_PITCH = 4, PP_SPEED = 8 };   /* PlaybackParams.SET_* */
+enum { PP_SPEED = 1, PP_PITCH = 2, PP_FALLBACK = 4, PP_STRETCH = 8 };   /* PlaybackParams.SET_* */
 static int32_t speed_is_one(const Speed *p) { return p->speed == 1 && p->pitch == 1; }
 static jfieldID pp_field(JNIEnv *e, jobject o, const char *n, const char *sig) { return (*e)->GetFieldID(e, (*e)->GetObjectClass(e, o), n, sig); }
 /* what is set in params over *p; 0: out of range (isAudioPlaybackRateValid) */
