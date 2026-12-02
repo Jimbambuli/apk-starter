@@ -178,8 +178,16 @@ int ASensor_getReportingMode(ASensor const *s) { return s ? s->flags >> 1 & 7 : 
 _Bool ASensor_isWakeUpSensor(ASensor const *s) { return s && (s->flags & 1); }
 int ASensor_getHandle(ASensor const *s) { return s ? s->handle : -1; }
 
-/* ---- android/multinetwork.h (libandroid): AOSP's net.c on netd_shim.c ---- */
-
+/* ---- android/multinetwork.h (libandroid): AOSP's net.c on netd_shim.c (aosp/vendor/weg-c/net) ----
+ * bionic's resolver of libc_bio for android_getaddrinfofornetwork (bionic's struct addrinfo, which the caller frees with
+ * bionic's freeaddrinfo) */
+#include <netdb.h>
+int bionic_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
+int android_getaddrinfofornet(const char *node, const char *service, const struct addrinfo *hints, unsigned netid, unsigned mark, struct addrinfo **res)
+{
+	(void)netid; (void)mark;
+	return bionic_getaddrinfo(node, service, hints, res);
+}
 
 /* ---- android/storage_manager.h (libandroid) ----
  * OBB files are mounted by vold through StorageManagerService, which is not here: as a device on which the mount fails, each

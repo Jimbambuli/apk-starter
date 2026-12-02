@@ -73,11 +73,3 @@ int resNetworkResult(int fd, int *rcode, uint8_t *answer, size_t anslen)
 void resNetworkCancel(int fd) { close(fd); }
 int tagSocket(int fd, uint32_t tag, uid_t uid) { (void)fd; (void)tag; (void)uid; return 0; }
 int untagSocket(int fd) { (void)fd; return 0; }
-
-/* bionic's resolver of libc_bio (bionic's struct addrinfo, which the caller frees with bionic's freeaddrinfo) */
-int bionic_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res);
-int android_getaddrinfofornet(const char *node, const char *service, const struct addrinfo *hints, unsigned netid, unsigned mark, struct addrinfo **res)
-{
-	(void)netid; (void)mark;
-	return bionic_getaddrinfo(node, service, hints, res);
-}

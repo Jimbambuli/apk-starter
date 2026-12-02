@@ -189,8 +189,8 @@ fi
 if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; exec {TL}>$C/aosp-tree.lock; flock $TL; take_slots 3
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache && source build/envsetup.sh > /dev/null && lunch aosp_x86_64-bp4a-userdebug > /dev/null \
-    && nice -n 19 ionice -c3 m -j12 $(grep -o '^Cts[A-Za-z]*' $R/data/cts.txt | sort -u)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
-  for a in $(grep -o '^Cts[A-Za-z]*' $R/data/cts.txt | sort -u); do
+    && nice -n 19 ionice -c3 m -j12 $(grep -o '^Cts[A-Za-z0-9]*' $R/data/cts.txt | sort -u)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
+  for a in $(grep -o '^Cts[A-Za-z0-9]*' $R/data/cts.txt | sort -u); do
     cp $X/out/target/product/generic_x86_64/testcases/$a/x86_64/$a.apk $LOGD/cts-apk/
   done
   # the media files of the packages: where their DynamicConfig.xml says, fetched once

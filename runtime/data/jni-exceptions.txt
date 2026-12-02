@@ -46,13 +46,11 @@ missing android.media.tv.tuner.filter.MediaEvent: nativeFinalize nativeGetAudioH
 missing android.media.tv.tuner.filter.SharedFilter: nativeFlushSharedFilter nativeSharedClose nativeSharedRead nativeStartSharedFilter nativeStopSharedFilter
 missing android.media.tv.tuner.filter.TimeFilter: nativeClearTimestamp nativeClose nativeGetSourceTime nativeGetTimestamp nativeSetTimestamp
 
-[PDF editing and rendering of the PDF module (pdfium), not built; PdfDocument is there]
-missing android.graphics.pdf.PdfDocumentProxy: addPageAnnotation addPageObject clickOnPage cloneWithoutSecurity createFromFd destroy getFormType getFormWidgetInfo getFormWidgetInfos getPageAltText getPageAnnotations getPageGotoLinks getPageHeight getPageLinks getPageObjects getPageText getPageWidth getTopPageObjectAtPosition isPdfLinearized releasePage removePageAnnotation removePageObject render retainPage saveToFd scaleForPrinting searchPageText selectPageText setFormFieldSelectedIndices setFormFieldText updatePageAnnotation updatePageObject
+[PdfEditor (hidden, the print spooler's): not built; PdfRenderer (pdfium) and PdfDocument are there]
 missing android.graphics.pdf.PdfEditor: nativeClose nativeGetPageCount nativeGetPageCropBox nativeGetPageMediaBox nativeGetPageSize nativeOpen nativeRemovePage nativeScaleForPrinting nativeSetPageCropBox nativeSetPageMediaBox nativeSetTransformAndClip nativeWrite
 
-[GIF decoder behind Movie, graphics statistics of the system: not built]
+[graphics statistics of the system: not built]
 missing android.graphics.GraphicsStatsService: nAddToDump nCreateDump nFinishDump nFinishDumpInMemory nGetAshmemSize nSaveBuffer nativeDestructor nativeInit
-missing android.graphics.Movie: decodeByteArray duration height isOpaque nDraw nativeDecodeAsset nativeDecodeStream nativeDestructor setTime width
 missing android.graphics.Paint: nGetRunCharacterAdvance
 
 [RenderScript: deprecated, not built]
@@ -71,7 +69,7 @@ missing android.filterfw.core.VertexFrame: getNativeVboId nativeAllocate nativeD
 missing android.hardware.camera2.DngCreator: nativeClassInit nativeDestroy nativeInit nativeSetDescription nativeSetGpsTags nativeSetOrientation nativeSetThumbnail nativeWriteImage nativeWriteInputStream
 missing android.hardware.camera2.impl.CameraExtensionJpegProcessor: compressJpegFromYUV420pNative
 
-[USB, MTP, HIDL: no service (USB through the broker later)]
+[USB connections and MTP: no device is opened here (no permission is granted; the Flatpak has no device nodes); HIDL: not built (only MediaCas reaches it)]
 missing android.hardware.usb.UsbDevice: native_get_device_id native_get_device_name
 missing android.hardware.usb.UsbDeviceConnection: native_bulk_request native_claim_interface native_close native_control_request native_get_desc native_get_fd native_get_serial native_open native_release_interface native_request_wait native_reset_device native_set_configuration native_set_interface
 missing android.hardware.usb.UsbRequest: native_cancel native_close native_dequeue_array native_dequeue_direct native_init native_queue native_queue_array native_queue_direct
@@ -94,8 +92,6 @@ missing android.app.backup.FileBackupHelperBase: ctor dtor performBackup_native 
 missing android.app.backup.FullBackup: backupToTar
 
 [connectivity module: network stack of the system, HTTP engine (Cronet), NSD]
-missing android.net.NetworkUtils: attachDropAllBPFFilter bindProcessToNetworkForHostResolution bindProcessToNetworkHandle bindSocketToNetworkHandle detachBPFFilter getDnsNetwork getSocketCookie getTcpRepairWindow isKernel64Bit isKernelX86 resNetworkCancel resNetworkQuery resNetworkResult resNetworkSend setsockoptBytes
-missing android.net.TrafficStats: native_tagSocketFd native_untagSocketFd
 missing android.net.connectivity.J.N: M00zN9h9 M0dSdOEw M0flZQsx M10BXcwi_ForTesting M19ulJHr M1BeiK0T M25V0rgQ M2KdtUrg M2Uq19aD M3Bg19vp_ForTesting M3E_y9Z0 M41oo8U_ M4CBnF70 M4XZFCk3 M4b2KkIz M55h15uq M58U6lZz M5Cerkpl M5ID1qiR M6pkUhIH M8G$3n3H M8UjeT55 M8maPXkg M8oCuMGH M9MfP_AJ MA$0Atjo MAEQJXoB_ForTesting MB198bG8 MCGdxnWU MD4WgWjP MEUFDkLn MEqw2S0B MEvjgs$z_ForTesting MFGBnxaV MG7Fp_PX_ForTesting MH9vZUui_ForTesting MHuj_tLF MI7UuZsh MIfgpQvX MJvw9Zwk MJy$IQFE MJyiCQCu MK_AUy1k_ForTesting MK_v14VX_ForTesting MKu5opmB_ForTesting MKvWH5iI MM9GSMn8 MMXDXWdW MMZmegZ6 MMe9mIyq MMi3i5BF MNERj65O MNKGeq4d MNSGavI5 MO6T8T2b MOFU0znc MPWvQRWC MPiiSiez MQ6A3Yuy_ForTesting MQjWFQBa MQvsrB2i MQxqWopQ MR6yK_wY MRGgm0Xm MRxvUykw MSA5B7ai MSjljk0f MSplFy9$ MT5tbLSv MUwg0ylJ MVbDDTbK MWQIBkUV MWTaR$k2 MW_d8G9n MWihnjab MXRoygkr MXUVvXga MXovmqyB MYRqQsc8 MYiWO19g MYouFkpm MYt28aIK MZQha2qJ MZfdBYbM M_DzpvzS M_Z7ceOr M_oXU5o3 MaCWqii6_ForTesting MaQDSkvN Ma_PfM1B_ForTesting MbUU7LW2 MbvuHUnn Mc9lzSch MdJIXtYk MdNofz7Z MdZpiqDR MdiVY7jZ MdjgNOi3 MdtDn8B1 MeTMqUQM MeY5ulzW MeYEuvyU MeuypufV MfKLon3Z MfLE3FDi MfPu4ddG Mfotd4Ob Mfrpejoi MgDR$ZqU Mg_bd8Ro_ForTesting Mh7vu_jl Mh_G3Lf_ Mhdyh0WN MhjkgOpF MiZ3fGIS Mii781MA Mj6B5jcc_ForTesting MjPnG3OS MjZZaeHU MjllYAze MjziZhxX Ml$I$FoI MlRxL19I MmH1F_vE MmcHPrML MmdqE1Yd Mn$QKtpN MnF7sFsa MnOihyIl MnbMPIwt MnsLrJNb Mo_Vqdle MouNn1zW Mp2IXjpG_ForTesting MpKDqvJc Mp_Bf7qr MpnFUGkW Mpv4ixjM MqtHu5YI MrLIIZN_ Ms$kNROT_ForTesting MsBGsdrx MtMMqY08 MuJ4GoFy Mu_vv8fI MubkdyjU MueIX796 MvkDa5Md_ForTesting MvrncgGn Mvs8D0NM Mw8upc4T MwRfj_b9 Mx6Z5XzS MxPcGW8_ Mxmj6HmS MzCImUcu MzWzwuwB MzjkTAnn
 missing android.net.connectivity.com.android.net.module.util.BpfBitmap: nativeGet nativeSet
 missing android.net.connectivity.com.android.net.module.util.BpfMap: nativeBpfFdGet nativeDeleteMapEntry nativeFindMapEntry nativeGetNextMapKey nativeSynchronizeKernelRCU nativeWriteToMapEntry

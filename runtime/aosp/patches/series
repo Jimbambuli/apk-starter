@@ -36,3 +36,7 @@ system/core system-core-0003-host-libsync-grallocusage.diff
 hardware/interfaces hardware-interfaces-0001-host-gralloc.diff
 external/skia external-skia-0004-host-ahardwarebuffer-surfaces.diff
 frameworks/av frameworks-av-0001-host-image-reader.diff
+external/pdfium external-pdfium-0001-host-pdfclient.diff
+libcore libcore-0001-host-numeric-ipv4-as-bionic.diff
+frameworks/base frameworks-base-0016-host-movie-animated-images.diff
+external/giflib external-giflib-0001-host.diff

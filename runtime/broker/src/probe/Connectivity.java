@@ -26,8 +26,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
- * ConnectivityService ("connectivity") with the host's network as its only network (HostNetwork: NetworkManager or the
- * portal). Like ConnectivityService: a network gets a new netId (from 100) each time it comes up or the primary
+ * ConnectivityService ("connectivity") with the host's network as its only network (HostNetwork: NetworkManager or
+ * the kernel's). Like ConnectivityService: a network gets a new netId (from 100) each time it comes up or the primary
  * connection changes; capabilities follow NetworkManager (transport, VALIDATED from its connectivity check, NOT_METERED,
  * CAPTIVE_PORTAL); NetworkRequests are matched with canBeSatisfiedBy, default-network callbacks follow the default
  * network; callbacks are Messages to the request's Messenger as in callCallbackForRequest (bundle: NetworkRequest,
