@@ -1,0 +1,68 @@
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -280,7 +280,14 @@
+ 
+ status_t RpcSession::sendDecStrong(const BpBinder* binder) {
+     // target is 0 because this is used to free BpBinder objects
+-    return sendDecStrongToTarget(binder->getPrivateAccessor().rpcAddress(), 0 /*target*/);
++    ExclusiveConnection connection;
++    status_t status = ExclusiveConnection::find(sp<RpcSession>::fromExisting(this),
++                                                ConnectionUse::CLIENT_REFCOUNT, &connection);
++    if (status != OK) return status;
++    // only while the address is still this proxy's (see RpcState::onBinderEntering)
++    return state()->sendDecStrongToTarget(connection.get(), sp<RpcSession>::fromExisting(this),
++                                          binder->getPrivateAccessor().rpcAddress(), 0 /*target*/,
++                                          binder);
+ }
+ 
+ status_t RpcSession::sendDecStrongToTarget(uint64_t address, size_t target) {
+diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
+--- a/libs/binder/RpcState.cpp
++++ b/libs/binder/RpcState.cpp
+@@ -340,6 +340,15 @@
+     if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
+         *out = it->second.binder.promote();
+ 
++        // A proxy whose last strong ref just went (its dec strong is still to come): a new proxy
++        // for the address, as ProcessState::getStrongProxyForHandle does for a kernel handle. The
++        // node's refcounts go on with the new proxy; the old one's dec strong leaves them alone.
++        const bool ours = ((addr.options & RPC_WIRE_ADDRESS_OPTION_FOR_SERVER) != 0) ==
++                (session->server() != nullptr);
++        if (*out == nullptr && !ours) {
++            it->second.binder = *out = BpBinder::PrivateAccessor::create(session, it->first);
++        }
++
+         // implicitly have strong RPC refcount, since we received this binder
+         it->second.timesRecd++;
+         return OK;
+@@ -1017,7 +1026,7 @@
+ 
+ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
+                                          const sp<RpcSession>& session, uint64_t addr,
+-                                         size_t target) {
++                                         size_t target, const IBinder* proxy) {
+     RpcDecStrong body = {
+             .address = RpcWireAddress::fromRaw(addr),
+     };
+@@ -1028,6 +1037,8 @@
+         auto it = mNodeForAddress.find(addr);
+         LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
+                             "Sending dec strong on unknown address %" PRIu64, addr);
++        // a proxy that was replaced while it went (onBinderEntering): the refcounts are the new one's
++        if (proxy != nullptr && it->second.binder.unsafe_get() != proxy) return OK;
+ 
+         LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
+                             it->second.timesRecd, target);
+diff --git a/libs/binder/RpcState.h b/libs/binder/RpcState.h
+--- a/libs/binder/RpcState.h
++++ b/libs/binder/RpcState.h
+@@ -113,7 +113,7 @@
+      */
+     [[nodiscard]] status_t sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
+                                                  const sp<RpcSession>& session, uint64_t address,
+-                                                 size_t target);
++                                                 size_t target, const IBinder* proxy = nullptr);
+ 
+     /**
+      * Tells the peer that binder (a forwarder it may hold) is dead.
