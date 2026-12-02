@@ -208,7 +208,7 @@ final class Services {
         final java.util.Map<String, android.service.notification.StatusBarNotification> active = new java.util.LinkedHashMap<>();
         static Notifications INSTANCE;
         /** Text toasts of the system's (SystemUI's ToastUI on Android): there is no SystemUI here, so apps show text toasts
-         *  themselves (bindApplication disables CHANGE_TEXT_TOASTS_IN_THE_SYSTEM, see Am.DISABLED_COMPAT_CHANGES) and
+         *  themselves (bindApplication disables CHANGE_TEXT_TOASTS_IN_THE_SYSTEM, see Am.disabledCompatChanges) and
          *  come through enqueueToast. Should one arrive anyway: logged, the callback hears shown and hidden. */
         public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
                 int displayId, android.app.ITransientNotificationCallback cb) {
@@ -700,11 +700,34 @@ final class Services {
     }
 
     /**
-     * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges): a change is enabled unless it is
-     * gated by the target SDK of the caller; the gated ones known here are LocationManagerService's (@EnabledAfter R).
+     * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges), and the changes off for an app
+     * (bindApplication, Am): the build's compat changes (system/etc/compatconfig) as CompatChange.isEnabled decides
+     * them without overrides: off when disabled by default or gated by a target SDK above the app's.
      */
     static final class Compat extends com.android.internal.compat.IPlatformCompat.Stub {
-        static final java.util.Set<Long> AFTER_R = java.util.Set.of(168936375L, 171317480L, 169887240L, 73144566L, 144027538L);
+        /** id -> the target SDK from which it is on (enableSinceTargetSdk; enableAfterTargetSdk + 1), MAX_VALUE: disabled */
+        private static java.util.Map<Long, Integer> gated;
+        static synchronized java.util.Map<Long, Integer> gated() {
+            if (gated != null) return gated;
+            java.util.Map<Long, Integer> m = new java.util.HashMap<>();
+            try (java.io.FileInputStream in = new java.io.FileInputStream("/system/etc/compatconfig/merged_compat_config.xml")) {
+                org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser();
+                x.setInput(in, null);
+                for (int e; (e = x.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ) {
+                    if (e != org.xmlpull.v1.XmlPullParser.START_TAG || !"compat-change".equals(x.getName())) continue;
+                    String since = x.getAttributeValue(null, "enableSinceTargetSdk"), after = x.getAttributeValue(null, "enableAfterTargetSdk");
+                    long id = Long.parseLong(x.getAttributeValue(null, "id"));
+                    if ("true".equals(x.getAttributeValue(null, "disabled"))) m.put(id, Integer.MAX_VALUE);
+                    else if (since != null) m.put(id, Integer.parseInt(since));
+                    else if (after != null) m.put(id, Integer.parseInt(after) + 1);
+                }
+            } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) { throw new RuntimeException(e); }
+            return gated = m;
+        }
+        /** the changes off for an app with this target SDK (CompatConfig.getDisabledChanges) */
+        static long[] disabled(int targetSdk) {
+            return gated().keySet().stream().filter(id -> !enabled(id, targetSdk)).mapToLong(Long::longValue).sorted().toArray();
+        }
         Compat() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -713,8 +736,10 @@ final class Services {
             if (Am.checkComponentPermission(android.Manifest.permission.LOG_COMPAT_CHANGE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) throw new SecurityException("Access denied, requires: android.permission.LOG_COMPAT_CHANGE");
         }
-        static final long REMOVE_ANDROID_TEST_BASE = 133396946L;   // @EnabledAfter(Q), AndroidTestBaseUpdater
-        static boolean enabled(long id, int targetSdk) { return id == REMOVE_ANDROID_TEST_BASE ? targetSdk > android.os.Build.VERSION_CODES.Q : !AFTER_R.contains(id) || targetSdk > android.os.Build.VERSION_CODES.R; }
+        static boolean enabled(long id, int targetSdk) {
+            Integer since = gated().get(id);   // AndroidBuildClassifier.platformTargetSdk: this release's
+            return since == null || since != Integer.MAX_VALUE && Math.min(targetSdk, android.os.Build.VERSION.SDK_INT) >= since;
+        }
         @Override public boolean isChangeEnabledByUid(long id, int uid) {
             enforce();
             Pm.Pkg k = Broker.pm.forUid(uid);

@@ -288,3 +288,6 @@
     _ZT*N7android8hardware8graphics11bufferqueue4V1_05utils24H2B*;
     androidCreateRawThreadEtc;
     androidSetCreateThreadFunc;
+    # Weg C: librs_jni (RenderScript: A3D files from assets)
+    _ZN7android25AssetManagerForJavaObject*;
+    _ZNK7android13AssetManager24Open*;
