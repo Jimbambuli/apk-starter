@@ -25,8 +25,12 @@ extern int register_android_media_MediaExtractor(JNIEnv* env);
 extern int register_android_media_MediaHTTPConnection(JNIEnv* env);
 extern int register_android_media_MediaMetadataRetriever(JNIEnv* env);
 extern int register_android_media_MediaMuxer(JNIEnv* env);
+extern int register_android_media_MediaProfiles(JNIEnv* env);
+extern int register_android_media_MediaRecorder(JNIEnv* env);
 
 namespace android {
+
+void wegcRecorderCamera(JNIEnv* env);   // RecorderCamera.cpp
 
 // no DRM plugin, no CAS: no such object exists
 sp<ICrypto> JCrypto::GetCrypto(JNIEnv*, jobject) { return nullptr; }
@@ -51,6 +55,11 @@ extern "C" int android_get_application_target_sdk_version() {
         return env->CallIntMethod(r, env->GetMethodID(c, "getTargetSdkVersion", "()I"));
     }();
     return version;
+}
+// RTP output only
+extern "C" int android_setsocknetwork(uint64_t, int) {
+    errno = ENONET;
+    return -1;
 }
 extern "C" int set_sched_policy(pid_t, SchedPolicy) { return 0; }
 
@@ -98,6 +107,7 @@ __attribute__((constructor)) static void properties() {
     androidSetCreateThreadFunc(javaCreateThread);
     SetProperty("media.stagefright.extractremote", "false");   // extractors in the process
     SetProperty("media.metrics.enabled", "0");
+    SetProperty("media.settings.xml", "/system/etc/media_profiles.xml");
     SetProperty("media.c2.hal.selection", "aidl");   // Service.cpp
     SetProperty("ro.vendor.api_level", "202404");
     SetProperty("debug.stagefright.c2inputsurface", "-1");   // AidlGraphicBufferSource
@@ -113,6 +123,9 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     register_android_media_CodecCapabilities(env);
     register_android_media_MediaExtractor(env);
     register_android_media_MediaMuxer(env);
+    register_android_media_MediaProfiles(env);
+    register_android_media_MediaRecorder(env);
+    android::wegcRecorderCamera(env);
     register_android_media_MediaMetadataRetriever(env);
     register_android_media_MediaHTTPConnection(env);
     return JNI_VERSION_1_6;

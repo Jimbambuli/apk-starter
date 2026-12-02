@@ -4,17 +4,17 @@
  * hung the video unit of a Radeon (radeonsi, VCN 4); in processes of their own they did not. Why is not known.
  *
  * Between them: a SOCK_SEQPACKET socket, one vaenc_msg a message, and a sealed memfd with one picture (NV12) and room for the
- * packets of a request. The app asks (OPEN with the memfd, FRAME, DRAIN, FLUSH), the helper answers with PACKETs, then DONE.
+ * packets of a request. The app asks (OPEN with the memfd, FRAME, DRAIN, FLUSH, BITRATE), the helper answers with PACKETs, then DONE.
  */
 #pragma once
 #include <stdint.h>
 
-enum { VAENC_OPEN = 1, VAENC_FRAME, VAENC_DRAIN, VAENC_FLUSH, VAENC_PACKET = 16, VAENC_DONE };
+enum { VAENC_OPEN = 1, VAENC_FRAME, VAENC_DRAIN, VAENC_FLUSH, VAENC_BITRATE, VAENC_PACKET = 16, VAENC_DONE };
 enum { VAENC_KEY = 1, VAENC_CONFIG = 2 };   /* flags of PACKET (as WEGC_CODEC_*); FRAME: VAENC_KEY asks for a key picture */
 #define VAENC_MAX 8192                      /* width, height */
 
 typedef struct vaenc_config {
-    int32_t hevc, width, height, bitrate, fps_milli, gop, profile /* of FFmpeg */, cbr;
+    int32_t hevc, width, height, bitrate, fps_milli, gop, profile /* of FFmpeg */, level /* of H.264, 0: automatic */, cbr;
     int32_t color_range, color_primaries, color_transfer, color_matrix;   /* FFmpeg's numbers */
 } vaenc_config;
 typedef struct vaenc_msg {
@@ -23,7 +23,7 @@ typedef struct vaenc_msg {
     int32_t status;          /* DONE */
     int64_t tag;             /* FRAME, PACKET */
     int64_t time_us;         /* FRAME */
-    vaenc_config c;          /* OPEN */
+    vaenc_config c;          /* OPEN; BITRATE: its bitrate */
 } vaenc_msg;
 
 /* the memfd: the picture, then the packets (FFmpeg's bound of one, rounded up) */
@@ -40,4 +40,5 @@ uint8_t *vaenc_picture(vaenc *v);                                     /* the nex
 int32_t vaenc_frame(vaenc *v, int64_t tag, int64_t time_us, int32_t key);
 int32_t vaenc_drain(vaenc *v);   /* end of the stream; what follows begins another */
 int32_t vaenc_flush(vaenc *v);
+int32_t vaenc_bitrate(vaenc *v, int32_t bitrate);   /* from the next picture on */
 void vaenc_close(vaenc *v);

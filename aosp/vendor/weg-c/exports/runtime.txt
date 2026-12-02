@@ -271,6 +271,7 @@
     systemTime;
     _ZN7android*mapPublicFormat*;
     _ZN7android*android_view_Surface_get*;
+    _ZN7android*android_view_Surface_createFromSurface*;
     _ZN7android*createJavaParcelObject*;
     _ZN7android*parcelForJavaObject*;
     _ZN7android8String16*;

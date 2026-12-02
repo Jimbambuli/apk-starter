@@ -57,7 +57,7 @@ import java.util.function.Consumer;
  */
 final class WindowLayer {
     static final int DEFAULT_W = Integer.getInteger("wegc.task.w", 480), DEFAULT_H = Integer.getInteger("wegc.task.h", 640);
-    static final int TOPLEVEL = 1, POPUP = 2, LAYER = 3;
+    static final int TOPLEVEL = 1, POPUP = 2, LAYER = 3, VIRTUAL = 4;
     static final WindowLayout LAYOUT = new WindowLayout();
     static int nextId = 1;
     static android.os.Handler main;
@@ -99,7 +99,8 @@ final class WindowLayer {
         Rect bounds() { return new Rect(0, 0, pw(), ph()); }
         int pw() { return Math.round(lw * scale120 / 120f); }
         int ph() { return Math.round(lh * scale120 / 120f); }
-        int density() { return Math.round(160 * scale120 / 120f); }
+        VirtualDisplays.VDisplay display;   // its windows are on a virtual display: nothing of Wayland
+        int density() { return display != null ? display.dpi : Math.round(160 * scale120 / 120f); }
         int logical(int px) { return Math.round(px * 120f / scale120); }
     }
 
@@ -131,7 +132,7 @@ final class WindowLayer {
         int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
         Wnd(int id, IWindow c, ViewRootImpl v) { this.id = id; client = c; vri = v; }
-        String name() { return id + "(" + (role == TOPLEVEL ? "toplevel" : role == POPUP ? "popup" : "layer") + " type=" + attrs.type + " " + attrs.getTitle() + ")"; }
+        String name() { return id + "(" + (role == TOPLEVEL ? "toplevel" : role == POPUP ? "popup" : role == VIRTUAL ? "virtual" : "layer") + " type=" + attrs.type + " " + attrs.getTitle() + ")"; }
     }
 
     static final Map<IBinder, Wnd> byClient = new HashMap<>();
@@ -244,7 +245,16 @@ final class WindowLayer {
         Wnd w = new Wnd(kept != null ? kept.keptId : nextId++, c, vriOf(c));   // relaunched activity: same toplevel
         w.attrs.copyFrom(attrs);
         int t = attrs.type;
-        if (isSub(t)) {
+        VirtualDisplays.VDisplay vd = (Integer) a[3] != 0 ? VirtualDisplays.of((Integer) a[3]) : null;
+        if (vd == null && (Integer) a[3] != 0) return WindowManagerGlobal.ADD_INVALID_DISPLAY;
+        if (vd != null) {
+            w.task = vd.task; w.role = VIRTUAL;
+            if (isSub(t)) {
+                w.parent = byClient.get(attrs.token);
+                if (w.parent == null) return WindowManagerGlobal.ADD_BAD_SUBWINDOW_TOKEN;
+                if (res != null) res.frames.attachedFrame = new Rect(w.parent.frame);
+            }
+        } else if (isSub(t)) {
             Wnd p = byClient.get(attrs.token);
             if (p == null) { A3.log("WIN add type=" + t + ": parent token unknown -> ADD_BAD_SUBWINDOW_TOKEN"); return WindowManagerGlobal.ADD_BAD_SUBWINDOW_TOKEN; }
             w.parent = p; w.task = p.task; w.role = POPUP;
@@ -288,7 +298,9 @@ final class WindowLayer {
         }
         A3.log("WIN add " + w.name() + " flags=0x" + Integer.toHexString(attrs.flags) + " task " + w.task.id);
         BrokerWindows.report(w, false);
-        if (w.role == TOPLEVEL) {
+        if (w.role == VIRTUAL) {
+            w.created = true;
+        } else if (w.role == TOPLEVEL) {
             w.title = title(w);
             if (kept != null) {   // the desktop window stays; the new activity window takes over its surface
                 kept.keptId = 0; w.created = true;
@@ -437,6 +449,7 @@ final class WindowLayer {
 
     /** The window's layer on its wl_surface, once there are both. */
     static void bind(Wnd w) {
+        if (w.role == VIRTUAL) { VirtualDisplays.place(w); return; }
         if (w.sc == null || !w.created || w.bound) return;
         w.bound = Gpu.bind(w.sc, w.id, w.task.scale120);
     }
@@ -501,7 +514,7 @@ final class WindowLayer {
         Rect bounds = new Rect(0, 0, t.pw(), t.ph());
         InsetsState st = insets(t);
         ClientWindowFrames f = r.frames;
-        f.attachedFrame = w.role == POPUP ? new Rect(w.parent.frame) : null;
+        f.attachedFrame = isSub(w.attrs.type) ? new Rect(w.parent.frame) : null;
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
         LAYOUT.computeFrames(w.attrs, st, safe, bounds, WindowConfiguration.WINDOWING_MODE_FREEFORM,
                 w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), 1f, f);
@@ -528,6 +541,7 @@ final class WindowLayer {
     /** Creates or moves the Wayland surface of a window that became visible (toplevels exist from add on). */
     static void place(Wnd w) {
         Task t = w.task;
+        if (w.role == VIRTUAL) return;
         Rect in = w.attrs.surfaceInsets;   // the surface lies around the frame by these (WindowState.updateSurfacePosition): a shadow
         if (w.role == LAYER) {
             Wnd root = t.top().root;
@@ -586,6 +600,7 @@ final class WindowLayer {
     }
 
     static void hide(Wnd w) {
+        if (w.role == VIRTUAL) { if (w.sc != null) { VirtualDisplays.hide(w.sc); w.sc.release(); w.sc = null; } return; }
         if (w.role == TOPLEVEL || !w.created) return;
         undim(w);
         unbind(w);
@@ -637,6 +652,12 @@ final class WindowLayer {
         A3.log("WIN remove " + w.name() + " frames=" + w.frames);
         BrokerWindows.report(w, true);
         byId.remove(w.id);
+        if (w.role == VIRTUAL) {
+            hide(w);
+            if (w.input != null) w.input.dispose();
+            w.task.stack.remove(w);
+            return;
+        }
         undim(w);
         // an activity relaunched without its window (relaunch): the desktop window (task) stays for its next window
         boolean root = w == w.task.root, keep = root && w.task.keptId == w.id;

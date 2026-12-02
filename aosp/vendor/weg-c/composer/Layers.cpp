@@ -45,6 +45,7 @@ struct dma_buf_import_sync_file { __u32 flags; __s32 fd; };
 #define DMA_BUF_SYNC_WRITE (2 << 0)
 
 namespace android::wegc {
+static void showVirtualLocked();
 namespace {
 
 constexpr uint32_t kMaxAcquired = 2;   // as Composer::getMaxAcquiredBufferCount
@@ -128,6 +129,7 @@ struct Frame {
     std::shared_ptr<WlBuffer> wl;
     sp<GraphicBuffer> drawn;   // of a YUV buffer the compositor does not take
     bool released = false;
+    int32_t readers = 0;       // drawings of virtual displays
 };
 
 // the handle: its life is the layer's (with the parent's)
@@ -190,6 +192,15 @@ struct Window {
     std::vector<int32_t> stack;                // layers as they are stacked
 };
 
+// a virtual display: a layer and those below it, drawn into a Surface whenever they change
+struct Virtual {
+    wp<IBinder> handle;
+    sp<Surface> target;
+    int32_t width, height;
+    std::vector<Drawn> last;
+    bool drawing = false;
+};
+
 struct Pending {
     TransactionState state;
     nsecs_t queued;
@@ -207,6 +218,7 @@ struct Completion {
 std::mutex sMutex;
 std::map<int32_t, std::unique_ptr<Layer>> sLayers;
 std::map<int32_t, std::unique_ptr<Window>> sWindows;
+std::map<IBinder*, Virtual> sVirtual;
 std::map<sp<IBinder>, std::deque<Pending>> sPending;
 std::deque<Completion> sCompletions;
 std::vector<std::shared_ptr<Frame>> sGrave;   // the end of a buffer calls setTransactionState (libgui's BufferCache): not under sMutex
@@ -337,12 +349,12 @@ void sendRelease(const std::shared_ptr<Frame>& f) {
 // the frame is not the layer's any more: free as soon as the compositor does not read it
 void replace(Layer* l, std::shared_ptr<Frame>&& f) {
     if (!f) return;
-    if (f->wl && f->wl->busy) l->held.push_back(std::move(f));
+    if (f->readers || (f->wl && f->wl->busy)) l->held.push_back(std::move(f));
     else sendRelease(f);
 }
 void checkHeld(Layer* l) {
     std::erase_if(l->held, [](const std::shared_ptr<Frame>& f) {
-        if (f->wl->busy) return false;
+        if (f->readers || (f->wl && f->wl->busy)) return false;
         sendRelease(f);
         return true;
     });
@@ -1112,6 +1124,7 @@ void run() {
                 wl()->flush();
                 if (sDirty) next = 0;
             }
+            showVirtualLocked();
             for (auto& [id, layer] : sLayers) layer->latched = false;
             completeLocked(next);
             until = next == INT64_MAX ? -1 : next;
@@ -1446,6 +1459,84 @@ void removeWindowInfosListener(const sp<gui::IWindowInfosListener>& l) {
     std::erase_if(sWindowInfosListeners, [&](const auto& x) { return IInterface::asBinder(x) == IInterface::asBinder(l); });
 }
 
+// sMutex: what there is to draw of a layer and those below it, bottom to top; the size of the picture
+static bool listLocked(Layer* root, const gui::LayerCaptureArgs& args, std::vector<Drawn>& drawn, int32_t& width, int32_t& height, std::vector<std::shared_ptr<Frame>>* frames) {
+    const gui::CaptureArgs& a = args.captureArgs;
+    std::vector<Item> items;
+    Window* window = root->window;
+    Window none{};
+    root->window = &none;   // in its own coordinates
+    const bool hidden = root->hidden();
+    root->state.flags &= ~layer_state_t::eLayerHidden;
+    collect(root, ui::Transform(), FloatRect(), false, 1, items, 0);
+    root->window = window;
+    if (hidden) root->state.flags |= layer_state_t::eLayerHidden;
+    FloatRect crop(static_cast<float>(a.sourceCrop.left), static_cast<float>(a.sourceCrop.top), static_cast<float>(a.sourceCrop.right), static_cast<float>(a.sourceCrop.bottom));
+    if (crop.isEmpty()) {
+        const ui::Size b = bufferSize(root);
+        crop = b.width > 0 ? FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height))
+                : (root->state.what & layer_state_t::eCropChanged) ? root->state.crop : FloatRect();
+        if (crop.isEmpty())
+            for (const Item& i : items)
+                if (const ui::Size s = bufferSize(i.layer); s.width > 0) {
+                    FloatRect r = i.t.transform(FloatRect(0, 0, static_cast<float>(s.width), static_cast<float>(s.height)));
+                    if (i.clipped) r = r.intersect(i.clip);
+                    crop = crop.isEmpty() ? r : FloatRect(std::min(crop.left, r.left), std::min(crop.top, r.top), std::max(crop.right, r.right), std::max(crop.bottom, r.bottom));
+                }
+    }
+    const float kx = a.frameScaleX > 0 ? a.frameScaleX : 1, ky = a.frameScaleY > 0 ? a.frameScaleY : 1;
+    width = static_cast<int32_t>(std::lround(crop.getWidth() * kx));
+    height = static_cast<int32_t>(std::lround(crop.getHeight() * ky));
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return false;
+    auto out = [&](const FloatRect& r) { return FloatRect((r.left - crop.left) * kx, (r.top - crop.top) * ky, (r.right - crop.left) * kx, (r.bottom - crop.top) * ky); };
+    for (const Item& i : items) {
+        Layer* layer = i.layer;
+        if (args.childrenOnly && layer == root) continue;
+        if (std::any_of(a.excludeHandles.begin(), a.excludeHandles.end(), [&](const sp<IBinder>& h) { return h == layer->handle.promote(); })) continue;
+        const layer_state_t& s = layer->state;
+        Drawn d;
+        d.alpha = std::clamp(i.alpha, 0.f, 1.f);
+        d.clip = i.clipped ? out(i.clip) : FloatRect(0, 0, static_cast<float>(width), static_cast<float>(height));
+        FloatRect r;
+        if (layer->isEffect()) {
+            if (!(s.what & layer_state_t::eColorChanged) || s.color.r < 0 || !i.clipped) continue;
+            d.alpha *= s.what & layer_state_t::eAlphaChanged ? static_cast<float>(s.color.a) : 1.f;
+            d.r = s.color.r;
+            d.g = s.color.g;
+            d.b = s.color.b;
+            d.source = FloatRect(0, 0, 1, 1);
+            const FloatRect c = out(i.clip);
+            d.corner[0] = {c.left, c.top};
+            d.corner[1] = {c.right, c.top};
+            d.corner[2] = {c.left, c.bottom};
+            d.corner[3] = {c.right, c.bottom};
+            drawn.push_back(d);
+            continue;
+        }
+        const ui::Size size = bufferSize(layer);
+        if (!layer->frame || size.width <= 0) continue;
+        d.buffer = layer->frame->data->buffer;
+        d.fence = layer->frame->data->acquireFence;
+            if (frames) frames->push_back(layer->frame);
+        d.transform = s.bufferTransform & 7;
+        const PixelFormat f = d.buffer->getPixelFormat();
+        d.opaque = (s.flags & layer_state_t::eLayerOpaque) || f == PIXEL_FORMAT_RGBX_8888 || f == PIXEL_FORMAT_RGB_565;
+        const auto bw = static_cast<float>(d.buffer->getWidth()), bh = static_cast<float>(d.buffer->getHeight());
+        FloatRect c = s.bufferCrop.isEmpty() ? FloatRect(0, 0, bw, bh) : s.bufferCrop.toFloatRect().intersect(FloatRect(0, 0, bw, bh));
+        d.source = FloatRect(c.left / bw, c.top / bh, c.right / bw, c.bottom / bh);
+        const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
+        const vec2 corners[4] = {{0, 0}, {w, 0}, {0, h}, {w, h}};
+        for (int k = 0; k < 4; k++) {
+            const vec2 q = i.t.transform(corners[k]);
+            d.corner[k] = {(q.x - crop.left) * kx, (q.y - crop.top) * ky};
+        }
+        r = FloatRect(d.corner[0].x, d.corner[0].y, d.corner[3].x, d.corner[3].y);
+        d.filter = std::abs(r.getWidth() - c.getWidth()) > .5f || std::abs(r.getHeight() - c.getHeight()) > .5f;
+        drawn.push_back(d);
+    }
+    return true;
+}
+
 binder::Status captureLayers(const gui::LayerCaptureArgs& args, const sp<gui::IScreenCaptureListener>& listener) {
     if (!args.layerHandle || !listener) return binder::Status::fromStatusT(BAD_VALUE);
     if (!args.layerHandle->localBinder())
@@ -1459,78 +1550,7 @@ binder::Status captureLayers(const gui::LayerCaptureArgs& args, const sp<gui::IS
         std::lock_guard l(sMutex);
         Layer* root = layerOf(args.layerHandle);
         if (!root) return binder::Status::fromStatusT(NAME_NOT_FOUND);
-        const gui::CaptureArgs& a = args.captureArgs;
-        std::vector<Item> items;
-        Window* window = root->window;
-        Window none{};
-        root->window = &none;   // in its own coordinates
-        const bool hidden = root->hidden();
-        root->state.flags &= ~layer_state_t::eLayerHidden;
-        collect(root, ui::Transform(), FloatRect(), false, 1, items, 0);
-        root->window = window;
-        if (hidden) root->state.flags |= layer_state_t::eLayerHidden;
-        FloatRect crop(static_cast<float>(a.sourceCrop.left), static_cast<float>(a.sourceCrop.top), static_cast<float>(a.sourceCrop.right), static_cast<float>(a.sourceCrop.bottom));
-        if (crop.isEmpty()) {
-            const ui::Size b = bufferSize(root);
-            crop = b.width > 0 ? FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height))
-                    : (root->state.what & layer_state_t::eCropChanged) ? root->state.crop : FloatRect();
-            if (crop.isEmpty())
-                for (const Item& i : items)
-                    if (const ui::Size s = bufferSize(i.layer); s.width > 0) {
-                        FloatRect r = i.t.transform(FloatRect(0, 0, static_cast<float>(s.width), static_cast<float>(s.height)));
-                        if (i.clipped) r = r.intersect(i.clip);
-                        crop = crop.isEmpty() ? r : FloatRect(std::min(crop.left, r.left), std::min(crop.top, r.top), std::max(crop.right, r.right), std::max(crop.bottom, r.bottom));
-                    }
-        }
-        const float kx = a.frameScaleX > 0 ? a.frameScaleX : 1, ky = a.frameScaleY > 0 ? a.frameScaleY : 1;
-        width = static_cast<int32_t>(std::lround(crop.getWidth() * kx));
-        height = static_cast<int32_t>(std::lround(crop.getHeight() * ky));
-        if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return binder::Status::fromStatusT(BAD_VALUE);
-        auto out = [&](const FloatRect& r) { return FloatRect((r.left - crop.left) * kx, (r.top - crop.top) * ky, (r.right - crop.left) * kx, (r.bottom - crop.top) * ky); };
-        for (const Item& i : items) {
-            Layer* layer = i.layer;
-            if (args.childrenOnly && layer == root) continue;
-            if (std::any_of(a.excludeHandles.begin(), a.excludeHandles.end(), [&](const sp<IBinder>& h) { return h == layer->handle.promote(); })) continue;
-            const layer_state_t& s = layer->state;
-            Drawn d;
-            d.alpha = std::clamp(i.alpha, 0.f, 1.f);
-            d.clip = i.clipped ? out(i.clip) : FloatRect(0, 0, static_cast<float>(width), static_cast<float>(height));
-            FloatRect r;
-            if (layer->isEffect()) {
-                if (!(s.what & layer_state_t::eColorChanged) || s.color.r < 0 || !i.clipped) continue;
-                d.alpha *= s.what & layer_state_t::eAlphaChanged ? static_cast<float>(s.color.a) : 1.f;
-                d.r = s.color.r;
-                d.g = s.color.g;
-                d.b = s.color.b;
-                d.source = FloatRect(0, 0, 1, 1);
-                const FloatRect c = out(i.clip);
-                d.corner[0] = {c.left, c.top};
-                d.corner[1] = {c.right, c.top};
-                d.corner[2] = {c.left, c.bottom};
-                d.corner[3] = {c.right, c.bottom};
-                drawn->push_back(d);
-                continue;
-            }
-            const ui::Size size = bufferSize(layer);
-            if (!layer->frame || size.width <= 0) continue;
-            d.buffer = layer->frame->data->buffer;
-            d.fence = layer->frame->data->acquireFence;
-            d.transform = s.bufferTransform & 7;
-            const PixelFormat f = d.buffer->getPixelFormat();
-            d.opaque = (s.flags & layer_state_t::eLayerOpaque) || f == PIXEL_FORMAT_RGBX_8888 || f == PIXEL_FORMAT_RGB_565;
-            const auto bw = static_cast<float>(d.buffer->getWidth()), bh = static_cast<float>(d.buffer->getHeight());
-            FloatRect c = s.bufferCrop.isEmpty() ? FloatRect(0, 0, bw, bh) : s.bufferCrop.toFloatRect().intersect(FloatRect(0, 0, bw, bh));
-            d.source = FloatRect(c.left / bw, c.top / bh, c.right / bw, c.bottom / bh);
-            const auto w = static_cast<float>(size.width), h = static_cast<float>(size.height);
-            const vec2 corners[4] = {{0, 0}, {w, 0}, {0, h}, {w, h}};
-            for (int k = 0; k < 4; k++) {
-                const vec2 q = i.t.transform(corners[k]);
-                d.corner[k] = {(q.x - crop.left) * kx, (q.y - crop.top) * ky};
-            }
-            r = FloatRect(d.corner[0].x, d.corner[0].y, d.corner[3].x, d.corner[3].y);
-            d.filter = std::abs(r.getWidth() - c.getWidth()) > .5f || std::abs(r.getHeight() - c.getHeight()) > .5f;
-            drawn->push_back(d);
-        }
+        if (!listLocked(root, args, *drawn, width, height, nullptr)) return binder::Status::fromStatusT(BAD_VALUE);
     }
     callbacks().post([drawn, width, height, listener] {
         gui::ScreenCaptureResults r;
@@ -1539,6 +1559,63 @@ binder::Status captureLayers(const gui::LayerCaptureArgs& args, const sp<gui::IS
         listener->onScreenCaptureCompleted(r);
     });
     return binder::Status::ok();
+}
+
+// ---- virtual displays ----
+// any thread: the picture into the Surface (its consumer may be in another process)
+static void show(const sp<Surface>& target, const sp<GraphicBuffer>& picture, int32_t width, int32_t height) {
+    ANativeWindow* w = target.get();
+    native_window_set_buffers_dimensions(w, width, height);
+    native_window_set_buffers_format(w, PIXEL_FORMAT_RGBA_8888);
+    ANativeWindow_Buffer out;
+    void* px = nullptr;
+    if (target->lock(&out, nullptr) != OK) return;
+    if (picture->lock(GRALLOC_USAGE_SW_READ_OFTEN, &px) == OK) {
+        for (int32_t y = 0; y < std::min(height, out.height); y++)
+            memcpy(static_cast<uint32_t*>(out.bits) + size_t{static_cast<uint32_t>(out.stride)} * static_cast<size_t>(y),
+                   static_cast<uint32_t*>(px) + size_t{picture->getStride()} * static_cast<size_t>(y), size_t{static_cast<uint32_t>(std::min(width, out.width))} * 4);
+        picture->unlock();
+    }
+    target->unlockAndPost();
+}
+static void showVirtualLocked() {
+    static auto* drawing = new Callbacks();
+    for (auto i = sVirtual.begin(); i != sVirtual.end();) {
+        Virtual& v = i->second;
+        Layer* root = layerOf(v.handle.promote());
+        if (!root) { i = sVirtual.erase(i); continue; }
+        IBinder* key = (i++)->first;
+        if (v.drawing) continue;
+        gui::LayerCaptureArgs args;
+        args.captureArgs.sourceCrop.right = v.width;
+        args.captureArgs.sourceCrop.bottom = v.height;
+        std::vector<Drawn> drawn;
+        std::vector<std::shared_ptr<Frame>> frames;
+        int32_t w, h;
+        if (!listLocked(root, args, drawn, w, h, &frames) || drawn == v.last) continue;
+        v.last = drawn;
+        v.drawing = true;
+        for (auto& f : frames) f->readers++;
+        drawing->post([drawn = std::move(drawn), frames = std::move(frames), target = v.target, key, w, h]() mutable {
+            if (const sp<GraphicBuffer> picture = drawLayers(drawn, w, h)) show(target, picture, w, h);
+            std::lock_guard l(sMutex);
+            for (auto& f : frames) f->readers--;
+            sGrave.insert(sGrave.end(), frames.begin(), frames.end());
+            frames.clear();
+            if (auto i = sVirtual.find(key); i != sVirtual.end()) i->second.drawing = false;
+            wake();
+        });
+    }
+}
+
+bool bindVirtual(const sp<IBinder>& handle, const sp<Surface>& target, int32_t width, int32_t height) {
+    std::lock_guard l(sMutex);
+    if (!layerOf(handle)) return false;
+    sVirtual.erase(handle.get());
+    if (target) sVirtual[handle.get()] = Virtual{.handle = handle, .target = target, .width = width, .height = height};
+    startLocked();
+    wake();
+    return true;
 }
 
 bool bindWindow(const sp<IBinder>& handle, int32_t window, int32_t scale120) {

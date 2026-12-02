@@ -1,0 +1,15 @@
+diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
+--- a/libs/binder/RpcState.cpp
++++ b/libs/binder/RpcState.cpp
+@@ -772,9 +772,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+         }
+     });
+ 
++    Parcel unwanted; // as the kernel's binder: a reply nobody wants
+     if (!(flags & IBinder::FLAG_ONEWAY)) {
+-        LOG_ALWAYS_FATAL_IF(reply == nullptr,
+-                            "Reply parcel must be used for synchronous transaction.");
++        if (reply == nullptr) reply = &unwanted;
+     }
+ 
+     uint64_t asyncNumber = 0;
