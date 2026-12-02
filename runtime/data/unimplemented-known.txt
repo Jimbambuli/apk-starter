@@ -1,0 +1,20 @@
+# UNIMPLEMENTED methods (broker: Broker.unimplemented; app-local stand-ins: A3.unknown) that the smoke tests meet, and why
+# they stay. broker/unimplemented.sh (bau, after the smoke tests): one that is not listed here fails.
+
+[servicemanager: services here are there when looked up or not at all (nothing to wait for); no debug info, VINTF
+ instances or accessors]
+IServiceManager.registerForNotifications
+IServiceManager.unregisterForNotifications
+IServiceManager.getServiceDebugInfo
+IServiceManager.getDeclaredInstances
+IServiceManager.getConnectionInfo
+
+[not built: start info of apps (ApplicationStartInfo), the system's own grant check without non-system grants, an
+ activity's local relaunch, the velocity tracker strategy of the broker's own input service (apps ask their local one)]
+IActivityManager.reportStartInfoViewTimestamps
+IUriGrantsManager.checkGrantUriPermission_ignoreNonSystem
+IActivityClientController.activityLocalRelaunch
+IInputManager.getVelocityTrackerStrategy
+
+[test networks (TestNetworkManager, TAP interfaces) are not there]
+IConnectivityManager.startOrGetTestNetworkService

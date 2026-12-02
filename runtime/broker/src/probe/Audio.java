@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * device volume are the desktop's. Here: stream volume indices (AudioService MIN/MAX_STREAM_VOLUME, defaults of
  * AudioSystem.DEFAULT_STREAM_VOLUME) kept per stream and reported back, not applied to the samples; audio focus as a
  * stack like MediaFocusControl (a new holder makes the previous one lose focus: LOSS, LOSS_TRANSIENT or
- * LOSS_TRANSIENT_CAN_DUCK; abandoning gives it back with GAIN); player/recorder ids for PlayerBase/AudioRecord
- * (playback-configuration callbacks are not built). Ringer normal, mode normal, no sound effects (navigation-repeat and
+ * LOSS_TRANSIENT_CAN_DUCK; abandoning gives it back with GAIN); players and their playback configurations (PlaybackActivityMonitor;
+ * recorder ids only, recording configurations are not built); the audio mode of its owner. Ringer normal, no sound effects (navigation-repeat and
  * home sounds off as without the config_*SoundEffect overlays).
  */
 final class Audio extends android.media.IAudioService.Stub {
@@ -42,10 +42,74 @@ final class Audio extends android.media.IAudioService.Stub {
     public boolean areNavigationRepeatSoundEffectsEnabled() { return false; }
     public boolean isHomeSoundEffectEnabled() { return false; }
 
-    public int trackPlayer(android.media.PlayerBase.PlayerIdCard pic) { Broker.who("audio.trackPlayer"); return ids.getAndIncrement(); }
-    public void playerAttributes(int piid, AudioAttributes a) {}
-    public void playerEvent(int piid, int event, int[] eventId) {}
-    public void releasePlayer(int piid) {}
+    // players and their state as PlaybackActivityMonitor: AudioPlaybackConfiguration per player, its changes to the
+    // playback callbacks (apps: anonymized, active players only)
+    final java.util.Map<Integer, android.media.AudioPlaybackConfiguration> players = new java.util.HashMap<>();
+    final android.os.RemoteCallbackList<android.media.IPlaybackConfigDispatcher> playbackCbs = new android.os.RemoteCallbackList<>();
+    final java.util.Map<Integer, Integer> capturePolicy = new java.util.HashMap<>();   // uid -> AudioAttributes.ALLOW_CAPTURE_BY_*
+
+    public int trackPlayer(android.media.PlayerBase.PlayerIdCard pic) {
+        Broker.who("audio.trackPlayer");
+        int piid = ids.getAndIncrement();
+        android.media.AudioPlaybackConfiguration apc = new android.media.AudioPlaybackConfiguration(pic, piid, Binder.getCallingUid(), Binder.getCallingPid());
+        apc.init();
+        synchronized (players) { players.put(piid, apc); }
+        return piid;
+    }
+    android.media.AudioPlaybackConfiguration player(int piid) {   // checkConfigurationCaller: only the player's own uid
+        android.media.AudioPlaybackConfiguration apc = players.get(piid);
+        return apc != null && (apc.getClientUid() == Binder.getCallingUid() || Binder.getCallingUid() == android.os.Process.SYSTEM_UID) ? apc : null;
+    }
+    public void playerAttributes(int piid, AudioAttributes a) {
+        boolean change;
+        synchronized (players) { android.media.AudioPlaybackConfiguration apc = player(piid); change = apc != null && apc.handleAudioAttributesEvent(a); }
+        if (change) dispatchPlayback();
+    }
+    public void playerEvent(int piid, int event, int[] values) {
+        if (event == android.media.AudioPlaybackConfiguration.PLAYER_UPDATE_PORT_ID) return;
+        boolean change;
+        synchronized (players) {
+            android.media.AudioPlaybackConfiguration apc = player(piid);
+            change = apc != null && (apc.getPlayerType() != android.media.AudioPlaybackConfiguration.PLAYER_TYPE_JAM_SOUNDPOOL
+                    || event == android.media.AudioPlaybackConfiguration.PLAYER_STATE_RELEASED) && apc.handleStateEvent(event, values);
+        }
+        if (change) dispatchPlayback();
+    }
+    public void releasePlayer(int piid) {
+        boolean change;
+        synchronized (players) {
+            android.media.AudioPlaybackConfiguration apc = player(piid);
+            if (apc != null) players.remove(piid);
+            change = apc != null && apc.handleStateEvent(android.media.AudioPlaybackConfiguration.PLAYER_STATE_RELEASED,
+                    android.media.AudioPlaybackConfiguration.PLAYER_DEVICEIDS_INVALID);
+        }
+        if (change) dispatchPlayback();
+    }
+    List<android.media.AudioPlaybackConfiguration> activePublic() {
+        List<android.media.AudioPlaybackConfiguration> l = new ArrayList<>();
+        synchronized (players) { for (android.media.AudioPlaybackConfiguration c : players.values()) if (c.isActive()) l.add(android.media.AudioPlaybackConfiguration.anonymizedCopy(c)); }
+        return l;
+    }
+    void dispatchPlayback() {
+        List<android.media.AudioPlaybackConfiguration> l = activePublic();
+        int n = playbackCbs.beginBroadcast();
+        for (int i = 0; i < n; i++) try { playbackCbs.getBroadcastItem(i).dispatchPlaybackConfigChange(l, false); } catch (RemoteException e) {}
+        playbackCbs.finishBroadcast();
+    }
+    public void registerPlaybackCallback(android.media.IPlaybackConfigDispatcher cb) { playbackCbs.register(cb); }
+    public void unregisterPlaybackCallback(android.media.IPlaybackConfigDispatcher cb) { playbackCbs.unregister(cb); }
+    /** AudioService.getActivePlaybackConfigurations for an app (no MODIFY_AUDIO_ROUTING): the active players, anonymized. */
+    public List<android.media.AudioPlaybackConfiguration> getActivePlaybackConfigurations() { return activePublic(); }
+    /** AudioService.setAllowedCapturePolicy: kept for the caller's uid (no app captures another's playback here). */
+    public int setAllowedCapturePolicy(int policy) {
+        if (policy < AudioAttributes.ALLOW_CAPTURE_BY_ALL || policy > AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+            throw new IllegalArgumentException("Invalid capture policy " + policy);
+        synchronized (capturePolicy) { capturePolicy.put(Binder.getCallingUid(), policy); }
+        return AudioManager.SUCCESS;
+    }
+    public int getAllowedCapturePolicy() {
+        synchronized (capturePolicy) { return capturePolicy.getOrDefault(Binder.getCallingUid(), AudioAttributes.ALLOW_CAPTURE_BY_ALL); }
+    }
     public int trackRecorder(IBinder recorder) { Broker.who("audio.trackRecorder"); return ids.getAndIncrement(); }
     public void recorderEvent(int riid, int event) {}
     public void releaseRecorder(int riid) {}
@@ -73,7 +137,54 @@ final class Audio extends android.media.IAudioService.Stub {
     public boolean isStreamAffectedByMute(int s) { return true; }
     public int getRingerModeExternal() { return AudioManager.RINGER_MODE_NORMAL; }
     public int getRingerModeInternal() { return AudioManager.RINGER_MODE_NORMAL; }
-    public int getMode() { return AudioManager.MODE_NORMAL; }
+    /** Audio mode as AudioService.setMode: MODIFY_AUDIO_SETTINGS, IN_CALL/CALL_REDIRECT/COMMUNICATION_REDIRECT only with
+     *  MODIFY_PHONE_STATE (else ignored), the last requester of a mode other than NORMAL owns it until it sets NORMAL or
+     *  dies. Routing stays the desktop's. */
+    static final class ModeOwner { IBinder cb; int mode, uid; }
+    final List<ModeOwner> modes = new ArrayList<>();
+    public void setMode(int mode, IBinder cb, String pkg) {
+        int uid = Binder.getCallingUid();
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, uid) || cb == null) return;
+        if (mode < AudioManager.MODE_CURRENT || mode >= android.media.AudioSystem.NUM_MODES) return;
+        if (mode == AudioManager.MODE_CURRENT) mode = getMode();
+        if (mode == AudioManager.MODE_CALL_SCREENING) return;   // isCallScreeningModeSupported: false
+        if ((mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT)
+                && !granted(android.Manifest.permission.MODIFY_PHONE_STATE, uid)) return;
+        synchronized (modes) {
+            modes.removeIf(o -> o.cb == cb);
+            if (mode != AudioManager.MODE_NORMAL) {
+                ModeOwner o = new ModeOwner(); o.cb = cb; o.mode = mode; o.uid = uid;
+                try { cb.linkToDeath(() -> { synchronized (modes) { modes.remove(o); } }, 0); modes.add(o); } catch (RemoteException e) {}
+            }
+        }
+        D.log("broker: audio mode " + getMode() + " (asked " + mode + " by uid " + uid + ")");
+    }
+    public int getMode() { synchronized (modes) { return modes.isEmpty() ? AudioManager.MODE_NORMAL : modes.get(modes.size() - 1).mode; } }
+    static boolean granted(String p, int uid) { return Am.checkComponentPermission(p, -1, uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+    /** setMicrophoneMute is not built: the microphone is never muted here. */
+    public boolean isMicrophoneMuted() { return false; }
+    /** AudioManager.adjustVolume: no media session takes it (MediaSessionService.dispatchAdjustVolume), the default stream. */
+    public void adjustVolume(int dir, int flags) { adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, flags); }
+    public boolean isValidRingerMode(int mode) { return mode >= AudioManager.RINGER_MODE_SILENT && mode <= AudioManager.RINGER_MODE_MAX; }
+    /** No system UI ringtone player (IRingtonePlayer of SystemUI): Ringtone plays in the app's process. */
+    public android.media.IRingtonePlayer getRingtonePlayer() { return null; }
+    /** AudioManager.ENCODED_SURROUND_OUTPUT setting in its default (auto). */
+    public int getEncodedSurroundMode(int targetSdk) { return AudioManager.ENCODED_SURROUND_OUTPUT_AUTO; }
+    // Spatializer as SpatializerHelper on a device without one (no spatializer effect, no head tracker)
+    public boolean isSpatializerAvailable() { return false; }
+    public boolean isSpatializerEnabled() { return false; }
+    public boolean canBeSpatialized(AudioAttributes aa, android.media.AudioFormat af) { return false; }
+    public int getSpatializerImmersiveAudioLevel() { return android.media.Spatializer.SPATIALIZER_IMMERSIVE_LEVEL_NONE; }
+    public boolean isHeadTrackerAvailable() { return false; }
+    /** AudioDeviceBroker.startWatchingRoutes: the current routes (the desktop's output: main type speaker, no Bluetooth
+     *  route); they do not change here, so the observer is never called. */
+    final android.os.RemoteCallbackList<android.media.IAudioRoutesObserver> routeObservers = new android.os.RemoteCallbackList<>();
+    public android.media.AudioRoutesInfo startWatchingRoutes(android.media.IAudioRoutesObserver o) { routeObservers.register(o); return new android.media.AudioRoutesInfo(); }
+    public List getSpatializedChannelMasks() { return new ArrayList<>(); }
+    /** Listeners of the spatializer's state and of head tracker availability: neither changes without one, never called. */
+    public void registerSpatializerCallback(android.media.ISpatializerCallback cb) {}
+    public void unregisterSpatializerCallback(android.media.ISpatializerCallback cb) {}
+    public void registerSpatializerHeadTrackerAvailableCallback(android.media.ISpatializerHeadTrackerAvailableCallback cb, boolean register) {}
     public boolean isSpeakerphoneOn() { return false; }
     public boolean isCameraSoundForced() { return false; }   // config_camera_sound_forced
     public boolean isBluetoothScoOn() { return false; }

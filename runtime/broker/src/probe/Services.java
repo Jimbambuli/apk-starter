@@ -406,6 +406,41 @@ final class Services {
         public void silenceNotificationSound() {}
         public int getZenMode() { return android.provider.Settings.Global.ZEN_MODE_OFF; }
         public boolean isNotificationPolicyAccessGranted(String pkg) { return false; }
+        /** Do Not Disturb: off, in its default configuration (ZenModeConfig defaults); readable by every app. */
+        public android.app.NotificationManager.Policy getNotificationPolicy(String pkg) {
+            return new android.service.notification.ZenModeConfig().toNotificationPolicy();
+        }
+        /** NMS.enforcePolicyAccess: no app has notification policy access here (no settings screen grants it). */
+        static void policyAccess(String what) {
+            throw new SecurityException("Notification policy access denied calling " + what);
+        }
+        public void setNotificationPolicy(String pkg, android.app.NotificationManager.Policy p, boolean fromUser) { policyAccess("setNotificationPolicy"); }
+        public void setInterruptionFilter(String pkg, int filter, boolean fromUser) { policyAccess("setInterruptionFilter"); }
+        public android.app.AutomaticZenRule getAutomaticZenRule(String id) { policyAccess("getAutomaticZenRule"); return null; }
+        public android.content.pm.ParceledListSlice getAutomaticZenRules() { policyAccess("getAutomaticZenRules"); return null; }
+        public String addAutomaticZenRule(android.app.AutomaticZenRule r, String pkg, boolean fromUser) { policyAccess("addAutomaticZenRule"); return null; }
+        public boolean updateAutomaticZenRule(String id, android.app.AutomaticZenRule r, boolean fromUser) { policyAccess("updateAutomaticZenRule"); return false; }
+        public boolean removeAutomaticZenRule(String id, boolean fromUser) { policyAccess("removeAutomaticZenRule"); return false; }
+        public int getAutomaticZenRuleState(String id) { policyAccess("getAutomaticZenRuleState"); return 0; }
+        public void setAutomaticZenRuleState(String id, android.service.notification.Condition c) { policyAccess("setAutomaticZenRuleState"); }
+        /** Bubbles: the desktop shows none (areBubblesAllowed false). */
+        public boolean areBubblesEnabled(android.os.UserHandle user) { return false; }
+        /** NMS: only for notification listeners (none are bound here). */
+        public boolean shouldHideSilentStatusIcons(String callingPkg) {
+            own(callingPkg);
+            throw new SecurityException("Only available for notification listeners");
+        }
+        /** The conversation's channel of a parent channel; the system makes none here (no shortcut-based conversations), so
+         *  the parent if asked for it, else null (PreferencesHelper.getConversationNotificationChannel). */
+        public synchronized android.app.NotificationChannel getConversationNotificationChannel(String callingPkg, int u, String pkg, String id,
+                boolean parentIfNone, String conversationId) {
+            own(pkg);
+            java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg);
+            if (m == null) return null;
+            if (conversationId != null) for (android.app.NotificationChannel c : m.values())
+                if (id.equals(c.getParentChannelId()) && conversationId.equals(c.getConversationId())) return c;
+            return conversationId == null || parentIfNone ? m.get(id) : null;
+        }
         public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int u) { return false; }
     }
 

@@ -217,7 +217,7 @@ final class WindowLayer {
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
-            return A3.defaults(m.getReturnType());
+            return A3.unknown("session", m);
         });
     }
 
