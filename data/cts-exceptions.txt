@@ -65,10 +65,6 @@ android.app.cts.AlertDialog_BuilderTest#testDisableCancelable
 android.app.cts.AlertDialog_BuilderTest#testSetCancelable
 android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener
 
-[time lapse recordings (CameraSourceTimeLapse) come out longer than the test allows; cause not found (F2f rest)]
-android.media.recorder.cts.MediaRecorderTest#testRecorderTimelapsedVideo
-android.media.recorder.cts.MediaRecorderTest#testRecorderPauseResumeOnTimeLapse
-
 [System.loadLibrary of an NDK library by its name (libamidi), not of the app: the class loader's search does not reach the NDK's mapping (F2f rest)]
 android.nativemidi.cts.NativeMidiEchoTest#test_AA_LibAMidiExists
 
@@ -86,10 +82,6 @@ android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
 
 [audio ports and their events (AudioPortEventHandler) are not built: no device of a recording to describe as a microphone (F2g)]
 android.media.recorder.cts.MediaRecorderTest#testGetActiveMicrophones
-
-[eglGetDisplay(EGL_DEFAULT_DISPLAY) in the test's library (libctsmediacommon_jni, NEEDED libEGL.so) gives no display; Java's EGL14 in the same process works; cause not found (F2f5)]
-android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToSurfaceNdk
-android.media.codec.cts.EncodeDecodeTest#testEncodeDecodeVideoFromSurfaceToPersistentSurfaceNdk
 
 [network: test networks (TestNetworkManager, TUN interfaces) and NSD (NsdManager) are not there]
 android.net.cts.ConnectivityFrameworkInitializerTest#testServicesRegistered
@@ -127,10 +119,6 @@ android.media.player.cts.MediaPlayerTest#testGapless1
 android.media.player.cts.MediaPlayerTest#testGapless2
 android.media.player.cts.MediaPlayerTest#testGapless3
 android.media.player.cts.MediaPlayerTest#testPlayAudioTwice
-
-[MediaRecorder with the process's camera writes some 600 video frames a second (1775-1782 in 3 s from a 30 fps test camera); playing such a file takes minutes; cause not found (F2f5 rest)]
-android.media.player.cts.MediaPlayerTest#testRecordedVideoPlayback0
-android.media.player.cts.MediaPlayerTest#testRecordedVideoPlayback90
 
 [MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
