@@ -30,6 +30,7 @@ works() {
   chk $1 'buffers: send 0 recv 0 same unchanged 1 forged refused cut 0'
   chk $1 'hints: manager 1 session null rate -1 headroom 95 95 window 1000 500 token 1'
   chk $1 'rest: trace 0 obb null drm 0 null -10003 crypto 0 null crc cbf43926 sync -1'
+  chk $1 'renderscript: grey ff4c4c4c ff1d1d1d, inverted ff00ffff ffffff00'
 }
 vsync() {   # LOG HZ
   awk -v n=$1 -v hz=$2 'function chk(ok, what) { print (ok ? "ok   " : "FAIL ") n ": " what " | " $0 }
