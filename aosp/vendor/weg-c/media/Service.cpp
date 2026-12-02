@@ -2,6 +2,7 @@
 // mediaserver what has no other part here: the codec list, metadata retrievers and recorders. There are no metrics.
 #define LOG_TAG "wegc-media"
 #include <aidl/android/media/BnResourceManagerService.h>
+#include <android_util_Binder.h>
 #include <android/binder_manager.h>
 #include <codec2/aidl/ComponentStore.h>
 #include <media/IMediaHTTPService.h>
@@ -19,6 +20,8 @@
 #include "MediaRecorderClient.h"
 #include "MetadataRetrieverClient.h"
 #include "wegc_codecs.h"
+
+JNIEnv* wegcJniEnv();   // Jni.cpp
 
 namespace android {
 
@@ -117,6 +120,21 @@ extern "C" void wegcMedia_forEachDeclaredInstance(const char* interface, void* c
 }
 
 namespace android {
+
+// instead of IServiceManager (Android.bp)
+sp<IBinder> wegcCameraService() {
+    JNIEnv* env = wegcJniEnv();
+    jclass c = env->FindClass("android/os/ServiceManager");
+    jstring name = env->NewStringUTF("media.camera");
+    jobject b = env->CallStaticObjectMethod(c, env->GetStaticMethodID(c, "getService", "(Ljava/lang/String;)Landroid/os/IBinder;"), name);
+    sp<IBinder> service;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    else if (b != nullptr) service = ibinderForJavaObject(env, b);
+    env->DeleteLocalRef(b);
+    env->DeleteLocalRef(name);
+    env->DeleteLocalRef(c);
+    return service;
+}
 
 // what plays a file here, as far as metadata retrievers ask
 player_type MediaPlayerFactory::getPlayerType(const sp<IMediaPlayer>&, const char*) { return NU_PLAYER; }
