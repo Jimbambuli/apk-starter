@@ -55,13 +55,26 @@ public class Main extends Activity {
         int a = getColor(android.R.color.system_accent1_500), p = getColor(android.R.color.system_primary_light);
         float[] hsv = new float[3]; android.graphics.Color.colorToHSV(a, hsv);
         log("colors " + getClass().getSimpleName() + " accent1_500 #" + Integer.toHexString(a) + " primary_light #" + Integer.toHexString(p) + " hue " + Math.round(hsv[0]));
+        display("");
         if (listening) return;
         listening = true;
+        // the display follows the desktop's output the window is on (W9): DisplayManager's listeners hear the change
+        getSystemService(android.hardware.display.DisplayManager.class).registerDisplayListener(new android.hardware.display.DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) {}
+            @Override public void onDisplayRemoved(int id) {}
+            @Override public void onDisplayChanged(int id) { display("changed "); }
+        }, new Handler(getMainLooper()));
         getApplicationContext().registerComponentCallbacks(new android.content.ComponentCallbacks() {
             @Override public void onConfigurationChanged(android.content.res.Configuration c) { log("app config " + look(c)); }
             @Override public void onLowMemory() {}
         });
         um.addContrastChangeListener(getMainExecutor(), c -> log("contrast changed " + c));
+    }
+    void display(String what) {   // the default display: its mode, refresh rate and density
+        android.view.Display d = getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
+        android.view.Display.Mode md = d.getMode();   // getRealSize of an app: its window's bounds
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics(); d.getRealMetrics(m);
+        log("display " + what + md.getPhysicalWidth() + "x" + md.getPhysicalHeight() + " " + Math.round(d.getRefreshRate()) + " Hz dpi " + m.densityDpi);
     }
     static String look(android.content.res.Configuration c) {
         return "night " + ((c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) + " fontScale " + c.fontScale;

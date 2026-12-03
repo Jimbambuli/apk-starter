@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -135,6 +135,18 @@ if [ "$WIN_CAPTURE" != 0 ]; then   # pointer capture (W8): asked for by a click,
   chk "relative motion: the deltas, SOURCE_MOUSE_RELATIVE" "grep -q 'WINT captured ACTION_MOVE dx 7.0 dy 3.0 rel 7.0 relative true' $L"
   chk "a button while captured, then given back" "grep -q 'WINT captured ACTION_BUTTON_PRESS' $L && grep -q 'WINT capture false' $L"
   chk "the pointer as before: a click" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_OUTPUTS" != 0 ]; then   # two outputs (W9): the one display takes the values of the output the window is on (wl_surface.enter)
+  S=outputs; G=$O/gui-$S; L=$G/app.log
+  WEGC_OUTPUT2="1920x1080@50000 2" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "output:2=>WINT display changed 1920x1080 50 Hz dpi 320" wait:3 "output:1=>WINT display changed 1280x800 [0-9]+ Hz dpi 160" wait:3 > $O/gui-$S.txt 2>&1
+  chk "the desktop has two outputs (the second 1920x1080, 50 Hz, scale 2)" "grep -A12 'Virtual-1' $G/kscreen-2.log | grep -qE '1920x1080@(49.9|50)[0-9.]*\*' && grep -A12 'Virtual-1' $G/kscreen-2.log | grep -q 'Scale: 2'"
+  chk "at the start: the display of the first output (1280x800, density 160)" "grep -qE 'WINT display 1280x800 [0-9]+ Hz dpi 160' $L && grep -q 'create Main density 160' $L"
+  chk "on the second output: the display changes to its mode, refresh rate and scale" "grep -q 'WINT display changed 1920x1080 50 Hz dpi 320' $L"
+  chk "... the task's density follows its scale (preferred_scale): density 320" "grep -q 'create Main density 320' $L"
+  chk "... the broker's view (proxy) follows too" "grep -q 'wlfocus: uid [0-9]* output 1920x1080 scale 2' $G/broker.log"
+  chk "back on the first output: its display again" "grep -qE 'WINT display changed 1280x800 [0-9]+ Hz dpi 160' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_ICON" != 0 ]; then   # the window's icon (W6, xdg-toplevel-icon): the activity's, then the task description's

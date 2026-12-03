@@ -34,8 +34,8 @@ final class WlFocus {
     }
     static void stop(long h) { if (h != 0) nStop(h); }
 
-    /** The desktop's display as the apps see it (the proxy reads their first wl_output along): width, height in
-     *  pixels, scale; null until an app connected (no desktop). One output, as the window layer's display stand-in. */
+    /** The desktop's display as the apps see it (the proxy reads along the output their focused toplevel is on, W9): width, height in
+     *  pixels, scale; null until an app connected (no desktop). One display, as the window layer's stand-in (A5). */
     static volatile int[] display;
 
     /** The scale (* 120) a new window gets, 0: not known (a desktop without fractional scales): the last one the desktop gave a
