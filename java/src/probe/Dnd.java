@@ -2,55 +2,93 @@ package probe;
 
 import android.content.ClipData;
 import android.content.ClipDescription;
+import android.os.IBinder;
 import android.view.DragEvent;
 import android.view.IWindow;
+import android.view.View;
 import java.util.ArrayList;
 
 /**
- * Drag and drop from the desktop into the app's windows (W10), as DragState does it for a global drag on Android: the desktop
- * (wl_data_device) says where the drag is; ACTION_DRAG_STARTED goes to the process' visible windows when the drag enters
- * one of them, ACTION_DRAG_LOCATION to the window under the pointer (ViewRootImpl makes ENTERED/EXITED for its views from
- * these), ACTION_DRAG_EXITED to the window it leaves, ACTION_DROP with the ClipData to the one it is dropped on; that window's
- * reportDropResult ends the drag (ACTION_DRAG_ENDED to all started windows) and tells the desktop (wl_data_offer.finish).
- * Text only: the offer's text comes as a ClipData item (no URIs, so no grants: DragEvent without IDragAndDropPermissions).
+ * Drag and drop (W10), as DragState does it on Android, with the desktop (wl_data_device) saying where the drag is.
+ * Into the app: ACTION_DRAG_STARTED goes to the valid targets when the drag enters one of our surfaces, ACTION_DRAG_LOCATION
+ * to the window under the pointer (ViewRootImpl makes ENTERED/EXITED for its views from these), ACTION_DRAG_EXITED to the
+ * window it leaves, ACTION_DROP with the ClipData to the one it is dropped on; that window's reportDropResult ends the drag
+ * (ACTION_DRAG_ENDED to all started windows) and tells the source (wl_data_offer.finish).
+ * From another client: text only, as a ClipData item (no URIs, so no grants: no IDragAndDropPermissions); valid targets are
+ * the process' visible windows (a global drag).
+ * From the app (View.startDragAndDrop -> IWindowSession.performDrag): a Wayland drag of our own from the window's surface
+ * (the press that holds the implicit grab), as InputDispatcher transfers the touch: the window's gesture ends with
+ * ACTION_CANCEL. Without DRAG_FLAG_GLOBAL the only valid target is the source window and the desktop is offered only a type
+ * of ours (no other client takes it); with it, other windows of the process are targets and other clients get the first
+ * text item. Dropped on us, the target gets the source's ClipData itself. The drag shadow is not shown (no drag icon yet).
  */
 final class Dnd {
+    static final class Local { WindowLayer.Wnd src; ClipData data; ClipDescription desc; boolean global; final IBinder token = new android.os.Binder(); }
+    static Local local;                 // our own drag, from performDrag until it ends
     static ArrayList<WindowLayer.Wnd> started = new ArrayList<>();   // windows that got ACTION_DRAG_STARTED
     static WindowLayer.Wnd target;      // window under the pointer
     static WindowLayer.Wnd dropped;     // window the drop went to, until its reportDropResult
     static ClipDescription desc;
     static Runnable leaving;            // the drag left a surface of ours: it ends, unless it enters another one right away
 
-    /** wl_data_device: 0 enter (mime: the offer's text type, null: none), 1 motion, 2 leave, 3 drop; id: the surface, x, y: its points. */
+    /** IWindowSession.performDrag: the token of the drag, null if none starts. */
+    static IBinder perform(IWindow window, int flags, ClipData data) {
+        WindowLayer.Wnd w = WindowLayer.byClient.get(window.asBinder());
+        if (w == null || local != null || desc != null) return null;
+        Local l = new Local();
+        l.src = w; l.data = data; l.desc = data != null ? data.getDescription() : null;
+        l.global = (flags & (View.DRAG_FLAG_GLOBAL | View.DRAG_FLAG_GLOBAL_SAME_APPLICATION)) != 0;
+        CharSequence text = l.global && data != null && data.getItemCount() > 0 ? data.getItemAt(0).getText() : null;
+        if (!Win.nStartDrag(w.id, text != null ? text.toString() : null)) return null;
+        local = l;
+        WindowLayer.cancelGesture(w);
+        A3.log("DND drag from " + w.name() + (l.global ? " (global, text " + (text != null ? "offered)" : "not offered)") : " (within its window)"));
+        return l.token;
+    }
+
+    static boolean valid(WindowLayer.Wnd w) { return local == null || local.global || w == local.src; }
+
+    /** wl_data_device: 0 enter (mime: the offer's type we take, null: none), 1 motion, 2 leave, 3 drop; id: the surface, x, y: its points. */
     static void event(int type, int id, float x, float y, String mime) {
         if (type == 0 && leaving != null) {   // from one of our surfaces to another (leave, enter in one go): the same drag goes on
             WindowLayer.main.removeCallbacks(leaving); leaving = null;
             if (mime != null && desc != null) type = 1;
         }
+        if (type == 0 && local != null && desc != null) type = 1;   // our own drag back over us
         if (type == 0) {
             if (mime == null) { A3.log("DND enter without text: not offered to the app"); return; }
-            desc = new ClipDescription("", new String[] {ClipDescription.MIMETYPE_TEXT_PLAIN});
+            desc = local != null ? local.desc : new ClipDescription("", new String[] {ClipDescription.MIMETYPE_TEXT_PLAIN});
             started.clear(); target = null;
             for (WindowLayer.Wnd w : WindowLayer.byId.values())
-                if (w.visible && w.client != null && !started.contains(w)) { started.add(w); send(w, DragEvent.ACTION_DRAG_STARTED, 0, 0, null, false); }
+                if (w.visible && w.client != null && valid(w) && !started.contains(w)) { started.add(w); send(w, DragEvent.ACTION_DRAG_STARTED, 0, 0, null, false); }
             A3.log("DND enter (" + mime + "): started in " + started.size() + " window(s)");
         }
         if (desc == null) return;
         float[] p = new float[2];
         WindowLayer.Wnd w = type == 2 ? null : WindowLayer.at(id, x, y, p);
+        if (w != null && !started.contains(w)) w = null;   // not a valid target (another window of a drag within its window)
         if (type == 2 || w != target) {
             if (target != null) send(target, DragEvent.ACTION_DRAG_EXITED, 0, 0, null, false);
             target = w;
         }
-        if (type == 2) { leaving = () -> { leaving = null; A3.log("DND leave"); end(false); }; WindowLayer.main.post(leaving); return; }
+        if (type == 2) {
+            if (local == null) { leaving = () -> { leaving = null; A3.log("DND leave"); end(false); }; WindowLayer.main.post(leaving); }
+            return;   // our own drag ends when its source hears so (sourceEnded)
+        }
+        if (type == 3 && w == null) { Win.nDragFinish(false); if (local == null) end(false); return; }
         if (w == null) return;
         if (type == 0 || type == 1) send(w, DragEvent.ACTION_DRAG_LOCATION, p[0], p[1], null, false);
         if (type == 3) {
-            String text = Win.nDragText();
-            A3.log("DND drop on " + w.name() + " at " + Math.round(p[0]) + "," + Math.round(p[1]) + ": " + (text == null ? "no text" : text.length() + " chars"));
-            if (text == null) { Win.nDragFinish(false); end(false); return; }
+            ClipData data;
+            if (local != null) data = local.data;
+            else {
+                String text = Win.nDragText();
+                if (text == null) { A3.log("DND drop on " + w.name() + ": no text"); Win.nDragFinish(false); end(false); return; }
+                data = ClipData.newPlainText("", text);
+            }
+            A3.log("DND drop on " + w.name() + " at " + Math.round(p[0]) + "," + Math.round(p[1]) + (local != null ? " (our own drag)" : ""));
             dropped = w;
-            send(w, DragEvent.ACTION_DROP, p[0], p[1], ClipData.newPlainText("", text), false);
+            send(w, DragEvent.ACTION_DROP, p[0], p[1], data, false);
         }
     }
 
@@ -63,9 +101,17 @@ final class Dnd {
         end(consumed);
     }
 
+    /** Our own drag's source: finished (a target took it) or cancelled. */
+    static void sourceEnded(boolean taken) {
+        if (local == null) return;
+        A3.log("DND our drag " + (taken ? "taken" : "cancelled"));
+        end(taken);
+    }
+
     static void end(boolean result) {
+        if (local != null && !started.contains(local.src)) started.add(local.src);   // the source hears the end in any case
         for (WindowLayer.Wnd w : started) send(w, DragEvent.ACTION_DRAG_ENDED, 0, 0, null, result);
-        started.clear(); target = null; desc = null;
+        started.clear(); target = null; desc = null; local = null;
     }
 
     static void send(WindowLayer.Wnd w, int action, float x, float y, ClipData data, boolean result) {

@@ -20,6 +20,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
   maximize:0|1             the desktop maximises (1) or restores the app's windows
+  dragcolor:C1,C2[=>PAT]   a drag with the left button from the middle of color C1 (RRGGBB) to that of C2
   dragin:RC,X,Y[=>PAT]     a drag from the window of the other client RC (e.g. testdnd) to X, Y of the app's window (as fake's at)
   output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh WEGC_OUTPUT2)
   close:[=>LOGPATTERN]     the desktop closes the app's windows
@@ -79,6 +80,20 @@ def geometry(rc=None):
                 return [tuple(float(v) for v in p[i + 1:i + 5]) for i in range(0, len(p) - 4, 5)]
         time.sleep(0.05)
     return []
+def color_at(hexc):   # the middle of what shows RRGGBB in a screenshot (within 5 s), in the desktop's logical pixels, or None
+    from PIL import Image, ImageChops, ImageFilter
+    want = tuple(int(hexc[i:i + 2], 16) for i in (0, 2, 4)); p = "%s/shot-color.png" % O; box = None
+    for _ in range(10):
+        subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
+        im = Image.open(p).convert("RGB")
+        r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, want)).split()
+        box = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= 8 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
+        if box: break
+        time.sleep(0.4)
+    if not box: return None
+    s = max([w["scale"] for w in dump()[0].values()] or [1])
+    print("color %s: %s scale %s" % (hexc, box, s), flush=True)
+    return ((box[0] + box[2]) / 2 / s, (box[1] + box[3]) / 2 / s)
 def dump():
     v = HK + "/views-%s.txt" % RC
     old = os.path.getmtime(v) if os.path.exists(v) else 0
@@ -121,7 +136,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output", "dragin") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output", "dragin", "dragcolor") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -131,20 +146,16 @@ def main():
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
         elif kind == "clickcolor":   # the middle of what shows RRGGBB in a screenshot (within 5 s)
-            from PIL import Image, ImageChops, ImageFilter
-            want = tuple(int(arg[i:i + 2], 16) for i in (0, 2, 4)); p = "%s/shot-color.png" % O; box = None
-            for _ in range(10):
-                subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
-                im = Image.open(p).convert("RGB")
-                r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, want)).split()
-                box = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= 8 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
-                if box: break
-                time.sleep(0.4)
-            if box:
-                s = max([w["scale"] for w in dump()[0].values()] or [1])
-                print("clickcolor %s: %s scale %s" % (arg, box, s), flush=True)
-                subprocess.run([FAKEIN, "abs", str((box[0] + box[2]) / 2 / s), str((box[1] + box[3]) / 2 / s), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
-            step(a, box is not None and (not pat or wait_log(pat, since)))
+            c = color_at(arg)
+            if c: subprocess.run([FAKEIN, "abs", str(c[0]), str(c[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
+            step(a, c is not None and (not pat or wait_log(pat, since)))
+        elif kind == "dragcolor":   # RRGGBB,RRGGBB: pressed in the middle of the first color, moved in steps to the second's, released
+            c1, c2 = color_at(arg.split(",")[0]), color_at(arg.split(",")[1])
+            if c1 and c2:
+                cmd = [FAKEIN, "abs", str(c1[0]), str(c1[1]), "sleep", "100", "btn", "272", "1", "sleep", "150"]
+                for k in range(1, 9): cmd += ["abs", str(c1[0] + (c2[0] - c1[0]) * k / 8), str(c1[1] + (c2[1] - c1[1]) * k / 8), "sleep", "80"]
+                subprocess.run(cmd + ["sleep", "300", "btn", "272", "0", "sleep", "300"])
+            step(a, bool(c1 and c2) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "edge":   # N: the window's right edge dragged by N logical pixels, in steps
             n = int(arg); geo = geometry()
             if geo:

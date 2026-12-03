@@ -411,12 +411,13 @@ static const char *TEXT_MIMES[] = {"text/plain;charset=utf-8", "text/plain", "UT
 
 static void off_offer(void *d, struct wl_data_offer *o, const char *mime) {
     (void)d;
+    if (!strcmp(mime, "application/x-wegc-drag") && !wl_data_offer_get_user_data(o)) wl_data_offer_set_user_data(o, (void *)"application/x-wegc-drag");
     for (int32_t i = 0; i < 5; i++) {
         if (strcmp(mime, TEXT_MIMES[i])) continue;
         const char *cur = wl_data_offer_get_user_data(o);
         int32_t ci = 5;
         for (int32_t j = 0; cur && j < 5; j++) if (cur == TEXT_MIMES[j]) ci = j;
-        if (i < ci) wl_data_offer_set_user_data(o, (void *)TEXT_MIMES[i]);
+        if (i < ci && !(cur && !strcmp(cur, "application/x-wegc-drag"))) wl_data_offer_set_user_data(o, (void *)TEXT_MIMES[i]);
     }
 }
 static void off_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -457,6 +458,51 @@ static void dd_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_
 }
 static void dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; if (dnd_id >= 0) call_drag(3); dnd_id = -1; }
 static jstring read_offer(JNIEnv *env, struct wl_data_offer *o, const char *mime);
+// drag from the app (W10, Dnd.start: View.startDragAndDrop -> IWindowSession.performDrag): our own drag source
+static struct wl_data_source *drag_src;
+static char *drag_text;
+static jmethodID midDragSource;
+static void ds_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void ds_send(void *d, struct wl_data_source *s, const char *mime, int32_t fd) {
+    (void)d; (void)s;
+    size_t n = drag_text ? strlen(drag_text) : 0, off = 0;
+    while (off < n) { ssize_t w = write(fd, drag_text + off, n - off); if (w <= 0) break; off += (size_t)w; }
+    fprintf(stderr, "wlwin: drag data sent as %s, %zu bytes\n", mime, off);
+    close(fd);
+}
+static void ds_end(struct wl_data_source *s, int32_t how) {   // 0 cancelled, 1 finished (taken by the target)
+    wl_data_source_destroy(s);
+    if (s != drag_src) return;
+    drag_src = NULL; free(drag_text); drag_text = NULL;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midDragSource, (jint)how); jcheck();
+}
+static void ds_cancelled(void *d, struct wl_data_source *s) { (void)d; ds_end(s, 0); }
+static void ds_performed(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void ds_finished(void *d, struct wl_data_source *s) { (void)d; ds_end(s, 1); }
+static void ds_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+static const struct wl_data_source_listener ds_l = {ds_target, ds_send, ds_cancelled, ds_performed, ds_finished, ds_action};
+// Dnd.start: a drag from surface id with the newest input serial (the press that holds the implicit grab); text: what other
+// clients get (null: only an own type, so the drag stays with us, as a drag without DRAG_FLAG_GLOBAL on Android)
+static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text) {
+    (void)c;
+    struct win *w = find_win(id);
+    if (!ddm || !dd || !w) return JNI_FALSE;
+    if (drag_src) { wl_data_source_destroy(drag_src); drag_src = NULL; free(drag_text); drag_text = NULL; }
+    drag_src = wl_data_device_manager_create_data_source(ddm);
+    wl_data_source_add_listener(drag_src, &ds_l, NULL);
+    wl_data_source_offer(drag_src, "application/x-wegc-drag");
+    if (text) {
+        const char *u = (*env)->GetStringUTFChars(env, text, NULL);
+        drag_text = strdup(u);
+        (*env)->ReleaseStringUTFChars(env, text, u);
+        for (int32_t i = 0; i < 5; i++) wl_data_source_offer(drag_src, TEXT_MIMES[i]);
+    }
+    wl_data_source_set_actions(drag_src, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    wl_data_device_start_drag(dd, drag_src, w->s, NULL, last_serial);
+    wl_display_flush(dpy);
+    fprintf(stderr, "wlwin: drag from %d with serial %u, text %s\n", id, last_serial, drag_text ? "offered" : "not offered");
+    return JNI_TRUE;
+}
 // Dnd: the dropped offer's text (null: none)
 static jstring nDragText(JNIEnv *env, jclass c) { (void)c; return dnd_offer && dnd_mime ? read_offer(env, dnd_offer, dnd_mime) : NULL; }
 // Dnd: the target's reportDropResult: taken -> finish (version 3), then the offer is done
@@ -1243,6 +1289,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     midTextInput = (*env)->GetStaticMethodID(env, winClass, "onTextInput", "(Ljava/lang/String;IILjava/lang/String;IIIIJ)V");
     midSelection = (*env)->GetStaticMethodID(env, winClass, "onSelection", "(ZZ)V");
     midDrag = (*env)->GetStaticMethodID(env, winClass, "onDrag", "(IIFFLjava/lang/String;)V");
+    midDragSource = (*env)->GetStaticMethodID(env, winClass, "onDragSource", "(I)V");
     midPrimary = (*env)->GetStaticMethodID(env, winClass, "onPrimary", "(ZZ)V");
     midConfigure = (*env)->GetStaticMethodID(env, winClass, "onConfigure", "(IIIII)V");
     midClose = (*env)->GetStaticMethodID(env, winClass, "onClose", "(I)V");
@@ -1288,6 +1335,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nGetSelection", "()Ljava/lang/String;", (void *)nGetSelection},
         {"nDragText", "()Ljava/lang/String;", (void *)nDragText},
         {"nDragFinish", "(Z)V", (void *)nDragFinish},
+        {"nStartDrag", "(ILjava/lang/String;)Z", (void *)nStartDrag},
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
         {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},

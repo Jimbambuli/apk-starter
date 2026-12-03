@@ -48,6 +48,20 @@ public class Main extends Activity {
             return v.onApplyWindowInsets(in);
         });
     }
+    /** A drag from the app (W10): a press on "carry" moved by 10 px starts a drag within the window with the text "carried". */
+    View carry() {
+        View v = block(0xff447799, "carry", () -> { });
+        float[] at = new float[2];
+        v.setOnTouchListener((x, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { at[0] = e.getX(); at[1] = e.getY(); }
+            else if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE && Math.hypot(e.getX() - at[0], e.getY() - at[1]) > 10 && at[0] >= 0) {
+                at[0] = -1;
+                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", "carried"), new View.DragShadowBuilder(x), null, 0));
+            } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) log("carry cancel");
+            return true;
+        });
+        return v;
+    }
     /** Drag and drop (W10): what reaches the window, the dropped text. */
     boolean drag(View v, android.view.DragEvent e) {
         String n = getClass().getSimpleName();
@@ -101,7 +115,7 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch)));
+                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), carry()));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });

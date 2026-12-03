@@ -218,11 +218,14 @@ fi
 if [ "$WIN_DND" != 0 ]; then   # drag and drop from the desktop (W10): text from another client (testdnd, a drag source) dropped on the window
   S=dnd; G=$O/gui-$S; L=$G/app.log
   WEGC_GUI_HELPER="$T/own/bin/testdnd dropped-text-W10" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" \
-    "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
-  chk "a drag from another client: the window hears ACTION_DRAG_STARTED (text/plain) once, also over our header, its view ENTERED" "[ \$(grep -c 'WINT drag started Main text/plain' $L) = 1 ] && grep -q 'WINT drag entered Main' $L"
+    "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 "clickcolor:aa0000=>WINT click dialog" "clickcolor:ff8800=>WINT click in dialog" \
+    "dragcolor:447799,00aa00=>WINT drag ended Main result true" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "a drag from another client: the window hears ACTION_DRAG_STARTED (text/plain) once, also over our header, its view ENTERED" "awk '/WINT drag started Main text\/plain/ { n++ } /WINT drag ended Main/ { exit } END { exit n != 1 }' $L && grep -q 'WINT drag entered Main' $L"
   chk "... the drop brings its text (ClipData), the window takes it (reportDropResult)" "grep -q 'WINT drop Main text dropped-text-W10' $L && grep -q 'DND drop taken' $L"
   chk "... ACTION_DRAG_ENDED with result true; the source hears the drop finished" "grep -q 'WINT drag ended Main result true' $L && grep -q 'testdnd .* finished' $G/helper.log"
-  chk "takes clicks afterwards" "grep -q 'WINT click dialog' $L"
+  chk "a drag from the app within its window (startDragAndDrop -> performDrag, a Wayland drag of ours): started, the press cancelled" "grep -q 'WINT drag start true' $L && grep -q 'WINT carry cancel' $L"
+  chk "... dropped on the window: its own ClipData, ACTION_DRAG_ENDED result true" "grep -q 'WINT drop Main text carried' $L && [ \$(grep -c 'WINT drag ended Main result true' $L) = 2 ]"
+  chk "takes clicks afterwards" "[ \$(grep -c 'WINT click dialog' $L) = 2 ]"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
