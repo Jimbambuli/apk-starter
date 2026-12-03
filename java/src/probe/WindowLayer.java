@@ -85,6 +85,7 @@ final class WindowLayer {
         boolean held;             // a relaunch waits for the end of the desktop's resizing
         boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
         boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
+        Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
@@ -200,6 +201,11 @@ final class WindowLayer {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("not on the main thread");
         main = new android.os.Handler(android.os.Looper.getMainLooper());
         if (!Win.nAttachLooper()) throw new IllegalStateException("no native looper");
+        android.app.Application app = android.app.ActivityThread.currentApplication();
+        if (app != null) app.registerComponentCallbacks(new android.content.ComponentCallbacks() {   // the process heard ConfigurationChangeItem
+            @Override public void onConfigurationChanged(Configuration c) { main.post(WindowLayer::globalChanged); }
+            @Override public void onLowMemory() {}
+        });
         Win.nDispatch();   // events that arrived before
     }
 
@@ -921,6 +927,13 @@ final class WindowLayer {
         for (Task g : guests(t)) { follow(g); resizeOne(g); }
         dim(t);
     }
+    /** The process' global configuration changed (ConfigurationChangeItem reaches Application, services and providers only,
+     *  ConfigurationController.collectComponentCallbacks): every activity task is brought along as ATMS does after
+     *  updateConfigurationLocked (ensureActivityConfiguration of each activity): relaunched for what it does not handle,
+     *  else its windows' resized carries the new configuration (onConfigurationChanged). */
+    static void globalChanged() {
+        for (Task t : new ArrayList<>(taskById.values())) if (t.host == null && t.root != null) resizeTask(t);
+    }
     static void resizeOne(Task t) {
         if (relaunchIfNeeded(t)) return;
         for (Wnd w : new ArrayList<>(t.stack)) {
@@ -951,7 +964,8 @@ final class WindowLayer {
         try { Field f = android.app.Activity.class.getDeclaredField("mActivityInfo"); f.setAccessible(true); ai = (android.content.pm.ActivityInfo) f.get(a); }
         catch (ReflectiveOperationException | RuntimeException e) { ai = null; }
         if (a == null || ai == null) return false;
-        Configuration g = global(), ob = new Configuration(g), nb = new Configuration(g);
+        Configuration g = global(), ob = new Configuration(t.reportedGlobal), nb = new Configuration(g), og = t.reportedGlobal;
+        t.reportedGlobal = g;   // a change of the global configuration counts as well (ensureActivityConfiguration: the merged one)
         ob.updateFrom(before); nb.updateFrom(now);
         int changes = ob.diff(nb);
         Configuration[] sizes = a.getResources().getSizeConfigurations();
@@ -961,7 +975,7 @@ final class WindowLayer {
         if (unhandled == 0) return false;
         // while the user drags the edge the window only gets its new frames, the task's bounds change when the drag ends
         // (the Shell's VeiledResizeTaskPositioner for freeform tasks)
-        if ((t.states & 4) != 0) { t.held = true; t.reported = before; return false; }
+        if ((t.states & 4) != 0) { t.held = true; t.reported = before; t.reportedGlobal = og; return false; }
         final int resizeOnly = android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE | android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE
                 | android.content.pm.ActivityInfo.CONFIG_ORIENTATION | android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT;
         boolean preserve = (changes & ~resizeOnly) == 0;

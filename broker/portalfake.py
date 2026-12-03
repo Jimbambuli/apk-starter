@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -I
 """Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); FileChooser
 (OpenFile: the Uri of env WEGC_FAKE_CHOOSE, cancelled without it) for files.sh; for
-flatpak/life.sh Background (refused while the file given as argument exists). Calls go to stdout (a file by its path as the
+flatpak/life.sh Background (refused while the file given as argument exists); with env WEGC_FAKE_LOOK (a file of
+"NAMESPACE KEY TYPE VALUE" lines) Settings (ReadAll, ReadOne) for win.sh, a change of the file emitted as SettingChanged.
+Calls go to stdout (a file by its path as the
 portal would find it, and its bytes); every other request answers 0 (done)."""
 import os, sys
 from gi.repository import Gio, GLib
@@ -19,7 +21,12 @@ XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
 <interface name="org.freedesktop.portal.Email">
 <method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Background">
-<method name="RequestBackground"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>'''
+<method name="RequestBackground"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>%s</node>'''
+LOOK = os.environ.get('WEGC_FAKE_LOOK')
+XML %= '''<interface name="org.freedesktop.portal.Settings">
+<method name="ReadAll"><arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
+<method name="ReadOne"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal></interface>''' if LOOK else ''
 N = Gio.DBusNodeInfo.new_for_xml(XML)
 n = [0]; entries = {}
 def call(c, sender, path, itf, m, p, inv):
@@ -46,7 +53,36 @@ def call(c, sender, path, itf, m, p, inv):
     if m == 'PrepareInstall': r = {'name': GLib.Variant('s', a[1]), 'token': GLib.Variant('s', 'tok%d' % n[0])}
     if chooser: no = not os.environ.get('WEGC_FAKE_CHOOSE'); r = {} if no else {'uris': GLib.Variant('as', [os.environ['WEGC_FAKE_CHOOSE']])}
     c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
+def look():
+    d = {}
+    try: lines = open(LOOK).read().splitlines()
+    except OSError: return d
+    for l in lines:
+        ns, k, t, v = l.split(None, 3)
+        d[(ns, k)] = GLib.Variant(t, float(v) if t == 'd' else int(v) if t in ('u', 'i') else v)
+    return d
+seen = [look() if LOOK else {}]
+def settings(c, sender, path, itf, m, p, inv):
+    a = p.unpack()
+    if m == 'ReadAll':   # namespaces as given, or ending in * as a prefix; none: all
+        r = {}
+        for (ns, k), v in seen[0].items():
+            if not a[0] or any(ns == x or (x.endswith('*') and ns.startswith(x[:-1])) for x in a[0]): r.setdefault(ns, {})[k] = v
+        print('ReadAll', a[0], flush=True)
+        inv.return_value(GLib.Variant('(a{sa{sv}})', (r,))); return
+    v = seen[0].get((a[0], a[1]))
+    if v is None: inv.return_dbus_error('org.freedesktop.portal.Error.NotFound', a[1]); return
+    inv.return_value(GLib.Variant('(v)', (v,)))
+def poll():
+    new = look()
+    for (ns, k), v in new.items():
+        if seen[0].get((ns, k)) != v:
+            print('SettingChanged', ns, k, v, flush=True)
+            c.emit_signal(None, '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.Settings', 'SettingChanged', GLib.Variant('(ssv)', (ns, k, v)))
+    seen[0] = new
+    return True
 c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, None, None)
+for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, settings if i.name.endswith('Settings') else call, None, None)
+if LOOK: GLib.timeout_add(200, poll)
 Gio.bus_own_name_on_connection(c, 'org.freedesktop.portal.Desktop', 0, None, None)
 GLib.MainLoop().run()
