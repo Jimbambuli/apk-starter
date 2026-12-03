@@ -224,9 +224,9 @@ final class Zygote {
                 || pkg.p.requestedPermissions.contains(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) && Broker.appOps != null && Broker.appOps.checkOperationRaw(android.app.AppOpsManager.OP_MANAGE_EXTERNAL_STORAGE, pkg.uid, pkg.name, null) == android.app.AppOpsManager.MODE_ALLOWED) {
             pb.environment().put("WEGC_STORAGE", "full");
             D.log("broker: " + pkg.name + " sees the whole shared storage");
-        } else if (pkg.p.applicationInfo.targetSdkVersion <= 29 && pkg.p.applicationInfo.hasRequestedLegacyExternalStorage()
+        } else if ((pkg.p.applicationInfo.targetSdkVersion < 29 || pkg.p.applicationInfo.targetSdkVersion == 29 && pkg.p.applicationInfo.hasRequestedLegacyExternalStorage())
                 && pkg.granted.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE)) {
-            // legacy storage (target SDK 29 or lower with requestLegacyExternalStorage, OP_LEGACY_STORAGE): all of it, to
+            // legacy storage (OP_LEGACY_STORAGE: target SDK 28 or lower, or 29 with requestLegacyExternalStorage): all of it, to
             // write only with WRITE_EXTERNAL_STORAGE
             pb.environment().put("WEGC_STORAGE", pkg.granted.contains(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ? "full" : "read");
             D.log("broker: " + pkg.name + " has legacy storage (" + pb.environment().get("WEGC_STORAGE") + ")");
