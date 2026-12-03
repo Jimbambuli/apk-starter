@@ -16,8 +16,18 @@ run() {   # NAME PERMS-OF-FILES2
     bash $B/gui.sh $T $O/$1 $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:25 > $O/$1.txt 2>&1
   cat $O/$1/run/b/apps/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
 }
+if [ "$FILES_ONLY" != pick ]; then   # FILES_ONLY=pick: only the file picker (tests of the test)
 run deny ""
 run grant "android.permission.READ_MEDIA_IMAGES=granted"
+fi
+# the file picker (DocumentsUI, ExternalStorageProvider): a text file of the desktop's Downloads picked, changed, saved, its access
+# kept (persisted Uri permission); the broker again (data kept): opened with the kept access only
+X=$O/pick-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads; echo hallo > $X/Downloads/note.txt
+printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
+WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" wait:6 app:com.android.documentsui \
+  "click:Show roots" wait:2 "click:Internal storage" wait:3 "dclick:Download" wait:3 dump shot:picker "dclick:note.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/pick.txt 2>&1
+mkdir -p $O/pick-logs; cp $O/pick/*.log $O/pick/run/b/apps/*.log $O/pick-logs/ 2>/dev/null; cp $O/pick/app.log $O/pick-app.log 2>/dev/null
+WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=reopen bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" "waitlog:FILES reopen" > $O/reopen.txt 2>&1
 chk() { if grep -qE -- "$2" $3; then echo "ok   $1: $(grep -m1 -oE -- "$2" $3 | cut -c1-160)"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 {
 L=$O/deny/app.log G=$O/grant/app.log
@@ -43,5 +53,8 @@ chk "... not writable" 'FILES probe write refused' $G
 chk "... not deletable" 'FILES probe delete (refused|0)' $G
 chk "... by path, read only: its media folders (DCIM, Pictures)" 'FILES probe path exists true readable true' $G
 chk "both runs to the end" 'FILES done org.wegc.files2' $G
+chk "file picker: a file of the desktop's Downloads picked, read, saved, its access kept" 'FILES pick content://[^ ]+ read hallo saved persisted 1' $O/pick-app.log
+chk "... the change is in the desktop's file" "true" <(printf 'hallo\n+edited\n' | cmp -s - $X/Downloads/note.txt && echo true)
+chk "... after a restart: opened again with the kept access" 'FILES reopen kept true read hallo\|\+edited\|' $O/pick/app.log
 } > $O/summary.txt
 cat $O/summary.txt; exit $ok

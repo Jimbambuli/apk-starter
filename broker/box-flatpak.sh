@@ -112,7 +112,7 @@ case $role in
       spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock "${fs[@]}"
     fi
     mkdir -p /run/wegc /storage/emulated; ln -sfn $DX/$KEY $BI; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
-    storage_in ${WEGC_STORAGE:-own}; unset PIPEWIRE_REMOTE
+    storage_in ${WEGC_STORAGE:-own}; unset PIPEWIRE_REMOTE; cd /   # the working directory / as on Android
     # sound: the app's own socket (probe.Pulse; OpenSL ES and SDL of apps: no PipeWire socket here)
     [ -n "$WEGC_APP_PULSE" ] && export PULSE_SERVER=unix:$WEGC_APP_PULSE/native SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
     # without a desktop too, apps get the native bridge here (the tree is complete): libwvndk on the library path

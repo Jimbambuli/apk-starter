@@ -46,6 +46,9 @@ public class Main extends Activity {
                 else if (c.startsWith("probe:")) probe(Uri.parse(c.substring(6)));
                 else if (c.equals("ro")) readOnly();
                 else if (c.equals("ext")) ext();
+                else if (c.equals("pick")) runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain"), 1));
+                else if (c.equals("create")) runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, "created.txt"), 2));
+                else if (c.equals("reopen")) reopen();
                 else if (c.startsWith("next:")) {
                     String rest = String.join(",", java.util.Arrays.copyOfRange(cs, i + 1, cs.length)).replace("@URI", String.valueOf(lastImage));
                     startActivity(new Intent().setClassName(c.substring(5), Main.class.getName()).putExtra("url", rest).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -107,6 +110,37 @@ public class Main extends Activity {
         try (Cursor c = getContentResolver().query(u, new String[] {MediaStore.MediaColumns._ID}, null, null)) { return c == null ? -1 : c.getCount(); }
     }
 
+    /** The file picker's answer: a picked document is read, changed and saved, its access kept over a restart
+     *  (takePersistableUriPermission); a created one written. */
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        Uri u = data == null ? null : data.getData();
+        if (u == null) { log((req == 1 ? "pick" : "create") + " nothing " + res); return; }
+        new Thread(() -> {
+            try {
+                ContentResolver r = getContentResolver();
+                r.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if (req == 1) {
+                    String old;
+                    try (java.io.InputStream in = r.openInputStream(u)) { old = new String(in.readAllBytes()); }
+                    try (OutputStream o = r.openOutputStream(u, "wt")) { o.write((old + "+edited\n").getBytes()); }
+                    getSharedPreferences("files", MODE_PRIVATE).edit().putString("picked", u.toString()).commit();
+                    log("pick " + u + " read " + old.trim() + " saved persisted " + r.getPersistedUriPermissions().size());
+                } else {
+                    try (OutputStream o = r.openOutputStream(u)) { o.write("created\n".getBytes()); }
+                    log("create " + u + " written");
+                }
+            } catch (Exception e) { log((req == 1 ? "pick" : "create") + " error " + e); }
+        }).start();
+    }
+    /** After a restart of the broker: the picked document again, with the kept access only. */
+    void reopen() throws Exception {
+        Uri u = Uri.parse(getSharedPreferences("files", MODE_PRIVATE).getString("picked", ""));
+        boolean kept = false;
+        for (android.content.UriPermission p : getContentResolver().getPersistedUriPermissions()) kept |= p.getUri().equals(u) && p.isReadPermission() && p.isWritePermission();
+        String s;
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) { s = new String(in.readAllBytes()).replace("\n", "|"); }
+        log("reopen kept " + kept + " read " + s);
+    }
     /** A picture into Pictures (the desktop's folder, read only as in 0.9.5): refused. */
     void readOnly() {
         ContentResolver r = getContentResolver();
