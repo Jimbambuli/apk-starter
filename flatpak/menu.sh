@@ -7,6 +7,7 @@ mkdir -p $RUN/xdg $RUN/home/.config $RUN/apk $O/hooks; chmod 700 $RUN/xdg; cp $B
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks FP_FILESYSTEMS=$RUN/apk
 mkdir -p $WEGC_HOME/run
+mkdir -p $O/else; echo "hallo datei" > $O/else/notiz.txt   # outside every directory the Flatpak gets
 cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
@@ -20,11 +21,15 @@ has '^Install '
 \$CLI shell config menu org.wegc.st off > $O/off.txt 2>&1
 \$CLI shell config menu org.wegc.st on > $O/on.txt 2>&1; for i in \$(seq 100); do [ \$(grep -c '^Install ' $O/portal.log) = 2 ] && break; sleep 0.1; done
 \$CLI --uri wegcst://menu org.wegc.st > $O/uri.txt 2>&1
+/usr/libexec/xdg-permission-store > $O/permission-store.log 2>&1 & DP1=\$!; /usr/libexec/xdg-document-portal > $O/document-portal.log 2>&1 & DP2=\$!
+for i in \$(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done
+FP_FORWARD=1 \$CLI --uri @@u file://$O/else/notiz.txt @@ org.wegc.st > $O/file.txt 2>&1; sleep 3
 \$CLI --install $RUN/apk/st2.apk > $O/update.txt 2>&1; echo "rc \$?" >> $O/update.txt
 \$CLI --remove org.wegc.st > $O/remove.txt 2>&1
 has '^Uninstall .*st.desktop'
 \$CLI --list > $O/list.txt 2>&1
-\$CLI stop > $O/stop.txt 2>&1; kill \$KP \$PP; wait
+\$CLI stop > $O/stop.txt 2>&1; kill \$KP \$PP \$DP1 \$DP2; wait
+findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && fusermount3 -u $XDG_RUNTIME_DIR/doc
 IN
 nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh > $O/inner.txt 2>&1
 R=$O/summary.txt; : > $R; ok=0
@@ -33,9 +38,10 @@ L=$WEGC_HOME/run/apps/org.wegc.st.log ID=io.github.Jimbambuli.ApkStarter.org.weg
 chk "--version" "grep -q '^apk-starter 0.9.9' $O/version.txt"
 chk "a file: installed and started" "grep -qx 'rc 0' $O/open.txt && grep -q 'ST create' $L"
 chk "the portal asked: name, icon" "grep -q \"^PrepareInstall Start test bytes b'.x89PNG'\" $O/portal.log"
-chk "entry: Exec with the link, MimeType, no Icon" "grep '^Install .*$ID' $O/portal.log | grep -qF 'Exec=apk-starter --uri %u org.wegc.st\\nMimeType=x-scheme-handler/wegcst;'"
+chk "entry: Exec with the link, MimeType, no Icon" "grep '^Install .*$ID' $O/portal.log | grep -qF 'Exec=apk-starter --uri %u org.wegc.st\\nMimeType=x-scheme-handler/wegcst;image/png;text/plain;'"
 chk "removed and made again" "grep -q 'menu_entry=false' $O/off.txt && [ \$(grep -c '^Install ' $O/portal.log) = 2 ]"
 chk "a link" "grep -q 'data wegcst://menu' $L"
+chk "a file outside its directories (--file-forwarding): content://, read" "grep -q 'ST file android.intent.action.VIEW text/plain content://io.github.jimbambuli.apkstarter.desktop.documents/document/f%3A[0-9]* read hallo datei' $L && grep -q 'ST file write denied' $L"
 chk "an update asks nothing" "grep -qx 'rc 0' $O/update.txt && [ \$(grep -c '^PrepareInstall Start' $O/portal.log) = 2 ]"
 chk "--remove: entry gone" "[ \$(grep -c '^Uninstall .*$ID' $O/portal.log) = 2 ] && [ ! -s $O/list.txt ]"
 cat $R; [ $ok = 0 ]

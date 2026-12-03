@@ -20,6 +20,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="wegcst" /><data android:scheme="content" />
             </intent-filter>
+            <!-- files of the desktop (MimeType of the desktop entry, a file:// Uri): text opened, PNG shared -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/png" />
+            </intent-filter>
         </activity>
         <activity-alias android:name="org.wegc.st.Alias" android:targetActivity="org.wegc.st.Main" android:exported="true" />
     </application>

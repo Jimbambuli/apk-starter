@@ -79,8 +79,46 @@ final class OtherFiles extends com.android.internal.content.FileSystemProvider {
         return c;
     }
 
+    // ---- files the command line gave (an app started with a file of the desktop, AppConfig "file"): "f:N", read only.
+    // The broker holds the open file and opens it again for each use (/proc/self/fd/N): it need not see the path
+    // (natively it sees only the desktop's folders, in a Flatpak the file comes through the document portal). Not kept
+    // over a restart: the next start gives it again.
+    static final class Given { final android.os.ParcelFileDescriptor fd; final String name; Given(android.os.ParcelFileDescriptor f, String n) { fd = f; name = n; } }
+    final List<Given> given = new ArrayList<>();
+
+    /** An open file the command line gave: its document Uri. */
+    static Uri forFile(android.os.ParcelFileDescriptor fd, String name) {
+        android.content.pm.ProviderInfo pi = Broker.pm.resolveContentProvider(AUTH, android.content.pm.PackageManager.GET_URI_PERMISSION_PATTERNS, 0);
+        if (pi == null) throw new IllegalStateException("no provider " + AUTH);
+        holder(pi);
+        try { if (!android.system.OsConstants.S_ISREG(android.system.Os.fstat(fd.getFileDescriptor()).st_mode)) throw new IllegalArgumentException("not a file: " + name); }
+        catch (android.system.ErrnoException e) { throw new IllegalArgumentException(name + ": " + e.getMessage()); }
+        synchronized (instance.given) {
+            instance.given.add(new Given(fd, name.replace('/', '_')));
+            return android.provider.DocumentsContract.buildDocumentUri(AUTH, "f:" + (instance.given.size() - 1));
+        }
+    }
+    Given given(String docId) throws FileNotFoundException {
+        int n = docId.startsWith("f:") ? parse(docId.substring(2)) : -1;
+        synchronized (given) {
+            if (n < 0 || n >= given.size()) throw new FileNotFoundException("No such document " + docId);
+            return given.get(n);
+        }
+    }
+    static String type(String name) {
+        int d = name.lastIndexOf('.');
+        String t = d < 0 ? null : android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(d + 1).toLowerCase(java.util.Locale.ROOT));
+        return t != null ? t : "application/octet-stream";
+    }
+    @Override public android.os.ParcelFileDescriptor openDocument(String docId, String mode, android.os.CancellationSignal signal) throws FileNotFoundException {
+        if (docId.startsWith("f:") && android.os.ParcelFileDescriptor.parseMode(mode) != android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            throw new SecurityException("read only: " + docId);
+        return super.openDocument(docId, mode, signal);
+    }
+
     @Override protected File getFileForDocId(String docId, boolean visible) throws FileNotFoundException {
         if (visible) return null;   // not a MediaStore path
+        if (docId.startsWith("f:")) return new File("/proc/self/fd/" + given(docId).fd.getFd());
         int i = docId.indexOf(':');
         File base;
         synchronized (picked) {
@@ -115,6 +153,13 @@ final class OtherFiles extends com.android.internal.content.FileSystemProvider {
                 Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_SIZE};
     }
     @Override public Cursor queryDocument(String docId, String[] projection) throws FileNotFoundException {
+        if (docId.startsWith("f:")) {
+            Given g = given(docId);
+            MatrixCursor c = new MatrixCursor(columns(projection));
+            c.newRow().add(Document.COLUMN_DOCUMENT_ID, docId).add(Document.COLUMN_MIME_TYPE, type(g.name)).add(Document.COLUMN_DISPLAY_NAME, g.name)
+                    .add(Document.COLUMN_SIZE, g.fd.getStatSize()).add(Document.COLUMN_FLAGS, 0);
+            return c;
+        }
         if (!ROOT.equals(docId)) return super.queryDocument(docId, projection);
         MatrixCursor c = new MatrixCursor(columns(projection));
         c.newRow().add(Document.COLUMN_DOCUMENT_ID, ROOT).add(Document.COLUMN_MIME_TYPE, Document.MIME_TYPE_DIR)
@@ -146,10 +191,12 @@ final class OtherFiles extends com.android.internal.content.FileSystemProvider {
         }
     }
     @Override public boolean isChildDocument(String parent, String docId) {
+        if (parent.startsWith("f:") || docId.startsWith("f:")) return false;
         if (ROOT.equals(parent)) return !ROOT.equals(docId);
         return !ROOT.equals(docId) && super.isChildDocument(parent, docId);
     }
     @Override public String getDocumentType(String docId) throws FileNotFoundException {
+        if (docId.startsWith("f:")) return type(given(docId).name);
         return ROOT.equals(docId) ? Document.MIME_TYPE_DIR : super.getDocumentType(docId);
     }
 
