@@ -29,7 +29,8 @@ import android.widget.LinearLayout;
  * SystemUI's ic_sysbar_* icons (in wmshell-res, org.wegc.wmshell), tinted as LightBarController does: the single-tone
  * colors (SettingsLib), dark when the app asks for APPEARANCE_LIGHT_NAVIGATION_BARS. Back is KeyButtonView's
  * KEYCODE_BACK (as our header's Back). Home: there is no launcher; the task goes to the back of the desktop as when the
- * launcher comes in front of it (minimized: onStop). Recents: no overview service, so the button is invisible, as
+ * launcher comes in front of it (minimized: onStop); where the desktop offers no minimize (phoc, W4) Home is invisible, as
+ * with STATUS_BAR_DISABLE_HOME. Recents: no overview service, so the button is invisible, as
  * NavigationBarView does when isRecentsButtonDisabled (!isOverviewEnabled).
  * In the toplevel it lies on its own Wayland subsurface over the app; pointer and touch reach it as our header (Caption).
  */
@@ -57,7 +58,7 @@ final class NavBar extends Caption {
     @Override int y() { return task.logical(task.ph() - height(task)); }
     @Override int barHeight() { return height(task); }
     @Override void shown(int top) {
-        A3.log("WIN " + top + " navigation bar " + height(task) + " px shown (" + task.pw() + " wide, Back, Home" + (recents.getVisibility() == View.VISIBLE ? ", Recents" : "; Recents hidden: no overview") + ")");
+        A3.log("WIN " + top + " navigation bar " + height(task) + " px shown (" + task.pw() + " wide, Back" + (home.getVisibility() == View.VISIBLE ? ", Home" : "; Home hidden: no minimize") + (recents.getVisibility() == View.VISIBLE ? ", Recents" : "; Recents hidden: no overview") + ")");
     }
 
     @Override void show(Context app, Display display) {
@@ -72,6 +73,8 @@ final class NavBar extends Caption {
         home = key(ctx, "ic_sysbar_home", "Home", v -> { A3.log("WIN " + task.topId() + " nav: home"); task.minimizeAsked = true; Win.nMinimize(task.topId()); });
         recents = key(ctx, "ic_sysbar_recent", "Overview", null);
         recents.setVisibility(View.INVISIBLE);   // isRecentsButtonDisabled: no overview
+        int caps = Win.nWmCaps(task.topId());
+        if (caps >= 0 && (caps & 8) == 0) home.setVisibility(View.INVISIBLE);   // the desktop offers no minimize: nowhere to go (as STATUS_BAR_DISABLE_HOME)
         bar.addView(new View(ctx), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, .5f));
         bar.addView(centered(ctx, back, keyW), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         bar.addView(home, new LinearLayout.LayoutParams(keyW, LinearLayout.LayoutParams.MATCH_PARENT));

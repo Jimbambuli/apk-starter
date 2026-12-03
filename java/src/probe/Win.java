@@ -24,6 +24,7 @@ public final class Win {
     static native void nToplevelOp(int id, int op, int arg);   // own app header (W2): 1 move, 2 resize(edges), 3 maximize, 4 unmaximize, 5 window menu(x<<16|y)
     static native void nDecorationMode(boolean client);   // what new toplevels ask for: client_side (our header, A3 "with Back") or server_side
     static native boolean nKwin();          // the compositor is KWin (a KDE-own global in the registry)
+    static native int nWmCaps(int id);      // xdg_toplevel.wm_capabilities: 1 window_menu, 2 maximize, 4 fullscreen, 8 minimize; -1 none sent
     static native int nIconSize();          // xdg-toplevel-icon: the size the desktop prefers, 0 none named, -1 no protocol
     static native boolean nSetIcon(int id, byte[] rgba, int size);   // the toplevel's icon (ARGB_8888 bitmap memory, square)
     static native boolean nCapture(int id, boolean on);   // pointer capture: lock the pointer to the window, relative motion (W8)

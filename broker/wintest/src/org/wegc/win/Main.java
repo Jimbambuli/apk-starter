@@ -37,6 +37,7 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
+        log("mode " + getClass().getSimpleName() + (isInMultiWindowMode() ? " multi-window" : " fullscreen"));   // freeform task or a phone's (W4)
         look();
         content();
         // the header the desktop does not draw (W2): its height as the captionBar inset of the window
