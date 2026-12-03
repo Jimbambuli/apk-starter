@@ -249,7 +249,7 @@ final class Am {
                 if (e.getValue().resumedAt > 0 && (s == null || e.getValue().resumedAt > s.resumedAt)) { top = e.getKey(); s = e.getValue(); }
             if (s == null) { pw.println("no resumed activity"); return; }
             pw.println("TASK " + s.pkg.name + " id=" + s.seq + " userId=0");
-            pw.println("  ACTIVITY " + s.ai.packageName + "/" + s.ai.name + " " + Integer.toHexString(System.identityHashCode(top)) + " pid=" + s.pid);
+            pw.println("  ACTIVITY " + s.ai.packageName + "/" + s.ai.name + " " + Integer.toHexString(System.identityHashCode(top)) + " pid=" + pid(s));
             pw.flush();
             IApplicationThread t = PROCS.get(s.proc);
             if (t == null) { pw.println("    (no process)"); return; }
@@ -970,6 +970,14 @@ final class Am {
     }
 
     /** LaunchActivityItem + ResumeActivityItem for a new activity record in a running process. */
+    /** The pid of the process an activity runs in (ActivityRecord.app): its start's if it began that process, otherwise the
+     *  attached process with its thread (an activity launched in a running process has no pid of its own). */
+    static int pid(Start s) {
+        if (s.pid > 0) return s.pid;
+        for (Start x : ATTACHED.values()) if (s.thread != null && x.thread == s.thread) return x.pid;
+        return 0;
+    }
+
     static void launch(IApplicationThread thread, Start s) throws RemoteException {
         IBinder token = new Binder();
         s.thread = thread.asBinder();
@@ -1308,7 +1316,7 @@ final class Am {
                     ct.addTransactionItem(new android.app.servertransaction.NewIntentItem(there.token, l, true));
                     t.scheduleTransaction(ct);
                 }
-                Windows.raise(there.pid, there.token, activation);
+                Windows.raise(pid(there), there.token, activation);
             });
             D.log("broker: startActivity " + intent + " from uid " + uid + " -> " + there.ai.name + " is there, " + (deliver[0] ? "new intent" : "to the front"));
             return deliver[0] ? ActivityManager.START_DELIVERED_TO_TOP : ActivityManager.START_TASK_TO_FRONT;
@@ -1492,7 +1500,7 @@ final class Am {
             Start s = TOKENS.get(token);
             if (s == null || s.uid != Binder.getCallingUid() || s.died) return false;
             report("moveActivityTaskToBack", token);
-            Windows.minimize(s.pid, token);
+            Windows.minimize(pid(s), token);
             return true;
         }
         /** There is no keyguard (the desktop has its own lock screen, where no window of ours is seen): not locked. */
@@ -1516,7 +1524,7 @@ final class Am {
         /** the task's icon is its window's icon on the desktop (the app's window layer reads it from the activity) */
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {
             Start s = TOKENS.get(token);
-            if (s != null && s.uid == Binder.getCallingUid() && !s.died) Windows.icon(s.pid, token);
+            if (s != null && s.uid == Binder.getCallingUid() && !s.died) Windows.icon(pid(s), token);
         }
         /** ActivityClientController.convertFromTranslucent/convertToTranslucent (Activity.setTranslucent): ActivityRecord.setOccludesParent,
          *  true if that changed it. Then the app's window layer shows the activity accordingly (Windows TRANSLUCENT). */
@@ -1528,7 +1536,7 @@ final class Am {
             boolean changed = occludes(s) != o;
             s.occludes = o;
             report((o ? "convertFromTranslucent" : "convertToTranslucent") + (changed ? "" : " (no change)"), token);
-            if (changed) Windows.translucent(Binder.getCallingPid(), token, !o);   // its process (s.pid is the one it was started with)
+            if (changed) Windows.translucent(pid(s), token, !o);
             return changed;
         }
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
