@@ -189,7 +189,7 @@ fi
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
-  broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/shell $R/apps $R/storage $DX
+  broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/broker/resource-cache $R/sock $R/shell $R/apps $R/storage $DX
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
     ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
     # the shared storage with the desktop's folders (above); the apps' sandboxes are made in here: the folders too
@@ -239,7 +239,8 @@ case $role in
     [ -n "$WEGC_ALL_APKS" ] && ex+=(--ro-bind $WEGC_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
     [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
-    # idmaps of the static resource overlays (Pm.staticOverlays), as /data/resource-cache on Android
+    # idmaps of the static resource overlays (Pm.staticOverlays) and the fabricated ones (DesktopAccent: written after an app
+    # may have started, so the directory is always there), as /data/resource-cache on Android
     [ -d $R/broker/resource-cache ] && ex+=(--ro-bind $R/broker/resource-cache /data/resource-cache)
     # the AOSP system apps' APKs (file picker, storage provider, permission dialogs) are readable by every app, as
     # system APKs on Android (DocumentsUI loads a provider's label and icon from its APK)

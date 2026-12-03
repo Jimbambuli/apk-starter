@@ -12,13 +12,17 @@ import java.util.Map;
  * backend) org.gnome.desktop.interface text-scaling-factor, KDE (kde backend) the point size of org.kde.kdeglobals.General
  * font against the default of Plasma's font settings, 10 pt. A change (SettingChanged) goes to every process as
  * ATMS.updateConfigurationLocked sends it (ConfigurationChangeItem; the activities follow in their window layer), the
- * contrast to UiModeManager's callbacks. Without a portal: AOSP's defaults (no night mode, contrast 0, font scale 1).
+ * contrast to UiModeManager's callbacks. The accent color (accent-color, sRGB 0..1) is the seed of Dynamic Color
+ * (DesktopAccent), with the contrast level; a new overlay goes to every process as OMS/AMS send it (ApplicationInfo with
+ * the overlay paths, then the configuration with a new assets sequence). Without a portal: AOSP's defaults (no night
+ * mode, contrast 0, font scale 1, no dynamic color).
  */
 final class DesktopLook {
     static final String SETTINGS = "org.freedesktop.portal.Settings", APPEARANCE = "org.freedesktop.appearance",
             GNOME = "org.gnome.desktop.interface", KDE = "org.kde.kdeglobals.General";
     static final float KDE_DEFAULT_PT = 10f;
     private static boolean read, night;
+    private static Integer accent;   // ARGB, null: none or out of range
     private static float contrast, gnomeScale = -1f, kdeScale = -1f;
     private static Dbus bus;
 
@@ -39,6 +43,7 @@ final class DesktopLook {
             for (Map.Entry<String, Map<String, Object>> n : all.entrySet())
                 for (Map.Entry<String, Object> k : n.getValue().entrySet()) set(n.getKey(), k.getKey(), k.getValue());
             D.log("broker: look " + describe());
+            DesktopAccent.update(accent, contrast);
         } catch (Dbus.Error | RuntimeException e) {
             D.log("broker: look: no settings portal (" + e.getMessage() + "), AOSP defaults");
             if (bus != null) { bus.close(); bus = null; }
@@ -47,12 +52,13 @@ final class DesktopLook {
 
     /** One key; true if it changed a value used here. */
     private static boolean set(String ns, String key, Object v) {
-        boolean n0 = night; float c0 = contrast, g0 = gnomeScale, k0 = kdeScale;
+        boolean n0 = night; float c0 = contrast, g0 = gnomeScale, k0 = kdeScale; Integer a0 = accent;
         if (ns.equals(APPEARANCE) && key.equals("color-scheme") && v instanceof Number) night = ((Number) v).intValue() == 1;
         else if (ns.equals(APPEARANCE) && key.equals("contrast") && v instanceof Number) contrast = ((Number) v).intValue() == 1 ? 1f : 0f;
         else if (ns.equals(GNOME) && key.equals("text-scaling-factor") && v instanceof Number) gnomeScale = ((Number) v).floatValue();
         else if (ns.equals(KDE) && key.equals("font") && v instanceof String) kdeScale = kdePoints((String) v) / KDE_DEFAULT_PT;
-        return n0 != night || c0 != contrast || g0 != gnomeScale || k0 != kdeScale;
+        else if (ns.equals(APPEARANCE) && key.equals("accent-color") && v instanceof Object[]) accent = argb((Object[]) v);
+        return n0 != night || c0 != contrast || g0 != gnomeScale || k0 != kdeScale || !java.util.Objects.equals(a0, accent);
     }
 
     /** QFont::toString: "family,pointSize,pixelSize,...": the point size, -1 if there is none. */
@@ -68,11 +74,25 @@ final class DesktopLook {
             if (!set(ns, key, v)) return;
             D.log("broker: look changed " + ns + " " + key + ": " + describe());
         }
-        if (n0 != night() || f0 != fontScale()) Am.configurationChanged();
+        boolean assets;
+        synchronized (DesktopLook.class) { assets = DesktopAccent.update(accent, contrast); }
+        if (assets) Am.applicationInfoChanged();
+        if (assets || n0 != night() || f0 != fontScale()) Am.configurationChanged(assets);
         if (c0 != contrast()) Services.UiMode.contrastChanged(contrast());
     }
 
+    /** accent-color: (ddd) sRGB, each 0..1; out of range means none (portal specification). */
+    static Integer argb(Object[] v) {
+        int c = 0xff;
+        for (int i = 0; i < 3; i++) {
+            double d = v.length > i && v[i] instanceof Number ? ((Number) v[i]).doubleValue() : -1;
+            if (d < 0 || d > 1) return null;
+            c = c << 8 | (int) Math.round(d * 255);
+        }
+        return c;
+    }
+
     private static String describe() {
-        return "night " + night + " contrast " + contrast + " fontScale " + (gnomeScale > 0 ? gnomeScale : kdeScale > 0 ? kdeScale : 1f);
+        return "night " + night + " contrast " + contrast + " accent " + (accent == null ? "none" : "#" + Integer.toHexString(accent)) + " fontScale " + (gnomeScale > 0 ? gnomeScale : kdeScale > 0 ? kdeScale : 1f);
     }
 }

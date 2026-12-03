@@ -117,7 +117,26 @@ final class Am {
     /** The global configuration changed (the desktop's look, DesktopLook): every process gets it as ATMS.updateConfigurationLocked
      *  sends it (WindowProcessController.onConfigurationChanged: ConfigurationChangeItem); its window layer brings its
      *  activities along (probe.WindowLayer.globalChanged: relaunch or onConfigurationChanged, as ensureActivityConfiguration). */
-    static void configurationChanged() {
+    static volatile int assetsSeq;   // Configuration.assetsSeq: 0 (undefined) until the overlays first change
+
+    /** The framework's overlays changed (DesktopAccent): every running process gets its package's ApplicationInfo with the
+     *  new overlay paths, as ProcessList.updateApplicationInfoLOSP sends it with updateFrameworkRes (scheduleApplicationInfoChanged). */
+    static void applicationInfoChanged() {
+        int n = 0;
+        for (Start s : new ArrayList<>(ATTACHED.values())) {
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null || s.pkg == null) continue;
+            android.content.pm.ApplicationInfo ai = s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0);
+            if (s.appInfo != null) ai.overlayPaths = Pm.overlayPaths(pm.byName.get(ai.packageName));
+            try { t.scheduleApplicationInfoChanged(ai); n++; } catch (RemoteException e) { }   // gone: its death is handled elsewhere
+        }
+        D.log("broker: application info with the overlays to " + n + " processes");
+    }
+
+    static void configurationChanged() { configurationChanged(false); }
+    /** ... with assets: a new assets sequence first (ATMS.updateAssetConfiguration: CONFIG_ASSETS_PATHS). */
+    static void configurationChanged(boolean assets) {
+        if (assets) assetsSeq++;
         Configuration c = config();
         java.util.List<IApplicationThread> all;
         synchronized (PROCS) { all = new ArrayList<>(PROCS.values()); }
@@ -147,6 +166,7 @@ final class Am {
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
         c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
+        c.assetsSeq = assetsSeq;
         c.setLocales(desktopLocales());
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
@@ -928,6 +948,7 @@ final class Am {
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
         // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
         Configuration over = WlFocus.display != null ? taskConfig(s.pkg.name) : new Configuration(), proc = config();
+        if (s.ai != null && s.ai.applicationInfo != null && s.appInfo == null) s.ai.applicationInfo.overlayPaths = Pm.overlayPaths(s.pkg);   // the overlays now (ATMS.updateActivityApplicationInfo)
         proc.updateFrom(over);
         t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
                 null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
