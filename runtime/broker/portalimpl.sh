@@ -6,6 +6,10 @@
 D=$(mkdir -p $1 && readlink -f $1); B=$(dirname $(readlink -f $0)); DOCS=$2
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus XDG_DESKTOP_PORTAL_DIR=$D/portals XDG_CURRENT_DESKTOP=wegc
 mkdir -p $D/portals $XDG_CONFIG_HOME/xdg-desktop-portal
+# only test programs as targets (OpenURI, AppChooser): XDP sees the desktop entries of the test's XDG_DATA_HOME, none of the
+# machine (no /usr/share/applications, no Flatpak exports in XDG_DATA_DIRS); the machine's MIME database (file types) and
+# GSettings schemas (XDP needs them) stay
+mkdir -p $D/share; ln -sfn /usr/share/mime $D/share/mime; ln -sfn /usr/share/glib-2.0 $D/share/glib-2.0; export XDG_DATA_DIRS=$D/share
 printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.wegc\nInterfaces=org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.AppChooser;org.freedesktop.impl.portal.Email;\nUseIn=wegc\n' > $D/portals/wegc.portal
 printf '[preferred]\ndefault=wegc\n' > $XDG_CONFIG_HOME/xdg-desktop-portal/wegc-portals.conf
 P=()
@@ -23,6 +27,7 @@ if [ "$DOCS" = documents ]; then
   /usr/libexec/xdg-document-portal > $D/document-portal.log 2>&1 & P+=($!)
   for i in $(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done
 fi
+{ echo "XDG_DATA_DIRS=$XDG_DATA_DIRS"; ls -d $XDG_DATA_HOME/applications/*.desktop $D/share/applications/*.desktop 2> /dev/null; } > $D/targets.txt   # what XDP can start
 /usr/libexec/xdg-desktop-portal --verbose > $D/portal.log 2>&1 & P+=($!)
 end() {
   kill ${P[@]} 2> /dev/null; wait

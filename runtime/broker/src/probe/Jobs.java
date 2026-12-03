@@ -216,11 +216,16 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         final JobParameters p = new JobParameters(j.cb, j.ns, j.id, j.info.getExtras(), j.info.getTransientExtras(), j.info.getClipData(),
                 j.info.getClipGrantFlags(), deadline, j.info.isExpedited(), j.info.isUserInitiated(), null, null, net);
         j.conn = new android.app.IServiceConnection.Stub() {
+            // JobServiceContext.onServiceConnected runs on the scheduler's handler, not in the caller: here the publishService
+            // of the app's process (ActiveServices.LOCK held) or a bind under this lock; startJob from there waited for that
+            // process while its next scheduleAsPackage waited for the lock (two downloads at once, the second never started)
             public void connected(ComponentName name, IBinder service, android.app.IBinderSession session, boolean dead) {
-                if (service == null) return;
+                if (service != null) Scheduling.TIMER.execute(() -> run(service));
+            }
+            void run(IBinder service) {
                 try {
+                    synchronized (Jobs.this) { if (!j.running || j.conn != this) return; j.service = android.app.job.IJobService.Stub.asInterface(service); j.params = p; }
                     D.log("broker: job " + j.id + " of " + j.pkg + " starting" + (net != null ? " on network " + net : ""));
-                    synchronized (Jobs.this) { j.service = android.app.job.IJobService.Stub.asInterface(service); j.params = p; }
                     j.service.startJob(p);
                 } catch (RemoteException e) { D.log("broker: job " + j.id + " startJob: " + e); finished(j, false); }
             }
