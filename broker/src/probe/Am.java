@@ -1372,6 +1372,16 @@ final class Am {
         public boolean willActivityBeVisible(IBinder token) { return true; }
         // one task per started activity, all on display 0 (window placement: step 3 / the desktop)
         public boolean isTopOfTask(IBinder token) { return true; }
+        /** ActivityClientController.moveActivityTaskToBack (Activity.moveTaskToBack): every activity here is its task's root
+         *  (getTaskForActivity), so nonRoot does not matter; the task goes to the back as the desktop does it: its window is
+         *  minimized (Windows.minimize; the window layer stops its activities when the desktop confirms, W1). */
+        public boolean moveActivityTaskToBack(IBinder token, boolean nonRoot) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.uid != Binder.getCallingUid() || s.died) return false;
+            report("moveActivityTaskToBack", token);
+            Windows.minimize(s.pid, token);
+            return true;
+        }
         /** There is no keyguard (the desktop has its own lock screen, where no window of ours is seen): not locked. */
         public void dismissKeyguard(IBinder token, com.android.internal.policy.IKeyguardDismissCallback cb, CharSequence message) throws RemoteException { if (cb != null) cb.onDismissSucceeded(); }
         public int getDisplayId(IBinder token) { return android.view.Display.DEFAULT_DISPLAY; }

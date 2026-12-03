@@ -9,12 +9,13 @@ import android.os.Parcel;
  * OPS, given with each window, for the broker: RAISE brings an activity's window to the front, with the desktop's token
  * for it (Am.reuse); VIEWS writes the window's views as IWindow.executeCommand(DUMP_ENCODED) would, but read on their own
  * thread (as ViewDebug.dumpv2): WebView throws on another.
+ * MINIMIZE minimizes an activity's toplevel (Activity.moveTaskToBack, ActivityClientController.moveActivityTaskToBack).
  * SIZE: the desktop gave the activity's window this size (kept for the next start, AppConfig).
  */
 final class BrokerWindows {
     static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2;   // as Windows.java
     static IBinder broker;
-    static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1;   // as Windows.java
+    static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2;   // as Windows.java
     static final android.os.Binder OPS = new android.os.Binder() {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
             if (code == VIEWS) {
@@ -23,6 +24,7 @@ final class BrokerWindows {
                 WindowLayer.main.post(() -> views(client, out));
                 return true;
             }
+            if (code == MINIMIZE) { IBinder activity = d.readStrongBinder(); WindowLayer.main.post(() -> WindowLayer.minimize(activity)); return true; }
             if (code != RAISE) return super.onTransact(code, d, r, f);
             IBinder activity = d.readStrongBinder();
             String token = d.readString();

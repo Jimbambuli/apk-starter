@@ -45,9 +45,13 @@ public class Main extends Activity {
                 block(0xff0000aa, "asks", () -> start(Asks.class)), block(0xff00aaaa, "floats", () -> start(Floats.class)),
                 block(0xffaa00aa, "over", () -> start(Over.class)),
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
-                block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); })));
+                block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
+                block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true)))));
     }
     void start(Class<?> c) { startActivity(new Intent(this, c)); }
+    @Override protected void onStop() { super.onStop(); log("stop " + getClass().getSimpleName()); }
+    @Override protected void onRestart() { super.onRestart(); log("restart " + getClass().getSimpleName()); }
+    @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); }
     Dialog ask(int color, String name, Runnable r) {
         Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
         d.setContentView(column(Color.WHITE, block(color, name, () -> { d.dismiss(); r.run(); })), new ViewGroup.LayoutParams(dp(200), dp(120)));
