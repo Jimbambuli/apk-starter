@@ -5,6 +5,8 @@
 # service (notifyd.py) stands in for the desktop's: notifications in OUTDIR/notify.log, clicks by appdrive notify-click.
 # usage: gui.sh TREE OUTDIR APK PACKAGE UID "PERMS" [ACTION...]   (PERMS: "perm=granted ..." or "", ACTION see appdrive.py)
 #   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
+#   env WEGC_COMPOSITOR=mutter|phoc: that guest compositor (headless) instead of KWin; WEGC_COMPOSITOR_ENV: a file sourced for it
+#     alone (an own prefix; WEGC_MUTTER_ARGS). Without KWin no screenshot and no ACTIONs (fake input and screenshot are KWin's).
 #   env WEGC_HZ=120000: the refresh rate of the desktop's output, in mHz (a custom mode).
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
@@ -49,9 +51,16 @@ if [ "$WEGC_SYSAPPS" = 1 ]; then
 fi
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+GK=${WEGC_COMPOSITOR:-kwin}   # the guest compositor
 ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
 cat > $RUN/inner.sh <<IN
-KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 &
+case $GK in
+  kwin) KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 & ;;
+  mutter) ( [ -n "$WEGC_COMPOSITOR_ENV" ] && . "$WEGC_COMPOSITOR_ENV"; exec mutter \$WEGC_MUTTER_ARGS --headless --wayland --no-x11 --wayland-display wegc --virtual-monitor ${W}x$H ) > $O/kwin.log 2>&1 & ;;
+  phoc) printf "[output:HEADLESS-1]\\nmode = ${W}x$H\\n" > $RUN/phoc.ini   # wlroots names its socket wayland-N itself: linked as wegc
+    ( [ -n "$WEGC_COMPOSITOR_ENV" ] && . "$WEGC_COMPOSITOR_ENV"; WLR_BACKENDS=headless exec phoc -C $RUN/phoc.ini ) > $O/kwin.log 2>&1 &
+    for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wayland-0 ] && break; sleep 0.2; done; ln -s wayland-0 $XDG_RUNTIME_DIR/wegc;;
+esac
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
 [ -n "$WEGC_HZ" ] && { kscreen-doctor output.1.addCustomMode.$W.$H.$WEGC_HZ.full; kscreen-doctor output.1.mode.${W}x$H@\$((WEGC_HZ / 1000)); kscreen-doctor -o; } > $O/kscreen-hz.log 2>&1
@@ -64,8 +73,8 @@ BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 ${WEGC_BOX:-bash $WEGC_B/box.sh} am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1
-[ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
+sleep 1; [ $GK = kwin ] && spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1   # screenshot and fake input: KWin's
+[ $GK = kwin ] && [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
 [ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O $WEGC_RUN/apps/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
 touch $WEGC_OUT/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP \$HP; wait
@@ -73,4 +82,4 @@ IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null; for f in $WEGC_RUN/apps/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done
 grep -E 'TIME first_frame|EGL window|first frame|FATAL|SIGSEGV|Exception' $O/app.log | head -12 | cut -c1-220; cat $O/drive.txt 2>/dev/null
-grep -q 'TIME first_frame' $O/app.log && [ -s $O/shot-start.png ] && ! grep -q '^FAIL' $O/drive.txt
+grep -q 'TIME first_frame' $O/app.log && { [ $GK != kwin ] || [ -s $O/shot-start.png ]; } && ! grep -q '^FAIL' $O/drive.txt 2>/dev/null

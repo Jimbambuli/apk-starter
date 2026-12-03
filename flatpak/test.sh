@@ -17,6 +17,7 @@
 #   native   a native app (NativeActivity) x86_64 and arm64, vsync at rest (broker/native.sh)
 #   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
 #   files    MediaStore (MediaProvider): own files, what another app sees of them (broker/files.sh)
+#   win      windows of an app (broker/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
@@ -51,6 +52,7 @@ for c in "$@"; do case $c in
   native) bash $G/native.sh $T $O/native > $O/native.txt 2>&1; res $? native;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
   files) bash $G/files.sh $T $O/files > $O/files.txt 2>&1; res $? files;;
+  win) bash $G/win.sh $T $O/win > $O/win.txt 2>&1; res $? win;;
   starter) WEGC_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
