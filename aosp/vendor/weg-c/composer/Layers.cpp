@@ -796,7 +796,9 @@ void updateWindowInfos(std::vector<Item>& items, std::vector<gui::WindowInfo>& o
         w.alpha = i.alpha;
         w.transform = i.t.inverse();
         const ui::Size b = bufferSize(i.layer);
-        FloatRect r = i.t.transform(FloatRect(0, 0, static_cast<float>(b.width), static_cast<float>(b.height)));
+        // as LayerSnapshotBuilder::fillInputFrameInfo: the frame is the layer's bounds inset by the surface insets (a shadow)
+        const float sx = std::clamp(static_cast<float>(w.surfaceInset), 0.f, b.width / 2.f), sy = std::clamp(static_cast<float>(w.surfaceInset), 0.f, b.height / 2.f);
+        FloatRect r = i.t.transform(FloatRect(sx, sy, static_cast<float>(b.width) - sx, static_cast<float>(b.height) - sy));
         if (i.clipped) r = b.width > 0 ? r.intersect(i.clip) : i.clip;
         w.frame = Rect(r);
         w.setInputConfig(gui::WindowInfo::InputConfig::NOT_VISIBLE, r.isEmpty());
