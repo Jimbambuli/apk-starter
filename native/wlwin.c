@@ -754,6 +754,21 @@ static void nMinimize(JNIEnv *env, jclass c, jint id) {
     xdg_toplevel_set_minimized(w->tl);
     wl_display_flush(dpy);
 }
+// our own app header (W2): what its buttons and drags ask of the desktop (xdg-shell requests; move, resize and the
+// window menu need the serial of the input that started them). OP: 1 move, 2 resize (ARG = xdg_toplevel resize edges),
+// 3 maximize, 4 unmaximize, 5 window menu at ARG = x << 16 | y (surface-local, logical)
+static void nToplevelOp(JNIEnv *env, jclass c, jint id, jint op, jint arg) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w || !w->tl) return;
+    switch (op) {
+        case 1: if (seat) xdg_toplevel_move(w->tl, seat, last_serial); break;
+        case 2: if (seat) xdg_toplevel_resize(w->tl, seat, last_serial, (uint32_t)arg); break;
+        case 3: xdg_toplevel_set_maximized(w->tl); break;
+        case 4: xdg_toplevel_unset_maximized(w->tl); break;
+        case 5: if (seat) xdg_toplevel_show_window_menu(w->tl, seat, last_serial, (arg >> 16) & 0xffff, arg & 0xffff); break;
+    }
+    wl_display_flush(dpy);
+}
 static jboolean nKwin(JNIEnv *env, jclass c) { (void)env; (void)c; return kwin ? JNI_TRUE : JNI_FALSE; }
 // the icon size the desktop prefers, 0 if it names none, -1 without xdg-toplevel-icon
 static jint nIconSize(JNIEnv *env, jclass c) { (void)env; (void)c; return iconman ? icon_pref : -1; }
@@ -1147,6 +1162,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nMinimize", "(I)V", (void *)nMinimize},
+        {"nToplevelOp", "(III)V", (void *)nToplevelOp},
         {"nKwin", "()Z", (void *)nKwin},
         {"nIconSize", "()I", (void *)nIconSize},
         {"nSetIcon", "(I[BI)Z", (void *)nSetIcon},
