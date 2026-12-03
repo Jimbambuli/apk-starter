@@ -35,6 +35,7 @@ import java.util.*;
 final class Pm extends android.content.pm.IPackageManager.Stub {
     static final class Pkg {
         String name; int uid; PackageParser.Package p;
+        String[] ownOverlays = {};   // its static overlays (staticOverlays); the framework's come first (setFrameworkOverlays)
         final Set<String> granted = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Map<String, Boolean> runtime = new HashMap<>();   // packages.conf decisions (as `pm install -g` / the test's)
         String abi;          // `pm install --abi`
@@ -269,6 +270,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     synchronized void publish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
         Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        overlays(k);
         changed(k.name);
         u.put(k.uid, k);
         byName = n; byUid = u;
@@ -315,6 +317,23 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      * /data/resource-cache (path as ResourcesManager.overlayPathToIdmapPath; box.sh shows it to apps read-only) with
      * the policies of its partition (product, public), and the target's ApplicationInfo.overlayPaths names the overlay.
      */
+    /** The enabled overlays of target "android" (fabricated: DesktopAccent), as OMS.updatePackageManagerLocked puts them
+     *  into every package's overlay paths before its own, and PMS.applyUpdatedSystemOverlayPaths into the platform's. */
+    static volatile String[] frameworkOverlays = {};
+    static void setFrameworkOverlays(String[] paths) {
+        frameworkOverlays = paths;
+        Pm p = Am.pm;
+        if (p != null) for (Pkg k : p.byName.values()) overlays(k);
+    }
+    static void overlays(Pkg k) { k.p.applicationInfo.overlayPaths = overlayPaths(k); }
+    static String[] overlayPaths(Pkg k) {
+        String[] f = frameworkOverlays, o = k == null ? new String[0] : k.ownOverlays;
+        if (f.length + o.length == 0) return null;
+        String[] r = java.util.Arrays.copyOf(f, f.length + o.length);
+        System.arraycopy(o, 0, r, f.length, o.length);
+        return r;
+    }
+
     void staticOverlays() {
         File[] l = new File("/system/product/overlay").listFiles();
         if (l == null) return;
@@ -331,7 +350,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                         "--policy", "public", "--policy", "product").redirectErrorStream(true).start();
                 String out = new String(p.getInputStream().readAllBytes()).trim();
                 if (p.waitFor() != 0) { D.log("broker: overlay " + f + ": idmap2 failed: " + out); continue; }
-                t.p.applicationInfo.overlayPaths = new String[] {f.getPath()};
+                t.ownOverlays = new String[] {f.getPath()};
+                overlays(t);
                 D.log("broker: static overlay " + o.packageName + " on " + t.name + " (" + o.mOverlayTargetName + "), idmap " + idmap);
             } catch (Exception e) { D.log("broker: overlay " + f + ": " + e); }
         }
@@ -582,6 +602,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (k == null && "android".equals(pkg)) {   // the platform package: labels of its permission groups
             ApplicationInfo p = com.android.internal.pm.parsing.PackageInfoCommonUtils.generate(platformPkg, 0, userId).applicationInfo;
             p.uid = android.os.Process.SYSTEM_UID;
+            p.overlayPaths = overlayPaths(null);   // PMS.applyUpdatedSystemOverlayPaths
             p.sourceDir = p.publicSourceDir = "/system/framework/framework-res.apk";
             return p;
         }

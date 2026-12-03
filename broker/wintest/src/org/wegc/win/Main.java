@@ -44,6 +44,10 @@ public class Main extends Activity {
     void look() {   // the desktop's look (W5a): night mode, text size, contrast; changes in the process and of the contrast
         android.app.UiModeManager um = getSystemService(android.app.UiModeManager.class);
         log("look " + getClass().getSimpleName() + " " + look(getResources().getConfiguration()) + " contrast " + um.getContrast());
+        // Dynamic Color (W5b): the system palette and a color token of the framework, and the hue of accent1 500
+        int a = getColor(android.R.color.system_accent1_500), p = getColor(android.R.color.system_primary_light);
+        float[] hsv = new float[3]; android.graphics.Color.colorToHSV(a, hsv);
+        log("colors " + getClass().getSimpleName() + " accent1_500 #" + Integer.toHexString(a) + " primary_light #" + Integer.toHexString(p) + " hue " + Math.round(hsv[0]));
         if (listening) return;
         listening = true;
         getApplicationContext().registerComponentCallbacks(new android.content.ComponentCallbacks() {
