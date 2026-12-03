@@ -177,7 +177,7 @@ final class Instrument {
             executeShellCommandWithStderr(c, sink, source, null);
         }
         /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops on the device). */
-        private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops");
+        private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops", "input", "input");
         /**
          * UiAutomationConnection.executeShellCommandWithStderr: the shell runs the command (split at white space, as
          * Runtime.exec) in the background, its output goes into the pipes, which close at its end. Here the shell's
@@ -190,6 +190,7 @@ final class Instrument {
             java.util.List<String> a = new java.util.ArrayList<>();
             for (java.util.StringTokenizer t = new java.util.StringTokenizer(c); t.hasMoreTokens(); ) a.add(t.nextToken());
             String prog = a.isEmpty() ? "" : a.remove(0);
+            D.log("shell: command " + c);
             boolean dump = prog.equals("dumpsys");
             if (!dump && !prog.equals("cmd") && !SCRIPTS.containsKey(prog)) {
                 close(sink, source, err);
@@ -221,6 +222,17 @@ final class Instrument {
         public void dropShellPermissionIdentity() throws RemoteException {
             trusted();
             android.app.ActivityManager.getService().stopDelegateShellPermissionIdentity();
+        }
+        /** UiAutomationConnection.grant/revokeRuntimePermission: the permission manager, called as the shell. */
+        public void grantRuntimePermission(String pkg, String perm, int userId) throws RemoteException {
+            trusted();
+            android.app.ActivityThread.getPermissionManager()
+                    .grantRuntimePermission(pkg, perm, android.companion.virtual.VirtualDeviceManager.PERSISTENT_DEVICE_ID_DEFAULT, userId);
+        }
+        public void revokeRuntimePermission(String pkg, String perm, int userId) throws RemoteException {
+            trusted();
+            android.app.ActivityThread.getPermissionManager()
+                    .revokeRuntimePermission(pkg, perm, android.companion.virtual.VirtualDeviceManager.PERSISTENT_DEVICE_ID_DEFAULT, userId, null);
         }
         public java.util.List<String> getAdoptedShellPermissions() throws RemoteException {
             trusted();

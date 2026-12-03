@@ -192,7 +192,7 @@ final class Shell {
                 done.await(60, TimeUnit.SECONDS);
                 return res[0];
             }
-            case "input": return input(a);
+            case "input": return input(android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input")), a);
             default:
                 log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
                 return 2;
@@ -272,8 +272,7 @@ final class Shell {
     }
 
     /** As InputShellCommand (touchscreen taps/swipes, key events), injected with INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH. */
-    static int input(String[] a) throws Exception {
-        android.hardware.input.IInputManager im = android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input"));
+    static int input(android.hardware.input.IInputManager im, String[] a) throws Exception {
         String c = a.length < 2 ? "" : a[1];
         long now = android.os.SystemClock.uptimeMillis();
         switch (c) {

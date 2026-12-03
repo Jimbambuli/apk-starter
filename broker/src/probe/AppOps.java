@@ -266,10 +266,60 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
         }
         return l;
     }
-    /** no op history: nothing to report (AppOpsService answers null without recorded ops) */
-    public List<AppOpsManager.PackageOps> getPackagesForOps(int[] ops) { return null; }
-    public List<AppOpsManager.PackageOps> getOpsForPackage(int uid, String pkg, int[] ops) { return null; }
-    public List<AppOpsManager.PackageOps> getUidOps(int uid, int[] ops) { return null; }
+    /** AppOpsService.enforceGetAppOpsStatsPermissionIfNeeded: the own uid, or GET_APP_OPS_STATS */
+    static void enforceStats(int uid) {
+        if (uid == Binder.getCallingUid()) return;
+        if (Am.checkComponentPermission(Manifest.permission.GET_APP_OPS_STATS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("uid " + Binder.getCallingUid() + " does not have " + Manifest.permission.GET_APP_OPS_STATS);
+    }
+    /** The ops of a mode map as AppOpsService collects them (only ops with state; here: a set mode, no access history), null if none. */
+    static List<AppOpsManager.OpEntry> entries(Map<Integer, Integer> m, int[] ops) {
+        if (m == null) return null;
+        List<AppOpsManager.OpEntry> l = new ArrayList<>();
+        for (Map.Entry<Integer, Integer> e : new TreeMap<>(m).entrySet()) {
+            boolean asked = ops == null;
+            if (ops != null) for (int o : ops) if (o == e.getKey()) asked = true;
+            if (asked) l.add(new AppOpsManager.OpEntry(e.getKey(), e.getValue(), Collections.emptyMap()));
+        }
+        return l.isEmpty() ? null : l;
+    }
+    /** AppOpsService.getPackagesForOps: every package and uid with a set mode of these ops (no op history is kept). */
+    public synchronized List<AppOpsManager.PackageOps> getPackagesForOps(int[] ops) {
+        enforceStats(-1);
+        List<AppOpsManager.PackageOps> r = new ArrayList<>();
+        for (Map.Entry<String, Map<Integer, Integer>> e : pkgModes.entrySet()) {
+            List<AppOpsManager.OpEntry> l = entries(e.getValue(), ops);
+            String[] k = e.getKey().split(" ", 2);
+            if (l != null) r.add(new AppOpsManager.PackageOps(k[1], Integer.parseInt(k[0]), l));
+        }
+        return r.isEmpty() ? null : r;
+    }
+    public synchronized List<AppOpsManager.PackageOps> getOpsForPackage(int uid, String pkg, int[] ops) {
+        enforceStats(uid);
+        List<AppOpsManager.OpEntry> l = entries(pkgModes.get(uid + " " + pkg), ops);
+        return l == null ? null : new ArrayList<>(List.of(new AppOpsManager.PackageOps(pkg, uid, l)));
+    }
+    public synchronized List<AppOpsManager.PackageOps> getUidOps(int uid, int[] ops) {
+        enforceStats(-1);
+        List<AppOpsManager.OpEntry> l = entries(uidModes.get(uid), ops);
+        return l == null ? null : new ArrayList<>(List.of(new AppOpsManager.PackageOps(null, uid, l)));
+    }
+    /** AppOpsService.reloadNonHistoricalState (MANAGE_APPOPS): the modes written out and read back. */
+    public void reloadNonHistoricalState() {
+        if (Am.checkComponentPermission(Manifest.permission.MANAGE_APPOPS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("reloadNonHistoricalState: uid " + Binder.getCallingUid() + " does not have " + Manifest.permission.MANAGE_APPOPS);
+        save();
+        synchronized (this) { uidModes.clear(); pkgModes.clear(); }
+        load();
+    }
+    /** `appops ...` (AppOpsService.Shell, unchanged): only the shell and root, the calls check as for any caller. */
+    @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+            android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+        ShellCmd.shellOnly();
+        com.android.server.appop.WegcAppOpsShell.exec(this, this, in, out, err, a, cb, rr);
+    }
 
     public void startWatchingMode(int op, String pkg, IAppOpsCallback cb) { startWatchingModeWithFlags(op, pkg, 0, cb); }
     public synchronized void startWatchingModeWithFlags(int op, String pkg, int flags, IAppOpsCallback cb) {
