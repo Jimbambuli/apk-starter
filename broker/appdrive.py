@@ -21,7 +21,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
   fake:STEP,...[=>LOGPATTERN]  fakein steps at the window centre: btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS
-                           tdown ID X Y, tmove ID X Y (dp from the window's top left), tup ID, tframe, tcancel: touch
+                           tdown ID X Y, tmove ID X Y (dp from the window's top left), tup ID, tframe, tcancel: touch; rel DX DY: relative motion
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE

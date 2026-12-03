@@ -37,6 +37,8 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "vsync.h"
 #include "wlcomp.h"
 
@@ -190,6 +192,39 @@ static void p_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; 
 static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
 static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; (void)a; (void)v; }
 static const struct wl_pointer_listener ptr_l = {p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source, p_axis_stop, p_axis_discrete};
+
+// ---- pointer capture (W8): pointer-constraints lock (oneshot: it ends when the window loses focus) + relative-pointer.
+// To Java as pointer events: type 8 locked / 9 unlocked (arg = the window id), type 7 relative motion (x, y = the deltas
+// without acceleration, as CursorInputMapper's in capture mode).
+static struct zwp_pointer_constraints_v1 *constraints;
+static struct zwp_relative_pointer_manager_v1 *relman;
+static struct zwp_relative_pointer_v1 *relptr;
+static struct zwp_locked_pointer_v1 *lock;
+static int32_t lock_win;
+static void lk_locked(void *d, struct zwp_locked_pointer_v1 *l) { (void)l; call_pointer(8, px_, py_, (int32_t)(intptr_t)d); }
+static void lk_unlocked(void *d, struct zwp_locked_pointer_v1 *l) {
+    (void)l; zwp_locked_pointer_v1_destroy(lock); lock = NULL; lock_win = 0; call_pointer(9, px_, py_, (int32_t)(intptr_t)d);
+}
+static const struct zwp_locked_pointer_v1_listener lk_l = {lk_locked, lk_unlocked};
+static void rp_motion(void *d, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t ux, wl_fixed_t uy) {
+    (void)d; (void)r; (void)hi; (void)lo; (void)dx; (void)dy;
+    if (lock) call_pointer(7, ux, uy, 0);
+}
+static const struct zwp_relative_pointer_v1_listener rp_l = {rp_motion};
+// on: lock the pointer to window id (false: the compositor has no pointer-constraints/relative-pointer); off: release
+static jboolean nCapture(JNIEnv *env, jclass c, jint id, jboolean on) {
+    (void)c; cur_env = env;
+    struct win *w = find_win(id);
+    if (lock) { zwp_locked_pointer_v1_destroy(lock); lock = NULL; lock_win = 0; }
+    if (!on) { wl_display_flush(dpy); return JNI_TRUE; }
+    if (!w || !constraints || !relman || !pointer) return JNI_FALSE;
+    if (!relptr) { relptr = zwp_relative_pointer_manager_v1_get_relative_pointer(relman, pointer); zwp_relative_pointer_v1_add_listener(relptr, &rp_l, NULL); }
+    lock = zwp_pointer_constraints_v1_lock_pointer(constraints, w->s, pointer, NULL, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+    zwp_locked_pointer_v1_add_listener(lock, &lk_l, (void *)(intptr_t)id);
+    lock_win = id;
+    wl_display_flush(dpy);
+    return JNI_TRUE;
+}
 
 // ---- keymap: the compositor's xkb keymap; Java turns nKeymapTable() into an Android KeyCharacterMap ----
 static struct xkb_context *xkbctx;
@@ -573,6 +608,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
+    else if (!strcmp(ifc, "zwp_pointer_constraints_v1")) constraints = wl_registry_bind(r, name, &zwp_pointer_constraints_v1_interface, 1);
+    else if (!strcmp(ifc, "zwp_relative_pointer_manager_v1")) relman = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
     else if (!strcmp(ifc, "org_kde_kwin_appmenu_manager") || !strcmp(ifc, "org_kde_kwin_server_decoration_palette_manager")) kwin = 1;
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
     else wlcomp_global(r, name, ifc, v);
@@ -892,6 +929,7 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     *pp = w->next;
     vsync_forget(w->s);
     if (ptr_win == w) ptr_win = NULL;
+    if (lock && lock_win == w->id) { zwp_locked_pointer_v1_destroy(lock); lock = NULL; lock_win = 0; }
     if (w->vp) wp_viewport_destroy(w->vp);
     if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
     if (w->dialog) xdg_dialog_v1_destroy(w->dialog);
@@ -1080,6 +1118,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nMinimize", "(I)V", (void *)nMinimize},
         {"nKwin", "()Z", (void *)nKwin},
+        {"nCapture", "(IZ)Z", (void *)nCapture},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
