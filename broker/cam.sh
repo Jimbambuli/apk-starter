@@ -34,8 +34,7 @@ export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_CONFIG_HOME=$RUN/home/.config
 export PIPEWIRE_RUNTIME_DIR=$RUN/xdg WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$D/hooks QT_QPA_PLATFORM=wayland
 unset PIPEWIRE_REMOTE PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
-pipewire > $D/pipewire.log 2>&1 & PW1=\$!; wireplumber > $D/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $D/pipewire-pulse.log 2>&1 & PW3=\$!
-for i in \$(seq 100); do [ -S $RUN/xdg/pipewire-0 ] && break; sleep 0.1; done
+pipewire > $D/pipewire.log 2>&1 & PW1=\$!; for i in \$(seq 100); do [ -S \$XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done; wireplumber > $D/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $D/pipewire-pulse.log 2>&1 & PW3=\$!
 CAMSINK='pipewiresink mode=provide client-name=wegc-testcam stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam,node.description=Weg-C-Testkamera'
 cam() { gst-launch-1.0 -q $SRC ! $3 ! \$CAMSINK >> $D/gst.log 2>&1 & GP=\$!; }
 [ "$4" = clip ] || cam
