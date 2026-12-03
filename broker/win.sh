@@ -25,15 +25,17 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "no window of their own" "[ \$(grep -cE 'WIN add .*toplevel.*(Asks|Floats|Over)' $L) = 0 ]"
   chk "the one below finishes: the translucent one goes on in a window" "[ \$(grep -c 'WINT click end over' $L) = 2 ] && [ \$(grep -c 'WINT click in popup' $L) = 3 ]"
   chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
-  chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"
+  if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
+  else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop, shown again: onRestart/onResume (W1)
   S=minimize; G=$O/gui-$S; L=$G/app.log
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
     minimize:1 wait:2 minimize:0 wait:2 "clickcolor:224466=>WINT moveTaskToBack true" wait:2 minimize:0 wait:2 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
-  chk "minimized by the desktop, then by moveTaskToBack: stopped twice" "[ \$(grep -c 'WINT stop Main' $L) = 2 ]"
-  chk "shown again: restarted and resumed twice" "[ \$(grep -c 'WINT restart Main' $L) = 2 ] && [ \$(grep -c 'WINT resume Main' $L) = 3 ]"
+  N=2; grep -q "decoration client_side" $L && N=1   # no frame of the compositor: its "suspended" counts only after our own request
+  chk "minimized by the desktop (with its frame), then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
+  chk "shown again: restarted and resumed" "[ \$(grep -c 'WINT restart Main' $L) = $N ] && [ \$(grep -c 'WINT resume Main' $L) = $((N + 1)) ]"
   chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
