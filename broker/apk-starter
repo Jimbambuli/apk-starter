@@ -39,7 +39,7 @@ running() { ! flock -n $W/broker.lock true; }
 
 # the system image's apps in the registry (as /system/priv-app): the starter (WEGC_STARTER_APK or the tree's), file
 # picker and storage provider, permission dialogs, the SMS database (android.uid.phone), the shell's package (android.uid.shell), MediaStore
-# (MediaProvider), the WebView provider; privileged, fixed uids
+# (MediaProvider), DownloadManager (DownloadProvider), the WebView provider; privileged, fixed uids
 seed() {
   local conf=$W/reg/packages.conf line pkg apk uid list l=() stamp old=
   touch $conf
@@ -51,6 +51,7 @@ seed() {
       "com.android.providers.telephony $T/system/priv-app/TelephonyProvider.apk 1001"
       "com.android.shell $T/system/priv-app/Shell.apk 2000"
       "com.android.providers.media.module $T/system/priv-app/MediaProvider.apk 10065"
+      "com.android.providers.downloads $T/system/priv-app/DownloadProvider.apk 10066"
       "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064"
       "com.android.webview $T/webview/webview.apk 10050")
   for line in "${list[@]}"; do read -r pkg apk uid <<< "$line"; l+=("$apk" $W/reg/$pkg/base.apk); done

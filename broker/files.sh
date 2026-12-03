@@ -2,7 +2,8 @@
 # Smoke test "files": the shared storage and MediaStore of AOSP's MediaProvider with org.wegc.files (saves an own picture
 # and download, its own directory) and org.wegc.files2 (another app: what it sees of them, without and with
 # READ_MEDIA_IMAGES), in gui.sh with the system apps. The desktop's folders of the test (user-dirs.dirs in the test's
-# HOME): Download read and written, Pictures (with desktop.png), Music, Videos read only.
+# HOME): Download read and written, Pictures (with desktop.png), Music, Videos read only. The file picker (DocumentsUI),
+# DownloadManager (AOSP's DownloadProvider) with a local HTTP server.
 # usage: files.sh TREE OUTDIR    exit 0 if every check passed (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
 rm -f $O/summary.txt
@@ -16,10 +17,27 @@ run() {   # NAME PERMS-OF-FILES2
     bash $B/gui.sh $T $O/$1 $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:25 > $O/$1.txt 2>&1
   cat $O/$1/run/b/apps/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
 }
-if [ "$FILES_ONLY" != pick ]; then   # FILES_ONLY=pick: only the file picker (tests of the test)
+part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|pick|dl: only that part (tests of the test)
+if part media; then
 run deny ""
 run grant "android.permission.READ_MEDIA_IMAGES=granted"
 fi
+# DownloadManager (AOSP's DownloadProvider): a file of a local HTTP server into the desktop's Downloads, a notification
+# when done; another app does not get it (content://downloads); then picked in DocumentsUI's root "Downloads"
+# (DownloadStorageProvider)
+if part dl; then
+X=$O/dl-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads $X/srv; echo "hallo download" > $X/srv/dl.txt
+printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
+python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory $X/srv > $O/http.log 2>&1 & HP=$!
+for i in $(seq 50); do PORT=$(grep -om1 'port [0-9]*' $O/http.log | cut -d' ' -f2); [ -n "$PORT" ] && break; sleep 0.1; done
+WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk org.wegc.files2 10181" WEGC_AM_URL="dl:http://127.0.0.1:$PORT/dl.txt,next:org.wegc.files2,dlprobe:@DL" \
+  bash $B/gui.sh $T $O/dl $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:10 > $O/dl.txt 2>&1
+cat $O/dl/run/b/apps/org.wegc.files2.log >> $O/dl/app.log 2>/dev/null; mkdir -p $O/dl-logs; cp $O/dl/*.log $O/dl/run/b/apps/*.log $O/dl-logs/ 2>/dev/null
+WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/dl $B/files.apk org.wegc.files 10180 "" wait:6 app:com.android.documentsui \
+  "click:Show roots" wait:2 "click:Downloads" wait:3 dump shot:downloads "dclick:wegc-dl.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/dlpick.txt 2>&1
+kill $HP
+fi
+if part pick; then
 # the file picker (DocumentsUI, ExternalStorageProvider): a text file of the desktop's Downloads picked, changed, saved, its access
 # kept (persisted Uri permission); the broker again (data kept): opened with the kept access only
 X=$O/pick-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads; echo hallo > $X/Downloads/note.txt
@@ -28,6 +46,7 @@ WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/pick $B/f
   "click:Show roots" wait:2 "click:Internal storage" wait:3 "dclick:Download" wait:3 dump shot:picker "dclick:note.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/pick.txt 2>&1
 mkdir -p $O/pick-logs; cp $O/pick/*.log $O/pick/run/b/apps/*.log $O/pick-logs/ 2>/dev/null; cp $O/pick/app.log $O/pick-app.log 2>/dev/null
 WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=reopen bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" "waitlog:FILES reopen" > $O/reopen.txt 2>&1
+fi
 chk() { if grep -qE -- "$2" $3; then echo "ok   $1: $(grep -m1 -oE -- "$2" $3 | cut -c1-160)"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 {
 L=$O/deny/app.log G=$O/grant/app.log
@@ -56,5 +75,14 @@ chk "both runs to the end" 'FILES done org.wegc.files2' $G
 chk "file picker: a file of the desktop's Downloads picked, read, saved, its access kept" 'FILES pick content://[^ ]+ read hallo saved persisted 1' $O/pick-app.log
 chk "... the change is in the desktop's file" "true" <(printf 'hallo\n+edited\n' | cmp -s - $X/Downloads/note.txt && echo true)
 chk "... after a restart: opened again with the kept access" 'FILES reopen kept true read hallo\|\+edited\|' $O/pick/app.log
+D=$O/dl-logs/app.log
+chk "DownloadManager: a file of a local HTTP server, done (ACTION_DOWNLOAD_COMPLETE)" 'FILES dl complete broadcast [0-9]+$' $D
+chk "... its row (content://downloads): successful, size, in Download" 'FILES dl row status 8 bytes 15 local file:///storage/emulated/0/Download/wegc-dl.txt' $D
+chk "... read through DownloadManager" 'FILES dl file content://downloads/[^ ]+ type text/plain read hallo download' $D
+chk "... it is in the desktop's Downloads" "true" <(grep -qx 'hallo download' $O/dl-desktop/Downloads/wegc-dl.txt 2>/dev/null && echo true)
+chk "... a notification of DownloadProvider" 'NOTIFY [0-9]+ .*wegc-dl.txt' $O/dl-logs/notify.log
+chk "another app: that download not in content://downloads" 'FILES dlprobe (rows 0|query refused)' $D
+chk "... not readable" 'FILES dlprobe read refused' $D
+chk "DocumentsUI root Downloads (DownloadStorageProvider): the download picked, read, saved" 'FILES pick content://com.android.providers.downloads.documents/[^ ]+ read hallo download saved' $O/dl/app.log
 } > $O/summary.txt
 cat $O/summary.txt; exit $ok

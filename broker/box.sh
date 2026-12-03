@@ -243,7 +243,7 @@ case $role in
     [ -d $R/broker/resource-cache ] && ex+=(--ro-bind $R/broker/resource-cache /data/resource-cache)
     # the AOSP system apps' APKs (file picker, storage provider, permission dialogs) are readable by every app, as
     # system APKs on Android (DocumentsUI loads a provider's label and icon from its APK)
-    for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module; do
+    for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module com.android.providers.downloads; do
       [ -d $WEGC_REG/$s ] && [ $pkg != $s ] && ex+=(--ro-bind $WEGC_REG/$s /data/app/$s)
     done
     # the WebView provider's APK and libraries are readable by every app, as system APKs on Android

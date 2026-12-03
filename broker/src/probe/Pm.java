@@ -388,6 +388,18 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
      * the platform certificate (framework-res.apk's: the unchanged AOSP apps of the same build, e.g. DocumentsUI) or
      * defines the permission itself; internal and others -> not granted; unknown permission -> not granted.
      */
+    /** DefaultPermissionGrantPolicy's STORAGE_PERMISSIONS and NOTIFICATION_PERMISSIONS (grantDefaultSystemHandlerPermissions:
+     *  the packages of the "media" and "downloads" providers). */
+    static final Set<String> DEFAULT_GRANTS = new HashSet<>(Arrays.asList(android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.ACCESS_MEDIA_LOCATION, android.Manifest.permission.READ_MEDIA_AUDIO,
+            android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            android.Manifest.permission.POST_NOTIFICATIONS));
+    /** getDefaultProviderAuthorityPackage: the package has a provider of one of these authorities. */
+    static boolean hostsAuthority(Pkg k, String... auths) {
+        for (PackageParser.Provider p : k.p.providers)
+            for (String a : p.info.authority.split(";")) if (Arrays.asList(auths).contains(a)) return true;
+        return false;
+    }
     boolean grantedAtInstall(Pkg k, String perm, Map<String, Boolean> runtime) {
         Integer level = platform.get(perm);
         if (level == null) for (PackageParser.Permission own : k.p.permissions) if (own.info.name.equals(perm)) return true;
@@ -399,6 +411,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
                 // a permission split from others (PackageParser added it): granted as those (AppIdPermissionPolicy.inheritImplicitPermissionStates)
                 if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
+                // DefaultPermissionGrantPolicy: the system packages of the "media" and "downloads" providers, system fixed
+                if (k.priv && DEFAULT_GRANTS.contains(perm) && hostsAuthority(k, "media", "downloads")) return true;
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
                 if (platformSigner != null && k.p.mSigningDetails.signatures != null
@@ -410,6 +424,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     D.log("broker: privileged permission " + perm + " for " + k.name + " not in privapp-permissions allowlist");
                 }
                 // PROTECTION_FLAG_INSTALLER: the required installer package, here the starter
+                // shouldGrantPermissionByProtectionFlags: preinstaller permissions for any system app (DownloadProvider: MANAGE_EXTERNAL_STORAGE)
+                if ((level & PermissionInfo.PROTECTION_FLAG_PREINSTALLED) != 0 && k.priv) return true;
                 return (level & PermissionInfo.PROTECTION_FLAG_INSTALLER) != 0 && k.priv && k.name.equals(AppConfig.STARTER);
             default: return false;
         }

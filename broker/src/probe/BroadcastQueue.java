@@ -190,6 +190,7 @@ final class BroadcastQueue {
         boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.PHONE_UID || uid == Process.myUid()
                 || fromBroker(caller);   // AMS: a caller process that is persistent (system_server's own services, e.g. AccountManagerService within an app's call)
         String action = intent.getAction();
+        if (Intent.ACTION_MEDIA_SCANNER_FINISHED.equals(action) && k != null && k.priv && Pm.hostsAuthority(k, android.provider.MediaStore.AUTHORITY)) Services.Storage.scanned();
         if (!system && action != null && Am.pm.protectedBroadcasts.contains(action))
             throw new SecurityException("Permission Denial: not allowed to send broadcast " + action + " from pid=" + pid + ", uid=" + uid);
         if (sticky) {
