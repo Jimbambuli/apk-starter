@@ -41,6 +41,8 @@ static const struct { uint32_t ahb; VkFormat vk; } formats[] = {
 	{AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM, VK_FORMAT_R5G6B5_UNORM_PACK16}, {AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT, VK_FORMAT_R16G16B16A16_SFLOAT},
 	{AHARDWAREBUFFER_FORMAT_R10G10B10A2_UNORM, VK_FORMAT_A2B10G10R10_UNORM_PACK32}, {AHARDWAREBUFFER_FORMAT_R8_UNORM, VK_FORMAT_R8_UNORM},
 	{AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420, VK_FORMAT_G8_B8R8_2PLANE_420_UNORM}, {0x36 /* P010 */, VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16},
+	/* IMPLEMENTATION_DEFINED (AIMAGE_FORMAT_PRIVATE, e.g. camera streams): the allocator makes it RGBA 8888 */
+	{0x22, VK_FORMAT_R8G8B8A8_UNORM},
 };
 static VkFormat vk_of(uint32_t f) { for (size_t i = 0; i < sizeof formats / sizeof *formats; i++) if (formats[i].ahb == f) return formats[i].vk; return VK_FORMAT_UNDEFINED; }
 static uint32_t ahb_of(VkFormat f)
@@ -243,6 +245,23 @@ API VkResult vkCreateSamplerYcbcrConversionKHR(VkDevice d, const VkSamplerYcbcrC
 	return vkCreateSamplerYcbcrConversion(d, ci, a, out);
 }
 
+/* a combined image sampler whose immutable sampler converts an external YUV format is one descriptor on Android; the
+ * desktop's driver sees the multi-planar format and needs one per plane (up to 3): pools get room for that */
+API VkResult vkCreateDescriptorPool(VkDevice d, const VkDescriptorPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkDescriptorPool *out)
+{
+	REAL(vkCreateDescriptorPool);
+	VkDescriptorPoolSize *s = calloc(ci->poolSizeCount + 1, sizeof *s);
+	if (!s) return VK_ERROR_OUT_OF_HOST_MEMORY;
+	for (uint32_t i = 0; i < ci->poolSizeCount; i++) {
+		s[i] = ci->pPoolSizes[i];
+		if (s[i].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) s[i].descriptorCount *= 3;
+	}
+	VkDescriptorPoolCreateInfo c = *ci; c.pPoolSizes = s;
+	VkResult r = real(d, &c, a, out);
+	free(s);
+	return r;
+}
+
 API VkResult vkAllocateMemory(VkDevice d, const VkMemoryAllocateInfo *ci, const VkAllocationCallbacks *a, VkDeviceMemory *out)
 {
 	REAL(vkAllocateMemory);
@@ -326,7 +345,7 @@ PFN_vkVoidFunction wegc_vk_ahb_proc(const char *n, int device)
 #define OWN(f) if (!strcmp(n, #f)) return (PFN_vkVoidFunction)f
 	if (!device) { OWN(vkEnumerateDeviceExtensionProperties); OWN(vkCreateDevice); OWN(vkGetPhysicalDeviceImageFormatProperties2); OWN(vkGetPhysicalDeviceImageFormatProperties2KHR); }
 	OWN(vkDestroyDevice); OWN(vkGetAndroidHardwareBufferPropertiesANDROID); OWN(vkGetMemoryAndroidHardwareBufferANDROID); OWN(vkCreateImage); OWN(vkDestroyImage);
-	OWN(vkCreateImageView); OWN(vkCreateSamplerYcbcrConversion); OWN(vkCreateSamplerYcbcrConversionKHR); OWN(vkAllocateMemory); OWN(vkFreeMemory);
+	OWN(vkCreateImageView); OWN(vkCreateSamplerYcbcrConversion); OWN(vkCreateSamplerYcbcrConversionKHR); OWN(vkCreateDescriptorPool); OWN(vkAllocateMemory); OWN(vkFreeMemory);
 	return NULL;
 }
 API PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice d, const char *n)
