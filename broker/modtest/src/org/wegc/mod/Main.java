@@ -85,6 +85,7 @@ public class Main extends Activity {
             case "prio": case "prio100": new Thread(() -> prio(c.equals("prio") ? 10 : 100), "prio").start(); break;
             case "shell": shell(); break;
             case "launcher": launcher(); break;
+            case "pass": pass(); break;
             default: break;
         }
     }
@@ -106,6 +107,58 @@ public class Main extends Activity {
         if (!ok) log("not bound " + cn);
     }
     void death() { bind(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc"), true); }
+
+    /**
+     * A binder of process B (this app's :rem service) handed by A (here) to C (org.wegc.mod2's service), all through the
+     * broker (RpcForwarder): "during": B ends right after the hand-over, C hears binderDied; "after": B2 (:rem2) is dead (A's own
+     * recipient heard it) before C gets the binder, C hears of it at once and linkToDeath says DEAD_OBJECT.
+     */
+    void pass() {
+        Context app = getApplicationContext();
+        java.util.concurrent.LinkedBlockingQueue<IBinder> rem = new java.util.concurrent.LinkedBlockingQueue<>(), rem2 = new java.util.concurrent.LinkedBlockingQueue<>(), c = new java.util.concurrent.LinkedBlockingQueue<>();
+        ServiceConnection rc2 = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { rem2.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        };
+        ServiceConnection rc = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { rem.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        };
+        app.bindService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Rem")), rc, BIND_AUTO_CREATE);
+        app.bindService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Rem2")), rc2, BIND_AUTO_CREATE);
+        app.bindService(new Intent().setComponent(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc")), new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { c.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        }, BIND_AUTO_CREATE);
+        new Thread(() -> {
+            try {
+                IBinder to = c.poll(30, java.util.concurrent.TimeUnit.SECONDS), b = rem.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (to == null || b == null) { log("pass: not connected"); return; }
+                hand(to, "during", b);
+                kill(b);
+                // B2 (the :rem2 process), dead before C gets it
+                IBinder b2 = rem2.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (b2 == null) { log("pass: rem2 not connected"); return; }
+                java.util.concurrent.CountDownLatch died = new java.util.concurrent.CountDownLatch(1);
+                b2.linkToDeath(died::countDown, 0);
+                kill(b2);
+                log("pass own binderDied " + died.await(20, java.util.concurrent.TimeUnit.SECONDS));
+                hand(to, "after", b2);
+                app.unbindService(rc); app.unbindService(rc2);
+            } catch (Exception e) { log("pass: " + e); }
+        }, "pass").start();
+    }
+    static void hand(IBinder to, String tag, IBinder b) throws RemoteException {
+        Parcel d = Parcel.obtain(to);
+        d.writeString(tag); d.writeStrongBinder(b);
+        to.transact(Svc.PASS, d, null, 0);
+        d.recycle();
+    }
+    static void kill(IBinder b) {
+        Parcel d = Parcel.obtain(b);
+        try { b.transact(IBinder.FIRST_CALL_TRANSACTION, d, null, IBinder.FLAG_ONEWAY); } catch (RemoteException e) { log("pass kill: " + e); }
+        d.recycle();
+    }
 
     /** Calls the service manager and the system does not implement: an answer, and the system survives. */
     void sm() {
