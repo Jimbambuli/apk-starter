@@ -29,6 +29,8 @@ int main(int argc, char **argv) {
             org_kde_kwin_fake_input_button(fi, strtoul(argv[i + 1], 0, 0), strtoul(argv[i + 2], 0, 0)); i += 2;
         } else if (!strcmp(argv[i], "key") && i + 2 < argc) {
             org_kde_kwin_fake_input_keyboard_key(fi, strtoul(argv[i + 1], 0, 0), strtoul(argv[i + 2], 0, 0)); i += 2;
+        } else if (!strcmp(argv[i], "haxis") && i + 1 < argc) {   // horizontal wheel
+            org_kde_kwin_fake_input_axis(fi, 1, wl_fixed_from_double(atof(argv[i + 1]))); i += 1;
         } else if (!strcmp(argv[i], "axis") && i + 1 < argc) {
             org_kde_kwin_fake_input_axis(fi, 0, wl_fixed_from_double(atof(argv[i + 1]))); i += 1;
         } else if (!strcmp(argv[i], "sleep") && i + 1 < argc) {

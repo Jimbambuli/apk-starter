@@ -20,6 +20,7 @@ public final class Win {
     static native int nToplevel(int id, String title, String appId, int minW, int minH); // returns after the first configure
     static native void nSetTitle(int id, String title);
     static native void nActivate(int id, String token);   // xdg-activation: the toplevel to the front
+    static native void nMinimize(int id);   // xdg_toplevel.set_minimized
     static native String nExport(int id);       // xdg-foreign handle of a toplevel (null: no exporter)
     static native boolean nSetForeignParent(int id, String handle); // toplevel becomes a child of another client's
     static native int nPopup(int id, int parentId, int x, int y, int lw, int lh, boolean grab);

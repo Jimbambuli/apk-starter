@@ -83,6 +83,8 @@ final class WindowLayer {
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
         boolean held;             // a relaunch waits for the end of the desktop's resizing
+        boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
+        boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
@@ -243,6 +245,7 @@ final class WindowLayer {
         Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
         if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
         Wnd w = new Wnd(kept != null ? kept.keptId : nextId++, c, vriOf(c));   // relaunched activity: same toplevel
+        if (w.vri != null && w.vri.getView() != null) w.vri.getView().addOnUnhandledKeyEventListener(ESCAPE_BACK);   // Escape no view takes = Back
         w.attrs.copyFrom(attrs);
         int t = attrs.type;
         VirtualDisplays.VDisplay vd = (Integer) a[3] != 0 ? VirtualDisplays.of((Integer) a[3]) : null;
@@ -799,6 +802,49 @@ final class WindowLayer {
         boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
         if (ended && !resized) resizeTask(t);
         if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
+        minimized(t, (states & 16) != 0);
+    }
+
+    /**
+     * Minimized (W1): the desktop says "suspended" (xdg_wm_base 6). Its activities stop as ATMS stops an invisible one
+     * (ActivityRecord.makeInvisible: PauseActivityItem, then StopActivityItem); shown again, they start and resume
+     * (StartActivityItem, ResumeActivityItem). Services are untouched. Only minimizing counts, not a window that is merely
+     * covered: KWin says suspended only for minimized windows (it draws their frame: server-side decoration); Mutter says
+     * it for covered ones too, so there (no xdg-decoration) only after this process asked to minimize (moveTaskToBack).
+     * Measured in W1 Rest, package 1 (c099-runde-w1rest.md); phoc says neither.
+     */
+    static void minimized(Task t, boolean suspended) {
+        if (suspended == t.stopped || t.token == null) return;
+        if (suspended && t.decoMode != 2 && !t.minimizeAsked) return;
+        t.stopped = suspended;
+        if (!suspended) t.minimizeAsked = false;
+        ArrayList<Task> all = guests(t);
+        all.add(0, t);
+        android.app.IApplicationThread app = android.app.ActivityThread.currentActivityThread().getApplicationThread();
+        for (int i = suspended ? all.size() - 1 : 0; suspended ? i >= 0 : i < all.size(); i += suspended ? -1 : 1) {
+            IBinder token = all.get(i).token;
+            if (token == null || !Apps.isActivity(token)) continue;
+            A3.log("WIN " + t.topId() + (suspended ? " minimized: stop " : " shown again: start ") + token);
+            android.app.servertransaction.ClientTransaction ct = new android.app.servertransaction.ClientTransaction(app);
+            if (suspended) {
+                ct.addTransactionItem(new android.app.servertransaction.PauseActivityItem(token, false, false, false, false));
+                ct.addTransactionItem(new android.app.servertransaction.StopActivityItem(token));
+            } else {
+                ct.addTransactionItem(new android.app.servertransaction.StartActivityItem(token, null));
+                ct.addTransactionItem(new android.app.servertransaction.ResumeActivityItem(token, true, false));
+            }
+            try { app.scheduleTransaction(ct); } catch (android.os.RemoteException e) { throw new RuntimeException(e); }
+        }
+    }
+
+    /** Activity.moveTaskToBack through the broker (BrokerWindows MINIMIZE): the task's toplevel is minimized. */
+    static void minimize(IBinder activity) {
+        Task t = taskByToken.get(activity);
+        if (t == null || t.topId() == 0) return;
+        Task h = t.top();
+        h.minimizeAsked = true;
+        A3.log("WIN " + t.topId() + " minimize (moveTaskToBack)");
+        Win.nMinimize(t.topId());
     }
 
     /** The toplevel's content is that large (without its shadow, which is not shown). */
@@ -918,7 +964,8 @@ final class WindowLayer {
     static View focusedView() { return focused == null || focused.vri.getView() == null ? null : focused.vri.getView().findFocus(); }
 
     // ---------------------------------------------------------------- input
-    static final int BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112;
+    static final int BTN_LEFT = 0x110, BTN_RIGHT = 0x111, BTN_MIDDLE = 0x112, BTN_SIDE = 0x113, BTN_EXTRA = 0x114, BTN_FORWARD = 0x115, BTN_BACK = 0x116;
+    static float hscroll;
     static long downTime; static int buttons; static Wnd ptrTarget;
     static float lastX, lastY;
 
@@ -941,6 +988,10 @@ final class WindowLayer {
         if (type == 3 && arg == BTN_MIDDLE && pastePrimary(w, wx, wy)) return;
         if (setting("wegc_mouse_touch", 0) != 0 && touch(w, type, wx, wy, arg, t)) return;
         int bit = arg == BTN_LEFT ? MotionEvent.BUTTON_PRIMARY : arg == BTN_RIGHT ? MotionEvent.BUTTON_SECONDARY : arg == BTN_MIDDLE ? MotionEvent.BUTTON_TERTIARY : 0;
+        // as CursorButtonAccumulator: side/back = BUTTON_BACK, extra/forward = BUTTON_FORWARD; InputReader synthesizes their keys
+        // (synthesizeButtonKeys: KEYCODE_BACK/FORWARD down before the motion, up after it); they do not make the pointer "down"
+        int side = arg == BTN_SIDE || arg == BTN_BACK ? MotionEvent.BUTTON_BACK : arg == BTN_EXTRA || arg == BTN_FORWARD ? MotionEvent.BUTTON_FORWARD : 0;
+        if (side != 0 && (type == 3 || type == 4)) { sideButton(w, side, type == 3, wx, wy, arg, t); return; }
         switch (type) {
             case 0: send(w, MotionEvent.ACTION_HOVER_ENTER, wx, wy, 0, 0, 0, t, t); break;
             case 1: send(w, MotionEvent.ACTION_HOVER_EXIT, wx, wy, 0, 0, 0, t, t); break;
@@ -963,8 +1014,49 @@ final class WindowLayer {
                 if (bit == MotionEvent.BUTTON_PRIMARY) main.post(WindowLayer::offerPrimary);
                 break;
             case 5: send(w, MotionEvent.ACTION_SCROLL, wx, wy, buttons, 0, -arg / 1000f, t, t); break;
+            case 6: hscroll = arg / 1000f; send(w, MotionEvent.ACTION_SCROLL, wx, wy, buttons, 0, 0, t, t); hscroll = 0; break;   // AXIS_HSCROLL: right is positive
         }
     }
+
+    /** A side button of the mouse (W3): KEYCODE_BACK/FORWARD down, BUTTON_PRESS ... BUTTON_RELEASE, key up, as InputReader. */
+    static void sideButton(Wnd w, int bit, boolean down, float wx, float wy, int arg, long t) {
+        int key = bit == MotionEvent.BUTTON_BACK ? KeyEvent.KEYCODE_BACK : KeyEvent.KEYCODE_FORWARD;
+        Wnd k = focused != null ? focused : w;
+        if (down) {
+            if ((buttons & bit) != 0) return;
+            buttons |= bit;
+            k.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, key, 0, meta, A3.MOUSE_ID, 0, 0, InputDevice.SOURCE_MOUSE));
+            send(w, MotionEvent.ACTION_BUTTON_PRESS, wx, wy, buttons, bit, 0, t, t);
+        } else {
+            if ((buttons & bit) == 0) return;
+            buttons &= ~bit;
+            send(w, MotionEvent.ACTION_BUTTON_RELEASE, wx, wy, buttons, bit, 0, t, t);
+            k.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, key, 0, meta, A3.MOUSE_ID, 0, 0, InputDevice.SOURCE_MOUSE));
+        }
+        log(down ? "down" : "up", w, wx, wy, arg);
+    }
+
+    /** Back as the system gives it (KeyGestureController KEY_GESTURE_TYPE_BACK): KEYCODE_BACK down and up to the focused window. */
+    static void back(Wnd w, String why) {
+        long t = android.os.SystemClock.uptimeMillis();
+        A3.log("INPUT back (" + why + ") -> " + w.name());
+        w.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+        w.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+    }
+
+    /**
+     * Escape that no view takes is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close the system
+     * dialogs only, KeyGestureController). Registered on every window's root view: View.OnUnhandledKeyEventListener runs
+     * after the view hierarchy did not consume the key (ViewRootImpl.UnhandledKeyManager), so an app that uses Escape keeps it.
+     */
+    static final View.OnUnhandledKeyEventListener ESCAPE_BACK = (v, e) -> {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || !KeyEvent.metaStateHasNoModifiers(e.getMetaState())) return false;
+        Wnd w = focused;
+        if (e.getAction() == KeyEvent.ACTION_UP && w != null) main.post(() -> back(w, "escape not taken"));
+        return true;
+    };
 
     /** «Mouse as touch»: the left button is a finger on the touchscreen and nothing hovers; wheel and other buttons stay the mouse's. */
     static boolean finger;
@@ -997,6 +1089,7 @@ final class WindowLayer {
         pc[0].x = x; pc[0].y = y;
         pc[0].pressure = finger || btns != 0 || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_BUTTON_RELEASE ? 1f : 0f;
         pc[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
+        pc[0].setAxisValue(MotionEvent.AXIS_HSCROLL, hscroll);
         MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, finger ? A3.TOUCH_ID : A3.MOUSE_ID, 0, finger ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0) ev.setActionButton(actionButton);
         w.vri.dispatchInputEvent(ev);
@@ -1026,12 +1119,20 @@ final class WindowLayer {
             case KeyEvent.KEYCODE_CTRL_RIGHT: m = KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_RIGHT_ON; break;
             case KeyEvent.KEYCODE_ALT_LEFT: m = KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON; break;
             case KeyEvent.KEYCODE_ALT_RIGHT: m = KeyEvent.META_ALT_ON | KeyEvent.META_ALT_RIGHT_ON; break;
+            case KeyEvent.KEYCODE_META_LEFT: m = KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON; break;
+            case KeyEvent.KEYCODE_META_RIGHT: m = KeyEvent.META_META_ON | KeyEvent.META_META_RIGHT_ON; break;
         }
         if (m != 0) meta = down ? meta | m : meta & ~m;
         if (keyCode == KeyEvent.KEYCODE_CAPS_LOCK && down) meta ^= KeyEvent.META_CAPS_LOCK_ON; // toggled like InputReader
         Wnd w = focused;
         A3.log("INPUT key " + KeyEvent.keyCodeToString(keyCode) + (down ? " down" : " up") + " -> " + (w == null ? "no focused window" : w.name()));
         if (w == null) return;
+        // Meta+Escape and Meta+Left are the system's Back (InputGestureManager: KEY_GESTURE_TYPE_BACK); the app sees only Back
+        if ((keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) && (meta & KeyEvent.META_META_ON) != 0
+                && (meta & (KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON)) == 0) {
+            if (down) back(w, "meta+" + KeyEvent.keyCodeToString(keyCode));
+            return;
+        }
         w.vri.dispatchInputEvent(new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
                 deviceId, scanCode, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
         if (!down) main.post(WindowLayer::offerPrimary);
