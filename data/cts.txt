@@ -37,3 +37,4 @@ CtsContentUriTestApp
 CtsContentTestCases android.content.cts/androidx.test.runner.AndroidJUnitRunner android.content.cts.ContextTest:1200
 CtsUnaffiliatedAccountAuthenticators
 CtsAccountManagerTestCases android.accounts.cts/androidx.test.runner.AndroidJUnitRunner android.accounts.cts.AccountManagerTest android.accounts.cts.AccountTest android.accounts.cts.AuthenticatorDescriptionTest
+CtsMultiUserTestCases android.multiuser.cts/androidx.test.runner.AndroidJUnitRunner android.multiuser.cts.UserManagerTest

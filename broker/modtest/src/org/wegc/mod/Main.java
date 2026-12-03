@@ -248,6 +248,15 @@ public class Main extends Activity {
         } catch (java.lang.reflect.InvocationTargetException e) { ri = e.getCause().getClass().getSimpleName(); }
         catch (Exception e) { ri = e.toString(); }
         log("shell injectInputEvent " + ri);
+        // how many users could be added: the users' permissions (MANAGE_USERS, CREATE_USERS, QUERY_USERS), not this app's
+        try {
+            Object b = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "user");
+            Object um = Class.forName("android.os.IUserManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+            um.getClass().getMethod("getRemainingCreatableUserCount", String.class).invoke(um, "android.os.usertype.full.SECONDARY");
+            ri = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { ri = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { ri = e.toString(); }
+        log("shell users " + ri);
         for (String m : new String[] {"startDelegateShellPermissionIdentity", "forceStopPackage"}) {
             String r;
             try {

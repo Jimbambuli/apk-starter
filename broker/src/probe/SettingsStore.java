@@ -113,7 +113,9 @@ final class SettingsStore extends ContentProvider {
         if (UserHandle.getAppId(uid) < android.os.Process.FIRST_APPLICATION_UID) return;   // system/shell
         Pm.Pkg k = Broker.pm.forUid(uid);
         if (table.equals("system")) {
-            if (k == null || !k.granted.contains(android.Manifest.permission.WRITE_SETTINGS))
+            // a test with the shell's permissions (AccessCheckDelegate) writes as the shell: WRITE_SECURE_SETTINGS lifts the key restriction
+            if (Am.checkComponentPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS, Binder.getCallingPid(), uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            if (k == null || Am.checkComponentPermission(android.Manifest.permission.WRITE_SETTINGS, Binder.getCallingPid(), uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException((k != null ? k.name : String.valueOf(uid)) + " was not granted  this permission: "
                         + android.Manifest.permission.WRITE_SETTINGS + ".");
             if (!Settings.System.PUBLIC_SETTINGS.contains(name))

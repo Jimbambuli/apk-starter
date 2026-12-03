@@ -144,6 +144,32 @@ final class Instrument {
         }
     }
 
+    /**
+     * The accessibility connection of a test's UiAutomation (AccessibilityManagerService's UiAutomationManager): its service
+     * info as UiAutomationConnection registers it, which the test may change (UiDevice sets its flags). There is no
+     * accessibility here (no AccessibilityManagerService, no window or node queries): those calls fail as unimplemented.
+     */
+    static final class A11y extends android.accessibilityservice.IAccessibilityServiceConnection.Stub {
+        private android.accessibilityservice.AccessibilityServiceInfo info = new android.accessibilityservice.AccessibilityServiceInfo();
+        A11y(int flags) {
+            super(new android.os.PermissionEnforcer() {});   // its two enforced methods are not answered here
+            info.eventTypes = android.view.accessibility.AccessibilityEvent.TYPES_ALL_MASK;
+            info.feedbackType = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC;
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    | android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                    | android.accessibilityservice.AccessibilityServiceInfo.FLAG_FORCE_DIRECT_BOOT_AWARE;
+            info.setCapabilities(android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT
+                    | android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION
+                    | android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS);
+            if ((flags & android.app.UiAutomation.FLAG_NOT_ACCESSIBILITY_TOOL) == 0) info.setAccessibilityTool(true);
+        }
+        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw new UnsupportedOperationException("UiAutomation accessibility " + code); }
+        }
+        public synchronized android.accessibilityservice.AccessibilityServiceInfo getServiceInfo() { return info; }
+        public synchronized void setServiceInfo(android.accessibilityservice.AccessibilityServiceInfo i) { if (i != null) info = i; }
+    }
+
     /** UiAutomation of a test, in the shell's process (UiAutomationConnection): no accessibility, no commands; input
      *  events; the shell's permissions for the test (Delegate) as there, only for the uid that connected. */
     static final class Ui extends android.app.IUiAutomationConnection.Stub {
@@ -161,7 +187,7 @@ final class Instrument {
                 if (owner != -1) throw new IllegalStateException("Already connected.");
                 owner = Binder.getCallingUid();
             }
-            client.init(null, 1, new Binder());
+            client.init(new A11y(flags), 1, new Binder());
         }
         public synchronized void disconnect() { owner = -1; }
         public void shutdown() {}

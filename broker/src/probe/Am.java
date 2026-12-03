@@ -224,6 +224,15 @@ final class Am {
             return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
         }
         public int getCurrentUserId() { return 0; }   // one user
+        /** UserController.setStopUserOnSwitch: kept; with one user there is never a switch it would act on */
+        volatile int stopUserOnSwitch = android.app.ActivityManager.STOP_USER_ON_SWITCH_DEFAULT;
+        public void setStopUserOnSwitch(int value) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.MANAGE_USERS, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    && checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("You either need MANAGE_USERS or INTERACT_ACROSS_USERS permission to call setStopUserOnSwitch()");
+            stopUserOnSwitch = value;
+        }
         @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
                 android.os.ShellCallback cb, android.os.ResultReceiver rr) {
             new AmShell(this).run(this, in, out, err, a, cb, rr);
@@ -917,6 +926,20 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
+        /** ATMS.removeRootTasksWithActivityTypes (MANAGE_ACTIVITY_TASKS): every activity here is of the standard type
+         *  (no home, recents or assistant tasks), so asking for that type (or undefined) finishes all of them. */
+        public void removeRootTasksWithActivityTypes(int[] types) {
+            if (checkComponentPermission(android.Manifest.permission.MANAGE_ACTIVITY_TASKS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: removeRootTasksWithActivityTypes() from pid=" + Binder.getCallingPid()
+                        + ", uid=" + Binder.getCallingUid() + " requires " + android.Manifest.permission.MANAGE_ACTIVITY_TASKS);
+            boolean standard = false;
+            for (int t : types) if (t == android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD || t == android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED) standard = true;
+            if (!standard) return;
+            long id = Binder.clearCallingIdentity();
+            try { for (IBinder token : new ArrayList<>(TOKENS.keySet())) ACC.finishActivity(token, android.app.Activity.RESULT_CANCELED, null, 0); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
         /** StrictMode of system apps (initVmDefaults) reports background activity starts it is told about; ATMS has no
          *  background launch restrictions here, so nothing to report */
         public boolean registerBackgroundActivityStartCallback(IBinder callback) { return true; }
