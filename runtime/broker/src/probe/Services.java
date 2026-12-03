@@ -12,29 +12,35 @@ import android.os.RemoteException;
  * Unlisted methods: not implemented (logged once).
  */
 final class Services {
-    /** UiModeManagerService with AOSP defaults: normal mode type, config_defaultNightMode 1 (no), config_lockDayNightMode
-     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), contrast 0, force invert off. No car mode, no projection. */
+    /** UiModeManagerService: normal mode type, night mode and contrast of the desktop (DesktopLook), config_lockDayNightMode
+     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), force invert off. No car mode, no projection. */
     static final class UiMode extends android.app.IUiModeManager.Stub {
-        int night = android.app.UiModeManager.MODE_NIGHT_NO;
+        static final android.os.RemoteCallbackList<android.app.IUiModeManagerCallback> CALLBACKS = new android.os.RemoteCallbackList<>();
+        int night = -1;   // set with MODIFY_DAY_NIGHT_MODE, else the desktop's
         UiMode() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        public void addCallback(android.app.IUiModeManagerCallback cb, int userId) {}   // the values never change here
-        public void removeCallback(android.app.IUiModeManagerCallback cb, int userId) {}
+        public void addCallback(android.app.IUiModeManagerCallback cb, int userId) { CALLBACKS.register(cb); }
+        public void removeCallback(android.app.IUiModeManagerCallback cb, int userId) { CALLBACKS.unregister(cb); }
+        /** UiModeManagerService.ContrastObserver: every callback hears the new contrast. */
+        static synchronized void contrastChanged(float c) {
+            for (int i = CALLBACKS.beginBroadcast() - 1; i >= 0; i--) try { CALLBACKS.getBroadcastItem(i).notifyContrastChanged(c); } catch (RemoteException e) { }
+            CALLBACKS.finishBroadcast();
+        }
         public int getCurrentModeType(int displayId) { return android.content.res.Configuration.UI_MODE_TYPE_NORMAL; }
         public synchronized void setNightMode(int mode) {
             if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_DAY_NIGHT_MODE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) { D.log("broker: uimode: Night mode locked, requires MODIFY_DAY_NIGHT_MODE permission"); return; }
             night = mode;   // not applied to running configurations (not built)
         }
-        public synchronized int getNightMode(int displayId) { return night; }
+        public synchronized int getNightMode(int displayId) { return night >= 0 ? night : DesktopLook.night() ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_NO; }
         public void setApplicationNightMode(int mode) { Broker.who("uimode.setApplicationNightMode"); }   // per-app override: not applied yet
         public boolean isUiModeLocked() { return false; }
         public boolean isNightModeLocked() { return true; }
         public int getActiveProjectionTypes() { return 0; }
         public java.util.List<String> getProjectingPackages(int type) { return new java.util.ArrayList<>(); }
-        public float getContrast(int userId) { return 0f; }
+        public float getContrast(int userId) { return DesktopLook.contrast(); }
         public int getForceInvertState(int userId) { return android.app.UiModeManager.FORCE_INVERT_TYPE_OFF; }
         public int getForceInvertOverrideState(int userId, String pkg) { return 0; }
     }

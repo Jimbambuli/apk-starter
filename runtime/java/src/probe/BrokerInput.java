@@ -51,7 +51,7 @@ final class BrokerInput {
         }
         A3.log("INPUT device " + e.getDeviceId() + " -> " + (w == null ? "no focused window" : w.name()) + ": " + e);
         if (w == null || w.vri == null) return false;
-        w.vri.dispatchInputEvent(e);
+        if (e instanceof android.view.KeyEvent) WindowLayer.deliverKey(w, (android.view.KeyEvent) e); else w.vri.dispatchInputEvent(e);   // Escape: Back as fallback
         return true;
     }
 

@@ -85,6 +85,7 @@ final class WindowLayer {
         boolean held;             // a relaunch waits for the end of the desktop's resizing
         boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
         boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
+        Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
@@ -200,6 +201,11 @@ final class WindowLayer {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) throw new IllegalStateException("not on the main thread");
         main = new android.os.Handler(android.os.Looper.getMainLooper());
         if (!Win.nAttachLooper()) throw new IllegalStateException("no native looper");
+        android.app.Application app = android.app.ActivityThread.currentApplication();
+        if (app != null) app.registerComponentCallbacks(new android.content.ComponentCallbacks() {   // the process heard ConfigurationChangeItem
+            @Override public void onConfigurationChanged(Configuration c) { main.post(WindowLayer::globalChanged); }
+            @Override public void onLowMemory() {}
+        });
         Win.nDispatch();   // events that arrived before
     }
 
@@ -247,7 +253,6 @@ final class WindowLayer {
         Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
         if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
         Wnd w = new Wnd(kept != null ? kept.keptId : nextId++, c, vriOf(c));   // relaunched activity: same toplevel
-        if (w.vri != null && w.vri.getView() != null) w.vri.getView().addOnUnhandledKeyEventListener(ESCAPE_BACK);   // Escape no view takes = Back
         w.attrs.copyFrom(attrs);
         int t = attrs.type;
         VirtualDisplays.VDisplay vd = (Integer) a[3] != 0 ? VirtualDisplays.of((Integer) a[3]) : null;
@@ -623,7 +628,9 @@ final class WindowLayer {
         Input(String name) {
             android.view.InputChannel[] pair = android.view.InputChannel.openInputChannelPair(name);
             server = pair[0]; app = pair[1];
-            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {};   // reads what the app reports
+            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {   // reads what the app reports
+                @Override public void onInputEventFinished(int seq, boolean handled) { escapeFinished(seq, handled); }
+            };
         }
         void dispose() { sender.dispose(); server.dispose(); }
     }
@@ -921,6 +928,13 @@ final class WindowLayer {
         for (Task g : guests(t)) { follow(g); resizeOne(g); }
         dim(t);
     }
+    /** The process' global configuration changed (ConfigurationChangeItem reaches Application, services and providers only,
+     *  ConfigurationController.collectComponentCallbacks): every activity task is brought along as ATMS does after
+     *  updateConfigurationLocked (ensureActivityConfiguration of each activity): relaunched for what it does not handle,
+     *  else its windows' resized carries the new configuration (onConfigurationChanged). */
+    static void globalChanged() {
+        for (Task t : new ArrayList<>(taskById.values())) if (t.host == null && t.root != null) resizeTask(t);
+    }
     static void resizeOne(Task t) {
         if (relaunchIfNeeded(t)) return;
         for (Wnd w : new ArrayList<>(t.stack)) {
@@ -951,7 +965,8 @@ final class WindowLayer {
         try { Field f = android.app.Activity.class.getDeclaredField("mActivityInfo"); f.setAccessible(true); ai = (android.content.pm.ActivityInfo) f.get(a); }
         catch (ReflectiveOperationException | RuntimeException e) { ai = null; }
         if (a == null || ai == null) return false;
-        Configuration g = global(), ob = new Configuration(g), nb = new Configuration(g);
+        Configuration g = global(), ob = new Configuration(t.reportedGlobal), nb = new Configuration(g), og = t.reportedGlobal;
+        t.reportedGlobal = g;   // a change of the global configuration counts as well (ensureActivityConfiguration: the merged one)
         ob.updateFrom(before); nb.updateFrom(now);
         int changes = ob.diff(nb);
         Configuration[] sizes = a.getResources().getSizeConfigurations();
@@ -961,7 +976,7 @@ final class WindowLayer {
         if (unhandled == 0) return false;
         // while the user drags the edge the window only gets its new frames, the task's bounds change when the drag ends
         // (the Shell's VeiledResizeTaskPositioner for freeform tasks)
-        if ((t.states & 4) != 0) { t.held = true; t.reported = before; return false; }
+        if ((t.states & 4) != 0) { t.held = true; t.reported = before; t.reportedGlobal = og; return false; }
         final int resizeOnly = android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE | android.content.pm.ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE
                 | android.content.pm.ActivityInfo.CONFIG_ORIENTATION | android.content.pm.ActivityInfo.CONFIG_SCREEN_LAYOUT;
         boolean preserve = (changes & ~resizeOnly) == 0;
@@ -1176,16 +1191,24 @@ final class WindowLayer {
     }
 
     /**
-     * Escape that no view takes is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close the system
-     * dialogs only, KeyGestureController). Registered on every window's root view: View.OnUnhandledKeyEventListener runs
-     * after the view hierarchy did not consume the key (ViewRootImpl.UnhandledKeyManager), so an app that uses Escape keeps it.
+     * Escape that the app does not take is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close
+     * the system dialogs only, KeyGestureController). As InputDispatcher's fallback keys (the old Generic.kcm `fallback BACK`):
+     * the key goes through the window's input channel, and only when the app finishes the Escape down as not handled (no
+     * view, no Window.Callback: Activity/Dialog.onKeyDown) does Back follow. So a dialog's own Escape (Dialog.onKeyDown:
+     * cancel or close on touch outside) and an app's own use of Escape stay theirs. Other keys: as before.
      */
-    static final View.OnUnhandledKeyEventListener ESCAPE_BACK = (v, e) -> {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || !KeyEvent.metaStateHasNoModifiers(e.getMetaState())) return false;
-        Wnd w = focused;
-        if (e.getAction() == KeyEvent.ACTION_UP && w != null) main.post(() -> back(w, "escape not taken"));
-        return true;
-    };
+    static final Map<Integer, Wnd> escapes = new HashMap<>();
+    static int escapeSeq;
+    static void deliverKey(Wnd w, KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || !KeyEvent.metaStateHasNoModifiers(e.getMetaState()) || w.input == null) { w.vri.dispatchInputEvent(e); return; }
+        int seq = ++escapeSeq;
+        if (e.getAction() == KeyEvent.ACTION_DOWN) escapes.put(seq, w);
+        if (!w.input.sender.sendInputEvent(seq, e)) { escapes.remove(seq); w.vri.dispatchInputEvent(e); }
+    }
+    static void escapeFinished(int seq, boolean handled) {
+        Wnd w = escapes.remove(seq);
+        if (w != null && !handled && byClient.containsKey(w.client.asBinder())) back(w, "escape not taken");
+    }
 
     /**
      * Fingers on a touchscreen (W7, wl_touch). As InputReader's TouchInputMapper: a Wayland frame is one sync; per window
@@ -1342,7 +1365,7 @@ final class WindowLayer {
             if (down) back(w, "meta+" + KeyEvent.keyCodeToString(keyCode));
             return;
         }
-        w.vri.dispatchInputEvent(new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
+        deliverKey(w, new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
                 deviceId, scanCode, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
         if (!down) main.post(WindowLayer::offerPrimary);
     }
