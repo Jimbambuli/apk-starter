@@ -61,27 +61,6 @@ android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable
 [our media_codecs.xml is in /system/etc, where AOSP's list is read too; the test only looks into the codec module]
 android.media.misc.cts.MediaCodecListTest#testMediaCodecXmlFileExist
 
-[keys and touches from the test itself (Instrumentation.sendKeySync, UiAutomation.injectInputEvent): not there yet (round C1)]
-android.app.cts.DialogTest#testSetCancelableEsc_true
-android.app.cts.DialogTest#testSetCancelMessage
-android.app.cts.DialogTest#testSetCanceledOnTouchOutsideEsc_true
-android.app.cts.DialogTest#testDispatchKeyEvent
-android.app.cts.DialogTest#testConstructor_protectedCancellable
-android.app.cts.DialogTest#testContextMenu
-android.app.cts.DialogTest#testOnStartCreateStopEsc
-android.app.cts.DialogTest#testOnStartCreateStop
-android.app.cts.DialogTest#testTakeKeyEvents
-android.app.cts.DialogTest#testConstructor_protectedCancellableEsc
-android.app.cts.DialogTest#testTrackballEvent
-android.app.cts.DialogTest#testSetCancelable_true
-android.app.cts.DialogTest#testOnKeyDownKeyUp
-android.app.cts.DialogTest#testTouchEvent
-android.app.cts.AlertDialogTest#testAlertDialogCancelable
-android.app.cts.AlertDialogTest#testCallback
-android.app.cts.AlertDialog_BuilderTest#testDisableCancelable
-android.app.cts.AlertDialog_BuilderTest#testSetCancelable
-android.app.cts.AlertDialog_BuilderTest#testSetOnKeyListener
-
 [System.loadLibrary of an NDK library by its name (libamidi), not of the app: the class loader's search does not reach the NDK's mapping (F2f rest)]
 android.nativemidi.cts.NativeMidiEchoTest#test_AA_LibAMidiExists
 

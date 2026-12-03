@@ -96,6 +96,9 @@ public final class A3 {
                     // vibrators, lights and batteries of the broker's devices
                     if (name.equals("input") && BrokerInput.FORWARD.contains(m.getName()) && BrokerInput.im() != null)
                         try { return m.invoke(BrokerInput.im(), args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                    // without the broker there is no shell that started an instrumentation (InputManagerService's check)
+                    if (name.equals("input") && m.getName().startsWith("injectInputEvent"))
+                        throw new SecurityException("Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.");
                     // probe c: the IME side of InputMethodManager = desktop input method over text-input-v3
                     if (!Win.OFF && name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
                     // probe c: clipboard = Wayland selection

@@ -56,7 +56,6 @@ final class StandInDefaults {
         "session.updateTapExcludeRegion", "session.clearTouchableRegion", "session.updateInputChannel",
         // the desktop moves windows and keeps focus; a draw is never cancelled by the system
         "session.startMovingTask", "session.finishMovingTask", "session.moveFocusToAdjacentWindow", "session.cancelDraw",
-        // open, the default stands for now: events injected into the own windows (CTS groundwork round: Instrumentation
-        // key and touch events) are not delivered (false: not injected); the local keyboard reports no keys to hasKeys
-        "input.injectInputEventToTarget", "input.hasKeys"));
+        // the local keyboard reports no keys to hasKeys
+        "input.hasKeys"));
 }

@@ -67,6 +67,12 @@ final class Instrument {
         try { w.instrumentationStatus(c, -1, b); } catch (RemoteException e) { }
     }
     static boolean runs(Am.Start s) { return ACTIVE.containsKey(s); }   // work, as long as it goes on (Life)
+    /** ActivityManagerInternal.getInstrumentationSourceUid: whether uid runs an instrumentation the shell started (only
+     *  the shell starts them here), so the shell's permissions count for it where AOSP checks the instrumentation source. */
+    static boolean fromShell(int uid) {
+        for (Am.Start s : ACTIVE.keySet()) if (s.pkg.uid == uid && s.instrument.ui != null) return true;
+        return false;
+    }
     static void bound(Am.Start s) { ACTIVE.put(s, s.instrument); }
     static void finish(IApplicationThread t, int code, Bundle results) {
         for (Am.Start s : ACTIVE.keySet()) if (s.thread == t.asBinder()) {

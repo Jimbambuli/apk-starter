@@ -8,7 +8,7 @@
 #   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
-#   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate)
+#   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate), nor injecting input
 #   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
@@ -220,6 +220,7 @@ IN
   local L=$O/shell/run/apps/$P.log
   chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
   chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
+  chk "an app injecting a key into its own window: SecurityException" "grep -q 'MOD shell injectInputEvent SecurityException' $L"
 }
 
 # LauncherApps (probe.Launcher, started on first use): org.wegc.mod's launcher command

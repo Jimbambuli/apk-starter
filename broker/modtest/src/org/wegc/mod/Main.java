@@ -148,6 +148,16 @@ public class Main extends Activity {
     /** The shell's permissions (probe.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
      *  them, and one that force-stops another, gets a SecurityException. */
     static void shell() {
+        // a key into its own window: INJECT_EVENTS (of the instrumentation's source) is not this app's
+        String ri;
+        try {
+            Object g = Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null);
+            g.getClass().getMethod("injectInputEvent", android.view.InputEvent.class, int.class)
+                    .invoke(g, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_0), 2);
+            ri = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { ri = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { ri = e.toString(); }
+        log("shell injectInputEvent " + ri);
         for (String m : new String[] {"startDelegateShellPermissionIdentity", "forceStopPackage"}) {
             String r;
             try {
