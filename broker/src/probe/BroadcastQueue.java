@@ -175,13 +175,20 @@ final class BroadcastQueue {
         return broadcast(caller, intent, type, resultTo, resultCode, resultData, extras, requiredPermissions, excludedPermissions,
                 excludedPackages, ordered, sticky, uid, pid, userId, Integer.MAX_VALUE);
     }
+    /** The broker's own process as the sender (its ActivityThread, a local binder no app can hand in), even while it
+     *  serves an app's call: as the system's process record in AMS. */
+    static boolean fromBroker(IApplicationThread caller) {
+        android.app.ActivityThread t = android.app.ActivityThread.currentActivityThread();
+        return caller != null && t != null && caller.asBinder() == ((IApplicationThread) t.getApplicationThread()).asBinder();
+    }
     /** AMS.broadcastIntentLocked: ActivityManager.BROADCAST_SUCCESS or throws as AMS. */
     static int broadcast(IApplicationThread caller, Intent intent, String type, IIntentReceiver resultTo, int resultCode,
             String resultData, Bundle extras, String[] requiredPermissions, String[] excludedPermissions,
             String[] excludedPackages, boolean ordered, boolean sticky, int uid, int pid, int userId, int maxManifestSdk) {
         intent = new Intent(intent).addFlags(Intent.FLAG_EXCLUDE_STOPPED_PACKAGES);   // "by default broadcasts do not go to stopped apps"
         Pm.Pkg k = Am.pm.forUid(uid);
-        boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.PHONE_UID || uid == Process.myUid();
+        boolean system = uid == Process.SYSTEM_UID || uid == Process.ROOT_UID || uid == Process.PHONE_UID || uid == Process.myUid()
+                || fromBroker(caller);   // AMS: a caller process that is persistent (system_server's own services, e.g. AccountManagerService within an app's call)
         String action = intent.getAction();
         if (!system && action != null && Am.pm.protectedBroadcasts.contains(action))
             throw new SecurityException("Permission Denial: not allowed to send broadcast " + action + " from pid=" + pid + ", uid=" + uid);

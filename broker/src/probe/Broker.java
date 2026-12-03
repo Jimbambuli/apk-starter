@@ -440,7 +440,12 @@ final class Broker {
         LAZY.put("telecom", Telephony.Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
-        LAZY.put("account", Services.Accounts::new);
+        // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
+        LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), new com.android.server.accounts.WegcAccounts.Host() {
+            public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
+            public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
+            public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
+        }));
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
