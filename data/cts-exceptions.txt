@@ -23,7 +23,7 @@ android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransform
 android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransformHintChangesFromLandToSea
 android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testRegisterOnJankDataListener
 
-[SurfaceViewSyncTest: mirroring the test's window onto a virtual display (CapturedActivity: "Failed to mirror content onto display") is not there]
+[SurfaceViewSyncTest: CapturedActivity mirrors its window onto a virtual display (WindowManager.replaceContentOnDisplayWithMirror: SurfaceControl.mirrorSurface of the window's layers into the display's surface, every frame); the composer (vendor/weg-c/composer) hands layers to the desktop and composes none offscreen except for a screenshot, so "Failed to mirror content onto display"; not small, left as a rest (CTS groundwork round)]
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testEmptySurfaceView
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSmallRect
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewBigScale
