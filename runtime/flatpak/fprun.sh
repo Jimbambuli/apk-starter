@@ -6,6 +6,7 @@
 #   test buses have no service activation). env FP_REF (default io.github.Jimbambuli.ApkStarter//test099),
 #   FP_COMMAND (default wegc-box; apk-starter: the command line, FP_PORTAL=1), FP_FILESYSTEMS (more dirs)
 a=(--user --die-with-parent --command=${FP_COMMAND:-wegc-box})
+[ -z "$FP_FORWARD" ] || a+=(--file-forwarding)   # FP_FORWARD: files and Uris between @@ / @@u through the document portal
 # flatpak run passes the environment on: not the host tree's paths (inside: /app/wegc) nor what is translated below
 unset WEGC_A WEGC_S WEGC_B WEGC_J WEGC_N WEGC_BIO WEGC_DGT WEGC_TREE WEGC_BOX WEGC_CLI WEGC_STARTER_APK
 SB=${WEGC_SYSTEM_BUS:-$DBUS_SESSION_BUS_ADDRESS} PS=$WEGC_PULSE; unset WEGC_SYSTEM_BUS WEGC_PULSE

@@ -213,6 +213,7 @@ final class Shell {
     static int start(PackageManager pm, String pkg, String uri, String[] args) throws Exception {
         try { pm.getPackageInfo(pkg, 0); } catch (PackageManager.NameNotFoundException e) { log("Error: not installed: " + pkg); return 2; }
         Intent i;
+        if (uri != null && uri.startsWith("file:")) return startFile(pm, pkg, android.net.Uri.parse(uri).getPath());
         if (uri != null) {
             i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
             if (pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) == null) { log("Error: " + pkg + " takes no link " + uri); return 1; }
@@ -235,6 +236,25 @@ final class Shell {
         return launch(i, pkg);
     }
 
+    /** A file of the desktop ("open with" an app's menu entry: --uri file://...): the command line opened it, it is stdin
+     *  (the broker need not see its path: natively only the desktop's folders, in a Flatpak the document portal's file).
+     *  The app cannot read a path (scoped storage); the broker gives the file as content:// of its provider (OtherFiles)
+     *  with read access for the app. VIEW if the app views the type, else SEND (share) as Android's choosers would. */
+    static int startFile(PackageManager pm, String pkg, String path) throws Exception {
+        android.os.Bundle in = new android.os.Bundle(), r;
+        in.putString("name", new java.io.File(path).getName());
+        in.putParcelable("fd", android.os.ParcelFileDescriptor.dup(java.io.FileDescriptor.in));
+        try { r = ctx.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "file", pkg, in); }
+        catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
+        android.net.Uri u = android.net.Uri.parse(r.getString("uri"));
+        String type = r.getString("type");
+        Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, type).setPackage(pkg);
+        if (pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) == null)
+        { i = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, u).setPackage(pkg); i.setClipData(android.content.ClipData.newRawUri(null, u)); }
+        if (pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) == null) { log("Error: " + pkg + " takes no file of type " + type); return 1; }
+        return launch(i, pkg);
+    }
+
     static int launch(Intent launch, String pkg) throws Exception {
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         // as `am start -W` (ActivityManagerShellCommand): the start and its WaitResult
@@ -254,7 +274,7 @@ final class Shell {
         String token = System.getenv("WEGC_ACTIVATION");
         if (token != null && !token.isEmpty()) { o = new android.os.Bundle(); o.putString(Am.ACTIVATION, token); }
         android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
-                null, null, null, 0, 0, null, o, 0);
+                launch.getType(), null, null, 0, 0, null, o, 0);   // its type, as am start passes it
         if (w.result < 0) { log("Error: startActivity " + w.result); return 1; }
         if (w.result == android.app.ActivityManager.START_TASK_TO_FRONT) log("Warning: Activity not started, its current task has been brought to the front");
         if (w.result == android.app.ActivityManager.START_DELIVERED_TO_TOP) log("Warning: Activity not started, intent has been delivered to currently running top-most instance.");

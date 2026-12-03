@@ -74,7 +74,7 @@ final class DesktopEntries {
             e.append("Name=").append(value(name)).append('\n');
             if (local != null && !local.toString().equals(name.toString()))
                 e.append("Name[").append(desk.getLanguage()).append("]=").append(value(local)).append('\n');
-            String links = links(k);
+            String links = links(k) + fileTypes(k);   // the desktop gives a link or a file (file:// Uri, Shell.startFile) with %u
             e.append("Exec=").append(quote(PORTAL || cli == null || cli.isEmpty() ? "apk-starter" : cli)).append(links.isEmpty() ? " start " : " --uri %u ").append(quote(k.name)).append('\n');
             if (!links.isEmpty()) e.append("MimeType=").append(links).append('\n');
             if (d != null && !PORTAL) e.append("Icon=").append(PREFIX).append(k.name).append('\n');
@@ -113,6 +113,30 @@ final class DesktopEntries {
         }
         StringBuilder b = new StringBuilder();
         for (String x : s) if (x.matches("[a-z][a-z0-9+.-]*") && !NO_LINKS.contains(x)) b.append("x-scheme-handler/").append(x).append(';');
+        return b.toString();
+    }
+
+    /** The file types its activities open (VIEW) or take as a share (SEND, SEND_MULTIPLE): exported, DEFAULT, with a type
+     *  and no scheme or content/file; wildcard types as "image/*", never every type. */
+    static String fileTypes(Pm.Pkg k) {
+        java.util.Set<String> s = new java.util.TreeSet<>();
+        for (android.content.pm.PackageParser.Activity a : k.p.activities) {
+            if (!a.info.exported) continue;
+            for (android.content.pm.PackageParser.ActivityIntentInfo i : a.intents) {
+                if (!(i.hasAction(android.content.Intent.ACTION_VIEW) || i.hasAction(android.content.Intent.ACTION_SEND) || i.hasAction(android.content.Intent.ACTION_SEND_MULTIPLE))
+                        || !i.hasCategory(android.content.Intent.CATEGORY_DEFAULT) || i.countDataTypes() == 0) continue;
+                boolean files = i.countDataSchemes() == 0;
+                for (int n = 0; n < i.countDataSchemes(); n++) files |= i.getDataScheme(n).equals("content") || i.getDataScheme(n).equals("file");
+                if (!files) continue;
+                for (int n = 0; n < i.countDataTypes(); n++) {
+                    String t = i.getDataType(n).toLowerCase(Locale.ROOT);
+                    if (!t.contains("/")) t += "/*";   // IntentFilter keeps "image/*" as "image"
+                    if (!t.equals("*/*") && t.matches("[a-z0-9.+-]+/[a-z0-9.+*-]+")) s.add(t);
+                }
+            }
+        }
+        StringBuilder b = new StringBuilder();
+        for (String x : s) b.append(x).append(';');
         return b.toString();
     }
 

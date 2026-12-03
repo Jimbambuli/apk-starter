@@ -39,6 +39,11 @@ public class Starter extends Activity {
 
     void run(Intent i) {
         if (i.getStringExtra("setup") != null) log("setup " + i.getStringExtra("setup"));
+        // an APK the desktop opens with the starter (double click): content:// with read access, as the starter app gets it
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) new Thread(() -> {
+            try (java.io.InputStream in = getContentResolver().openInputStream(i.getData())) { log("view " + i.getType() + " " + i.getData().getScheme() + " bytes " + in.readAllBytes().length); }
+            catch (Exception e) { log("view " + e); }
+        }).start();
         String c = i.getStringExtra("cmd");
         if (c == null) return;
         try {
