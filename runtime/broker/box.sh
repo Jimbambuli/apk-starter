@@ -148,8 +148,8 @@ fi
 # HIDL as on a device without hwservicemanager (MediaCas looks for it)
 [ "$role" = zygote ] && CORE=$CORE,android.os.HwBinder,android.os.HwParcel,android.os.HwBlob,android.os.HwRemoteBinder,android.os.HidlSupport,android.os.HidlMemory
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
-# am instrument: UiAutomation's screenshots (probe.Instrument)
-[[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture
+# am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (probe.Instrument)
+[[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.database.CursorWindow
 [ "$role" = zygote ] && ulimit -Sn 32768 2>/dev/null   # as init gives apps: surfaces and buffers are descriptors
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
 [ -n "$WEGC_WV" ] && wv=(--ro-bind $WEGC_WV /system/webview --setenv WEGC_WV /system/webview) || wv=()

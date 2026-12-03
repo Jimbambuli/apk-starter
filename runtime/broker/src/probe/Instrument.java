@@ -256,7 +256,8 @@ final class Instrument {
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }
 
         /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync) and AOSP's `content`
-         *  command (frameworks/base/cmds/content: delete, update, insert with --uri, --where, --bind NAME:TYPE:VALUE),
+         *  command (frameworks/base/cmds/content: delete, update, insert, query with --uri, --where, --bind NAME:TYPE:VALUE,
+         *  --projection A:B, --sort),
          *  run as the shell (uid 2000) in its sandbox, which has the shared storage as on Android. */
         static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content");
         static void program(String prog, java.util.List<String> a, java.io.InputStream in, java.io.PrintStream out) throws Exception {
@@ -281,11 +282,14 @@ final class Instrument {
                 }
                 case "content": {
                     String op = a.isEmpty() ? "" : a.remove(0);
-                    android.net.Uri uri = null; String where = null; android.content.ContentValues v = new android.content.ContentValues();
+                    android.net.Uri uri = null; String where = null, sort = null; String[] proj = null;
+                    android.content.ContentValues v = new android.content.ContentValues();
                     for (int i = 0; i < a.size(); i++) switch (a.get(i)) {
                         case "--user": i++; break;   // only user 0 exists
                         case "--uri": uri = android.net.Uri.parse(a.get(++i)); break;
                         case "--where": where = a.get(++i); break;
+                        case "--projection": proj = a.get(++i).split("[\\s]*:[\\s]*"); break;
+                        case "--sort": sort = a.get(++i); break;
                         case "--bind": bind(v, a.get(++i)); break;
                         default: throw new IllegalArgumentException("Unsupported argument: " + a.get(i));
                     }
@@ -296,6 +300,32 @@ final class Instrument {
                         case "delete": r.delete(uri, where, null); return;
                         case "update": r.update(uri, v, where, null); return;
                         case "insert": r.insert(uri, v); return;
+                        case "query": {   // Content.java QueryCommand, as com.android.shell: "Row: N col=value, ..." or "No result found."
+                            android.content.IContentProvider p = r.acquireUnstableProvider(uri);
+                            if (p == null) throw new IllegalStateException("Could not find provider: " + uri.getAuthority());
+                            android.content.AttributionSource as = new android.content.AttributionSource.Builder(android.os.Process.myUid())
+                                    .setPackageName("com.android.shell").build();
+                            try (android.database.Cursor c = p.query(as, uri, proj, android.content.ContentResolver.createSqlQueryBundle(where, null, sort), null)) {
+                                if (c == null || !c.moveToFirst()) { out.println("No result found."); return; }
+                                int n = 0;
+                                do {
+                                    StringBuilder s = new StringBuilder("Row: ").append(n++).append(' ');
+                                    for (int k = 0; k < c.getColumnCount(); k++) {
+                                        if (k > 0) s.append(", ");
+                                        s.append(c.getColumnName(k)).append('=');
+                                        switch (c.getType(k)) {
+                                            case android.database.Cursor.FIELD_TYPE_FLOAT: s.append(c.getFloat(k)); break;
+                                            case android.database.Cursor.FIELD_TYPE_INTEGER: s.append(c.getLong(k)); break;
+                                            case android.database.Cursor.FIELD_TYPE_STRING: s.append(c.getString(k)); break;
+                                            case android.database.Cursor.FIELD_TYPE_BLOB: s.append("BLOB"); break;
+                                            default: s.append("NULL");
+                                        }
+                                    }
+                                    out.println(s);
+                                } while (c.moveToNext());
+                            } finally { r.releaseUnstableProvider(p); }
+                            return;
+                        }
                         default: throw new IllegalArgumentException("Unsupported operation: " + op);
                     }
                 }

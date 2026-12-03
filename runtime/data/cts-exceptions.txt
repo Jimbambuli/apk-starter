@@ -181,3 +181,8 @@ android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited
 
 [thread priority: a niceness below what the desktop allows a process (RLIMIT_NICE 0; Android: 40) comes from rtkit or the Realtime portal, never below their MinNiceLevel (rtkit: -15); without them or on their refusal the nearest allowed niceness, reported as success (exception, broker/jni/prio.c): THREAD_PRIORITY_AUDIO (-16) and -20 are not reached]
 android.os.cts.ProcessTest#testMiscMethods
+
+[DownloadManagerTest: an app writes into the shared storage's Download or Documents by path (Android 11+: MediaProvider's FUSE file system lets it create files there); here an app sees only its own directories and the rest through MediaStore and the file picker (broker/box.sh, scoped storage of round P1)]
+android.app.cts.downloadmanager.DownloadManagerTest#testAddCompletedDownload_downloadDir
+android.app.cts.downloadmanager.DownloadManagerTest#testAddCompletedDownload_invalidPaths
+android.app.cts.downloadmanager.DownloadManagerTest#testDownload_onMediaStoreDownloadsDeleted
