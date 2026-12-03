@@ -45,6 +45,7 @@ final class BrokerInput {
         if (e instanceof android.view.MotionEvent && ((android.view.MotionEvent) e).isFromSource(InputDevice.SOURCE_CLASS_POINTER) && w != null) {
             android.view.MotionEvent m = (android.view.MotionEvent) e;
             if (m.getActionMasked() == android.view.MotionEvent.ACTION_DOWN || touchTarget == null) touchTarget = touched(w.task, m.getX(), m.getY());
+            if (m.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && touchTarget != null) outside(touchTarget, m.getX(), m.getY(), m.getEventTime());
             w = touchTarget;
             if (m.getActionMasked() == android.view.MotionEvent.ACTION_UP || m.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) touchTarget = null;
             if (w != null) m.offsetLocation(-w.frame.left, -w.frame.top);
@@ -55,7 +56,19 @@ final class BrokerInput {
         return true;
     }
 
-    /** The top-most touchable window of the task at x, y (task pixels), or a touch-modal one above it (it gets the
+    /** As InputDispatcher's outside targets of a down on w: the windows above it in its toplevel that watch outside touches
+     *  (FLAG_WATCH_OUTSIDE_TOUCH) and do not hold the point get ACTION_OUTSIDE (a non-modal popup closes; the touch goes on to w). */
+    static void outside(WindowLayer.Wnd w, float x, float y, long t) {
+        java.util.ArrayList<WindowLayer.Wnd> all = WindowLayer.stack(w.task);
+        for (int i = all.size() - 1; i > all.indexOf(w); i--) {
+            WindowLayer.Wnd o = all.get(i);
+            if (!o.visible || (o.attrs.flags & android.view.WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) == 0 || o.frame.contains((int) x, (int) y)) continue;
+            A3.log("INPUT outside " + o.name());
+            WindowLayer.send(o, android.view.MotionEvent.ACTION_OUTSIDE, 0, 0, 0, 0, 0, t, t);
+        }
+    }
+
+    /** The top-most touchable window of the task at x, y (task pixels), or a touch-modal focusable one above it (it gets the
      *  touches outside its frame too, as without FLAG_NOT_TOUCH_MODAL on Android). */
     static WindowLayer.Wnd touched(WindowLayer.Task t, float x, float y) {
         java.util.ArrayList<WindowLayer.Wnd> all = WindowLayer.stack(t);
@@ -63,7 +76,8 @@ final class BrokerInput {
             WindowLayer.Wnd w = all.get(i);
             int f = w.attrs.flags;
             if (!w.visible || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
-            if (w.frame.contains((int) x, (int) y) || (f & android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0) return w;
+            // touch-modal as InputDispatcher has it: neither NOT_TOUCH_MODAL nor NOT_FOCUSABLE
+            if (w.frame.contains((int) x, (int) y) || (f & (android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)) == 0) return w;
         }
         return t.root;
     }

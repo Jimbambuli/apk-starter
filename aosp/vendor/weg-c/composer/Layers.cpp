@@ -792,6 +792,13 @@ void updateWindowInfos(std::vector<Item>& items, std::vector<gui::WindowInfo>& o
             w.setInputConfig(gui::WindowInfo::InputConfig::NO_INPUT_CHANNEL, true);
         }
         w.id = i.layer->id;
+        // as LayerSnapshotBuilder::updateInput: trusted overlay if the layer or one above it is (Transaction.setTrustedOverlay;
+        // WMShell's window decorations): a test's "window on top" (CtsWindowInfoUtils) does not count these
+        for (const Layer* p = i.layer; p; p = p->parent)
+            if ((p->state.what & layer_state_t::eTrustedOverlayChanged) && p->state.trustedOverlay == gui::TrustedOverlay::ENABLED) {
+                w.setInputConfig(gui::WindowInfo::InputConfig::TRUSTED_OVERLAY, true);
+                break;
+            }
         if (w.name.empty()) w.name = i.layer->name;
         w.alpha = i.alpha;
         w.transform = i.t.inverse();
