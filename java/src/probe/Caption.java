@@ -95,6 +95,7 @@ final class Caption {
         android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
         if (name != null) name.setText(app.getApplicationInfo().loadLabel(app.getPackageManager()));
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
+        buttons();
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
         host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "wegc caption");
         LayoutParams lp = new LayoutParams(task.pw(), height(task), LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSPARENT);
@@ -109,6 +110,63 @@ final class Caption {
         host.setView(view, lp);
     }
 
+    /**
+     * What WMShell's view model does on the header (DesktopModeWindowDecorViewModel.onClick/onTouch), asked of the desktop
+     * (W2 b): minimize, maximize/restore, close the task, the app chip opens the desktop's window menu (AOSP: the handle
+     * menu), a drag on the header moves the window, a double tap maximizes/restores.
+     */
+    private void buttons() {
+        on("minimize_window", v -> { A3.log("WIN " + task.topId() + " header: minimize"); task.minimizeAsked = true; Win.nMinimize(task.topId()); });
+        on("maximize_window", v -> maximize());
+        on("close_window", v -> { A3.log("WIN " + task.topId() + " header: close"); WindowLayer.close(task.topId()); });
+        on("open_menu_button", v -> {
+            int[] at = new int[2]; v.getLocationInWindow(at);
+            int x = Math.round(at[0] * 120f / task.scale120), y = Math.round((at[1] + v.getHeight()) * 120f / task.scale120);
+            A3.log("WIN " + task.topId() + " header: window menu");
+            Win.nToplevelOp(task.topId(), 5, x << 16 | y);
+        });
+        View.OnTouchListener drag = (v, e) -> drag(e);
+        for (String n : new String[] {"desktop_mode_caption", "caption_handle"}) { View v = view.findViewById(id("id", n)); if (v != null) v.setOnTouchListener(drag); }
+    }
+    private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
+
+    private void maximize() {
+        boolean max = (task.states & 1) != 0;
+        A3.log("WIN " + task.topId() + " header: " + (max ? "restore" : "maximize"));
+        Win.nToplevelOp(task.topId(), max ? 4 : 3, 0);
+    }
+
+    private float downX, downY;
+    private long lastUp;
+    private boolean moving;
+    /** A drag beyond the touch slop moves the window (the desktop takes the pointer); two taps in a row maximize/restore. */
+    private boolean drag(android.view.MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN: downX = e.getRawX(); downY = e.getRawY(); moving = false; return true;
+            case android.view.MotionEvent.ACTION_MOVE:
+                int slop = android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+                if (!moving && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) {
+                    moving = true;
+                    A3.log("WIN " + task.topId() + " header: move");
+                    Win.nToplevelOp(task.topId(), 1, 0);
+                    WindowLayer.desktopTookPointer(this, e.getEventTime());
+                }
+                return true;
+            case android.view.MotionEvent.ACTION_UP:
+                if (!moving) {
+                    if (e.getEventTime() - lastUp < android.view.ViewConfiguration.getDoubleTapTimeout()) { lastUp = 0; maximize(); }
+                    else lastUp = e.getEventTime();
+                }
+                return true;
+        }
+        return true;
+    }
+
+    /** The pointer on the header's surface: to its view hierarchy (the SCVH's ViewRootImpl), in its pixels. */
+    static Caption of(int surface) { return bySurface.get(surface); }
+    private static final java.util.Map<Integer, Caption> bySurface = new java.util.HashMap<>();
+    android.view.ViewRootImpl vri() { return view != null ? view.getViewRootImpl() : null; }
+
     /** Its surface on a Wayland subsurface at the top left of the toplevel. */
     private boolean bind() {
         if (bound) return true;
@@ -116,7 +174,7 @@ final class Caption {
         android.view.ViewRootImpl v = view.getViewRootImpl();
         SurfaceControl sc = v != null ? v.getSurfaceControl() : null;
         if (top == 0 || sc == null || !sc.isValid()) return false;
-        if (!created) { Win.nSub(id, top, 0, 0); created = true; }
+        if (!created) { Win.nSub(id, top, 0, 0); created = true; bySurface.put(id, this); }
         bound = Gpu.bind(sc, id, task.scale120);
         if (bound) A3.log("WIN " + top + " caption " + height(task) + " px shown (" + task.pw() + " wide, WMShell desktop_mode_app_header)");
         return bound;
@@ -132,7 +190,7 @@ final class Caption {
         if (host != null) host.release();
         host = null; view = null;
         if (bound) Gpu.nUnbind(id);
-        if (created) Win.nDestroy(id);
+        if (created) { Win.nDestroy(id); bySurface.remove(id); }
         bound = created = false;
     }
 }

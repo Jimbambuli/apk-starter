@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), back (W3),
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -45,6 +45,23 @@ if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop,
   chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_HEADER" != 0 ]; then   # our app header's buttons and drag (W2 b), where the desktop draws no frame (client_side)
+  S=header; G=$O/gui-$S; L=$G/app.log; B="btn,272,1,sleep,40,btn,272,0"   # positions: logical px from the window's top left / right edge
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:at,-82,20,$B=>header: maximize" wait:1 "fake:at,-82,20,$B=>header: restore" wait:1 \
+    "fake:at,300,20,$B,sleep,60,$B=>header: (maximize|restore)" wait:1 "fake:at,300,20,$B,sleep,60,$B=>header: (maximize|restore)" wait:1 \
+    "fake:at,300,20,btn,272,1,sleep,60,at,330,40,sleep,60,at,360,60,sleep,60,btn,272,0=>header: move" wait:1 \
+    "fake:at,-134,20,$B=>WINT stop Main" wait:1 minimize:0 wait:2 "fake:at,-30,20,$B=>header: close" wait:2 > $O/gui-$S.txt 2>&1
+  if grep -q "decoration server_side" $L; then echo "info $S frame from the desktop (server_side): no own header" >> $O/summary.txt
+  else
+    chk "maximize button: maximized by the desktop, again: restored" "grep -q 'PASS fake:at,-82,20,.*header: maximize' $G/drive.txt && grep -q 'PASS fake:at,-82,20,.*header: restore' $G/drive.txt && grep -qE 'configure [0-9]+x[0-9]+ states=9' $L"
+    chk "double click on the header: maximize, restore" "[ \$(grep -c 'PASS fake:at,300,20,btn,272,1,sleep,40' $G/drive.txt) = 2 ]"
+    chk "drag on the header: the desktop moves the window" "grep -q 'PASS fake:at,300,20,btn,272,1,sleep,60' $G/drive.txt"
+    chk "minimize button: stopped, shown again: resumed" "grep -q 'header: minimize' $L && grep -q 'WINT restart Main' $L"
+    chk "close button: the activity finishes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
+    chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  fi
 fi
 if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel
   S=back; G=$O/gui-$S; L=$G/app.log
