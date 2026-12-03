@@ -971,19 +971,28 @@ final class WindowLayer {
     static long downTime; static int buttons; static Wnd ptrTarget;
     static float lastX, lastY;
 
-    static void pointer(int id, int type, float x, float y, int arg, long tNs) {
-        Wnd w; float wx, wy;
+    /** The window an input event on surface id is for, and the point (surface-local logical) in its pixels (into p). */
+    static Wnd at(int id, float x, float y, float[] p) {
+        Wnd w;
         if (byDim.containsKey(id)) {   // modal layer: the dialog gets the touch, outside its bounds (Window.shouldCloseOnTouch)
             w = byDim.get(id);
             Wnd root = w.task.top().root;
             Rect r = root != null ? root.frame : w.task.bounds();
-            wx = x * w.task.scale120 / 120f + r.left - w.frame.left; wy = y * w.task.scale120 / 120f + r.top - w.frame.top;
+            p[0] = x * w.task.scale120 / 120f + r.left - w.frame.left; p[1] = y * w.task.scale120 / 120f + r.top - w.frame.top;
         } else {
             w = byId.get(id);
-            if (w == null) return;
+            if (w == null) return null;
             Rect in = w.attrs.surfaceInsets;   // not shown of a toplevel
-            wx = x * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.left); wy = y * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.top);
+            p[0] = x * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.left); p[1] = y * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.top);
         }
+        return w;
+    }
+
+    static void pointer(int id, int type, float x, float y, int arg, long tNs) {
+        float[] p = new float[2];
+        Wnd w = at(id, x, y, p);
+        if (w == null) return;
+        float wx = p[0], wy = p[1];
         lastX = wx; lastY = wy;
         long t = tNs / 1000000;
         if (type == 0) ptrTarget = w;
@@ -1059,6 +1068,86 @@ final class WindowLayer {
         if (e.getAction() == KeyEvent.ACTION_UP && w != null) main.post(() -> back(w, "escape not taken"));
         return true;
     };
+
+    /**
+     * Fingers on a touchscreen (W7, wl_touch). As InputReader's TouchInputMapper: a Wayland frame is one sync; per window
+     * first the fingers that went up (ACTION_POINTER_UP, the last ACTION_UP), then one ACTION_MOVE with all fingers if any
+     * moved, then the new ones (ACTION_DOWN, further ACTION_POINTER_DOWN); wl_touch.cancel is ACTION_CANCEL. Fingers on
+     * different windows are separate gestures (split touch, as InputDispatcher for windows with FLAG_SPLIT_TOUCH).
+     * Android pointer ids: the lowest free per window, as the mapper's id bits.
+     */
+    static boolean seatTouch;   // the seat has touch: the touchscreen device is reported (A3 getInputDeviceIds)
+    static final class Finger { int wl, sid, id; Wnd w; float x, y; boolean down, up, moved; }
+    static final ArrayList<Finger> fingers = new ArrayList<>();   // in the order they went down
+    static final java.util.HashMap<Wnd, Long> touchDownTime = new java.util.HashMap<>();
+
+    static void touchscreen(int sid, int type, int wl, float x, float y, long tNs) {
+        float[] p = new float[2];
+        switch (type) {
+            case 5: seatTouch = wl != 0; A3.log("INPUT seat touch " + (seatTouch ? "yes" : "no")); return;
+            case 0: {
+                Wnd w = at(sid, x, y, p);
+                if (w == null) return;
+                Finger f = new Finger();
+                f.wl = wl; f.sid = sid; f.w = w; f.x = p[0]; f.y = p[1]; f.down = true;
+                for (f.id = 0; ; f.id++) { boolean used = false; for (Finger g : fingers) used |= g.w == w && g.id == f.id; if (!used) break; }
+                fingers.add(f);
+                return;
+            }
+            case 1: for (Finger f : fingers) if (f.wl == wl) f.up = true; return;
+            case 2: for (Finger f : fingers) if (f.wl == wl && !f.up && at(f.sid, x, y, p) == f.w) { f.x = p[0]; f.y = p[1]; f.moved = true; } return;
+            case 3: touchFrame(tNs / 1000000); return;
+            case 4: {
+                long t = tNs / 1000000;
+                for (Wnd w : touchWindows()) { ArrayList<Finger> on = fingersOf(w); on.removeIf(f -> f.down); touchSend(w, MotionEvent.ACTION_CANCEL, on, t); }
+                fingers.clear(); touchDownTime.clear();
+                A3.log("INPUT touch cancel");
+            }
+        }
+    }
+
+    static ArrayList<Finger> fingersOf(Wnd w) {
+        ArrayList<Finger> r = new ArrayList<>();
+        for (Finger f : fingers) if (f.w == w) r.add(f);
+        return r;
+    }
+    static ArrayList<Wnd> touchWindows() { ArrayList<Wnd> r = new ArrayList<>(); for (Finger f : fingers) if (!r.contains(f.w)) r.add(f.w); return r; }
+
+    static void touchFrame(long t) {
+        for (Wnd w : touchWindows()) {
+            ArrayList<Finger> on = new ArrayList<>();   // down before this frame
+            for (Finger f : fingersOf(w)) if (!f.down) on.add(f);
+            for (Finger f : fingersOf(w)) if (f.up && !f.down) {   // up (a finger down and up in one frame never shows)
+                touchSend(w, on.size() == 1 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_POINTER_UP | on.indexOf(f) << MotionEvent.ACTION_POINTER_INDEX_SHIFT, on, t);
+                on.remove(f);
+            }
+            boolean moved = false;
+            for (Finger f : on) { moved |= f.moved; f.moved = false; }
+            if (moved) touchSend(w, MotionEvent.ACTION_MOVE, on, t);
+            for (Finger f : fingersOf(w)) if (f.down && !f.up) {
+                f.down = false; f.moved = false;
+                on.add(f);
+                if (on.size() == 1) touchDownTime.put(w, t);
+                touchSend(w, on.size() == 1 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_POINTER_DOWN | (on.size() - 1) << MotionEvent.ACTION_POINTER_INDEX_SHIFT, on, t);
+                if (on.size() == 1) A3.log(String.format("INPUT touch down at %.0f,%.0f in %s", f.x, f.y, w.name()));
+            }
+        }
+        fingers.removeIf(f -> f.up);
+        for (Wnd w : new ArrayList<>(touchDownTime.keySet())) if (fingersOf(w).isEmpty()) touchDownTime.remove(w);
+    }
+
+    static void touchSend(Wnd w, int action, ArrayList<Finger> on, long t) {
+        if (w.vri == null || on.isEmpty()) return;
+        int n = on.size();
+        MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
+        for (int i = 0; i < n; i++) {
+            pp[i] = new MotionEvent.PointerProperties(); pp[i].id = on.get(i).id; pp[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            pc[i] = new MotionEvent.PointerCoords(); pc[i].x = on.get(i).x; pc[i].y = on.get(i).y; pc[i].pressure = 1f; pc[i].size = 1f;
+        }
+        MotionEvent ev = MotionEvent.obtain(touchDownTime.getOrDefault(w, t), t, action, n, pp, pc, meta, 0, 1f, 1f, A3.TOUCH_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        w.vri.dispatchInputEvent(ev);
+    }
 
     /** «Mouse as touch»: the left button is a finger on the touchscreen and nothing hovers; wheel and other buttons stay the mouse's. */
     static boolean finger;
