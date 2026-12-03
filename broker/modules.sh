@@ -10,10 +10,11 @@
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
 #   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate), nor injecting input
 #   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
+#   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -209,6 +210,19 @@ IN
   chk "... the broker's own threads" "grep -q 'broker: thread priority of its thread' $BL"
   chk "... 50 HandlerThreads at once from niceness 19 all run" "grep -q 'MOD prio burst 50 of 50 running' $L"
   chk "... a thread of another process: SecurityException" "grep -q 'MOD prio other process SecurityException' $L"
+}
+
+# a binder of one app handed to another through the broker (RpcForwarder): its death reaches the receiver as the kernel
+# binder delivers it (BC_REQUEST_DEATH_NOTIFICATION of a dead node: at once); org.wegc.mod's pass command, C = org.wegc.mod2
+pass() {
+  run pass <<'IN'
+start broker
+am pass; has 60 'MOD pass after (linked|linkToDeath)' $L2
+sleep 2
+IN
+  local L=$O/pass/run/apps/$P.log L2=$O/pass/run/apps/${P}2.log
+  chk "a binder handed on, its process ends right after: the receiver hears binderDied" "grep -q 'MOD pass during linked' $L2 && grep -q 'MOD pass during binderDied' $L2"
+  chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "grep -q 'MOD pass own binderDied true' $L && grep -q 'MOD pass after alive false' $L2 && grep -q 'MOD pass after linkToDeath DeadObjectException' $L2"
 }
 
 # the shell's permissions (probe.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command

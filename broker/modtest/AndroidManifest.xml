@@ -24,5 +24,6 @@
         <service android:name=".Job" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".Svc" android:exported="true" />
         <service android:name=".Rem" android:process=":rem" android:exported="false" />
+        <service android:name=".Rem2" android:process=":rem2" android:exported="false" />
     </application>
 </manifest>
