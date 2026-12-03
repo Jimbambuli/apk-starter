@@ -28,6 +28,7 @@ mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 70
 [ -n "$WEGC_USER_DIRS" ] && cp $WEGC_USER_DIRS $RUN/home/.config/user-dirs.dirs   # the desktop's folders of a test (box.sh link_xdg)
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk
+[ -n "$WEGC_APP_CONFIG" ] && mkdir -p $WEGC_RUN/broker/system && echo "$PKG $WEGC_APP_CONFIG" > $WEGC_RUN/broker/system/app-config   # a setting of the app (AppConfig "KEY VALUE")
 echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
 # WEGC_WEBVIEW=1: the WebView provider installed too (system package com.android.webview)
 if [ "$WEGC_WEBVIEW" = 1 ]; then

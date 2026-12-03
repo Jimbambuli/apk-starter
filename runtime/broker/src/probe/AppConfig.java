@@ -108,6 +108,7 @@ final class AppConfig extends ContentProvider {
             case "debug": ok = v.equals("debug") || v.equals("full"); break;
             case "size": ok = v.matches("[1-9]\\d{1,3}x[1-9]\\d{1,3}"); break;
             case "menu": ok = v.equals("off"); break;
+            case "bar": ok = v.equals("back") || v.equals("system") || v.equals("nav"); break;   // window bar (A3): with Back, from the system, + navigation bar
             case "background": ok = v.equals("1") && pkg.equals(STARTER); break;
             default: ok = false;
         }
@@ -151,7 +152,7 @@ final class AppConfig extends ContentProvider {
             switch (method) {
                 case "get": {
                     Bundle r = new Bundle();
-                    for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu", "background"}) r.putString(n, get(pkg, n));
+                    for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu", "bar", "background"}) r.putString(n, get(pkg, n));
                     Boolean e = DesktopEntries.has(pkg);
                     if (e != null) r.putBoolean("menu_entry", e);
                     r.putString("label", k.p.applicationInfo.loadLabel(Am.settings.getContext().getPackageManager()).toString());
