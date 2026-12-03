@@ -16,7 +16,7 @@ export DBUS_SYSTEM_BUS_ADDRESS=$SB
 [ -n "$PS" ] && export PULSE_SERVER=unix:$PS
 has() { dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:$1 2>/dev/null | grep -q 'boolean true'; }
 if { [ "$1" = broker ] || [ -n "$FP_PORTAL" ]; } && ! has org.freedesktop.portal.Flatpak; then
-  /usr/libexec/flatpak-portal > "${WEGC_RUN:-$WEGC_HOME}/../flatpak-portal.log" 2>&1 &
+  /usr/libexec/flatpak-portal $FP_PORTAL_ARGS > "${WEGC_RUN:-$WEGC_HOME}/../flatpak-portal.log" 2>&1 &   # FP_PORTAL_ARGS: e.g. --verbose
   for i in $(seq 50); do has org.freedesktop.portal.Flatpak && break; sleep 0.1; done
 fi
 exec flatpak run "${a[@]}" ${FP_REF:-io.github.Jimbambuli.ApkStarter//test099} "$@"

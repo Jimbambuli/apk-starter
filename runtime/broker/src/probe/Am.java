@@ -86,7 +86,6 @@ final class Am {
     static final Map<Integer, android.app.ApplicationErrorReport.ParcelableCrashInfo> CRASHED = new ConcurrentHashMap<>();
     static Pm pm;
     static SettingsStore settings;
-    static MediaStoreStandIn media;
     static final Acc ACC = new Acc();
     static java.io.FileDescriptor sharedMemoryFd;
     /** Compat changes off for an app (bindApplication's disabled list): those PlatformCompat has off for its target SDK
@@ -381,7 +380,6 @@ final class Am {
         public android.app.ContentProviderHolder getContentProvider(IApplicationThread caller, String pkg, String name, int userId, boolean stable) {
             String auth = name.substring(name.indexOf('@') + 1);   // "USER@authority" form
             if (auth.equals(SettingsStore.AUTH) && settings != null) { Broker.who("activity.getContentProvider settings"); return settings.holder(); }
-            if (auth.equals(MediaStoreStandIn.AUTH) && media != null) return media.holder();
             if (auth.equals(AppConfig.AUTH)) return AppConfig.provider();
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
             long id = Binder.clearCallingIdentity();
@@ -406,6 +404,7 @@ final class Am {
                     return own;
                 }
                 android.app.ContentProviderHolder h = published(pi);
+                if (h != null && android.provider.MediaStore.AUTHORITY.equals(auth)) Services.Storage.mountedOnce();   // its volume scan
                 if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
                 android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
                 r.provider = h.provider;

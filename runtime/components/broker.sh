@@ -52,8 +52,9 @@ build() {
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
   # getuid() of isolated processes, of all in a Flatpak; setpriority() of apps (thread priority over the broker)
-  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c $R/broker/jni/wegcprio.c
-  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c -lpthread   # ... of the broker (rtkit/portal)
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c $R/broker/jni/wegcprio.c $R/broker/jni/wegcpath.c -ldl
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c $R/broker/jni/wegcpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (wegcpath.c)
+  cc -O2 -Wall -shared -fPIC -I$JDK/include -I$JDK/include/linux -o $OUT/libdrmframework_jni.so $R/broker/jni/drm_jni.c   # DrmManagerClient: a device without DRM plug-ins
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio
   # protocol: PipeWire), MediaPlayer (with FFmpeg)
@@ -230,6 +231,15 @@ build() {
     $R/broker/modtest/AndroidManifest.xml > $W/mod2.xml
   $AAPT2 link --manifest $W/mod2.xml -I $S/android.jar -o $W/mod2.apk
   (cd $W/vdex && $JDK/bin/jar -u -M -f $W/mod.apk classes.dex && $JDK/bin/jar -u -M -f $W/mod2.apk classes.dex)
+  # files (org.wegc.files, org.wegc.files2 with READ_MEDIA_IMAGES: the same dex; broker/files.sh): public SDK only
+  mkdir -p $W/flcls $W/fldex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/flcls $(find $R/broker/filetest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/fldex $(find $W/flcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/filetest/AndroidManifest.xml -I $S/android.jar -o $W/files.apk
+  sed -e 's/package="org.wegc.files"/package="org.wegc.files2"/' -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.files.\1/' \
+    -e 's|<!-- files2 only: READ_MEDIA_IMAGES.*-->|<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />|' $R/broker/filetest/AndroidManifest.xml > $W/files2.xml
+  $AAPT2 link --manifest $W/files2.xml -I $S/android.jar -o $W/files2.apk
+  (cd $W/fldex && $JDK/bin/jar -u -M -f $W/files.apk classes.dex && $JDK/bin/jar -u -M -f $W/files2.apk classes.dex)
   # Surfaces and layers between processes (org.wegc.surf, org.wegc.surf2: the same dex; broker/surf.sh): public SDK only
   mkdir -p $W/sucls $W/sudex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/sucls $(find $R/broker/surftest/src -name '*.java')
@@ -277,7 +287,7 @@ build() {
     [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
     $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
   done
-  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 files files2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
@@ -312,9 +322,9 @@ build() {
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
-  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
+  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   weg $W > /dev/null
 }

@@ -18,6 +18,14 @@ finish-args:
   # game controllers (EventHub in the broker only)
   - --device=input
   - --talk-name=org.freedesktop.Notifications
+  # the shared storage of the apps (/sdcard) has the desktop's folders as 0.9.5 had them (broker/box.sh link_xdg):
+  # Download read and written (MediaStore.Downloads saves there), Pictures, Music, Videos read only (galleries and
+  # players list them through MediaStore). Only MediaProvider and the storage provider of the file picker see them; an
+  # app sees its own directories and gets the rest through MediaStore and the file picker
+  - --filesystem=xdg-download
+  - --filesystem=xdg-pictures:ro
+  - --filesystem=xdg-music:ro
+  - --filesystem=xdg-videos:ro
   # media sessions of the apps as players of the desktop
   - --own-name=org.mpris.MediaPlayer2.io.github.Jimbambuli.ApkStarter.*
   - --system-talk-name=org.freedesktop.NetworkManager

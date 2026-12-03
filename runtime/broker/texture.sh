@@ -13,7 +13,7 @@ export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(rea
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl} LANG=C.UTF-8
 SH=$O/run/b/storage; [ -n "$WEGC_BOX" ] && SH=$O/run/b/media/0   # shared storage (in the Flatpak: media/0)
-P=org.wegc.textest RUN=$O/run M=$SH/Movies/wegc FILES=$SH/Android/data/org.wegc.textest/files
+P=org.wegc.textest RUN=$O/run M=$SH/Android/media/org.wegc.textest FILES=$SH/Android/data/org.wegc.textest/files
 mkdir -p $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/reg/$P $M $FILES $O/hooks; chmod 700 $RUN/xdg
 cp $WEGC_B/textest.apk $RUN/reg/$P/base.apk
 echo "$P 10140 android.permission.CAMERA=granted" > $RUN/reg/packages.conf

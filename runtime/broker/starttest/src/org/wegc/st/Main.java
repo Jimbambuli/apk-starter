@@ -87,7 +87,7 @@ public class Main extends Activity {
             android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
             int id = pi.createSession(new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL));
             try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
-                try (java.io.InputStream in = new java.io.FileInputStream("/storage/emulated/0/Download/mod.apk"); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
+                try (java.io.InputStream in = new java.io.FileInputStream(new java.io.File(getExternalFilesDir(null), "mod.apk")); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
                 s.commit(android.app.PendingIntent.getBroadcast(this, id, new Intent("org.wegc.st.SESSION").setPackage(getPackageName()),
                         android.app.PendingIntent.FLAG_MUTABLE).getIntentSender());
             }
