@@ -140,12 +140,14 @@ fi
 if [ "$WIN_OUTPUTS" != 0 ]; then   # two outputs (W9): the one display takes the values of the output the window is on (wl_surface.enter)
   S=outputs; G=$O/gui-$S; L=$G/app.log
   WEGC_OUTPUT2="1920x1080@50000 2" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
-    "output:2=>WINT display changed 1920x1080 50 Hz dpi 320" wait:3 "output:1=>WINT display changed 1280x800 [0-9]+ Hz dpi 160" wait:3 > $O/gui-$S.txt 2>&1
-  chk "the desktop has two outputs (the second 1920x1080, 50 Hz, scale 2)" "grep -A12 'Virtual-1' $G/kscreen-2.log | grep -qE '1920x1080@(49.9|50)[0-9.]*\*' && grep -A12 'Virtual-1' $G/kscreen-2.log | grep -q 'Scale: 2'"
+    "output:2=>WINT display changed [0-9]+x[0-9]+ [0-9]+ Hz dpi 320" wait:3 "output:1=>WINT display changed 1280x800 [0-9]+ Hz dpi 160" wait:3 > $O/gui-$S.txt 2>&1
+  m=$(grep -A12 'Virtual-1' $G/kscreen-2.log | grep -oE '[0-9]+x[0-9]+@[0-9.]+\*' | head -1); hz=${m#*@}; hz=$(awk "BEGIN{printf \"%d\", ${hz%\*} + 0.5}"); m=${m%@*}
+  [ "$m" = 1920x1080 ] || echo "info outputs the second output kept $m (kscreen-doctor without custom modes)" >> $O/summary.txt
+  chk "the desktop has two outputs (the second $m, $hz Hz, scale 2)" "[ -n '$m' ] && grep -A12 'Virtual-1' $G/kscreen-2.log | grep -q 'Scale: 2'"
   chk "at the start: the display of the first output (1280x800, density 160)" "grep -qE 'WINT display 1280x800 [0-9]+ Hz dpi 160' $L && grep -q 'create Main density 160' $L"
-  chk "on the second output: the display changes to its mode, refresh rate and scale" "grep -q 'WINT display changed 1920x1080 50 Hz dpi 320' $L"
+  chk "on the second output: the display changes to its mode, refresh rate and scale" "grep -q 'WINT display changed $m $hz Hz dpi 320' $L"
   chk "... the task's density follows its scale (preferred_scale): density 320" "grep -q 'create Main density 320' $L"
-  chk "... the broker's view (proxy) follows too" "grep -q 'wlfocus: uid [0-9]* output 1920x1080 scale 2' $G/broker.log"
+  chk "... the broker's view (proxy) follows too" "grep -q 'wlfocus: uid [0-9]* output $m scale 2' $G/broker.log"
   chk "back on the first output: its display again" "grep -qE 'WINT display changed 1280x800 [0-9]+ Hz dpi 160' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
