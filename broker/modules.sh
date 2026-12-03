@@ -237,6 +237,7 @@ IN
   chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
   chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
   chk "an app injecting a key into its own window: SecurityException" "grep -q 'MOD shell injectInputEvent SecurityException' $L"
+  chk "an app asking how many users could be added: SecurityException" "grep -q 'MOD shell users SecurityException' $L"
 }
 
 # LauncherApps (probe.Launcher, started on first use): org.wegc.mod's launcher command

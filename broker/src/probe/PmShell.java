@@ -42,6 +42,9 @@ final class PmShell extends ShellCmd {
                 case "install": case "install-streaming": return install(pw);
                 case "uninstall": return uninstall(pw);
                 case "list": return list(pw);
+                // one desktop user: no device with several users (UserManager.getMaxSupportedUsers of such a device)
+                case "get-max-users": pw.println("Maximum supported users: 1"); return 0;
+                case "get-max-running-users": pw.println("Maximum supported running users: 1"); return 0;
                 case "wait-for-handler": case "wait-for-background-handler": {
                     long t = 60000;
                     for (String o; (o = getNextOption()) != null; ) if (o.equals("--timeout")) t = Long.parseLong(getNextArgRequired()); else { pw.println("Error: Unknown option: " + o); return -1; }
