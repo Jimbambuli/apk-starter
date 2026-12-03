@@ -84,6 +84,7 @@ public class Main extends Activity {
             case "finish": new Handler().postDelayed(this::finish, 500); break;
             case "prio": case "prio100": new Thread(() -> prio(c.equals("prio") ? 10 : 100), "prio").start(); break;
             case "shell": shell(); break;
+            case "launcher": launcher(); break;
             default: break;
         }
     }
@@ -132,6 +133,18 @@ public class Main extends Activity {
         } catch (Exception e) { log("sm: " + e); }
     }
 
+    /** LauncherApps (probe.Launcher): the launcher activities it may see, its own package enabled, no shortcut host. */
+    void launcher() {
+        android.content.pm.LauncherApps la = getSystemService(android.content.pm.LauncherApps.class);
+        android.os.UserHandle u = Process.myUserHandle();
+        java.util.List<android.content.pm.LauncherActivityInfo> l = la.getActivityList(pkg, u);
+        log("launcher own " + l.size() + " " + (l.isEmpty() ? "" : l.get(0).getComponentName().getClassName()) + " enabled " + la.isPackageEnabled(pkg, u)
+                + " host " + la.hasShortcutHostPermission());
+        String r;
+        try { la.getShortcuts(new android.content.pm.LauncherApps.ShortcutQuery().setPackage(pkg), u); r = "allowed"; }
+        catch (SecurityException e) { r = "SecurityException"; }
+        log("launcher shortcuts " + r);
+    }
     /** The shell's permissions (probe.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
      *  them, and one that force-stops another, gets a SecurityException. */
     static void shell() {
