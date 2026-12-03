@@ -253,7 +253,6 @@ final class WindowLayer {
         Task kept = attrs.type == LayoutParams.TYPE_BASE_APPLICATION && attrs.token != null ? taskByToken.get(attrs.token) : null;
         if (kept != null && (kept.root != null || kept.keptId == 0)) kept = null;
         Wnd w = new Wnd(kept != null ? kept.keptId : nextId++, c, vriOf(c));   // relaunched activity: same toplevel
-        if (w.vri != null && w.vri.getView() != null) w.vri.getView().addOnUnhandledKeyEventListener(ESCAPE_BACK);   // Escape no view takes = Back
         w.attrs.copyFrom(attrs);
         int t = attrs.type;
         VirtualDisplays.VDisplay vd = (Integer) a[3] != 0 ? VirtualDisplays.of((Integer) a[3]) : null;
@@ -629,7 +628,9 @@ final class WindowLayer {
         Input(String name) {
             android.view.InputChannel[] pair = android.view.InputChannel.openInputChannelPair(name);
             server = pair[0]; app = pair[1];
-            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {};   // reads what the app reports
+            sender = new android.view.InputEventSender(server, android.os.Looper.getMainLooper()) {   // reads what the app reports
+                @Override public void onInputEventFinished(int seq, boolean handled) { escapeFinished(seq, handled); }
+            };
         }
         void dispose() { sender.dispose(); server.dispose(); }
     }
@@ -1190,16 +1191,24 @@ final class WindowLayer {
     }
 
     /**
-     * Escape that no view takes is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close the system
-     * dialogs only, KeyGestureController). Registered on every window's root view: View.OnUnhandledKeyEventListener runs
-     * after the view hierarchy did not consume the key (ViewRootImpl.UnhandledKeyManager), so an app that uses Escape keeps it.
+     * Escape that the app does not take is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close
+     * the system dialogs only, KeyGestureController). As InputDispatcher's fallback keys (the old Generic.kcm `fallback BACK`):
+     * the key goes through the window's input channel, and only when the app finishes the Escape down as not handled (no
+     * view, no Window.Callback: Activity/Dialog.onKeyDown) does Back follow. So a dialog's own Escape (Dialog.onKeyDown:
+     * cancel or close on touch outside) and an app's own use of Escape stay theirs. Other keys: as before.
      */
-    static final View.OnUnhandledKeyEventListener ESCAPE_BACK = (v, e) -> {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || !KeyEvent.metaStateHasNoModifiers(e.getMetaState())) return false;
-        Wnd w = focused;
-        if (e.getAction() == KeyEvent.ACTION_UP && w != null) main.post(() -> back(w, "escape not taken"));
-        return true;
-    };
+    static final Map<Integer, Wnd> escapes = new HashMap<>();
+    static int escapeSeq;
+    static void deliverKey(Wnd w, KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_ESCAPE || !KeyEvent.metaStateHasNoModifiers(e.getMetaState()) || w.input == null) { w.vri.dispatchInputEvent(e); return; }
+        int seq = ++escapeSeq;
+        if (e.getAction() == KeyEvent.ACTION_DOWN) escapes.put(seq, w);
+        if (!w.input.sender.sendInputEvent(seq, e)) { escapes.remove(seq); w.vri.dispatchInputEvent(e); }
+    }
+    static void escapeFinished(int seq, boolean handled) {
+        Wnd w = escapes.remove(seq);
+        if (w != null && !handled && byClient.containsKey(w.client.asBinder())) back(w, "escape not taken");
+    }
 
     /**
      * Fingers on a touchscreen (W7, wl_touch). As InputReader's TouchInputMapper: a Wayland frame is one sync; per window
@@ -1356,7 +1365,7 @@ final class WindowLayer {
             if (down) back(w, "meta+" + KeyEvent.keyCodeToString(keyCode));
             return;
         }
-        w.vri.dispatchInputEvent(new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
+        deliverKey(w, new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
                 deviceId, scanCode, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
         if (!down) main.post(WindowLayer::offerPrimary);
     }
