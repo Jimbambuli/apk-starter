@@ -93,7 +93,8 @@ $CLI stop > /dev/null   # the kept data is known to the next broker, too
 chk "kept data is not another signer's" '[ $(rc $CLI --install $B/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 n=$(new $L); chk "a reinstall finds it: uid, data, permissions" '[ $(rc $CLI $B/st2.apk) = 0 ] && swait $L $n "ST create .*marker true uid ${U1##* } camera true" 20'
 # --- 6: an installer without INSTALL_PACKAGES
-for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && mkdir -p $WEGC_HOME/run/$d/Download && cp $B/mod.apk $WEGC_HOME/run/$d/Download/; done
+# (the APK in its own directory of the shared storage: scoped storage shows it no file of others by path)
+for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && mkdir -p $WEGC_HOME/run/$d/Android/data/org.wegc.st/files && cp $B/mod.apk $WEGC_HOME/run/$d/Android/data/org.wegc.st/files/; done
 $CLI $S > /dev/null 2>&1; sleep 1
 SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 org.wegc.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm org.wegc.mod Mod 1.0 from org.wegc.st" 5 && $CLI --list | grep -q "^org.wegc.mod"'

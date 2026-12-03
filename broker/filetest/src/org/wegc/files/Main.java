@@ -44,6 +44,8 @@ public class Main extends Activity {
             try {
                 if (c.equals("own")) own();
                 else if (c.startsWith("probe:")) probe(Uri.parse(c.substring(6)));
+                else if (c.equals("ro")) readOnly();
+                else if (c.equals("ext")) ext();
                 else if (c.startsWith("next:")) {
                     String rest = String.join(",", java.util.Arrays.copyOfRange(cs, i + 1, cs.length)).replace("@URI", String.valueOf(lastImage));
                     startActivity(new Intent().setClassName(c.substring(5), Main.class.getName()).putExtra("url", rest).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -57,13 +59,13 @@ public class Main extends Activity {
 
     static Uri lastImage;
 
-    /** An own picture (Pictures/WegcFiles) and an own download, as an app on Android 10+ saves them (IS_PENDING). */
+    /** An own picture (DCIM/WegcFiles) and an own download, as an app on Android 10+ saves them (IS_PENDING). */
     void own() throws Exception {
         ContentResolver r = getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, getPackageName() + ".png");
         v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/WegcFiles");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/WegcFiles");
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri u = r.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
         log("own image insert " + u);
@@ -93,7 +95,7 @@ public class Main extends Activity {
     static ContentValues v(String name) {
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name); v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/WegcFiles");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/WegcFiles");
         return v;
     }
     String path(Uri u) {
@@ -105,9 +107,36 @@ public class Main extends Activity {
         try (Cursor c = getContentResolver().query(u, new String[] {MediaStore.MediaColumns._ID}, null, null)) { return c == null ? -1 : c.getCount(); }
     }
 
+    /** A picture into Pictures (the desktop's folder, read only as in 0.9.5): refused. */
+    void readOnly() {
+        ContentResolver r = getContentResolver();
+        ContentValues v = v(getPackageName() + "-ro.png");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/WegcFiles");
+        try {
+            Uri u = r.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+            try (OutputStream o = r.openOutputStream(u)) { o.write(PNG); }
+            log("ro written " + u);
+        } catch (Exception e) { log("ro refused " + e.getClass().getSimpleName()); }
+    }
+    /** Its own directory in the shared storage (getExternalFilesDir), by path. */
+    void ext() throws Exception {
+        File f = new File(getExternalFilesDir(null), "own.txt");
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write("own".getBytes()); }
+        log("ext " + f + " " + f.length() + " media dir " + getExternalMediaDirs()[0].isDirectory());
+    }
     /** Another app's picture: what this app sees of it. */
     void probe(Uri u) {
         ContentResolver r = getContentResolver();
+        // the desktop's picture (files.sh puts desktop.png into its Pictures folder): indexed by MediaProvider's volume scan
+        Uri imgs = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        int desk = 0;
+        for (int i = 0; i < 200 && desk == 0; i++) {
+            try (Cursor c = r.query(imgs, new String[] {MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[] {"desktop.png"}, null)) {
+                desk = c == null ? 0 : c.getCount();
+            }
+            if (desk == 0) android.os.SystemClock.sleep(100);
+        }
+        log("probe desktop picture visible " + desk);
         log("probe images visible " + count(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY))
                 + " downloads visible " + count(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)));
         try (ParcelFileDescriptor p = r.openFileDescriptor(u, "r")) { log("probe read ok " + p.getStatSize()); }
@@ -116,7 +145,7 @@ public class Main extends Activity {
         catch (Exception e) { log("probe write refused " + e.getClass().getSimpleName()); }
         try { log("probe delete " + r.delete(u, null, null)); }
         catch (Exception e) { log("probe delete refused " + e.getClass().getSimpleName()); }
-        File f = new File("/storage/emulated/0/Pictures/WegcFiles/org.wegc.files.png");
+        File f = new File("/storage/emulated/0/DCIM/WegcFiles/org.wegc.files.png");
         log("probe path exists " + f.exists() + " readable " + f.canRead() + " list " + java.util.Arrays.toString(new File("/storage/emulated/0").list()));
     }
 }
