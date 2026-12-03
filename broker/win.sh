@@ -167,6 +167,7 @@ if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at r
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
     maximize:1 wait:2 "clickcolor:aa00aa=>WINT click over" wait:2 shot:over "clickcolor:663300=>WINT click end over" maximize:0 wait:2 \
     "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" \
+    "clickcolor:cc3399=>WINT new intent Glass" wait:1 "clickcolor:9933cc=>WINT click glass icon" wait:1 \
     color:3366cc=0 "clickcolor:99cc00=>WINT translucent" wait:2 color:3366cc=0 shot:glass "clickcolor:00ccff=>WINT click glass dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
     "clickcolor:006633=>WINT opaque" "clickcolor:663366=>WINT click end glass" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
   chk "setTranslucent(true) of an opaque activity: true, again false (no change)" "grep -q 'WINT translucent true again false' $L"
@@ -175,6 +176,8 @@ if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at r
   chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 2 ]"
   chk "window infos (WindowInfosListener): the dialog's frame without its shadow (surface insets)" "awk '/WINT dialog frame/ { f = \$NF } /WINT info / && f && \$NF == f { m = 1 } END { exit !m }' $L"
   chk "setTranslucent(false) again: true" "grep -q 'WINT opaque true' $L"
+  chk "an activity of a process that ran already (no pid of its own start): SINGLE_TOP brings its window to the front" "grep -q 'WINT new intent Glass' $L && grep -q 'broker: startActivity .*Glass.* is there, new intent' $G/broker.log && grep -qE 'WIN [0-9]+ to the front' $L"
+  chk "... setTaskDescription gives its window the icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
   if grep -qE 'configure [0-9]+x[0-9]+ states=[0-9]*[13579] ' $L; then
     chk "translucent over a maximized window: no relaunch (it starts in that task's bounds)" "grep -q 'WINT create Over' $L && ! grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Over' $L && grep -q 'WINT click end over' $L"
   else echo "info $S maximized: not checked (the desktop did not maximize the window)" >> $O/summary.txt; fi

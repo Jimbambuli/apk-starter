@@ -80,7 +80,7 @@ final class Recording {
             d.mkdirs();
             File raw = new File(d, "activity.txt");
             try (TransferPipe tp = new TransferPipe(); FileOutputStream o = new FileOutputStream(raw)) {
-                o.write(("TASK " + pkg.name + " id=" + s.seq + " userId=0\n  ACTIVITY " + s.ai.packageName + "/" + s.ai.name + " " + Integer.toHexString(System.identityHashCode(s.token)) + " pid=" + s.pid + "\n").getBytes());
+                o.write(("TASK " + pkg.name + " id=" + s.seq + " userId=0\n  ACTIVITY " + s.ai.packageName + "/" + s.ai.name + " " + Integer.toHexString(System.identityHashCode(s.token)) + " pid=" + Am.pid(s) + "\n").getBytes());
                 o.flush();
                 t.dumpActivity(tp.getWriteFd(), s.token, "    ", new String[0]);
                 tp.go(o.getFD(), 10000);
