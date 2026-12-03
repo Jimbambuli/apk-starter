@@ -3,7 +3,7 @@
 
 [only with the desktop's service or hardware, which the test does not have]
 no-manager: fingerprint permission_controller
-no-service: accessibility bluetooth_manager fingerprint telephony.registry
+no-service: bluetooth_manager fingerprint telephony.registry
 
 [no such hardware, or no host side for it]
 no-manager: adb broadcastradio color_display consumer_ir contexthub device_state dream ethernet face hardware_properties hdmi_control iris lights media_quality nearby ranging rttmanager serial soundtrigger thread_network tv_ad tv_input tv_interactive_app tv_tuner_resource_mgr uwb virtualization vrmanager wearable_sensing wifi_usd wifiaware wifip2p wifirtt wifiscanner
@@ -15,4 +15,7 @@ no-service: adservices_manager advanced_protection ambient_context app_function 
 
 [not there yet: candidates for the next services (F2g)]
 no-manager: credential crossprofileapps ipsec media_router restrictions vpn_management
-no-service: autofill credential crossprofileapps ipsec launcherapps media_projection media_router performance_hint restrictions tethering vpn_management wallpaper
+no-service: credential crossprofileapps ipsec media_projection media_router performance_hint restrictions tethering vpn_management
+
+[optional parts this device has not, the managers answer as on AOSP devices without them (F2g2): autofill off (AutofillManager without service, no FEATURE_AUTOFILL), DisabledWallpaperManager (the desktop owns the wallpaper; config_enableWallpaperService false, frameworks-base-0011), accessibility off (AccessibilityManager without service, until the AT-SPI bridge)]
+no-service: accessibility autofill wallpaper

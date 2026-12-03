@@ -312,6 +312,18 @@ final class Am {
                 android.app.IUiAutomationConnection ui, int user, String abi) { return Instrument.start(c, args != null ? args : new android.os.Bundle(), w, ui); }
         public void finishInstrumentation(IApplicationThread t, int code, android.os.Bundle results) { Instrument.finish(t, code, results); }
         public void addInstrumentationResults(IApplicationThread t, android.os.Bundle results) {}
+        /** ActivityManagerService.forceStopPackage: for holders of FORCE_STOP_PACKAGES. */
+        public void forceStopPackage(String pkg, int userId) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.FORCE_STOP_PACKAGES, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: forceStopPackage() from pid=" + pid + ", uid=" + uid
+                        + " requires " + android.Manifest.permission.FORCE_STOP_PACKAGES);
+            long id = Binder.clearCallingIdentity();
+            try { if (pm.byName.containsKey(pkg)) forceStop(pkg, "from uid " + uid); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public void startDelegateShellPermissionIdentity(int uid, String[] p) { Instrument.Delegate.start(uid, p); }
+        public void stopDelegateShellPermissionIdentity() { Instrument.Delegate.stop(); }
+        public java.util.List<String> getDelegatedShellPermissions() { return Instrument.Delegate.names(); }
         /** As ActivityManagerService.attachApplication: caller identity, then clearCallingIdentity for the work. */
         public void attachApplication(IApplicationThread thread, long seq) throws RemoteException {
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
@@ -903,6 +915,96 @@ final class Am {
             } finally {
                 Binder.restoreCallingIdentity(id);
             }
+        }
+        /** UserController.handleIncomingUser with one user: another user only with INTERACT_ACROSS_USERS(_FULL), and there is none */
+        static void ownUser(int userId, String what) {
+            if (userId == 0 || userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF
+                    || userId == android.os.UserHandle.getCallingUserId()) return;
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            for (String p : new String[] {android.Manifest.permission.INTERACT_ACROSS_USERS_FULL, android.Manifest.permission.INTERACT_ACROSS_USERS})
+                if (checkComponentPermission(p, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED) throw new IllegalArgumentException("Invalid user " + userId);
+            throw new SecurityException("Permission Denial: " + what + " asks to run as user " + userId + " but is calling from uid " + uid
+                    + "; this requires android.permission.INTERACT_ACROSS_USERS_FULL");
+        }
+        static void ownPackage(String pkg) {   // assertPackageMatchesCallingUid
+            Pm.Pkg k = pm.forUid(Binder.getCallingUid());
+            if (k != null && pkg != null && !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+        }
+        public int startActivityAsUser(IApplicationThread caller, String callingPackage, String featureId, Intent intent, String resolvedType, IBinder resultTo,
+                String resultWho, int requestCode, int flags, android.app.ProfilerInfo profilerInfo, Bundle options, int userId) {
+            ownUser(userId, "startActivityAsUser");
+            return startActivity(caller, callingPackage, featureId, intent, resolvedType, resultTo, resultWho, requestCode, flags, profilerInfo, options);
+        }
+        /** ActivityStartController.startActivities: one after the other, the last on top; the first that fails ends it */
+        public int startActivities(IApplicationThread caller, String callingPackage, String featureId, Intent[] intents, String[] resolvedTypes,
+                IBinder resultTo, Bundle options, int userId) {
+            ownPackage(callingPackage);
+            ownUser(userId, "startActivities");
+            if (intents == null) throw new NullPointerException("intents is null");
+            if (resolvedTypes == null) throw new NullPointerException("resolvedTypes is null");
+            if (intents.length != resolvedTypes.length) throw new IllegalArgumentException("intents are length different than resolvedTypes");
+            int r = ActivityManager.START_SUCCESS;
+            for (int i = 0; i < intents.length && r >= 0; i++) {
+                if (intents[i] != null && intents[i].hasFileDescriptors()) throw new IllegalArgumentException("File descriptors passed in Intent");
+                r = startActivity(caller, callingPackage, featureId, intents[i], resolvedTypes[i], i == 0 ? resultTo : null, null, -1, 0, null, null);
+            }
+            return r;
+        }
+        /** ATMS.startActivityIntentSender (startIntentSender[ForResult]): the PendingIntent sends, the result to the caller's activity */
+        public int startActivityIntentSender(IApplicationThread caller, android.content.IIntentSender target, IBinder allowlistToken, Intent fillIn,
+                String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flagsMask, int flagsValues, Bundle options) {
+            if (fillIn != null && fillIn.hasFileDescriptors()) throw new IllegalArgumentException("File descriptors passed in Intent");
+            PendingIntents.Pir r = PendingIntents.pir(target);
+            if (r == null) throw new IllegalArgumentException("Bad PendingIntent object");
+            Start from = resultTo == null ? null : TOKENS.get(resultTo);
+            if (from != null && from.uid != Binder.getCallingUid()) from = null;
+            return r.sendInner(0, fillIn, resolvedType, null, null, options, flagsMask, flagsValues, from != null && requestCode >= 0 ? resultTo : null, resultWho, requestCode);
+        }
+        /** ATMS.getDeviceConfigurationInfo from the global configuration and the GLES version */
+        public android.content.pm.ConfigurationInfo getDeviceConfigurationInfo() {
+            Configuration c = config();
+            android.content.pm.ConfigurationInfo i = new android.content.pm.ConfigurationInfo();
+            i.reqTouchScreen = c.touchscreen; i.reqKeyboardType = c.keyboard; i.reqNavigation = c.navigation;
+            if (c.navigation == Configuration.NAVIGATION_DPAD || c.navigation == Configuration.NAVIGATION_TRACKBALL) i.reqInputFeatures |= android.content.pm.ConfigurationInfo.INPUT_FEATURE_FIVE_WAY_NAV;
+            if (c.keyboard != Configuration.KEYBOARD_UNDEFINED && c.keyboard != Configuration.KEYBOARD_NOKEYS) i.reqInputFeatures |= android.content.pm.ConfigurationInfo.INPUT_FEATURE_HARD_KEYBOARD;
+            i.reqGlEsVersion = android.os.SystemProperties.getInt("ro.opengles.version", android.content.pm.FeatureInfo.GL_ES_VERSION_UNDEFINED);
+            return i;
+        }
+        public int getLockTaskModeState() { return ActivityManager.LOCK_TASK_MODE_NONE; }   // nothing pins a task here
+        /** ATMS: the thumbnail size of the configuration (recent tasks are the desktop's, the size is still the device's) */
+        public android.graphics.Point getAppTaskThumbnailSize() {
+            android.content.res.Resources r = android.content.res.Resources.getSystem();
+            return new android.graphics.Point(r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_width), r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_height));
+        }
+        /** no voice interaction session here */
+        public String getVoiceInteractorPackageName(IBinder interactor) { return null; }
+        /** enforceSystemHasVrFeature: no FEATURE_VR_MODE_HIGH_PERFORMANCE here */
+        public void setVrThread(int tid) { throw new UnsupportedOperationException("VR mode not supported on this device!"); }
+        /** one display (DEFAULT_DISPLAY), which takes any activity that resolves */
+        public boolean isActivityStartAllowedOnDisplay(int displayId, Intent intent, String resolvedType, int userId) {
+            ownUser(userId, "isActivityStartAllowedOnDisplay");
+            long id = Binder.clearCallingIdentity();
+            try { return displayId == android.view.Display.DEFAULT_DISPLAY && pm.resolveIntent(intent, resolvedType, 0, 0) != null; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        public boolean isTaskMoveAllowedOnDisplay(int displayId) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) throw new IllegalArgumentException("There is no display with ID = " + displayId);
+            return false;   // the desktop moves windows, not the app (DisplayContent.isTaskMoveAllowedOnDisplay: desktop windowing off)
+        }
+        /** ATMS.getTaskDescriptionIcon: only files of the user's recent images; none are kept here */
+        public android.graphics.Bitmap getTaskDescriptionIcon(String path, int userId) {
+            ownUser(userId, "getTaskDescriptionIcon");
+            java.io.File legit = new java.io.File("/data/system_ce/" + userId + "/recent_images", new java.io.File(path).getName());
+            if (!legit.getPath().equals(path) || !path.contains("_activity_icon_"))
+                throw new IllegalArgumentException("Bad file path: " + path + " passed for userId " + userId);
+            return null;
+        }
+        /** ATMS.moveTaskToFront needs REORDER_TASKS; the tasks are the desktop's windows, which raises them itself */
+        public void moveTaskToFront(IApplicationThread t, String callingPackage, int taskId, int flags, Bundle options) {
+            ownPackage(callingPackage);
+            if (checkComponentPermission(android.Manifest.permission.REORDER_TASKS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: moveTaskToFront() from pid=" + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid()
+                        + " requires android.permission.REORDER_TASKS");
         }
         /** ATMS.startActivityAsCaller (the choosers): as the one who started the calling activity. */
         public int startActivityAsCaller(IApplicationThread caller, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho,

@@ -646,11 +646,20 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return new android.content.pm.InstallSourceInfo(k.installer, null, null, k.installer);
     }
     /** The shell (uid 2000, package com.android.shell) holds the permissions its manifest requests
-     *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed); here those `pm`/`am` need. */
-    static final Set<String> SHELL_PERMISSIONS = Set.of(android.Manifest.permission.INSTALL_PACKAGES,
-            android.Manifest.permission.DELETE_PACKAGES, android.Manifest.permission.WRITE_SECURE_SETTINGS,
-            android.Manifest.permission.GRANT_RUNTIME_PERMISSIONS, android.Manifest.permission.REVOKE_RUNTIME_PERMISSIONS,
-            android.Manifest.permission.CLEAR_APP_USER_DATA, android.Manifest.permission.PACKAGE_USAGE_STATS);
+     *  (frameworks/base/packages/Shell/AndroidManifest.xml, platform-signed): broker/shell-permissions.txt, read on first use. */
+    private static Set<String> shellPermissions;
+    static synchronized boolean shellHolds(String p) {
+        if (shellPermissions == null) {
+            Set<String> s = new HashSet<>();
+            for (String e : System.getProperty("java.class.path", "").split(":"))
+                if (e.endsWith("/broker.dex")) try {
+                    for (String l : Files.readAllLines(Paths.get(e.substring(0, e.length() - "broker.dex".length()) + "shell-permissions.txt")))
+                        if (!l.isEmpty() && !l.startsWith("#")) s.add(l);
+                } catch (java.io.IOException x) { D.log("broker: shell permissions: " + x); }
+            shellPermissions = s;
+        }
+        return shellPermissions.contains(p);
+    }
     /** System features (PackageManagerService: from /system/etc/permissions): a touchscreen as the configuration says
      *  (Am.config: TOUCHSCREEN_FINGER; apps are made for touch, the desktop's pointer comes as mouse events) and faketouch,
      *  as handheld_core_hardware.xml without the multitouch levels (VLC takes a device without a touchscreen for a TV), an
@@ -698,7 +707,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");
-        if ("com.android.shell".equals(pkg)) return SHELL_PERMISSIONS.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        if ("com.android.shell".equals(pkg) || Instrument.Delegate.forPackage(pkg, perm))   // AccessCheckDelegate.checkPermission
+            return shellHolds(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         Pkg k = byName.get(pkg);
         return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
