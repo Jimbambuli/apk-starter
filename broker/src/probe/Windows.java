@@ -22,7 +22,7 @@ import java.util.Map;
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
-    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2;   // its OPS
+    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3;   // its OPS
     static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
@@ -58,6 +58,8 @@ final class Windows extends Binder {
     static void raise(int pid, IBinder activity, String token) { op(pid, activity, token, RAISE); }
     /** The window of one of the process' activities minimized (moveTaskToBack). */
     static void minimize(int pid, IBinder activity) { op(pid, activity, null, MINIMIZE); }
+    /** The window of one of the process' activities gets its icon again (setTaskDescription). */
+    static void icon(int pid, IBinder activity) { op(pid, activity, null, ICON); }
     private static void op(int pid, IBinder activity, String token, int code) {
         IBinder r = null;
         synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
