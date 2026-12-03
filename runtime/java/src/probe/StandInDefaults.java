@@ -37,7 +37,9 @@ final class StandInDefaults {
         "input_method.getLastInputMethodSubtype", "input_method.getCurrentInputMethodInfoAsUser",
         "input_method.showInputMethodPickerFromClient", "input_method.setAdditionalInputMethodSubtypes",
         "input_method.setExplicitlyEnabledInputMethodSubtypes", "input_method/getImeTrackerService.onStart",
-        "input_method/getImeTrackerService.onProgress", "session.notifyImeWindowVisibilityChangedFromClient",
+        "input_method/getImeTrackerService.onProgress", "input_method/getImeTrackerService.onFailed", "input_method/getImeTrackerService.onCancelled",
+        "input_method/getImeTrackerService.onShown", "input_method/getImeTrackerService.onHidden", "input_method/getImeTrackerService.onDispatched",
+        "session.notifyImeWindowVisibilityChangedFromClient",
         "input_method.getInputMethodWindowVisibleHeight", "input_method.reportPerceptible", "input_method.removeImeSurfaceFromWindow",
         "input_method.isImeTraceEnabled",
         // no stylus handwriting

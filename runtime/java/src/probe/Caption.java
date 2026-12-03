@@ -324,6 +324,7 @@ class Caption {
         SurfaceControl sc = v != null ? v.getSurfaceControl() : null;
         if (top == 0 || sc == null || !sc.isValid()) return false;
         if (!created) { Win.nSub(id, top, 0, y()); created = true; bySurface.put(id, this); }
+        new SurfaceControl.Transaction().setTrustedOverlay(sc, true).apply();   // as WindowDecoration's decor container: a trusted overlay
         bound = Gpu.bind(sc, id, task.scale120);
         if (bound) shown(top);
         return bound;

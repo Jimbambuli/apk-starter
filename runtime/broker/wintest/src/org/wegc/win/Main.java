@@ -87,7 +87,8 @@ public class Main extends Activity {
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
-                block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); })));
+                block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
+                block(0xff339966, "glass", () -> start(Glass.class))));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });

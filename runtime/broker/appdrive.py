@@ -19,6 +19,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
   resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
+  maximize:0|1             the desktop maximises (1) or restores the app's windows
   output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh WEGC_OUTPUT2)
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
@@ -166,6 +167,9 @@ def main():
             step(a, not pat or wait_log(pat, since))
         elif kind == "minimize":
             kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
+            step(a, True)
+        elif kind == "maximize":   # 0|1: the desktop maximizes the app's windows (1) or restores them
+            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") w.setMaximize(%s, %s);' % (RC, *(["true" if arg == "1" else "false"] * 2)))
             step(a, True)
         elif kind == "output":   # N: the desktop moves the app's windows to its output N (1, 2: gui.sh WEGC_OUTPUT2)
             kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") workspace.sendClientToScreen(w, workspace.screens.find(s => s.name == "Virtual-%d"));' % (RC, int(arg) - 1))

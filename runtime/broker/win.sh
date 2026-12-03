@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -160,6 +160,24 @@ if [ "$WIN_CLEAR" != 0 ]; then   # CLEAR_TOP, CLEAR_TASK (W11): Main -> StepB ->
   chk "... the target, standard without SINGLE_TOP, finishes and starts anew" "awk '/WINT destroy StepB/ && !d { d = NR } /WINT create StepB/ { if (++c == 2) s = NR } END { exit !(d && s && d < s) }' $L && ! grep -q 'WINT new intent StepB' $L"
   chk "CLEAR_TOP|SINGLE_TOP: the one over Main finishes, Main gets the intent" "[ \$(grep -c 'WINT destroy StepB' $L) = 2 ] && grep -q 'WINT new intent Main task' $L && [ \$(grep -c 'WINT create Main' $L) -ge 1 ]"
   chk "NEW_TASK|CLEAR_TASK: the task's Main finishes, a new Main is its root" "[ \$(n 'destroy Main') = 1 ] && [ \$(grep -c 'WINT create Main' $L) = 2 ]"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at run time, a dialog's window info, translucent over a maximized window
+  S=translucent; G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    maximize:1 wait:2 "clickcolor:aa00aa=>WINT click over" wait:2 shot:over "clickcolor:663300=>WINT click end over" maximize:0 wait:2 \
+    "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" \
+    color:3366cc=0 "clickcolor:99cc00=>WINT translucent" wait:2 color:3366cc=0 shot:glass "clickcolor:00ccff=>WINT click glass dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
+    "clickcolor:006633=>WINT opaque" "clickcolor:663366=>WINT click end glass" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "setTranslucent(true) of an opaque activity: true, again false (no change)" "grep -q 'WINT translucent true again false' $L"
+  chk "... its window becomes a layer in the toplevel of the one below" "grep -qE 'WIN [0-9]+ now a layer in the toplevel [0-9]+ of the activity below' $L"
+  chk "... which shows through (more of the one below's ground on the screen than before)" "awk '/^color 3366cc/ { p[++n] = \$3 } END { exit !(n == 2 && p[2] > p[1] + 3) }' $D"
+  chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 2 ]"
+  chk "window infos (WindowInfosListener): the dialog's frame without its shadow (surface insets)" "awk '/WINT dialog frame/ { f = \$NF } /WINT info / && f && \$NF == f { m = 1 } END { exit !m }' $L"
+  chk "setTranslucent(false) again: true" "grep -q 'WINT opaque true' $L"
+  if grep -qE 'configure [0-9]+x[0-9]+ states=[0-9]*[13579] ' $L; then
+    chk "translucent over a maximized window: no relaunch (it starts in that task's bounds)" "grep -q 'WINT create Over' $L && ! grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Over' $L && grep -q 'WINT click end over' $L"
+  else echo "info $S maximized: not checked (the desktop did not maximize the window)" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_ICON" != 0 ]; then   # the window's icon (W6, xdg-toplevel-icon): the activity's, then the task description's

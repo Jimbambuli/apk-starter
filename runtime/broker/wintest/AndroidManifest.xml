@@ -14,5 +14,6 @@
         <activity android:name="org.wegc.win.Floats" android:theme="@style/Floating" />
         <activity android:name="org.wegc.win.StepB" />
         <activity android:name="org.wegc.win.StepC" />
+        <activity android:name="org.wegc.win.Glass" />
     </application>
 </manifest>

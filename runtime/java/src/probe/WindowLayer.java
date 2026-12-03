@@ -874,7 +874,8 @@ final class WindowLayer {
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
         boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
         if (ended && !resized) resizeTask(t);
-        if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
+        if (resized && !first) resizeTask(t);
+        if (resized) BrokerWindows.size(t.token, lw, lh, !first && (states & 3) == 0);   // maximized too: a translucent one over it starts in it (Am.hostSize)
         minimized(t, (states & 16) != 0);
     }
 
@@ -919,6 +920,41 @@ final class WindowLayer {
         h.minimizeAsked = true;
         A3.log("WIN " + t.topId() + " minimize (moveTaskToBack)");
         Win.nMinimize(t.topId());
+    }
+
+    /** Activity.setTranslucent through the broker (BrokerWindows TRANSLUCENT, the activity's ActivityRecord changed). Translucent:
+     *  an activity in a toplevel of its own over an activity of this process in its task now shows that one, so its windows
+     *  become layers in that one's toplevel, as hostOf puts it there at its start (its own toplevel goes, as rehost the other way).
+     *  Opaque: one in the toplevel of the one below stays there and covers it, as Android shows its task with it on top. */
+    static void translucent(IBinder activity, boolean through) {
+        Task t = taskByToken.get(activity);
+        if (t == null) return;
+        A3.log("WIN task " + t.id + (through ? " translucent" : " opaque") + " (setTranslucent)" + (t.host != null ? " in the toplevel " + t.topId() + " of the activity below" : ""));
+        if (!through || t.host != null || t.root == null || !t.root.created || t.root.role != TOPLEVEL || !guests(t).isEmpty()) return;
+        Task b;
+        try { b = taskByToken.get(below(t.token)); }
+        catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN task below: " + e); return; }
+        if (b == null || b.topId() == 0) return;
+        for (int i = t.stack.size() - 1; i >= 0; i--) {
+            Wnd w = t.stack.get(i);
+            if (w.role == POPUP) { hide(w); continue; }
+            if (!w.created) continue;
+            undim(w);
+            unbind(w);
+            Win.nDestroy(w.id);
+            w.created = false;
+        }
+        if (t.caption != null) { t.caption.remove(); t.caption = null; }
+        if (t.nav != null) { t.nav.remove(); t.nav = null; }
+        t.ownCaption = t.ownNav = false;
+        t.host = b.top();
+        t.root.role = LAYER;
+        if (top == t) top = t.host;
+        A3.log("WIN " + t.root.id + " now a layer in the toplevel " + t.topId() + " of the activity below");
+        follow(t);
+        showLayers(t);
+        relaunchIfNeeded(t);
+        refocus();
     }
 
     /** Activity.setTaskDescription through the broker (BrokerWindows ICON): the icon of the activity's toplevel again. */
