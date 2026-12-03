@@ -14,6 +14,8 @@ final class StandInDefaults {
         // the desktop has no navigation bar, no lock screen, no system bars to show or hide, no strict mode flash
         "window.hasNavigationBar", "window.isKeyguardLocked", "window.isKeyguardSecure", "window.addKeyguardLockedStateListener",
         "window.removeKeyguardLockedStateListener", "window.showStrictModeViolation", "window.getWindowInsets",
+        // ... so the lock screen an app keeps away (KeyguardManager.KeyguardLock) is never there: nothing to disable or re-enable
+        "window.disableKeyguard", "window.reenableKeyguard",
         "session.updateRequestedVisibleTypes", "session.setOnBackInvokedCallbackInfo",
         // touch mode: a desktop with a pointer is not in touch mode; each window keeps its own (ViewRootImpl)
         "window.isInTouchMode", "window.setInTouchMode", "window.setInTouchModeOnAllDisplays",
@@ -56,7 +58,6 @@ final class StandInDefaults {
         "session.updateTapExcludeRegion", "session.clearTouchableRegion", "session.updateInputChannel",
         // the desktop moves windows and keeps focus; a draw is never cancelled by the system
         "session.startMovingTask", "session.finishMovingTask", "session.moveFocusToAdjacentWindow", "session.cancelDraw",
-        // open, the default stands for now: events injected into the own windows (CTS groundwork round: Instrumentation
-        // key and touch events) are not delivered (false: not injected); the local keyboard reports no keys to hasKeys
-        "input.injectInputEventToTarget", "input.hasKeys"));
+        // the local keyboard reports no keys to hasKeys
+        "input.hasKeys"));
 }

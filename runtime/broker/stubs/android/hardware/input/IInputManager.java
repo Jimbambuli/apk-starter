@@ -5,6 +5,8 @@ public interface IInputManager extends android.os.IInterface {
     boolean hasKeys(int deviceId, int sourceMask, int[] keyCodes, boolean[] keyExists) throws android.os.RemoteException;
     void registerInputDevicesChangedListener(IInputDevicesChangedListener listener) throws android.os.RemoteException;
     boolean injectInputEvent(android.view.InputEvent ev, int mode) throws android.os.RemoteException;
+    boolean injectInputEventToTarget(android.view.InputEvent ev, int mode, int targetUid) throws android.os.RemoteException;
+    String getVelocityTrackerStrategy() throws android.os.RemoteException;
     void vibrate(int deviceId, android.os.VibrationEffect effect, android.os.IBinder token) throws android.os.RemoteException;
     void vibrateCombined(int deviceId, android.os.CombinedVibration vibration, android.os.IBinder token) throws android.os.RemoteException;
     void cancelVibrate(int deviceId, android.os.IBinder token) throws android.os.RemoteException;

@@ -117,7 +117,9 @@ final class RuntimePermissions {
         if (k == null) { D.log("broker: " + method + ": unknown package " + pkg); return; }
         PermissionInfo i = pm.permissionInfo(perm, 0);
         if (i == null) throw new IllegalArgumentException("Unknown permission " + perm);
-        if (!isRuntime(i)) throw new SecurityException("Permission " + perm + " requested by " + pkg + " is not a changeable permission type");
+        // development permissions (PROTECTION_FLAG_DEVELOPMENT) the shell grants and revokes too, as install-time ones
+        if (!isRuntime(i) && (i.protectionLevel & PermissionInfo.PROTECTION_FLAG_DEVELOPMENT) == 0)
+            throw new SecurityException("Permission " + perm + " requested by " + pkg + " is not a changeable permission type");
         if (!k.p.requestedPermissions.contains(perm)) throw new SecurityException("Package " + pkg + " has not requested permission " + perm);
         int f = flags(pkg, perm);
         if ((f & PackageManager.FLAG_PERMISSION_SYSTEM_FIXED) != 0) throw new SecurityException(method + ": cannot change system-fixed permission " + perm + " of " + pkg);

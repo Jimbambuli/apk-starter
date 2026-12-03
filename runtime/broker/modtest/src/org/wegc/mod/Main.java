@@ -85,6 +85,9 @@ public class Main extends Activity {
             case "prio": case "prio100": new Thread(() -> prio(c.equals("prio") ? 10 : 100), "prio").start(); break;
             case "shell": shell(); break;
             case "launcher": launcher(); break;
+            case "pass": pass(); break;
+            case "account": account(); break;
+            case "usage": usage(); break;
             default: break;
         }
     }
@@ -106,6 +109,93 @@ public class Main extends Activity {
         if (!ok) log("not bound " + cn);
     }
     void death() { bind(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc"), true); }
+
+    /**
+     * A binder of process B (this app's :rem service) handed by A (here) to C (org.wegc.mod2's service), all through the
+     * broker (RpcForwarder): "during": B ends right after the hand-over, C hears binderDied; "after": B2 (:rem2) is dead (A's own
+     * recipient heard it) before C gets the binder, C hears of it at once and linkToDeath says DEAD_OBJECT.
+     */
+    void pass() {
+        Context app = getApplicationContext();
+        java.util.concurrent.LinkedBlockingQueue<IBinder> rem = new java.util.concurrent.LinkedBlockingQueue<>(), rem2 = new java.util.concurrent.LinkedBlockingQueue<>(), c = new java.util.concurrent.LinkedBlockingQueue<>();
+        ServiceConnection rc2 = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { rem2.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        };
+        ServiceConnection rc = new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { rem.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        };
+        app.bindService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Rem")), rc, BIND_AUTO_CREATE);
+        app.bindService(new Intent().setComponent(new ComponentName(pkg, "org.wegc.mod.Rem2")), rc2, BIND_AUTO_CREATE);
+        app.bindService(new Intent().setComponent(new ComponentName("org.wegc.mod2", "org.wegc.mod.Svc")), new ServiceConnection() {
+            @Override public void onServiceConnected(ComponentName n, IBinder s) { c.offer(s); }
+            @Override public void onServiceDisconnected(ComponentName n) { }
+        }, BIND_AUTO_CREATE);
+        new Thread(() -> {
+            try {
+                IBinder to = c.poll(30, java.util.concurrent.TimeUnit.SECONDS), b = rem.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (to == null || b == null) { log("pass: not connected"); return; }
+                hand(to, "during", b);
+                kill(b);
+                // B2 (the :rem2 process), dead before C gets it
+                IBinder b2 = rem2.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (b2 == null) { log("pass: rem2 not connected"); return; }
+                java.util.concurrent.CountDownLatch died = new java.util.concurrent.CountDownLatch(1);
+                b2.linkToDeath(died::countDown, 0);
+                kill(b2);
+                log("pass own binderDied " + died.await(20, java.util.concurrent.TimeUnit.SECONDS));
+                hand(to, "after", b2);
+                app.unbindService(rc); app.unbindService(rc2);
+            } catch (Exception e) { log("pass: " + e); }
+        }, "pass").start();
+    }
+    /** AccountManager (AccountManagerService): this app has no authenticator, so no types and no accounts it may see; the
+     *  password of an account of another type is not its to read (SecurityException). Off the main thread: blocking calls. */
+    void account() {
+        android.accounts.AccountManager am = android.accounts.AccountManager.get(this);
+        new Thread(() -> {
+            log("account types " + am.getAuthenticatorTypes().length + " accounts " + am.getAccounts().length);
+            String r;
+            try { am.getPassword(new android.accounts.Account("someone", "org.example.other")); r = "allowed"; }
+            catch (SecurityException e) { r = "SecurityException"; }
+            catch (RuntimeException e) { r = e.toString(); }
+            log("account password " + r);
+        }, "account").start();
+    }
+    /** UsageStatsManager observers and limits (OBSERVE_APP_USAGE, SUSPEND_APPS: not this app's): SecurityException. */
+    void usage() {
+        android.app.usage.UsageStatsManager u = getSystemService(android.app.usage.UsageStatsManager.class);
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 0, new Intent("org.wegc.mod.USAGE").setPackage(pkg),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        String[] p = {"org.wegc.mod2"};
+        String r;
+        try {
+            u.getClass().getMethod("registerAppUsageObserver", int.class, String[].class, long.class, java.util.concurrent.TimeUnit.class, android.app.PendingIntent.class)
+                    .invoke(u, 1, p, 60L, java.util.concurrent.TimeUnit.SECONDS, pi);
+            r = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { r = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { r = e.toString(); }
+        log("usage observer " + r);
+        try {
+            u.getClass().getMethod("registerAppUsageLimitObserver", int.class, String[].class, java.time.Duration.class, java.time.Duration.class, android.app.PendingIntent.class)
+                    .invoke(u, 2, p, java.time.Duration.ofMinutes(1), java.time.Duration.ZERO, pi);
+            r = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { r = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { r = e.toString(); }
+        log("usage limit " + r);
+    }
+    static void hand(IBinder to, String tag, IBinder b) throws RemoteException {
+        Parcel d = Parcel.obtain(to);
+        d.writeString(tag); d.writeStrongBinder(b);
+        to.transact(Svc.PASS, d, null, 0);
+        d.recycle();
+    }
+    static void kill(IBinder b) {
+        Parcel d = Parcel.obtain(b);
+        try { b.transact(IBinder.FIRST_CALL_TRANSACTION, d, null, IBinder.FLAG_ONEWAY); } catch (RemoteException e) { log("pass kill: " + e); }
+        d.recycle();
+    }
 
     /** Calls the service manager and the system does not implement: an answer, and the system survives. */
     void sm() {
@@ -148,6 +238,25 @@ public class Main extends Activity {
     /** The shell's permissions (probe.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
      *  them, and one that force-stops another, gets a SecurityException. */
     static void shell() {
+        // a key into its own window: INJECT_EVENTS (of the instrumentation's source) is not this app's
+        String ri;
+        try {
+            Object g = Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null);
+            g.getClass().getMethod("injectInputEvent", android.view.InputEvent.class, int.class)
+                    .invoke(g, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_0), 2);
+            ri = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { ri = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { ri = e.toString(); }
+        log("shell injectInputEvent " + ri);
+        // how many users could be added: the users' permissions (MANAGE_USERS, CREATE_USERS, QUERY_USERS), not this app's
+        try {
+            Object b = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "user");
+            Object um = Class.forName("android.os.IUserManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+            um.getClass().getMethod("getRemainingCreatableUserCount", String.class).invoke(um, "android.os.usertype.full.SECONDARY");
+            ri = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { ri = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { ri = e.toString(); }
+        log("shell users " + ri);
         for (String m : new String[] {"startDelegateShellPermissionIdentity", "forceStopPackage"}) {
             String r;
             try {

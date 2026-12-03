@@ -13,6 +13,7 @@ public interface IActivityManager extends IInterface {
     void attachApplication(IApplicationThread app, long startSeq) throws RemoteException;
     void finishAttachApplication(long startSeq, long timestampApplicationOnCreateNs) throws RemoteException;
     void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo crashInfo) throws RemoteException;
+    void setActivityController(android.app.IActivityController watcher, boolean imAMonkey) throws RemoteException;
     boolean handleApplicationWtf(IBinder app, String tag, boolean system, ApplicationErrorReport.ParcelableCrashInfo crashInfo,
             int immediateCallerPid) throws RemoteException;
     void getMimeTypeFilterAsync(android.net.Uri uri, int userId, android.os.RemoteCallback resultCallback) throws android.os.RemoteException;

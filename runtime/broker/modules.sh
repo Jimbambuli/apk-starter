@@ -8,12 +8,15 @@
 #   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
-#   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate)
+#   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate), nor injecting input
 #   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
+#   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
+#   account AccountManager: no authenticator of its own, the secrets of another type are not its (SecurityException)
+#   usage   app usage observers and limits are not an app's to register (SecurityException)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -211,6 +214,19 @@ IN
   chk "... a thread of another process: SecurityException" "grep -q 'MOD prio other process SecurityException' $L"
 }
 
+# a binder of one app handed to another through the broker (RpcForwarder): its death reaches the receiver as the kernel
+# binder delivers it (BC_REQUEST_DEATH_NOTIFICATION of a dead node: at once); org.wegc.mod's pass command, C = org.wegc.mod2
+pass() {
+  run pass <<'IN'
+start broker
+am pass; has 60 'MOD pass after (linked|linkToDeath)' $L2
+sleep 2
+IN
+  local L=$O/pass/run/apps/$P.log L2=$O/pass/run/apps/${P}2.log
+  chk "a binder handed on, its process ends right after: the receiver hears binderDied" "grep -q 'MOD pass during linked' $L2 && grep -q 'MOD pass during binderDied' $L2"
+  chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "grep -q 'MOD pass own binderDied true' $L && grep -q 'MOD pass after alive false' $L2 && grep -q 'MOD pass after linkToDeath DeadObjectException' $L2"
+}
+
 # the shell's permissions (probe.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command
 shell() {
   run shell <<'IN'
@@ -220,6 +236,8 @@ IN
   local L=$O/shell/run/apps/$P.log
   chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
   chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
+  chk "an app injecting a key into its own window: SecurityException" "grep -q 'MOD shell injectInputEvent SecurityException' $L"
+  chk "an app asking how many users could be added: SecurityException" "grep -q 'MOD shell users SecurityException' $L"
 }
 
 # LauncherApps (probe.Launcher, started on first use): org.wegc.mod's launcher command
@@ -231,6 +249,28 @@ IN
   local L=$O/launcher/run/apps/$P.log
   chk "launcher apps: its own launcher activity, package enabled, no shortcut host" "grep -q 'MOD launcher own 1 org.wegc.mod.Main enabled true host false' $L"
   chk "... shortcuts without the host permission: SecurityException" "grep -q 'MOD launcher shortcuts SecurityException' $L"
+}
+
+# AccountManager (AOSP's AccountManagerService): org.wegc.mod has no authenticator; the secrets of another type are not its
+account() {
+  run account <<'IN'
+start broker
+am account; has 60 'MOD account password' $L
+IN
+  local L=$O/account/run/apps/$P.log
+  chk "accounts: none of a type nobody authenticates, no authenticator of its own" "grep -q 'MOD account types 0 accounts 0' $L"
+  chk "... the password of another app's account type: SecurityException" "grep -q 'MOD account password SecurityException' $L"
+}
+
+# app usage limits (Usage: AppTimeLimitController): observing other apps' usage is not an app's (OBSERVE_APP_USAGE, SUSPEND_APPS)
+usage() {
+  run usage <<'IN'
+start broker
+am usage; has 60 'MOD usage limit' $L
+IN
+  local L=$O/usage/run/apps/$P.log
+  chk "usage observers: an app registering one: SecurityException" "grep -q 'MOD usage observer SecurityException' $L"
+  chk "... and a usage limit: SecurityException" "grep -q 'MOD usage limit SecurityException' $L"
 }
 
 for p in $PARTS; do $p & done; wait

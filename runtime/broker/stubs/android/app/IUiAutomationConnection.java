@@ -11,6 +11,8 @@ public interface IUiAutomationConnection extends IInterface {
     void dropShellPermissionIdentity() throws RemoteException;
     java.util.List<String> getAdoptedShellPermissions() throws RemoteException;
     void shutdown() throws RemoteException;
+    void grantRuntimePermission(String packageName, String permission, int userId) throws RemoteException;
+    void revokeRuntimePermission(String packageName, String permission, int userId) throws RemoteException;
     abstract class Stub extends Binder implements IUiAutomationConnection {
         public IBinder asBinder() { return this; }
     }
