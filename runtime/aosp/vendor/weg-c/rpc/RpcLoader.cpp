@@ -9,6 +9,10 @@
 //       sandbox only, whose user namespace uid the kernel reports as our own uid. Binders of one session handed to
 //       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
+//   int outerPid(int uid, int pid)   the pid as this process (the broker) sees it of the caller with that uid and pid (0: none)
+//   String raise(int pid, int tid, int prio)   thread priority (probe.Priority): jni/prio.c's wegc_raise, null without it
+// and, once connected (an app process), the thread priority request to the broker for setpriority() of libwegcuid.so
+// (jni/wegcprio.c): service "wegc.thread_priority" (probe.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
 #include <android/os/IServiceManager.h>
@@ -16,6 +20,8 @@
 #include <binder/Parcel.h>
 #include <binder/RpcServer.h>
 #include <binder/RpcSession.h>
+#include <dlfcn.h>
+#include <errno.h>
 #include <jni.h>
 #include <log/log.h>
 #include <stdio.h>
@@ -54,6 +60,21 @@ public:
     }
 };
 
+// Thread priority above what this process may set itself: asked of the broker for this thread (jni/wegcprio.c). Runs
+// where setpriority() is called (in ART with its thread list locked): native binder only, nothing of the VM.
+int32_t raiseByBroker(pid_t tid, int32_t prio) {
+    static const sp<IBinder> service = defaultServiceManager()->checkService(String16("wegc.thread_priority"));
+    if (service == nullptr) return EACCES;
+    Parcel data, reply;
+    data.markForBinder(service);
+    data.writeInterfaceToken(String16("wegc.IThreadPriority"));
+    data.writeInt32(tid);
+    data.writeInt32(prio);
+    if (service->transact(IBinder::FIRST_CALL_TRANSACTION, data, &reply) != OK) return EACCES;
+    int32_t r = EACCES;
+    return reply.readInt32(&r) == OK ? r : EACCES;
+}
+
 jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomingThreads) {
     const char* p = env->GetStringUTFChars(path, nullptr);
     sp<RpcSession> session = RpcSession::make();
@@ -70,6 +91,8 @@ jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomin
     sp<IBinder> root = session->getRootObject();
     // native code (libandroid, libbinder_ndk): the same service manager, as defaultServiceManager() on a device
     setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(root)));
+    // thread priority over the broker (libwegcuid.so's setpriority; not there: as the kernel answers)
+    if (auto set = reinterpret_cast<void (*)(int32_t (*)(pid_t, int32_t))>(dlsym(RTLD_DEFAULT, "wegc_set_raise"))) set(raiseByBroker);
     return javaObjectForIBinder(env, root);
 }
 
@@ -94,6 +117,21 @@ pid_t innermostPid(pid_t pid) {
 
 std::mutex gServersMutex;
 std::map<std::string, sp<RpcServer>> gServers;   // by socket path
+std::map<std::pair<uid_t, pid_t>, pid_t> gOuter;   // (uid, pid in its namespace) -> pid here, of the newest session (gServersMutex)
+
+jint rpcOuterPid(JNIEnv*, jclass, jint uid, jint pid) {
+    std::lock_guard<std::mutex> l(gServersMutex);
+    auto it = gOuter.find({static_cast<uid_t>(uid), static_cast<pid_t>(pid)});
+    return it == gOuter.end() ? 0 : it->second;
+}
+
+jstring rpcRaise(JNIEnv* env, jclass, jint pid, jint tid, jint prio) {
+    static const auto raise = reinterpret_cast<int32_t (*)(pid_t, pid_t, int32_t, char*, size_t)>(dlsym(RTLD_DEFAULT, "wegc_raise"));
+    if (raise == nullptr) return nullptr;   // not preloaded (jni/prio.c)
+    char msg[400];
+    int32_t r = raise(pid, tid, prio, msg, sizeof msg);
+    return env->NewStringUTF(r == 0 ? msg : (std::string("error ") + msg).c_str());
+}
 
 jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
     RpcSession::setForwardForeignBinders(true);   // binders of one app handed to another go through us (broker)
@@ -113,7 +151,12 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
         pid_t pid = 0;
         uid_t peerUid = 0;
         if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
-        session->setCallerIdentity(innermostPid(pid), uid);
+        pid_t inner = innermostPid(pid);
+        {
+            std::lock_guard<std::mutex> l(gServersMutex);
+            gOuter[{static_cast<uid_t>(uid), inner}] = pid;
+        }
+        session->setCallerIdentity(inner, uid);
         return rootBinder;
     });
     std::lock_guard<std::mutex> l(gServersMutex);
@@ -138,6 +181,8 @@ const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
+        {"outerPid", "(II)I", (void*)rpcOuterPid},
+        {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
 } // namespace
 
@@ -149,6 +194,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     ProbeRuntime runtime;
     runtime.onVmCreated(env);
     runtime.start("ProbeRuntime", args, false);
-    if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, 3) != 0) return JNI_ERR;
+    if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

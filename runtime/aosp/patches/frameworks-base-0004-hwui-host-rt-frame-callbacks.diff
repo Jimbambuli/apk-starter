@@ -11,7 +11,7 @@ index c3319a0c5..5261b2dac 100644
              cflags: [
                  "-Wno-unused-variable",
 diff --git a/libs/hwui/platform/host/renderthread/RenderThread.cpp b/libs/hwui/platform/host/renderthread/RenderThread.cpp
-index 5b83210f2..55c67025c 100644
+index 5b83210f2..38ce8297c 100644
 --- a/libs/hwui/platform/host/renderthread/RenderThread.cpp
 +++ b/libs/hwui/platform/host/renderthread/RenderThread.cpp
 @@ -16,16 +16,26 @@
@@ -164,7 +164,7 @@ index 5b83210f2..55c67025c 100644
      mRenderState = new RenderState(*this);
      mCacheManager = new CacheManager(*this);
  #ifdef HWUI_HOST_GPU
-@@ -175,19 +290,94 @@ bool RenderThread::threadLoop() {
+@@ -175,19 +290,90 @@ bool RenderThread::threadLoop() {
      while (true) {
          waitForWork();
          processQueue();
@@ -238,10 +238,6 @@ index 5b83210f2..55c67025c 100644
 +}
 +
 +void RenderThread::postFrameCallback(IFrameCallback* callback) {
-+    // Weg C: only for SkiaGL (own buffers: the EGL window). The host SkiaCpuPipeline draws every frame into one
-+    // buffer that the window layer copies after the UI frame's complete callback; RenderThread-only frames would be
-+    // copied while being drawn (torn frames, seen in the demo), so it keeps the layoutlib behaviour.
-+    if (Properties::getRenderPipelineType() != RenderPipelineType::SkiaGL) return;
 +    mPendingRegistrationFrameCallbacks.insert(callback);
 +}
  
@@ -263,86 +259,72 @@ index 5b83210f2..55c67025c 100644
  sk_sp<Bitmap> RenderThread::allocateHardwareBitmap(SkBitmap& skBitmap) {
      return nullptr;
 diff --git a/libs/hwui/platform/host/thread/ThreadBase.h b/libs/hwui/platform/host/thread/ThreadBase.h
-index b4e7bd349..2f3581f8b 100644
+index b4e7bd349..98d6b8414 100644
 --- a/libs/hwui/platform/host/thread/ThreadBase.h
 +++ b/libs/hwui/platform/host/thread/ThreadBase.h
-@@ -1,5 +1,5 @@
- /*
-- * Copyright (C) 2024 The Android Open Source Project
-+ * Copyright (C) 2017 The Android Open Source Project
-  *
-  * Licensed under the Apache License, Version 2.0 (the "License");
-  * you may not use this file except in compliance with the License.
-@@ -17,6 +17,7 @@
- #ifndef HWUI_THREADBASE_H
- #define HWUI_THREADBASE_H
+@@ -14,63 +14,5 @@
+  * limitations under the License.
+  */
  
-+#include <utils/Looper.h>
- #include <utils/Thread.h>
- 
- #include <algorithm>
-@@ -30,11 +31,17 @@ class ThreadBase : public Thread {
-     PREVENT_COPY_AND_ASSIGN(ThreadBase);
- 
- public:
+-#ifndef HWUI_THREADBASE_H
+-#define HWUI_THREADBASE_H
+-
+-#include <utils/Thread.h>
+-
+-#include <algorithm>
+-
+-#include "thread/WorkQueue.h"
+-#include "utils/Macros.h"
+-
+-namespace android::uirenderer {
+-
+-class ThreadBase : public Thread {
+-    PREVENT_COPY_AND_ASSIGN(ThreadBase);
+-
+-public:
 -    ThreadBase() : Thread(false), mQueue([this]() { mCondition.notify_all(); }, mLock) {}
-+    ThreadBase()
-+            : Thread(false)
-+            , mLooper(new Looper(false))
-+            , mQueue([this]() { mLooper->wake(); }, mLock) {}
- 
-     WorkQueue& queue() { return mQueue; }
- 
+-
+-    WorkQueue& queue() { return mQueue; }
+-
 -    void requestExit() { Thread::requestExit(); }
-+    void requestExit() {
-+        Thread::requestExit();
-+        mLooper->wake();
-+    }
- 
-     void start(const char* name = "ThreadBase") { Thread::run(name); }
- 
-@@ -44,31 +51,37 @@ public:
- 
- protected:
-     void waitForWork() {
+-
+-    void start(const char* name = "ThreadBase") { Thread::run(name); }
+-
+-    void join() { Thread::join(); }
+-
+-    bool isRunning() const { return Thread::isRunning(); }
+-
+-protected:
+-    void waitForWork() {
 -        std::unique_lock lock{mLock};
 -        nsecs_t nextWakeup = mQueue.nextWakeup(lock);
 -        std::chrono::nanoseconds duration = std::chrono::nanoseconds::max();
-+        nsecs_t nextWakeup;
-+        {
-+            std::unique_lock lock{mLock};
-+            nextWakeup = mQueue.nextWakeup(lock);
-+        }
-+        int timeout = -1;
-         if (nextWakeup < std::numeric_limits<nsecs_t>::max()) {
+-        if (nextWakeup < std::numeric_limits<nsecs_t>::max()) {
 -            nsecs_t timeout = nextWakeup - WorkQueue::clock::now();
-+            timeout = ns2ms(nextWakeup - WorkQueue::clock::now());
-             if (timeout < 0) timeout = 0;
+-            if (timeout < 0) timeout = 0;
 -            duration = std::chrono::nanoseconds(timeout);
-         }
+-        }
 -        mCondition.wait_for(lock, duration);
-+        int result = mLooper->pollOnce(timeout);
-+        LOG_ALWAYS_FATAL_IF(result == Looper::POLL_ERROR, "RenderThread Looper POLL_ERROR!");
-     }
- 
-     void processQueue() { mQueue.process(); }
- 
-     virtual bool threadLoop() override {
-+        Looper::setForThread(mLooper);
-         while (!exitPending()) {
-             waitForWork();
-             processQueue();
-         }
-+        Looper::setForThread(nullptr);
-         return false;
-     }
- 
-+    sp<Looper> mLooper;
-+
- private:
-     WorkQueue mQueue;
-     std::mutex mLock;
+-    }
+-
+-    void processQueue() { mQueue.process(); }
+-
+-    virtual bool threadLoop() override {
+-        while (!exitPending()) {
+-            waitForWork();
+-            processQueue();
+-        }
+-        return false;
+-    }
+-
+-private:
+-    WorkQueue mQueue;
+-    std::mutex mLock;
 -    std::condition_variable mCondition;
- };
- 
- }  // namespace android::uirenderer
+-};
+-
+-}  // namespace android::uirenderer
+-
+-#endif  // HWUI_THREADBASE_H
++// Weg C: the device's ThreadBase (a Looper wakes the thread; the RenderThread polls its vsync fd there), unchanged
++#include "../../android/thread/ThreadBase.h"

@@ -132,6 +132,7 @@ case $role in
     ln -sfn $BI $R/broker/dalvik-cache   # services.jar's code
     ex+=(--ro-bind $S/apex/com.android.tethering /apex/com.android.tethering)   # the apps of the APEX (probe.Pm: NsdService's resources)
     args=(broker /data/app $R/sock)
+    ex+=(--setenv LD_PRELOAD $B/libwegcprio.so)   # thread priority of its own threads (jni/prio.c)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
     sb=${WEGC_SYSTEM_BUS:-unix:path=/run/dbus/system_bus_socket}; sp=${sb#unix:path=}; sp=${sp%%,*}
