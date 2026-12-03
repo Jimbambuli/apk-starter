@@ -3,7 +3,7 @@
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
 # touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
-# WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0.
+# WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -91,8 +91,8 @@ if [ "$WIN_ICON" != 0 ]; then   # the window's icon (W6, xdg-toplevel-icon): the
 fi
 if [ "$WIN_LOOK" != 0 ]; then   # the desktop's look (W5a) through the Settings portal (a fake one): dark, contrast, text size; changed at run time
   S=look; G=$O/gui-$S; L=$G/app.log
-  printf '%s\n' "org.freedesktop.appearance color-scheme u 1" "org.freedesktop.appearance contrast u 1" "org.kde.kdeglobals.General font s Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" > $O/look.ctl
-  printf '%s\n' "org.freedesktop.appearance color-scheme u 2" "org.freedesktop.appearance contrast u 0" "org.kde.kdeglobals.General font s Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" "org.gnome.desktop.interface text-scaling-factor d 1.5" > $O/look2.ctl
+  printf '%s\n' "org.freedesktop.appearance color-scheme u 1" "org.freedesktop.appearance contrast u 1" "org.freedesktop.appearance accent-color (ddd) 1.0 0.5 0.0" "org.kde.kdeglobals.General font s Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" > $O/look.ctl
+  printf '%s\n' "org.freedesktop.appearance color-scheme u 2" "org.freedesktop.appearance contrast u 0" "org.freedesktop.appearance accent-color (ddd) 0.1 0.7 0.2" "org.kde.kdeglobals.General font s Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" "org.gnome.desktop.interface text-scaling-factor d 1.5" > $O/look2.ctl
   WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/look.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_GUI_DRIVE="sh -c 'mv $O/look2.ctl $O/look.ctl; sleep 6'" \
     WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" > $O/gui-$S.txt 2>&1
   chk "at the start: dark, contrast 1, text size of the KDE font (12.5 pt: 1.25)" "grep -q 'WINT look Main night true fontScale 1.25 contrast 1.0' $L"
@@ -100,6 +100,11 @@ if [ "$WIN_LOOK" != 0 ]; then   # the desktop's look (W5a) through the Settings 
   chk "the contrast change reaches UiModeManager's listeners" "grep -q 'WINT contrast changed 0.0' $L"
   chk "the activity is relaunched for night mode and text size" "grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Main: .*UI_MODE' $L && grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Main: .*FONT_SCALE' $L"
   chk "and has them then" "grep -q 'WINT look Main night false fontScale 1.5 contrast 0.0' $L"
+  # Dynamic Color (W5b): the accent color as seed of the framework's palette (orange #ff8000: hue 30; then green #1ab333: hue 128)
+  hue() { grep -o "WINT colors Main .* hue [0-9]*" $L | sed -n "$1p" | awk '{print $NF}'; }
+  chk "at the start: the system palette from the accent color (orange; hue of accent1 500: $(hue 1))" "h=\$(hue 1); [ -n \"\$h\" ] && [ \$h -ge 10 ] && [ \$h -le 50 ]"
+  chk "the new accent color gives new overlays to the process and a relaunch for the assets" "grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Main: .*ASSETS_PATHS' $L"
+  chk "and has the new palette then (green; hue: $(hue '$'))" "h=\$(hue '\$'); [ -n \"\$h\" ] && [ \$h -ge 98 ] && [ \$h -le 158 ]"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
