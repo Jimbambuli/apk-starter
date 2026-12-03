@@ -49,6 +49,7 @@ static struct wl_seat *seat;
 static struct wl_output *output;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
+static struct wl_touch *touch;   // W7: fingers (wl_touch), the window id comes with each down
 static struct zxdg_decoration_manager_v1 *decoman;
 static int kwin;   // a global only KWin offers (KDE-own: appmenu, server decoration palette): its "suspended" means minimized (W1)
 static struct wp_fractional_scale_manager_v1 *fsman;
@@ -78,6 +79,7 @@ static struct win *wins, *ptr_win;
 
 static JNIEnv *cur_env; // valid during nDispatch / calls from Java (main thread)
 static jclass winClass;
+static jmethodID midTouch;
 static jmethodID midPointer, midKey, midFocus, midKeymap, midTextInput, midSelection, midPrimary;
 static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone, midOutput;
 static int opened;   // nOpen is through: later output events are changes
@@ -512,8 +514,36 @@ static jstring nGetPrimary(JNIEnv *env, jclass c) {
     return read_pipe(env, p[0]);
 }
 
+// ---- touch (W7): every event to Java (type 0 down, 1 up, 2 motion, 3 frame, 4 cancel, 5 the seat has touch: finger = 1/0);
+// Java gathers a frame into MotionEvents as InputReader's MultiTouchInputMapper does (one sync = one event per change)
+static void call_touch(int32_t win, int32_t type, int32_t finger, wl_fixed_t x, wl_fixed_t y) {
+    if (type != 5) vsync_kick();   // 5 can come while connecting (nOpen), before the vsync thread
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midTouch, (jint)win, (jint)type, (jint)finger,
+                                     (jfloat)wl_fixed_to_double(x), (jfloat)wl_fixed_to_double(y), (jlong)now_ns());
+    jcheck();
+}
+static void t_down(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t; (void)time; last_serial = serial;
+    struct win *w = s ? wl_surface_get_user_data(s) : NULL;
+    call_touch(w ? w->id : -1, 0, id, x, y);
+}
+static void t_up(void *d, struct wl_touch *t, uint32_t serial, uint32_t time, int32_t id) {
+    (void)d; (void)t; (void)serial; (void)time; call_touch(-1, 1, id, 0, 0);
+}
+static void t_motion(void *d, struct wl_touch *t, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)t; (void)time; call_touch(-1, 2, id, x, y);
+}
+static void t_frame(void *d, struct wl_touch *t) { (void)d; (void)t; call_touch(-1, 3, 0, 0, 0); }
+static void t_cancel(void *d, struct wl_touch *t) { (void)d; (void)t; call_touch(-1, 4, 0, 0, 0); }
+static void t_shape(void *d, struct wl_touch *t, int32_t id, wl_fixed_t a, wl_fixed_t b) { (void)d; (void)t; (void)id; (void)a; (void)b; }
+static void t_orientation(void *d, struct wl_touch *t, int32_t id, wl_fixed_t o) { (void)d; (void)t; (void)id; (void)o; }
+static const struct wl_touch_listener touch_l = {t_down, t_up, t_motion, t_frame, t_cancel, t_shape, t_orientation};
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     (void)d;
+    int has = (caps & WL_SEAT_CAPABILITY_TOUCH) != 0;
+    if (has && !touch) { touch = wl_seat_get_touch(s); wl_touch_add_listener(touch, &touch_l, NULL); call_touch(-1, 5, 1, 0, 0); }
+    else if (!has && touch) { wl_touch_release(touch); touch = NULL; call_touch(-1, 5, 0, 0, 0); }
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) { pointer = wl_seat_get_pointer(s); wl_pointer_add_listener(pointer, &ptr_l, NULL); }
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) { keyboard = wl_seat_get_keyboard(s); wl_keyboard_add_listener(keyboard, &kbd_l, NULL); }
 }
@@ -911,9 +941,9 @@ static jint nOpen(JNIEnv *env, jclass c) {
     if (ddm && seat) { dd = wl_data_device_manager_get_data_device(ddm, seat); wl_data_device_add_listener(dd, &dd_l, NULL); }
     if (psm && seat) { psd = zwp_primary_selection_device_manager_v1_get_device(psm, seat); zwp_primary_selection_device_v1_add_listener(psd, &psd_l, NULL); }
     fprintf(stderr, "wlwin: output %dx%d scale %d refresh %d mHz; xdg_wm_base v%u, subcompositor %s, xdg-decoration %s, fractional-scale %s, "
-            "viewporter %s, text-input-v3 %s, data device %s, primary selection %s\n", out_w, out_h, out_scale, refresh_mhz,
+            "viewporter %s, text-input-v3 %s, data device %s, primary selection %s, touch %s, KWin %s\n", out_w, out_h, out_scale, refresh_mhz,
             wm ? xdg_wm_base_get_version(wm) : 0, subcomp ? "yes" : "no", decoman ? "yes" : "no", fsman ? "yes" : "no",
-            vpman ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no", psd ? "yes" : "no");
+            vpman ? "yes" : "no", ti ? "yes" : "no", dd ? "yes" : "no", psd ? "yes" : "no", touch ? "yes" : "no", kwin ? "yes" : "no");
     if (!comp || !wm || !shm) return -1;
     wfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     wlcomp_open(dpy, comp, subcomp, shm, vpman, wfd);
@@ -1021,6 +1051,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/Win"));
     midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
+    midTouch = (*env)->GetStaticMethodID(env, winClass, "onTouch", "(IIIFFJ)V");
     midKey = (*env)->GetStaticMethodID(env, winClass, "onKey", "(IIJ)V");
     midFocus = (*env)->GetStaticMethodID(env, winClass, "onFocus", "(IZ)V");
     midKeymap = (*env)->GetStaticMethodID(env, winClass, "onKeymap", "()V");

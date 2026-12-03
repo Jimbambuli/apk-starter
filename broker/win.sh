@@ -1,7 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends.
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3)
+# and touch (W7, fingers through fake-input), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0.
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -54,6 +55,17 @@ if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button,
   # Meta+Escape/Meta+Left: KWin keeps both (its own shortcuts; the app sees Meta, not the key): only noted, Back if they come
   for k in ESCAPE DPAD_LEFT; do if grep -q "INPUT back (meta+KEYCODE_$k" $L; then echo "info $S Meta+$k: Back" >> $O/summary.txt
     else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
+fi
+if [ "$WIN_TOUCH" != 0 ]; then   # fingers (W7, wl_touch): two fingers then cancelled, a tap clicks
+  S=touch; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:tdown,0,40,10,tframe,sleep,40,tdown,1,80,10,tframe,sleep,40,tmove,0,45,12,tmove,1,85,12,tframe,sleep,40,tup,1,tframe,sleep,40,tcancel=>WINT touch ACTION_CANCEL" \
+    "fake:tdown,0,40,10,tframe,sleep,50,tup,0,tframe=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "first finger: ACTION_DOWN from a touchscreen device, tool finger" "grep -q 'WINT touch ACTION_DOWN pointers 1 id 0 tool 1 device true' $L"
+  chk "second finger: ACTION_POINTER_DOWN, both move in one event" "grep -q 'WINT touch ACTION_POINTER_DOWN(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_MOVE pointers 2' $L"
+  chk "second finger up: ACTION_POINTER_UP, then cancel" "grep -q 'WINT touch ACTION_POINTER_UP(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_CANCEL' $L"
+  chk "a tap clicks" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log

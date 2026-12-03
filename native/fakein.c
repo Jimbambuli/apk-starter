@@ -33,6 +33,16 @@ int main(int argc, char **argv) {
             org_kde_kwin_fake_input_axis(fi, 1, wl_fixed_from_double(atof(argv[i + 1]))); i += 1;
         } else if (!strcmp(argv[i], "axis") && i + 1 < argc) {
             org_kde_kwin_fake_input_axis(fi, 0, wl_fixed_from_double(atof(argv[i + 1]))); i += 1;
+        } else if (!strcmp(argv[i], "tdown") && i + 3 < argc) {   // touch: finger ID down at global x, y
+            org_kde_kwin_fake_input_touch_down(fi, strtoul(argv[i + 1], 0, 0), wl_fixed_from_double(atof(argv[i + 2])), wl_fixed_from_double(atof(argv[i + 3]))); i += 3;
+        } else if (!strcmp(argv[i], "tmove") && i + 3 < argc) {
+            org_kde_kwin_fake_input_touch_motion(fi, strtoul(argv[i + 1], 0, 0), wl_fixed_from_double(atof(argv[i + 2])), wl_fixed_from_double(atof(argv[i + 3]))); i += 3;
+        } else if (!strcmp(argv[i], "tup") && i + 1 < argc) {
+            org_kde_kwin_fake_input_touch_up(fi, strtoul(argv[i + 1], 0, 0)); i += 1;
+        } else if (!strcmp(argv[i], "tframe")) {
+            org_kde_kwin_fake_input_touch_frame(fi);
+        } else if (!strcmp(argv[i], "tcancel")) {
+            org_kde_kwin_fake_input_touch_cancel(fi);
         } else if (!strcmp(argv[i], "sleep") && i + 1 < argc) {
             wl_display_roundtrip(dpy); usleep(1000 * atoi(argv[i + 1])); i += 1;
         }

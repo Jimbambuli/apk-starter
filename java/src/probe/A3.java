@@ -83,7 +83,7 @@ public final class A3 {
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)
-                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(WindowLayer.setting("wegc_mouse_touch", 0) != 0
+                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(WindowLayer.setting("wegc_mouse_touch", 0) != 0 || WindowLayer.seatTouch
                             ? new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, TOUCH_ID, Win.KEYBOARD_ID}
                             : new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, Win.KEYBOARD_ID});
                     // the broker's devices (game controllers: EventHub/InputReader there) and their changes
@@ -210,7 +210,7 @@ public final class A3 {
     static native byte[] nKcmParcel(String path); // libprobe_a3_rt: KeyCharacterMap::load + writeToParcel
 
     static android.view.InputDevice kbd, mouse, touch;
-    static final int TOUCH_ID = 0x40000003;   // «Mouse as touch» (WindowLayer.touch)
+    static final int TOUCH_ID = 0x40000003;   // the seat's fingers (wl_touch, WindowLayer.touchscreen) or «Mouse as touch» (WindowLayer.touch)
     static final int MOUSE_ID = 0x40000001;   // local (Wayland) device ids: outside the ids of the broker's InputReader (2, 3, ...)
 
     static android.view.InputDevice inputDevice(int id) {
