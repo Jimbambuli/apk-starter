@@ -40,12 +40,25 @@ public class Main extends Activity {
         log("mode " + getClass().getSimpleName() + (isInMultiWindowMode() ? " multi-window" : " fullscreen"));   // freeform task or a phone's (W4)
         look();
         content();
+        getWindow().getDecorView().setOnDragListener(this::drag);   // drops from the desktop (W10)
         // the header the desktop does not draw (W2): its height as the captionBar inset of the window
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
             log("insets " + getClass().getSimpleName() + " caption " + in.getInsets(android.view.WindowInsets.Type.captionBar()).top
                     + " nav " + in.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom);   // "+ navigation bar" (A3)
             return v.onApplyWindowInsets(in);
         });
+    }
+    /** Drag and drop (W10): what reaches the window, the dropped text. */
+    boolean drag(View v, android.view.DragEvent e) {
+        String n = getClass().getSimpleName();
+        switch (e.getAction()) {
+            case android.view.DragEvent.ACTION_DRAG_STARTED: log("drag started " + n + " " + e.getClipDescription().getMimeType(0)); return true;
+            case android.view.DragEvent.ACTION_DRAG_ENTERED: log("drag entered " + n); return true;
+            case android.view.DragEvent.ACTION_DRAG_EXITED: log("drag exited " + n); return true;
+            case android.view.DragEvent.ACTION_DROP: log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true;
+            case android.view.DragEvent.ACTION_DRAG_ENDED: log("drag ended " + n + " result " + e.getResult()); return true;
+        }
+        return true;
     }
     static boolean listening;
     void look() {   // the desktop's look (W5a): night mode, text size, contrast; changes in the process and of the contrast

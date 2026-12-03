@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -213,6 +213,16 @@ if [ "$WIN_LOOK" != 0 ]; then   # the desktop's look (W5a) through the Settings 
   chk "at the start: the system palette from the accent color (orange; hue of accent1 500: $(hue 1))" "h=\$(hue 1); [ -n \"\$h\" ] && [ \$h -ge 10 ] && [ \$h -le 50 ]"
   chk "the new accent color gives new overlays to the process and a relaunch for the assets" "grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Main: .*ASSETS_PATHS' $L"
   chk "and has the new palette then (green; hue: $(hue '$'))" "h=\$(hue '\$'); [ -n \"\$h\" ] && [ \$h -ge 98 ] && [ \$h -le 158 ]"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_DND" != 0 ]; then   # drag and drop from the desktop (W10): text from another client (testdnd, a drag source) dropped on the window
+  S=dnd; G=$O/gui-$S; L=$G/app.log
+  WEGC_GUI_HELPER="$T/own/bin/testdnd dropped-text-W10" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" \
+    "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "a drag from another client: the window hears ACTION_DRAG_STARTED (text/plain) once, also over our header, its view ENTERED" "[ \$(grep -c 'WINT drag started Main text/plain' $L) = 1 ] && grep -q 'WINT drag entered Main' $L"
+  chk "... the drop brings its text (ClipData), the window takes it (reportDropResult)" "grep -q 'WINT drop Main text dropped-text-W10' $L && grep -q 'DND drop taken' $L"
+  chk "... ACTION_DRAG_ENDED with result true; the source hears the drop finished" "grep -q 'WINT drag ended Main result true' $L && grep -q 'testdnd .* finished' $G/helper.log"
+  chk "takes clicks afterwards" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
