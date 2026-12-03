@@ -87,7 +87,7 @@ public class Main extends Activity {
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
-                block(0xff996633, "icon", this::icon)));
+                block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); })));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
@@ -123,6 +123,12 @@ public class Main extends Activity {
     }
     @Override protected void onStop() { super.onStop(); log("stop " + getClass().getSimpleName()); }
     @Override protected void onRestart() { super.onRestart(); log("restart " + getClass().getSimpleName()); }
+    @Override protected void onDestroy() { super.onDestroy(); log("destroy " + getClass().getSimpleName()); }
+    @Override protected void onNewIntent(Intent i) {   // W11: CLEAR_TOP|SINGLE_TOP brings the intent here; then CLEAR_TASK
+        super.onNewIntent(i); log("new intent " + getClass().getSimpleName() + " " + i.getStringExtra("clear"));
+        if ("task".equals(i.getStringExtra("clear"))) new Handler(getMainLooper()).postDelayed(() -> { log("start Main clearing the task");
+            startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)); }, 1000);
+    }
     @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); }
     Dialog ask(int color, String name, Runnable r) {
         Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);

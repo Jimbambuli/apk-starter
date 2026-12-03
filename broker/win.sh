@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -149,6 +149,17 @@ if [ "$WIN_OUTPUTS" != 0 ]; then   # two outputs (W9): the one display takes the
   chk "... the task's density follows its scale (preferred_scale): density 320" "grep -q 'create Main density 320' $L"
   chk "... the broker's view (proxy) follows too" "grep -q 'wlfocus: uid [0-9]* output $m scale 2' $G/broker.log"
   chk "back on the first output: its display again" "grep -qE 'WINT display changed 1280x800 [0-9]+ Hz dpi 160' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_CLEAR" != 0 ]; then   # CLEAR_TOP, CLEAR_TASK (W11): Main -> StepB -> StepC, StepC -> StepB with CLEAR_TOP, StepB -> Main with CLEAR_TOP|SINGLE_TOP, Main -> Main with NEW_TASK|CLEAR_TASK
+  S=clear; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:6633cc=>WINT click clear" "waitlog:WINT start Main clearing the task" wait:4 > $O/gui-$S.txt 2>&1
+  n() { grep -c "WINT $1" $L; }
+  chk "CLEAR_TOP: the one over the target (StepC) finishes" "[ \$(n 'destroy StepC') = 1 ]"
+  chk "... the target, standard without SINGLE_TOP, finishes and starts anew" "awk '/WINT destroy StepB/ && !d { d = NR } /WINT create StepB/ { if (++c == 2) s = NR } END { exit !(d && s && d < s) }' $L && ! grep -q 'WINT new intent StepB' $L"
+  chk "CLEAR_TOP|SINGLE_TOP: the one over Main finishes, Main gets the intent" "[ \$(grep -c 'WINT destroy StepB' $L) = 2 ] && grep -q 'WINT new intent Main task' $L && [ \$(grep -c 'WINT create Main' $L) -ge 1 ]"
+  chk "NEW_TASK|CLEAR_TASK: the task's Main finishes, a new Main is its root" "[ \$(n 'destroy Main') = 1 ] && [ \$(grep -c 'WINT create Main' $L) = 2 ]"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_ICON" != 0 ]; then   # the window's icon (W6, xdg-toplevel-icon): the activity's, then the task description's

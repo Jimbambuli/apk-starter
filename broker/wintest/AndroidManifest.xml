@@ -12,5 +12,7 @@
         <activity android:name="org.wegc.win.Asks" android:theme="@style/Through" />
         <activity android:name="org.wegc.win.Over" android:theme="@style/Through" />
         <activity android:name="org.wegc.win.Floats" android:theme="@style/Floating" />
+        <activity android:name="org.wegc.win.StepB" />
+        <activity android:name="org.wegc.win.StepC" />
     </application>
 </manifest>
