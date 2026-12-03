@@ -118,6 +118,41 @@ final class Services {
             v.path = REAL != null ? REAL : "/storage/emulated"; v.internalPath = "/data/media";
             return new android.os.storage.VolumeInfo[] {v};
         }
+        /** StorageManagerService.enforceExternalStorageService: WRITE_MEDIA_STORAGE and the app of the "media" authority (MediaProvider). */
+        static void enforceExternalStorageService() {
+            int uid = Binder.getCallingUid();
+            if (Am.checkComponentPermission(android.Manifest.permission.WRITE_MEDIA_STORAGE, Binder.getCallingPid(), uid, 0, -1, true)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) throw new SecurityException("uid " + uid + " lacks WRITE_MEDIA_STORAGE");
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ProviderInfo pi = Broker.pm.resolveContentProvider(android.provider.MediaStore.AUTHORITY, 0, 0);
+                if (pi == null || android.os.UserHandle.getAppId(pi.applicationInfo.uid) != android.os.UserHandle.getAppId(uid))
+                    throw new SecurityException("Only the ExternalStorageService is permitted");
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** The cloud media provider MediaProvider chose for the photo picker, per user (StorageManagerService); only apps
+         *  that can see its package get it (here: every app, Pm.canPackageQuery). */
+        final java.util.Map<Integer, String> cloud = new java.util.HashMap<>();
+        public void setCloudMediaProvider(String authority) {
+            enforceExternalStorageService();
+            synchronized (cloud) { cloud.put(android.os.UserHandle.getUserId(Binder.getCallingUid()), authority); }
+        }
+        public String getCloudMediaProvider() {
+            int uid = Binder.getCallingUid();
+            String a;
+            synchronized (cloud) { a = cloud.get(android.os.UserHandle.getUserId(uid)); }
+            if (a == null) return null;
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ProviderInfo pi = Broker.pm.resolveContentProvider(a, 0, android.os.UserHandle.getUserId(uid));
+                return pi == null ? null : a;   // no package visibility filtering here (Pm.canPackageQuery)
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** IO of apps is blocked by the FUSE daemon while it transcodes for them (StorageSessionController); there is no
+         *  FUSE daemon here, so no app is ever blocked. */
+        public void notifyAppIoBlocked(String volumeUuid, int uid, int tid, int reason) { enforceExternalStorageService(); }
+        public void notifyAppIoResumed(String volumeUuid, int uid, int tid, int reason) { enforceExternalStorageService(); }
+        public boolean isAppIoBlocked(String volumeUuid, int uid, int tid, int reason) { return false; }
         /** Volumes never change state here: listeners are kept by nobody (no events to send). */
         public void registerListener(android.os.storage.IStorageEventListener l) {}
         public void unregisterListener(android.os.storage.IStorageEventListener l) {}
@@ -895,6 +930,16 @@ final class Services {
             return k == null || enabled(id, k.p.applicationInfo.targetSdkVersion);
         }
         @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
+        /** PlatformCompat.isChangeEnabledByPackageName: the installed package's target SDK; for an unknown package
+         *  CompatConfig.willChangeBeEnabled (on unless disabled by default; no overrides here). */
+        @Override public boolean isChangeEnabledByPackageName(long id, String pkg, int userId) {
+            enforce();
+            Pm.Pkg k = Broker.pm.byName.get(pkg);
+            if (k == null || k.p == null) { Integer since = gated().get(id); return since == null || since != Integer.MAX_VALUE; }   // CompatChange.defaultValue: not disabled
+            return enabled(id, k.p.applicationInfo.targetSdkVersion);
+        }
         @Override public void reportChangeByUid(long id, int uid) { enforce(); }
+        @Override public void reportChange(long id, android.content.pm.ApplicationInfo ai) { enforce(); }
+        @Override public void reportChangeByPackageName(long id, String pkg, int userId) { enforce(); }
     }
 }

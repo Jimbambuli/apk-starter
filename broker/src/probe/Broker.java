@@ -531,7 +531,6 @@ final class Broker {
         if (first != null) Zygote.expect(first);
         pm.preferred.load();
         Am.settings = SettingsStore.create(ctx);
-        Am.media = MediaStoreStandIn.create(ctx);
         Am.initSharedMemory();
         boolean boot = Schedule.restore();
         Dexopt.start();

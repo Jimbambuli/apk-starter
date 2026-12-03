@@ -43,8 +43,8 @@ case $role in
   # the shell client in its own sub-sandbox too: the broker's sandbox root (its /data) is shared by every process
   # started in the same Flatpak instance (apk-starter runs it there)
   am) GCP=
-    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn - - --no-network --sandbox-expose-path=$R/shell ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi
-    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /data/broker.sock /run/wegc/broker.sock
+    if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; spawn - - --no-network --sandbox-expose-path=$R/shell --sandbox-expose-path=$R/media/0 ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi   # the shared storage, as the shell has it on Android
+    mkdir -p /run/wegc /storage/emulated; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /data/broker.sock /run/wegc/broker.sock; ln -sfn $R/media/0 /storage/emulated/0
     export WEGC_UID=2000 LD_PRELOAD=$B/libwegcuid.so; args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg v=$R/view/$1
     if [ -z "$IN" ]; then ARGV=("$@")
@@ -60,7 +60,7 @@ case $role in
       if [ -n "$WEGC_ALL_APKS" ]; then app=$WEGC_REG lib=$R/broker/app-lib
       else
         app=$v/app lib=$v/app-lib dirs=(); cd $WEGC_REG
-        for s in $pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller; do
+        for s in $pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module; do
           [ -d $s ] && dirs+=($s); [ -d $R/broker/app-lib/$s ] && dirs+=($R/broker/app-lib/$s); done
         stamp=$(find "${dirs[@]}" -printf '%i %s %T@ '); old=
         [ -f $v/stamp ] && IFS= read -r old < $v/stamp || true

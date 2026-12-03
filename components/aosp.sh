@@ -8,7 +8,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -114,6 +114,10 @@ build() {
   # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers, the SMS database, the shell's package (com.android.shell: android.uid.shell, uid 2000; its components are not started by anything here)
   mkdir -p $OUT/system/priv-app
   for a in DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell; do $cp $PO/system/priv-app/$a/$a.apk $OUT/system/priv-app/; done
+  # MediaStore: AOSP's MediaProvider (the APK of the com.android.mediaprovider APEX, signed with the build's media key) and
+  # its privapp allowlist as the APEX has it
+  $cp $I/packages/providers/MediaProvider/MediaProvider/android_common/MediaProvider.apk $OUT/system/priv-app/
+  $cp $X/packages/providers/MediaProvider/apex/permissions/com.android.providers.media.module.xml $OUT/system/etc/permissions/privapp-permissions-com.android.providers.media.module.xml
   # device configuration of DocumentsUI (static resource overlay, vendor/weg-c/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/WegcDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)
