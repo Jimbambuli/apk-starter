@@ -96,4 +96,6 @@
     <string name="install">Установить</string>
     <string name="update">Обновить</string>
     <string name="an_app">Приложение</string>
+    <string name="open">Открыть</string>
+    <string name="done">Готово</string>
 </resources>

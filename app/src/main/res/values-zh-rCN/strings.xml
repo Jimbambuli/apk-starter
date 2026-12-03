@@ -96,4 +96,6 @@
     <string name="install">安装</string>
     <string name="update">更新</string>
     <string name="an_app">某个应用</string>
+    <string name="open">打开</string>
+    <string name="done">完成</string>
 </resources>

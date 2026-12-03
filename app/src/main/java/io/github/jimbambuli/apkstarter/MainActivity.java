@@ -78,6 +78,7 @@ public class MainActivity extends AppCompatActivity {
     private OnBackPressedCallback closeDetail;
     private static final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
     private static File setupDir;      // the downloaded setup APKs while they are installed
+    private static String openAfter;   // installed from outside (VIEW): Open is offered once it is installed
 
     private final ActivityResultLauncher<String[]> pick =
             registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), this::install);
@@ -200,7 +201,7 @@ public class MainActivity extends AppCompatActivity {
         handleView(intent);
     }
 
-    /** Opened from the file manager («double-click»): install that file; or to set up Aurora Store or microG (the command
+    /** Opened from the file manager («double-click»): ask, then install that file; or to set up Aurora Store or microG (the command
      *  line, the activity alias Setup: only for holders of INSTALL_PACKAGES). */
     private void handleView(Intent intent) {
         if (intent.getComponent() != null && intent.getComponent().getClassName().endsWith(".Setup")) {
@@ -210,7 +211,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            install(List.of(intent.getData()));
+            confirmView(intent.getData());
             intent.setAction(Intent.ACTION_MAIN);
         }
     }
@@ -445,6 +446,73 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /** An APK opened from outside (VIEW, a double click in the file manager), as Android's PackageInstaller: first the
+     *  question with the app's name, icon and version (Install, or Update when it is installed), afterwards Open. */
+    private void confirmView(Uri uri) {
+        String name = Installer.displayName(getContentResolver(), uri);
+        work.execute(() -> {
+            File dir = new File(getCacheDir(), "install-" + System.nanoTime());
+            try {
+                List<File> apks = Installer.prepare(this, List.of(uri), dir);
+                PackageManager pm = getPackageManager();
+                PackageInfo p = null;
+                for (File f : apks) {   // the base APK: the one Android reads as a package (a split has no application)
+                    p = pm.getPackageArchiveInfo(f.getPath(), 0);
+                    if (p != null && p.applicationInfo != null) {
+                        p.applicationInfo.sourceDir = p.applicationInfo.publicSourceDir = f.getPath();
+                        break;
+                    }
+                    p = null;
+                }
+                if (p == null) throw new java.io.IOException("not an APK");
+                PackageInfo info = p;
+                CharSequence label = pm.getApplicationLabel(info.applicationInfo);
+                android.graphics.drawable.Drawable icon = pm.getApplicationIcon(info.applicationInfo);
+                boolean update = installed(info.packageName);
+                ui.post(() -> askInstall(apks, dir, info, label.toString(), icon, update));
+            } catch (java.io.IOException | RuntimeException e) {
+                Installer.deleteTree(dir);
+                ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
+            }
+        });
+    }
+
+    private void askInstall(List<File> apks, File dir, PackageInfo p, String label, android.graphics.drawable.Drawable icon,
+            boolean update) {
+        boolean[] yes = {false};
+        String version = p.versionName != null ? p.versionName : String.valueOf(p.getLongVersionCode());
+        new MaterialAlertDialogBuilder(this).setIcon(icon)
+                .setTitle(getString(update ? R.string.update_q : R.string.install_q, label))
+                .setMessage(getString(R.string.version) + " " + version)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(update ? R.string.update : R.string.install, (d, w) -> {
+                    yes[0] = true;
+                    openAfter = p.packageName;
+                    message(getString(R.string.installing));
+                    work.execute(() -> {
+                        try {
+                            Installer.commit(this, apks, label, false);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            ui.post(() -> message(getString(R.string.cannot_install, label, e.getMessage())));
+                        } finally {
+                            Installer.deleteTree(dir);
+                        }
+                    });
+                })
+                .setOnDismissListener(d -> {
+                    if (!yes[0]) work.execute(() -> Installer.deleteTree(dir));
+                }).show();
+    }
+
+    /** After an install from outside: Done or Open (Android's InstallSuccess). */
+    private void offerOpen(String pkg, String label, Runnable then) {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+        MaterialAlertDialogBuilder d = new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.installed_app, label))
+                .setNegativeButton(R.string.done, null).setOnDismissListener(x -> then.run());
+        if (launch != null) d.setPositiveButton(R.string.open, (x, w) -> startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        d.show();
+    }
+
     /** PackageManager.DELETE_KEEP_DATA (hidden constant, public flag argument of PackageInstaller.uninstall). */
     private static final int DELETE_KEEP_DATA = 0x1;
     static final String ACTION_UNINSTALL_STATUS = "io.github.jimbambuli.apkstarter.UNINSTALL_STATUS";
@@ -510,7 +578,10 @@ public class MainActivity extends AppCompatActivity {
             }
             message(getString(R.string.installed_app, label));
             reload();
-            if (!i.getBooleanExtra(Installer.EXTRA_SETUP, false)) offerMicrog(pkg);
+            if (pkg != null && pkg.equals(openAfter)) {
+                openAfter = null;
+                offerOpen(pkg, label, () -> offerMicrog(pkg));
+            } else if (!i.getBooleanExtra(Installer.EXTRA_SETUP, false)) offerMicrog(pkg);
             return;
         }
         String reason = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
