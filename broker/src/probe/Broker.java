@@ -261,8 +261,10 @@ final class Broker {
                     android.os.UserManager.USER_TYPE_FULL_SYSTEM);
         }
         public android.content.pm.UserInfo getProfileParent(int u) { return null; }
-        public boolean hasUserRestriction(String key, int u) { return false; }
-        public android.os.Bundle getUserRestrictions(int u) { return new android.os.Bundle(); }
+        // restrictions: none by default; holders of MANAGE_USERS set them (UserManagerService.setUserRestriction), for the broker's lifetime
+        final java.util.Set<String> restrictions = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        public boolean hasUserRestriction(String key, int u) { return u == 0 && restrictions.contains(key); }
+        public android.os.Bundle getUserRestrictions(int u) { android.os.Bundle b = new android.os.Bundle(); if (u == 0) for (String r : restrictions) b.putBoolean(r, true); return b; }
         // application restrictions (device policy / managed configurations): none set
         public android.os.Bundle getApplicationRestrictions(String pkg) { return new android.os.Bundle(); }
         public android.os.Bundle getApplicationRestrictionsForUser(String pkg, int u) { return new android.os.Bundle(); }
@@ -282,6 +284,59 @@ final class Broker {
         public boolean isMainUser(int u) { return u == 0; }
         public int getMainUserId() { return 0; }
         public boolean hasBadge(int u) { return false; }
+        /** UserManagerService's checks: system, root, or one of the permissions */
+        private static boolean holds(String... perms) {
+            int uid = Binder.getCallingUid(), app = UserHandle.getAppId(uid);
+            if (app == Process.SYSTEM_UID || uid == Process.ROOT_UID) return true;
+            for (String p : perms) if (Am.checkComponentPermission(p, Binder.getCallingPid(), uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+            return false;
+        }
+        private static final String MANAGE = android.Manifest.permission.MANAGE_USERS, CREATE = android.Manifest.permission.CREATE_USERS,
+                QUERY = android.Manifest.permission.QUERY_USERS;
+        public java.util.List<android.content.pm.UserInfo> getUsers(boolean excludeDying) {
+            if (!holds(MANAGE, CREATE)) throw new SecurityException("You either need MANAGE_USERS or CREATE_USERS permission to: query users");
+            return getProfiles(0, false);
+        }
+        public String getUserName() {
+            if (!holds(MANAGE, CREATE, QUERY, android.Manifest.permission.GET_ACCOUNTS_PRIVILEGED))
+                throw new SecurityException("You need MANAGE_USERS, CREATE_USERS, QUERY_USERS, or GET_ACCOUNTS_PRIVILEGED permissions to: get user name");
+            return getUserInfo(0).name;
+        }
+        public boolean isForegroundUserAdmin() { return true; }   // user 0, the foreground one, is admin
+        public long getUserCreationTime(int u) {
+            if (u != UserHandle.getCallingUserId() || getUserInfo(u) == null)
+                throw new SecurityException("userId can only be the calling user or a profile associated with this user");
+            return getUserInfo(u).creationTime;
+        }
+        public int getMainDisplayIdAssignedToUser() { return android.view.Display.DEFAULT_DISPLAY; }   // UserVisibilityMediator: the main user's
+        // badges: only profiles have them (UserTypeDetails.hasBadge), user 0 none: Resources.ID_NULL
+        public int getUserBadgeResId(int u) { return android.content.res.Resources.ID_NULL; }
+        public int getUserIconBadgeResId(int u) { return android.content.res.Resources.ID_NULL; }
+        public int getUserBadgeColorResId(int u) { return android.content.res.Resources.ID_NULL; }
+        public int getUserBadgeDarkColorResId(int u) { return android.content.res.Resources.ID_NULL; }
+        public int getUserBadgeLabelResId(int u) { return android.content.res.Resources.ID_NULL; }
+        public void setUserRestriction(String key, boolean value, int u) {
+            if (!holds(MANAGE)) throw new SecurityException("You need MANAGE_USERS permission to: setUserRestriction");
+            if (u != 0 || key == null) return;   // userExists (the list of valid keys, UserRestrictionsUtils, is in services.jar)
+            if (value) restrictions.add(key); else restrictions.remove(key);
+        }
+        /** ensureCanModifyQuietMode, then: user 0 is no profile */
+        public boolean requestQuietModeEnabled(String pkg, boolean enable, int u, android.content.IntentSender target, int flags) {
+            java.util.Objects.requireNonNull(pkg);
+            if (enable && target != null) throw new IllegalArgumentException("target should only be specified when we are disabling quiet mode.");
+            boolean dontAsk = (flags & android.os.UserManager.QUIET_MODE_DISABLE_DONT_ASK_CREDENTIAL) != 0;
+            if (dontAsk && (flags & android.os.UserManager.QUIET_MODE_DISABLE_ONLY_IF_CREDENTIAL_NOT_REQUIRED) != 0) throw new IllegalArgumentException("invalid flags: " + flags);
+            Pm.Pkg k = pm.forUid(Binder.getCallingUid());
+            if (!holds(MANAGE)) {
+                if (k != null && !k.name.equals(pkg)) throw new SecurityException("Specified package " + pkg + " does not match the calling uid " + Binder.getCallingUid());
+                if (target != null) throw new SecurityException("MANAGE_USERS permission is required to start intent after disabling quiet mode.");
+                if (dontAsk) throw new SecurityException("MANAGE_USERS permission is required to disable quiet mode without credentials.");
+                if (u != 0) throw new SecurityException("MANAGE_USERS permission is required to modify quiet mode for a different profile group.");
+                if (!holds(android.Manifest.permission.MODIFY_QUIET_MODE))   // no launcher is the system's default here
+                    throw new SecurityException("Can't modify quiet mode, caller is neither foreground default launcher nor has MANAGE_USERS/MODIFY_QUIET_MODE permission");
+            }
+            throw new IllegalArgumentException("User " + u + " is not a profile");
+        }
         /** one user without profiles: a user's profile group is itself */
         public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
         public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {

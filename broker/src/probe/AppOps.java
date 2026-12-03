@@ -3,6 +3,7 @@ package probe;
 import android.Manifest;
 import android.app.AppOpsManager;
 import android.app.SyncNotedAppOp;
+import android.content.AttributionSource;
 import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.IBinder;
@@ -91,21 +92,129 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     public int checkOperationForDevice(int op, int uid, String pkg, String tag, int dev) { return checked(op, uid, pkg, false); }
     public int checkAudioOperation(int op, int usage, int uid, String pkg) { return checked(op, uid, pkg, false); }
     public SyncNotedAppOp noteOperation(int op, int uid, String pkg, String tag, boolean async, String msg, boolean collect) {
-        return new SyncNotedAppOp(checked(op, uid, pkg, false), op, tag, pkg);
+        int m = checked(op, uid, pkg, false);
+        noted(op, uid, pkg, tag, m);
+        return new SyncNotedAppOp(m, op, tag, pkg);
+    }
+    // who hears of noted ops (startWatchingNoted: own uid only without WATCH_APPOPS)
+    final List<Object[]> notedWatchers = new ArrayList<>();   // {int[] ops, uid watched or -1, IAppOpsNotedCallback}
+    private void noted(int op, int uid, String pkg, String tag, int mode) {
+        List<Object[]> tell = new ArrayList<>();
+        synchronized (this) {
+            for (Object[] w : notedWatchers)
+                if (Arrays.stream((int[]) w[0]).anyMatch(o -> o == op) && ((int) w[1] == -1 || (int) w[1] == uid)) tell.add(w);
+        }
+        for (Object[] w : tell)
+            try { ((com.android.internal.app.IAppOpsNotedCallback) w[2]).opNoted(op, uid, pkg, tag, android.content.Context.DEVICE_ID_DEFAULT, AppOpsManager.OP_FLAG_SELF, mode); }
+            catch (RemoteException e) { synchronized (this) { notedWatchers.remove(w); } }
+    }
+    public void startWatchingNoted(int[] ops, com.android.internal.app.IAppOpsNotedCallback cb) {
+        Objects.requireNonNull(ops, "ops cannot be null");
+        Objects.requireNonNull(cb, "callback cannot be null");
+        for (int o : ops) if (o < 0 || o >= AppOpsManager._NUM_OP) throw new IllegalArgumentException("Invalid op code in: " + Arrays.toString(ops));
+        int uid = watcher() ? -1 : Binder.getCallingUid();
+        synchronized (this) { stopWatchingNoted(cb); notedWatchers.add(new Object[] {ops, uid, cb}); }
+    }
+    public synchronized void stopWatchingNoted(com.android.internal.app.IAppOpsNotedCallback cb) {
+        Objects.requireNonNull(cb, "callback cannot be null");
+        notedWatchers.removeIf(w -> ((com.android.internal.app.IAppOpsNotedCallback) w[2]).asBinder() == cb.asBinder());
     }
     public SyncNotedAppOp noteOperationForDevice(int op, int uid, String pkg, String tag, int dev, boolean async, String msg, boolean collect) {
         return noteOperation(op, uid, pkg, tag, async, msg, collect);
     }
     public SyncNotedAppOp startOperation(IBinder client, int op, int uid, String pkg, String tag, boolean startIfModeDefault,
             boolean async, String msg, boolean collect, int attributionFlags, int chainId) {
-        return new SyncNotedAppOp(checked(op, uid, pkg, false), op, tag, pkg);
+        int m = checked(op, uid, pkg, false);
+        if (m == AppOpsManager.MODE_ALLOWED) active(op, uid, pkg, tag, true);
+        return new SyncNotedAppOp(m, op, tag, pkg);
     }
     public SyncNotedAppOp startOperationForDevice(IBinder client, int op, int uid, String pkg, String tag, int dev, boolean startIfModeDefault,
             boolean async, String msg, boolean collect, int attributionFlags, int chainId) {
         return startOperation(client, op, uid, pkg, tag, startIfModeDefault, async, msg, collect, attributionFlags, chainId);
     }
-    public void finishOperation(IBinder client, int op, int uid, String pkg, String tag) {}
-    public void finishOperationForDevice(IBinder client, int op, int uid, String pkg, String tag, int dev) {}
+    public void finishOperation(IBinder client, int op, int uid, String pkg, String tag) { active(op, uid, pkg, tag, false); }
+    public void finishOperationForDevice(IBinder client, int op, int uid, String pkg, String tag, int dev) { finishOperation(client, op, uid, pkg, tag); }
+
+    // Started ops that are not finished (AppOpsService Op.isRunning), counted per op, uid and package (not per client: a
+    // process that dies does not finish its ops here), and who watches them (startWatchingActive: own uid only without WATCH_APPOPS)
+    final Map<String, Integer> running = new HashMap<>();   // "op uid pkg" -> starts
+    final List<Object[]> activeWatchers = new ArrayList<>();   // {int[] ops, uid watched or -1, IAppOpsActiveCallback}
+    private void active(int op, int uid, String pkg, String tag, boolean start) {
+        List<Object[]> tell = new ArrayList<>();
+        synchronized (this) {
+            String k = op + " " + uid + " " + pkg;
+            int n = running.getOrDefault(k, 0);
+            if (!start && n == 0) return;
+            if (start) running.put(k, n + 1); else if (n > 1) running.put(k, n - 1); else running.remove(k);
+            if (start ? n != 0 : n != 1) return;
+            for (Object[] w : activeWatchers)
+                if ((w[0] == null || Arrays.stream((int[]) w[0]).anyMatch(o -> o == op)) && ((int) w[1] == -1 || (int) w[1] == uid)) tell.add(w);
+        }
+        for (Object[] w : tell)
+            try { ((com.android.internal.app.IAppOpsActiveCallback) w[2]).opActiveChanged(op, uid, pkg, tag, android.content.Context.DEVICE_ID_DEFAULT, start, AppOpsManager.ATTRIBUTION_FLAGS_NONE, AppOpsManager.ATTRIBUTION_CHAIN_ID_NONE); }
+            catch (RemoteException e) { synchronized (this) { activeWatchers.remove(w); } }
+    }
+    static boolean watcher() {
+        return Am.checkComponentPermission(Manifest.permission.WATCH_APPOPS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+    }
+    public void startWatchingActive(int[] ops, com.android.internal.app.IAppOpsActiveCallback cb) {
+        if (ops != null) for (int o : ops) if (o < 0 || o >= AppOpsManager._NUM_OP) throw new IllegalArgumentException("Invalid op code in: " + Arrays.toString(ops));
+        if (cb == null) return;
+        int uid = watcher() ? -1 : Binder.getCallingUid();
+        synchronized (this) { stopWatchingActive(cb); activeWatchers.add(new Object[] {ops, uid, cb}); }
+    }
+    public synchronized void stopWatchingActive(com.android.internal.app.IAppOpsActiveCallback cb) {
+        if (cb != null) activeWatchers.removeIf(w -> ((com.android.internal.app.IAppOpsActiveCallback) w[2]).asBinder() == cb.asBinder());
+    }
+    public boolean isOperationActive(int op, int uid, String pkg) {
+        if (Binder.getCallingUid() != uid && !watcher()) return false;
+        if (op < 0 || op >= AppOpsManager._NUM_OP) throw new IllegalArgumentException("Bad operation #" + op);
+        synchronized (this) { return running.containsKey(op + " " + uid + " " + pkg); }
+    }
+
+    // Async noted ops: noted for an app by another process with shouldCollectAsyncNotedOp; noteOperation here collects
+    // none, so there is nothing to tell or to extract.
+    void ownPackage(String pkg) {
+        Objects.requireNonNull(pkg);
+        if (checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED)
+            throw new SecurityException("Specified package " + pkg + " under uid " + Binder.getCallingUid() + " but it is not");
+    }
+    public void startWatchingAsyncNoted(String pkg, com.android.internal.app.IAppOpsAsyncNotedCallback cb) { ownPackage(pkg); Objects.requireNonNull(cb); }
+    public void stopWatchingAsyncNoted(String pkg, com.android.internal.app.IAppOpsAsyncNotedCallback cb) { ownPackage(pkg); Objects.requireNonNull(cb); }
+    public List<android.app.AsyncNotedAppOp> extractAsyncOps(String pkg) { ownPackage(pkg); return new ArrayList<>(); }
+    /** the op history is not kept here (see above) */
+    public void noteOperationsInBatch(Map batched) {}
+
+    // Proxy ops (AppOpsService.noteProxyOperationImpl): the proxy (the caller, or one with UPDATE_APP_OPS_STATS) first,
+    // unless it is trusted and asks to be skipped, then the app it acts for.
+    private static AttributionSource proxy(android.content.AttributionSourceState s) {
+        AttributionSource a = new AttributionSource(s);
+        if (a.getUid() != Binder.getCallingUid() && Am.checkComponentPermission(Manifest.permission.UPDATE_APP_OPS_STATS,
+                Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Call to app ops from uid " + Binder.getCallingUid() + " for proxy uid " + a.getUid() + " not allowed");
+        return a;
+    }
+    private static boolean trusted() { int app = UserHandle.getAppId(Binder.getCallingUid()); return app == android.os.Process.SYSTEM_UID || app == android.os.Process.ROOT_UID; }
+    public SyncNotedAppOp noteProxyOperationWithState(int op, android.content.AttributionSourceState s, boolean async, String msg, boolean collect, boolean skip) {
+        AttributionSource a = proxy(s), next = a.getNext();
+        if (!(skip && trusted())) {
+            int m = checked(op, a.getUid(), a.getPackageName(), false);
+            if (m != AppOpsManager.MODE_ALLOWED || next == null) return new SyncNotedAppOp(m, op, next != null ? next.getAttributionTag() : a.getAttributionTag(), next != null ? next.getPackageName() : a.getPackageName());
+        }
+        if (next == null) return new SyncNotedAppOp(AppOpsManager.MODE_ALLOWED, op, a.getAttributionTag(), a.getPackageName());
+        return new SyncNotedAppOp(checked(op, next.getUid(), next.getPackageName(), false), op, next.getAttributionTag(), next.getPackageName());
+    }
+    public SyncNotedAppOp startProxyOperationWithState(IBinder client, int op, android.content.AttributionSourceState s, boolean startIfModeDefault,
+            boolean async, String msg, boolean collect, boolean skip, int proxyFlags, int proxiedFlags, int chainId) {
+        SyncNotedAppOp r = noteProxyOperationWithState(op, s, async, msg, collect, skip);
+        AttributionSource next = new AttributionSource(s).getNext();
+        if (r.getOpMode() == AppOpsManager.MODE_ALLOWED && next != null) active(op, next.getUid(), next.getPackageName(), next.getAttributionTag(), true);
+        return r;
+    }
+    public void finishProxyOperationWithState(IBinder client, int op, android.content.AttributionSourceState s, boolean skip) {
+        AttributionSource next = proxy(s).getNext();
+        if (next != null) active(op, next.getUid(), next.getPackageName(), next.getAttributionTag(), false);
+    }
     public int permissionToOpCode(String perm) { return AppOpsManager.permissionToOpCode(perm); }
     public boolean shouldCollectNotes(int op) { return false; }   // no op history kept
 

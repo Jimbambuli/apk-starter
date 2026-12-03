@@ -916,6 +916,75 @@ final class Services {
             response.onResult(b);
         }
         public java.util.Map getAccountsAndVisibilityForPackage(String pkg, String type) { return new java.util.HashMap<>(); }
+        // AccountManagerService for the account's own authenticator (isAccountManagedByCaller): no authenticator is known
+        // here, so no app manages a type and it answers as there for any other caller.
+        static SecurityException notManaged(String what, android.accounts.Account a) {
+            return new SecurityException(String.format("uid %s cannot %s accounts of type: %s", Binder.getCallingUid(), what, a.type));
+        }
+        public boolean addAccountExplicitly(android.accounts.Account a, String password, android.os.Bundle extras, String opPkg) {
+            return addAccountExplicitlyWithVisibility(a, password, extras, null, opPkg);
+        }
+        public boolean addAccountExplicitlyWithVisibility(android.accounts.Account a, String password, android.os.Bundle extras, java.util.Map vis, String opPkg) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw new SecurityException(String.format("uid=%s, package=%s cannot explicitly add accounts of type: %s", Binder.getCallingUid(), opPkg, a.type));
+        }
+        public boolean removeAccountExplicitly(android.accounts.Account a) {
+            if (a == null) return false;
+            throw notManaged("explicitly remove", a);
+        }
+        public boolean accountAuthenticated(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw new SecurityException(String.format("uid %s cannot notify authentication for accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        public String getPassword(android.accounts.Account a) {
+            if (a == null) throw new IllegalArgumentException("account is null");
+            throw notManaged("get secrets for", a);
+        }
+        public void setPassword(android.accounts.Account a, String password) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw notManaged("set secrets for", a);
+        }
+        public void clearPassword(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw notManaged("clear passwords for", a);
+        }
+        public void setUserData(android.accounts.Account a, String key, String value) {
+            if (key == null) throw new IllegalArgumentException("key is null");
+            if (a == null) throw new IllegalArgumentException("account is null");
+            throw notManaged("set user data for", a);
+        }
+        public String peekAuthToken(android.accounts.Account a, String type) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(type, "authTokenType cannot be null");
+            throw new SecurityException(String.format("uid %s cannot peek the authtokens associated with accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        public void setAuthToken(android.accounts.Account a, String type, String token) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(type, "authTokenType cannot be null");
+            throw new SecurityException(String.format("uid %s cannot set auth tokens associated with accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        /** no accounts, so no tokens to invalidate */
+        public void invalidateAuthToken(String type, String token) {
+            java.util.Objects.requireNonNull(type, "accountType cannot be null");
+            java.util.Objects.requireNonNull(token, "authToken cannot be null");
+        }
+        public String getPreviousName(android.accounts.Account a) { java.util.Objects.requireNonNull(a, "account cannot be null"); return null; }
+        public int getAccountVisibility(android.accounts.Account a, String pkg) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(pkg, "packageName cannot be null");
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) == android.os.Process.SYSTEM_UID) return android.accounts.AccountManager.VISIBILITY_UNDEFINED;
+            throw notManaged("get secrets for", a);
+        }
+        public boolean setAccountVisibility(android.accounts.Account a, String pkg, int v) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(pkg, "packageName cannot be null");
+            throw notManaged("get secrets for", a);
+        }
+        public java.util.Map getPackagesAndVisibilityForAccount(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) == android.os.Process.SYSTEM_UID) return new java.util.HashMap<>();
+            throw new SecurityException(String.format("uid %s cannot get secrets for account %s", Binder.getCallingUid(), a));
+        }
         public void registerAccountListener(String[] types, String op) {}
         public void unregisterAccountListener(String[] types, String op) {}
     }

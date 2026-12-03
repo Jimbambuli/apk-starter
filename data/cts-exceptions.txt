@@ -208,10 +208,9 @@ android.content.cts.ContextTest#testEnforceCallingOrSelfPermission_ipc
 android.content.cts.ContextTest#testEnforceCallingPermission_ipc
 android.content.cts.ContextTest#testCheckContentUriPermissionFull_withGrantsAndGeneralAccess
 
-[ContextTest: not built: the wallpaper service, startActivityAsUser, the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
+[ContextTest: not built: the wallpaper service, the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
 android.content.cts.ContextTest#testAccessWallpaper
 android.content.cts.ContextTest#testGetWallpaperDesiredMinimumHeightAndWidth
-android.content.cts.ContextTest#testStartActivityAsUser
 android.content.cts.ContextTest#testCreateAttributionContextFromParams
 android.content.cts.ContextTest#testBindAllowFreezeProhibited
 android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited
