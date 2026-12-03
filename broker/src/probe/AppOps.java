@@ -39,6 +39,7 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     public int checkPackage(int uid, String pkg) {
         int app = UserHandle.getAppId(uid);
         if (app == android.os.Process.ROOT_UID || app == android.os.Process.SYSTEM_UID) return AppOpsManager.MODE_ALLOWED;
+        if (app == android.os.Process.SHELL_UID) return "com.android.shell".equals(pkg) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
         Pm.Pkg k = Broker.pm.forUid(uid);
         return k != null && k.name.equals(pkg) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
     }
@@ -60,6 +61,8 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     /** AppOpsService: an op for a package that is not the uid's is ignored (verifyAndGetBypass). */
     int checked(int op, int uid, String pkg, boolean raw) {
         if (pkg != null && checkPackage(uid, pkg) != AppOpsManager.MODE_ALLOWED) return AppOpsManager.MODE_IGNORED;
+        // AccessCheckDelegate.checkOperation: an op of the shell's permissions lent to a test counts as the shell's
+        if (Instrument.Delegate.forOp(uid, op)) { uid = UserHandle.getUid(UserHandle.getUserId(uid), android.os.Process.SHELL_UID); pkg = "com.android.shell"; }
         if (restricted(op, pkg)) return AppOpsManager.MODE_IGNORED;
         return raw ? raw(op, uid, pkg) : eval(op, uid, pkg);
     }

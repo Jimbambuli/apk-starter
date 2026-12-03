@@ -120,8 +120,10 @@ final class SettingsStore extends ContentProvider {
                 throw new IllegalArgumentException("You cannot keep your settings in the secure settings.");
             return;
         }
-        throw new SecurityException("Permission denial, must have one of: ["
-                + (table.equals("config") ? android.Manifest.permission.WRITE_DEVICE_CONFIG : android.Manifest.permission.WRITE_SECURE_SETTINGS) + "]");
+        // SettingsProvider.enforceHasAtLeastOnePermission: through the permission checks (a test with the shell's permissions)
+        String p = table.equals("config") ? android.Manifest.permission.WRITE_DEVICE_CONFIG : android.Manifest.permission.WRITE_SECURE_SETTINGS;
+        if (Am.checkComponentPermission(p, Binder.getCallingPid(), uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        throw new SecurityException("Permission denial, must have one of: [" + p + "]");
     }
 
     void put(String table, int user, String name, String value) {
