@@ -86,6 +86,7 @@ public class Main extends Activity {
             case "shell": shell(); break;
             case "launcher": launcher(); break;
             case "pass": pass(); break;
+            case "account": account(); break;
             default: break;
         }
     }
@@ -147,6 +148,19 @@ public class Main extends Activity {
                 app.unbindService(rc); app.unbindService(rc2);
             } catch (Exception e) { log("pass: " + e); }
         }, "pass").start();
+    }
+    /** AccountManager (AccountManagerService): this app has no authenticator, so no types and no accounts it may see; the
+     *  password of an account of another type is not its to read (SecurityException). Off the main thread: blocking calls. */
+    void account() {
+        android.accounts.AccountManager am = android.accounts.AccountManager.get(this);
+        new Thread(() -> {
+            log("account types " + am.getAuthenticatorTypes().length + " accounts " + am.getAccounts().length);
+            String r;
+            try { am.getPassword(new android.accounts.Account("someone", "org.example.other")); r = "allowed"; }
+            catch (SecurityException e) { r = "SecurityException"; }
+            catch (RuntimeException e) { r = e.toString(); }
+            log("account password " + r);
+        }, "account").start();
     }
     static void hand(IBinder to, String tag, IBinder b) throws RemoteException {
         Parcel d = Parcel.obtain(to);
