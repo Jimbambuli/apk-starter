@@ -76,9 +76,50 @@ final class Services {
     }
 
     /** StorageManagerService: the primary emulated shared storage of user 0 (/storage/emulated/0, mounted), app
-     *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). Scoped storage (FUSE) is not
-     *  built: every app sees the whole shared storage. No other volumes. */
+     *  directories under it created by mkdirs as AOSP (path check KNOWN_APP_DIR_PATHS). No FUSE: scoped storage is the
+     *  sandbox's view (box.sh storage_view: an app sees its own directories, MediaProvider and ExternalStorageProvider all
+     *  of it, with the desktop's folders). No other volumes. */
     static final class Storage extends android.os.storage.IStorageManager.Stub {
+        /** StorageManagerService's H_VOLUME_BROADCAST when the volume is mounted: ACTION_MEDIA_MOUNTED to the holders of
+         *  WRITE_MEDIA_STORAGE (MediaProvider's MediaService scans the volume: files the desktop put into its folders).
+         *  The volume is there from the start here; the broadcast goes when MediaProvider is first used, once per
+         *  broker, so that the provider starts only on use. */
+        private static boolean mounted;
+        static void mountedOnce() {
+            synchronized (Storage.class) { if (mounted) return; mounted = true; }
+            android.os.storage.StorageVolume v = ((Storage) Broker.SERVICES.get("mount")).getVolumeList(0, "android", 0)[0];
+            BroadcastQueue.system(new android.content.Intent(android.content.Intent.ACTION_MEDIA_MOUNTED, android.net.Uri.fromFile(v.getDirectory()))
+                    .putExtra(android.os.storage.StorageVolume.EXTRA_STORAGE_VOLUME, v)
+                    .addFlags(android.content.Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND), false, Integer.MAX_VALUE,
+                    new String[] {android.Manifest.permission.WRITE_MEDIA_STORAGE}, null);
+            // StorageSessionController.notifyVolumeStateChanged: the ExternalStorageService of the media authority's
+            // package hears that the volume is mounted (ExternalStorageServiceImpl: attach and scan it); without its
+            // FUSE session, which is not started here
+            Thread t = new Thread(() -> {
+                try {
+                    android.content.Context c = D.systemContext();
+                    android.content.pm.ProviderInfo pi = Broker.pm.resolveContentProvider(android.provider.MediaStore.AUTHORITY, 0, 0);
+                    java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                    android.content.ServiceConnection sc = new android.content.ServiceConnection() {
+                        @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b) {
+                            try {
+                                android.service.storage.IExternalStorageService.Stub.asInterface(b).notifyVolumeStateChanged(v.getId(), v,
+                                        new android.os.RemoteCallback(r -> done.countDown()));
+                            } catch (RemoteException e) { D.log("broker: volume state to " + n + ": " + e); done.countDown(); }
+                        }
+                        @Override public void onServiceDisconnected(android.content.ComponentName n) {}
+                    };
+                    android.content.Intent i = new android.content.Intent(android.service.storage.ExternalStorageService.SERVICE_INTERFACE).setPackage(pi.packageName);
+                    java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newSingleThreadExecutor();   // the main thread runs no Looper (Midi.Ctx)
+                    if (c.bindService(i, android.content.Context.BIND_AUTO_CREATE, ex, sc)) {
+                        D.log("broker: volume " + v.getId() + " mounted: " + (done.await(60, java.util.concurrent.TimeUnit.SECONDS) ? "told" : "no answer from") + " " + pi.packageName);
+                        c.unbindService(sc); ex.shutdown();
+                    } else D.log("broker: no ExternalStorageService in " + pi.packageName);
+                } catch (Throwable e) { D.log("broker: volume state: " + e); }
+            }, "volume state");
+            t.setDaemon(true);
+            t.start();
+        }
         static final java.util.regex.Pattern KNOWN_APP_DIR_PATHS = java.util.regex.Pattern.compile(
                 "(?i)(^/storage/[^/]+/(?:([0-9]+)/)?Android/(?:data|media|obb|sandbox)/)([^/]+)(/.*)?");
         Storage() { super(Broker.ENF); }
@@ -98,10 +139,6 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        /** In a Flatpak the shared storage's real directory (box-flatpak.sh: WEGC_RUN/media/0; /storage/emulated/0 is a
-         *  symlink to it there, so canonical file paths leave /storage): the VolumeInfo path, from which
-         *  ExternalStorageProvider takes its roots (getPathForUser) and matches canonical paths (getMostSpecificRootForPath) */
-        static final String REAL = new java.io.File("/.flatpak-info").exists() ? System.getenv("WEGC_RUN") + "/media" : null;
         public android.os.storage.StorageVolume[] getVolumeList(int userId, String pkg, int flags) {
             return new android.os.storage.StorageVolume[] { new android.os.storage.StorageVolume("emulated;" + userId,
                     new java.io.File("/storage/emulated/" + userId), new java.io.File("/data/media/" + userId), "Internal shared storage",
@@ -115,7 +152,7 @@ final class Services {
             v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
                     | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
             v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
-            v.path = REAL != null ? REAL : "/storage/emulated"; v.internalPath = "/data/media";
+            v.path = "/storage/emulated"; v.internalPath = "/data/media";   // canonical in every sandbox (box.sh: WEGC_PATHS)
             return new android.os.storage.VolumeInfo[] {v};
         }
         /** StorageManagerService.enforceExternalStorageService: WRITE_MEDIA_STORAGE and the app of the "media" authority (MediaProvider). */
@@ -153,6 +190,14 @@ final class Services {
         public void notifyAppIoBlocked(String volumeUuid, int uid, int tid, int reason) { enforceExternalStorageService(); }
         public void notifyAppIoResumed(String volumeUuid, int uid, int tid, int reason) { enforceExternalStorageService(); }
         public boolean isAppIoBlocked(String volumeUuid, int uid, int tid, int reason) { return false; }
+        /** StorageManagerService.fixupAppDir (ContextImpl, when an app directory exists but is not writable): vold sets its
+         *  owner; here every file of the shared storage is the user's, so only the path check (errors are logged there too). */
+        public void fixupAppDir(String path) {
+            java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(path);
+            if (!m.matches()) D.log("broker: fixupAppDir: Path " + path + " is not a valid application-specific directory");
+        }
+        /** No storage checkpoints (vold, A/B updates). */
+        public boolean supportsCheckpoint() { return false; }
         /** Volumes never change state here: listeners are kept by nobody (no events to send). */
         public void registerListener(android.os.storage.IStorageEventListener l) {}
         public void unregisterListener(android.os.storage.IStorageEventListener l) {}

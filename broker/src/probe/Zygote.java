@@ -195,9 +195,11 @@ final class Zygote {
             } catch (java.io.IOException e) { D.log("broker: " + e); }
         });
     }
-    /** The compositor proxies of an app's processes: in the Flatpak a path that the portal can give to its sandbox. */
+    /** The compositor proxies of an app's processes: in the Flatpak in the app's data directory, which its sandbox has
+     *  anyway (box-flatpak.sh: each path the portal exposes costs a descriptor of the call, about 10 fit). */
     private static String wlDir(int uid) {
-        return FP ? System.getenv("WEGC_RUN") + "/wl/" + uid : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
+        Pm.Pkg k = FP ? Broker.pm.forUid(uid) : null;
+        return FP ? System.getenv("WEGC_RUN") + "/apps/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
     }
     private static void start(Z z, Pm.Pkg pkg) throws java.io.IOException {
         String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
@@ -214,6 +216,29 @@ final class Zygote {
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
         if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES) || Instrument.OF_OTHERS.contains(pkg.name)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
+        // the whole shared storage only for apps that have it on Android without FUSE's checks (WRITE_MEDIA_STORAGE:
+        // MediaProvider, ExternalStorageProvider; MANAGE_EXTERNAL_STORAGE: "all files access", its app op allowed (the
+        // shell may: appops set); every other one sees its
+        // own directories (box.sh storage_view), the rest through MediaStore and the file picker
+        if (pkg.granted.contains(android.Manifest.permission.WRITE_MEDIA_STORAGE) || pkg.granted.contains(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE)
+                || pkg.p.requestedPermissions.contains(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) && Broker.appOps != null && Broker.appOps.checkOperationRaw(android.app.AppOpsManager.OP_MANAGE_EXTERNAL_STORAGE, pkg.uid, pkg.name, null) == android.app.AppOpsManager.MODE_ALLOWED) {
+            pb.environment().put("WEGC_STORAGE", "full");
+            D.log("broker: " + pkg.name + " sees the whole shared storage");
+        } else if (pkg.p.applicationInfo.targetSdkVersion <= 29 && pkg.p.applicationInfo.hasRequestedLegacyExternalStorage()
+                && pkg.granted.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE)) {
+            // legacy storage (target SDK 29 or lower with requestLegacyExternalStorage, OP_LEGACY_STORAGE): all of it, to
+            // write only with WRITE_EXTERNAL_STORAGE
+            pb.environment().put("WEGC_STORAGE", pkg.granted.contains(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ? "full" : "read");
+            D.log("broker: " + pkg.name + " has legacy storage (" + pb.environment().get("WEGC_STORAGE") + ")");
+        } else pb.environment().remove("WEGC_STORAGE");
+        // media files by path, read only, as FUSE gives them to holders of READ_MEDIA_* (and of READ_EXTERNAL_STORAGE up
+        // to target SDK 32): their folders (box.sh storage_view); decided at the zygote's start
+        boolean legacy = pkg.granted.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE) && pkg.p.applicationInfo.targetSdkVersion <= 32;
+        StringBuilder media = new StringBuilder();
+        if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_IMAGES)) media.append("images ");
+        if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_VIDEO)) media.append("video ");
+        if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_AUDIO)) media.append("audio ");
+        if (media.length() > 0) pb.environment().put("WEGC_MEDIA", media.toString().trim()); else pb.environment().remove("WEGC_MEDIA");
         // the Android version it sees (AppConfig)
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
         if (sdk != null) pb.environment().put("WEGC_SDK", sdk); else pb.environment().remove("WEGC_SDK");

@@ -8,7 +8,7 @@
 #   env WEGC_HZ=120000: the refresh rate of the desktop's output, in mHz (a custom mode).
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
-#   env WEGC_EXTRA: another installed app (below).
+#   env WEGC_EXTRA: another installed app (below). WEGC_USER_DIRS: a user-dirs.dirs for the test's HOME (the desktop's folders).
 #   env WEGC_GUI_HELPER: command run beside the broker on the session bus (a fake desktop service; output helper.log).
 #   env WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
@@ -23,6 +23,7 @@ if [ "$WEGC_KEEP" = 1 ]; then CLEAR="$RUN/xdg $RUN/reg $WEGC_RUN/sock $WEGC_OUT"
 for d in $CLEAR; do [ -d $d ] && weg $d > /dev/null; done
 [ "$WEGC_KEEP" = 1 ] && rm -f $WEGC_RUN/apps/*.log   # the logs of this run only (the apps' data stays)
 mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
+[ -n "$WEGC_USER_DIRS" ] && cp $WEGC_USER_DIRS $RUN/home/.config/user-dirs.dirs   # the desktop's folders of a test (box.sh link_xdg)
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk
 echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf

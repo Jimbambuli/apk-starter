@@ -52,8 +52,8 @@ build() {
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
   # getuid() of isolated processes, of all in a Flatpak; setpriority() of apps (thread priority over the broker)
-  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c $R/broker/jni/wegcprio.c
-  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c -lpthread   # ... of the broker (rtkit/portal)
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcuid.so $R/broker/jni/wegcuid.c $R/broker/jni/wegcprio.c $R/broker/jni/wegcpath.c -ldl
+  cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c $R/broker/jni/wegcpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (wegcpath.c)
   cc -O2 -Wall -shared -fPIC -I$JDK/include -I$JDK/include/linux -o $OUT/libdrmframework_jni.so $R/broker/jni/drm_jni.c   # DrmManagerClient: a device without DRM plug-ins
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
   # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio

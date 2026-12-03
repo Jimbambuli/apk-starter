@@ -24,7 +24,7 @@
 #   ART's native bridge (native/nbshim.c); Digitalis at its fixed paths /system/lib64, /system/bin, /system/etc/ld.config.arm64.txt
 # Inside a Flatpak (/.flatpak-info) the same roles run without bwrap: box-flatpak.sh (sourced below) puts each app into a
 #   portal sub-sandbox; the tree is at /app/wegc, run data in the app's data dir by default
-set -e
+set -e; [ -n "$WEGC_BOX_TRACE" ] && set -x   # WEGC_BOX_TRACE=1: every role traced into its log (debugging)
 role=$1; shift; IN= FP= ARGS=("$@") FDS=()
 if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   export WEGC_A=${WEGC_A:-$W/art} WEGC_S=${WEGC_S:-$W/system} WEGC_B=${WEGC_B:-$W/broker} WEGC_J=${WEGC_J:-$W/java}
@@ -46,6 +46,73 @@ BCP=$(printf %s: $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastl
 FW=/system/framework/framework.jar:/system/framework/ext.jar$XCP; CP=
 ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PD=()
 WV=com.android.webview   # the WebView provider (system package, visible to every app)
+# The shared storage (Android's /storage/emulated/0, StorageManager "mount"): STORE, a directory of the run data (natively
+# $R/storage, in a Flatpak $R/media/0). In it the desktop's folders as 0.9.5 had them (user-dirs.dirs): Download read and
+# written, Pictures, Music, Movies read only, as symlinks the broker makes. A sandbox shows STORE and those folders at their
+# own paths (bwrap natively, the portal in a Flatpak: neither can show a folder elsewhere there) and /storage/emulated/0
+# as a symlink to STORE; WEGC_PATHS (jni/wegcpath.c, LD_PRELOAD) makes the symlinks look like the mount points they are on
+# Android (MediaProvider takes only paths under /storage, ExternalStorageProvider compares canonical paths).
+# Who sees what, as with scoped storage: the shell and apps holding WRITE_MEDIA_STORAGE or MANAGE_EXTERNAL_STORAGE
+# (WEGC_STORAGE=full from the broker: MediaProvider, ExternalStorageProvider) all of it; any other app only its own
+# Android/data, Android/media and Android/obb directory (the rest through MediaStore and the file picker), in a skeleton
+# it cannot write to.
+STORE=$R/storage; [ -n "$FP" ] && STORE=$R/media/0
+store_map() {   # the desktop folders STORE has (symlinks the broker made): SM_RW, SM_RO, WEGC_PATHS
+  local a t; SM_RW=() SM_RO=(); WEGC_PATHS="/storage/emulated/0=$STORE"
+  for a in Download Pictures Music Movies; do
+    [ -L $STORE/$a ] && t=$(readlink $STORE/$a) && [ -d "$t" ] || continue
+    if [ $a = Download ]; then SM_RW+=("$t"); else SM_RO+=("$t"); fi
+    WEGC_PATHS="$WEGC_PATHS:/storage/emulated/0/$a=$t"
+  done
+  export WEGC_PATHS
+}
+store_map
+# (broker) STORE/NAME -> the desktop's folder of user-dirs.dirs; none for one that is unset, the home directory or not
+# there (in a Flatpak: not shared), nor where STORE/NAME is a folder with files in it (kept as it is)
+link_xdg() {
+  local f=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs x a n d
+  [ -f "$f" ] || f=$HOME/.config/user-dirs.dirs
+  mkdir -p $STORE
+  for x in Download:DOWNLOAD Pictures:PICTURES Music:MUSIC Movies:VIDEOS; do
+    a=${x%:*} n=${x#*:}
+    d=$(sed -n "s/^XDG_${n}_DIR=\"\(.*\)\"$/\1/p" "$f" 2>/dev/null | tail -1); d=${d/\$HOME/$HOME}
+    if [ -n "$d" ] && [ "$d" != "$HOME" ] && [ "${d#*:}" = "$d" ] && [ -d "$d" ]; then
+      [ -d $STORE/$a ] && [ ! -L $STORE/$a ] && { rmdir $STORE/$a 2> /dev/null || true; }
+      [ -e $STORE/$a ] && [ ! -L $STORE/$a ] || ln -sfn "$d" $STORE/$a
+    elif [ -L $STORE/$a ]; then rm -f $STORE/$a; fi
+  done
+  store_map
+}
+# the bwrap arguments (natively) of a sandbox's view of the shared storage: full, or own PACKAGE
+storage_view() {
+  local d t; SV=()
+  if [ $1 = full ] || [ $1 = read ]; then   # read: legacy storage without WRITE_EXTERNAL_STORAGE
+    t=--bind; [ $1 = read ] && t=--ro-bind
+    SV+=($t $STORE $STORE); for d in "${SM_RW[@]}"; do SV+=($t "$d" "$d"); done; for d in "${SM_RO[@]}"; do SV+=(--ro-bind "$d" "$d"); done
+  else
+    own_dirs $2; SV+=(--perms 0555 --dir $STORE --perms 0555 --dir $STORE/Android)
+    for d in data media obb; do SV+=(--perms 0555 --dir $STORE/Android/$d); done
+    for d in "${OWN[@]}"; do SV+=(--bind $d $d); done
+    WEGC_PATHS="/storage/emulated/0=$STORE"   # the desktop's folders only as far as below
+    # media folders, read only, for READ_MEDIA_* (WEGC_MEDIA from the broker); a desktop folder at its own path
+    media_folders; for d in "${MF[@]}"; do
+      if [ -L $STORE/$d ]; then t=$(readlink $STORE/$d); SV+=(--ro-bind "$t" "$t" --symlink "$t" $STORE/$d); WEGC_PATHS="$WEGC_PATHS:/storage/emulated/0/$d=$t"
+      else mkdir -p $STORE/$d; SV+=(--ro-bind $STORE/$d $STORE/$d); fi
+    done
+  fi
+  SV+=(--symlink $STORE /storage/emulated/0 --setenv WEGC_PATHS "$WEGC_PATHS")
+}
+# an app's own directories in the shared storage (made before its sandbox shows them)
+own_dirs() { local s; OWN=(); for s in data media obb; do mkdir -p $STORE/Android/$s/$1; OWN+=($STORE/Android/$s/$1); done; }
+# the media folders an app reads by path (WEGC_MEDIA: images DCIM, Pictures; video DCIM, Movies; audio Music)
+media_folders() {
+  MF=(); local m=" $WEGC_MEDIA "
+  [[ $m = *" images "* || $m = *" video "* ]] && MF+=(DCIM)
+  [[ $m = *" images "* ]] && MF+=(Pictures)
+  [[ $m = *" video "* ]] && MF+=(Movies)
+  [[ $m = *" audio "* ]] && MF+=(Music)
+  true
+}
 if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$WEGC_J" ]; then
   gui=(--ro-bind $WEGC_J $WEGC_J --ro-bind $WEGC_N $WEGC_N)
   [ "$WEGC_HWUI_RENDERER" = skiagl ] && gui+=(--dev-bind /dev/dri /dev/dri --ro-bind ${WEGC_REALSYS:-/sys} /sys)
@@ -124,7 +191,9 @@ DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_RO
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/sock $R/shell $R/apps $R/storage $DX
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
-    ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --bind $R/storage /storage/emulated/0)
+    ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
+    # the shared storage with the desktop's folders (above); the apps' sandboxes are made in here: the folders too
+    link_xdg; ex+=(--setenv WEGC_PATHS "$WEGC_PATHS"); for x in "${SM_RW[@]}"; do ex+=(--bind "$x" "$x"); done; for x in "${SM_RO[@]}"; do ex+=(--ro-bind "$x" "$x"); done
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
     # the desktop's autostart directory (probe.Autostart), likewise
@@ -158,14 +227,14 @@ case $role in
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
     GCP=;;
-  am) gui=(); GCP=; mkdir -p $R/shell $R/storage
+  am) gui=(); GCP=; mkdir -p $R/shell $STORE; storage_view full
     ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --symlink /data/broker.sock /run/wegc/broker.sock
-        --bind $R/storage /storage/emulated/0)   # the socket may come later (D.await); the shared storage, as the shell has it on Android
+        "${SV[@]}")   # the socket may come later (D.await); the shared storage, as the shell has it on Android
     args=(am "$@");;
-  zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
+  zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de; storage_view ${WEGC_STORAGE:-own} $pkg
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/wegc/broker.sock
-        --bind $R/storage /storage/emulated/0)   # shared storage (StorageManager "mount"), all apps
+        "${SV[@]}")   # the shared storage: all of it or the own directories (above)
     # apps that see every package (the broker sets WEGC_ALL_APKS for QUERY_ALL_PACKAGES): all installed APKs read-only
     [ -n "$WEGC_ALL_APKS" ] && ex+=(--ro-bind $WEGC_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
