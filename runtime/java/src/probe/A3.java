@@ -182,10 +182,14 @@ public final class A3 {
     static Object unknown(String service, java.lang.reflect.Method m) {
         String what = service + "." + m.getName();
         if (StandInDefaults.OK.contains(what)) return defaults(m.getReturnType());
-        if (SEEN.add("unimpl/" + what)) log("UNIMPLEMENTED " + what);
-        // the stand-ins of the headless probe (A3.services: every service) keep answering the default
+        // the stand-ins of the headless probe (A3.services: every service, the broker's are not there) keep answering the
+        // default: not a gap of the app-local stand-ins, so not logged as UNIMPLEMENTED (bau's check counts those)
         String base = service.contains("/") ? service.substring(0, service.indexOf('/')) : service;
-        if (!AppUi.LOCAL.contains(base) && !base.equals("session")) return defaults(m.getReturnType());
+        if (!AppUi.LOCAL.contains(base) && !base.equals("session")) {
+            if (SEEN.add("default/" + what)) log("IPC " + what + " (headless probe: default)");
+            return defaults(m.getReturnType());
+        }
+        if (SEEN.add("unimpl/" + what)) log("UNIMPLEMENTED " + what);
         throw new UnsupportedOperationException("wegc: " + what + " not implemented");
     }
 

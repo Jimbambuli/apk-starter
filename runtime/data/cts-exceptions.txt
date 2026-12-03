@@ -205,3 +205,6 @@ android.content.cts.ContextTest#testStartActivityAsUser
 android.content.cts.ContextTest#testCreateAttributionContextFromParams
 android.content.cts.ContextTest#testBindAllowFreezeProhibited
 android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited
+
+[thread priority: a niceness below what the desktop allows a process (RLIMIT_NICE 0; Android: 40) comes from rtkit or the Realtime portal, never below their MinNiceLevel (rtkit: -15); without them or on their refusal the nearest allowed niceness, reported as success (exception, broker/jni/prio.c): THREAD_PRIORITY_AUDIO (-16) and -20 are not reached]
+android.os.cts.ProcessTest#testMiscMethods

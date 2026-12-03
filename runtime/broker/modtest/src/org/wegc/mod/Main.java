@@ -82,6 +82,7 @@ public class Main extends Activity {
             case "alarm": alarm(40000); break;
             case "job": Job.set(this); break;
             case "finish": new Handler().postDelayed(this::finish, 500); break;
+            case "prio": case "prio100": new Thread(() -> prio(c.equals("prio") ? 10 : 100), "prio").start(); break;
             default: break;
         }
     }
@@ -128,6 +129,47 @@ public class Main extends Activity {
             for (Thread x : t) x.join();
             log("sm race objects " + s.size());
         } catch (Exception e) { log("sm: " + e); }
+    }
+
+    /**
+     * Thread priority (broker/jni/wegcprio.c, probe.Priority): lowering is the kernel's; raising (asked of the broker:
+     * rtkit, else the nearest allowed niceness) succeeds; n raises timed (850 ms apart: below rtkit's rate limit of 25 per
+     * 20 s); 50 HandlerThreads at once from a thread with niceness 19 all run; a thread of another process is refused.
+     */
+    static void prio(int n) {
+        int tid = Process.myTid();
+        try {
+            Process.setThreadPriority(19);
+            log("prio lower " + Process.getThreadPriority(tid));
+            Process.setThreadPriority(0);
+            log("prio raise ok 19 -> " + Process.getThreadPriority(tid));
+            long[] t = new long[n];
+            java.util.Map<Integer, Integer> got = new java.util.TreeMap<>();
+            for (int i = 0; i < n; i++) {
+                Process.setThreadPriority(19);
+                SystemClock.sleep(850);
+                long t0 = System.nanoTime();
+                Process.setThreadPriority(-4);
+                t[i] = (System.nanoTime() - t0) / 1000;
+                got.merge(Process.getThreadPriority(tid), 1, Integer::sum);
+            }
+            java.util.Arrays.sort(t);
+            log("prio timed " + n + " raises 19 -> -4: median " + t[n / 2] + " us min " + t[0] + " us max " + t[n - 1] + " us niceness " + got);
+            Process.setThreadPriority(19);
+            android.os.HandlerThread[] h = new android.os.HandlerThread[50];
+            for (int i = 0; i < h.length; i++) (h[i] = new android.os.HandlerThread("burst" + i)).start();
+            java.util.Map<Integer, Integer> burst = new java.util.TreeMap<>();
+            int running = 0;
+            for (android.os.HandlerThread x : h) {
+                if (x.getLooper() != null) running++;
+                burst.merge(Process.getThreadPriority(x.getThreadId()), 1, Integer::sum);
+                x.quitSafely();
+            }
+            log("prio burst " + running + " of " + h.length + " running, niceness " + burst);
+        } catch (RuntimeException e) { log("prio FAILED " + e); }
+        try { Process.setThreadPriority(1, -4); log("prio other process set"); }
+        catch (RuntimeException e) { log("prio other process " + e.getClass().getSimpleName()); }
+        log("prio done");
     }
 
     void net() {

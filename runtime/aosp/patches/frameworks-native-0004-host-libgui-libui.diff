@@ -1,5 +1,5 @@
 diff --git a/libs/gui/Android.bp b/libs/gui/Android.bp
-index bf89825..09f4fb4 100644
+index bf898253d..fad08e321 100644
 --- a/libs/gui/Android.bp
 +++ b/libs/gui/Android.bp
 @@ -62,6 +62,7 @@ cc_aconfig_library {
@@ -18,89 +18,8 @@ index bf89825..09f4fb4 100644
  
      shared_libs: [
          "libbinder",
-@@ -573,3 +575,80 @@ cc_library_static {
- }
- 
- subdirs = ["tests"]
-+
-+// Weg C: libgui on the host: the buffer queue, display events and the compositor's AIDL interfaces; the compositor itself is
-+// vendor/weg-c/composer
-+cc_defaults {
-+    name: "libgui_host_defaults",
-+    defaults: ["android.hardware.graphics.common-ndk_static"],
-+    cflags: [
-+        "-DDEBUG_ONLY_CODE=0",
-+        "-D__INTRODUCED_IN(x)=",
-+        "-Wno-enum-compare",
-+        "-Wno-unused-parameter",
-+    ],
-+    header_libs: [
-+        "gl_headers",
-+        "jni_headers",
-+        "libgui_headers",
-+        "libnativedisplay_headers",
-+        "libnativehelper_header_only",
-+    ],
-+    include_dirs: [
-+        "frameworks/native/include",
-+        "frameworks/native/libs/nativedisplay/include-private",
-+    ],
-+    shared_libs: ["libwegc_gl"],
-+    static_libs: [
-+        "android.hardware.graphics.bufferqueue@1.0",
-+        "android.hardware.graphics.bufferqueue@2.0",
-+        "android.hardware.graphics.common@1.2",
-+        "android.hidl.token@1.0-utils",
-+        "libLibGuiProperties",
-+        "libbase",
-+        "libbinder",
-+        "libbinderthreadstateutils",
-+        "libcutils",
-+        "libgui_window_info_static",
-+        "libguiflags",
-+        "libhidlbase",
-+        "liblog",
-+        "libnativewindow",
-+        "libsurfaceflingerflags",
-+        "libsync",
-+        "libui",
-+        "libutils",
-+    ],
-+    export_header_lib_headers: [
-+        "gl_headers",
-+        "libgui_headers",
-+        "libnativedisplay_headers",
-+    ],
-+    export_static_lib_headers: [
-+        "android.hardware.graphics.bufferqueue@1.0",
-+        "android.hardware.graphics.bufferqueue@2.0",
-+        "android.hardware.graphics.common@1.2",
-+        "android.hidl.token@1.0-utils",
-+        "libguiflags",
-+        "libgui_window_info_static",
-+        "libnativewindow",
-+        "libui",
-+    ],
-+    stl: "libc++_static",
-+}
-+
-+cc_library_host_static {
-+    name: "libgui_host",
-+    defaults: ["libgui_host_defaults"],
-+    srcs: [
-+        ":libgui-sources",
-+        ":libnativedisplay_choreographer_srcs",
-+        ":libnativedisplay_surfacetexture_srcs",
-+    ],
-+    cflags: ["-include wegc_host_libc.h", "-DWEGC_HOST_COMPOSER"],
-+    header_libs: ["libwegc_wl_headers"],
-+    aidl: {
-+        export_aidl_headers: true,
-+        libs: ["libgui_aidl"],
-+    },
-+}
 diff --git a/libs/gui/SurfaceComposerClient.cpp b/libs/gui/SurfaceComposerClient.cpp
-index 8546b0c..fce81b2 100644
+index 8546b0c36..fce81b28a 100644
 --- a/libs/gui/SurfaceComposerClient.cpp
 +++ b/libs/gui/SurfaceComposerClient.cpp
 @@ -71,6 +71,9 @@
@@ -138,7 +57,7 @@ index 8546b0c..fce81b2 100644
          return false; // fatal error or permission problem
      }
 diff --git a/libs/gui/sysprop/Android.bp b/libs/gui/sysprop/Android.bp
-index 386767b..323e462 100644
+index 386767ba9..323e46233 100644
 --- a/libs/gui/sysprop/Android.bp
 +++ b/libs/gui/sysprop/Android.bp
 @@ -10,6 +10,7 @@ package {
@@ -150,7 +69,7 @@ index 386767b..323e462 100644
      api_packages: ["android.sysprop"],
      property_owner: "Platform",
 diff --git a/libs/nativedisplay/Android.bp b/libs/nativedisplay/Android.bp
-index 03f4f39..8ceb598 100644
+index 03f4f399d..8ceb59881 100644
 --- a/libs/nativedisplay/Android.bp
 +++ b/libs/nativedisplay/Android.bp
 @@ -90,3 +90,23 @@ cc_library_shared {
@@ -178,7 +97,7 @@ index 03f4f39..8ceb598 100644
 +    ],
 +}
 diff --git a/libs/nativewindow/Android.bp b/libs/nativewindow/Android.bp
-index a8a86ba..8a36c2f 100644
+index a8a86ba1a..8a36c2f4f 100644
 --- a/libs/nativewindow/Android.bp
 +++ b/libs/nativewindow/Android.bp
 @@ -71,6 +71,7 @@ ndk_library {
@@ -208,7 +127,7 @@ index a8a86ba..8a36c2f 100644
  
  subdirs = ["tests"]
 diff --git a/libs/ui/Android.bp b/libs/ui/Android.bp
-index cb2e232..e87aec8 100644
+index cb2e23297..8f9a58ccb 100644
 --- a/libs/ui/Android.bp
 +++ b/libs/ui/Android.bp
 @@ -102,9 +102,10 @@ cc_library_static {
@@ -231,7 +150,7 @@ index cb2e232..e87aec8 100644
      ],
  
      export_shared_lib_headers: [
-@@ -197,6 +197,16 @@ cc_library_shared {
+@@ -197,6 +197,24 @@ cc_library_shared {
  
      // bufferhub is not used when building libgui for vendors
      target: {
@@ -239,7 +158,15 @@ index cb2e232..e87aec8 100644
 +            shared_libs: ["libvndksupport"],
 +        },
 +        host: {
-+            cflags: ["-D__ANDROID_API_V__=35", "-D__INTRODUCED_IN(x)="],
++            cflags: [
++                "-D__ANDROID_API_V__=35",
++                "-D__INTRODUCED_IN(x)=",
++                // Gralloc5.cpp finds IAllocator and the mapper through the service manager, which the host has not: the
++                // hooks of vendor/weg-c/gralloc answer as it would for the allocator and mapper in this process
++                "-DAServiceManager_isDeclared=wegc_gralloc_isDeclared",
++                "-DAServiceManager_waitForService=wegc_gralloc_waitForService",
++                "-DAServiceManager_openDeclaredPassthroughHal=wegc_gralloc_openPassthroughHal",
++            ],
 +            include_dirs: ["system/core/libvndksupport/include"],
 +        },
 +        darwin: {
@@ -248,7 +175,7 @@ index cb2e232..e87aec8 100644
          vendor: {
              cflags: ["-DLIBUI_IN_VNDK"],
              exclude_srcs: [
-@@ -243,6 +253,7 @@ cc_library_shared {
+@@ -243,6 +261,7 @@ cc_library_shared {
  
  cc_library_headers {
      name: "libui_headers",
@@ -256,51 +183,8 @@ index cb2e232..e87aec8 100644
      export_include_dirs: ["include"],
      vendor_available: true,
      target: {
-diff --git a/libs/ui/Gralloc5.cpp b/libs/ui/Gralloc5.cpp
-index cf64711..b77b115 100644
---- a/libs/ui/Gralloc5.cpp
-+++ b/libs/ui/Gralloc5.cpp
-@@ -62,6 +62,14 @@ struct Gralloc5 {
-     AIMapper *mapper = nullptr;
- };
- 
-+#ifndef __ANDROID__ // Weg C: vendor/weg-c/gralloc, in this process
-+std::shared_ptr<IAllocator> wegc_allocator();
-+AIMapper_Error wegc_mapper(AIMapper** out);
-+
-+static std::shared_ptr<IAllocator> waitForAllocator() {
-+    return wegc_allocator();
-+}
-+#else
- static std::shared_ptr<IAllocator> waitForAllocator() {
-     if (__builtin_available(android 31, *)) {
-         if (!AServiceManager_isDeclared(kIAllocatorServiceName.c_str())) {
-@@ -115,17 +123,23 @@ static void *loadIMapperLibrary() {
-     return imapperLibrary;
- }
- 
-+#endif
-+
- static const Gralloc5 &getInstance() {
-     static Gralloc5 instance = []() {
-         auto allocator = waitForAllocator();
-         if (!allocator) {
-             return Gralloc5{};
-         }
-+#ifdef __ANDROID__
-         void *so = loadIMapperLibrary();
-         if (!so) {
-             return Gralloc5{};
-         }
-         auto loadIMapper = (AIMapper_loadIMapperFn)dlsym(so, "AIMapper_loadIMapper");
-+#else
-+        AIMapper_loadIMapperFn loadIMapper = wegc_mapper;
-+#endif
-         AIMapper *mapper = nullptr;
-         AIMapper_Error error = loadIMapper(&mapper);
-         if (error != AIMAPPER_ERROR_NONE) {
 diff --git a/services/surfaceflinger/Android.bp b/services/surfaceflinger/Android.bp
-index ece1033..dd2e769 100644
+index ece10331a..dd2e769b2 100644
 --- a/services/surfaceflinger/Android.bp
 +++ b/services/surfaceflinger/Android.bp
 @@ -23,6 +23,7 @@ cc_aconfig_library {
@@ -312,7 +196,7 @@ index ece1033..dd2e769 100644
  
  cc_defaults {
 diff --git a/services/surfaceflinger/sysprop/Android.bp b/services/surfaceflinger/sysprop/Android.bp
-index 4ea00cc..21ac91d 100644
+index 4ea00ccc9..21ac91d57 100644
 --- a/services/surfaceflinger/sysprop/Android.bp
 +++ b/services/surfaceflinger/sysprop/Android.bp
 @@ -10,6 +10,7 @@ package {

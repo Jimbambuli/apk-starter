@@ -1,12 +1,12 @@
 frameworks/base frameworks-base-0001-host-art-critical-native.diff
 frameworks/base frameworks-base-0002-hwui-host-gpu.diff
-frameworks/base frameworks-base-0003-nativehelper-jvm-art-filedescriptor.diff
 frameworks/base frameworks-base-0004-hwui-host-rt-frame-callbacks.diff
 frameworks/base frameworks-base-0005-proxies-parcel-obtain-binder.diff
 frameworks/base frameworks-base-0006-host-gles-jni.diff
 frameworks/base frameworks-base-0007-webview-functor-host-gpu.diff
 frameworks/base frameworks-base-0008-host-ndk-libgui-cpu-draw.diff
 frameworks/base frameworks-base-0009-parcel-marshall-rpc-without-objects.diff
+frameworks/base frameworks-base-0010-hwui-host-cpu-hardware-bitmap-readback.diff
 frameworks/native frameworks-native-0001-rpc-binder.diff
 frameworks/native frameworks-native-0002-inputreader-wegc-host.diff
 frameworks/native frameworks-native-0003-host-thermal-srcs.diff
@@ -14,7 +14,6 @@ frameworks/native frameworks-native-0004-host-libgui-libui.diff
 frameworks/native frameworks-native-0005-host-libsensor.diff
 external/skia external-skia-0001-host-ganesh-gl-ahardwarebuffer-rgba.diff
 art art-0001-host-i18n-data-unchanged.diff
-art art-0002-thread-niceness-within-rlimit.diff
 art art-0003-host-native-bridge-registernatives.diff
 art art-0004-host-zygote-no-boot-classpath-verification.diff
 art art-0005-host-zygote-jit-cache-sealed.diff

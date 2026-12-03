@@ -15,4 +15,9 @@ final class Rpc {
     static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
+    /** The pid in this process' pid namespace of the caller with uid and Binder.getCallingPid() pid (its own namespace's), 0 if unknown. */
+    static native int outerPid(int uid, int pid);
+    /** Thread priority (Priority): thread tid of process pid (both as seen here) to niceness prio; what happened, "error ..."
+     *  (no such thread), or null (jni/prio.c not preloaded). */
+    static native String raise(int pid, int tid, int prio);
 }

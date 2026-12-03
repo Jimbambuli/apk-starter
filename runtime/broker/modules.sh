@@ -7,10 +7,11 @@
 #           nothing; a command of apk-starter alone: the broker ends after it
 #   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
+#   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -189,6 +190,23 @@ IN
   chk "stop ends it until the next start, the entry stays" "grep -qx 'stopped: runs no entry 1' $D/out.txt"
   chk "with the session: it starts and stays" "grep -qx 'boot: runs yes' $D/out.txt"
   chk "off: the entry goes, it ends after 10 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after ([89]|1[0-4]) s' $D/out.txt"
+}
+
+# thread priority (jni/wegcprio.c, jni/prio.c, probe.Priority) at niceness 19: org.wegc.mod's prio command (PRIO_N=100:
+# 100 timed raises); system bus: the fake NetworkManager's (no rtkit), PRIO_SYSTEM_BUS: another (a machine's rtkit)
+prio() {
+  run prio <<'IN'
+[ -n "$PRIO_SYSTEM_BUS" ] && export WEGC_SYSTEM_BUS=$PRIO_SYSTEM_BUS
+start broker
+am prio$PRIO_N; has 150 'MOD prio done' $L
+IN
+  local L=$O/prio/run/apps/$P.log BL=$O/prio/broker.log
+  chk "thread priority: lowering is the kernel's" "grep -q 'MOD prio lower 19' $L"
+  chk "... raising succeeds (rtkit, else the nearest allowed niceness)" "grep -q 'MOD prio raise ok' $L"
+  chk "... the broker asked for that thread" "grep -q 'broker: thread priority of uid 10140 pid [0-9]* tid [0-9]* to 0: -\?[0-9]* ' $BL"
+  chk "... the broker's own threads" "grep -q 'broker: thread priority of its thread' $BL"
+  chk "... 50 HandlerThreads at once from niceness 19 all run" "grep -q 'MOD prio burst 50 of 50 running' $L"
+  chk "... a thread of another process: SecurityException" "grep -q 'MOD prio other process SecurityException' $L"
 }
 
 for p in $PARTS; do $p & done; wait
