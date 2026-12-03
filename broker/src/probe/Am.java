@@ -404,7 +404,7 @@ final class Am {
                     return own;
                 }
                 android.app.ContentProviderHolder h = published(pi);
-                if (h != null && android.provider.MediaStore.AUTHORITY.equals(auth)) Services.Storage.mountedOnce();   // its volume scan
+                if (h != null && android.provider.MediaStore.AUTHORITY.equals(auth)) { Services.Storage.mountedOnce(); Services.Storage.awaitMountScan(uid, pi.packageName); }   // its volume scan
                 if (h == null) { D.log("broker: provider " + auth + " not published in time"); return null; }
                 android.app.ContentProviderHolder r = new android.app.ContentProviderHolder(pi);
                 r.provider = h.provider;

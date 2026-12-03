@@ -49,8 +49,10 @@ public class Main extends Activity {
                 else if (c.equals("pick")) runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain"), 1));
                 else if (c.equals("create")) runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, "created.txt"), 2));
                 else if (c.equals("reopen")) reopen();
+                else if (c.startsWith("dl:")) download(Uri.parse(c.substring(3)));
+                else if (c.startsWith("dlprobe:")) dlProbe(Uri.parse(c.substring(8)));
                 else if (c.startsWith("next:")) {
-                    String rest = String.join(",", java.util.Arrays.copyOfRange(cs, i + 1, cs.length)).replace("@URI", String.valueOf(lastImage));
+                    String rest = String.join(",", java.util.Arrays.copyOfRange(cs, i + 1, cs.length)).replace("@URI", String.valueOf(lastImage)).replace("@DL", String.valueOf(lastDownload));
                     startActivity(new Intent().setClassName(c.substring(5), Main.class.getName()).putExtra("url", rest).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     log("next " + c.substring(5));
                     break;
@@ -60,7 +62,7 @@ public class Main extends Activity {
         log("done " + getPackageName());
     }
 
-    static Uri lastImage;
+    static Uri lastImage, lastDownload;
 
     /** An own picture (DCIM/WegcFiles) and an own download, as an app on Android 10+ saves them (IS_PENDING). */
     void own() throws Exception {
@@ -140,6 +142,41 @@ public class Main extends Activity {
         String s;
         try (java.io.InputStream in = getContentResolver().openInputStream(u)) { s = new String(in.readAllBytes()).replace("\n", "|"); }
         log("reopen kept " + kept + " read " + s);
+    }
+    /** DownloadManager: SRC into the public Download folder with a notification when done; waits for
+     *  ACTION_DOWNLOAD_COMPLETE, then the row (content://downloads/my_downloads) and the file as the app gets them. */
+    void download(Uri src) throws Exception {
+        android.app.DownloadManager dm = getSystemService(android.app.DownloadManager.class);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        long[] got = {-1};
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) { got[0] = i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1); done.countDown(); }
+        }, new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED);
+        long id = dm.enqueue(new android.app.DownloadManager.Request(src).setTitle("wegc-dl.txt")
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, "wegc-dl.txt")
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED));
+        log("dl enqueue " + id);
+        log("dl complete broadcast " + (done.await(60, java.util.concurrent.TimeUnit.SECONDS) ? got[0] : "none"));
+        try (Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id))) {
+            if (c != null && c.moveToFirst())
+                log("dl row status " + c.getInt(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                        + " bytes " + c.getLong(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        + " local " + c.getString(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI)));
+            else log("dl row none");
+        }
+        lastDownload = dm.getUriForDownloadedFile(id);
+        String s;
+        try (ParcelFileDescriptor p = dm.openDownloadedFile(id); java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(p)) {
+            s = new String(in.readAllBytes()).trim();
+        }
+        log("dl file " + lastDownload + " type " + dm.getMimeTypeForDownloadedFile(id) + " read " + s);
+    }
+    /** Another app's download (content://downloads/...): not visible, not readable. */
+    void dlProbe(Uri u) {
+        try (Cursor c = getContentResolver().query(u, null, null, null, null)) { log("dlprobe rows " + (c == null ? -1 : c.getCount())); }
+        catch (Exception e) { log("dlprobe query refused " + e.getClass().getSimpleName()); }
+        try (ParcelFileDescriptor p = getContentResolver().openFileDescriptor(u, "r")) { log("dlprobe read ok"); }
+        catch (Exception e) { log("dlprobe read refused " + e.getClass().getSimpleName()); }
     }
     /** A picture into Pictures (the desktop's folder, read only as in 0.9.5): refused. */
     void readOnly() {
