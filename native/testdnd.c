@@ -1,5 +1,5 @@
 // Test drag source for W10 (drag and drop from the desktop): a second Wayland client, as a file manager or text editor
-// would be. A 100x100 toplevel (app_id testdnd, orange); a left button press on it starts a drag (wl_data_device.start_drag)
+// would be. A 100x100 toplevel (app_id testdnd, brown); a left button press on it starts a drag (wl_data_device.start_drag)
 // that offers TEXT as text/plain;charset=utf-8 and text/plain, copy. Logs what the target does with it.
 // usage: testdnd TEXT   (log to stderr)
 #define _GNU_SOURCE
@@ -83,7 +83,7 @@ static void xs_configure(void *d, struct xdg_surface *x, uint32_t s) {
     int32_t w = 100, h = 100, fd = memfd_create("testdnd", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, w * h * 4)) return;
     uint32_t *px = mmap(NULL, (size_t)(w * h * 4), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    for (int32_t i = 0; i < w * h; i++) px[i] = 0xffff8800;
+    for (int32_t i = 0; i < w * h; i++) px[i] = 0xff7f3f1f;   // a color no test app shows
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, w * h * 4);
     struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
     wl_surface_attach(surf, b, 0, 0);
