@@ -7,10 +7,11 @@
  * connection's wl_keyboard objects, the compositor's events wl_keyboard.enter/leave tell whether the connection has the
  * keyboard focus, wl_display.delete_id retires ids (they are reused). Changes go to probe.WlFocus.focus(uid, has).
  * The app cannot fake an enter: events come from the compositor's side of the socket only.
- * The display: the first wl_output the app binds (as the window layer, native/wlwin.c), its current mode and scale at
- * wl_output.done go to probe.WlFocus.output(uid, width, height, scale, fractional scale * 120) (the configuration the broker
- * gives the app); the fractional scale from xdg_output's logical size, for an app that uses wp_fractional_scale_v1, whose
- * preferred_scale events (the scale of its windows) go to probe.WlFocus.preferred.
+ * The display: as the window layer (native/wlwin.c, W9) the output the app's toplevel that had the keyboard focus last is on
+ * (wl_surface.enter of a surface the app made an xdg_toplevel), before that the first wl_output it binds; its current mode
+ * and scale at wl_output.done or at a change of output go to probe.WlFocus.output(uid, width, height, scale, fractional
+ * scale * 120) (the configuration the broker gives the app); the fractional scale from xdg_output's logical size, for an
+ * app that uses wp_fractional_scale_v1, whose preferred_scale events (the scale of its windows) go to probe.WlFocus.preferred.
  */
 #define _GNU_SOURCE
 #include <jni.h>
@@ -32,12 +33,15 @@ static jmethodID m_focus, m_output, m_preferred;
 static int trace;   /* WEGC_WLFOCUS_TRACE: every forwarded chunk on stderr */
 
 enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD = 3, KIND_OUTPUT = 4, KIND_XDG_OUTPUTS = 5,
-	KIND_XDG_OUTPUT = 6, KIND_SCALES = 7, KIND_SCALE = 8 };
+	KIND_XDG_OUTPUT = 6, KIND_SCALES = 7, KIND_SCALE = 8, KIND_WM = 9, KIND_XDG_SURFACE = 10, KIND_TOPLEVEL = 11 };
 
-typedef struct { uint32_t id; int kind, entered; } Obj;
+/* ref: an xdg_output's wl_output, an xdg_surface's wl_surface, a toplevel's surface: the output it entered last;
+ * v: a wl_output's current mode width, height, scale, transform by 90 or 270, xdg_output logical width */
+typedef struct { uint32_t id; int kind, entered; uint32_t ref; int32_t v[5]; } Obj;
 typedef struct Conn {
 	int c, s, uid, refs, focused;
-	uint32_t output; int32_t ow, oh, oscale, oturned, olw, fractional, preferred;   /* the first wl_output bound: current mode, scale, transform by 90 or 270 */
+	uint32_t output, kbsurf;   /* the display's wl_output (current mode, scale, transform by 90 or 270 below); the toplevel that had the keyboard last */
+	int32_t ow, oh, oscale, oturned, olw, fractional, preferred;
 	pthread_mutex_t lock;
 	Obj *objs; int nobj, cap;
 	struct Conn *self;
@@ -93,7 +97,17 @@ static void add(Conn *k, uint32_t id, int kind)
 		}
 		o = &k->objs[k->nobj++];
 	}
-	o->id = id; o->kind = kind; o->entered = 0;
+	memset(o, 0, sizeof *o);
+	o->id = id; o->kind = kind;
+}
+/* the display is now the output oid (W9); 2 if that changed it and its values are known */
+static int switch_output(Conn *k, uint32_t oid)
+{
+	Obj *o = oid ? obj(k, oid) : NULL;
+	if (!o || o->kind != KIND_OUTPUT || oid == k->output)
+		return 0;
+	k->output = oid; k->ow = o->v[0]; k->oh = o->v[1]; k->oscale = o->v[2]; k->oturned = o->v[3]; k->olw = o->v[4];
+	return k->ow > 0 ? 2 : 0;
 }
 /* under k->lock; reports outside it */
 static int focus_now(Conn *k)
@@ -111,7 +125,7 @@ static int binds(const uint32_t *w, uint32_t n, const char *ifc)
 	return len == strlen(ifc) + 1 && 4 + words + 2 <= n && !memcmp(&w[4], ifc, len);
 }
 
-/* one complete message; returns 1 if the connection's focus changed, 2 at the done of its output, 3 at a window's scale */
+/* one complete message; returns bits: 1 the connection's focus changed, 2 its display (the done of its output, another output), 4 a window's scale */
 static int message(Dir *d, const uint32_t *w, uint32_t size)
 {
 	Conn *k = d->k;
@@ -124,10 +138,14 @@ static int message(Dir *d, const uint32_t *w, uint32_t size)
 			uint32_t words = (w[3] + 3) / 4;
 			if (binds(w, n, "wl_seat"))
 				add(k, w[4 + words + 1], KIND_SEAT);
-			else if (binds(w, n, "wl_output") && !k->output) {
-				k->output = w[4 + words + 1];
-				add(k, k->output, KIND_OUTPUT);
-			} else if (binds(w, n, "zxdg_output_manager_v1"))
+			else if (binds(w, n, "wl_output")) {   /* every output (W9), the first is the display until a toplevel enters one */
+				add(k, w[4 + words + 1], KIND_OUTPUT);
+				obj(k, w[4 + words + 1])->v[2] = 1;
+				if (!k->output)
+					k->output = w[4 + words + 1];
+			} else if (binds(w, n, "xdg_wm_base"))
+				add(k, w[4 + words + 1], KIND_WM);
+			else if (binds(w, n, "zxdg_output_manager_v1"))
 				add(k, w[4 + words + 1], KIND_XDG_OUTPUTS);
 			else if (binds(w, n, "wp_fractional_scale_manager_v1")) {
 				add(k, w[4 + words + 1], KIND_SCALES);
@@ -135,34 +153,56 @@ static int message(Dir *d, const uint32_t *w, uint32_t size)
 			}
 		} else if (o && o->kind == KIND_SEAT && op == 1 && n >= 3)
 			add(k, w[2], KIND_KEYBOARD);   /* wl_seat.get_keyboard(new_id) */
-		else if (o && o->kind == KIND_XDG_OUTPUTS && op == 1 && n >= 4 && w[3] == k->output)
+		else if (o && o->kind == KIND_XDG_OUTPUTS && op == 1 && n >= 4) {
 			add(k, w[2], KIND_XDG_OUTPUT);   /* zxdg_output_manager_v1.get_xdg_output(new_id, output) */
+			obj(k, w[2])->ref = w[3];
+		} else if (o && o->kind == KIND_WM && op == 2 && n >= 4) {
+			add(k, w[2], KIND_XDG_SURFACE);   /* xdg_wm_base.get_xdg_surface(new_id, surface) */
+			obj(k, w[2])->ref = w[3];
+		} else if (o && o->kind == KIND_XDG_SURFACE && op == 1 && n >= 3)
+			add(k, o->ref, KIND_TOPLEVEL);   /* xdg_surface.get_toplevel: its surface is a toplevel's */
 		else if (o && o->kind == KIND_SCALES && op == 1 && n >= 4)
 			add(k, w[2], KIND_SCALE);   /* wp_fractional_scale_manager_v1.get_fractional_scale(new_id, surface) */
 		return 0;
 	}
 	/* compositor -> client: events */
-	int before = k->focused;
+	int before = k->focused, r = 0;
 	if (id == 1 && op == 1 && n >= 3) {   /* wl_display.delete_id(id) */
 		Obj *x = obj(k, w[2]);
 		if (x)
 			*x = k->objs[--k->nobj];
-	} else if (o && o->kind == KIND_KEYBOARD && (op == 1 || op == 2))
+	} else if (o && o->kind == KIND_KEYBOARD && (op == 1 || op == 2)) {
 		o->entered = op == 1;   /* wl_keyboard.enter / leave */
-	else if (o && o->kind == KIND_OUTPUT && id == k->output) {
-		if (op == 0 && n >= 9) k->oturned = w[n - 1] & 1;                                          /* geometry: transform (last) */
-		else if (op == 1 && n >= 6 && (w[2] & 1)) { k->ow = (int32_t)w[3]; k->oh = (int32_t)w[4]; }   /* mode, current */
-		else if (op == 3 && n >= 3) k->oscale = (int32_t)w[2];                                    /* scale */
-		else if (op == 2) return 2;                                                                /* done */
+		Obj *t = op == 1 && n >= 4 ? obj(k, w[3]) : NULL;   /* enter(serial, surface, keys): a toplevel's? */
+		if (t && t->kind == KIND_TOPLEVEL) {
+			k->kbsurf = t->id;
+			r |= switch_output(k, t->ref);
+		}
+	} else if (o && o->kind == KIND_OUTPUT) {
+		if (op == 0 && n >= 9) o->v[3] = w[n - 1] & 1;                                             /* geometry: transform (last) */
+		else if (op == 1 && n >= 6 && (w[2] & 1)) { o->v[0] = (int32_t)w[3]; o->v[1] = (int32_t)w[4]; }   /* mode, current */
+		else if (op == 3 && n >= 3) o->v[2] = (int32_t)w[2];                                       /* scale */
+		else if (op == 2 && id == k->output) {                                                     /* done */
+			k->ow = o->v[0]; k->oh = o->v[1]; k->oscale = o->v[2]; k->oturned = o->v[3];
+			return 2;
+		}
 	}
-	else if (o && o->kind == KIND_XDG_OUTPUT && op == 1 && n >= 4)
-		k->olw = (int32_t)w[2];   /* logical_size */
-	else if (o && o->kind == KIND_SCALE && op == 0 && n >= 3) {
+	else if (o && o->kind == KIND_XDG_OUTPUT && op == 1 && n >= 4) {   /* logical_size */
+		Obj *x = obj(k, o->ref);
+		if (x)
+			x->v[4] = (int32_t)w[2];
+		if (o->ref == k->output)
+			k->olw = (int32_t)w[2];
+	} else if (o && o->kind == KIND_TOPLEVEL && op == 0 && n >= 3) {   /* wl_surface.enter(output) of a toplevel */
+		o->ref = w[2];
+		if (!k->kbsurf || k->kbsurf == id)
+			r |= switch_output(k, w[2]);
+	} else if (o && o->kind == KIND_SCALE && op == 0 && n >= 3) {
 		k->preferred = (int32_t)w[2];   /* preferred_scale */
-		return 3;
+		return 4;
 	}
 	k->focused = focus_now(k);
-	return k->focused != before;
+	return r | (k->focused != before);
 }
 
 static void parse(Dir *d, const uint8_t *b, size_t n)
@@ -186,11 +226,11 @@ static void parse(Dir *d, const uint8_t *b, size_t n)
 		pthread_mutex_lock(&d->k->lock);
 		int changed = message(d, msg, size), has = d->k->focused;
 		pthread_mutex_unlock(&d->k->lock);
-		if (changed == 1)
+		if (changed & 1)
 			report(d->k->uid, has);
-		else if (changed == 2)
+		if (changed & 2)
 			report_output(d->k);
-		else if (changed == 3)
+		if (changed & 4)
 			report_preferred(d->k->preferred);
 		at += size;
 	}

@@ -49,7 +49,6 @@ static struct wl_subcompositor *subcomp;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct wl_seat *seat;
-static struct wl_output *output;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct wl_touch *touch;   // W7: fingers (wl_touch), the window id comes with each down
@@ -78,9 +77,10 @@ struct win {
     int32_t wm_caps;   // xdg_toplevel.wm_capabilities (v5) as bits: 1 window_menu, 2 maximize, 4 fullscreen, 8 minimize; -1 none sent
     int32_t geo_w, geo_h;             // window geometry set
     wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
+    struct out *out;   // the output a toplevel entered last (wl_surface.enter, W9)
     struct win *next;
 };
-static struct win *wins, *ptr_win;
+static struct win *wins, *ptr_win, *kb_win;   // kb_win: the toplevel that had the keyboard focus last (W9)
 
 static JNIEnv *cur_env; // valid during nDispatch / calls from Java (main thread)
 static jclass winClass;
@@ -128,22 +128,38 @@ static void wm_ping(void *d, struct xdg_wm_base *b, uint32_t s) { (void)d; xdg_w
 static const struct xdg_wm_base_listener wm_l = {wm_ping};
 static void shm_format(void *d, struct wl_shm *s, uint32_t f) { (void)d; (void)s; wlcomp_shm_format(f); }
 static const struct wl_shm_listener shm_l = {shm_format};
-static void out_geom(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *mk, const char *md, int32_t tr) {
-    (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; out_transform = tr;
+// Every output of the desktop (W9). Android here has one display (A5): its values (out_w, out_h, out_scale, out_transform, log_w,
+// refresh_mhz) are those of the current output, the one the toplevel that had the keyboard focus last is on (wl_surface.enter), before
+// any enter the first bound; a change is a display change (WindowLayer.outputChanged, EVENT_DISPLAY_BASIC_CHANGED).
+struct out { struct wl_output *o; int32_t w, h, scale, transform, refresh, log_w; struct out *next; };
+static struct out *outs, *cur_out;
+static struct zxdg_output_manager_v1 *xoman; static int32_t log_w;
+static void out_take(struct out *o) {   // the output's values become the display's
+    out_w = o->w; out_h = o->h; out_scale = o->scale; out_transform = o->transform; log_w = o->log_w;
+    if (o->refresh > 0 && o->refresh != refresh_mhz) { refresh_mhz = o->refresh; vsync_mode(o->refresh); }
 }
-static void out_mode(void *d, struct wl_output *o, uint32_t fl, int32_t w, int32_t h, int32_t r) {
-    (void)d; (void)o;
-    if (fl & WL_OUTPUT_MODE_CURRENT) { out_w = w; out_h = h; if (r > 0 && r != refresh_mhz) { refresh_mhz = r; vsync_mode(r); } }
-}
-static void out_done(void *d, struct wl_output *o) {   // all properties of a change are there (after nOpen's: the display changed)
-    (void)d; (void)o;
+static void out_switch(struct out *o) {   // the current output is now o
+    if (!o || o == cur_out) return;
+    cur_out = o; out_take(o);
     if (opened) { (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midOutput); jcheck(); }
 }
-static void out_scalef(void *d, struct wl_output *o, int32_t s) { (void)d; (void)o; out_scale = s; }
+static void out_geom(void *d, struct wl_output *wo, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *mk, const char *md, int32_t tr) {
+    (void)wo; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; ((struct out *)d)->transform = tr;
+}
+static void out_mode(void *d, struct wl_output *wo, uint32_t fl, int32_t w, int32_t h, int32_t r) {
+    (void)wo; struct out *o = d;
+    if (fl & WL_OUTPUT_MODE_CURRENT) { o->w = w; o->h = h; if (r > 0) o->refresh = r; }
+}
+static void out_done(void *d, struct wl_output *wo) {   // all properties of a change are there (after nOpen's: the display changed)
+    (void)wo; struct out *o = d;
+    if (o != cur_out) return;
+    out_take(o);
+    if (opened) { (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midOutput); jcheck(); }
+}
+static void out_scalef(void *d, struct wl_output *wo, int32_t s) { (void)wo; ((struct out *)d)->scale = s; }
 // the output's fractional scale: its mode over its logical size (the broker's proxy reads this along, broker/jni/wlfocus.c)
-static struct zxdg_output_manager_v1 *xoman; static int32_t log_w;
 static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t l, int32_t t) { (void)d; (void)x; (void)l; (void)t; }
-static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)d; (void)x; (void)h; log_w = w; }
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)x; (void)h; ((struct out *)d)->log_w = w; if (d == cur_out) log_w = w; }
 static void xo_done(void *d, struct zxdg_output_v1 *x) { (void)d; (void)x; }
 static void xo_text(void *d, struct zxdg_output_v1 *x, const char *t) { (void)d; (void)x; (void)t; }
 static const struct zxdg_output_v1_listener xo_l = {xo_pos, xo_size, xo_done, xo_text, xo_text};
@@ -152,6 +168,14 @@ static int32_t out_scale120(void) {
     return log_w > 0 && fsman ? (w * 120 + log_w / 2) / log_w : out_scale * 120;
 }
 static const struct wl_output_listener out_l = {out_geom, out_mode, out_done, out_scalef};
+static void out_xdg(struct out *o) { if (xoman) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(xoman, o->o), &xo_l, o); }
+static void out_bind(struct wl_registry *r, uint32_t name) {
+    struct out *o = calloc(1, sizeof *o);
+    o->scale = 1; o->o = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(o->o, &out_l, o);
+    o->next = outs; outs = o;
+    if (!cur_out) cur_out = o;
+    if (opened) out_xdg(o);   // a new output later (plugged in); those of the start get theirs in nOpen
+}
 
 // ---- pointer: events carry the id of the window under the pointer (surface-local logical coordinates) ----
 static void call_pointer(int32_t type, wl_fixed_t x, wl_fixed_t y, int32_t arg) {
@@ -301,6 +325,8 @@ static jintArray nKeymapTable(JNIEnv *env, jclass c) {
 }
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf, struct wl_array *keys) {
     (void)d; (void)k; (void)keys; last_serial = s; vsync_kick();
+    struct win *w = sf ? wl_surface_get_user_data(sf) : NULL;
+    if (w && w->role == ROLE_TOPLEVEL) { kb_win = w; out_switch(w->out); }   // the display: its output (W9)
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midFocus, (jint)surf_id(sf), JNI_TRUE); jcheck();
 }
 static void k_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *sf) {
@@ -621,7 +647,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zwp_relative_pointer_manager_v1")) relman = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
     else if (!strcmp(ifc, "xdg_toplevel_icon_manager_v1")) { iconman = wl_registry_bind(r, name, &xdg_toplevel_icon_manager_v1_interface, 1); xdg_toplevel_icon_manager_v1_add_listener(iconman, &icon_l, NULL); }
     else if (!strcmp(ifc, "org_kde_kwin_appmenu_manager") || !strcmp(ifc, "org_kde_kwin_server_decoration_palette_manager")) kwin = 1;
-    else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
+    else if (!strcmp(ifc, "wl_output")) out_bind(r, name);   // every output (W9)
     else wlcomp_global(r, name, ifc, v);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
@@ -708,11 +734,21 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
     return 1;
 }
 
+// a toplevel on an output (W9): the display follows it if it had the keyboard focus last or none had it yet
+static void sf_enter(void *d, struct wl_surface *s, struct wl_output *wo) {
+    (void)s; struct win *w = d; struct out *o = wo ? wl_output_get_user_data(wo) : NULL;
+    if (w->role != ROLE_TOPLEVEL || !o) return;
+    w->out = o;
+    if (!kb_win || kb_win == w) out_switch(o);
+}
+static void sf_leave(void *d, struct wl_surface *s, struct wl_output *wo) { (void)d; (void)s; (void)wo; }
+static const struct wl_surface_listener sf_l = {sf_enter, sf_leave};
+
 static struct win *new_win(int32_t id, uint8_t role) {
     struct win *w = calloc(1, sizeof *w);
     w->id = id; w->role = role; w->wm_caps = -1;
     w->s = wl_compositor_create_surface(comp);
-    wl_surface_set_user_data(w->s, w);
+    wl_surface_add_listener(w->s, &sf_l, w);   // also its user data
     if (fsman) { w->fs = wp_fractional_scale_manager_v1_get_fractional_scale(fsman, w->s); wp_fractional_scale_v1_add_listener(w->fs, &fs_l, w); }
     if (vpman) w->vp = wp_viewporter_get_viewport(vpman, w->s);
     w->next = wins; wins = w;
@@ -998,6 +1034,7 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     *pp = w->next;
     vsync_forget(w->s);
     if (ptr_win == w) ptr_win = NULL;
+    if (kb_win == w) kb_win = NULL;
     if (lock && lock_win == w->id) { zwp_locked_pointer_v1_destroy(lock); lock = NULL; lock_win = 0; }
     if (w->vp) wp_viewport_destroy(w->vp);
     if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
@@ -1042,7 +1079,7 @@ static jint nOpen(JNIEnv *env, jclass c) {
     if (!dpy) { fprintf(stderr, "wlwin: no wayland display\n"); return -1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);
     wl_display_roundtrip(dpy);
-    if (xoman && output) zxdg_output_v1_add_listener(zxdg_output_manager_v1_get_xdg_output(xoman, output), &xo_l, NULL);
+    for (struct out *o = outs; o; o = o->next) out_xdg(o);
     wl_display_roundtrip(dpy); // seat capabilities, shm formats, output mode
     if (tim && seat) { ti = zwp_text_input_manager_v3_get_text_input(tim, seat); zwp_text_input_v3_add_listener(ti, &ti_l, NULL); }
     if (ddm && seat) { dd = wl_data_device_manager_get_data_device(ddm, seat); wl_data_device_add_listener(dd, &dd_l, NULL); }

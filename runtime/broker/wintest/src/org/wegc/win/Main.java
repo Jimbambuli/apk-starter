@@ -55,13 +55,26 @@ public class Main extends Activity {
         int a = getColor(android.R.color.system_accent1_500), p = getColor(android.R.color.system_primary_light);
         float[] hsv = new float[3]; android.graphics.Color.colorToHSV(a, hsv);
         log("colors " + getClass().getSimpleName() + " accent1_500 #" + Integer.toHexString(a) + " primary_light #" + Integer.toHexString(p) + " hue " + Math.round(hsv[0]));
+        display("");
         if (listening) return;
         listening = true;
+        // the display follows the desktop's output the window is on (W9): DisplayManager's listeners hear the change
+        getSystemService(android.hardware.display.DisplayManager.class).registerDisplayListener(new android.hardware.display.DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) {}
+            @Override public void onDisplayRemoved(int id) {}
+            @Override public void onDisplayChanged(int id) { display("changed "); }
+        }, new Handler(getMainLooper()));
         getApplicationContext().registerComponentCallbacks(new android.content.ComponentCallbacks() {
             @Override public void onConfigurationChanged(android.content.res.Configuration c) { log("app config " + look(c)); }
             @Override public void onLowMemory() {}
         });
         um.addContrastChangeListener(getMainExecutor(), c -> log("contrast changed " + c));
+    }
+    void display(String what) {   // the default display: its mode, refresh rate and density
+        android.view.Display d = getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
+        android.view.Display.Mode md = d.getMode();   // getRealSize of an app: its window's bounds
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics(); d.getRealMetrics(m);
+        log("display " + what + md.getPhysicalWidth() + "x" + md.getPhysicalHeight() + " " + Math.round(d.getRefreshRate()) + " Hz dpi " + m.densityDpi);
     }
     static String look(android.content.res.Configuration c) {
         return "night " + ((c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) + " fontScale " + c.fontScale;
@@ -74,7 +87,7 @@ public class Main extends Activity {
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
-                block(0xff996633, "icon", this::icon)));
+                block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); })));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
@@ -110,6 +123,12 @@ public class Main extends Activity {
     }
     @Override protected void onStop() { super.onStop(); log("stop " + getClass().getSimpleName()); }
     @Override protected void onRestart() { super.onRestart(); log("restart " + getClass().getSimpleName()); }
+    @Override protected void onDestroy() { super.onDestroy(); log("destroy " + getClass().getSimpleName()); }
+    @Override protected void onNewIntent(Intent i) {   // W11: CLEAR_TOP|SINGLE_TOP brings the intent here; then CLEAR_TASK
+        super.onNewIntent(i); log("new intent " + getClass().getSimpleName() + " " + i.getStringExtra("clear"));
+        if ("task".equals(i.getStringExtra("clear"))) new Handler(getMainLooper()).postDelayed(() -> { log("start Main clearing the task");
+            startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)); }, 1000);
+    }
     @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); }
     Dialog ask(int color, String name, Runnable r) {
         Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
