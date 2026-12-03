@@ -114,6 +114,21 @@ final class Am {
         return ActivityManager.checkComponentPermission(p, uid, deviceId, owningUid, exported);
     }
 
+    /** The global configuration changed (the desktop's look, DesktopLook): every process gets it as ATMS.updateConfigurationLocked
+     *  sends it (WindowProcessController.onConfigurationChanged: ConfigurationChangeItem); its window layer brings its
+     *  activities along (probe.WindowLayer.globalChanged: relaunch or onConfigurationChanged, as ensureActivityConfiguration). */
+    static void configurationChanged() {
+        Configuration c = config();
+        java.util.List<IApplicationThread> all;
+        synchronized (PROCS) { all = new ArrayList<>(PROCS.values()); }
+        for (IApplicationThread t : all) {
+            ClientTransaction ct = new ClientTransaction(t);
+            ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(c, android.content.Context.DEVICE_ID_DEFAULT));
+            try { t.scheduleTransaction(ct); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
+        }
+        D.log("broker: configuration to " + all.size() + " processes: uiMode 0x" + Integer.toHexString(c.uiMode) + " fontScale " + c.fontScale);
+    }
+
     /** The process-global configuration (bindApplication, LaunchActivityItem): the display, as WMS has it. With a desktop
      *  that is the output the app's Wayland connection reports (WlFocus.display, read along by the proxy before the app
      *  attaches): density 160 * scale, as the window layer's display stand-in (probe.A3.displayInfo); without one a
@@ -130,7 +145,8 @@ final class Am {
         c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
-        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | Configuration.UI_MODE_NIGHT_NO;
+        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.setLocales(desktopLocales());
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);

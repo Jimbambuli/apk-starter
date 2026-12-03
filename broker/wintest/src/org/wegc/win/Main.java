@@ -37,7 +37,23 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
+        look();
         content();
+    }
+    static boolean listening;
+    void look() {   // the desktop's look (W5a): night mode, text size, contrast; changes in the process and of the contrast
+        android.app.UiModeManager um = getSystemService(android.app.UiModeManager.class);
+        log("look " + getClass().getSimpleName() + " " + look(getResources().getConfiguration()) + " contrast " + um.getContrast());
+        if (listening) return;
+        listening = true;
+        getApplicationContext().registerComponentCallbacks(new android.content.ComponentCallbacks() {
+            @Override public void onConfigurationChanged(android.content.res.Configuration c) { log("app config " + look(c)); }
+            @Override public void onLowMemory() {}
+        });
+        um.addContrastChangeListener(getMainExecutor(), c -> log("contrast changed " + c));
+    }
+    static String look(android.content.res.Configuration c) {
+        return "night " + ((c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) + " fontScale " + c.fontScale;
     }
     void content() {
         setContentView(column(GROUND,
