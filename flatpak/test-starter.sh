@@ -29,12 +29,18 @@ drive \$ST wait:3 shot:4-installiert dump > $O/drive2.txt 2>&1
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
 waitlog \$APPS/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
 spectacle -b -n -f -o $O/shot-5-gestartet.png > /dev/null 2>&1
+# close the app's window (Alt+F4, the desktop's way): the starter's questions below are answered in its window
+$T/own/bin/fakein key 56 1 key 62 1 sleep 50 key 62 0 key 56 0; sleep 3
 # a double click on an APK outside the Flatpak's directories: the entry's Exec (--uri %u, the file through the document
-# portal) opens it with the starter app, which installs it as one picked in it; the app is not started
+# portal) opens it with the starter app, which asks first (Install/Cancel, as Android's package
+# installer), installs it and then offers to open it
 /usr/libexec/xdg-permission-store > $O/permission-store.log 2>&1 & DP1=\$!; /usr/libexec/xdg-document-portal > $O/document-portal.log 2>&1 & DP2=\$!
 for i in \$(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done
 FP_FORWARD=1 \$CLI --uri @@u file://$O/else/mod.apk @@ \$ST > $O/dclick.txt 2>&1; sleep 6
-drive \$ST shot:6-doppelklick dump > $O/drive3.txt 2>&1
+drive \$ST shot:6-doppelklick "see:Mod installieren?" "see:Version 1.0" "click:Installieren" > $O/drive3.txt 2>&1
+waitlog \$B "installed org.wegc.mod uid" 60
+drive \$ST wait:3 shot:7-installiert "see:Mod installiert" "click:Öffnen" > $O/drive4.txt 2>&1
+waitlog \$APPS/org.wegc.mod.log "TIME first_frame" 60
 \$CLI list > $O/list2.txt 2>&1
 \$CLI stop > $O/cli-stop.txt 2>&1; kill \$KP \$NP \$DP1 \$DP2; wait
 findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && fusermount3 -u $XDG_RUNTIME_DIR/doc
@@ -51,5 +57,6 @@ chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/run/ap
 X=$FLATPAK_USER_DIR/exports/share/applications/io.github.Jimbambuli.ApkStarter.desktop
 chk "APK entry: --uri with the document portal" "grep -q -- '--command=apk-starter --file-forwarding io.github.Jimbambuli.ApkStarter --uri @@u %u @@ io.github.jimbambuli.apkstarter$' $X"
 chk "double click: the starter gets the APK (VIEW, content://)" "grep -q 'act=android.intent.action.VIEW dat=content://io.github.jimbambuli.apkstarter.desktop.documents/.* typ=application/vnd.android.package-archive' $O/dclick.txt && grep -qx 'Complete' $O/dclick.txt"
-chk "... it installs it (as an APK picked in it), the app is not started" "grep -q 'installed org.wegc.mod uid .* by io.github.jimbambuli.apkstarter' $B && grep -q '^org.wegc.mod ' $O/list2.txt && [ ! -e $WEGC_HOME/run/apps/org.wegc.mod.log ]"
+chk "... it asks first (name, version), installs it after Install" "grep -q 'PASS see:Mod installieren?' $O/drive3.txt && grep -q 'PASS see:Version 1.0' $O/drive3.txt && grep -q 'installed org.wegc.mod uid .* by io.github.jimbambuli.apkstarter' $B && grep -q '^org.wegc.mod ' $O/list2.txt"
+chk "... then Open starts the app" "grep -q 'PASS click:Öffnen' $O/drive4.txt && grep -q 'TIME first_frame' $WEGC_HOME/run/apps/org.wegc.mod.log"
 cat $R $O/times.txt; [ $ok = 0 ]
