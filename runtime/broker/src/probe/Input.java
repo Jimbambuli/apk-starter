@@ -98,16 +98,47 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         listeners.add(l);
     }
 
-    /** InputManagerService.injectInputEvent (the shell's `input`; INJECT_EVENTS: shell and system uids): to the
-     *  focused window as the reader's events. The window's coordinates are the display's here (an app window is its
-     *  own display stand-in). Modes are not waited for: delivery is oneway. */
-    public boolean injectInputEvent(InputEvent e, int mode) {
+    public boolean injectInputEvent(InputEvent e, int mode) { return injectInputEventToTarget(e, mode, android.os.Process.INVALID_UID); }
+    /**
+     * InputManagerService.injectInputEventToTarget: INJECT_EVENTS of the caller or of the source of its instrumentation
+     * (checkInstrumentationSource): the shell's `input`, UiAutomation, and Instrumentation.sendKeySync/sendPointerSync of
+     * a test the shell started; every other app gets the SecurityException, also for its own windows. To the focused
+     * window as the reader's events; a targeted one (sendPointerSync: the test's own uid) must land in a window of that
+     * uid (TARGET_MISMATCH). The window's coordinates are the display's here (an app window is its own display
+     * stand-in), so a targeted touch goes to the target's window at that point. WAIT_FOR_RESULT/FINISHED: until the
+     * window has handled it (the app answers after its ViewRootImpl dispatched it).
+     */
+    public boolean injectInputEventToTarget(InputEvent e, int mode, int targetUid) {
         int u = Binder.getCallingUid();
-        if (u != android.os.Process.SHELL_UID && u != android.os.Process.SYSTEM_UID && u != android.os.Process.ROOT_UID)
-            throw new SecurityException("Injecting input events requires the caller (uid " + u + ") to have the INJECT_EVENTS permission.");
-        deliver(e);
-        return true;
+        if (u != android.os.Process.SHELL_UID && u != android.os.Process.SYSTEM_UID && u != android.os.Process.ROOT_UID && !Instrument.fromShell(u))
+            throw new SecurityException("Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.");
+        java.util.Objects.requireNonNull(e, "event must not be null");
+        if (mode != 0 && mode != 1 && mode != 2) throw new IllegalArgumentException("mode is invalid");   // InputEventInjectionSync
+        int pid = Binder.getCallingPid();
+        // PhoneWindowManager.interceptKeyBeforeQueueing: power, wakeup and sleep keys are the policy's (the screen is on
+        // here), never passed to an app
+        if (e instanceof KeyEvent) switch (((KeyEvent) e).getKeyCode()) {
+            case KeyEvent.KEYCODE_POWER: case KeyEvent.KEYCODE_WAKEUP: case KeyEvent.KEYCODE_SLEEP: return true;
+        }
+        boolean touch = e instanceof MotionEvent && ((MotionEvent) e).isFromSource(InputDevice.SOURCE_CLASS_POINTER);
+        int uid = targetUid != android.os.Process.INVALID_UID && touch ? targetUid : WlFocus.focusedUid;
+        if (targetUid != android.os.Process.INVALID_UID && uid != targetUid)
+            throw new IllegalArgumentException("Targeted input event injection from pid " + pid + " was not directed at a window owned by uid " + targetUid + ".");
+        long id = Binder.clearCallingIdentity();
+        try { return deliver(e, uid, mode != 0); } finally { Binder.restoreCallingIdentity(id); }
     }
+    /** `input tap|swipe|keyevent ...` (InputShellCommand) for the shell, as its command line (Shell.input). */
+    @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+            android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+        ShellCmd.shellOnly();
+        String[] b = new String[a.length + 1]; b[0] = "input"; System.arraycopy(a, 0, b, 1, a.length);
+        int rc;
+        try { rc = Shell.input(this, b); }
+        catch (Exception e) { new java.io.PrintWriter(new java.io.FileOutputStream(err), true).println("Error: " + e); rc = -1; }
+        if (rr != null) rr.send(rc, null);
+    }
+    /** No strategy set (InputManagerService: the input_native_boot flag, unset): VelocityTracker's default. */
+    public String getVelocityTrackerStrategy() { return null; }
 
     // ---- vibrators, lights, battery of a device (Vibrations); a device is there only when the reader is (natives)
     public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); if (getInputDevice(device) != null) Vibrations.vibrate(device, e, token); }
@@ -184,13 +215,17 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     }
 
     /** InputDispatcher: to the focused window only (none: dropped, as without a focused window). */
-    static void deliver(InputEvent e) {
-        int uid = WlFocus.focusedUid;
+    static void deliver(InputEvent e) { deliver(e, WlFocus.focusedUid, false); }
+    /** wait: the receiver answers when the window has handled the event (1) or the app has no window for it (0). */
+    static boolean deliver(InputEvent e, int uid, boolean wait) {
         IBinder b = uid < 0 ? null : receivers.get(uid);
-        if (b == null) { D.log("broker: input: no focused app (uid " + uid + "), dropped " + e); return; }
-        Parcel p = Parcel.obtain(b);   // RPC binder: a parcel made for that binder
-        try { e.writeToParcel(p, 0); b.transact(EVENT, p, null, IBinder.FLAG_ONEWAY); }
-        catch (RemoteException x) { receivers.remove(uid, b); D.log("broker: input: receiver gone: " + x); }
-        finally { p.recycle(); }
+        if (b == null) { D.log("broker: input: no focused app (uid " + uid + "), dropped " + e); return false; }
+        Parcel p = Parcel.obtain(b), r = wait ? Parcel.obtain() : null;   // RPC binder: a parcel made for that binder
+        try {
+            e.writeToParcel(p, 0);
+            b.transact(EVENT, p, r, wait ? 0 : IBinder.FLAG_ONEWAY);
+            return !wait || r.readInt() != 0;
+        } catch (RemoteException x) { receivers.remove(uid, b); D.log("broker: input: receiver gone: " + x); return false; }
+        finally { p.recycle(); if (r != null) r.recycle(); }
     }
 }

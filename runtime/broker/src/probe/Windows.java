@@ -85,13 +85,32 @@ final class Windows extends Binder {
         }
     }
 
+    static final java.util.Map<Integer, Boolean> ignoreOrientation = new java.util.concurrent.ConcurrentHashMap<>();
     @Override public void onShellCommand(FileDescriptor in, FileDescriptor out, FileDescriptor err, String[] args,
             android.os.ShellCallback cb, android.os.ResultReceiver rr) {
         int rc = 0;
         try {
             enforceDump();
-            if (args.length == 1 && args[0].equals("dump-visible-window-views")) dumpViews(out);
-            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views)"); rc = -1; }
+            PrintWriter pw = new PrintWriter(new FileOutputStream(out), true);
+            String c = args.length == 0 ? "" : args[0];
+            int display = args.length > 2 && args[1].equals("-d") ? Integer.parseInt(args[2]) : 0;
+            String last = args.length > 1 ? args[args.length - 1] : "";
+            if (c.equals("dump-visible-window-views")) dumpViews(out);
+            // there is no keyguard on the desktop: nothing to dismiss
+            else if (c.equals("dismiss-keyguard")) ShellCmd.shellOnly();
+            // the desktop decides the size of a window, an activity's requested orientation does not turn it (the
+            // device setting config_ignoreOrientationRequest of large screens); the value set is kept per display for
+            // the tests that set and restore it, it changes nothing on the desktop
+            else if (c.equals("get-ignore-orientation-request"))
+                pw.println("ignoreOrientationRequest " + ignoreOrientation.getOrDefault(display, true) + " for displayId=" + display);
+            else if (c.equals("set-ignore-orientation-request") && args.length > 1) {
+                ShellCmd.shellOnly();
+                if (last.equals("reset")) { ignoreOrientation.remove(display); pw.println("Reset ignoreOrientationRequest to true for displayId=" + display); }
+                else if (last.equals("true") || last.equals("1")) ignoreOrientation.put(display, true);
+                else if (last.equals("false") || last.equals("0")) ignoreOrientation.put(display, false);
+                else { new PrintWriter(new FileOutputStream(err), true).println("Error: expecting true, 1, false, 0, reset, but we get " + last); rc = -1; }
+            }
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request)"); rc = -1; }
         } catch (Exception e) {
             new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
         }

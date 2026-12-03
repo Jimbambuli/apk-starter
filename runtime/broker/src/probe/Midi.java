@@ -6,12 +6,16 @@ package probe;
  * the ALSA sequencer (AlsaMidi).
  */
 final class Midi {
-    /** The broker's main thread does not run its Looper: the connections to the apps' services come on a thread of their own. */
+    /** The broker's main thread does not run its Looper: the connections to the apps' services come on a thread of their own
+     *  (also for AccountManagerService, WegcAccounts). */
     static final class Ctx extends android.content.ContextWrapper {
         final java.util.concurrent.Executor callbacks = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "midi"));
         Ctx(android.content.Context base) { super(base); }
         @Override public boolean bindServiceAsUser(android.content.Intent service, android.content.ServiceConnection conn, int flags, android.os.UserHandle user) {
             return getBaseContext().bindService(service, flags, callbacks, conn);
+        }
+        @Override public boolean bindServiceAsUser(android.content.Intent service, android.content.ServiceConnection conn, BindServiceFlags flags, android.os.UserHandle user) {
+            return getBaseContext().bindService(service, flags, callbacks, conn);   // AccountManagerService's sessions
         }
     }
 

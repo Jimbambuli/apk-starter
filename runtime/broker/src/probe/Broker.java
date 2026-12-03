@@ -254,6 +254,79 @@ final class Broker {
         public boolean isUserUnlocked(int u) { return u == 0; }
         public boolean isUserUnlockingOrUnlocked(int u) { return u == 0; }
         public boolean isUserRunning(int u) { return u == 0; }
+        /** UserManagerService.checkQueryOrCreateUsersPermission */
+        static void queryOrCreate(String what) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            for (String p : new String[] {android.Manifest.permission.MANAGE_USERS, android.Manifest.permission.CREATE_USERS, android.Manifest.permission.QUERY_USERS})
+                if (UserHandle.getAppId(uid) == Process.SYSTEM_UID || uid == Process.ROOT_UID
+                        || Am.checkComponentPermission(p, pid, uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+            throw new SecurityException("You either need MANAGE_USERS, CREATE_USERS, or QUERY_USERS permission to: " + what);
+        }
+        public boolean isUserOfType(int u, String type) { queryOrCreate("check user type"); return u == 0 && type != null && type.equals(getUserInfo(0).userType); }
+        /** one desktop user, no device with several: none can be added (no user, no profile) */
+        public int getRemainingCreatableUserCount(String type) { queryOrCreate("get the remaining number of users that can be added."); return 0; }
+        public int getRemainingCreatableProfileCount(String type, int u) {
+            queryOrCreate("get the remaining number of profiles that can be added to the given user.");
+            return 0;
+        }
+        /** no other user was ever in the foreground */
+        public int getPreviousUserToEnterForeground() { queryOrCreate("get previous user"); return UserHandle.USER_NULL; }
+        /** No profiles of any kind (one desktop user): UserManagerService.canAddPrivateProfile answers false then. */
+        public boolean canAddPrivateProfile(int u) { return false; }
+        /**
+         * `dumpsys user` (UserManagerService.dump, its lines that tools parse, e.g. bedstead's AdbUserParser): user 0 as the
+         * one user, no switchable users, not headless; the user types are AOSP's own (UserTypeFactory, unchanged). DUMP.
+         */
+        @Override protected void dump(java.io.FileDescriptor fd, java.io.PrintWriter pw, String[] args) {
+            Windows.enforceDump();
+            android.content.pm.UserInfo u = getUserInfo(0);
+            pw.println("Current user: 0");
+            pw.println();
+            pw.println("Users:");
+            pw.println("  " + u + " serialNo=" + u.serialNumber + " isPrimary=" + u.isPrimary());
+            pw.println("    Type: " + u.userType);
+            pw.println("    Flags: " + u.flags + " (" + android.content.pm.UserInfo.flagsToString(u.flags) + ")");
+            pw.println("    State: RUNNING_UNLOCKED");
+            pw.println("    Created: <unknown>");
+            pw.println("    Last logged in: <unknown>");
+            pw.println("    Last logged in fingerprint: " + android.os.Build.FINGERPRINT);
+            pw.println("    Start time: <unknown>");
+            pw.println("    Unlock time: <unknown>");
+            pw.println("    Last entered foreground: <unknown>");
+            pw.println("    Has profile owner: false");
+            pw.println("    Restrictions:");
+            synchronized (restrictions) {
+                if (restrictions.isEmpty()) pw.println("      none");
+                for (String r : restrictions) pw.println("      " + r);
+            }
+            pw.println("    Device policy restrictions:");
+            pw.println("      null");
+            pw.println("    Effective restrictions:");
+            synchronized (restrictions) {
+                if (restrictions.isEmpty()) pw.println("      none");
+                for (String r : restrictions) pw.println("      " + r);
+            }
+            pw.println();
+            pw.println("Device properties:");
+            pw.println("  Started users state: [0=RUNNING_UNLOCKED]");
+            pw.println("  Cached user IDs: [0]");
+            pw.println();
+            pw.println("  Supports switchable users: false");
+            pw.println("  Max switchable users: 1");
+            pw.println("  All guests ephemeral: false");
+            pw.println("  Force ephemeral users: false");
+            pw.println("  Is headless-system mode: false");
+            pw.println("  Is main user permanent admin: false");
+            pw.println("Can add private profile: false");
+            pw.println();
+            android.util.ArrayMap<String, com.android.server.pm.UserTypeDetails> types = com.android.server.pm.UserTypeFactory.getUserTypes();
+            pw.println("User types (" + types.size() + " types):");
+            for (int i = 0; i < types.size(); i++) {
+                pw.println("    " + types.keyAt(i) + ": ");
+                types.valueAt(i).dump(pw, "        ");
+            }
+            pw.println();
+        }
         public android.content.pm.UserInfo getUserInfo(int u) {
             return u != 0 ? null : new android.content.pm.UserInfo(0, "Owner", null,
                     android.content.pm.UserInfo.FLAG_ADMIN | android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL
@@ -440,7 +513,12 @@ final class Broker {
         LAZY.put("telecom", Telephony.Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
-        LAZY.put("account", Services.Accounts::new);
+        // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
+        LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), new com.android.server.accounts.WegcAccounts.Host() {
+            public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
+            public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
+            public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
+        }));
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)

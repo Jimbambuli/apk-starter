@@ -66,7 +66,7 @@ index 169db28..4be17cb 100644
  
  bool isThreadAttachedToJVM() {
 diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
-index a9eaf07..e80559d 100644
+index a9eaf07..a0b4d13 100644
 --- a/libs/binder/Parcel.cpp
 +++ b/libs/binder/Parcel.cpp
 @@ -30,6 +30,7 @@
@@ -110,7 +110,7 @@ index a9eaf07..e80559d 100644
      }
  
  #ifdef BINDER_WITH_KERNEL_IPC
-@@ -595,15 +604,62 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -595,15 +604,75 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
      // writeStrongBinder. Consider re-implementing this in terms of copying data, except
      // at object offsets, where we write the object again.
  
@@ -131,6 +131,19 @@ index a9eaf07..e80559d 100644
 +    // Bundle into Parcel.obtain(); a process serving several sessions has no default session) takes the source's session
 +    if (!dataOnly && !isForRpc() && parcel->isForRpc() && mData == nullptr) {
 +        markForRpc(parcel->maybeRpcFields()->mSession);
++    } else if (!dataOnly && !isForRpc() && parcel->isForRpc() && mOwner == nullptr) {
++        // ... also after data without objects was written to it (Parcel.writeBundle: its length and magic before
++        // the lazy values; AccountManagerService.checkKeyIntentParceledCorrectly): that data has the same bytes in
++        // the RPC format, so it moves over to the source's session
++        const auto* kernelFields = maybeKernelFields();
++        if (kernelFields != nullptr && kernelFields->mObjectsSize == 0) {
++            std::vector<uint8_t> data(mData, mData + mDataSize);
++            const size_t pos = mDataPos;
++            freeData();
++            markForRpc(parcel->maybeRpcFields()->mSession);
++            if (status_t st = write(data.data(), data.size()); st != OK) return st;
++            setDataPosition(pos);
++        }
 +    }
 +    if (isForRpc() != parcel->isForRpc() && !dataOnly) {
          ALOGE("Cannot append Parcel from one context to another. They may be different formats, "
@@ -177,7 +190,7 @@ index a9eaf07..e80559d 100644
          }
          if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) {
              ALOGE("Can only build a Parcel when preparing to send it.");
-@@ -651,6 +707,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -651,6 +720,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
      if (mDataPos > mDataSize) mDataSize = mDataPos;
  
      err = NO_ERROR;
@@ -185,7 +198,7 @@ index a9eaf07..e80559d 100644
  
      if (auto* kernelFields = maybeKernelFields()) {
  #ifdef BINDER_WITH_KERNEL_IPC
-@@ -776,7 +833,18 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -776,7 +846,18 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
                  if (objectType == RpcFields::TYPE_BINDER) {
                      uint64_t addr = 0;
                      if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
@@ -205,7 +218,7 @@ index a9eaf07..e80559d 100644
                      if (binder == nullptr) {
                          ALOGE("Invalid state could not find address: %" PRIu64
                                ". Terminating!" PRIu64,
-@@ -1043,7 +1111,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
+@@ -1043,7 +1124,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
  #endif // BINDER_WITH_KERNEL_IPC
      } else if (const auto* rpcFields = maybeRpcFields()) {
          for (uint32_t pos : rpcFields->mObjectPositions) {
@@ -215,7 +228,7 @@ index a9eaf07..e80559d 100644
                  const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
                  if (*type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
                      *result = true;
-@@ -1068,6 +1137,22 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
+@@ -1068,6 +1150,22 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
      }
  }
  
@@ -238,7 +251,7 @@ index a9eaf07..e80559d 100644
  void Parcel::markForRpc(const sp<RpcSession>& session) {
      LOG_ALWAYS_FATAL_IF(mData != nullptr && mOwner == nullptr,
                          "format must be set before data is written OR on IPC data");
-@@ -1114,6 +1199,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
+@@ -1114,6 +1212,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
  
  #endif // BINDER_WITH_KERNEL_IPC
  
@@ -254,7 +267,7 @@ index a9eaf07..e80559d 100644
  // Write RPC headers.  (previously just the interface token)
  status_t Parcel::writeInterfaceToken(const String16& interface)
  {
-@@ -1121,7 +1215,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
+@@ -1121,7 +1228,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
  }
  
  status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
@@ -263,7 +276,7 @@ index a9eaf07..e80559d 100644
  #ifdef BINDER_WITH_KERNEL_IPC
          const IPCThreadState* threadState = IPCThreadState::self();
          writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
-@@ -1189,7 +1283,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+@@ -1189,7 +1296,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
                                size_t len,
                                IPCThreadState* threadState) const
  {
@@ -272,7 +285,7 @@ index a9eaf07..e80559d 100644
  #ifdef BINDER_WITH_KERNEL_IPC
          // StrictModePolicy.
          int32_t strictPolicy = readInt32();
-@@ -3692,7 +3786,14 @@ void Parcel::initState()
+@@ -3692,7 +3799,14 @@ void Parcel::initState()
      mDataPos = 0;
      ALOGV("initState Setting data size of %p to %zu", this, mDataSize);
      ALOGV("initState Setting data pos of %p to %zu", this, mDataPos);
@@ -383,13 +396,14 @@ index d017173..c15dbda 100644
  #else
  // RAII object for attaching / detaching current thread to JVM if Android Runtime exists. If
 diff --git a/libs/binder/RpcState.cpp b/libs/binder/RpcState.cpp
-index 9574ea9..d135940 100644
+index 9574ea9..e11334d 100644
 --- a/libs/binder/RpcState.cpp
 +++ b/libs/binder/RpcState.cpp
-@@ -29,8 +29,13 @@
+@@ -29,8 +29,14 @@
  #include "RpcWireFormat.h"
  #include "Utils.h"
  
++#include <chrono>
 +#include <map>
 +#include <mutex>
  #include <random>
@@ -400,7 +414,7 @@ index 9574ea9..d135940 100644
  
  #include <inttypes.h>
  
-@@ -76,6 +81,143 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
+@@ -76,6 +82,180 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
      LOG_ALWAYS_FATAL("Invalid FileDescriptorTransportMode: %d", static_cast<int>(mode));
  }
  
@@ -427,29 +441,42 @@ index 9574ea9..d135940 100644
 +class RpcForwarder : public BBinder, public IBinder::DeathRecipient {
 +public:
 +    explicit RpcForwarder(const sp<IBinder>& target) : mTarget(target) {}
-+    void link() { mTarget->linkToDeath(sp<RpcForwarder>::fromExisting(this), this); }
-+    void sentTo(const sp<RpcSession>& session) { mSessions.insert(session); } // gForwardersMutex held
-+    void binderDied(const wp<IBinder>&) override {
++    // not under gForwardersMutex (linkToDeath may call back): DEAD_OBJECT (the target is dead
++    // already) or INVALID_OPERATION (its session takes no incoming calls) mean no death would ever
++    // come; the caller then counts the forwarder as dead (died())
++    status_t link() { return mTarget->linkToDeath(sp<RpcForwarder>::fromExisting(this), this); }
++    // gForwardersMutex held. false: the target is dead (mDead), the session is not kept; the caller
++    // sends it the obituary after the unlock (obituary())
++    bool sentTo(const sp<RpcSession>& session) {
++        if (mDead) return false;
++        mSessions.insert(session);
++        return true;
++    }
++    void binderDied(const wp<IBinder>&) override { died(); }
++    // the target is dead: from now on no session is kept (sentTo), every one it was sent to hears it
++    void died() {
 +        std::set<wp<RpcSession>> sessions;
 +        {
 +            std::lock_guard<std::mutex> l(gForwardersMutex);
++            mDead = true;
 +            sessions.swap(mSessions);
 +        }
-+        // not on the thread that ends the target's session: a peer may be busy
 +        for (const wp<RpcSession>& w : sessions) {
-+            if (sp<RpcSession> s = w.promote(); s != nullptr) {
-+                std::thread([s, self = sp<RpcForwarder>::fromExisting(this)]() mutable {
-+                    // a broken session ends here: its death recipients and what it held may be Java's
-+                    JNIEnv* env;
-+                    JavaVM* vm = isThreadAttachedToJVM() ? nullptr : getJavaVM();
-+                    if (vm != nullptr && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) vm = nullptr;
-+                    RpcState::sendObituary(s, self);
-+                    s.clear();
-+                    self.clear();
-+                    if (vm != nullptr) vm->DetachCurrentThread();
-+                }).detach();
-+            }
++            if (sp<RpcSession> s = w.promote(); s != nullptr) obituary(s);
 +        }
++    }
++    // not on the thread that ends the target's session (a peer may be busy), not under a mutex
++    void obituary(const sp<RpcSession>& session) {
++        std::thread([s = session, self = sp<RpcForwarder>::fromExisting(this)]() mutable {
++            // a broken session ends here: its death recipients and what it held may be Java's
++            JNIEnv* env;
++            JavaVM* vm = isThreadAttachedToJVM() ? nullptr : getJavaVM();
++            if (vm != nullptr && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) vm = nullptr;
++            RpcState::sendObituary(s, self);
++            s.clear();
++            self.clear();
++            if (vm != nullptr) vm->DetachCurrentThread();
++        }).detach();
 +    }
 +    ~RpcForwarder() override {
 +        mTarget->unlinkToDeath(nullptr, this);
@@ -477,6 +504,7 @@ index 9574ea9..d135940 100644
 +private:
 +    const sp<IBinder> mTarget;
 +    std::set<wp<RpcSession>> mSessions; // with gForwardersMutex
++    bool mDead = false;                 // with gForwardersMutex: the target died (or never linked)
 +};
 +} // namespace
 +
@@ -486,50 +514,70 @@ index 9574ea9..d135940 100644
 +
 +sp<IBinder> RpcState::binderForSession(const sp<RpcSession>& session, const sp<IBinder>& binder) {
 +    if (binder == nullptr || !gForwardForeignBinders.load()) return binder;
-+    std::lock_guard<std::mutex> l(gForwardersMutex);
-+    if (BpBinder* bp = binder->remoteBinder(); bp != nullptr && bp->isRpcBinder()) {
-+        if (bp->getPrivateAccessor().rpcSession() == session) return binder;
-+        if (auto it = gForwarders.find(binder.get()); it != gForwarders.end()) {
-+            if (sp<RpcForwarder> f = it->second.promote(); f != nullptr) {
++    sp<RpcForwarder> created, dead; // linked, told after the unlock
++    sp<IBinder> result = binder;
++    {
++        std::lock_guard<std::mutex> l(gForwardersMutex);
++        if (BpBinder* bp = binder->remoteBinder(); bp != nullptr && bp->isRpcBinder()) {
++            if (bp->getPrivateAccessor().rpcSession() == session) return binder;
++            sp<RpcForwarder> f;
++            if (auto it = gForwarders.find(binder.get()); it != gForwarders.end()) f = it->second.promote();
++            if (f != nullptr) {
++                if (!f->sentTo(session)) dead = f;
++            } else {
++                f = sp<RpcForwarder>::make(binder);
 +                f->sentTo(session);
-+                return f;
++                gForwarders[binder.get()] = f;
++                gForwarderTargets[f.get()] = binder.get();
++                created = f;
++            }
++            result = f;
++        } else if (BBinder* local = binder->localBinder(); local != nullptr) {
++            if (auto it = gForwarderTargets.find(local); it != gForwarderTargets.end()) {
++                BpBinder* target = const_cast<IBinder*>(it->second)->remoteBinder();
++                if (target->getPrivateAccessor().rpcSession() == session) return sp<IBinder>::fromExisting(target);
++                auto* f = static_cast<RpcForwarder*>(local);
++                if (!f->sentTo(session)) dead = sp<RpcForwarder>::fromExisting(f);
 +            }
 +        }
-+        sp<RpcForwarder> f = sp<RpcForwarder>::make(binder);
-+        f->link();
-+        f->sentTo(session);
-+        gForwarders[binder.get()] = f;
-+        gForwarderTargets[f.get()] = binder.get();
-+        return f;
 +    }
-+    if (BBinder* local = binder->localBinder(); local != nullptr) {
-+        if (auto it = gForwarderTargets.find(local); it != gForwarderTargets.end()) {
-+            BpBinder* target = const_cast<IBinder*>(it->second)->remoteBinder();
-+            if (target->getPrivateAccessor().rpcSession() == session) return sp<IBinder>::fromExisting(target);
-+            static_cast<RpcForwarder*>(local)->sentTo(session);
++    if (created != nullptr) {
++        if (status_t st = created->link(); st != OK) {
++            ALOGW("Forwarded binder: linkToDeath of its target: %s, counted as dead",
++                  statusToString(st).c_str());
++            created->died(); // the sessions it went to so far (this one) hear it
 +        }
 +    }
-+    return binder;
++    if (dead != nullptr) dead->obituary(session);
++    return result;
 +}
 +
 +void RpcState::sendObituary(const sp<RpcSession>& session, const sp<IBinder>& binder) {
 +    RpcDecStrong body = {};
-+    {
-+        RpcState* state = session->state().get();
-+        RpcMutexLockGuard _l(state->mNodeMutex);
-+        if (state->mTerminated) return;
++    // the binder may still be on its way into this session (Parcel: binderForSession, then
++    // onBinderLeaving): a moment for its node to come
++    for (int tries = 0;; tries++) {
 +        bool found = false;
-+        for (const auto& [addr, node] : state->mNodeForAddress) {
-+            if (node.sentRef == binder) {
-+                body.address = RpcWireAddress::fromRaw(addr);
-+                found = true;
++        {
++            RpcState* state = session->state().get();
++            RpcMutexLockGuard _l(state->mNodeMutex);
++            if (state->mTerminated) return;
++            for (const auto& [addr, node] : state->mNodeForAddress) {
++                if (node.sentRef == binder) {
++                    body.address = RpcWireAddress::fromRaw(addr);
++                    found = true;
++                }
 +            }
 +        }
-+        if (!found) return; // not held any more
++        if (found) break;
++        if (tries == 20) return; // not held (any more)
++        std::this_thread::sleep_for(std::chrono::milliseconds(5));
 +    }
 +    RpcSession::ExclusiveConnection connection;
-+    if (RpcSession::ExclusiveConnection::find(session, RpcSession::ConnectionUse::CLIENT_ASYNC,
-+                                              &connection) != OK) {
++    if (status_t st = RpcSession::ExclusiveConnection::find(session, RpcSession::ConnectionUse::CLIENT_ASYNC,
++                                                            &connection);
++        st != OK) {
++        ALOGW("Obituary of a forwarded binder not sent, no connection: %s", statusToString(st).c_str());
 +        return;
 +    }
 +    RpcWireHeader cmd = {
@@ -537,14 +585,17 @@ index 9574ea9..d135940 100644
 +            .bodySize = sizeof(RpcDecStrong),
 +    };
 +    iovec iovs[]{{&cmd, sizeof(cmd)}, {&body, sizeof(body)}};
-+    (void)session->state()->rpcSend(connection.get(), session, "obituary", iovs, countof(iovs),
-+                                    std::nullopt);
++    if (status_t st = session->state()->rpcSend(connection.get(), session, "obituary", iovs,
++                                                countof(iovs), std::nullopt);
++        st != OK) {
++        ALOGW("Obituary of a forwarded binder not sent: %s", statusToString(st).c_str());
++    }
 +}
 +
  RpcState::RpcState() {}
  RpcState::~RpcState() {}
  
-@@ -198,6 +340,15 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
+@@ -198,6 +378,15 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
      if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
          *out = it->second.binder.promote();
  
@@ -560,7 +611,17 @@ index 9574ea9..d135940 100644
          // implicitly have strong RPC refcount, since we received this binder
          it->second.timesRecd++;
          return OK;
-@@ -630,9 +781,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+@@ -218,6 +407,9 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
+     // device global binders in the RPC world).
+     it->second.binder = *out = BpBinder::PrivateAccessor::create(session, it->first);
+     it->second.timesRecd = 1;
++    // its obituary came first (processObituary): dead from the start, linkToDeath says DEAD_OBJECT
++    // (a new proxy has no recipients; BpBinder::sendObituary does not lock mNodeMutex)
++    if (mDeadAddresses.erase(address) != 0) (*out)->remoteBinder()->sendObituary();
+     return OK;
+ }
+ 
+@@ -630,9 +822,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
          }
      });
  
@@ -572,7 +633,7 @@ index 9574ea9..d135940 100644
      }
  
      uint64_t asyncNumber = 0;
-@@ -692,6 +843,12 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+@@ -692,6 +884,12 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
              // bodySize didn't overflow => this cast is safe
              .parcelDataSize = static_cast<uint32_t>(data.dataSize()),
      };
@@ -585,7 +646,7 @@ index 9574ea9..d135940 100644
  
      iovec iovs[]{
              {&command, sizeof(RpcWireHeader)},
-@@ -869,7 +1026,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
+@@ -869,7 +1067,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
  
  status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
                                           const sp<RpcSession>& session, uint64_t addr,
@@ -594,7 +655,7 @@ index 9574ea9..d135940 100644
      RpcDecStrong body = {
              .address = RpcWireAddress::fromRaw(addr),
      };
-@@ -880,6 +1037,8 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
+@@ -880,6 +1078,8 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
          auto it = mNodeForAddress.find(addr);
          LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
                              "Sending dec strong on unknown address %" PRIu64, addr);
@@ -603,7 +664,7 @@ index 9574ea9..d135940 100644
  
          LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
                              it->second.timesRecd, target);
-@@ -953,12 +1112,27 @@ status_t RpcState::processCommand(
+@@ -953,12 +1153,27 @@ status_t RpcState::processCommand(
                         "used to distinguish callers)",
      };
      const IPCThreadState::SpGuard* origGuard;
@@ -632,7 +693,7 @@ index 9574ea9..d135940 100644
              kernelBinderState->restoreGetCallingSpGuard(origGuard);
          }
      });
-@@ -979,6 +1153,9 @@ status_t RpcState::processCommand(
+@@ -979,6 +1194,9 @@ status_t RpcState::processCommand(
          case RPC_COMMAND_DEC_STRONG:
              result = processDecStrong(connection, session, command);
              break;
@@ -642,7 +703,7 @@ index 9574ea9..d135940 100644
          default:
              // We should always know the version of the opposing side, and since the
              // RPC-binder-level wire protocol is not self synchronizing, we have no way
-@@ -1183,7 +1360,31 @@ processTransactInternalTailCall:
+@@ -1183,7 +1401,31 @@ processTransactInternalTailCall:
                  bool origAllowNested = connection->allowNested;
                  connection->allowNested = !oneway;
  
@@ -674,7 +735,7 @@ index 9574ea9..d135940 100644
  
                  connection->allowNested = origAllowNested;
              } else {
-@@ -1407,6 +1608,31 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
+@@ -1407,6 +1649,37 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
      return doDecStrong(session, RpcWireAddress::toRaw(body.address), body.amount);
  }
  
@@ -695,7 +756,13 @@ index 9574ea9..d135940 100644
 +    {
 +        RpcMutexLockGuard _l(mNodeMutex);
 +        auto it = mNodeForAddress.find(RpcWireAddress::toRaw(body.address));
-+        if (it != mNodeForAddress.end()) binder = it->second.binder.promote();
++        if (it != mNodeForAddress.end()) {
++            binder = it->second.binder.promote();
++        } else if (mDeadAddresses.size() < 1024) {
++            // the obituary came on another connection before the call that brings the binder:
++            // its proxy starts dead (onBinderEntering)
++            mDeadAddresses.insert(RpcWireAddress::toRaw(body.address));
++        }
 +    }
 +    if (binder != nullptr && binder->remoteBinder() != nullptr) {
 +        binder->remoteBinder()->sendObituary();
@@ -707,10 +774,18 @@ index 9574ea9..d135940 100644
      RpcMutexUniqueLock _l(mNodeMutex);
      if (mTerminated) return DEAD_OBJECT;
 diff --git a/libs/binder/RpcState.h b/libs/binder/RpcState.h
-index 8749794..f0d9bcd 100644
+index 8749794..5832dd7 100644
 --- a/libs/binder/RpcState.h
 +++ b/libs/binder/RpcState.h
-@@ -113,7 +113,12 @@ public:
+@@ -25,6 +25,7 @@
+ #include <map>
+ #include <optional>
+ #include <queue>
++#include <set>
+ 
+ #include <sys/uio.h>
+ 
+@@ -113,7 +114,12 @@ public:
       */
      [[nodiscard]] status_t sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
                                                   const sp<RpcSession>& session, uint64_t address,
@@ -724,7 +799,7 @@ index 8749794..f0d9bcd 100644
  
      enum class CommandType {
          ANY,
-@@ -126,6 +131,13 @@ public:
+@@ -126,6 +132,13 @@ public:
  
      [[nodiscard]] sp<IBinder> lookupAddress(uint64_t address);
  
@@ -738,7 +813,7 @@ index 8749794..f0d9bcd 100644
      /**
       * Called by Parcel for outgoing binders. This implies one refcount of
       * ownership to the outgoing binder.
-@@ -227,6 +239,9 @@ private:
+@@ -227,6 +240,9 @@ private:
      [[nodiscard]] status_t processDecStrong(const sp<RpcSession::RpcConnection>& connection,
                                              const sp<RpcSession>& session,
                                              const RpcWireHeader& command);
@@ -748,6 +823,15 @@ index 8749794..f0d9bcd 100644
      [[nodiscard]] status_t doDecStrong(const sp<RpcSession>& session, uint64_t address,
                                         uint32_t amount);
  
+@@ -316,6 +332,8 @@ private:
+     uint32_t mNextId = 0;
+     // binders known by both sides of a session
+     std::map<uint64_t, BinderNode> mNodeForAddress;
++    // addresses whose obituary came before the binder itself (processObituary, onBinderEntering)
++    std::set<uint64_t> mDeadAddresses;
+ };
+ 
+ } // namespace android
 diff --git a/libs/binder/RpcWireFormat.h b/libs/binder/RpcWireFormat.h
 index 0396e5b..eefc6f3 100644
 --- a/libs/binder/RpcWireFormat.h
