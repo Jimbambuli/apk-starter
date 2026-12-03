@@ -34,6 +34,11 @@
     <string name="permissions">Permissões</string>
     <string name="no_permissions">Este app não solicita permissões.</string>
     <string name="change_permissions">Alterar no sistema…</string>
+    <string name="appearance">Aparência</string>
+    <string name="window_bar">Barra da janela</string>
+    <string name="bar_back">Com botão Voltar</string>
+    <string name="bar_system">Do sistema</string>
+    <string name="bar_nav">Do sistema + barra de navegação</string>
     <string name="android_version">Versão do Android</string>
     <string name="sdk_standard">Padrão</string>
     <string name="input">Entrada</string>

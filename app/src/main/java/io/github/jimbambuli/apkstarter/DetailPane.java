@@ -148,6 +148,10 @@ final class DetailPane {
             });
             into.addView(entry, new LinearLayout.LayoutParams(-2, -2));
         }
+        section(R.string.appearance);   // as 0.9.5: the window bar, then the Android version
+        label(R.string.window_bar);
+        radio(new String[] {a.getString(R.string.bar_back), a.getString(R.string.bar_system), a.getString(R.string.bar_nav)},
+                AppSettings.BARS, s.bar() == null ? "back" : s.bar(), v -> save(app.pkg(), "bar", v));   // none chosen: the runtime's default, with Back
         label(R.string.android_version);
         String[] sdkValues = new String[AppSettings.SDK_CHOICES.length + 1];
         String[] sdkLabels = new String[sdkValues.length];

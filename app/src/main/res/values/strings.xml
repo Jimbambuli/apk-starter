@@ -34,6 +34,11 @@
     <string name="permissions">Permissions</string>
     <string name="no_permissions">This app asks for no permissions.</string>
     <string name="change_permissions">Change in the system…</string>
+    <string name="appearance">Appearance</string>
+    <string name="window_bar">Window bar</string>
+    <string name="bar_back">With back button</string>
+    <string name="bar_system">From the system</string>
+    <string name="bar_nav">From the system + navigation bar</string>
     <string name="android_version">Android version</string>
     <string name="sdk_standard">Standard</string>
     <string name="input">Input</string>
