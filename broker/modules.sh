@@ -12,10 +12,11 @@
 #   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
 #   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
 #   account AccountManager: no authenticator of its own, the secrets of another type are not its (SecurityException)
+#   usage   app usage observers and limits are not an app's to register (SecurityException)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -258,6 +259,17 @@ IN
   local L=$O/account/run/apps/$P.log
   chk "accounts: none of a type nobody authenticates, no authenticator of its own" "grep -q 'MOD account types 0 accounts 0' $L"
   chk "... the password of another app's account type: SecurityException" "grep -q 'MOD account password SecurityException' $L"
+}
+
+# app usage limits (Usage: AppTimeLimitController): observing other apps' usage is not an app's (OBSERVE_APP_USAGE, SUSPEND_APPS)
+usage() {
+  run usage <<'IN'
+start broker
+am usage; has 60 'MOD usage limit' $L
+IN
+  local L=$O/usage/run/apps/$P.log
+  chk "usage observers: an app registering one: SecurityException" "grep -q 'MOD usage observer SecurityException' $L"
+  chk "... and a usage limit: SecurityException" "grep -q 'MOD usage limit SecurityException' $L"
 }
 
 for p in $PARTS; do $p & done; wait
