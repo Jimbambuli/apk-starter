@@ -28,6 +28,16 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
+if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop, shown again: onRestart/onResume (W1)
+  S=minimize; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    minimize:1 wait:2 minimize:0 wait:2 "clickcolor:224466=>WINT moveTaskToBack true" wait:2 minimize:0 wait:2 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "minimized by the desktop, then by moveTaskToBack: stopped twice" "[ \$(grep -c 'WINT stop Main' $L) = 2 ]"
+  chk "shown again: restarted and resumed twice" "[ \$(grep -c 'WINT restart Main' $L) = 2 ] && [ \$(grep -c 'WINT resume Main' $L) = 3 ]"
+  chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
+  chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log
   WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1

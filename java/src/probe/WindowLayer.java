@@ -83,6 +83,8 @@ final class WindowLayer {
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
         boolean held;             // a relaunch waits for the end of the desktop's resizing
+        boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
+        boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
         int keptId;               // relaunch without a preserved window: the toplevel waits for the activity's next window
@@ -799,6 +801,49 @@ final class WindowLayer {
         boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
         if (ended && !resized) resizeTask(t);
         if (resized && !first) { resizeTask(t); if ((states & 3) == 0) BrokerWindows.size(t.token, lw, lh); }
+        minimized(t, (states & 16) != 0);
+    }
+
+    /**
+     * Minimized (W1): the desktop says "suspended" (xdg_wm_base 6). Its activities stop as ATMS stops an invisible one
+     * (ActivityRecord.makeInvisible: PauseActivityItem, then StopActivityItem); shown again, they start and resume
+     * (StartActivityItem, ResumeActivityItem). Services are untouched. Only minimizing counts, not a window that is merely
+     * covered: KWin says suspended only for minimized windows (it draws their frame: server-side decoration); Mutter says
+     * it for covered ones too, so there (no xdg-decoration) only after this process asked to minimize (moveTaskToBack).
+     * Measured in W1 Rest, package 1 (c099-runde-w1rest.md); phoc says neither.
+     */
+    static void minimized(Task t, boolean suspended) {
+        if (suspended == t.stopped || t.token == null) return;
+        if (suspended && t.decoMode != 2 && !t.minimizeAsked) return;
+        t.stopped = suspended;
+        if (!suspended) t.minimizeAsked = false;
+        ArrayList<Task> all = guests(t);
+        all.add(0, t);
+        android.app.IApplicationThread app = android.app.ActivityThread.currentActivityThread().getApplicationThread();
+        for (int i = suspended ? all.size() - 1 : 0; suspended ? i >= 0 : i < all.size(); i += suspended ? -1 : 1) {
+            IBinder token = all.get(i).token;
+            if (token == null || !Apps.isActivity(token)) continue;
+            A3.log("WIN " + t.topId() + (suspended ? " minimized: stop " : " shown again: start ") + token);
+            android.app.servertransaction.ClientTransaction ct = new android.app.servertransaction.ClientTransaction(app);
+            if (suspended) {
+                ct.addTransactionItem(new android.app.servertransaction.PauseActivityItem(token, false, false, false, false));
+                ct.addTransactionItem(new android.app.servertransaction.StopActivityItem(token));
+            } else {
+                ct.addTransactionItem(new android.app.servertransaction.StartActivityItem(token, null));
+                ct.addTransactionItem(new android.app.servertransaction.ResumeActivityItem(token, true, false));
+            }
+            try { app.scheduleTransaction(ct); } catch (android.os.RemoteException e) { throw new RuntimeException(e); }
+        }
+    }
+
+    /** Activity.moveTaskToBack through the broker (BrokerWindows MINIMIZE): the task's toplevel is minimized. */
+    static void minimize(IBinder activity) {
+        Task t = taskByToken.get(activity);
+        if (t == null || t.topId() == 0) return;
+        Task h = t.top();
+        h.minimizeAsked = true;
+        A3.log("WIN " + t.topId() + " minimize (moveTaskToBack)");
+        Win.nMinimize(t.topId());
     }
 
     /** The toplevel's content is that large (without its shadow, which is not shown). */
