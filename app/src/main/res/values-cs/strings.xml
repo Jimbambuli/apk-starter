@@ -34,6 +34,11 @@
     <string name="permissions">Oprávnění</string>
     <string name="no_permissions">Tato aplikace nežádá žádná oprávnění.</string>
     <string name="change_permissions">Změnit v systému…</string>
+    <string name="appearance">Vzhled</string>
+    <string name="window_bar">Lišta okna</string>
+    <string name="bar_back">S tlačítkem Zpět</string>
+    <string name="bar_system">Ze systému</string>
+    <string name="bar_nav">Ze systému + navigační lišta</string>
     <string name="android_version">Verze systému Android</string>
     <string name="sdk_standard">Výchozí</string>
     <string name="input">Vstup</string>

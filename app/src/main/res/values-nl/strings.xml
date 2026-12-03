@@ -34,6 +34,11 @@
     <string name="permissions">Rechten</string>
     <string name="no_permissions">Deze app vraagt geen rechten.</string>
     <string name="change_permissions">Wijzigen in het systeem…</string>
+    <string name="appearance">Weergave</string>
+    <string name="window_bar">Vensterbalk</string>
+    <string name="bar_back">Met terugknop</string>
+    <string name="bar_system">Van het systeem</string>
+    <string name="bar_nav">Van het systeem + navigatiebalk</string>
     <string name="android_version">Android-versie</string>
     <string name="sdk_standard">Standaard</string>
     <string name="input">Invoer</string>

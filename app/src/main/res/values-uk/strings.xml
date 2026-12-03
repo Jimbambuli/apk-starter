@@ -34,6 +34,11 @@
     <string name="permissions">Дозволи</string>
     <string name="no_permissions">Цей застосунок не запитує жодних дозволів.</string>
     <string name="change_permissions">Змінити в системі…</string>
+    <string name="appearance">Вигляд</string>
+    <string name="window_bar">Панель вікна</string>
+    <string name="bar_back">З кнопкою «Назад»</string>
+    <string name="bar_system">Від системи</string>
+    <string name="bar_nav">Від системи + панель навігації</string>
     <string name="android_version">Версія Android</string>
     <string name="sdk_standard">Стандартно</string>
     <string name="input">Введення</string>

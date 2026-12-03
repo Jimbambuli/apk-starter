@@ -1,5 +1,5 @@
 # Weg C probe of the starter app's details (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8): menu entry, Android
-# version, debug, permissions, data, the question of another installer, the message about an end.
+# version, window bar, debug, permissions, data, the question of another installer, the message about an end.
 # env: WEGC_STARTER_APK (this app). Results: $O/summary.txt, screenshots $O/shot-*.png
 ST=io.github.jimbambuli.apkstarter P=org.wegc.st B=$T/broker L=$APPS/$P.log
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.desktop
@@ -16,8 +16,13 @@ drive $ST "click:Aus dem Menü entfernen" wait:3 shot:3-entfernt > $O/d2.txt
 chk "menu entry removed" "until_ '[ ! -e $E ]'"
 drive $ST "click:Zum Menü hinzufügen" wait:3 > $O/d3.txt
 chk "menu entry made" "until_ '[ -e $E ]'"
-drive $ST "click:Android 14 (SDK 34)" wait:2 > $O/d4.txt
+drive $ST "scroll:30" wait:1 "click:Android 14 (SDK 34)" wait:2 > $O/d4.txt   # the details below the screen's edge (800 px)
 chk "Android version kept" "until_ '$CLI shell config get $P | grep -qx sdk=34'"
+chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/d1.txt"
+drive $ST "click:Vom System" wait:2 > $O/d4a.txt
+chk "window bar kept (A3: from the system)" "until_ '$CLI shell config get $P | grep -qx bar=system'"
+drive $ST "click:Mit Zurück-Knopf" wait:2 > $O/d4b.txt
+chk "window bar kept (A3: with back button)" "until_ '$CLI shell config get $P | grep -qx bar=back'"
 drive $ST "click:Debug" wait:2 "click:Debug ausführlich" wait:2 > $O/d5.txt
 $CLI shell config get $P > $O/config.txt
 $CLI --list > /dev/null

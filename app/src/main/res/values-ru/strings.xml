@@ -34,6 +34,11 @@
     <string name="permissions">Разрешения</string>
     <string name="no_permissions">Это приложение не запрашивает разрешений.</string>
     <string name="change_permissions">Изменить в системе…</string>
+    <string name="appearance">Вид</string>
+    <string name="window_bar">Панель окна</string>
+    <string name="bar_back">С кнопкой «Назад»</string>
+    <string name="bar_system">От системы</string>
+    <string name="bar_nav">От системы + панель навигации</string>
     <string name="android_version">Версия Android</string>
     <string name="sdk_standard">По умолчанию</string>
     <string name="input">Ввод</string>
