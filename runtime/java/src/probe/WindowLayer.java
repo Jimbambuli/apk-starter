@@ -74,6 +74,17 @@ final class WindowLayer {
         } catch (ReflectiveOperationException e) { return def; }   // no settings: not bound by a broker
     }
 
+    private static Method stringCoreSetting;
+    /** A string setting of the broker for this app (Am.coreSettings), null: none. */
+    static String stringSetting(String key) {
+        android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
+        if (at == null) return null;
+        try {
+            if (stringCoreSetting == null) { stringCoreSetting = android.app.ActivityThread.class.getDeclaredMethod("getStringCoreSetting", String.class, String.class); stringCoreSetting.setAccessible(true); }
+            return (String) stringCoreSetting.invoke(at, key, null);
+        } catch (ReflectiveOperationException e) { return null; }
+    }
+
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
         final int id; IBinder token; Wnd root;
@@ -1535,7 +1546,8 @@ final class WindowLayer {
             int[] l = new int[2]; v.getLocationInWindow(l);
             // surface-local logical coordinates of the view centre (a layer's surface sits at its frame in the toplevel)
             float cx = w.task.logical(l[0] + v.getWidth() / 2), cy = w.task.logical(l[1] + v.getHeight() / 2);
-            sb.append(String.format("view %d %.0f %.0f %s %s%n", w.id, cx, cy, v.getClass().getSimpleName(), t.toString().replace('\n', ' ')));
+            sb.append(String.format("view %d %.0f %.0f %s%s %s%n", w.id, cx, cy, v.getClass().getSimpleName(),
+                    v instanceof android.widget.Checkable && ((android.widget.Checkable) v).isChecked() ? ",checked" : "", t.toString().replace('\n', ' ')));
         }
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) views(sb, w, ((ViewGroup) v).getChildAt(i));
     }

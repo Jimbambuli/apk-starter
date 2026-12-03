@@ -224,7 +224,9 @@ final class Am {
         if (size != null) { d.putInt("wegc_task_w", size[0]); d.putInt("wegc_task_h", size[1]); }
         if (AppConfig.get(pkg, "mouse") != null) d.putInt("wegc_mouse_touch", 1);
         String bar = AppConfig.get(pkg, "bar");   // its window bar (A3): 1 our header with Back, 2 the desktop's frame only, 3 + navigation bar
-        if (bar != null) d.putInt("wegc_bar", bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);
+        d.putInt("wegc_bar", bar == null || bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);   // none chosen: with Back, as 0.9.5
+        String buttons = DesktopLook.buttonLayout();   // the order of our header's window buttons (9d)
+        if (buttons != null) d.putString("wegc_button_layout", buttons);
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
     }
