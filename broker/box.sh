@@ -234,7 +234,7 @@ case $role in
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de; storage_view ${WEGC_STORAGE:-own} $pkg
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/wegc/broker.sock
-        "${SV[@]}")   # the shared storage: all of it or the own directories (above)
+        "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
     # apps that see every package (the broker sets WEGC_ALL_APKS for QUERY_ALL_PACKAGES): all installed APKs read-only
     [ -n "$WEGC_ALL_APKS" ] && ex+=(--ro-bind $WEGC_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
