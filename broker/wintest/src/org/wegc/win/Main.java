@@ -88,7 +88,7 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class))));
+                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch)));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
@@ -139,6 +139,17 @@ public class Main extends Activity {
         return d;
     }
     void dialog() { ask(0xffff8800, "in dialog", () -> { }); }
+    /** A popup that is not focusable and watches outside touches (as a non-modal ListPopupWindow, AutoCompleteTextView's list):
+     *  a click next to it gives it ACTION_OUTSIDE, PopupWindow dismisses it. */
+    void watch() {
+        PopupWindow p = new PopupWindow(this);
+        p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
+        p.setContentView(column(Color.WHITE, block(0xffccaa66, "in watch", () -> { })));
+        p.setWidth(dp(120)); p.setHeight(dp(60));
+        p.setFocusable(false); p.setOutsideTouchable(true);
+        p.setOnDismissListener(() -> log("watch dismissed"));
+        p.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, dp(20), dp(20));
+    }
     void popup() {
         PopupWindow p = new PopupWindow(this);
         p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
