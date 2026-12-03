@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BACK=0, WIN_TOUCH=0,
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -74,6 +74,15 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   S=bar-system; G=$O/gui-$S; L=$G/app.log
   WEGC_APP_CONFIG="bar system" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 > $O/gui-$S.txt 2>&1
   chk "from the system: no header of ours, no caption inset" "grep -q 'WINT insets Main caption 0' $L && ! grep -qE 'WIN [0-9]+ caption ' $L"
+fi
+if [ "$WIN_BUTTONS" != 0 ]; then   # 9d: the window buttons in the desktop's order (GNOME button-layout through the Settings portal, a fake one), in our header "with Back"
+  S=buttons; G=$O/gui-$S; L=$G/app.log
+  printf '%s\n' "org.gnome.desktop.wm.preferences button-layout s close,minimize:maximize" > $O/buttons.ctl
+  WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/buttons.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
+    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" "fake:at,-30,20,btn,272,1,sleep,40,btn,272,0=>header: maximize" > $O/gui-$S.txt 2>&1
+  chk "the desktop's button-layout: close and minimize left of the drag area, maximize right, in that order" "grep -q 'header buttons from the desktop (close,minimize:maximize): left close left minimize right maximize' $L"
+  chk "... the rightmost button is maximize then" "grep -q 'header: maximize' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel
   S=back; G=$O/gui-$S; L=$G/app.log
