@@ -99,6 +99,7 @@ final class WindowLayer {
         boolean ownCaption;       // the desktop draws no frame (xdg-decoration client_side or none): our app header (W2)
         Caption caption;
         boolean ownNav;           // A3 "+ navigation bar": SystemUI's navigation bar at the bottom of the toplevel
+        boolean phone;            // W4: the desktop fills the screen with it and offers no minimize (phoc/Phosh): a phone's fullscreen task
         NavBar nav;
         Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
@@ -504,6 +505,19 @@ final class WindowLayer {
                 android.hardware.display.DisplayManagerGlobal.getInstance().getRealDisplay(android.view.Display.DEFAULT_DISPLAY)); });
     }
 
+    /**
+     * W4 Phosh: a desktop that fills the screen with the window from its first configure (maximized or fullscreen) and
+     * offers no minimize (xdg_toplevel.wm_capabilities) treats it as a phone does its apps (P0: phoc, unlike KWin and
+     * Mutter). The task is then WINDOWING_MODE_FULLSCREEN as on a phone, without our header, with SystemUI's navigation
+     * bar (Back; no Home: nothing to go to). A desktop that sends no capabilities (before xdg_wm_base 5): not a phone.
+     */
+    static void phone(Task t, int id, int states) {
+        int caps = Win.nWmCaps(id);
+        t.phone = caps >= 0 && (caps & 8) == 0 && (states & 3) != 0;
+        A3.log("WIN " + id + " wm_capabilities " + (caps < 0 ? "none" : Integer.toString(caps)) + (t.phone
+                ? ": no minimize, filled from the start: a phone's task (W4), fullscreen with a navigation bar" : ""));
+    }
+
     static InsetsState insets(Task t, Wnd w) {
         InsetsState s = new InsetsState();
         s.setDisplayFrame(new Rect(0, 0, t.pw(), t.ph()));
@@ -521,7 +535,7 @@ final class WindowLayer {
         int pw = t.pw(), ph = t.ph(), d = t.density();
         Rect b = new Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
-        c.windowConfiguration.setWindowingMode(WindowConfiguration.WINDOWING_MODE_FREEFORM);
+        c.windowConfiguration.setWindowingMode(t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM);   // W4
         c.windowConfiguration.setRotation(Surface.ROTATION_0);
         c.densityDpi = d;
         c.screenWidthDp = Math.round(pw * 160f / d); c.screenHeightDp = Math.round(ph * 160f / d);
@@ -566,7 +580,7 @@ final class WindowLayer {
         ClientWindowFrames f = r.frames;
         f.attachedFrame = isSub(w.attrs.type) ? new Rect(w.parent.frame) : null;
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
-        LAYOUT.computeFrames(w.attrs, st, safe, bounds, WindowConfiguration.WINDOWING_MODE_FREEFORM,
+        LAYOUT.computeFrames(w.attrs, st, safe, bounds, t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM,
                 w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), 1f, f);
         // the toplevel is the task: an activity window (WindowLayout does not fit a TYPE_BASE_APPLICATION window of a
         // multi-window task to the display frame) cannot be larger than it, as a freeform task's surface crops it; a
@@ -843,8 +857,9 @@ final class WindowLayer {
         if (activation && t.caption != null) t.caption.colors();   // focused or not (AppHeaderViewHolder: hasGlobalFocus)
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
-        if (first) t.ownCaption = deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
-        if (first) t.ownNav = setting("wegc_bar", 0) == 3 && t.token != null && Apps.isActivity(t.token);   // A3 "+ navigation bar"
+        if (first) phone(t, id, states);
+        if (first) t.ownCaption = !t.phone && deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
+        if (first) t.ownNav = (t.phone || setting("wegc_bar", 0) == 3) && t.token != null && Apps.isActivity(t.token);   // A3 "+ navigation bar"
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)

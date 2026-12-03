@@ -29,6 +29,7 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
   if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
   else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
+  chk "not a phone (the desktop offers minimize, W4): multi-window (freeform)" "grep -q 'WINT mode Main multi-window' $L && ! grep -q 'a phone.s task' $L"
   # app header (W2): no window bar chosen = "with Back" (A3, as 0.9.5): our header with Back, client_side asked for (the desktop's frame: bar-system)
   chk "none chosen: own header with Back, client_side, caption inset of its height" "grep -q 'header with Back' $L && grep -q 'decoration client_side' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
@@ -114,7 +115,7 @@ if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button,
     else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
 fi
 if [ "$WIN_TOUCH" != 0 ]; then   # fingers (W7, wl_touch): two fingers then cancelled, a tap clicks
-  TY=10; grep -qs "decoration client_side\|decoration none" $O/gui-1/app.log && TY=58   # below our own header (W2), if the desktop draws no frame
+  TY=58; grep -qs "decoration server_side" $O/gui-1/app.log && TY=10   # below our own header (W2; none chosen = with Back, A3), unless the desktop draws the frame
   S=touch; G=$O/gui-$S; L=$G/app.log
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
     "fake:tdown,0,40,$TY,tframe,sleep,40,tdown,1,80,$TY,tframe,sleep,40,tmove,0,45,$((TY + 2)),tmove,1,85,$((TY + 2)),tframe,sleep,40,tup,1,tframe,sleep,40,tcancel=>WINT touch ACTION_CANCEL" \
@@ -170,7 +171,13 @@ for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/p
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
   chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
-  chk "none chosen: own header with Back, caption inset of its height" "grep -q 'header with Back' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"
+  if [ $C = phoc ]; then   # W4: no minimize offered, the window filled from the start (P0): a phone's task
+    chk "a phone's task (W4): fullscreen, not multi-window" "grep -q 'a phone.s task (W4)' $L && grep -q 'WINT mode Main fullscreen' $L"
+    chk "... SystemUI's navigation bar (Back; Home and Recents hidden), its inset, no header of ours" "grep -qE 'navigation bar [0-9]+ px shown .*Home hidden: no minimize.*Recents hidden' $L && grep -qE 'WINT insets Main caption 0 nav [1-9]' $L && ! grep -q 'header with Back' $L"
+  else
+    chk "not a phone: multi-window (freeform)" "grep -q 'WINT mode Main multi-window' $L && ! grep -q 'a phone.s task' $L"
+    chk "none chosen: own header with Back, caption inset of its height" "grep -q 'header with Back' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"
+  fi
   if grep -qE 'WIN [0-9]+ icon ' $L; then echo "info $S window icon: given (xdg-toplevel-icon)" >> $O/summary.txt
   else echo "info $S window icon: none (no xdg-toplevel-icon)" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
