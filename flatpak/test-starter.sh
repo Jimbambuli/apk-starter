@@ -25,6 +25,9 @@ drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documents
   "click:Interner Speicher" wait:4 "dclick:Download" wait:4 shot:3-download "dclick:${APK##*/}" > $O/drive1.txt 2>&1
 waitlog \$B "installed $PKG uid" 60
 drive \$ST wait:3 shot:4-installiert dump > $O/drive2.txt 2>&1
+# its details (a page of its own in the narrow window): the window bar (A3) chosen there is the app's config
+drive \$ST "click:com.forz.calculator.App" wait:2 shot:4b-details "scrollto:Vom System" wait:1 shot:4c-gescrollt dump "click:Vom System" wait:2 > $O/drive2b.txt 2>&1; \$CLI shell config get $PKG > $O/config-a.txt 2>&1
+drive \$ST "scrollto:Mit Zurück-Knopf" "click:Mit Zurück-Knopf" wait:2 > $O/drive2c.txt 2>&1; \$CLI shell config get $PKG > $O/config.txt 2>&1
 \$CLI list > $O/list.txt 2>&1
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
 waitlog \$APPS/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
@@ -51,6 +54,8 @@ chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1
 chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/io.github.jimbambuli.apkstarter.log"
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
+chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive2b.txt"
+chk "window bar chosen in its details (A3: from the system, then with back button)" "grep -qx 'bar=system' $O/config-a.txt && grep -q 'PASS click:Mit Zurück-Knopf' $O/drive2c.txt && grep -qx 'bar=back' $O/config.txt"
 chk "listed by a second instance" "grep -q '^$PKG ' $O/list.txt"
 chk "ended by a second instance" "grep -q '^stopped' $O/cli-stop.txt"
 chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/$PKG.log"

@@ -1546,7 +1546,8 @@ final class WindowLayer {
             int[] l = new int[2]; v.getLocationInWindow(l);
             // surface-local logical coordinates of the view centre (a layer's surface sits at its frame in the toplevel)
             float cx = w.task.logical(l[0] + v.getWidth() / 2), cy = w.task.logical(l[1] + v.getHeight() / 2);
-            sb.append(String.format("view %d %.0f %.0f %s %s%n", w.id, cx, cy, v.getClass().getSimpleName(), t.toString().replace('\n', ' ')));
+            sb.append(String.format("view %d %.0f %.0f %s%s %s%n", w.id, cx, cy, v.getClass().getSimpleName(),
+                    v instanceof android.widget.Checkable && ((android.widget.Checkable) v).isChecked() ? ",checked" : "", t.toString().replace('\n', ' ')));
         }
         if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) views(sb, w, ((ViewGroup) v).getChildAt(i));
     }
