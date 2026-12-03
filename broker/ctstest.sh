@@ -22,6 +22,9 @@ done
 gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=660 volume=0.5 ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! pulsesink device=wegc-testmic > $O/gst-mic.log 2>&1 & DEV="$DEV $!"
 for i in $(seq 50); do pw-cli ls Node 2>/dev/null | grep -q wegc-testcam3 && break; sleep 0.1; done
 export WEGC_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0 PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
+# A mouse, as a desktop has one: the headless KWin has a pointer on its seat only while a fake-input client is connected.
+# It rests in the middle of the screen (a locked pointer, Pointer Capture, needs it over the window).
+$(readlink -f $T/own)/bin/fakein abs $(( ${WEGC_W:-1280} / 2 )) $(( ${WEGC_H:-800} / 2 )) hold > $O/fakein.log 2>&1 & DEV="$DEV $!"
 CTS=${WEGC_CTS:?directory with the CTS APKs}; : > $O/results.txt
 mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
