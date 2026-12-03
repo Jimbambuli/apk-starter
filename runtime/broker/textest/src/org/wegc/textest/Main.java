@@ -22,7 +22,7 @@ import java.util.concurrent.*;
  * Each check logs "TEX ok NAME ..." or "TEX FAIL NAME ...". The pattern is red, green / blue, white ("RGBW").
  */
 public class Main extends Activity {
-    static final String MEDIA = "/storage/emulated/0/Movies/wegc/";
+    static final String MEDIA = "/storage/emulated/0/Android/media/org.wegc.textest/";
     TextureView tv;
     FrameLayout root;
     final Handler ui = new Handler(Looper.getMainLooper());

@@ -217,6 +217,19 @@ final class Instrument {
             for (java.util.StringTokenizer t = new java.util.StringTokenizer(c); t.hasMoreTokens(); ) a.add(t.nextToken());
             String prog = a.isEmpty() ? "" : a.remove(0);
             D.log("shell: command " + c);
+            if (FILE_PROGRAMS.contains(prog)) {
+                new Thread(() -> {
+                    try (android.os.ParcelFileDescriptor nul = android.os.ParcelFileDescriptor.open(new java.io.File("/dev/null"), android.os.ParcelFileDescriptor.MODE_READ_WRITE)) {
+                        java.io.PrintStream e = new java.io.PrintStream(new java.io.FileOutputStream(err != null ? err.getFileDescriptor() : nul.getFileDescriptor()), true);
+                        try {
+                            program(prog, a, new java.io.FileInputStream(source != null ? source.getFileDescriptor() : nul.getFileDescriptor()),
+                                    new java.io.PrintStream(new java.io.FileOutputStream(sink != null ? sink.getFileDescriptor() : nul.getFileDescriptor()), true));
+                        } catch (Exception x) { e.println(prog + ": " + x.getMessage()); D.log("shell: " + c + ": " + x); }
+                    } catch (IOException x) { D.log("shell: " + c + ": " + x); }
+                    finally { close(sink, source, err); }
+                }, "shell command").start();
+                return;
+            }
             boolean dump = prog.equals("dumpsys");
             if (!dump && !prog.equals("cmd") && !SCRIPTS.containsKey(prog)) {
                 close(sink, source, err);
@@ -241,6 +254,69 @@ final class Instrument {
             }, "shell command").start();
         }
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }
+
+        /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync) and AOSP's `content`
+         *  command (frameworks/base/cmds/content: delete, update, insert with --uri, --where, --bind NAME:TYPE:VALUE),
+         *  run as the shell (uid 2000) in its sandbox, which has the shared storage as on Android. */
+        static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content");
+        static void program(String prog, java.util.List<String> a, java.io.InputStream in, java.io.PrintStream out) throws Exception {
+            switch (prog) {
+                case "sync": return;   // writes are on the disk's page cache already, as after fsync for the next reader
+                case "mkdir": {
+                    boolean p = a.remove("-p");
+                    for (String d : a) {
+                        java.io.File f = new java.io.File(d);
+                        if (p ? !f.isDirectory() && !f.mkdirs() : !f.mkdir()) throw new IOException("cannot create directory '" + d + "'");
+                    }
+                    return;
+                }
+                case "dd": {   // dd [if=FILE] [of=FILE] [bs=N]: stdin/stdout by default
+                    String src = null, dst = null;
+                    for (String x : a) { if (x.startsWith("if=")) src = x.substring(3); else if (x.startsWith("of=")) dst = x.substring(3); }
+                    try (java.io.InputStream i = src != null ? new java.io.FileInputStream(src) : in;
+                         java.io.OutputStream o = dst != null ? new java.io.FileOutputStream(dst) : out) {
+                        i.transferTo(o);
+                    }
+                    return;
+                }
+                case "content": {
+                    String op = a.isEmpty() ? "" : a.remove(0);
+                    android.net.Uri uri = null; String where = null; android.content.ContentValues v = new android.content.ContentValues();
+                    for (int i = 0; i < a.size(); i++) switch (a.get(i)) {
+                        case "--user": i++; break;   // only user 0 exists
+                        case "--uri": uri = android.net.Uri.parse(a.get(++i)); break;
+                        case "--where": where = a.get(++i); break;
+                        case "--bind": bind(v, a.get(++i)); break;
+                        default: throw new IllegalArgumentException("Unsupported argument: " + a.get(i));
+                    }
+                    if (uri == null) throw new IllegalArgumentException("Content provider URI not specified. Did you specify --uri argument?");
+                    if (Shell.ctx == null) throw new IllegalStateException("no context");
+                    android.content.ContentResolver r = Shell.ctx.getContentResolver();
+                    switch (op) {
+                        case "delete": r.delete(uri, where, null); return;
+                        case "update": r.update(uri, v, where, null); return;
+                        case "insert": r.insert(uri, v); return;
+                        default: throw new IllegalArgumentException("Unsupported operation: " + op);
+                    }
+                }
+            }
+        }
+        /** Content.java's --bind COLUMN:TYPE:VALUE (s, i, l, f, d, b; n: null) */
+        static void bind(android.content.ContentValues v, String b) {
+            int c1 = b.indexOf(':'), c2 = b.indexOf(':', c1 + 1);
+            if (c1 < 0 || c2 < 0) throw new IllegalArgumentException("Binding not well formed: " + b);
+            String k = b.substring(0, c1), t = b.substring(c1 + 1, c2), s = b.substring(c2 + 1);
+            switch (t) {
+                case "s": v.put(k, s); break;
+                case "i": v.put(k, Integer.parseInt(s)); break;
+                case "l": v.put(k, Long.parseLong(s)); break;
+                case "f": v.put(k, Float.parseFloat(s)); break;
+                case "d": v.put(k, Double.parseDouble(s)); break;
+                case "b": v.put(k, Boolean.parseBoolean(s)); break;
+                case "n": v.putNull(k); break;
+                default: throw new IllegalArgumentException("Unsupported type: " + t);
+            }
+        }
         public void adoptShellPermissionIdentity(int uid, String[] p) throws RemoteException {
             trusted();
             android.app.ActivityManager.getService().startDelegateShellPermissionIdentity(uid, p);

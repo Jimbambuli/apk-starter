@@ -36,6 +36,9 @@ public final class D {
             own.put(p, nb ? "x86_64,arm64-v8a" : "x86_64");
         own.put("ro.product.cpu.abilist32", ""); own.put("ro.system.product.cpu.abilist32", "");
         if (nb) { own.put("ro.dalvik.vm.native.bridge", "libberberis_arm64.so"); own.put("ro.dalvik.vm.isa.arm64", "x86_64"); }
+        // MediaProvider's database backup (stable URIs) lives in its FUSE daemon, and there is no FUSE here: off, as the
+        // device configuration of a device without it (else it waits 20 s for the daemon at each volume attach)
+        for (String p : new String[] {"internal_db_backup", "external_volume_backup", "public_db_backup"}) own.put("persist.sys.fuse.backup." + p, "false");
         // the Android version the app sees (Build.VERSION, before its <clinit>; AppConfig "sdk")
         String sdk = System.getenv("WEGC_SDK");
         if (sdk != null) {
@@ -75,6 +78,9 @@ public final class D {
             if (inZygote && n.equals("android.os.FileObserver")) continue;
             try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
         }
+        // as ZygoteInit/RuntimeInit.main before an app or the system server runs: DDM handlers and Android's MIME map
+        // (MimeTypeMap; libcore's own minimal one knows no image/png)
+        Class.forName("com.android.internal.os.RuntimeInit").getMethod("preForkInit").invoke(null);
         if (mainLooper) Looper.prepareMainLooper();
     }
 

@@ -120,6 +120,32 @@ static jboolean nProtectFd(JNIEnv* env, jclass c, jint fd) { (void)env; (void)c;
 static jboolean nProtect(JNIEnv* env, jclass c, jobject fd) { (void)env; (void)c; (void)fd; return JNI_TRUE; }
 static void nAllowNetworking(JNIEnv* env, jclass c, jboolean allow) { (void)env; (void)c; (void)allow; }
 
+// StorageManager.setQuotaProjectId (frameworks/base/core/jni/android_os_storage_StorageManager.cpp, without the sdcardfs
+// case): the file's project id for quota tracking of shared storage (MediaProvider). Where the filesystem or the
+// sandbox does not allow it, false as there (StorageManager throws IOException, MediaProvider logs it).
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+static jboolean nSetQuotaProjectId(JNIEnv* env, jobject self, jstring path, jlong projectId) {
+    (void)self;
+    if (projectId > UINT32_MAX) { fprintf(stderr, "StorageManager: Invalid project id: %" PRId64 "\n", (int64_t)projectId); return JNI_FALSE; }
+    const char* p = (*env)->GetStringUTFChars(env, path, NULL);
+    if (p == NULL) return JNI_FALSE;
+    jboolean ok = JNI_FALSE;
+    int fd;
+    do fd = open(p, O_RDONLY | O_CLOEXEC); while (fd == -1 && errno == EINTR);
+    struct fsxattr fsx;
+    if (fd == -1) fprintf(stderr, "StorageManager: Failed to open %s to set project id: %s\n", p, strerror(errno));
+    else if (ioctl(fd, FS_IOC_FSGETXATTR, &fsx) == -1) fprintf(stderr, "StorageManager: Failed to get extended attributes for %s to get project id: %s\n", p, strerror(errno));
+    else {
+        fsx.fsx_projid = (uint32_t)projectId;
+        if (ioctl(fd, FS_IOC_FSSETXATTR, &fsx) == -1) fprintf(stderr, "StorageManager: Failed to set extended attributes for %s to set project id: %s\n", p, strerror(errno));
+        else ok = JNI_TRUE;
+    }
+    if (fd != -1) close(fd);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    return ok;
+}
+
 // framework.jar is on the boot class path (as on Android, so app class loaders see it): JNI name lookup only searches
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
@@ -140,6 +166,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, "com/android/internal/os/ClassLoaderFactory", "createClassloaderNamespace",
         "(Ljava/lang/ClassLoader;ILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
         Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace);
+    reg(env, "android/os/storage/StorageManager", "setQuotaProjectId", "(Ljava/lang/String;J)Z", nSetQuotaProjectId);
     const char* DS = "com/android/internal/os/DebugStore";
     reg(env, DS, "beginEventNative", "(Ljava/lang/String;Ljava/util/List;)J", Java_com_android_internal_os_DebugStore_beginEventNative);
     reg(env, DS, "endEventNative", "(JLjava/util/List;)V", Java_com_android_internal_os_DebugStore_endEventNative);

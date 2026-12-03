@@ -15,7 +15,7 @@ mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_RUN=$O/run WEGC_REG=$O/reg WEGC_OUT=$O/hooks WEGC_HWUI_RENDERER=skiagl LANG=C.UTF-8
-B=$WEGC_B P=org.wegc.mediatest M=$WEGC_RUN/storage/Movies/wegc
+B=$WEGC_B P=org.wegc.mediatest M=$WEGC_RUN/storage/Android/media/org.wegc.mediatest   # its own media directory (scoped storage)
 mkdir -p $WEGC_REG/$P $WEGC_OUT $M $O/xdg $O/home/.config $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
 cp $B/mediatest.apk $WEGC_REG/$P/base.apk
 echo "$P 10140" > $WEGC_REG/packages.conf

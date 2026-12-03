@@ -28,10 +28,10 @@ import java.util.concurrent.TimeUnit;
  * Media test app (smoke "media"): MediaCodecList, MediaExtractor, MediaCodec (sync and callback mode, ByteBuffer and
  * Surface output), MediaMuxer (remux, encoder output), MediaPlayer with a SurfaceView, and a MediaCodec + AudioTrack
  * player as ExoPlayer plays. Public SDK only; results are "MEDIA ..." lines on stderr. Test media (made by the smoke
- * test with the host's ffmpeg) are in /storage/emulated/0/Movies/wegc.
+ * test with the host's ffmpeg) are in its own media directory /storage/emulated/0/Android/media/org.wegc.mediatest.
  */
 public class Main extends Activity implements SurfaceHolder.Callback {
-    static final String DIR = "/storage/emulated/0/Movies/wegc/";
+    static final String DIR = "/storage/emulated/0/Android/media/org.wegc.mediatest/";
     static void log(String s) { System.err.println("MEDIA " + s); }
     SurfaceView view;
     final CountDownLatch surfaceReady = new CountDownLatch(1);

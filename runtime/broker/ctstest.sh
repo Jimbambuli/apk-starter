@@ -33,7 +33,10 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   # only an APK: what the next one's tests are about
   [ -z "$runner" ] && { $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
   p=${runner%%/*}; $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
-  for m in CAMERA RECORD_AUDIO; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done
+  for m in CAMERA RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done   # (storage: as an install with -g)
+  # "all files access" (MANAGE_EXTERNAL_STORAGE) for the modules that declare it (the media modules read their files in
+  # /sdcard/test by path): its app op, as the user allows it in the settings (broker: only with the permission declared)
+  < /dev/null timeout 10 $CLI shell cmd appops set $p MANAGE_EXTERNAL_STORAGE allow > /dev/null 2>&1
   # the media files of the package, as its AndroidTest.xml pushes them (bau --cts)
   for d in ${WEGC_CTS_MEDIA:+$WEGC_CTS_MEDIA/$apk-*/}; do [ -d $d ] && mkdir -p $O/run/wegc/run/storage/test && cp -r --reflink=auto $d $O/run/wegc/run/storage/test/; done
   n=0
