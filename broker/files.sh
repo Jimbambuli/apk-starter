@@ -3,7 +3,7 @@
 # and download, its own directory) and org.wegc.files2 (another app: what it sees of them, without and with
 # READ_MEDIA_IMAGES), in gui.sh with the system apps. The desktop's folders of the test (user-dirs.dirs in the test's
 # HOME): Download read and written, Pictures (with desktop.png), Music, Videos read only. The file picker (DocumentsUI),
-# DownloadManager (AOSP's DownloadProvider) with a local HTTP server.
+# DownloadManager (AOSP's DownloadProvider) with a local HTTP server, a WebView's file input and download.
 # usage: files.sh TREE OUTDIR    exit 0 if every check passed (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
 rm -f $O/summary.txt
@@ -17,7 +17,7 @@ run() {   # NAME PERMS-OF-FILES2
     bash $B/gui.sh $T $O/$1 $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:25 > $O/$1.txt 2>&1
   cat $O/$1/run/b/apps/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
 }
-part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|pick|dl: only that part (tests of the test)
+part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|dl|web|pick: only that part (tests of the test)
 if part media; then
 run deny ""
 run grant "android.permission.READ_MEDIA_IMAGES=granted"
@@ -35,6 +35,19 @@ WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk org.wegc.files2 10181
 cat $O/dl/run/b/apps/org.wegc.files2.log >> $O/dl/app.log 2>/dev/null; mkdir -p $O/dl-logs; cp $O/dl/*.log $O/dl/run/b/apps/*.log $O/dl-logs/ 2>/dev/null
 WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/dl $B/files.apk org.wegc.files 10180 "" wait:6 app:com.android.documentsui \
   "click:Show roots" wait:2 "click:Downloads" wait:3 dump shot:downloads "dclick:wegc-dl.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/dlpick.txt 2>&1
+kill $HP
+fi
+# WebView (org.wegc.web): <input type=file> -> onShowFileChooser -> GET_CONTENT in DocumentsUI, the page reads the file;
+# a download link of the page -> DownloadListener -> DownloadManager into the desktop's Downloads
+if part web; then
+X=$O/web-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads $X/srv; echo "hallo picked" > $X/Downloads/page.txt; echo "hallo web" > $X/srv/dl.bin
+printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
+python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory $X/srv > $O/http-web.log 2>&1 & HP=$!
+for i in $(seq 50); do PORT=$(grep -om1 'port [0-9]*' $O/http-web.log | cut -d' ' -f2); [ -n "$PORT" ] && break; sleep 0.1; done
+WEGC_WEBVIEW=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL="file:///android_asset/test.html?dl=http://127.0.0.1:$PORT/dl.bin" \
+  bash $B/gui.sh $T $O/web $T/broker/web.apk org.wegc.web 10124 "" "waitlog:WEB TARGET file" "tap:WEB TARGET file (\d+) (\d+)=>WEB chooser" wait:4 \
+  app:com.android.documentsui "click:Show roots" wait:2 "click:Internal storage" wait:3 "dclick:Download" wait:3 shot:webpick "dclick:page.txt" wait:4 \
+  app:org.wegc.web "waitlog:CONSOLE FILE" "tap:WEB TARGET dl (\d+) (\d+)=>WEB download " "waitlog:WEB download done" > $O/web.txt 2>&1
 kill $HP
 fi
 if part pick; then
@@ -83,6 +96,12 @@ chk "... it is in the desktop's Downloads" "true" <(grep -qx 'hallo download' $O
 chk "... a notification of DownloadProvider" 'NOTIFY [0-9]+ .*wegc-dl.txt' $O/dl-logs/notify.log
 chk "another app: that download not in content://downloads" 'FILES dlprobe (rows 0|query refused)' $D
 chk "... not readable" 'FILES dlprobe read refused' $D
+W=$O/web/app.log
+chk "WebView <input type=file>: the app's chooser intent" 'WEB chooser android.intent.action.GET_CONTENT text/plain' $W
+chk "... a file of the desktop's Downloads picked in DocumentsUI, read by the page" 'WEB CONSOLE FILE page.txt hallo picked' $W
+chk "WebView download link: DownloadManager" 'WEB download http://127.0.0.1:[0-9]+/dl.bin application/octet-stream as dl.bin id [0-9]+' $W
+chk "... done, the file read" 'WEB download done [0-9]+ local file:///storage/emulated/0/Download/dl.bin read hallo web' $W
+chk "... it is in the desktop's Downloads" "true" <(grep -qx 'hallo web' $O/web-desktop/Downloads/dl.bin 2>/dev/null && echo true)
 chk "DocumentsUI root Downloads (DownloadStorageProvider): the download picked, read, saved" 'FILES pick content://com.android.providers.downloads.documents/[^ ]+ read hallo download saved' $O/dl/app.log
 } > $O/summary.txt
 cat $O/summary.txt; exit $ok
