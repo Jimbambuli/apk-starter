@@ -133,6 +133,7 @@ final class WindowLayer {
         Input input;
         int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
+        byte[] icon;   // the pixels of its toplevel's icon last given to the desktop
         Wnd(int id, IWindow c, ViewRootImpl v) { this.id = id; client = c; vri = v; }
         String name() { return id + "(" + (role == TOPLEVEL ? "toplevel" : role == POPUP ? "popup" : role == VIRTUAL ? "virtual" : "layer") + " type=" + attrs.type + " " + attrs.getTitle() + ")"; }
     }
@@ -312,6 +313,7 @@ final class WindowLayer {
                 A3.log("WIN " + w.id + " is the relaunched activity's window again");
             } else {
                 Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
+                icon(w);
                 w.created = true;
                 linkTask(w);
                 // the desktop's fractional scale (and size) can arrive with the first configure: an activity started
@@ -392,6 +394,7 @@ final class WindowLayer {
             r.role = TOPLEVEL;
             r.title = title(r);
             Win.nToplevel(r.id, r.title, appId(r), 160, 120);
+            icon(r);
             r.created = true;
             linkTask(r);
             place(r);
@@ -848,6 +851,51 @@ final class WindowLayer {
         h.minimizeAsked = true;
         A3.log("WIN " + t.topId() + " minimize (moveTaskToBack)");
         Win.nMinimize(t.topId());
+    }
+
+    /** Activity.setTaskDescription through the broker (BrokerWindows ICON): the icon of the activity's toplevel again. */
+    static void taskDescription(IBinder activity) {
+        Task t = taskByToken.get(activity);
+        if (t != null && t.root != null && t.root.created && t.root.role == TOPLEVEL) icon(t.root);
+    }
+
+    private static Field taskDescription;
+    /**
+     * The toplevel's icon (xdg-toplevel-icon), as Android shows a task: the icon of the activity's TaskDescription
+     * (Activity.setTaskDescription), else the activity's icon (PackageManager.getActivityIcon: the activity's, else the
+     * application's), drawn square at the size the desktop prefers (none named: 256 px, as the desktop entries).
+     * Without the protocol the desktop finds the icon by the app_id or not at all (A7).
+     */
+    static void icon(Wnd w) {
+        int size = Win.nIconSize();
+        if (size < 0 || w.attrs.token == null) return;
+        if (size == 0) size = 256;
+        android.app.Activity a = android.app.ActivityThread.currentActivityThread().getActivity(w.attrs.token);
+        if (a == null) return;
+        try {
+            if (taskDescription == null) { taskDescription = android.app.Activity.class.getDeclaredField("mTaskDescription"); taskDescription.setAccessible(true); }
+            android.app.ActivityManager.TaskDescription td = (android.app.ActivityManager.TaskDescription) taskDescription.get(a);
+            android.graphics.drawable.Drawable d = null;
+            String from = "activity";
+            if (td != null && td.getInMemoryIcon() != null) { d = new android.graphics.drawable.BitmapDrawable(a.getResources(), td.getInMemoryIcon()); from = "task description"; }
+            else if (td != null && td.getIconResource() != 0) {
+                String p = td.getIconResourcePackage();
+                android.content.Context c = p == null || p.equals(a.getPackageName()) ? a : a.createPackageContext(p, 0);
+                d = c.getDrawable(td.getIconResource()); from = "task description";
+            }
+            if (d == null) d = a.getPackageManager().getActivityIcon(a.getComponentName());
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, size, size);
+            d.draw(new android.graphics.Canvas(b));
+            java.nio.ByteBuffer px = java.nio.ByteBuffer.allocate(size * size * 4);
+            b.copyPixelsToBuffer(px);
+            b.recycle();
+            if (java.util.Arrays.equals(px.array(), w.icon)) return;
+            w.icon = px.array();
+            if (Win.nSetIcon(w.id, w.icon, size)) A3.log("WIN " + w.id + " icon " + size + "x" + size + " from the " + from);
+        } catch (Exception e) {
+            A3.log("WIN " + w.id + " no icon: " + e);
+        }
     }
 
     /** The toplevel's content is that large (without its shadow, which is not shown). */

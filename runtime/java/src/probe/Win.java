@@ -22,6 +22,8 @@ public final class Win {
     static native void nActivate(int id, String token);   // xdg-activation: the toplevel to the front
     static native void nMinimize(int id);   // xdg_toplevel.set_minimized
     static native boolean nKwin();          // the compositor is KWin (a KDE-own global in the registry)
+    static native int nIconSize();          // xdg-toplevel-icon: the size the desktop prefers, 0 none named, -1 no protocol
+    static native boolean nSetIcon(int id, byte[] rgba, int size);   // the toplevel's icon (ARGB_8888 bitmap memory, square)
     static native boolean nCapture(int id, boolean on);   // pointer capture: lock the pointer to the window, relative motion (W8)
     static native String nExport(int id);       // xdg-foreign handle of a toplevel (null: no exporter)
     static native boolean nSetForeignParent(int id, String handle); // toplevel becomes a child of another client's

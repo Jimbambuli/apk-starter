@@ -22,7 +22,7 @@ import java.util.Map;
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
-    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2;   // its OPS
+    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3;   // its OPS
     static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
@@ -58,6 +58,8 @@ final class Windows extends Binder {
     static void raise(int pid, IBinder activity, String token) { op(pid, activity, token, RAISE); }
     /** The window of one of the process' activities minimized (moveTaskToBack). */
     static void minimize(int pid, IBinder activity) { op(pid, activity, null, MINIMIZE); }
+    /** The window of one of the process' activities gets its icon again (setTaskDescription). */
+    static void icon(int pid, IBinder activity) { op(pid, activity, null, ICON); }
     private static void op(int pid, IBinder activity, String token, int code) {
         IBinder r = null;
         synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
@@ -113,7 +115,13 @@ final class Windows extends Binder {
                 else if (last.equals("false") || last.equals("0")) ignoreOrientation.put(display, false);
                 else { new PrintWriter(new FileOutputStream(err), true).println("Error: expecting true, 1, false, 0, reset, but we get " + last); rc = -1; }
             }
-            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request)"); rc = -1; }
+            // ProtoLog text logging: Android 16 (PerfettoProtoLogImpl.onShellCommand) answers it as deprecated, on stdout
+            else if (c.equals("logging")) {
+                pw.println("Command deprecated. Please use 'cmd protolog_configuration' instead.");
+                pw.println("Not handled, please use `adb shell dumpsys activity service SystemUIService WMShell` if you are looking for ProtoLog in WMShell");
+                rc = -1;
+            }
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, logging)"); rc = -1; }
         } catch (Exception e) {
             new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
         }

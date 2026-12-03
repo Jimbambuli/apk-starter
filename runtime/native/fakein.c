@@ -1,5 +1,6 @@
 // Test driver for probe a3: injects pointer/keyboard input into the headless KWin via org_kde_kwin_fake_input.
-// usage: fakein CMD...   CMD = abs X Y | btn CODE 0/1 | key CODE 0/1 | axis VALUE | sleep MS
+// usage: fakein CMD...   CMD = abs X Y | btn CODE 0/1 | key CODE 0/1 | axis VALUE | sleep MS | hold
+// hold: stay connected until killed (KWin has a pointer, touch and keyboard on its seat only while a fake-input client is there)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,9 @@ int main(int argc, char **argv) {
             org_kde_kwin_fake_input_touch_frame(fi);
         } else if (!strcmp(argv[i], "tcancel")) {
             org_kde_kwin_fake_input_touch_cancel(fi);
+        } else if (!strcmp(argv[i], "hold")) {
+            while (wl_display_dispatch(dpy) != -1) {}
+            return 0;
         } else if (!strcmp(argv[i], "sleep") && i + 1 < argc) {
             wl_display_roundtrip(dpy); usleep(1000 * atoi(argv[i + 1])); i += 1;
         }
