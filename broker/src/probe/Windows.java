@@ -22,7 +22,8 @@ import java.util.Map;
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
-    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3;   // its OPS
+    static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
+            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4;   // its OPS
     static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
@@ -32,7 +33,9 @@ final class Windows extends Binder {
         if (c == null) return true;
         if (code == SIZE) {
             Am.Start s = Am.TOKENS.get(c);
-            if (s != null && s.uid == Binder.getCallingUid()) AppConfig.sized(s.pkg.name, d.readInt(), d.readInt());
+            if (s == null || s.uid != Binder.getCallingUid()) return true;
+            s.size = new int[] { d.readInt(), d.readInt() };
+            if (d.readInt() != 0) AppConfig.sized(s.pkg.name, s.size[0], s.size[1]);   // not maximized: kept for the next start
             return true;
         }
         synchronized (ALL) {
@@ -58,6 +61,8 @@ final class Windows extends Binder {
     static void raise(int pid, IBinder activity, String token) { op(pid, activity, token, RAISE); }
     /** The window of one of the process' activities minimized (moveTaskToBack). */
     static void minimize(int pid, IBinder activity) { op(pid, activity, null, MINIMIZE); }
+    /** An activity became translucent (true) or opaque (Activity.setTranslucent). */
+    static void translucent(int pid, IBinder activity, boolean through) { op(pid, activity, through ? "1" : null, TRANSLUCENT); }
     /** The window of one of the process' activities gets its icon again (setTaskDescription). */
     static void icon(int pid, IBinder activity) { op(pid, activity, null, ICON); }
     private static void op(int pid, IBinder activity, String token, int code) {
@@ -65,7 +70,7 @@ final class Windows extends Binder {
         synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
         if (r == null) return;
         Parcel p = Parcel.obtain(r);
-        try { p.writeStrongBinder(activity); if (code == RAISE) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
+        try { p.writeStrongBinder(activity); if (code == RAISE || code == TRANSLUCENT) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
         catch (android.os.RemoteException e) { /* its process ended */ }
         finally { p.recycle(); }
     }
