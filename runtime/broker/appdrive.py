@@ -11,6 +11,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   tap:REGEX[=>LOGPATTERN]  click at window dp (x, y) = groups 1, 2 of the last APPLOG line matching REGEX (e.g. a WebView
                            page's element positions the test app logs)
   scroll:N[@X,Y][=>LOGPATTERN]  N mouse wheel steps down (negative: up) at the window centre (or window pixel X,Y)
+  scrollto:TEXT            mouse wheel steps (one at a time, down up to 40, then up) at the window centre until TEXT lies inside the window, as a user scrolls to it
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
   rss:                     RSS/VmHWM, PSS/USS (smaps_rollup) of every process (dalvikvm "probe.D") of this run, from /proc of the host; their smaps in OUTDIR/smaps-NSPID-N.txt
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
@@ -92,7 +93,7 @@ def popup_pos(wid):
     m = None
     for m in re.finditer(r"WIN %d popup configured \d+x\d+ at (-?\d+),(-?\d+)" % wid, open(LOG, errors="replace").read()): pass
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-def target(text):
+def target(text, say=True):
     wins, views = dump(); geo = geometry()
     for (wid, x, y, cls, t) in reversed(views):
         if t == text and wid in wins and geo:
@@ -103,7 +104,7 @@ def target(text):
             if w["role"] == "layer": gx += w["frame"][0] / w["scale"]; gy += w["frame"][1] / w["scale"]
             if w["role"] == "popup": px, py = popup_pos(wid); gx += px; gy += py
             return gx + x, gy + y
-    print("no target %r, views: %s" % (text, [v[4] for v in views][:40]), flush=True)
+    if say: print("no target %r, views: %s" % (text, [v[4] for v in views][:40]), flush=True)
     return None
 KEYS = {c: 2 + i for i, c in enumerate("1234567890")}
 KEYS.update({c: k for c, k in zip("qwertyuiop", range(16, 26))}); KEYS.update({c: k for c, k in zip("asdfghjkl", range(30, 39))})
@@ -228,6 +229,14 @@ def main():
                 for _ in range(abs(n)): cmd += ["axis", "15" if n > 0 else "-15", "sleep", "60"]
                 subprocess.run(cmd)
             step(a, bool(geo) and (not pat or wait_log(pat, since, 10.0)))
+        elif kind == "scrollto":
+            geo = geometry(); p = target(arg, False)
+            for d in ([15] * 40 + [-15] * 80) if geo and not p else []:
+                gx, gy, gw, gh = geo[-1]
+                subprocess.run([FAKEIN, "abs", str(gx + gw / 2), str(gy + gh / 2), "sleep", "80", "axis", str(d), "sleep", "250"])
+                p = target(arg, False)
+                if p: break
+            step(a, p is not None)
         elif kind == "color":
             want, _, pct = arg.partition("=")
             want = [int(want[i:i + 2], 16) for i in (0, 2, 4)]

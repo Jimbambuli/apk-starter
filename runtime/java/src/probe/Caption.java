@@ -96,7 +96,9 @@ final class Caption {
         if (name != null) name.setText(app.getApplicationInfo().loadLabel(app.getPackageManager()));
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
         buttons();
+        tall();
         if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
+        order(WindowLayer.stringSetting("wegc_button_layout"));
         base = app;
         colors();
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
@@ -132,6 +134,27 @@ final class Caption {
         for (String n : new String[] {"desktop_mode_caption", "caption_handle"}) { View v = view.findViewById(id("id", n)); if (v != null) v.setOnTouchListener(drag); }
     }
     /**
+     * The button sizes AppHeaderViewHolder sets with ENABLE_TALL_APP_HEADERS (ENABLED in this build's release config bp4a):
+     * LargeAppHeaderDimensions, the app chip's height, minimize and close 48 x 48 dp with 12 dp padding, the same for the
+     * maximize button (MaximizeButtonView.setDimensions); their background insets: colors().
+     */
+    private void tall() {
+        int w = dimen("desktop_mode_header_window_control_button_width_large"), h = dimen("desktop_mode_header_window_control_button_height_large");
+        int p = dimen("desktop_mode_header_window_control_button_padding_large");
+        View chip = view.findViewById(id("id", "open_menu_button"));
+        if (chip != null) { chip.getLayoutParams().height = h; chip.setLayoutParams(chip.getLayoutParams()); }
+        for (String n : new String[] {"minimize_window", "close_window"}) {
+            View b = view.findViewById(id("id", n));
+            if (b != null) { b.getLayoutParams().width = w; b.getLayoutParams().height = h; b.setLayoutParams(b.getLayoutParams()); b.setPadding(p, p, p, p); }
+        }
+        View max = view.findViewById(id("id", "maximize_button_view"));
+        if (max != null) try {
+            max.getClass().getMethod("setDimensions", int.class, int.class, android.graphics.Rect.class).invoke(max, w, h, new android.graphics.Rect(p, p, p, p));
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        A3.log("WIN " + task.topId() + " header buttons " + w + "x" + h + " px padding " + p + " (tall headers)");
+    }
+
+    /**
      * A3 "with Back": a Back button at the start of the header (WMShell's layout stays as it is). Its icon is the navigation
      * bar's (SystemUI ic_sysbar_back, in wmshell-res), its size and padding those of the header's minimize button, its
      * colors and background too (colors()); a click is the navigation bar's KeyButtonView: KEYCODE_BACK down and up to the window.
@@ -162,8 +185,8 @@ final class Caption {
      * its TaskDescription's background color (DecorThemeUtil.getAppTheme: luminance below 0.5 dark, none: the system's
      * night mode), focus = the desktop activated the toplevel. Colors of compose's dynamic{Light,Dark}ColorScheme (API 34+:
      * the system_*_light/_dark colors of the framework, with the accent's overlay through the app's resources), button
-     * backgrounds as ButtonBackgroundDrawableUtils.createBackgroundDrawable with DefaultAppHeaderDimensions' insets (the
-     * layout's button sizes). The Back button (A3) takes the minimize button's.
+     * backgrounds as ButtonBackgroundDrawableUtils.createBackgroundDrawable with LargeAppHeaderDimensions' insets (sizes:
+     * tall()). The Back button (A3) takes the minimize button's.
      */
     void colors() {
         if (view == null || base == null) return;
@@ -183,22 +206,22 @@ final class Caption {
         View caption = view.findViewById(id("id", "desktop_mode_caption"));
         if (caption != null) caption.setBackgroundColor(bg);
         View chip = view.findViewById(id("id", "open_menu_button"));
-        if (chip != null) { int v = dimen("desktop_mode_header_app_chip_ripple_inset_vertical"); chip.setBackground(background(fg, radius, 0, v, 0, v)); }
+        if (chip != null) { int v = dimen("desktop_mode_header_app_chip_ripple_inset_vertical_large"); chip.setBackground(background(fg, radius, 0, v, 0, v)); }
         android.widget.ImageButton expand = view.findViewById(id("id", "expand_menu_button"));
         if (expand != null) expand.setImageTintList(fgs);
         android.widget.TextView name = view.findViewById(id("id", "application_name"));
         if (name != null) name.setTextColor(fgs);
         android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
         if (icon != null) icon.setImageAlpha(alpha);
-        int mv = dimen("desktop_mode_header_minimize_ripple_inset_vertical"), mh = dimen("desktop_mode_header_minimize_ripple_inset_horizontal");
+        int mv = dimen("desktop_mode_header_minimize_ripple_inset_large"), mh = mv;   // LargeAppHeaderDimensions (tall())
         for (android.widget.ImageButton b : new android.widget.ImageButton[] {view.findViewById(id("id", "minimize_window")), back}) {
             if (b != null) { b.setImageTintList(fgs); b.setBackground(background(fg, radius, mh, mv, mh, mv)); }
         }
         android.widget.ImageButton close = view.findViewById(id("id", "close_window"));
-        int cv = dimen("desktop_mode_header_close_ripple_inset_vertical"), ch = dimen("desktop_mode_header_close_ripple_inset_horizontal");
+        int cv = dimen("desktop_mode_header_close_ripple_inset_large"), ch = cv;
         if (close != null) { close.setImageTintList(fgs); close.setBackground(background(fg, radius, ch, cv, ch, cv)); }
         View max = view.findViewById(id("id", "maximize_button_view"));
-        int xv = dimen("desktop_mode_header_maximize_ripple_inset_vertical"), xh = dimen("desktop_mode_header_maximize_ripple_inset_horizontal");
+        int xv = dimen("desktop_mode_header_maximize_ripple_inset_large"), xh = xv;
         if (max != null) try {
             max.getClass().getMethod("setAnimationTints", boolean.class, android.content.res.ColorStateList.class, Integer.class, android.graphics.drawable.Drawable.class)
                     .invoke(max, dark, fgs, fg, background(fg, radius, xh, xv, xh, xv));
@@ -221,6 +244,38 @@ final class Caption {
     }
     private static int withAlpha(int c, int a) { return android.graphics.Color.argb(a, android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)); }
     private static int dimen(String name) { return res.getDimensionPixelSize(id("dimen", name)); }
+
+    /**
+     * 9d: the window buttons in the order the desktop gives out (GNOME button-layout through the Settings portal,
+     * "left:right", e.g. "appmenu:minimize,maximize,close"): minimize, maximize and close where it names them, left of the
+     * drag area or right of it, the ones it does not name gone, as the desktop's own title bars. The app chip and the
+     * Back button (A3) stay at the start; other names (appmenu, menu, icon, spacer) have no button here. None given:
+     * WMShell's order.
+     */
+    private void order(String layout) {
+        if (layout == null || layout.isEmpty()) return;
+        android.view.ViewGroup root = (android.view.ViewGroup) view;
+        View handle = view.findViewById(id("id", "caption_handle"));
+        java.util.Map<String, View> buttons = new java.util.LinkedHashMap<>();
+        buttons.put("minimize", view.findViewById(id("id", "minimize_window")));
+        buttons.put("maximize", view.findViewById(id("id", "maximize_button_view")));
+        buttons.put("close", view.findViewById(id("id", "close_window")));
+        for (View b : buttons.values()) if (b != null) { root.removeView(b); b.setVisibility(View.GONE); }
+        String[] sides = layout.split(":", -1);
+        StringBuilder shown = new StringBuilder();
+        for (int s = 0; s < Math.min(2, sides.length); s++) {
+            int at = s == 0 ? root.indexOfChild(handle) : root.getChildCount();
+            for (String n : sides[s].split(",")) {
+                View b = buttons.remove(n.trim());
+                if (b == null) continue;
+                b.setVisibility(View.VISIBLE);
+                root.addView(b, at++);
+                shown.append(s == 0 ? " left " : " right ").append(n.trim());
+            }
+        }
+        for (View b : buttons.values()) if (b != null) root.addView(b);   // gone, but there for the view model's ids
+        A3.log("WIN " + task.topId() + " header buttons from the desktop (" + layout + "):" + shown);
+    }
 
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
 
