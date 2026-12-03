@@ -68,6 +68,7 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
     "fake:at,22,20,btn,272,1,sleep,40,btn,272,0=>WINT back Main" > $O/gui-$S.txt 2>&1
   chk "with Back: our header with its Back button, client_side asked for" "grep -q 'header with Back' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -q 'decoration client_side' $L"
   chk "with Back: colors of WMShell's themed header (light app, focused), Back as minimize" "grep -qE 'header colors light, focused background #ff[0-9a-f]{6} foreground #ff[0-9a-f]{6} alpha 255 .*Back as minimize' $L"
+  chk "tall headers (ENABLE_TALL_APP_HEADERS, bp4a): window buttons 48 x 48 dp, padding 12 dp" "grep -q 'header buttons 48x48 px padding 12 (tall headers)' $L"
   chk "with Back: a click is KEYCODE_BACK at the activity" "grep -q 'header: back' $L && grep -q 'INPUT back (header)' $L && grep -q 'WINT back Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
   S=bar-system; G=$O/gui-$S; L=$G/app.log
