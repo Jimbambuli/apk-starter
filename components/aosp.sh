@@ -8,7 +8,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -137,5 +137,11 @@ build() {
   $cp $I/frameworks/base/framework-minus-apex/android_common/combined/framework.jar $OUT/sdk/framework-classes.jar
   $cp $I/frameworks/base/services/services/android_common/combined/services.jar $OUT/sdk/services-classes.jar
   $cp $X/prebuilts/sdk/36/public/android.jar $X/prebuilts/r8/r8.jar $OUT/sdk/
+  # the app header of WMShell (W2): its resources and the classes of its views as built, with what they need at run time
+  local WS=$I/frameworks/base/libs/WindowManager/Shell/WindowManager-Shell/android_common AX=$X/prebuilts/sdk/current/androidx/m2repository/androidx/core; mkdir -p $OUT/sdk/wmshell
+  local WR=$I/vendor/weg-c/wmshell/WegcWMShellRes/android_common   # linked with final ids like SystemUI (aosp/vendor/weg-c/wmshell)
+  $cp $WR/package-res.apk $OUT/sdk/wmshell/res.apk; $cp $WR/busybox/R.jar $OUT/sdk/wmshell/R.jar; $cp $WS/kotlin/WindowManager-Shell.jar $OUT/sdk/wmshell/kotlin.jar; $cp $WS/javac/WindowManager-Shell.jar $OUT/sdk/wmshell/javac.jar
+  $cp $X/external/kotlinc/lib/kotlin-stdlib.jar $OUT/sdk/wmshell/
+  unzip -q -p $(ls $AX/core/*/core-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core.jar; unzip -q -p $(ls $AX/core-ktx/*/core-ktx-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core-ktx.jar
   exec {TL}>&-
 }
