@@ -2,8 +2,8 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
-# touch (W7, fingers through fake-input) and capture (W8, pointer capture), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
-# WIN_CAPTURE=0.
+# touch (W7, fingers through fake-input), capture (W8, pointer capture) and icon (W6), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
+# WIN_CAPTURE=0, WIN_ICON=0.
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -79,12 +79,24 @@ if [ "$WIN_CAPTURE" != 0 ]; then   # pointer capture (W8): asked for by a click,
   chk "the pointer as before: a click" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
+if [ "$WIN_ICON" != 0 ]; then   # the window's icon (W6, xdg-toplevel-icon): the activity's, then the task description's
+  S=icon; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "waitlog:WIN [0-9]+ icon [0-9]+x[0-9]+ from the activity" "clickcolor:996633=>WINT task icon" "waitlog:WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description" \
+    "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "the desktop takes window icons, the first is the activity's" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the activity' $L"
+  chk "setTaskDescription through the broker: the task description's icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
+  chk "takes clicks afterwards" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log
   WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
   chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
+  if grep -qE 'WIN [0-9]+ icon ' $L; then echo "info $S window icon: given (xdg-toplevel-icon)" >> $O/summary.txt
+  else echo "info $S window icon: none (no xdg-toplevel-icon)" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 cat $O/summary.txt; exit $ok
