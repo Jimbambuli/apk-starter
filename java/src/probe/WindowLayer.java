@@ -814,7 +814,9 @@ final class WindowLayer {
         Task t = taskOfSurface(id);
         if (t == null) return;
         boolean first = !t.configured;
+        boolean activation = ((t.states ^ states) & 8) != 0;
         t.configured = true; t.states = states;
+        if (activation && t.caption != null) t.caption.colors();   // focused or not (AppHeaderViewHolder: hasGlobalFocus)
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
         if (first) t.ownCaption = deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
@@ -882,9 +884,19 @@ final class WindowLayer {
     static void taskDescription(IBinder activity) {
         Task t = taskByToken.get(activity);
         if (t != null && t.root != null && t.root.created && t.root.role == TOPLEVEL) icon(t.root);
+        if (t != null && t.caption != null) t.caption.colors();
     }
 
     private static Field taskDescription;
+    /** The TaskDescription of the task's activity (as the toplevel's icon takes it), or null. */
+    static android.app.ActivityManager.TaskDescription taskDescriptionOf(Task t) {
+        android.app.Activity a = t.token == null ? null : android.app.ActivityThread.currentActivityThread().getActivity(t.token);
+        if (a == null) return null;
+        try {
+            if (taskDescription == null) { taskDescription = android.app.Activity.class.getDeclaredField("mTaskDescription"); taskDescription.setAccessible(true); }
+            return (android.app.ActivityManager.TaskDescription) taskDescription.get(a);
+        } catch (ReflectiveOperationException e) { return null; }
+    }
     /**
      * The toplevel's icon (xdg-toplevel-icon), as Android shows a task: the icon of the activity's TaskDescription
      * (Activity.setTaskDescription), else the activity's icon (PackageManager.getActivityIcon: the activity's, else the
@@ -951,7 +963,10 @@ final class WindowLayer {
      *  updateConfigurationLocked (ensureActivityConfiguration of each activity): relaunched for what it does not handle,
      *  else its windows' resized carries the new configuration (onConfigurationChanged). */
     static void globalChanged() {
-        for (Task t : new ArrayList<>(taskById.values())) if (t.host == null && t.root != null) resizeTask(t);
+        for (Task t : new ArrayList<>(taskById.values())) {
+            if (t.host == null && t.root != null) resizeTask(t);
+            if (t.caption != null) t.caption.colors();   // the system's night mode (no theme from the task)
+        }
     }
     static void resizeOne(Task t) {
         if (relaunchIfNeeded(t)) return;
