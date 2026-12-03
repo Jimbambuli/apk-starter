@@ -81,10 +81,12 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   # "+ navigation bar": SystemUI's three-button bar at the bottom (Back, Home; Recents hidden without an overview), the app's navigationBars inset
   S=bar-nav; G=$O/gui-$S; L=$G/app.log; B="btn,272,1,sleep,40,btn,272,0"
   WEGC_APP_CONFIG="bar nav" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:nav \
+    "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" "clickcolor:663366=>WINT click end glass" wait:1 \
     "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:tdown,0,30%,-24,tframe,sleep,50,tup,0,tframe=>INPUT back .nav" wait:1 \
     edge:420 wait:2 "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:at,50%,-24,$B=>WINT stop Main" wait:1 > $O/gui-$S.txt 2>&1
   chk "+ navigation bar: SystemUI's bar at the bottom (Back, Home; Recents hidden: no overview), navigationBars inset of its height" "grep -qE 'navigation bar [0-9]+ px shown .*Recents hidden' $L && grep -qE 'WINT insets Main caption [0-9]+ nav [1-9]' $L && grep -q 'navigation bar icons' $L"
   chk "+ navigation bar: no Back in a header (the desktop's frame, or our header without Back)" "! grep -q 'header with Back' $L"
+  chk "+ navigation bar: a trusted overlay in the window infos (TYPE_NAVIGATION_BAR, InputMonitor.isTrustedOverlay)" "grep -qE 'WINT info NavigationBar of Task=[0-9]+ [0-9]+x[0-9]+ trusted' $L"
   chk "+ navigation bar: a click on Back is KEYCODE_BACK at the activity" "grep -q 'nav: back' $L && grep -q 'INPUT back (nav)' $L && grep -q 'WINT back Main' $L"
   chk "+ navigation bar: a finger on Back too" "grep -q 'INPUT touch down at .* on the navigation bar' $L && [ \$(grep -c 'WINT back Main' $L) -ge 2 ]"
   chk "+ navigation bar: at the bottom edge after a resize (edge drag, where the desktop draws the frame)" "[ \$(grep -c 'WINT back Main' $L) = 3 ]"
