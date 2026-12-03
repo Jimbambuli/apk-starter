@@ -38,7 +38,7 @@ public class Glass extends Main {
             for (Object i : windows) {
                 try {
                     android.graphics.Rect r = (android.graphics.Rect) i.getClass().getField("bounds").get(i);
-                    log("info " + i.getClass().getField("name").get(i) + " " + r.width() + "x" + r.height());
+                    log("info " + i.getClass().getField("name").get(i) + " " + r.width() + "x" + r.height() + (i.getClass().getField("isTrustedOverlay").getBoolean(i) ? " trusted" : ""));
                 } catch (ReflectiveOperationException e) { log("info " + e); }
             }
         }, 1000);
