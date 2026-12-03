@@ -312,6 +312,18 @@ final class Am {
                 android.app.IUiAutomationConnection ui, int user, String abi) { return Instrument.start(c, args != null ? args : new android.os.Bundle(), w, ui); }
         public void finishInstrumentation(IApplicationThread t, int code, android.os.Bundle results) { Instrument.finish(t, code, results); }
         public void addInstrumentationResults(IApplicationThread t, android.os.Bundle results) {}
+        /** ActivityManagerService.forceStopPackage: for holders of FORCE_STOP_PACKAGES. */
+        public void forceStopPackage(String pkg, int userId) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.FORCE_STOP_PACKAGES, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: forceStopPackage() from pid=" + pid + ", uid=" + uid
+                        + " requires " + android.Manifest.permission.FORCE_STOP_PACKAGES);
+            long id = Binder.clearCallingIdentity();
+            try { if (pm.byName.containsKey(pkg)) forceStop(pkg, "from uid " + uid); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        public void startDelegateShellPermissionIdentity(int uid, String[] p) { Instrument.Delegate.start(uid, p); }
+        public void stopDelegateShellPermissionIdentity() { Instrument.Delegate.stop(); }
+        public java.util.List<String> getDelegatedShellPermissions() { return Instrument.Delegate.names(); }
         /** As ActivityManagerService.attachApplication: caller identity, then clearCallingIdentity for the work. */
         public void attachApplication(IApplicationThread thread, long seq) throws RemoteException {
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();

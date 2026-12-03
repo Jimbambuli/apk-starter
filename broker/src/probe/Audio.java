@@ -37,6 +37,17 @@ final class Audio extends android.media.IAudioService.Stub {
         if (s < 0 || s >= MAX.length) throw new IllegalArgumentException("Bad stream type " + s);
         return s;
     }
+    /** AudioService.getStreamTypeAlias (@EnforcePermission MODIFY_AUDIO_SETTINGS_PRIVILEGED): the indices here are kept per
+     *  stream and none follows another's, so each stream is its own alias. */
+    public int getStreamTypeAlias(int s) {
+        if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_AUDIO_SETTINGS_PRIVILEGED, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Access denied, requires: android.permission.MODIFY_AUDIO_SETTINGS_PRIVILEGED");
+        return stream(s);
+    }
+    /** AudioService runs these after its handler's queue; here every change is done within the call, nothing waits. */
+    public void waitForAudioHandlerBarrier() {}
+    public void permissionUpdateBarrier() {}
     public void playSoundEffect(int effect, int user) { Broker.who("audio.playSoundEffect"); }
     public void playSoundEffectVolume(int effect, float volume) { Broker.who("audio.playSoundEffectVolume"); }
     public boolean areNavigationRepeatSoundEffectsEnabled() { return false; }

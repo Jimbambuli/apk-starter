@@ -8,10 +8,11 @@
 #   stands  apk-starter: an alarm and a persisted job make an autostart entry; `stop` ends a broker that hangs; another framework.jar counts
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
+#   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -207,6 +208,17 @@ IN
   chk "... the broker's own threads" "grep -q 'broker: thread priority of its thread' $BL"
   chk "... 50 HandlerThreads at once from niceness 19 all run" "grep -q 'MOD prio burst 50 of 50 running' $L"
   chk "... a thread of another process: SecurityException" "grep -q 'MOD prio other process SecurityException' $L"
+}
+
+# the shell's permissions (probe.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command
+shell() {
+  run shell <<'IN'
+start broker
+am shell; has 60 'MOD shell forceStopPackage' $L
+IN
+  local L=$O/shell/run/apps/$P.log
+  chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
+  chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
 }
 
 for p in $PARTS; do $p & done; wait

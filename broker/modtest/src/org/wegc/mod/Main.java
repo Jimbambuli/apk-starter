@@ -83,6 +83,7 @@ public class Main extends Activity {
             case "job": Job.set(this); break;
             case "finish": new Handler().postDelayed(this::finish, 500); break;
             case "prio": case "prio100": new Thread(() -> prio(c.equals("prio") ? 10 : 100), "prio").start(); break;
+            case "shell": shell(); break;
             default: break;
         }
     }
@@ -131,6 +132,21 @@ public class Main extends Activity {
         } catch (Exception e) { log("sm: " + e); }
     }
 
+    /** The shell's permissions (probe.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
+     *  them, and one that force-stops another, gets a SecurityException. */
+    static void shell() {
+        for (String m : new String[] {"startDelegateShellPermissionIdentity", "forceStopPackage"}) {
+            String r;
+            try {
+                Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+                if (m.startsWith("start")) am.getClass().getMethod(m, int.class, String[].class).invoke(am, Process.myUid(), null);
+                else am.getClass().getMethod(m, String.class, int.class).invoke(am, pkg + "2", 0);
+                r = "allowed";
+            } catch (java.lang.reflect.InvocationTargetException e) { r = e.getCause().getClass().getSimpleName(); }
+            catch (Exception e) { r = e.toString(); }
+            log("shell " + m + " " + r);
+        }
+    }
     /**
      * Thread priority (broker/jni/wegcprio.c, probe.Priority): lowering is the kernel's; raising (asked of the broker:
      * rtkit, else the nearest allowed niceness) succeeds; n raises timed (850 ms apart: below rtkit's rate limit of 25 per

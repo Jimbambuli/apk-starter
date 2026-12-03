@@ -162,8 +162,8 @@ final class Broker {
         }
         public int checkUidPermission(int uid, String p, int deviceId) {
             who("permissionmgr.checkUidPermission");
-            if (UserHandle.getAppId(uid) == Process.SHELL_UID)
-                return Pm.SHELL_PERMISSIONS.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
+            if (UserHandle.getAppId(uid) == Process.SHELL_UID || Instrument.Delegate.forUid(uid, p))   // AccessCheckDelegate.checkUidPermission
+                return Pm.shellHolds(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
             Pm.Pkg k = pm.forUid(uid);
             return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
