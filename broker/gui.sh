@@ -8,6 +8,7 @@
 #   env WEGC_COMPOSITOR=mutter|phoc: that guest compositor (headless) instead of KWin; WEGC_COMPOSITOR_ENV: a file sourced for it
 #     alone (an own prefix; WEGC_MUTTER_ARGS). Without KWin no screenshot and no ACTIONs (fake input and screenshot are KWin's).
 #   env WEGC_HZ=120000: the refresh rate of the desktop's output, in mHz (a custom mode).
+#   env WEGC_OUTPUT2="1920x1080@50000 2": KWin with a second output right of the first: its mode (a custom one) and scale.
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   env WEGC_EXTRA: another installed app (below). WEGC_USER_DIRS: a user-dirs.dirs for the test's HOME (the desktop's folders).
@@ -56,7 +57,7 @@ GK=${WEGC_COMPOSITOR:-kwin}   # the guest compositor
 ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
 cat > $RUN/inner.sh <<IN
 case $GK in
-  kwin) KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H > $O/kwin.log 2>&1 & ;;
+  kwin) KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H ${WEGC_OUTPUT2:+--output-count 2} > $O/kwin.log 2>&1 & ;;
   mutter) ( [ -n "$WEGC_COMPOSITOR_ENV" ] && . "$WEGC_COMPOSITOR_ENV"; exec mutter \$WEGC_MUTTER_ARGS --headless --wayland --no-x11 --wayland-display wegc --virtual-monitor ${W}x$H ) > $O/kwin.log 2>&1 & ;;
   phoc) printf "[output:HEADLESS-1]\\nmode = ${W}x$H\\n" > $RUN/phoc.ini   # wlroots names its socket wayland-N itself: linked as wegc
     ( [ -n "$WEGC_COMPOSITOR_ENV" ] && . "$WEGC_COMPOSITOR_ENV"; WLR_BACKENDS=headless exec phoc -C $RUN/phoc.ini ) > $O/kwin.log 2>&1 &
@@ -65,6 +66,8 @@ esac
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
 [ -n "$WEGC_HZ" ] && { kscreen-doctor output.1.addCustomMode.$W.$H.$WEGC_HZ.full; kscreen-doctor output.1.mode.${W}x$H@\$((WEGC_HZ / 1000)); kscreen-doctor -o; } > $O/kscreen-hz.log 2>&1
+[ -n "$WEGC_OUTPUT2" ] && { read -r o2m o2s <<< "$WEGC_OUTPUT2"; o2w=\${o2m%%x*} o2r=\${o2m#*@} o2h=\${o2m#*x}; o2h=\${o2h%@*}
+  kscreen-doctor output.Virtual-1.addCustomMode.\$o2w.\$o2h.\$o2r.full; kscreen-doctor output.Virtual-1.mode.\${o2w}x\$o2h@\$((o2r / 1000)) output.Virtual-1.scale.\$o2s output.Virtual-1.position.$W,0; kscreen-doctor -o | sed 's/\x1b\[[0-9;]*m//g'; } > $O/kscreen-2.log 2>&1
 [ -n "$WEGC_SCALE" ] && kscreen-doctor output.1.scale.$WEGC_SCALE > $O/kscreen.log 2>&1   # as the desktop's display settings
 python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
 NP=\$!
