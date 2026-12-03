@@ -437,6 +437,7 @@ final class Am {
         /** The published holder of a provider: its process is started if needed, waiting up to CONTENT_PROVIDER_WAIT_TIMEOUT. */
         static android.app.ContentProviderHolder published(android.content.pm.ProviderInfo pi) throws java.io.IOException {
             String auth = pi.authority.split(";")[0];
+            if (OtherFiles.AUTH.equals(auth)) return OtherFiles.holder(pi);   // in the broker, as the system's own providers
             android.app.ContentProviderHolder h = PUBLISHED.get(auth);
             if (h != null) return h;
             String proc = pi.processName != null ? pi.processName : pi.packageName;

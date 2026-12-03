@@ -17,7 +17,7 @@ run() {   # NAME PERMS-OF-FILES2
     bash $B/gui.sh $T $O/$1 $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:25 > $O/$1.txt 2>&1
   cat $O/$1/run/b/apps/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
 }
-part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|dl|web|pick: only that part (tests of the test)
+part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|dl|web|other|pick: only that part (tests of the test)
 if part media; then
 run deny ""
 run grant "android.permission.READ_MEDIA_IMAGES=granted"
@@ -49,6 +49,27 @@ WEGC_WEBVIEW=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL="file:///android_ass
   app:com.android.documentsui "click:Show roots" wait:2 "click:Internal storage" wait:3 "dclick:Download" wait:3 shot:webpick "dclick:page.txt" wait:4 \
   app:org.wegc.web "waitlog:CONSOLE FILE" "tap:WEB TARGET dl (\d+) (\d+)=>WEB download " "waitlog:WEB download done" > $O/web.txt 2>&1
 kill $HP
+fi
+# DocumentsUI's root "Other files" (the broker's provider OtherFiles): a folder outside the shared storage, given by the
+# desktop's file chooser (natively portalfake.py; in the Flatpak a real xdg-desktop-portal with portalimpl.py and the
+# document portal); in it OPEN_DOCUMENT, CREATE_DOCUMENT, OPEN_DOCUMENT_TREE and GET_CONTENT one after the other; then
+# another app tries the picked document without a grant
+if part other; then
+# natively the broker sees only the desktop's shared folders (a folder elsewhere would need the document portal, which
+# exports only for sandboxed apps): there a folder in Downloads; in the Flatpak one outside them (through the document portal)
+X=$O/other-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads
+if [ -n "$WEGC_BOX" ]; then EL=$X/Elsewhere; H="bash $B/portalimpl.sh $O/other-portal documents"; export WEGC_IMPL_CHOOSE=file://$EL
+else EL=$X/Downloads/Elsewhere; H="python3 -I $B/portalfake.py $O/no"; export WEGC_FAKE_CHOOSE=file://$EL; fi
+mkdir -p $EL; echo "hallo other" > $EL/other.txt; printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
+GO=(app:com.android.documentsui "click:Show roots" wait:2 "click:Other files" wait:4 "dclick:Elsewhere" wait:3)
+WEGC_GUI_HELPER=$H WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk org.wegc.files2 10181" WEGC_AM_URL=pick,create,tree,get,next:org.wegc.files2,openprobe:@PICK \
+  bash $B/gui.sh $T $O/other $B/files.apk org.wegc.files 10180 "" wait:6 \
+  "${GO[@]}" shot:other "dclick:other.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" \
+  "${GO[@]}" dump "click:Save" wait:5 app:org.wegc.files "waitlog:FILES create" \
+  "${GO[@]}" "click:Use this folder" wait:2 dump "click:Allow" wait:5 app:org.wegc.files "waitlog:FILES tree" \
+  "${GO[@]}" "dclick:other.txt" wait:5 app:org.wegc.files "waitlog:FILES get" wait:6 > $O/other.txt 2>&1
+cat $O/other/run/b/apps/org.wegc.files2.log >> $O/other/app.log 2>/dev/null
+unset WEGC_IMPL_CHOOSE WEGC_FAKE_CHOOSE
 fi
 if part pick; then
 # the file picker (DocumentsUI, ExternalStorageProvider): a text file of the desktop's Downloads picked, changed, saved, its access
@@ -88,6 +109,16 @@ chk "both runs to the end" 'FILES done org.wegc.files2' $G
 chk "file picker: a file of the desktop's Downloads picked, read, saved, its access kept" 'FILES pick content://[^ ]+ read hallo saved persisted 1' $O/pick-app.log
 chk "... the change is in the desktop's file" "true" <(printf 'hallo\n+edited\n' | cmp -s - $X/Downloads/note.txt && echo true)
 chk "... after a restart: opened again with the kept access" 'FILES reopen kept true read hallo\|\+edited\|' $O/pick/app.log
+E=$O/other/app.log D=$EL
+chk "Other files: the desktop's file chooser asked for a folder" "OpenFile .*'directory': True" <(cat $O/other/helper.log $O/other-portal/impl.log 2>/dev/null)
+chk "... OPEN_DOCUMENT: a file of that folder picked, read, saved" 'FILES pick content://io.github.jimbambuli.apkstarter.desktop.documents/document/[^ ]+ read hallo other saved' $E
+chk "... the change is in the desktop's file" "true" <(printf 'hallo other\n+edited\n' | cmp -s - $D/other.txt && echo true)
+chk "... CREATE_DOCUMENT: a new file in that folder" 'FILES create content://io.github.jimbambuli.apkstarter.desktop.documents/document/[^ ]+ written' $E
+chk "... it is in the desktop's folder" "true" <(grep -qx created $D/created.txt 2>/dev/null && echo true)
+chk "... OPEN_DOCUMENT_TREE: the folder's children, a file made in it" 'FILES tree content://io.github.jimbambuli.apkstarter.desktop.documents/tree/[^ ]+ children \[created.txt, other.txt\] made content://' $E
+chk "... it is in the desktop's folder" "true" <(grep -qx tree $D/tree.txt 2>/dev/null && echo true)
+chk "... GET_CONTENT: the file read" 'FILES get content://io.github.jimbambuli.apkstarter.desktop.documents/document/[^ ]+ read hallo other' $E
+chk "another app: the picked document without a grant refused" 'FILES openprobe refused' $E
 D=$O/dl-logs/app.log
 chk "DownloadManager: a file of a local HTTP server, done (ACTION_DOWNLOAD_COMPLETE)" 'FILES dl complete broadcast [0-9]+$' $D
 chk "... its row (content://downloads): successful, size, in Download" 'FILES dl row status 8 bytes 15 local file:///storage/emulated/0/Download/wegc-dl.txt' $D
