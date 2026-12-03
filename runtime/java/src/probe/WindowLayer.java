@@ -85,6 +85,8 @@ final class WindowLayer {
         boolean held;             // a relaunch waits for the end of the desktop's resizing
         boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
         boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
+        boolean ownCaption;       // the desktop draws no frame (xdg-decoration client_side or none): our app header (W2)
+        Caption caption;
         Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
@@ -448,6 +450,7 @@ final class WindowLayer {
             inputInfo(w.sc, w.input, c.asBinder(), attrs != null ? attrs : w.attrs, w.frame, title(w));
             place(w);
             bind(w);
+            if (w == w.task.root && w.task.ownCaption && w.task.caption == null && w.task.host == null) showCaption(w.task);
             if (!wasVisible) {
                 refocus();
                 if (ownSurface(w)) res |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;   // the app is asked to draw and the end reported (finishDrawing)
@@ -470,9 +473,19 @@ final class WindowLayer {
         w.bound = false;
     }
 
-    static InsetsState insets(Task t) {
+    /** The app header of a task the desktop draws no frame for (W2), after the main thread is done with this relayout. */
+    static void showCaption(Task t) {
+        t.caption = new Caption(t);
+        main.post(() -> { if (t.caption != null) t.caption.show(android.app.ActivityThread.currentApplication(),
+                android.hardware.display.DisplayManagerGlobal.getInstance().getRealDisplay(android.view.Display.DEFAULT_DISPLAY)); });
+    }
+
+    static InsetsState insets(Task t, Wnd w) {
         InsetsState s = new InsetsState();
         s.setDisplayFrame(new Rect(0, 0, t.pw(), t.ph()));
+        // the header lies over the activity window only; a dialog's frame does not meet it (InsetsState.calculateInsets
+        // intersects each source with the window frame), so only the toplevel gets the caption
+        if (t.top().ownCaption && w.role == TOPLEVEL) Caption.insets(t.top(), s);
         return s;
     }
 
@@ -524,7 +537,7 @@ final class WindowLayer {
     static void fill(Wnd w, WindowRelayoutResult r) {
         Task t = w.task;
         Rect bounds = new Rect(0, 0, t.pw(), t.ph());
-        InsetsState st = insets(t);
+        InsetsState st = insets(t, w);
         ClientWindowFrames f = r.frames;
         f.attachedFrame = isSub(w.attrs.type) ? new Rect(w.parent.frame) : null;
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
@@ -680,6 +693,7 @@ final class WindowLayer {
         if (w.input != null) w.input.dispose();
         w.task.stack.remove(w);
         if (root) w.task.root = null;
+        if (root && !keep && w.task.caption != null) { w.task.caption.remove(); w.task.caption = null; }
         if (root && !keep) {
             taskById.remove(w.task.id);
             if (w.task.token != null) taskByToken.remove(w.task.token);
@@ -799,8 +813,9 @@ final class WindowLayer {
         if (t == null) return;
         boolean first = !t.configured;
         t.configured = true; t.states = states;
-        if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own caption not built)" : "none (no xdg-decoration)"));
+        if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
+        if (first) t.ownCaption = deco != 2 && t.token != null && Apps.isActivity(t.token);   // A3: and the app's setting (W2 c)
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
@@ -810,6 +825,7 @@ final class WindowLayer {
             return;
         }
         if (resized) { t.lw = lw; t.lh = lh; }
+        if (resized && t.caption != null) t.caption.resize();
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
         boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
         if (ended && !resized) resizeTask(t);
@@ -1122,6 +1138,8 @@ final class WindowLayer {
         }
         if (captured != null) { captive(type, x, y, arg, tNs / 1000000); return; }
         if (type == 7) return;
+        Caption cap = Caption.of(id);
+        if (cap != null) { captionPointer(cap, type, x, y, arg, tNs / 1000000); return; }
         float[] p = new float[2];
         Wnd w = at(id, x, y, p);
         if (w == null) return;
@@ -1313,8 +1331,44 @@ final class WindowLayer {
         A3.log(String.format("INPUT pointer %s btn 0x%x at %.0f,%.0f in %s", what, arg, x, y, w.name()));
     }
 
+    /** The pointer over our own app header (W2 b): its view hierarchy gets the mouse as an app window would. */
+    static void captionPointer(Caption c, int type, float x, float y, int arg, long t) {
+        ViewRootImpl v = c.vri();
+        if (v == null) return;
+        float px = x * c.task.scale120 / 120f, py = y * c.task.scale120 / 120f;
+        int bit = arg == BTN_LEFT ? MotionEvent.BUTTON_PRIMARY : arg == BTN_RIGHT ? MotionEvent.BUTTON_SECONDARY : arg == BTN_MIDDLE ? MotionEvent.BUTTON_TERTIARY : 0;
+        switch (type) {
+            case 0: send(v, MotionEvent.ACTION_HOVER_ENTER, px, py, 0, 0, 0, t, t); break;
+            case 1: send(v, MotionEvent.ACTION_HOVER_EXIT, px, py, 0, 0, 0, t, t); break;
+            case 2: send(v, buttons != 0 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_HOVER_MOVE, px, py, buttons, 0, 0, buttons != 0 ? downTime : t, t); break;
+            case 3:
+                if (bit == 0) return;
+                boolean first = buttons == 0;
+                buttons |= bit;
+                if (first) { downTime = t; send(v, MotionEvent.ACTION_DOWN, px, py, buttons, 0, 0, t, t); }
+                send(v, MotionEvent.ACTION_BUTTON_PRESS, px, py, buttons, bit, 0, downTime, t);
+                break;
+            case 4:
+                if (bit == 0 || (buttons & bit) == 0) return;
+                buttons &= ~bit;
+                send(v, MotionEvent.ACTION_BUTTON_RELEASE, px, py, buttons, bit, 0, downTime, t);
+                if (buttons == 0) send(v, MotionEvent.ACTION_UP, px, py, 0, 0, 0, downTime, t);
+                break;
+        }
+    }
+
+    /** The desktop took the pointer (an interactive move): the button's release goes to it, not to us; the gesture ends
+     *  as InputDispatcher ends one whose pointer was taken (ACTION_CANCEL), so the next press is a new gesture. */
+    static void desktopTookPointer(Caption c, long t) {
+        ViewRootImpl v = c.vri();
+        buttons = 0;
+        if (v != null) send(v, MotionEvent.ACTION_CANCEL, 0, 0, 0, 0, 0, downTime, t);
+    }
+
     static void send(Wnd w, int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
-        if (w.vri == null) return;
+        if (w.vri != null) send(w.vri, action, x, y, btns, actionButton, vscroll, down, t);
+    }
+    static void send(ViewRootImpl vri, int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
         MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
         pp[0].id = 0; pp[0].toolType = finger ? MotionEvent.TOOL_TYPE_FINGER : MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
@@ -1324,7 +1378,7 @@ final class WindowLayer {
         pc[0].setAxisValue(MotionEvent.AXIS_HSCROLL, hscroll);
         MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, finger ? A3.TOUCH_ID : A3.MOUSE_ID, 0, finger ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0) ev.setActionButton(actionButton);
-        w.vri.dispatchInputEvent(ev);
+        vri.dispatchInputEvent(ev);
     }
 
     /** popup_done (click outside, grab broken): what InputDispatcher gives a popup for a touch outside it. */

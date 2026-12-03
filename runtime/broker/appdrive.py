@@ -21,7 +21,8 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
   fake:STEP,...[=>LOGPATTERN]  fakein steps at the window centre: btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS
-                           tdown ID X Y, tmove ID X Y (dp from the window's top left), tup ID, tframe, tcancel: touch; rel DX DY: relative motion
+                           tdown ID X Y, tmove ID X Y (dp from the window's top left), tup ID, tframe, tcancel: touch; rel DX DY: relative motion;
+                           at X Y: the pointer there (from the window's top left, X < 0: from its right edge)
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
@@ -213,6 +214,8 @@ def main():
                 gx, gy, gw, gh = geo[-1]; st = arg.split(","); i = 0
                 while i < len(st):   # tdown/tmove ID X Y: a finger at X, Y (dp) from the window's top left
                     if st[i] in ("tdown", "tmove"): st[i + 2], st[i + 3] = str(gx + float(st[i + 2])), str(gy + float(st[i + 3])); i += 3
+                    elif st[i] == "at":   # the pointer at X, Y from the top left (X < 0: from the right edge)
+                        x = float(st[i + 1]); st[i:i + 3] = ["abs", str(gx + x + (gw if x < 0 else 0)), str(gy + float(st[i + 2]))]; i += 2
                     i += 1
                 subprocess.run([FAKEIN, "abs", str(gx + gw / 2), str(gy + gh / 2), "sleep", "80"] + st + ["sleep", "80"])
             step(a, bool(geo) and (not pat or wait_log(pat, since, 10.0)))
