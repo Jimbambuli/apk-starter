@@ -93,6 +93,8 @@ public final class A3 {
                         return null;
                     }
                     if (name.equals("input") && m.getName().equals("setPointerIcon")) { Cursor.set((android.view.PointerIcon) args[0]); return true; }
+                    if (name.equals("input") && m.getName().equals("requestPointerCapture")) {    // mode: UNCAPTURED, ABSOLUTE (touchpads), RELATIVE; a mouse is relative in both (CursorInputMapper)
+                        WindowLayer.requestCapture((android.os.IBinder) args[0], (Integer) args[1] != android.view.View.POINTER_CAPTURE_MODE_UNCAPTURED); return null; }
                     // vibrators, lights and batteries of the broker's devices
                     if (name.equals("input") && BrokerInput.FORWARD.contains(m.getName()) && BrokerInput.im() != null)
                         try { return m.invoke(BrokerInput.im(), args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }

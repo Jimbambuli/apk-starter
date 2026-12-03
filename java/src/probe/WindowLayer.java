@@ -678,6 +678,7 @@ final class WindowLayer {
         }
         if (w.created && !(keep && w.role == TOPLEVEL)) Win.nDestroy(w.id);
         if (focused == w) focused = null;
+        if (captured == w) captured = null;
         refocus();
     }
 
@@ -988,7 +989,76 @@ final class WindowLayer {
         return w;
     }
 
+    /**
+     * Pointer capture (W8). View.requestPointerCapture -> ViewRootImpl -> IInputManager.requestPointerCapture(input token):
+     * as InputDispatcher only for the focused window. The desktop locks the pointer to its surface (pointer-constraints,
+     * oneshot: it ends when the window loses focus); locked/unlocked reach the app as the capture event of its input channel
+     * does (ViewRootImpl.dispatchPointerCaptureChanged). Captured, the mouse is SOURCE_MOUSE_RELATIVE as CursorInputMapper
+     * makes it: motion = the deltas without acceleration in AXIS_X/Y and AXIS_RELATIVE_X/Y, buttons and wheel as before.
+     */
+    static Wnd captured;
+    static void requestCapture(IBinder token, boolean on) {
+        Wnd w = null;
+        for (Wnd x : byId.values()) if (x.input != null && x.input.server.getToken() == token) w = x;
+        if (w == null) return;
+        if (!on) { Win.nCapture(w.id, false); if (captured == w) captureChanged(w, false); return; }
+        if (w != focused) { A3.log("INPUT pointer capture: " + w.name() + " has no focus, ignored"); return; }
+        A3.log("INPUT pointer capture requested by " + w.name() + (Win.nCapture(w.id, true) ? "" : ": the desktop cannot lock the pointer"));
+    }
+    static void captureChanged(Wnd w, boolean on) {
+        captured = on ? w : null;
+        A3.log("INPUT pointer capture " + (on ? "on " : "off ") + w.name());
+        if (w.vri == null) return;
+        try {
+            Method m = ViewRootImpl.class.getDeclaredMethod("dispatchPointerCaptureChanged", boolean.class);
+            m.setAccessible(true);
+            m.invoke(w.vri, on);
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    }
+    static void captive(int type, float x, float y, int arg, long t) {
+        Wnd w = captured;
+        int bit = arg == BTN_LEFT ? MotionEvent.BUTTON_PRIMARY : arg == BTN_RIGHT ? MotionEvent.BUTTON_SECONDARY : arg == BTN_MIDDLE ? MotionEvent.BUTTON_TERTIARY : 0;
+        switch (type) {
+            case 7: sendRelative(w, MotionEvent.ACTION_MOVE, x, y, 0, 0, t); break;   // always MOVE in capture (CursorInputMapper)
+            case 3:
+                if (bit == 0 || (buttons & bit) != 0) return;
+                boolean first = buttons == 0;
+                buttons |= bit;
+                if (first) { downTime = t; sendRelative(w, MotionEvent.ACTION_DOWN, 0, 0, 0, 0, t); }
+                sendRelative(w, MotionEvent.ACTION_BUTTON_PRESS, 0, 0, bit, 0, t);
+                break;
+            case 4:
+                if (bit == 0 || (buttons & bit) == 0) return;
+                buttons &= ~bit;
+                sendRelative(w, MotionEvent.ACTION_BUTTON_RELEASE, 0, 0, bit, 0, t);
+                if (buttons == 0) sendRelative(w, MotionEvent.ACTION_UP, 0, 0, 0, 0, t);
+                break;
+            case 5: sendRelative(w, MotionEvent.ACTION_SCROLL, 0, 0, 0, -arg / 1000f, t); break;
+        }
+    }
+    static void sendRelative(Wnd w, int action, float dx, float dy, int actionButton, float vscroll, long t) {
+        if (w.vri == null) return;
+        MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+        pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+        pc[0].x = dx; pc[0].y = dy;
+        pc[0].setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx); pc[0].setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
+        pc[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
+        pc[0].pressure = buttons != 0 ? 1f : 0f;
+        MotionEvent ev = MotionEvent.obtain(buttons != 0 || action == MotionEvent.ACTION_UP ? downTime : t, t, action, 1, pp, pc, meta, buttons,
+                1f, 1f, A3.MOUSE_ID, 0, InputDevice.SOURCE_MOUSE_RELATIVE, 0);
+        if (actionButton != 0) ev.setActionButton(actionButton);
+        w.vri.dispatchInputEvent(ev);
+    }
+
     static void pointer(int id, int type, float x, float y, int arg, long tNs) {
+        if (type == 8 || type == 9) {   // the desktop locked / unlocked the pointer (arg: the window)
+            Wnd c = byId.get(arg);
+            if (c != null && (type == 8 || captured == c)) captureChanged(c, type == 8);
+            return;
+        }
+        if (captured != null) { captive(type, x, y, arg, tNs / 1000000); return; }
+        if (type == 7) return;
         float[] p = new float[2];
         Wnd w = at(id, x, y, p);
         if (w == null) return;

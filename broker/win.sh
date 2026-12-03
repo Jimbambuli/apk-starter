@@ -1,8 +1,9 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3)
-# and touch (W7, fingers through fake-input), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0.
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
+# touch (W7, fingers through fake-input) and capture (W8, pointer capture), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
+# WIN_CAPTURE=0.
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -65,6 +66,17 @@ if [ "$WIN_TOUCH" != 0 ]; then   # fingers (W7, wl_touch): two fingers then canc
   chk "second finger: ACTION_POINTER_DOWN, both move in one event" "grep -q 'WINT touch ACTION_POINTER_DOWN(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_MOVE pointers 2' $L"
   chk "second finger up: ACTION_POINTER_UP, then cancel" "grep -q 'WINT touch ACTION_POINTER_UP(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_CANCEL' $L"
   chk "a tap clicks" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_CAPTURE" != 0 ]; then   # pointer capture (W8): asked for by a click, relative motion, the right button gives it back
+  S=capture; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:336699=>WINT capture true" "fake:rel,7,3,sleep,40,rel,-2,5=>WINT captured ACTION_MOVE dx -2.0" \
+    "fake:btn,273,1,sleep,40,btn,273,0=>WINT capture false" "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "capture on: the desktop locked the pointer, the app hears it" "grep -q 'INPUT pointer capture on' $L && grep -q 'WINT capture true' $L"
+  chk "relative motion: the deltas, SOURCE_MOUSE_RELATIVE" "grep -q 'WINT captured ACTION_MOVE dx 7.0 dy 3.0 rel 7.0 relative true' $L"
+  chk "a button while captured, then given back" "grep -q 'WINT captured ACTION_BUTTON_PRESS' $L && grep -q 'WINT capture false' $L"
+  chk "the pointer as before: a click" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too

@@ -46,8 +46,20 @@ public class Main extends Activity {
                 block(0xffaa00aa, "over", () -> start(Over.class)),
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
-                block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true)))));
+                block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture()));
     }
+    View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
+        View v = block(0xff336699, "capture", () -> { });
+        v.setOnClickListener(x -> { log("click capture"); x.setFocusableInTouchMode(true); x.requestFocus(); x.requestPointerCapture(); });
+        v.setOnCapturedPointerListener((x, e) -> {
+            log("captured " + android.view.MotionEvent.actionToString(e.getAction()) + " dx " + e.getX() + " dy " + e.getY() + " rel " + e.getAxisValue(android.view.MotionEvent.AXIS_RELATIVE_X)
+                    + " relative " + e.isFromSource(android.view.InputDevice.SOURCE_MOUSE_RELATIVE));
+            if (e.getAction() == android.view.MotionEvent.ACTION_BUTTON_PRESS && e.getActionButton() == android.view.MotionEvent.BUTTON_SECONDARY) x.releasePointerCapture();
+            return true;
+        });
+        return v;
+    }
+    @Override public void onPointerCaptureChanged(boolean has) { log("capture " + has); }
     void start(Class<?> c) { startActivity(new Intent(this, c)); }
     @Override public void onBackPressed() { if (getClass() != Main.class) { super.onBackPressed(); return; } log("back Main"); }   // Main stays
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {   // fingers (W7): action, count, source, tool, device
