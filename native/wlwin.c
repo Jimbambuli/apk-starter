@@ -50,6 +50,7 @@ static struct wl_output *output;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct zxdg_decoration_manager_v1 *decoman;
+static int kwin;   // a global only KWin offers (KDE-own: appmenu, server decoration palette): its "suspended" means minimized (W1)
 static struct wp_fractional_scale_manager_v1 *fsman;
 static struct wp_viewporter *vpman;
 static struct xdg_activation_v1 *activation;   // an app started again: its window to the front
@@ -542,6 +543,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "zxdg_exporter_v2")) exporter = wl_registry_bind(r, name, &zxdg_exporter_v2_interface, 1);
     else if (!strcmp(ifc, "zxdg_importer_v2")) importer = wl_registry_bind(r, name, &zxdg_importer_v2_interface, 1);
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
+    else if (!strcmp(ifc, "org_kde_kwin_appmenu_manager") || !strcmp(ifc, "org_kde_kwin_server_decoration_palette_manager")) kwin = 1;
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
     else wlcomp_global(r, name, ifc, v);
 }
@@ -677,6 +679,7 @@ static void nMinimize(JNIEnv *env, jclass c, jint id) {
     xdg_toplevel_set_minimized(w->tl);
     wl_display_flush(dpy);
 }
+static jboolean nKwin(JNIEnv *env, jclass c) { (void)env; (void)c; return kwin ? JNI_TRUE : JNI_FALSE; }
 static void nActivate(JNIEnv *env, jclass c, jint id, jstring token) {
     (void)c; struct win *w = find_win(id);
     if (!w || !w->tl || !activation) return;
@@ -1045,6 +1048,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nMinimize", "(I)V", (void *)nMinimize},
+        {"nKwin", "()Z", (void *)nKwin},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
