@@ -11,13 +11,14 @@ import android.os.Parcel;
  * thread (as ViewDebug.dumpv2): WebView throws on another.
  * MINIMIZE minimizes an activity's toplevel (Activity.moveTaskToBack, ActivityClientController.moveActivityTaskToBack).
  * ICON gives an activity's toplevel its icon again (Activity.setTaskDescription).
- * SIZE: the desktop gave the activity's window this size (kept for the next start, AppConfig).
+ * TRANSLUCENT: the activity became translucent or opaque (Activity.setTranslucent, ActivityClientController.convertToTranslucent).
+ * SIZE: the desktop gave the activity's window this size (the next start keeps it, AppConfig, unless maximized).
  */
 final class BrokerWindows {
     static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2;   // as Windows.java
     static IBinder broker;
     static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
-            ICON = IBinder.FIRST_CALL_TRANSACTION + 3;   // as Windows.java
+            ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4;   // as Windows.java
     static final android.os.Binder OPS = new android.os.Binder() {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
             if (code == VIEWS) {
@@ -28,6 +29,7 @@ final class BrokerWindows {
             }
             if (code == MINIMIZE) { IBinder activity = d.readStrongBinder(); WindowLayer.main.post(() -> WindowLayer.minimize(activity)); return true; }
             if (code == ICON) { IBinder activity = d.readStrongBinder(); WindowLayer.main.post(() -> WindowLayer.taskDescription(activity)); return true; }
+            if (code == TRANSLUCENT) { IBinder activity = d.readStrongBinder(); boolean through = d.readString() != null; WindowLayer.main.post(() -> WindowLayer.translucent(activity, through)); return true; }
             if (code != RAISE) return super.onTransact(code, d, r, f);
             IBinder activity = d.readStrongBinder();
             String token = d.readString();
@@ -58,10 +60,10 @@ final class BrokerWindows {
     /** probe.D, after the broker connection: its "window" service. */
     static synchronized void connected(IBinder b) { broker = b; }
 
-    static synchronized void size(IBinder activity, int w, int h) {
+    static synchronized void size(IBinder activity, int w, int h, boolean keep) {
         if (broker == null || activity == null) return;
         Parcel p = Parcel.obtain(broker);
-        try { p.writeStrongBinder(activity); p.writeInt(w); p.writeInt(h); broker.transact(SIZE, p, null, IBinder.FLAG_ONEWAY); }
+        try { p.writeStrongBinder(activity); p.writeInt(w); p.writeInt(h); p.writeInt(keep ? 1 : 0); broker.transact(SIZE, p, null, IBinder.FLAG_ONEWAY); }
         catch (android.os.RemoteException e) { A3.log("WIN broker: " + e); }
         finally { p.recycle(); }
     }

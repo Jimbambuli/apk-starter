@@ -46,6 +46,8 @@ final class Am {
         long idleSince;        // without work since (Life), 0: has work
         volatile boolean killed;   // not wanted any more (Zygote.kill)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
+        Boolean occludes;      // ActivityRecord.mOccludesParent (occludes): null until asked, then the manifest's theme, then setTranslucent
+        int[] size;            // logical size the desktop gave its toplevel last (Windows SIZE), maximized too
         IBinder resultTo; String resultWho; int requestCode = -1;   // startActivityForResult: where the result goes
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         Start below;          // activity it is over in its task
@@ -199,8 +201,8 @@ final class Am {
     /** The override configuration of a new activity, as WMS gives an activity in a new freeform task: the task the app's
      *  window layer opens (probe.WindowLayer.taskConfig of a new Task: AppConfig.size, else 480x640, at the scale the desktop
      *  will give the window). Resources are chosen with it before onCreate inflates the views. */
-    static Configuration taskConfig(String pkg) {
-        int[] size = AppConfig.size(pkg);
+    static Configuration taskConfig(String pkg) { return taskConfig(AppConfig.size(pkg)); }
+    static Configuration taskConfig(int[] size) {
         int s = WlFocus.scale120(); if (s <= 0) s = 120;
         int pw = Math.round((size != null ? size[0] : 480) * s / 120f), ph = Math.round((size != null ? size[1] : 640) * s / 120f), d = Math.round(160 * s / 120f);
         Configuration c = new Configuration();
@@ -942,6 +944,31 @@ final class Am {
     /** Process name of a component (android:process, default the package name, as ProcessList). */
     static String procName(ActivityInfo ai) { return ai.processName != null ? ai.processName : ai.packageName; }
 
+    /** The size a new activity starts with: a translucent or floating one over an activity of its process in its task is shown
+     *  in that one's toplevel (probe.WindowLayer.hostOf), so it gets that task's bounds, as an activity in an existing task
+     *  does (maximized too); any other one those of a new task (AppConfig). */
+    static int[] hostSize(Start s) {
+        Start b = s.below;
+        if (b != null && b.thread == s.thread && !occludes(s)) {
+            while (b != null && b.size == null && b.thread == s.thread) b = b.below;   // the one below may itself be in another's toplevel
+            if (b != null && b.size != null && b.thread == s.thread) return b.size;
+        }
+        return AppConfig.size(s.pkg.name);
+    }
+    /** ActivityRecord: mOccludesParent from the manifest's theme (neither translucent nor floating), until setTranslucent. */
+    static boolean occludes(Start s) {
+        if (s.occludes != null) return s.occludes;
+        boolean o = true;
+        try {
+            android.content.res.Resources.Theme th = D.systemContext().createPackageContext(s.pkg.name, 0).getResources().newTheme();
+            th.applyStyle(s.ai.getThemeResource(), true);
+            android.content.res.TypedArray ta = th.obtainStyledAttributes(com.android.internal.R.styleable.Window);
+            o = !ActivityInfo.isTranslucentOrFloating(ta);
+            ta.recycle();
+        } catch (Throwable e) { D.log("broker: theme of " + s.ai.name + ": " + e); }   // D.systemContext throws Throwable
+        return s.occludes = o;
+    }
+
     /** LaunchActivityItem + ResumeActivityItem for a new activity record in a running process. */
     static void launch(IApplicationThread thread, Start s) throws RemoteException {
         IBinder token = new Binder();
@@ -951,7 +978,7 @@ final class Am {
         ClientTransaction t = new ClientTransaction(thread);
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
         // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
-        Configuration over = WlFocus.display != null ? taskConfig(s.pkg.name) : new Configuration(), proc = config();
+        Configuration over = WlFocus.display != null ? taskConfig(hostSize(s)) : new Configuration(), proc = config();
         if (s.ai != null && s.ai.applicationInfo != null && s.appInfo == null) s.ai.applicationInfo.overlayPaths = Pm.overlayPaths(s.pkg);   // the overlays now (ATMS.updateActivityApplicationInfo)
         proc.updateFrom(over);
         t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
@@ -1490,6 +1517,19 @@ final class Am {
         public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {
             Start s = TOKENS.get(token);
             if (s != null && s.uid == Binder.getCallingUid() && !s.died) Windows.icon(s.pid, token);
+        }
+        /** ActivityClientController.convertFromTranslucent/convertToTranslucent (Activity.setTranslucent): ActivityRecord.setOccludesParent,
+         *  true if that changed it. Then the app's window layer shows the activity accordingly (Windows TRANSLUCENT). */
+        public boolean convertFromTranslucent(IBinder token) { return occlude(token, true); }
+        public boolean convertToTranslucent(IBinder token, Bundle options) { return occlude(token, false); }
+        boolean occlude(IBinder token, boolean o) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.uid != Binder.getCallingUid() || s.died) return false;
+            boolean changed = occludes(s) != o;
+            s.occludes = o;
+            report((o ? "convertFromTranslucent" : "convertToTranslucent") + (changed ? "" : " (no change)"), token);
+            if (changed) Windows.translucent(Binder.getCallingPid(), token, !o);   // its process (s.pid is the one it was started with)
+            return changed;
         }
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
         public void setTurnScreenOn(IBinder token, boolean on) {}                      // nor is its screen
