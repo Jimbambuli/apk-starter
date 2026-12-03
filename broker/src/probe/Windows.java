@@ -113,7 +113,13 @@ final class Windows extends Binder {
                 else if (last.equals("false") || last.equals("0")) ignoreOrientation.put(display, false);
                 else { new PrintWriter(new FileOutputStream(err), true).println("Error: expecting true, 1, false, 0, reset, but we get " + last); rc = -1; }
             }
-            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request)"); rc = -1; }
+            // ProtoLog text logging: Android 16 (PerfettoProtoLogImpl.onShellCommand) answers it as deprecated, on stdout
+            else if (c.equals("logging")) {
+                pw.println("Command deprecated. Please use 'cmd protolog_configuration' instead.");
+                pw.println("Not handled, please use `adb shell dumpsys activity service SystemUIService WMShell` if you are looking for ProtoLog in WMShell");
+                rc = -1;
+            }
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, logging)"); rc = -1; }
         } catch (Exception e) {
             new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
         }
