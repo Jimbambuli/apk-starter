@@ -77,6 +77,18 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   chk "from the system: no header of ours, no caption inset" "grep -q 'WINT insets Main caption 0' $L && ! grep -qE 'WIN [0-9]+ caption ' $L"
   if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
   else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
+  # "+ navigation bar": SystemUI's three-button bar at the bottom (Back, Home; Recents hidden without an overview), the app's navigationBars inset
+  S=bar-nav; G=$O/gui-$S; L=$G/app.log; B="btn,272,1,sleep,40,btn,272,0"
+  WEGC_APP_CONFIG="bar nav" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:nav \
+    "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:tdown,0,30%,-24,tframe,sleep,50,tup,0,tframe=>INPUT back .nav" wait:1 \
+    edge:420 wait:2 "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:at,50%,-24,$B=>WINT stop Main" wait:1 > $O/gui-$S.txt 2>&1
+  chk "+ navigation bar: SystemUI's bar at the bottom (Back, Home; Recents hidden: no overview), navigationBars inset of its height" "grep -qE 'navigation bar [0-9]+ px shown .*Recents hidden' $L && grep -qE 'WINT insets Main caption [0-9]+ nav [1-9]' $L && grep -q 'navigation bar icons' $L"
+  chk "+ navigation bar: no Back in a header (the desktop's frame, or our header without Back)" "! grep -q 'header with Back' $L"
+  chk "+ navigation bar: a click on Back is KEYCODE_BACK at the activity" "grep -q 'nav: back' $L && grep -q 'INPUT back (nav)' $L && grep -q 'WINT back Main' $L"
+  chk "+ navigation bar: a finger on Back too" "grep -q 'INPUT touch down at .* on the navigation bar' $L && [ \$(grep -c 'WINT back Main' $L) -ge 2 ]"
+  chk "+ navigation bar: at the bottom edge after a resize (edge drag, where the desktop draws the frame)" "[ \$(grep -c 'WINT back Main' $L) = 3 ]"
+  chk "+ navigation bar: Home sends the task back (onStop)" "grep -q 'nav: home' $L && grep -q 'WINT stop Main' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_BUTTONS" != 0 ]; then   # 9d: the window buttons in the desktop's order (GNOME button-layout through the Settings portal, a fake one), in our header "with Back"
   S=buttons; G=$O/gui-$S; L=$G/app.log

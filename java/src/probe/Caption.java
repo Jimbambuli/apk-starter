@@ -25,15 +25,15 @@ import android.view.WindowlessWindowManager;
  * height, as WindowDecorationInsets gives them; the height is the framework's (SystemBarUtils.getDesktopViewAppHeaderHeight).
  * Layout and views are WMShell's as built (wmshell-res.apk, wmshell.dex: components/java.sh), loaded only here.
  */
-final class Caption {
+class Caption {
     final WindowLayer.Task task;
     final int id = WindowLayer.nextId++;   // its Wayland surface
     SurfaceControlViewHost host;
     View view;
     boolean created, bound;
     private static final Object OWNER = new Object();
-    private static ClassLoader loader;
-    private static Resources res;
+    static ClassLoader loader;
+    static Resources res;
 
     Caption(WindowLayer.Task t) { task = t; }
 
@@ -61,7 +61,7 @@ final class Caption {
     }
 
     /** A context that inflates WMShell's layout: its resources over the framework's, its classes. */
-    private static Context context(Context base, Configuration c) {
+    static Context context(Context base, Configuration c) {
         if (loader == null) {
             String d = dir();
             try {   // (dalvik.system is not among the compile-time classes)
@@ -80,7 +80,7 @@ final class Caption {
     }
 
     /** A resource of WMShell by its R class (as its views take them). */
-    private static int id(String type, String name) {
+    static int id(String type, String name) {
         try { return loader.loadClass("com.android.wm.shell.R$" + type).getField(name).getInt(null); }
         catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
     }
@@ -313,25 +313,30 @@ final class Caption {
 
     /** The pointer on the header's surface: to its view hierarchy (the SCVH's ViewRootImpl), in its pixels. */
     static Caption of(int surface) { return bySurface.get(surface); }
-    private static final java.util.Map<Integer, Caption> bySurface = new java.util.HashMap<>();
+    static final java.util.Map<Integer, Caption> bySurface = new java.util.HashMap<>();
     android.view.ViewRootImpl vri() { return view != null ? view.getViewRootImpl() : null; }
 
     /** Its surface on a Wayland subsurface at the top left of the toplevel. */
-    private boolean bind() {
+    boolean bind() {
         if (bound) return true;
         int top = task.topId();
         android.view.ViewRootImpl v = view.getViewRootImpl();
         SurfaceControl sc = v != null ? v.getSurfaceControl() : null;
         if (top == 0 || sc == null || !sc.isValid()) return false;
-        if (!created) { Win.nSub(id, top, 0, 0); created = true; bySurface.put(id, this); }
+        if (!created) { Win.nSub(id, top, 0, y()); created = true; bySurface.put(id, this); }
         bound = Gpu.bind(sc, id, task.scale120);
-        if (bound) A3.log("WIN " + top + " caption " + height(task) + " px shown (" + task.pw() + " wide, WMShell desktop_mode_app_header)");
+        if (bound) shown(top);
         return bound;
     }
+    void shown(int top) { A3.log("WIN " + top + " caption " + height(task) + " px shown (" + task.pw() + " wide, WMShell desktop_mode_app_header)"); }
+    /** Where its surface lies in the toplevel (logical px from the top) and its height in pixels of the task. */
+    int y() { return 0; }
+    int barHeight() { return height(task); }
 
-    /** The task's size changed: the header takes its width. */
+    /** The task's size changed: the bar takes its width (and stays at its edge). */
     void resize() {
-        if (host != null) host.relayout(task.pw(), height(task));
+        if (host != null) host.relayout(task.pw(), barHeight());
+        if (created && y() != 0) Win.nSubPosNext(id, 0, y());   // with the app's next frame (the header stays at 0, 0)
     }
 
     void remove() {
