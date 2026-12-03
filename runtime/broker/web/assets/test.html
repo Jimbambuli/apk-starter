@@ -4,5 +4,7 @@
 <body><h1>Weg C WebView</h1>
 <p><a data-wegc=link href="#two" onclick="console.log('CLICK link')">Next section</a></p>
 <p><input data-wegc=search placeholder="type here"></p>
+<p><input type=file data-wegc=file accept="text/plain" onchange="var f=this.files[0],r=new FileReader();r.onload=function(){console.log('FILE '+f.name+' '+r.result.trim())};r.readAsText(f)"></p>
+<p><a data-wegc=dl href="#">Download</a></p>
 <script>for (var i = 1; i <= 40; i++) document.write('<div class=r>row ' + i + '</div>');</script>
 <h2 id=two>Two</h2></body></html>

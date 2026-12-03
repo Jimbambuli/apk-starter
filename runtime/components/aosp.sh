@@ -8,7 +8,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -118,6 +118,12 @@ build() {
   # its privapp allowlist as the APEX has it
   $cp $I/packages/providers/MediaProvider/MediaProvider/android_common/MediaProvider.apk $OUT/system/priv-app/
   $cp $X/packages/providers/MediaProvider/apex/permissions/com.android.providers.media.module.xml $OUT/system/etc/permissions/privapp-permissions-com.android.providers.media.module.xml
+  # DownloadManager: AOSP's DownloadProvider (authority downloads, the DocumentsUI root "Downloads": DownloadStorageProvider;
+  # signed with the build's media key) and its entry of the platform's privapp allowlist
+  $cp $PO/system/priv-app/DownloadProvider/DownloadProvider.apk $OUT/system/priv-app/
+  { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.providers.downloads">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
+    > $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
+  grep -q WRITE_MEDIA_STORAGE $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
   # device configuration of DocumentsUI (static resource overlay, vendor/weg-c/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/WegcDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)

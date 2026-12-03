@@ -83,13 +83,26 @@ final class Services {
         /** StorageManagerService's H_VOLUME_BROADCAST when the volume is mounted: ACTION_MEDIA_MOUNTED to the holders of
          *  WRITE_MEDIA_STORAGE (MediaProvider's MediaService scans the volume: files the desktop put into its folders).
          *  The volume is there from the start here; the broadcast goes when MediaProvider is first used, once per
-         *  broker, so that the provider starts only on use. */
+         *  broker, so that the provider starts only on use; only to MediaProvider: for the others the volume was mounted
+         *  all along (DownloadProvider would take it for a boot and reschedule, stopping a download that runs). */
         private static boolean mounted;
+        private static final java.util.concurrent.CountDownLatch SCANNED = new java.util.concurrent.CountDownLatch(1);
+        /** MediaService.onScanVolume of the primary volume is done (its ACTION_MEDIA_SCANNER_FINISHED, BroadcastQueue). */
+        static void scanned() { SCANNED.countDown(); }
+        /** As after a boot, users of MediaStore come after the mount's scan (at most CONTENT_PROVIDER_WAIT_TIMEOUT, 20 s):
+         *  otherwise the scan inserts a file that is being written meanwhile (DownloadProvider: its insert of the finished
+         *  download fails on the UNIQUE _data, the provider dies). Not MediaProvider itself, not the broker. */
+        static void awaitMountScan(int uid, String mediaPkg) {
+            if (SCANNED.getCount() == 0 || uid == android.os.Process.SYSTEM_UID || Broker.pm.forUid(uid) != null && Broker.pm.forUid(uid).name.equals(mediaPkg)) return;
+            try { if (!SCANNED.await(20, java.util.concurrent.TimeUnit.SECONDS)) D.log("broker: the mount scan of MediaProvider still runs after 20 s"); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
         static void mountedOnce() {
             synchronized (Storage.class) { if (mounted) return; mounted = true; }
             android.os.storage.StorageVolume v = ((Storage) Broker.SERVICES.get("mount")).getVolumeList(0, "android", 0)[0];
             BroadcastQueue.system(new android.content.Intent(android.content.Intent.ACTION_MEDIA_MOUNTED, android.net.Uri.fromFile(v.getDirectory()))
                     .putExtra(android.os.storage.StorageVolume.EXTRA_STORAGE_VOLUME, v)
+                    .setPackage(Broker.pm.resolveContentProvider(android.provider.MediaStore.AUTHORITY, 0, 0).packageName)
                     .addFlags(android.content.Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND), false, Integer.MAX_VALUE,
                     new String[] {android.Manifest.permission.WRITE_MEDIA_STORAGE}, null);
             // StorageSessionController.notifyVolumeStateChanged: the ExternalStorageService of the media authority's
@@ -153,7 +166,11 @@ final class Services {
                     | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
             v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
             v.path = "/storage/emulated"; v.internalPath = "/data/media";   // canonical in every sandbox (box.sh: WEGC_PATHS)
-            return new android.os.storage.VolumeInfo[] {v};
+            // addInternalVolumeLocked: the stub volume of internal storage (/data), e.g. for findPathForUuid(null)
+            android.os.storage.VolumeInfo internal = new android.os.storage.VolumeInfo(android.os.storage.VolumeInfo.ID_PRIVATE_INTERNAL,
+                    android.os.storage.VolumeInfo.TYPE_PRIVATE, null, null);
+            internal.state = android.os.storage.VolumeInfo.STATE_MOUNTED; internal.path = android.os.Environment.getDataDirectory().getAbsolutePath();
+            return new android.os.storage.VolumeInfo[] {internal, v};
         }
         /** StorageManagerService.enforceExternalStorageService: WRITE_MEDIA_STORAGE and the app of the "media" authority (MediaProvider). */
         static void enforceExternalStorageService() {
@@ -198,6 +215,29 @@ final class Services {
         }
         /** No storage checkpoints (vold, A/B updates). */
         public boolean supportsCheckpoint() { return false; }
+        /** StorageManagerService.getAllocatableBytes: the usable space of the volume's path less the low (aggressive: full)
+         *  reserve; no clearable cache (StorageStatsService: quotas not supported, so the cache part is 0 as there). */
+        public long getAllocatableBytes(String volumeUuid, int flags, String callingPackage) {
+            if ((flags & android.os.storage.StorageManager.FLAG_ALLOCATE_AGGRESSIVE) != 0
+                    && Am.checkComponentPermission(android.Manifest.permission.ALLOCATE_AGGRESSIVE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("uid " + Binder.getCallingUid() + " does not have " + android.Manifest.permission.ALLOCATE_AGGRESSIVE);
+            if ((flags & android.os.storage.StorageManager.FLAG_ALLOCATE_CACHE_ONLY) != 0) return 0;
+            android.os.storage.StorageManager sm;
+            try { sm = D.systemContext().getSystemService(android.os.storage.StorageManager.class); } catch (Throwable e) { throw new IllegalStateException(e); }
+            long id = Binder.clearCallingIdentity();
+            try {
+                java.io.File path = sm.findPathForUuid(volumeUuid);
+                long reserved = (flags & android.os.storage.StorageManager.FLAG_ALLOCATE_AGGRESSIVE) != 0 ? sm.getStorageFullBytes(path) : sm.getStorageLowBytes(path);
+                return Math.max(0, path.getUsableSpace() - reserved);
+            } catch (java.io.IOException e) { throw new android.os.ParcelableException(e); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** StorageManagerService.allocateBytes: refused when the space is not there; otherwise PackageManager.freeStorage
+         *  would clear caches until it is, and it is already (no caches cleared here). */
+        public void allocateBytes(String volumeUuid, long bytes, int flags, String callingPackage) {
+            long a = getAllocatableBytes(volumeUuid, flags | android.os.storage.StorageManager.FLAG_ALLOCATE_NON_CACHE_ONLY, callingPackage);
+            if (bytes > a) throw new android.os.ParcelableException(new java.io.IOException("Failed to allocate " + bytes + " because only " + a + " allocatable"));
+        }
         /** Volumes never change state here: listeners are kept by nobody (no events to send). */
         public void registerListener(android.os.storage.IStorageEventListener l) {}
         public void unregisterListener(android.os.storage.IStorageEventListener l) {}
@@ -782,6 +822,24 @@ final class Services {
 
     /** DeviceIdleController ("deviceidle"): no Doze and no app standby, so nothing is exempt from them: the exemption lists
      *  are empty (an app asks with PowerManager.isIgnoringBatteryOptimizations) and their callers are checked as there. */
+    /** NetworkPolicyManagerService on a device without network policies (no data saver, no metered limits, no uid rules):
+     *  listeners (DownloadProvider's DownloadThread) may register, nothing ever changes for them. Changing policies is
+     *  not for apps (MANAGE_NETWORK_POLICY): not here. */
+    static final class NetPolicy extends android.net.INetworkPolicyManager.Stub {
+        NetPolicy() { super(Broker.ENF); }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        /** enforceAnyPermissionOf(CONNECTIVITY_INTERNAL, OBSERVE_NETWORK_POLICY) */
+        static void observer() {
+            for (String p : new String[] {android.Manifest.permission.CONNECTIVITY_INTERNAL, android.Manifest.permission.OBSERVE_NETWORK_POLICY})
+                if (Am.checkComponentPermission(p, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) == PackageManager.PERMISSION_GRANTED) return;
+            throw new SecurityException("Requires one of the following permissions: " + android.Manifest.permission.CONNECTIVITY_INTERNAL + ", " + android.Manifest.permission.OBSERVE_NETWORK_POLICY + ".");
+        }
+        @Override public void registerListener(android.net.INetworkPolicyListener l) { java.util.Objects.requireNonNull(l); observer(); }
+        @Override public void unregisterListener(android.net.INetworkPolicyListener l) { java.util.Objects.requireNonNull(l); observer(); }
+    }
+
     static final class DeviceIdle extends android.os.IDeviceIdleController.Stub {
         DeviceIdle() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {

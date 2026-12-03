@@ -37,7 +37,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     static final long MAX_RUN_MS = 10 * 60 * 1000, BATCH_MS = 31 * 60 * 1000;   // MAX_NON_ACTIVE_JOB_BATCH_DELAY_MS
 
     final class Job {
-        int uid, id; String pkg, ns; JobInfo info;
+        int uid, id, src; String pkg, ns; JobInfo info;   // src: the uid the job is for (scheduleAsPackage), else uid
         long earliest, latest, backoffs;       // elapsed realtime ms; latest Long.MAX_VALUE: no deadline
         long waits;                            // ready since then, batched
         boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; Clock.Timer timer; ScheduledFuture<?> limit;
@@ -91,7 +91,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         boolean persisted = p.readInt() != 0;
         if (!persisted && !sameBoot) return;
         long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
-        j.uid = p.readInt(); j.pkg = p.readString(); j.ns = p.readString(); j.backoffs = p.readInt(); j.earliest = p.readLong(); j.latest = p.readLong();
+        j.uid = j.src = p.readInt(); j.pkg = p.readString(); j.ns = p.readString(); j.backoffs = p.readInt(); j.earliest = p.readLong(); j.latest = p.readLong();
         j.info = persisted ? readPersisted(p) : JobInfo.CREATOR.createFromParcel(p); j.id = j.info.getId();
         if (j.earliest != 0) j.earliest -= d;
         if (j.latest != Long.MAX_VALUE) j.latest -= d;
@@ -107,7 +107,8 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     }
     static String key(int uid, String ns, int id) { return uid + "|" + ns + "|" + id; }
 
-    public int schedule(String ns, JobInfo job) {
+    public int schedule(String ns, JobInfo job) { return schedule(ns, job, Binder.getCallingUid()); }
+    int schedule(String ns, JobInfo job, int src) {
         int uid = Binder.getCallingUid();
         Pm.Pkg k = Broker.pm.forUid(uid);
         ComponentName cn = job.getService();
@@ -119,7 +120,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             Job old = jobs.get(key(uid, ns, job.getId()));
             if (old != null) stop(old, "replaced");
             Job j = new Job();
-            j.uid = uid; j.id = job.getId(); j.pkg = k.name; j.ns = ns; j.info = job;
+            j.uid = uid; j.src = src; j.id = job.getId(); j.pkg = k.name; j.ns = ns; j.info = job;
             long now = SystemClock.elapsedRealtime();
             if (job.isPeriodic()) {   // JobStatus: first window [now + period - flex, now + period]
                 j.latest = now + job.getIntervalMillis();
@@ -137,6 +138,16 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         return JobScheduler.RESULT_SUCCESS;
     }
     public int enqueue(String ns, JobInfo job, android.app.job.JobWorkItem work) { return schedule(ns, job); }   // work items: not queued
+    /** JobSchedulerService.scheduleAsPackage: only with UPDATE_DEVICE_STATS (DownloadProvider for the app of a download); the
+     *  job is the caller's; it is for the other package (JobStatus.sourceUid): batched as that one's (its window), quotas not modelled. */
+    public int scheduleAsPackage(String ns, JobInfo job, String pkg, int userId, String tag) {
+        if (pkg == null) throw new NullPointerException("Must specify a package for scheduleAsPackage()");
+        if (Am.checkComponentPermission(android.Manifest.permission.UPDATE_DEVICE_STATS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Caller uid " + Binder.getCallingUid() + " cannot schedule job on behalf of another package");
+        Pm.Pkg k = Broker.pm.byName.get(pkg);   // JobStatus.createFromJobInfo: an unknown source package is the caller's own
+        return schedule(ns, job, k != null ? k.uid : Binder.getCallingUid());
+    }
 
     static boolean onBattery() {
         String r = HostNetwork.gdbus("--system", "--dest", "org.freedesktop.UPower", "--object-path", "/org/freedesktop/UPower",
@@ -177,14 +188,17 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         if (!ready) j.waits = 0;
         else if (j.waits == 0) j.waits = now;
         if (deadline && now >= j.earliest || ready && (now >= j.waits + BATCH_MS || !batched(j))) { j.waits = 0; start(j, deadline); return; }
+        if (ready && j.waits == now) D.log("broker: job " + j.id + " of " + j.pkg + " waits for a batch (no window of its app, others have one)");
         if (j.timer != null) j.timer.cancel();
         long next = now < j.earliest ? j.earliest : ready ? Math.min(j.latest, j.waits + BATCH_MS) : j.latest;
         if (next != Long.MAX_VALUE) j.timer = Clock.at(false, next, () -> check(j));
     }
-    private static boolean batched(Job j) {
+    private boolean batched(Job j) {
         if (j.info.isExpedited() || j.info.isUserInitiated()) return false;
+        // ConnectivityController.isNetworkInStateForJobRunLocked: a network job is not held back while jobs run on the network
+        if (j.info.getRequiredNetwork() != null && jobs.values().stream().anyMatch(o -> o.running && o.info.getRequiredNetwork() != null)) return false;
         boolean others = false;
-        for (Am.Start s : Am.ATTACHED.values()) if (Am.hasActivity(s) || Windows.shown(s.pid)) { if (s.uid == j.uid) return false; others = true; }
+        for (Am.Start s : Am.ATTACHED.values()) if (Am.hasActivity(s) || Windows.shown(s.pid)) { if (s.uid == j.src) return false; others = true; }
         return others;
     }
     /** A process ended, an activity or window went (Life). */

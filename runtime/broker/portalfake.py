@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
-"""Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); for
+"""Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); FileChooser
+(OpenFile: the Uri of env WEGC_FAKE_CHOOSE, cancelled without it) for files.sh; for
 flatpak/life.sh Background (refused while the file given as argument exists). Calls go to stdout (a file by its path as the
 portal would find it, and its bytes); every other request answers 0 (done)."""
 import os, sys
@@ -13,6 +14,8 @@ XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
 <method name="Install"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
 <method name="Uninstall"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method>
 <method name="GetDesktopEntry"><arg type="s" direction="in"/><arg type="s" direction="out"/></method></interface>
+<interface name="org.freedesktop.portal.FileChooser">
+<method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Email">
 <method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Background">
@@ -33,13 +36,15 @@ def call(c, sender, path, itf, m, p, inv):
     if m == 'PrepareInstall': print(m, a[1], a[2][0], bytes(a[2][1][:4]), flush=True)
     o = a[-1]
     if 'attachment_fds' in o: o['attachment_fds'] = [f(h) for h in o['attachment_fds']]
-    print(m, f(a[1]) if m in ('OpenFile', 'OpenDirectory') else a[1] if m == 'OpenURI' else '', dict(sorted((k, v) for k, v in o.items() if k != 'handle_token')), flush=True)
+    chooser = itf.endswith('FileChooser')
+    print(m, a[1] if chooser else f(a[1]) if m in ('OpenFile', 'OpenDirectory') else a[1] if m == 'OpenURI' else '', dict(sorted((k, v) for k, v in o.items() if k != 'handle_token')), flush=True)
     n[0] += 1
     req = '/org/freedesktop/portal/desktop/request/%s/%s' % (sender[1:].replace('.', '_'), o.get('handle_token', 't%d' % n[0]))
     inv.return_value(GLib.Variant('(o)', (req,)))
     no = m == 'RequestBackground' and os.path.exists(sys.argv[1])
     r = {k: GLib.Variant('b', not no and o.get(k, True)) for k in ('background', 'autostart')} if m == 'RequestBackground' else {}
     if m == 'PrepareInstall': r = {'name': GLib.Variant('s', a[1]), 'token': GLib.Variant('s', 'tok%d' % n[0])}
+    if chooser: no = not os.environ.get('WEGC_FAKE_CHOOSE'); r = {} if no else {'uris': GLib.Variant('as', [os.environ['WEGC_FAKE_CHOOSE']])}
     c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
 c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, None, None)

@@ -482,6 +482,7 @@ final class Broker {
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);
         LAZY.put("deviceidle", Services.DeviceIdle::new);
+        LAZY.put("netpolicy", Services.NetPolicy::new);   // listeners only (DownloadProvider)
         LAZY.put("domain_verification", Services.DomainVerification::new);
         LAZY.put("thermalservice", Services.Thermal::new);
         LAZY.put("safety_center", Services.SafetyCenter::new);

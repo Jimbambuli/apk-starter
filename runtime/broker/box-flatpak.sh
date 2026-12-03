@@ -88,7 +88,7 @@ case $role in
       # session bus takes 16 per message (with stdin/out/err and the forwarded ones: about 10 paths)
       app=$v/app lib=$v/app-lib dirs=(); cd $WEGC_REG
       if [ -n "$WEGC_ALL_APKS" ]; then list=$(find . -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
-      else list="$pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module"; fi
+      else list="$pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module com.android.providers.downloads io.github.jimbambuli.apkstarter.desktop"; fi
       for s in $(printf '%s\n' $list | sort -u); do
         [ -d $s ] && dirs+=($s); [ -d $R/broker/app-lib/$s ] && dirs+=($R/broker/app-lib/$s); done
       stamp=$(find "${dirs[@]}" -printf '%i %s %T@ '); old=
