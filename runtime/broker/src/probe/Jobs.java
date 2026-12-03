@@ -283,6 +283,8 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             if (!ongoing) { D.log("broker: job " + jobId + " of " + j.pkg + " done in onStartJob"); finished(j, false); }
         }
         public void acknowledgeStopMessage(int jobId, boolean reschedule) { own(); }
+        /** its JobParameters were collected while it ran (JobServiceContext.doHandleAbandonedJob: only marked, for traces) */
+        public void handleAbandonedJob(int jobId) { own(); D.log("broker: job " + jobId + " of " + j.pkg + " abandoned"); }
         public android.app.job.JobWorkItem dequeueWork(int jobId) { own(); return null; }
         public boolean completeWork(int jobId, int workId) { own(); return false; }
         public void jobFinished(int jobId, boolean reschedule) {
