@@ -33,8 +33,9 @@ if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop,
   S=minimize; G=$O/gui-$S; L=$G/app.log
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
     minimize:1 wait:2 minimize:0 wait:2 "clickcolor:224466=>WINT moveTaskToBack true" wait:2 minimize:0 wait:2 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
-  N=2; grep -q "decoration client_side" $L && N=1   # no frame of the compositor: its "suspended" counts only after our own request
-  chk "minimized by the desktop (with its frame), then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
+  N=2   # KWin: its "suspended" means minimized, whoever draws the frame (server_side or our own caption, client_side)
+  chk "the compositor is known as KWin" "grep -q 'WAYLAND compositor KWin' $L"
+  chk "minimized by the desktop, then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
   chk "shown again: restarted and resumed" "[ \$(grep -c 'WINT restart Main' $L) = $N ] && [ \$(grep -c 'WINT resume Main' $L) = $((N + 1)) ]"
   chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
@@ -59,6 +60,7 @@ for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/p
   WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
+  chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 cat $O/summary.txt; exit $ok

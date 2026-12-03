@@ -166,6 +166,7 @@ final class WindowLayer {
         if (ep < 0) throw new IllegalStateException("no wayland display");
         A3.epPfd = android.os.ParcelFileDescriptor.adoptFd(ep); // keep reachable: its finalizer would close the epoll fd (probe b)
         output();
+        A3.log("WAYLAND compositor " + (Win.nKwin() ? "KWin" : "not KWin") + " (minimized = suspended " + (Win.nKwin() ? "always)" : "only after our own request)"));
         A3.log("WAYLAND output " + outW + "x" + outH + " scale " + outScale120 + "/120 rotation " + outRotation + " refresh " + Win.nOutput()[2] + " mHz");
     }
 
@@ -809,13 +810,14 @@ final class WindowLayer {
      * Minimized (W1): the desktop says "suspended" (xdg_wm_base 6). Its activities stop as ATMS stops an invisible one
      * (ActivityRecord.makeInvisible: PauseActivityItem, then StopActivityItem); shown again, they start and resume
      * (StartActivityItem, ResumeActivityItem). Services are untouched. Only minimizing counts, not a window that is merely
-     * covered: KWin says suspended only for minimized windows (it draws their frame: server-side decoration); Mutter says
-     * it for covered ones too, so there (no xdg-decoration) only after this process asked to minimize (moveTaskToBack).
-     * Measured in W1 Rest, package 1 (c099-runde-w1rest.md); phoc says neither.
+     * covered. That is a property of the compositor, the same for every window, whoever draws its frame: KWin (6.3.6 and
+     * 6.8.3) says suspended only for minimized windows, so under KWin it always counts; Mutter says it for covered ones
+     * too and phoc for neither, so elsewhere only after this process asked to minimize (moveTaskToBack, own caption).
+     * Measured in W1 Rest, package 1 and its correction (c099-runde-w1rest.md).
      */
     static void minimized(Task t, boolean suspended) {
         if (suspended == t.stopped || t.token == null) return;
-        if (suspended && t.decoMode != 2 && !t.minimizeAsked) return;
+        if (suspended && !Win.nKwin() && !t.minimizeAsked) return;
         t.stopped = suspended;
         if (!suspended) t.minimizeAsked = false;
         ArrayList<Task> all = guests(t);
