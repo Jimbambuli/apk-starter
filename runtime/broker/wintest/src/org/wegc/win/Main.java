@@ -46,7 +46,8 @@ public class Main extends Activity {
                 block(0xffaa00aa, "over", () -> start(Over.class)),
                 block(0xffaaaa00, "instead", () -> { start(Over.class); finish(); }),
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
-                block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture()));
+                block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
+                block(0xff996633, "icon", this::icon)));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
@@ -58,6 +59,12 @@ public class Main extends Activity {
             return true;
         });
         return v;
+    }
+    void icon() {   // the task's icon (W6): a green square as the TaskDescription's icon
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888);
+        b.eraseColor(0xff00cc66);
+        setTaskDescription(new android.app.ActivityManager.TaskDescription(null, b));
+        log("task icon");
     }
     @Override public void onPointerCaptureChanged(boolean has) { log("capture " + has); }
     void start(Class<?> c) { startActivity(new Intent(this, c)); }

@@ -39,6 +39,7 @@
 #include "presentation-time-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
+#include "xdg-toplevel-icon-v1-client-protocol.h"
 #include "vsync.h"
 #include "wlcomp.h"
 
@@ -198,6 +199,12 @@ static const struct wl_pointer_listener ptr_l = {p_enter, p_leave, p_motion, p_b
 // without acceleration, as CursorInputMapper's in capture mode).
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_relative_pointer_manager_v1 *relman;
+// xdg-toplevel-icon (W6): the toplevel's icon as pixels; the size the desktop prefers (largest icon_size), 0 = none named
+static struct xdg_toplevel_icon_manager_v1 *iconman;
+static int32_t icon_pref;
+static void icon_size(void *d, struct xdg_toplevel_icon_manager_v1 *m, int32_t s) { (void)d; (void)m; if (s > icon_pref) icon_pref = s; }
+static void icon_done(void *d, struct xdg_toplevel_icon_manager_v1 *m) { (void)d; (void)m; }
+static const struct xdg_toplevel_icon_manager_v1_listener icon_l = {icon_size, icon_done};
 static struct zwp_relative_pointer_v1 *relptr;
 static struct zwp_locked_pointer_v1 *lock;
 static int32_t lock_win;
@@ -610,6 +617,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "xdg_wm_dialog_v1")) dialogman = wl_registry_bind(r, name, &xdg_wm_dialog_v1_interface, 1);
     else if (!strcmp(ifc, "zwp_pointer_constraints_v1")) constraints = wl_registry_bind(r, name, &zwp_pointer_constraints_v1_interface, 1);
     else if (!strcmp(ifc, "zwp_relative_pointer_manager_v1")) relman = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
+    else if (!strcmp(ifc, "xdg_toplevel_icon_manager_v1")) { iconman = wl_registry_bind(r, name, &xdg_toplevel_icon_manager_v1_interface, 1); xdg_toplevel_icon_manager_v1_add_listener(iconman, &icon_l, NULL); }
     else if (!strcmp(ifc, "org_kde_kwin_appmenu_manager") || !strcmp(ifc, "org_kde_kwin_server_decoration_palette_manager")) kwin = 1;
     else if (!strcmp(ifc, "wl_output") && !output) { output = wl_registry_bind(r, name, &wl_output_interface, 2); wl_output_add_listener(output, &out_l, NULL); }
     else wlcomp_global(r, name, ifc, v);
@@ -747,6 +755,28 @@ static void nMinimize(JNIEnv *env, jclass c, jint id) {
     wl_display_flush(dpy);
 }
 static jboolean nKwin(JNIEnv *env, jclass c) { (void)env; (void)c; return kwin ? JNI_TRUE : JNI_FALSE; }
+// the icon size the desktop prefers, 0 if it names none, -1 without xdg-toplevel-icon
+static jint nIconSize(JNIEnv *env, jclass c) { (void)env; (void)c; return iconman ? icon_pref : -1; }
+// the toplevel's icon: SIZE x SIZE pixels as Android's ARGB_8888 bitmap memory (premultiplied R, G, B, A bytes);
+// the buffer is only needed until the icon object is gone, which the toplevel keeps after set_icon
+static jboolean nSetIcon(JNIEnv *env, jclass c, jint id, jbyteArray rgba, jint size) {
+    (void)c; struct win *w = find_win(id);
+    if (!iconman || !w || !w->tl || size <= 0 || (*env)->GetArrayLength(env, rgba) != size * size * 4) return JNI_FALSE;
+    struct buf b = {0};
+    if (!buf_alloc(&b, size, size)) return JNI_FALSE;
+    jbyte *p = (*env)->GetByteArrayElements(env, rgba, NULL);
+    for (int32_t i = 0; i < size * size * 4; i += 4) {   // wl_shm ARGB8888 in memory: B, G, R, A
+        b.px[i] = p[i + 2]; b.px[i + 1] = p[i + 1]; b.px[i + 2] = p[i]; b.px[i + 3] = p[i + 3];
+    }
+    (*env)->ReleaseByteArrayElements(env, rgba, p, JNI_ABORT);
+    struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(iconman);
+    xdg_toplevel_icon_v1_add_buffer(icon, b.b, 1);
+    xdg_toplevel_icon_manager_v1_set_icon(iconman, w->tl, icon);
+    xdg_toplevel_icon_v1_destroy(icon);
+    buf_free(&b);
+    wl_display_flush(dpy);
+    return JNI_TRUE;
+}
 static void nActivate(JNIEnv *env, jclass c, jint id, jstring token) {
     (void)c; struct win *w = find_win(id);
     if (!w || !w->tl || !activation) return;
@@ -1118,6 +1148,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nMinimize", "(I)V", (void *)nMinimize},
         {"nKwin", "()Z", (void *)nKwin},
+        {"nIconSize", "()I", (void *)nIconSize},
+        {"nSetIcon", "(I[BI)Z", (void *)nSetIcon},
         {"nCapture", "(IZ)Z", (void *)nCapture},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},

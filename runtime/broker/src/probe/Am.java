@@ -1400,7 +1400,11 @@ final class Am {
         public void clearOverrideActivityTransition(IBinder token, boolean open) {}
         public String getLaunchedFromPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         public int getLaunchedFromUid(IBinder token) { Start s = TOKENS.get(token); return s == null ? -1 : s.callingUid; }
-        public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {}
+        /** the task's icon is its window's icon on the desktop (the app's window layer reads it from the activity) */
+        public void setTaskDescription(IBinder token, android.app.ActivityManager.TaskDescription td) {
+            Start s = TOKENS.get(token);
+            if (s != null && s.uid == Binder.getCallingUid() && !s.died) Windows.icon(s.pid, token);
+        }
         public void setRecentsScreenshotEnabled(IBinder token, boolean enabled) {}   // no recents screen with screenshots
         public void setTurnScreenOn(IBinder token, boolean on) {}                      // nor is its screen
         public void setShowWhenLocked(IBinder token, boolean show) {}                  // the desktop's lock screen is not Android's

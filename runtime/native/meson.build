@@ -29,6 +29,7 @@ foreach p : [['xdg-shell', wlp / 'stable/xdg-shell/xdg-shell.xml'],
              ['tablet-v2', wlp / 'stable/tablet/tablet-v2.xml'],   # an object of cursor-shape-v1's requests
              ['pointer-constraints-unstable-v1', wlp / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml'],   # pointer capture (W8)
              ['relative-pointer-unstable-v1', wlp / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml'],
+             ['xdg-toplevel-icon-v1', wlp / 'staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml'],   # window icon (W6)
              ['fake-input', files('fake-input.xml')]]
   proto += {p[0]: [
     custom_target(p[0] + '-h', input: p[1], output: p[0] + '-client-protocol.h', command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
@@ -37,7 +38,7 @@ endforeach
 
 shared_library('wlwin', 'wlwin.c', 'wlcomp.c', 'vsync.c', proto['linux-dmabuf-v1'], proto['alpha-modifier-v1'], proto['color-representation-v1'], proto['presentation-time'], proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
   proto['fractional-scale-v1'], proto['xdg-output-unstable-v1'], proto['viewporter'], proto['primary-selection-unstable-v1'], proto['xdg-foreign-unstable-v2'], proto['xdg-dialog-v1'], proto['xdg-activation-v1'], proto['cursor-shape-v1'], proto['tablet-v2'],
-  proto['pointer-constraints-unstable-v1'], proto['relative-pointer-unstable-v1'],
+  proto['pointer-constraints-unstable-v1'], proto['relative-pointer-unstable-v1'], proto['xdg-toplevel-icon-v1'],
   include_directories: [jni, include_directories('../aosp/vendor/weg-c/composer/include')], dependencies: [wl, xkb, dependency('threads')], install: true)
 wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/linux-dmabuf-v1.xml', output: 'linux-dmabuf-v1-server-protocol.h', command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
 shared_library('wegc_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/weg-c/composer/include'),
