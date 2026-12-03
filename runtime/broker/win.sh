@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), back (W3),
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), icon (W6) and look (W5a), each off with WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -29,6 +29,9 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
   if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
   else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
+  # app header (W2): only where the desktop draws no frame (client_side: KWin without a decoration plugin, test host)
+  if grep -q "decoration server_side" $L; then chk "the desktop draws the frame: no own header, no caption inset" "grep -q 'WINT insets Main caption 0' $L && ! grep -qE 'WIN [0-9]+ caption ' $L"
+  else chk "no frame from the desktop: own header shown, caption inset of its height" "grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop, shown again: onRestart/onResume (W1)
@@ -42,6 +45,23 @@ if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop,
   chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_HEADER" != 0 ]; then   # our app header's buttons and drag (W2 b), where the desktop draws no frame (client_side)
+  S=header; G=$O/gui-$S; L=$G/app.log; B="btn,272,1,sleep,40,btn,272,0"   # positions: logical px from the window's top left / right edge
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:at,-82,20,$B=>header: maximize" wait:1 "fake:at,-82,20,$B=>header: restore" wait:1 \
+    "fake:at,300,20,$B,sleep,60,$B=>header: (maximize|restore)" wait:1 "fake:at,300,20,$B,sleep,60,$B=>header: (maximize|restore)" wait:1 \
+    "fake:at,300,20,btn,272,1,sleep,60,at,330,40,sleep,60,at,360,60,sleep,60,btn,272,0=>header: move" wait:1 \
+    "fake:at,-134,20,$B=>WINT stop Main" wait:1 minimize:0 wait:2 "fake:at,-30,20,$B=>header: close" wait:2 > $O/gui-$S.txt 2>&1
+  if grep -q "decoration server_side" $L; then echo "info $S frame from the desktop (server_side): no own header" >> $O/summary.txt
+  else
+    chk "maximize button: maximized by the desktop, again: restored" "grep -q 'PASS fake:at,-82,20,.*header: maximize' $G/drive.txt && grep -q 'PASS fake:at,-82,20,.*header: restore' $G/drive.txt && grep -qE 'configure [0-9]+x[0-9]+ states=9' $L"
+    chk "double click on the header: maximize, restore" "[ \$(grep -c 'PASS fake:at,300,20,btn,272,1,sleep,40' $G/drive.txt) = 2 ]"
+    chk "drag on the header: the desktop moves the window" "grep -q 'PASS fake:at,300,20,btn,272,1,sleep,60' $G/drive.txt"
+    chk "minimize button: stopped, shown again: resumed" "grep -q 'header: minimize' $L && grep -q 'WINT restart Main' $L"
+    chk "close button: the activity finishes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
+    chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  fi
 fi
 if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel
   S=back; G=$O/gui-$S; L=$G/app.log
@@ -58,10 +78,11 @@ if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button,
     else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
 fi
 if [ "$WIN_TOUCH" != 0 ]; then   # fingers (W7, wl_touch): two fingers then cancelled, a tap clicks
+  TY=10; grep -qs "decoration client_side\|decoration none" $O/gui-1/app.log && TY=58   # below our own header (W2), if the desktop draws no frame
   S=touch; G=$O/gui-$S; L=$G/app.log
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
-    "fake:tdown,0,40,10,tframe,sleep,40,tdown,1,80,10,tframe,sleep,40,tmove,0,45,12,tmove,1,85,12,tframe,sleep,40,tup,1,tframe,sleep,40,tcancel=>WINT touch ACTION_CANCEL" \
-    "fake:tdown,0,40,10,tframe,sleep,50,tup,0,tframe=>WINT click dialog" > $O/gui-$S.txt 2>&1
+    "fake:tdown,0,40,$TY,tframe,sleep,40,tdown,1,80,$TY,tframe,sleep,40,tmove,0,45,$((TY + 2)),tmove,1,85,$((TY + 2)),tframe,sleep,40,tup,1,tframe,sleep,40,tcancel=>WINT touch ACTION_CANCEL" \
+    "fake:tdown,0,40,$TY,tframe,sleep,50,tup,0,tframe=>WINT click dialog" > $O/gui-$S.txt 2>&1
   chk "first finger: ACTION_DOWN from a touchscreen device, tool finger" "grep -q 'WINT touch ACTION_DOWN pointers 1 id 0 tool 1 device true' $L"
   chk "second finger: ACTION_POINTER_DOWN, both move in one event" "grep -q 'WINT touch ACTION_POINTER_DOWN(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_MOVE pointers 2' $L"
   chk "second finger up: ACTION_POINTER_UP, then cancel" "grep -q 'WINT touch ACTION_POINTER_UP(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_CANCEL' $L"
@@ -113,6 +134,8 @@ for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/p
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
   chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
+  if grep -q "decoration server_side" $L; then echo "info $S frame from the desktop (server_side): no own header" >> $O/summary.txt
+  else chk "no frame from the desktop: own header shown, caption inset of its height" "grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"; fi
   if grep -qE 'WIN [0-9]+ icon ' $L; then echo "info $S window icon: given (xdg-toplevel-icon)" >> $O/summary.txt
   else echo "info $S window icon: none (no xdg-toplevel-icon)" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"

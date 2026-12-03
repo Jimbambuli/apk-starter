@@ -1077,6 +1077,11 @@ void completeLocked(nsecs_t& until) {
 
 void run() {
     pthread_setname_np(pthread_self(), "composer");
+    // a layer may hold the last reference to a binder of this process's Java side (the input window token of a
+    // SurfaceControlViewHost, released before its layer): JavaBBinder's destructor needs a JNIEnv on this thread
+    JNIEnv* env = nullptr;
+    JavaVMAttachArgs args = {JNI_VERSION_1_6, "composer", nullptr};
+    if (JavaVM* vm = AndroidRuntime::getJavaVM()) vm->AttachCurrentThreadAsDaemon(&env, &args);
     std::vector<int32_t> fds = {sWake};
     nsecs_t until = -1;
     for (;;) {
