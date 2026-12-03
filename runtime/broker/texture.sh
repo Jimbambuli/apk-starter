@@ -32,7 +32,7 @@ export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_CONFIG_HOME=$RUN/home/.config
 export PIPEWIRE_RUNTIME_DIR=$RUN/xdg WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks QT_QPA_PLATFORM=wayland
 unset PIPEWIRE_REMOTE PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
-pipewire > $O/pipewire.log 2>&1 & PW1=\$!; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!
+pipewire > $O/pipewire.log 2>&1 & PW1=\$!; for i in \$(seq 100); do [ -S \$XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!
 for i in \$(seq 100); do [ -S $RUN/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=wegc-null > /dev/null; pactl set-default-sink wegc-null
 gst-launch-1.0 -q videotestsrc is-live=true pattern=smpte ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! pipewiresink mode=provide client-name=wegc-testcam \

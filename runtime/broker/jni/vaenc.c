@@ -56,7 +56,10 @@ static int32_t start(vaenc *v, int32_t sock) {
 }
 
 static int32_t lost(vaenc *v, const char *why) {
-    kill(v->pid, SIGKILL);
+    kill(v->pid, SIGKILL);   /* reaped here: after the codec's error, MediaCodec closes it only when it is destroyed, later */
+    while (waitpid(v->pid, NULL, 0) < 0 && errno == EINTR) { }
+    if (v->pidfd >= 0) close(v->pidfd);
+    v->pid = 0; v->pidfd = -1;
     VLOG("the VA-API encoder's process %s; software encoders from now on", why);
     v->dead = 1; atomic_store(&broken, 1);
     return -1;
