@@ -44,6 +44,18 @@ public class Main extends Activity {
 
     void run(Intent i) {
         log("intent " + i.getAction() + " data " + i.getData() + " cmd " + i.getStringExtra("cmd"));
+        // a file given by the desktop: content:// with read access (its path is not readable: scoped storage)
+        android.net.Uri f = Intent.ACTION_SEND.equals(i.getAction()) ? i.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri.class) : i.getType() != null ? i.getData() : null;
+        if (f != null) new Thread(() -> {
+            try (java.io.InputStream in = getContentResolver().openInputStream(f)) { log("file " + i.getAction() + " " + i.getType() + " " + f + " read " + new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1).trim()); }
+            catch (Exception e) { log("file " + f + " " + e); }
+            // the limits: read access only, and no other document of that provider
+            try (java.io.OutputStream o = getContentResolver().openOutputStream(f)) { log("file write allowed"); }
+            catch (Exception e) { log("file write " + (e instanceof SecurityException ? "denied" : e.toString())); }
+            android.net.Uri other = android.provider.DocumentsContract.buildDocumentUri(f.getAuthority(), "f:99");
+            try (java.io.InputStream in = getContentResolver().openInputStream(other)) { log("file other allowed"); }
+            catch (Exception e) { log("file other " + (e instanceof SecurityException ? "denied" : e.toString())); }
+        }).start();
         String c = i.getStringExtra("cmd");
         if (c == null) return;
         View v = getWindow().getDecorView();
