@@ -1,7 +1,9 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends.
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), back (W3),
+# touch (W7, fingers through fake-input) and capture (W8, pointer capture), each off with WIN_MINIMIZE=0, WIN_BACK=0, WIN_TOUCH=0,
+# WIN_CAPTURE=0.
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -33,8 +35,9 @@ if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop,
   S=minimize; G=$O/gui-$S; L=$G/app.log
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
     minimize:1 wait:2 minimize:0 wait:2 "clickcolor:224466=>WINT moveTaskToBack true" wait:2 minimize:0 wait:2 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
-  N=2; grep -q "decoration client_side" $L && N=1   # no frame of the compositor: its "suspended" counts only after our own request
-  chk "minimized by the desktop (with its frame), then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
+  N=2   # KWin: its "suspended" means minimized, whoever draws the frame (server_side or our own caption, client_side)
+  chk "the compositor is known as KWin" "grep -q 'WAYLAND compositor KWin' $L"
+  chk "minimized by the desktop, then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
   chk "shown again: restarted and resumed" "[ \$(grep -c 'WINT restart Main' $L) = $N ] && [ \$(grep -c 'WINT resume Main' $L) = $((N + 1)) ]"
   chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
@@ -54,11 +57,34 @@ if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button,
   for k in ESCAPE DPAD_LEFT; do if grep -q "INPUT back (meta+KEYCODE_$k" $L; then echo "info $S Meta+$k: Back" >> $O/summary.txt
     else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
 fi
+if [ "$WIN_TOUCH" != 0 ]; then   # fingers (W7, wl_touch): two fingers then cancelled, a tap clicks
+  S=touch; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:tdown,0,40,10,tframe,sleep,40,tdown,1,80,10,tframe,sleep,40,tmove,0,45,12,tmove,1,85,12,tframe,sleep,40,tup,1,tframe,sleep,40,tcancel=>WINT touch ACTION_CANCEL" \
+    "fake:tdown,0,40,10,tframe,sleep,50,tup,0,tframe=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "first finger: ACTION_DOWN from a touchscreen device, tool finger" "grep -q 'WINT touch ACTION_DOWN pointers 1 id 0 tool 1 device true' $L"
+  chk "second finger: ACTION_POINTER_DOWN, both move in one event" "grep -q 'WINT touch ACTION_POINTER_DOWN(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_MOVE pointers 2' $L"
+  chk "second finger up: ACTION_POINTER_UP, then cancel" "grep -q 'WINT touch ACTION_POINTER_UP(1) pointers 2 id 1' $L && grep -q 'WINT touch ACTION_CANCEL' $L"
+  chk "a tap clicks" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_CAPTURE" != 0 ]; then   # pointer capture (W8): asked for by a click, relative motion, the right button gives it back
+  S=capture; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:336699=>WINT capture true" "fake:rel,7,3,sleep,40,rel,-2,5=>WINT captured ACTION_MOVE dx -2.0" \
+    "fake:btn,273,1,sleep,40,btn,273,0=>WINT capture false" "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "capture on: the desktop locked the pointer, the app hears it" "grep -q 'INPUT pointer capture on' $L && grep -q 'WINT capture true' $L"
+  chk "relative motion: the deltas, SOURCE_MOUSE_RELATIVE" "grep -q 'WINT captured ACTION_MOVE dx 7.0 dy 3.0 rel 7.0 relative true' $L"
+  chk "a button while captured, then given back" "grep -q 'WINT captured ACTION_BUTTON_PRESS' $L && grep -q 'WINT capture false' $L"
+  chk "the pointer as before: a click" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log
   WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
+  chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 cat $O/summary.txt; exit $ok

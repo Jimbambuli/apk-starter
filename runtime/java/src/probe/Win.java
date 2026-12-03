@@ -21,6 +21,8 @@ public final class Win {
     static native void nSetTitle(int id, String title);
     static native void nActivate(int id, String token);   // xdg-activation: the toplevel to the front
     static native void nMinimize(int id);   // xdg_toplevel.set_minimized
+    static native boolean nKwin();          // the compositor is KWin (a KDE-own global in the registry)
+    static native boolean nCapture(int id, boolean on);   // pointer capture: lock the pointer to the window, relative motion (W8)
     static native String nExport(int id);       // xdg-foreign handle of a toplevel (null: no exporter)
     static native boolean nSetForeignParent(int id, String handle); // toplevel becomes a child of another client's
     static native int nPopup(int id, int parentId, int x, int y, int lw, int lh, boolean grab);
@@ -128,6 +130,7 @@ public final class Win {
 
     // ---- called from wlwin.c on the main thread ----
     static void onPointer(int id, int type, float x, float y, int arg, long tNs) { WindowLayer.pointer(id, type, x, y, arg, tNs); }
+    static void onTouch(int id, int type, int finger, float x, float y, long tNs) { WindowLayer.touchscreen(id, type, finger, x, y, tNs); }
     static long keyNs; // arrival of the last key press
     static void onKey(int evdev, int state, long tNs) {
         int kc = evdev < MAP.length ? MAP[evdev] : 0;
