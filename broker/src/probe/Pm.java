@@ -283,12 +283,16 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /**
      * SystemConfig's privapp-permissions: the signature|privileged permissions each privileged app may get (AOSP
      * /system/etc/permissions/privapp-permissions-*.xml; with ro.control_privapp_permissions=enforce nothing else).
-     * Here the broker component's etc/permissions (the starter as the system's installer).
+     * Here the system image's /system/etc/permissions (AOSP's files, e.g. MediaProvider's) and the broker component's
+     * etc/permissions (the starter as the system's installer).
      */
     final Map<String, Set<String>> privapp = new HashMap<>();
     void privappAllowlist() {
-        File[] l = new File(System.getenv("WEGC_B") + "/etc/permissions").listFiles();
-        if (l == null) return;
+        List<File> l = new ArrayList<>();
+        for (String d : new String[] {"/system/etc/permissions", System.getenv("WEGC_B") + "/etc/permissions"}) {
+            File[] fs = new File(d).listFiles();
+            if (fs != null) l.addAll(Arrays.asList(fs));
+        }
         for (File f : l) {
             if (!f.getName().startsWith("privapp-permissions") || !f.getName().endsWith(".xml")) continue;
             try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
@@ -865,16 +869,17 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         }
     }
     void changed(String pkg) { synchronized (changes) { changes.add(pkg); } }
-    /** PMS.canPackageQuery: no package visibility filtering here (getInstalledPackages), every installed package is seen. */
+    /** PMS.canPackageQuery (ComputerEngine): any caller may ask for a source package it sees, not only its own (MediaProvider
+     *  asks for the app that queries it); no package visibility filtering here (getInstalledPackages), every installed
+     *  package is seen. An unknown source or target: NameNotFoundException. */
     public boolean[] canPackageQuery(String source, String[] targets, int userId) {
-        Pkg k = byName.get(source);
-        if (k == null || UserHandle.getAppId(android.os.Binder.getCallingUid()) != UserHandle.getAppId(k.uid))
-            throw new SecurityException("Calling uid " + android.os.Binder.getCallingUid() + " does not own package " + source);
         boolean[] r = new boolean[targets.length];
-        for (int i = 0; i < targets.length; i++) {
-            if (!byName.containsKey(targets[i])) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException("Package " + targets[i] + " not found"));
-            r[i] = true;
-        }
+        if (userId != 0) return r;   // only user 0 exists
+        boolean missing = byName.get(source) == null;
+        for (int i = 0; !missing && i < targets.length; i++) missing = byName.get(targets[i]) == null;
+        if (missing) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException("Package(s) " + source
+                + " and/or " + Arrays.toString(targets) + " not found."));
+        Arrays.fill(r, true);
         return r;
     }
     /** PackageUserState.isStopped: not started since its install (system image apps begin stopped). */

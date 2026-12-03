@@ -75,6 +75,9 @@ public final class D {
             if (inZygote && n.equals("android.os.FileObserver")) continue;
             try { Class.forName(n, true, D.class.getClassLoader()); } catch (Throwable e) { log("INIT " + n + ": " + e); }
         }
+        // as ZygoteInit/RuntimeInit.main before an app or the system server runs: DDM handlers and Android's MIME map
+        // (MimeTypeMap; libcore's own minimal one knows no image/png)
+        Class.forName("com.android.internal.os.RuntimeInit").getMethod("preForkInit").invoke(null);
         if (mainLooper) Looper.prepareMainLooper();
     }
 

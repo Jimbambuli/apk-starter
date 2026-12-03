@@ -158,8 +158,9 @@ case $role in
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}
     [ "$b" != "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$b" ] && ex+=(--bind $b $b)
     GCP=;;
-  am) gui=(); GCP=; mkdir -p $R/shell
-    ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --symlink /data/broker.sock /run/wegc/broker.sock)   # the socket may come later (D.await)
+  am) gui=(); GCP=; mkdir -p $R/shell $R/storage
+    ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --symlink /data/broker.sock /run/wegc/broker.sock
+        --bind $R/storage /storage/emulated/0)   # the socket may come later (D.await); the shared storage, as the shell has it on Android
     args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
@@ -173,7 +174,7 @@ case $role in
     [ -d $R/broker/resource-cache ] && ex+=(--ro-bind $R/broker/resource-cache /data/resource-cache)
     # the AOSP system apps' APKs (file picker, storage provider, permission dialogs) are readable by every app, as
     # system APKs on Android (DocumentsUI loads a provider's label and icon from its APK)
-    for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller; do
+    for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module; do
       [ -d $WEGC_REG/$s ] && [ $pkg != $s ] && ex+=(--ro-bind $WEGC_REG/$s /data/app/$s)
     done
     # the WebView provider's APK and libraries are readable by every app, as system APKs on Android

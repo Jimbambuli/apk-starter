@@ -12,8 +12,7 @@ missing sun.nio.ch.Net: remoteInetAddress remotePort
 [declared in Java, AOSP has no such native]
 missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
-[DRM: no scheme is supported, so there is never an object to call this on]
-missing android.drm.DrmManagerClient: _acquireDrmInfo _canHandle _checkRightsStatus _closeConvertSession _convertData _getAllSupportInfo _getConstraints _getDrmObjectType _getMetadata _getOriginalMimeType _initialize _installDrmEngine _openConvertSession _processDrmInfo _release _removeAllRights _removeRights _saveRights _setListeners
+[DRM: no scheme is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
 missing android.media.MediaCrypto: requiresSecureDecoderComponent setMediaDrmSession
 missing android.media.MediaDescrambler: native_descramble native_init native_release native_setup
 missing android.media.MediaDrm: closeSessionNative decryptNative encryptNative getConnectedHdcpLevel getKeyRequestNative getLogMessages getMaxHdcpLevel getMaxSessionCount getMetricsNative getOfflineLicenseKeySetIds getOfflineLicenseState getOpenSessionCount getPropertyByteArray getPropertyString getProvisionRequestNative getSecureStop getSecureStopIds getSecureStops getSecurityLevel openSessionNative provideKeyResponse provideProvisionResponseNative queryKeyStatus releaseSecureStops removeAllSecureStops removeKeys removeOfflineLicense removeSecureStop requiresSecureDecoder restoreKeys setCipherAlgorithmNative setMacAlgorithmNative setPlaybackId setPropertyByteArray setPropertyString signNative signRSANative verifyNative
@@ -107,7 +106,6 @@ missing android.os.UEventObserver: nativeAddMatch nativeRemoveMatch nativeSetup 
 missing android.os.VintfObject: getHalNamesAndVersions getPlatformSepolicyVersion getSepolicyVersion getTargetFrameworkCompatibilityMatrixVersion getVndkSnapshots report verifyBuildAtBoot
 missing android.os.VintfRuntimeInfo: getBootAvbVersion getBootVbmetaAvbVersion getCpuInfo getHardwareId getKernelSepolicyVersion getKernelVersion getNodeName getOsName getOsRelease getOsVersion
 missing android.os.ZygoteProcess: nativeStartNativeProcess
-missing android.os.storage.StorageManager: setQuotaProjectId
 missing android.security.Scrypt: nativeScrypt
 missing android.service.dataloader.DataLoaderService: nativeCreateDataLoader nativeDestroyDataLoader nativePrepareImage nativeStartDataLoader nativeStopDataLoader nativeWriteData
 missing android.system.virtualmachine.VirtualMachine: nativeBinderFromPreconnectedClient nativeOpenPtyRawNonblock
