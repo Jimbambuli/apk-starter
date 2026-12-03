@@ -96,4 +96,6 @@
     <string name="install">インストール</string>
     <string name="update">更新</string>
     <string name="an_app">アプリ</string>
+    <string name="open">開く</string>
+    <string name="done">完了</string>
 </resources>

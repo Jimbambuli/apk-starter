@@ -96,4 +96,6 @@
     <string name="install">Installer</string>
     <string name="update">Mettre à jour</string>
     <string name="an_app">Une appli</string>
+    <string name="open">Ouvrir</string>
+    <string name="done">Terminé</string>
 </resources>

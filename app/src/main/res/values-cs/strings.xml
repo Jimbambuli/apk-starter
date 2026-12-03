@@ -96,4 +96,6 @@
     <string name="install">Nainstalovat</string>
     <string name="update">Aktualizovat</string>
     <string name="an_app">Aplikace</string>
+    <string name="open">Otevřít</string>
+    <string name="done">Hotovo</string>
 </resources>
