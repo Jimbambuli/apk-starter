@@ -96,6 +96,9 @@ final class Caption {
         if (name != null) name.setText(app.getApplicationInfo().loadLabel(app.getPackageManager()));
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
         buttons();
+        if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
+        base = app;
+        colors();
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
         host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "wegc caption");
         LayoutParams lp = new LayoutParams(task.pw(), height(task), LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSPARENT);
@@ -128,6 +131,97 @@ final class Caption {
         View.OnTouchListener drag = (v, e) -> drag(e);
         for (String n : new String[] {"desktop_mode_caption", "caption_handle"}) { View v = view.findViewById(id("id", n)); if (v != null) v.setOnTouchListener(drag); }
     }
+    /**
+     * A3 "with Back": a Back button at the start of the header (WMShell's layout stays as it is). Its icon is the navigation
+     * bar's (SystemUI ic_sysbar_back, in wmshell-res), its size and padding those of the header's minimize button, its
+     * colors and background too (colors()); a click is the navigation bar's KeyButtonView: KEYCODE_BACK down and up to the window.
+     */
+    private void backButton(Context ctx) {
+        android.widget.ImageButton min = view.findViewById(id("id", "minimize_window"));
+        android.widget.ImageButton b = new android.widget.ImageButton(ctx);
+        // (our own resource of that package, not in WMShell's R class)
+        b.setImageDrawable(ctx.getDrawable(res.getIdentifier("ic_sysbar_back", "drawable", "org.wegc.wmshell")));
+        if (min != null) {
+            b.setScaleType(min.getScaleType());
+            b.setPadding(min.getPaddingLeft(), min.getPaddingTop(), min.getPaddingRight(), min.getPaddingBottom());
+            b.setLayoutParams(new android.widget.LinearLayout.LayoutParams(min.getLayoutParams().width, min.getLayoutParams().height));
+        }
+        back = b;   // its colors: colors()
+        b.setContentDescription("Back");   // (SystemUI's accessibility_back is not among WMShell's strings)
+        b.setOnClickListener(v -> { A3.log("WIN " + task.topId() + " header: back"); WindowLayer.headerBack(task); });
+        ((android.view.ViewGroup) view).addView(b, 0);
+        A3.log("WIN " + task.topId() + " header with Back (A3)");
+    }
+
+    private Context base;
+    private android.widget.ImageButton back;
+    private String shownColors;
+    /**
+     * The header's colors as WMShell's AppHeaderViewHolder.bindDataWithThemedHeaders sets them (ENABLE_THEMED_APP_HEADERS,
+     * on in this build's release config), for a header that is not transparent (Header.Type.DEFAULT): the app's theme from
+     * its TaskDescription's background color (DecorThemeUtil.getAppTheme: luminance below 0.5 dark, none: the system's
+     * night mode), focus = the desktop activated the toplevel. Colors of compose's dynamic{Light,Dark}ColorScheme (API 34+:
+     * the system_*_light/_dark colors of the framework, with the accent's overlay through the app's resources), button
+     * backgrounds as ButtonBackgroundDrawableUtils.createBackgroundDrawable with DefaultAppHeaderDimensions' insets (the
+     * layout's button sizes). The Back button (A3) takes the minimize button's.
+     */
+    void colors() {
+        if (view == null || base == null) return;
+        android.app.ActivityManager.TaskDescription td = WindowLayer.taskDescriptionOf(task);
+        int tdBg = td != null ? td.getBackgroundColor() : 0;
+        boolean dark = tdBg != android.graphics.Color.TRANSPARENT ? android.graphics.Color.valueOf(tdBg).luminance() < 0.5f
+                : (WindowLayer.procConfig().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean focused = (task.states & 8) != 0;
+        String key = (dark ? "dark" : "light") + ", " + (focused ? "focused" : "unfocused");
+        Resources sys = base.getResources();
+        int bg = sys.getColor(dark ? (focused ? android.R.color.system_surface_container_high_dark : android.R.color.system_surface_dim_dark)
+                : (focused ? android.R.color.system_secondary_container_light : android.R.color.system_surface_container_low_light), null);
+        int fg = sys.getColor(dark ? android.R.color.system_on_surface_dark : android.R.color.system_on_secondary_container_light, null);
+        int alpha = focused ? 255 : dark ? 140 : 166;   // OPACITY_100, OPACITY_55, OPACITY_65
+        android.content.res.ColorStateList fgs = android.content.res.ColorStateList.valueOf(fg).withAlpha(alpha);
+        int radius = dimen("desktop_mode_header_buttons_ripple_radius");
+        View caption = view.findViewById(id("id", "desktop_mode_caption"));
+        if (caption != null) caption.setBackgroundColor(bg);
+        View chip = view.findViewById(id("id", "open_menu_button"));
+        if (chip != null) { int v = dimen("desktop_mode_header_app_chip_ripple_inset_vertical"); chip.setBackground(background(fg, radius, 0, v, 0, v)); }
+        android.widget.ImageButton expand = view.findViewById(id("id", "expand_menu_button"));
+        if (expand != null) expand.setImageTintList(fgs);
+        android.widget.TextView name = view.findViewById(id("id", "application_name"));
+        if (name != null) name.setTextColor(fgs);
+        android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
+        if (icon != null) icon.setImageAlpha(alpha);
+        int mv = dimen("desktop_mode_header_minimize_ripple_inset_vertical"), mh = dimen("desktop_mode_header_minimize_ripple_inset_horizontal");
+        for (android.widget.ImageButton b : new android.widget.ImageButton[] {view.findViewById(id("id", "minimize_window")), back}) {
+            if (b != null) { b.setImageTintList(fgs); b.setBackground(background(fg, radius, mh, mv, mh, mv)); }
+        }
+        android.widget.ImageButton close = view.findViewById(id("id", "close_window"));
+        int cv = dimen("desktop_mode_header_close_ripple_inset_vertical"), ch = dimen("desktop_mode_header_close_ripple_inset_horizontal");
+        if (close != null) { close.setImageTintList(fgs); close.setBackground(background(fg, radius, ch, cv, ch, cv)); }
+        View max = view.findViewById(id("id", "maximize_button_view"));
+        int xv = dimen("desktop_mode_header_maximize_ripple_inset_vertical"), xh = dimen("desktop_mode_header_maximize_ripple_inset_horizontal");
+        if (max != null) try {
+            max.getClass().getMethod("setAnimationTints", boolean.class, android.content.res.ColorStateList.class, Integer.class, android.graphics.drawable.Drawable.class)
+                    .invoke(max, dark, fgs, fg, background(fg, radius, xh, xv, xh, xv));
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        key += String.format(" background #%08x foreground #%08x alpha %d", bg, fg, alpha) + (tdBg != 0 ? " (task description)" : " (system)");
+        if (!key.equals(shownColors)) { shownColors = key; A3.log("WIN " + task.topId() + " header colors " + key + (back != null ? ", Back as minimize" : "")); }
+    }
+
+    /** ButtonBackgroundDrawableUtils.createBackgroundDrawable: a round rect tinted with the color at 11 % hovered, 15 % pressed. */
+    private static android.graphics.drawable.Drawable background(int color, int radius, int l, int t, int r, int b) {
+        float[] rr = new float[8];
+        java.util.Arrays.fill(rr, radius);
+        android.graphics.drawable.ShapeDrawable s = new android.graphics.drawable.ShapeDrawable();
+        s.setShape(new android.graphics.drawable.shapes.RoundRectShape(rr, null, null));
+        s.setTintList(new android.content.res.ColorStateList(new int[][] {{android.R.attr.state_hovered}, {android.R.attr.state_pressed}},
+                new int[] {withAlpha(color, 28), withAlpha(color, 38)}));   // OPACITY_11, OPACITY_15
+        android.graphics.drawable.LayerDrawable d = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {s});
+        d.setLayerInset(0, l, t, r, b);
+        return d;
+    }
+    private static int withAlpha(int c, int a) { return android.graphics.Color.argb(a, android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)); }
+    private static int dimen(String name) { return res.getDimensionPixelSize(id("dimen", name)); }
+
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
 
     private void maximize() {
