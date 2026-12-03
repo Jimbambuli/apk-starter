@@ -73,6 +73,9 @@ public interface IActivityManager extends IInterface {
             IUiAutomationConnection connection, int userId, String abiOverride) throws RemoteException;
     void finishInstrumentation(IApplicationThread target, int resultCode, Bundle results) throws RemoteException;
     void addInstrumentationResults(IApplicationThread target, Bundle results) throws RemoteException;
+    void startDelegateShellPermissionIdentity(int uid, String[] permissions) throws RemoteException;
+    void stopDelegateShellPermissionIdentity() throws RemoteException;
+    java.util.List<String> getDelegatedShellPermissions() throws RemoteException;
     abstract class Stub extends Binder implements IActivityManager {
         public Stub(PermissionEnforcer e) {}
         public IBinder asBinder() { return this; }

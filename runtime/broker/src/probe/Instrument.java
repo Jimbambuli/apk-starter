@@ -83,16 +83,81 @@ final class Instrument {
         ACTIVE.remove(s);
         Instrument i = s.instrument;
         synchronized (i) { if (i.done) return; i.done = true; }
+        if (i.ui != null) Delegate.finished(s.pkg.uid);   // AMS.finishInstrumentationLocked: onInstrumentationFinished
         try { i.watcher.instrumentationFinished(i.name, code, results); } catch (RemoteException e) { }
     }
 
-    /** UiAutomation of a test, in the shell's process: no accessibility, no permissions of the shell, no commands; input events. */
+    /**
+     * The shell's permissions lent to the target of an instrumentation it started (AccessCheckDelegateHelper and
+     * AccessCheckDelegate's shell part): only the shell asks for it (UiAutomation's adoptShellPermissionIdentity in the
+     * shell's process), one target at a time, until the shell takes them back or the instrumentation ends. Meanwhile the
+     * permission checks of that uid and package answer for the shell, for all its permissions or the ones named (also
+     * where the app holds one itself, as there); its app ops of those permissions count as the shell's.
+     */
+    static final class Delegate {
+        final int uid; final String pkg; final String[] perms;   // perms null: all
+        private Delegate(int uid, String pkg, String[] perms) { this.uid = uid; this.pkg = pkg; this.perms = perms; }
+        private static volatile Delegate current;
+        private static void shellOnly(String what) {
+            int app = UserHandle.getAppId(Binder.getCallingUid());
+            if (app != Process.SHELL_UID && app != Process.ROOT_UID) throw new SecurityException("Only the shell can " + what);
+        }
+        static void start(int uid, String[] perms) {
+            shellOnly("delegate its permissions");
+            synchronized (ACTIVE) {
+                Delegate d = current;
+                if (d != null && d.uid != uid) throw new SecurityException("Shell can delegate permissions only to one instrumentation at a time");
+                for (Am.Start s : ACTIVE.keySet()) {
+                    if (s.pkg.uid != uid) continue;
+                    if (s.instrument.ui == null) throw new SecurityException("Shell can delegate its permissions only to an instrumentation started from the shell");
+                    current = new Delegate(uid, s.pkg.name, perms);
+                    D.log("broker: shell permissions to uid " + uid + ": " + (perms == null ? "all" : String.join(" ", perms)));
+                    return;
+                }
+            }
+        }
+        static void stop() {
+            shellOnly("delegate its permissions");
+            synchronized (ACTIVE) { current = null; }
+        }
+        static java.util.List<String> names() {
+            shellOnly("get delegated permissions");
+            Delegate d = current;
+            return d == null ? java.util.Collections.emptyList() : d.perms == null ? null : java.util.List.of(d.perms);   // null: all
+        }
+        static void finished(int uid) { synchronized (ACTIVE) { if (current != null && current.uid == uid) current = null; } }
+        private boolean lends(String p) { return perms == null || java.util.Arrays.asList(perms).contains(p); }
+        static boolean forUid(int uid, String p) { Delegate d = current; return d != null && uid != Process.SHELL_UID && d.uid == uid && d.lends(p); }
+        static boolean forPackage(String pkg, String p) { Delegate d = current; return d != null && d.pkg.equals(pkg) && d.lends(p); }
+        /** isDelegateOp: all, an op without a permission, or one of an op's permission lent. */
+        static boolean forOp(int uid, int op) {
+            Delegate d = current;
+            if (d == null || d.uid != uid) return false;
+            String p = android.app.AppOpsManager.opToPermission(op);
+            return d.perms == null || p == null || d.lends(p);
+        }
+    }
+
+    /** UiAutomation of a test, in the shell's process (UiAutomationConnection): no accessibility, no commands; input
+     *  events; the shell's permissions for the test (Delegate) as there, only for the uid that connected. */
     static final class Ui extends android.app.IUiAutomationConnection.Stub {
+        private int owner = -1;
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw new UnsupportedOperationException("UiAutomation " + code); }
         }
-        public void connect(android.accessibilityservice.IAccessibilityServiceClient client, int flags) throws RemoteException { client.init(null, 1, new Binder()); }
-        public void disconnect() {}
+        /** throwIfCalledByNotTrustedUidLocked, throwIfNotConnectedLocked */
+        private synchronized void trusted() {
+            int u = Binder.getCallingUid();
+            if (u != owner && owner != Process.SYSTEM_UID && u != Process.ROOT_UID) throw new SecurityException("Calling from not trusted UID!");
+        }
+        public void connect(android.accessibilityservice.IAccessibilityServiceClient client, int flags) throws RemoteException {
+            synchronized (this) {
+                if (owner != -1) throw new IllegalStateException("Already connected.");
+                owner = Binder.getCallingUid();
+            }
+            client.init(null, 1, new Binder());
+        }
+        public synchronized void disconnect() { owner = -1; }
         public void shutdown() {}
         public boolean injectInputEvent(android.view.InputEvent e, boolean sync, boolean anim) {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
@@ -102,12 +167,59 @@ final class Instrument {
         public boolean takeSurfaceControlScreenshot(android.view.SurfaceControl sc, android.window.ScreenCaptureInternal.ScreenCaptureListener l) {
             return android.window.ScreenCaptureInternal.captureLayers(new android.window.ScreenCaptureInternal.LayerCaptureArgs.Builder(sc).setChildrenOnly(false).build(), l) == 0;
         }
-        public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) { close(sink, source); }
-        public void executeShellCommandWithStderr(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source, android.os.ParcelFileDescriptor err) { close(sink, source, err); }
+        public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) {
+            executeShellCommandWithStderr(c, sink, source, null);
+        }
+        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops on the device). */
+        private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops");
+        /**
+         * UiAutomationConnection.executeShellCommandWithStderr: the shell runs the command (split at white space, as
+         * Runtime.exec) in the background, its output goes into the pipes, which close at its end. Here the shell's
+         * commands are its binder calls: `cmd SERVICE ARGS` (Binder.shellCommand of the broker's service), `dumpsys
+         * SERVICE ARGS` and the scripts above. Other programs are not there: as an exec that fails.
+         */
+        public void executeShellCommandWithStderr(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source,
+                android.os.ParcelFileDescriptor err) {
+            trusted();
+            java.util.List<String> a = new java.util.ArrayList<>();
+            for (java.util.StringTokenizer t = new java.util.StringTokenizer(c); t.hasMoreTokens(); ) a.add(t.nextToken());
+            String prog = a.isEmpty() ? "" : a.remove(0);
+            boolean dump = prog.equals("dumpsys");
+            if (!dump && !prog.equals("cmd") && !SCRIPTS.containsKey(prog)) {
+                close(sink, source, err);
+                throw new RuntimeException("Error running shell command '" + c + "'", new IOException("Cannot run program \"" + prog + "\""));
+            }
+            String svc = SCRIPTS.containsKey(prog) ? SCRIPTS.get(prog) : a.isEmpty() ? "" : a.remove(0);
+            String[] args = a.toArray(new String[0]);
+            new Thread(() -> {
+                try (android.os.ParcelFileDescriptor nul = android.os.ParcelFileDescriptor.open(new java.io.File("/dev/null"), android.os.ParcelFileDescriptor.MODE_READ_WRITE)) {
+                    java.io.FileDescriptor out = sink != null ? sink.getFileDescriptor() : nul.getFileDescriptor();
+                    java.io.FileDescriptor in = source != null ? source.getFileDescriptor() : nul.getFileDescriptor();
+                    java.io.FileDescriptor e = err != null ? err.getFileDescriptor() : nul.getFileDescriptor();
+                    android.os.IBinder b = D.brokerSm.checkService(svc);
+                    if (b == null) { new java.io.PrintWriter(new java.io.FileOutputStream(e), true).println("cmd: Can't find service: " + svc); return; }
+                    if (dump) { b.dump(out, args); return; }
+                    java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                    b.shellCommand(in, out, e, args, null, new android.os.ResultReceiver(null) { @Override protected void onReceiveResult(int code, Bundle d) { done.countDown(); } });
+                    done.await();
+                } catch (Exception x) {
+                    D.log("shell: " + c + ": " + x);
+                } finally { close(sink, source, err); }
+            }, "shell command").start();
+        }
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }
-        public void adoptShellPermissionIdentity(int uid, String[] p) {}
-        public void dropShellPermissionIdentity() {}
-        public java.util.List<String> getAdoptedShellPermissions() { return new java.util.ArrayList<>(); }
+        public void adoptShellPermissionIdentity(int uid, String[] p) throws RemoteException {
+            trusted();
+            android.app.ActivityManager.getService().startDelegateShellPermissionIdentity(uid, p);
+        }
+        public void dropShellPermissionIdentity() throws RemoteException {
+            trusted();
+            android.app.ActivityManager.getService().stopDelegateShellPermissionIdentity();
+        }
+        public java.util.List<String> getAdoptedShellPermissions() throws RemoteException {
+            trusted();
+            return android.app.ActivityManager.getService().getDelegatedShellPermissions();
+        }
     }
 
     /** Shell: instrument [-e KEY VALUE]... PACKAGE/RUNNER, output as `am instrument -r -w`. */

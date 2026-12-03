@@ -18,17 +18,34 @@ android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setDes
 android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setFrameTimeline_nonPreferredIndex
 android.view.surfacecontrol.cts.SurfaceControlTest#testSurfaceTransaction_setFrameTimeline_preferredIndex
 
-[the test's setup wants shell commands (UiAutomation), which our instrumentation has not]
+[the test's setup wants a shell command the window service does not answer yet (wm get-ignore-orientation-request; CTS groundwork round)]
 loading:android.view.cts.PixelCopyTest
-loading:android.view.surfacecontrol.cts.AttachedSurfaceControlTest
-loading:android.view.surfacecontrol.cts.SurfaceViewSyncTest
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testCropWithChildBoundingInsets
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testGetHostToken
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransformHintChangedListener
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransformHintChangesFromLandToSea
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testRegisterOnJankDataListener
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testSyncTransactionNothingToDraw
+android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testSyncTransactionViewNotVisible
+
+[SurfaceViewSyncTest: mirroring the test's window onto a virtual display (CapturedActivity: "Failed to mirror content onto display") is not there]
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testEmptySurfaceView
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSmallRect
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewBigScale
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewFixedSizeChanges
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewFixedSizeWithViewSizeChanges
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewSmallScale
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewCornerCoverage
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewEdgeCoverage
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewRotated
+android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewTranslate
+
+[DnsResolverTest: the class wants a configured Wi-Fi network ("The device has no configured wifi network"), there is none in the test setup]
 loading:android.net.cts.DnsResolverTest
+
+[after the shell identity: UsbPortStatusApiTest finds no port after the shell command add-port, NetworkWatchlistTest a broken pipe, PacProxyManagerTest no PROXY_CHANGE_ACTION broadcast; not investigated (CTS groundwork round)]
 android.net.cts.NetworkWatchlistTest#testGetWatchlistConfigHash
 android.net.cts.PacProxyManagerTest#testSetCurrentProxyScriptUrl
-android.usb.cts.UsbPortApiTest#test_UsbApiForEnableLimitPowerTransfer
-android.usb.cts.UsbPortApiTest#test_UsbApiForEnableUsbData
-android.usb.cts.UsbPortApiTest#test_UsbApiForGetStatus
-android.usb.cts.UsbPortApiTest#test_UsbApiForEnableUsbDataWhileDocked
 android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltModeHotPlugDetect
 android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltModeLinkTrainingStatus
 android.usb.cts.UsbPortStatusApiTest#test_UsbApiForGetPlugState
@@ -168,24 +185,17 @@ android.media.player.cts.MediaPlayerTest#testPlayAudioTwice
 [MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
 
-[shell permission identity (UiAutomation) is not there yet: no CAMERA_OPEN_CLOSE_LISTENER (no onCameraOpened), no notification policy access; the parameter without it: not every camera's initial availability seen, not investigated (F2f5 rest)]
+[the camera service sends no onCameraOpened notices (for holders of CAMERA_OPEN_CLOSE_LISTENER); the parameter without it: not every camera's initial availability seen, not investigated (F2f5 rest)]
 android.hardware.camera2.cts.CameraManagerTest#testCameraManagerListenerCallbacks
-android.hardware.camera2.cts.CameraManagerTest#testCameraManagerWithDnD
 
 [ACameraMetadata_fromCameraCharacteristics of the second camera: SIGSEGV in CameraMetadata::find (ACameraMetadata::filterUnsupportedFeatures); not investigated further (F2f5 rest)]
 android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromSdk
 
-[shell permission identity (UiAutomation) is not there yet: BIND_IMS_SERVICE for the RTP notices (F2f5 rest)]
-android.media.player.cts.MediaPlayerTest#testSetOnRtpRxNoticeListenerWithPermission
-
-[ContextTest: the shell's identity and commands (adoptShellPermissionIdentity, runShellCommand, package com.android.shell) are not there yet (CTS groundwork round)]
-android.content.cts.ContextTest#testRegisterReceiverForAllUsers
+[ContextTest: the shell's package com.android.shell (createPackageContext) is not there, the services answer no shell commands yet (`cmd appops` and the like), only the shell starts instrumentations (CTS groundwork round)]
 android.content.cts.ContextTest#testCreatePackageContext
 android.content.cts.ContextTest#testCreatePackageContextAsUser
 android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndAllowedAppOp
 android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndDefaultAppOp
-android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndErroredAppOp
-android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp
 android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp_NotGranted
 android.content.cts.ContextTest#testStartInstrumentation
 android.content.cts.ContextTest#testRegisterReceiver_exported_broadcastReceived
@@ -198,10 +208,7 @@ android.content.cts.ContextTest#testEnforceCallingOrSelfPermission_ipc
 android.content.cts.ContextTest#testEnforceCallingPermission_ipc
 android.content.cts.ContextTest#testCheckContentUriPermissionFull_withGrantsAndGeneralAccess
 
-[ContextTest: not built: the wallpaper service, startActivityAsUser, the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
-android.content.cts.ContextTest#testAccessWallpaper
-android.content.cts.ContextTest#testGetWallpaperDesiredMinimumHeightAndWidth
-android.content.cts.ContextTest#testStartActivityAsUser
+[ContextTest: not built: the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
 android.content.cts.ContextTest#testCreateAttributionContextFromParams
 android.content.cts.ContextTest#testBindAllowFreezeProhibited
 android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited

@@ -404,25 +404,137 @@ final class Services {
         public boolean areBubblesAllowed(String pkg) { return false; }
         public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
         public void silenceNotificationSound() {}
-        public int getZenMode() { return android.provider.Settings.Global.ZEN_MODE_OFF; }
-        public boolean isNotificationPolicyAccessGranted(String pkg) { return false; }
-        /** Do Not Disturb: off, in its default configuration (ZenModeConfig defaults); readable by every app. */
-        public android.app.NotificationManager.Policy getNotificationPolicy(String pkg) {
-            return new android.service.notification.ZenModeConfig().toNotificationPolicy();
+        /**
+         * Do Not Disturb as ZenModeHelper keeps it: the manual zen mode and the policy (ZenModeConfig defaults at start),
+         * readable by every app, changed by apps with notification policy access and told to registered receivers. Only
+         * the shell grants that access here (cmd notification allow_dnd, NotificationShellCmd; there is no settings screen),
+         * for the broker's lifetime. Not applied here: DND's effects on the ringer, streams and notifications.
+         */
+        final java.util.Set<String> policyAccess = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        int zen = android.provider.Settings.Global.ZEN_MODE_OFF;
+        android.app.NotificationManager.Policy policy = new android.service.notification.ZenModeConfig().toNotificationPolicy();
+        public synchronized int getZenMode() { return zen; }
+        /** NMS: the policy lets priority channels through and a channel may bypass DND (PreferencesHelper.hasPriorityChannels). */
+        public synchronized boolean areChannelsBypassingDnd() {
+            if (!policy.allowPriorityChannels()) return false;
+            for (java.util.LinkedHashMap<String, android.app.NotificationChannel> m : channels.values())
+                for (android.app.NotificationChannel c : m.values()) if (c.canBypassDnd() && !c.isDeleted()) return true;
+            return false;
         }
-        /** NMS.enforcePolicyAccess: no app has notification policy access here (no settings screen grants it). */
-        static void policyAccess(String what) {
+        public boolean isNotificationPolicyAccessGranted(String pkg) { own(pkg); return policyAccess.contains(pkg); }
+        public synchronized android.app.NotificationManager.Policy getNotificationPolicy(String pkg) { return policy; }
+        /** NMS.enforcePolicyAccess */
+        void policyAccess(String pkg, String what) {
+            if (UserHandleAppId() == android.os.Process.SYSTEM_UID || pkg != null && own(pkg) != null && policyAccess.contains(pkg)) return;
             throw new SecurityException("Notification policy access denied calling " + what);
         }
-        public void setNotificationPolicy(String pkg, android.app.NotificationManager.Policy p, boolean fromUser) { policyAccess("setNotificationPolicy"); }
-        public void setInterruptionFilter(String pkg, int filter, boolean fromUser) { policyAccess("setInterruptionFilter"); }
-        public android.app.AutomaticZenRule getAutomaticZenRule(String id) { policyAccess("getAutomaticZenRule"); return null; }
-        public android.content.pm.ParceledListSlice getAutomaticZenRules() { policyAccess("getAutomaticZenRules"); return null; }
-        public String addAutomaticZenRule(android.app.AutomaticZenRule r, String pkg, boolean fromUser) { policyAccess("addAutomaticZenRule"); return null; }
-        public boolean updateAutomaticZenRule(String id, android.app.AutomaticZenRule r, boolean fromUser) { policyAccess("updateAutomaticZenRule"); return false; }
-        public boolean removeAutomaticZenRule(String id, boolean fromUser) { policyAccess("removeAutomaticZenRule"); return false; }
-        public int getAutomaticZenRuleState(String id) { policyAccess("getAutomaticZenRuleState"); return 0; }
-        public void setAutomaticZenRuleState(String id, android.service.notification.Condition c) { policyAccess("setAutomaticZenRuleState"); }
+        static void policyAccess(String what) { throw new SecurityException("Notification policy access denied calling " + what); }
+        private static void changed(String action) {
+            Wifi.broadcast(new android.content.Intent(action).addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY), false);
+        }
+        public void setNotificationPolicy(String pkg, android.app.NotificationManager.Policy p, boolean fromUser) {
+            policyAccess(pkg, "setNotificationPolicy");
+            synchronized (this) { if (p.equals(policy)) return; policy = p; }
+            changed(android.app.NotificationManager.ACTION_NOTIFICATION_POLICY_CHANGED);
+        }
+        public void setInterruptionFilter(String pkg, int filter, boolean fromUser) {
+            policyAccess(pkg, "setInterruptionFilter");
+            int z = android.app.NotificationManager.zenModeFromInterruptionFilter(filter, -1);
+            if (z == -1) throw new IllegalArgumentException("Invalid filter: " + filter);
+            synchronized (this) { if (z == zen) return; zen = z; }
+            changed(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED);
+        }
+        /** NotificationShellCmd: allow_dnd|disallow_dnd PACKAGE [USER] for the shell (and root). */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            int app = UserHandleAppId(), rc = 0;
+            java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileOutputStream(err), true);
+            if (app != android.os.Process.SHELL_UID && app != android.os.Process.ROOT_UID) { pw.println("Permission denied"); rc = -1; }
+            else if (a.length >= 2 && (a[0].equals("allow_dnd") || a[0].equals("disallow_dnd"))) {
+                if (a[0].equals("allow_dnd")) policyAccess.add(a[1]);
+                else { policyAccess.remove(a[1]); synchronized (this) { zenRules.values().removeIf(z -> z.pkg.equals(a[1])); } }   // its rules go with the access
+                Wifi.broadcast(new android.content.Intent(android.app.NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED).setPackage(a[1]).addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY), false);   // to the package, as ConditionProviders
+            } else { pw.println("Unknown command (here: allow_dnd, disallow_dnd)"); rc = -1; }
+            if (rr != null) rr.send(rc, null);
+        }
+        /** Automatic zen rules as ZenModeHelper keeps them: by id, each with its owner package and its condition's state,
+         *  for apps with policy access, each sees and changes only its own. Their activation does not change the zen mode
+         *  here (see above). */
+        static final class ZenRule { final String pkg; android.app.AutomaticZenRule rule; int state = android.service.notification.Condition.STATE_FALSE;
+            ZenRule(String pkg, android.app.AutomaticZenRule rule) { this.pkg = pkg; this.rule = rule; } }
+        final java.util.Map<String, ZenRule> zenRules = new java.util.LinkedHashMap<>();
+        /** NMS.enforcePolicyAccess(uid): the calling app's package, if it has policy access */
+        String policyApp(String what) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (k == null || !policyAccess.contains(k.name)) policyAccess(what);
+            return k.name;
+        }
+        synchronized ZenRule ownRule(String id, String pkg) { ZenRule z = zenRules.get(id); return z != null && z.pkg.equals(pkg) ? z : null; }
+        static android.app.AutomaticZenRule validate(android.app.AutomaticZenRule r) {   // validateAutomaticZenRule, for apps
+            java.util.Objects.requireNonNull(r, "automaticZenRule is null");
+            java.util.Objects.requireNonNull(r.getName(), "Name is null");
+            if (r.getOwner() == null && r.getConfigurationActivity() == null)
+                throw new NullPointerException("Rule must have a ConditionProviderService and/or configuration activity");
+            java.util.Objects.requireNonNull(r.getConditionId(), "ConditionId is null");
+            if (r.getType() == android.app.AutomaticZenRule.TYPE_MANAGED) throw new IllegalArgumentException("Only Device Owners can use AutomaticZenRules with TYPE_MANAGED");
+            if (r.getType() == android.app.AutomaticZenRule.TYPE_BEDTIME) throw new IllegalArgumentException("Only the 'Wellbeing' package can use AutomaticZenRules with TYPE_BEDTIME");
+            return r;
+        }
+        public android.app.AutomaticZenRule getAutomaticZenRule(String id) {
+            java.util.Objects.requireNonNull(id, "Id is null");
+            ZenRule z = ownRule(id, policyApp("getAutomaticZenRule"));
+            return z == null ? null : z.rule;
+        }
+        public android.content.pm.ParceledListSlice getAutomaticZenRules() {
+            String pkg = policyApp("getAutomaticZenRules");
+            java.util.List<android.app.AutomaticZenRule.AzrWithId> l = new java.util.ArrayList<>();
+            synchronized (this) { for (java.util.Map.Entry<String, ZenRule> e : zenRules.entrySet()) if (e.getValue().pkg.equals(pkg)) l.add(new android.app.AutomaticZenRule.AzrWithId(e.getKey(), e.getValue().rule)); }
+            return new android.content.pm.ParceledListSlice<>(l);
+        }
+        public String addAutomaticZenRule(android.app.AutomaticZenRule r, String pkg, boolean fromUser) {
+            validate(r);
+            own(pkg);
+            if (r.getZenPolicy() != null && r.getInterruptionFilter() != android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                throw new IllegalArgumentException("ZenPolicy is only applicable to INTERRUPTION_FILTER_PRIORITY filters");
+            policyApp("addAutomaticZenRule");
+            String id = android.service.notification.ZenModeConfig.newRuleId();
+            synchronized (this) { zenRules.put(id, new ZenRule(pkg, r)); }
+            return id;
+        }
+        public boolean updateAutomaticZenRule(String id, android.app.AutomaticZenRule r, boolean fromUser) {
+            validate(r);
+            String pkg = policyApp("updateAutomaticZenRule");
+            synchronized (this) {
+                ZenRule z = zenRules.get(id);
+                if (z == null) return false;
+                if (!z.pkg.equals(pkg)) throw new SecurityException("Cannot update rules not owned by your condition provider");
+                z.rule = r;
+            }
+            return true;
+        }
+        public boolean removeAutomaticZenRule(String id, boolean fromUser) {
+            java.util.Objects.requireNonNull(id, "Id is null");
+            String pkg = policyApp("removeAutomaticZenRule");
+            synchronized (this) {
+                ZenRule z = zenRules.get(id);
+                if (z == null) return false;
+                if (!z.pkg.equals(pkg)) throw new SecurityException("Cannot delete rules not owned by your condition provider");
+                zenRules.remove(id);
+            }
+            return true;
+        }
+        public int getAutomaticZenRuleState(String id) {
+            java.util.Objects.requireNonNull(id, "id is null");
+            ZenRule z = ownRule(id, policyApp("getAutomaticZenRuleState"));
+            return z == null ? android.service.notification.Condition.STATE_UNKNOWN : z.state;
+        }
+        public void setAutomaticZenRuleState(String id, android.service.notification.Condition c) {
+            java.util.Objects.requireNonNull(id, "id is null");
+            java.util.Objects.requireNonNull(c, "Condition is null");
+            c.validate();
+            ZenRule z = ownRule(id, policyApp("setAutomaticZenRuleState"));
+            if (z != null) synchronized (this) { z.state = c.state; }
+        }
         /** Bubbles: the desktop shows none (areBubblesAllowed false). */
         public boolean areBubblesEnabled(android.os.UserHandle user) { return false; }
         /** NMS: only for notification listeners (none are bound here). */
@@ -804,6 +916,75 @@ final class Services {
             response.onResult(b);
         }
         public java.util.Map getAccountsAndVisibilityForPackage(String pkg, String type) { return new java.util.HashMap<>(); }
+        // AccountManagerService for the account's own authenticator (isAccountManagedByCaller): no authenticator is known
+        // here, so no app manages a type and it answers as there for any other caller.
+        static SecurityException notManaged(String what, android.accounts.Account a) {
+            return new SecurityException(String.format("uid %s cannot %s accounts of type: %s", Binder.getCallingUid(), what, a.type));
+        }
+        public boolean addAccountExplicitly(android.accounts.Account a, String password, android.os.Bundle extras, String opPkg) {
+            return addAccountExplicitlyWithVisibility(a, password, extras, null, opPkg);
+        }
+        public boolean addAccountExplicitlyWithVisibility(android.accounts.Account a, String password, android.os.Bundle extras, java.util.Map vis, String opPkg) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw new SecurityException(String.format("uid=%s, package=%s cannot explicitly add accounts of type: %s", Binder.getCallingUid(), opPkg, a.type));
+        }
+        public boolean removeAccountExplicitly(android.accounts.Account a) {
+            if (a == null) return false;
+            throw notManaged("explicitly remove", a);
+        }
+        public boolean accountAuthenticated(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw new SecurityException(String.format("uid %s cannot notify authentication for accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        public String getPassword(android.accounts.Account a) {
+            if (a == null) throw new IllegalArgumentException("account is null");
+            throw notManaged("get secrets for", a);
+        }
+        public void setPassword(android.accounts.Account a, String password) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw notManaged("set secrets for", a);
+        }
+        public void clearPassword(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            throw notManaged("clear passwords for", a);
+        }
+        public void setUserData(android.accounts.Account a, String key, String value) {
+            if (key == null) throw new IllegalArgumentException("key is null");
+            if (a == null) throw new IllegalArgumentException("account is null");
+            throw notManaged("set user data for", a);
+        }
+        public String peekAuthToken(android.accounts.Account a, String type) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(type, "authTokenType cannot be null");
+            throw new SecurityException(String.format("uid %s cannot peek the authtokens associated with accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        public void setAuthToken(android.accounts.Account a, String type, String token) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(type, "authTokenType cannot be null");
+            throw new SecurityException(String.format("uid %s cannot set auth tokens associated with accounts of type: %s", Binder.getCallingUid(), a.type));
+        }
+        /** no accounts, so no tokens to invalidate */
+        public void invalidateAuthToken(String type, String token) {
+            java.util.Objects.requireNonNull(type, "accountType cannot be null");
+            java.util.Objects.requireNonNull(token, "authToken cannot be null");
+        }
+        public String getPreviousName(android.accounts.Account a) { java.util.Objects.requireNonNull(a, "account cannot be null"); return null; }
+        public int getAccountVisibility(android.accounts.Account a, String pkg) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(pkg, "packageName cannot be null");
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) == android.os.Process.SYSTEM_UID) return android.accounts.AccountManager.VISIBILITY_UNDEFINED;
+            throw notManaged("get secrets for", a);
+        }
+        public boolean setAccountVisibility(android.accounts.Account a, String pkg, int v) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            java.util.Objects.requireNonNull(pkg, "packageName cannot be null");
+            throw notManaged("get secrets for", a);
+        }
+        public java.util.Map getPackagesAndVisibilityForAccount(android.accounts.Account a) {
+            java.util.Objects.requireNonNull(a, "account cannot be null");
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) == android.os.Process.SYSTEM_UID) return new java.util.HashMap<>();
+            throw new SecurityException(String.format("uid %s cannot get secrets for account %s", Binder.getCallingUid(), a));
+        }
         public void registerAccountListener(String[] types, String op) {}
         public void unregisterAccountListener(String[] types, String op) {}
     }

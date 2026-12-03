@@ -60,6 +60,12 @@ final class PendingIntents {
 
         /** PendingIntentRecord.sendInner. */
         int sendInner(int code, Intent fillIn, String resolvedType, IIntentReceiver finishedReceiver, String requiredPermission, Bundle options) {
+            return sendInner(code, fillIn, resolvedType, finishedReceiver, requiredPermission, options, 0, 0, null, null, -1);
+        }
+        /** flagsMask/flagsValues: intent flags the sender changes (not of an immutable one); resultTo: the activity of the
+         *  sender (startIntentSenderForResult) that gets the started activity's result */
+        int sendInner(int code, Intent fillIn, String resolvedType, IIntentReceiver finishedReceiver, String requiredPermission, Bundle options,
+                int flagsMask, int flagsValues, IBinder resultTo, String resultWho, int requestCode) {
             synchronized (RECORDS) {
                 if (canceled) return ActivityManager.START_CANCELED;
                 if ((key.flags & PendingIntent.FLAG_ONE_SHOT) != 0) cancel(this);
@@ -70,14 +76,15 @@ final class PendingIntents {
                 int changes = in.fillIn(fillIn, key.flags);
                 if ((changes & Intent.FILL_IN_DATA) == 0) resolvedType = key.resolvedType;
             } else resolvedType = key.resolvedType;
+            if (!immutable) { flagsMask &= ~Intent.IMMUTABLE_FLAGS; in.setFlags((in.getFlags() & ~flagsMask) | (flagsValues & flagsMask)); }
             int res = 0;
             boolean sentResult = false;
             long id = Binder.clearCallingIdentity();
             try {
                 switch (key.type) {
                     case ActivityManager.INTENT_SENDER_ACTIVITY:
-                        in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        res = Am.startActivityAs(uid, -1, key.pkg, in, resolvedType);
+                        if (resultTo == null) { in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); res = Am.startActivityAs(uid, -1, key.pkg, in, resolvedType); }
+                        else res = Am.startActivityAs(uid, -1, key.pkg, in, resolvedType, resultTo, resultWho, requestCode, resultTo);
                         break;
                     case ActivityManager.INTENT_SENDER_BROADCAST:
                         // the finishedReceiver gets the result of an ordered broadcast
