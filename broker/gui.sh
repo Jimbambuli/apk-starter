@@ -67,7 +67,9 @@ KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2
 export WAYLAND_DISPLAY=wegc
 [ -n "$WEGC_HZ" ] && { kscreen-doctor output.1.addCustomMode.$W.$H.$WEGC_HZ.full; kscreen-doctor output.1.mode.${W}x$H@\$((WEGC_HZ / 1000)); kscreen-doctor -o; } > $O/kscreen-hz.log 2>&1
 [ -n "$WEGC_OUTPUT2" ] && { read -r o2m o2s <<< "$WEGC_OUTPUT2"; o2w=\${o2m%%x*} o2r=\${o2m#*@} o2h=\${o2m#*x}; o2h=\${o2h%@*}
-  kscreen-doctor output.Virtual-1.addCustomMode.\$o2w.\$o2h.\$o2r.full; kscreen-doctor output.Virtual-1.mode.\${o2w}x\$o2h@\$((o2r / 1000)) output.Virtual-1.scale.\$o2s output.Virtual-1.position.$W,0; kscreen-doctor -o | sed 's/\x1b\[[0-9;]*m//g'; } > $O/kscreen-2.log 2>&1
+  kscreen-doctor output.Virtual-1.addCustomMode.\$o2w.\$o2h.\$o2r.full; kscreen-doctor output.Virtual-1.mode.\${o2w}x\$o2h@\$((o2r / 1000))
+  kscreen-doctor output.Virtual-1.scale.\$o2s output.Virtual-1.position.$W,0;   # also where custom modes are missing (Plasma 6.3)
+  kscreen-doctor -o | sed 's/\x1b\[[0-9;]*m//g'; } > $O/kscreen-2.log 2>&1
 [ -n "$WEGC_SCALE" ] && kscreen-doctor output.1.scale.$WEGC_SCALE > $O/kscreen.log 2>&1   # as the desktop's display settings
 python3 -I $WEGC_B/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &   # test notification service (desktop stand-in)
 NP=\$!
