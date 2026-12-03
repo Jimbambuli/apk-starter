@@ -23,14 +23,22 @@ final class BrokerInput {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) {
             if (code != EVENT) return false;
             InputEvent e = InputEvent.CREATOR.createFromParcel(d);
-            WindowLayer.main.post(() -> dispatch(e));
+            if ((f & FLAG_ONEWAY) != 0) { WindowLayer.main.post(() -> dispatch(e)); return true; }
+            // an injection that waits (WAIT_FOR_RESULT/FINISHED): answered once the window's ViewRootImpl has
+            // processed it (its MSG_DISPATCH_INPUT_EVENT runs before what is posted after it), 0 without a window;
+            // the dispatcher's timeout for injections is 10 s
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            boolean[] to = new boolean[1];
+            WindowLayer.main.post(() -> { to[0] = dispatch(e); WindowLayer.main.post(done::countDown); });
+            try { done.await(10, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException x) { }
+            r.writeInt(to[0] ? 1 : 0);
             return true;
         }
     };
 
     static WindowLayer.Wnd touchTarget;   // the window of the current touch gesture (from its ACTION_DOWN)
 
-    static void dispatch(InputEvent e) {
+    static boolean dispatch(InputEvent e) {
         WindowLayer.Wnd w = WindowLayer.focused;
         // touches (the shell's `input tap`): as InputDispatcher, to the window at the point in the focused task, in that
         // window's coordinates (the event's are the task's: its toplevel is the display stand-in), the whole gesture
@@ -42,7 +50,9 @@ final class BrokerInput {
             if (w != null) m.offsetLocation(-w.frame.left, -w.frame.top);
         }
         A3.log("INPUT device " + e.getDeviceId() + " -> " + (w == null ? "no focused window" : w.name()) + ": " + e);
-        if (w != null && w.vri != null) w.vri.dispatchInputEvent(e);
+        if (w == null || w.vri == null) return false;
+        w.vri.dispatchInputEvent(e);
+        return true;
     }
 
     /** The top-most touchable window of the task at x, y (task pixels), or a touch-modal one above it (it gets the
@@ -75,7 +85,10 @@ final class BrokerInput {
     /** Calls about a device that go to the broker as they are. */
     static final java.util.Set<String> FORWARD = java.util.Set.of("vibrate", "vibrateCombined", "cancelVibrate", "getVibratorIds", "isVibrating",
             "registerVibratorStateListener", "unregisterVibratorStateListener", "getBatteryState", "registerBatteryListener", "unregisterBatteryListener",
-            "getLights", "getLightState", "setLightStates", "openLightSession", "closeLightSession");
+            "getLights", "getLightState", "setLightStates", "openLightSession", "closeLightSession",
+            // injection (Instrumentation.sendKeySync/sendPointerSync): the broker checks the instrumentation's source
+            // and delivers to the focused window as it does for the shell
+            "injectInputEvent", "injectInputEventToTarget");
 
     static IInputManager im() { return broker == null ? null : IInputManager.Stub.asInterface(broker); }
 
