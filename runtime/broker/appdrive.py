@@ -20,6 +20,8 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   resize:W,H[=>LOGPATTERN] the desktop resizes the app's newest window to a client area of W x H (KWin scripting)
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
   maximize:0|1             the desktop maximises (1) or restores the app's windows
+  dragcolor:C1,C2[=>PAT]   a drag with the left button from the middle of color C1 (RRGGBB) to that of C2
+  dragin:RC,X,Y[=>PAT]     a drag from the window of the other client RC (e.g. testdnd) to X, Y of the app's window (as fake's at)
   output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh WEGC_OUTPUT2)
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
@@ -66,11 +68,11 @@ def usage():   # CPU time (ms) of the app processes with a window (thread "vsync
         except OSError: pass
     return cpu * 1000 // os.sysconf("SC_CLK_TCK"), wakes
 MON = O + "/kwin-dbus.log"
-def geometry():
+def geometry(rc=None):
     tag = "WEGCGEO%d" % (nscript[0] + 1)
     kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.resourceClass == "%s") '
             's += "|" + w.caption + "|" + w.clientGeometry.x + "|" + w.clientGeometry.y + "|" + w.clientGeometry.width + "|" + w.clientGeometry.height; '
-            'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % (tag, RC))
+            'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % (tag, rc or RC))
     for _ in range(60):
         for l in open(MON, errors="replace"):
             if '"' + tag in l:
@@ -78,6 +80,20 @@ def geometry():
                 return [tuple(float(v) for v in p[i + 1:i + 5]) for i in range(0, len(p) - 4, 5)]
         time.sleep(0.05)
     return []
+def color_at(hexc):   # the middle of what shows RRGGBB in a screenshot (within 5 s), in the desktop's logical pixels, or None
+    from PIL import Image, ImageChops, ImageFilter
+    want = tuple(int(hexc[i:i + 2], 16) for i in (0, 2, 4)); p = "%s/shot-color.png" % O; box = None
+    for _ in range(10):
+        subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
+        im = Image.open(p).convert("RGB")
+        r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, want)).split()
+        box = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= 8 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
+        if box: break
+        time.sleep(0.4)
+    if not box: return None
+    s = max([w["scale"] for w in dump()[0].values()] or [1])
+    print("color %s: %s scale %s" % (hexc, box, s), flush=True)
+    return ((box[0] + box[2]) / 2 / s, (box[1] + box[3]) / 2 / s)
 def dump():
     v = HK + "/views-%s.txt" % RC
     old = os.path.getmtime(v) if os.path.exists(v) else 0
@@ -120,7 +136,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output", "dragin", "dragcolor") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -130,20 +146,16 @@ def main():
             if p: subprocess.run([FAKEIN, "abs", str(p[0]), str(p[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, p is not None and (not pat or wait_log(pat, since)))
         elif kind == "clickcolor":   # the middle of what shows RRGGBB in a screenshot (within 5 s)
-            from PIL import Image, ImageChops, ImageFilter
-            want = tuple(int(arg[i:i + 2], 16) for i in (0, 2, 4)); p = "%s/shot-color.png" % O; box = None
-            for _ in range(10):
-                subprocess.run(["spectacle", "-b", "-n", "-f", "-o", p], capture_output=True)
-                im = Image.open(p).convert("RGB")
-                r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, want)).split()
-                box = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v <= 8 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
-                if box: break
-                time.sleep(0.4)
-            if box:
-                s = max([w["scale"] for w in dump()[0].values()] or [1])
-                print("clickcolor %s: %s scale %s" % (arg, box, s), flush=True)
-                subprocess.run([FAKEIN, "abs", str((box[0] + box[2]) / 2 / s), str((box[1] + box[3]) / 2 / s), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
-            step(a, box is not None and (not pat or wait_log(pat, since)))
+            c = color_at(arg)
+            if c: subprocess.run([FAKEIN, "abs", str(c[0]), str(c[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
+            step(a, c is not None and (not pat or wait_log(pat, since)))
+        elif kind == "dragcolor":   # RRGGBB,RRGGBB: pressed in the middle of the first color, moved in steps to the second's, released
+            c1, c2 = color_at(arg.split(",")[0]), color_at(arg.split(",")[1])
+            if c1 and c2:
+                cmd = [FAKEIN, "abs", str(c1[0]), str(c1[1]), "sleep", "100", "btn", "272", "1", "sleep", "150"]
+                for k in range(1, 9): cmd += ["abs", str(c1[0] + (c2[0] - c1[0]) * k / 8), str(c1[1] + (c2[1] - c1[1]) * k / 8), "sleep", "80"]
+                subprocess.run(cmd + ["sleep", "300", "btn", "272", "0", "sleep", "300"])
+            step(a, bool(c1 and c2) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "edge":   # N: the window's right edge dragged by N logical pixels, in steps
             n = int(arg); geo = geometry()
             if geo:
@@ -168,6 +180,21 @@ def main():
         elif kind == "minimize":
             kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
             step(a, True)
+        elif kind == "dragin":   # RC,X,Y: a drag from the desktop: the other client's window RC to the top left, in front; the
+            # left button pressed in its middle (it starts the drag), the pointer in steps to X, Y of the app's window (as at), released
+            rc, tx, ty = arg.split(",")
+            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.frameGeometry = {x: 0, y: 0, width: w.frameGeometry.width, height: w.frameGeometry.height}; workspace.activeWindow = w; }' % rc)
+            time.sleep(0.5)
+            src, geo = geometry(rc), geometry()
+            if src and geo:
+                sx, sy, sw, sh = src[-1]; gx, gy, gw, gh = geo[-1]
+                x = gw * float(tx[:-1]) / 100 if tx.endswith("%") else float(tx); y = float(ty)
+                x, y = gx + x + (gw if x < 0 else 0), gy + y + (gh if y < 0 else 0)
+                cmd = [FAKEIN, "abs", str(sx + sw / 2), str(sy + sh / 2), "sleep", "150", "btn", "272", "1", "sleep", "200"]
+                for k in range(1, 7): cmd += ["abs", str(sx + sw / 2 + (x - sx - sw / 2) * k / 6), str(sy + sh / 2 + (y - sy - sh / 2) * k / 6), "sleep", "100"]
+                subprocess.run(cmd + ["sleep", "300", "btn", "272", "0", "sleep", "300"])
+            else: print("dragin: no window %s or app window (%s, %s)" % (rc, src, geo), flush=True)
+            step(a, bool(src and geo) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "maximize":   # 0|1: the desktop maximizes the app's windows (1) or restores them
             kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") w.setMaximize(%s, %s);' % (RC, *(["true" if arg == "1" else "false"] * 2)))
             step(a, True)

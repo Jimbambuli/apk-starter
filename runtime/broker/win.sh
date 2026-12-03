@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -81,10 +81,12 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   # "+ navigation bar": SystemUI's three-button bar at the bottom (Back, Home; Recents hidden without an overview), the app's navigationBars inset
   S=bar-nav; G=$O/gui-$S; L=$G/app.log; B="btn,272,1,sleep,40,btn,272,0"
   WEGC_APP_CONFIG="bar nav" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:nav \
+    "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" "clickcolor:663366=>WINT click end glass" wait:1 \
     "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:tdown,0,30%,-24,tframe,sleep,50,tup,0,tframe=>INPUT back .nav" wait:1 \
     edge:420 wait:2 "fake:at,30%,-24,$B=>WINT back Main" wait:1 "fake:at,50%,-24,$B=>WINT stop Main" wait:1 > $O/gui-$S.txt 2>&1
   chk "+ navigation bar: SystemUI's bar at the bottom (Back, Home; Recents hidden: no overview), navigationBars inset of its height" "grep -qE 'navigation bar [0-9]+ px shown .*Recents hidden' $L && grep -qE 'WINT insets Main caption [0-9]+ nav [1-9]' $L && grep -q 'navigation bar icons' $L"
   chk "+ navigation bar: no Back in a header (the desktop's frame, or our header without Back)" "! grep -q 'header with Back' $L"
+  chk "+ navigation bar: a trusted overlay in the window infos (TYPE_NAVIGATION_BAR, InputMonitor.isTrustedOverlay)" "grep -qE 'WINT info NavigationBar of Task=[0-9]+ [0-9]+x[0-9]+ trusted' $L"
   chk "+ navigation bar: a click on Back is KEYCODE_BACK at the activity" "grep -q 'nav: back' $L && grep -q 'INPUT back (nav)' $L && grep -q 'WINT back Main' $L"
   chk "+ navigation bar: a finger on Back too" "grep -q 'INPUT touch down at .* on the navigation bar' $L && [ \$(grep -c 'WINT back Main' $L) -ge 2 ]"
   chk "+ navigation bar: at the bottom edge after a resize (edge drag, where the desktop draws the frame)" "[ \$(grep -c 'WINT back Main' $L) = 3 ]"
@@ -165,16 +167,21 @@ fi
 if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at run time, a dialog's window info, translucent over a maximized window
   S=translucent; G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:66ccaa=>WINT click watch" "waitlog:as xdg_popup" "clickcolor:ccaa66=>WINT click in watch" "clickcolor:aa0000=>WINT click dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
     maximize:1 wait:2 "clickcolor:aa00aa=>WINT click over" wait:2 shot:over "clickcolor:663300=>WINT click end over" maximize:0 wait:2 \
     "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" \
+    "clickcolor:cc3399=>WINT new intent Glass" wait:1 "clickcolor:9933cc=>WINT click glass icon" wait:1 \
     color:3366cc=0 "clickcolor:99cc00=>WINT translucent" wait:2 color:3366cc=0 shot:glass "clickcolor:00ccff=>WINT click glass dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
     "clickcolor:006633=>WINT opaque" "clickcolor:663366=>WINT click end glass" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
   chk "setTranslucent(true) of an opaque activity: true, again false (no change)" "grep -q 'WINT translucent true again false' $L"
   chk "... its window becomes a layer in the toplevel of the one below" "grep -qE 'WIN [0-9]+ now a layer in the toplevel [0-9]+ of the activity below' $L"
   chk "... which shows through (more of the one below's ground on the screen than before)" "awk '/^color 3366cc/ { p[++n] = \$3 } END { exit !(n == 2 && p[2] > p[1] + 3) }' $D"
-  chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 2 ]"
+  chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 3 ]"
   chk "window infos (WindowInfosListener): the dialog's frame without its shadow (surface insets)" "awk '/WINT dialog frame/ { f = \$NF } /WINT info / && f && \$NF == f { m = 1 } END { exit !m }' $L"
   chk "setTranslucent(false) again: true" "grep -q 'WINT opaque true' $L"
+  chk "a popup that is not focusable and watches outside touches: a click in it stays, a mouse click next to it gives ACTION_OUTSIDE (dismissed)" "grep -q 'WINT click in watch' $L && grep -q 'WINT watch dismissed' $L"
+  chk "an activity of a process that ran already (no pid of its own start): SINGLE_TOP brings its window to the front" "grep -q 'WINT new intent Glass' $L && grep -q 'broker: startActivity .*Glass.* is there, new intent' $G/broker.log && grep -qE 'WIN [0-9]+ to the front' $L"
+  chk "... setTaskDescription gives its window the icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
   if grep -qE 'configure [0-9]+x[0-9]+ states=[0-9]*[13579] ' $L; then
     chk "translucent over a maximized window: no relaunch (it starts in that task's bounds)" "grep -q 'WINT create Over' $L && ! grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Over' $L && grep -q 'WINT click end over' $L"
   else echo "info $S maximized: not checked (the desktop did not maximize the window)" >> $O/summary.txt; fi
@@ -206,6 +213,19 @@ if [ "$WIN_LOOK" != 0 ]; then   # the desktop's look (W5a) through the Settings 
   chk "at the start: the system palette from the accent color (orange; hue of accent1 500: $(hue 1))" "h=\$(hue 1); [ -n \"\$h\" ] && [ \$h -ge 10 ] && [ \$h -le 50 ]"
   chk "the new accent color gives new overlays to the process and a relaunch for the assets" "grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Main: .*ASSETS_PATHS' $L"
   chk "and has the new palette then (green; hue: $(hue '$'))" "h=\$(hue '\$'); [ -n \"\$h\" ] && [ \$h -ge 98 ] && [ \$h -le 158 ]"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_DND" != 0 ]; then   # drag and drop from the desktop (W10): text from another client (testdnd, a drag source) dropped on the window
+  S=dnd; G=$O/gui-$S; L=$G/app.log
+  WEGC_GUI_HELPER="$T/own/bin/testdnd dropped-text-W10" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" \
+    "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 "clickcolor:aa0000=>WINT click dialog" "clickcolor:ff8800=>WINT click in dialog" \
+    "dragcolor:447799,00aa00=>WINT drag ended Main result true" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  chk "a drag from another client: the window hears ACTION_DRAG_STARTED (text/plain) once, also over our header, its view ENTERED" "awk '/WINT drag started Main text\/plain/ { n++ } /WINT drag ended Main/ { exit } END { exit n != 1 }' $L && grep -q 'WINT drag entered Main' $L"
+  chk "... the drop brings its text (ClipData), the window takes it (reportDropResult)" "grep -q 'WINT drop Main text dropped-text-W10' $L && grep -q 'DND drop taken' $L"
+  chk "... ACTION_DRAG_ENDED with result true; the source hears the drop finished" "grep -q 'WINT drag ended Main result true' $L && grep -q 'testdnd .* finished' $G/helper.log"
+  chk "a drag from the app within its window (startDragAndDrop -> performDrag, a Wayland drag of ours): started, the press cancelled" "grep -q 'WINT drag start true' $L && grep -q 'WINT carry cancel' $L"
+  chk "... dropped on the window: its own ClipData, ACTION_DRAG_ENDED result true" "grep -q 'WINT drop Main text carried' $L && [ \$(grep -c 'WINT drag ended Main result true' $L) = 2 ]"
+  chk "takes clicks afterwards" "[ \$(grep -c 'WINT click dialog' $L) = 2 ]"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
