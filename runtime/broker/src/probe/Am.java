@@ -1167,8 +1167,49 @@ final class Am {
      * ActivityStarter: the activity that is there already and takes this start. Here every activity is a window of its own, so
      * of the task rules these are left: singleTask and singleInstance (the one there is gets the intent), singleTop (if it
      * would be started over itself, or is the app's newest), and a launcher's start of a task that exists (its newest
-     * activity comes to the front, no intent). Not: CLEAR_TOP, CLEAR_TASK, affinities.
+     * activity comes to the front, no intent). CLEAR_TOP and CLEAR_TASK: clear(), before. Not: affinities.
      */
+    /**
+     * ActivityStarter, the flags that finish activities of the target task (W11). NEW_TASK with CLEAR_TASK: every activity of
+     * the task of the activity's affinity finishes (Task.performClearTaskForReuse), the new one is the root of a new task.
+     * CLEAR_TOP: in the target task (the source's, with NEW_TASK the one of the affinity) the activities over the newest
+     * instance of the activity finish (Task.performClearTop); that one gets the intent unless it is standard without
+     * SINGLE_TOP, then it finishes too and a new one starts over the one below it (ActivityRecord.finishIfPossible, then a
+     * normal start). how[0]: 0 nothing cleared, 1 deliver the intent to the returned one, 2 start the new one over the
+     * returned one (null: a new task).
+     */
+    static Start clear(ActivityInfo ai, Intent full, Start src, int[] how) {
+        int f = full.getFlags();
+        Pm.Pkg p = pm.byName.get(ai.packageName);
+        if (p == null) return null;
+        java.util.function.Predicate<Start> task = x -> !x.died && x.uid == p.uid && ai.taskAffinity != null && ai.taskAffinity.equals(x.affinity);
+        if ((f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 && (f & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0) {
+            java.util.List<Start> l = new ArrayList<>();
+            for (Start x : TOKENS.values()) if (task.test(x)) l.add(x);
+            if (l.isEmpty()) return null;
+            for (Start x : l) finishFor(x, "CLEAR_TASK");
+            how[0] = 2;
+            return null;
+        }
+        if ((f & Intent.FLAG_ACTIVITY_CLEAR_TOP) == 0) return null;
+        Start x = src != null && (f & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 ? src : newest(task);
+        java.util.List<Start> over = new ArrayList<>();
+        for (; x != null && !same(x.ai, ai); x = x.below) over.add(x);
+        if (x == null) return null;   // not in the task: a normal start
+        for (Start o : over) finishFor(o, "CLEAR_TOP");
+        if (ai.launchMode == ActivityInfo.LAUNCH_MULTIPLE && (f & Intent.FLAG_ACTIVITY_SINGLE_TOP) == 0) {
+            Start under = x.below;
+            finishFor(x, "CLEAR_TOP, standard");
+            how[0] = 2;
+            return under;
+        }
+        how[0] = 1;
+        return x;
+    }
+    static void finishFor(Start x, String why) {
+        D.log("broker: " + why + ": " + x.ai.name + " finishes");
+        if (x.token != null) ACC.finishActivity(x.token, android.app.Activity.RESULT_CANCELED, null, 0);
+    }
     static Start reuse(ActivityInfo ai, Intent full, Start src, boolean forResult, boolean[] deliver) {
         int f = full.getFlags();
         if (forResult) return null;
@@ -1224,7 +1265,11 @@ final class Am {
         Intent full = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         Start src = source == null ? null : TOKENS.get(source);
         boolean[] deliver = new boolean[1];
-        Start there = reuse(ai, full, src, resultTo != null, deliver);
+        int[] how = new int[1];
+        Start cleared = clear(ai, full, src, how), there;
+        if (how[0] == 1) { there = cleared; deliver[0] = true; }
+        else if (how[0] == 2) { there = null; src = cleared; }   // a new one over that (null: the root of a new task)
+        else there = reuse(ai, full, src, resultTo != null, deliver);
         if (there != null) {
             UriGrants.grantFromIntent(uid, intent, there.uid, there.pkg.name);
             if (started != null) started[0] = there;
@@ -1253,8 +1298,8 @@ final class Am {
             s.resultTo = src.resultTo; s.resultWho = src.resultWho; s.requestCode = src.requestCode;
             src.resultTo = null;
         }
-        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = source;
-        s.below = below(s, src);
+        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = src.token;
+        s.below = how[0] == 2 ? cleared : below(s, src);
         s.affinity = s.below != null ? s.below.affinity : ai.taskAffinity;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         if (started != null) started[0] = s;
