@@ -41,7 +41,7 @@ fi
 if [ "$WEGC_SYSAPPS" = 1 ]; then
   for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
            "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063" "com.android.providers.telephony TelephonyProvider 1001" \
-           "com.android.providers.media.module MediaProvider 10065"; do
+           "com.android.providers.media.module MediaProvider 10065" "com.android.providers.downloads DownloadProvider 10066"; do
     read -r sp sa su <<< "$e"; mkdir -p $WEGC_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $WEGC_REG/$sp/base.apk; echo "$sp $su priv" >> $WEGC_REG/packages.conf
   done
   mkdir -p $WEGC_REG/io.github.jimbambuli.apkstarter.desktop; cp -a --reflink=auto $T/broker/desktop.apk $WEGC_REG/io.github.jimbambuli.apkstarter.desktop/base.apk

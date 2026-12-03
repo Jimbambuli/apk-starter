@@ -76,6 +76,15 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- DocumentsUI's root "Other files": files outside the shared storage through the desktop's file chooser; served
+             by the broker (probe.OtherFiles), never in a process of this package (a process name no process has) -->
+        <provider android:name=".OtherFiles" android:authorities="io.github.jimbambuli.apkstarter.desktop.documents" android:process=":broker"
+            android:label="@string/other_files" android:grantUriPermissions="true" android:exported="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <!-- the folder with an app's log (data package:NAME); only the broker starts it (Am.ended) -->
         <activity android:name=".Logs" android:exported="false" />
     </application>
