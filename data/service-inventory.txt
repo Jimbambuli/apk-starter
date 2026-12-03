@@ -131,55 +131,6 @@ android.accessibilityservice.IAccessibilityServiceConnection none called 48 miss
   switchToInputMethod <- AccessibilityService$SoftKeyboardController.switchToInputMethod
   takeScreenshot <- AccessibilityService.takeScreenshot
   takeScreenshotOfWindow <- AccessibilityService.takeScreenshotOfWindow
-android.media.IAudioService broker called 66 missing 48
-  adjustVolume <- AudioManager.adjustVolume
-  adjustVolumeGroupVolume <- AudioManager.adjustVolumeGroupVolume
-  canBeSpatialized <- Spatializer.canBeSpatialized
-  clearPreferredMixerAttributes <- AudioManager.clearPreferredMixerAttributes
-  getActivePlaybackConfigurations <- AudioManager.getActivePlaybackConfigurations
-  getActiveRecordingConfigurations <- AudioManager.getActiveRecordingConfigurations, AudioRecord.getActiveRecordingConfiguration, MediaRecorder.getActiveRecordingConfiguration
-  getAllowedCapturePolicy <- AudioManager.getAllowedCapturePolicy
-  getAudioProductStrategies <- AudioManager.getVolumeGroupIdForAttributes
-  getAvailableCommunicationDeviceIds <- AudioManager.getAvailableCommunicationDevices
-  getCommunicationDevice <- AudioManager.getCommunicationDevice
-  getDevicesForAttributesUnprotected <- AudioManager.getAudioDevicesForAttributes
-  getEncodedSurroundMode <- AudioManager.getEncodedSurroundMode
-  getRingtonePlayer <- Ringtone.getTitle
-  getSpatializedChannelMasks <- Spatializer.getSpatializedChannelMasks
-  getSpatializerImmersiveAudioLevel <- Spatializer.getImmersiveAudioLevel
-  getVibrateSetting <- AudioManager.getVibrateSetting
-  getVolumeGroupIdForAttributes <- AudioManager.getVolumeGroupIdForAttributes
-  hasHapticChannels <- RingtoneManager.hasHapticChannels
-  isHeadTrackerAvailable <- Spatializer.isHeadTrackerAvailable
-  isMicrophoneMuted <- AudioManager.isMicrophoneMute
-  isSpatializerAvailable <- Spatializer.isAvailable
-  isSpatializerEnabled <- Spatializer.isEnabled
-  isSurroundFormatEnabled <- AudioManager.isSurroundFormatEnabled
-  isValidRingerMode <- AudioManager.setRingerMode
-  isVolumeGroupMuted <- AudioManager.isVolumeGroupMuted
-  loadSoundEffects <- AudioManager.loadSoundEffects
-  registerAudioPolicy <- MediaRoute2ProviderService.notifySystemRoutingSessionCreated
-  registerPlaybackCallback <- AudioManager.registerAudioPlaybackCallback
-  registerRecordingCallback <- AudioManager.registerAudioRecordingCallback, AudioRecord.registerAudioRecordingCallback, MediaRecorder.registerAudioRecordingCallback
-  setAllowedCapturePolicy <- AudioManager.setAllowedCapturePolicy
-  setBluetoothScoOn <- AudioManager.setBluetoothScoOn
-  setCommunicationDevice <- AudioManager.clearCommunicationDevice, AudioManager.setCommunicationDevice
-  setEncodedSurroundMode <- AudioManager.setEncodedSurroundMode
-  setMicrophoneMute <- AudioManager.setMicrophoneMute
-  setMode <- AudioManager.setMode
-  setPreferredMixerAttributes <- AudioManager.setPreferredMixerAttributes
-  setRingerModeExternal <- AudioManager.setRingerMode
-  setSpeakerphoneOn <- AudioManager.setSpeakerphoneOn
-  setSurroundFormatEnabled <- AudioManager.setSurroundFormatEnabled
-  setVibrateSetting <- AudioManager.setVibrateSetting
-  shouldVibrate <- AudioManager.shouldVibrate
-  startBluetoothSco <- AudioManager.startBluetoothSco
-  stopBluetoothSco <- AudioManager.stopBluetoothSco
-  unloadSoundEffects <- AudioManager.unloadSoundEffects
-  unregisterAudioPolicy <- MediaRoute2ProviderService.notifySessionReleased, MediaRoute2ProviderService.notifySystemRoutingSessionCreated
-  unregisterAudioPolicyAsync <- AudioRecord.release, AudioTrack.release
-  unregisterPlaybackCallback <- AudioManager.unregisterAudioPlaybackCallback
-  unregisterRecordingCallback <- AudioManager.unregisterAudioRecordingCallback, AudioRecord.unregisterAudioRecordingCallback, MediaRecorder.unregisterAudioRecordingCallback
 android.media.tv.interactive.ITvInteractiveAppManager none called 39 missing 39
   createBiInteractiveApp <- TvInteractiveAppView.createBiInteractiveApp
   createMediaView <- TvInteractiveAppView.onAttachedToWindow, TvInteractiveAppView.onVisibilityChanged
@@ -220,43 +171,6 @@ android.media.tv.interactive.ITvInteractiveAppManager none called 39 missing 39
   startInteractiveApp <- TvInteractiveAppView.startInteractiveApp
   stopInteractiveApp <- TvInteractiveAppView.stopInteractiveApp
   unregisterAppLinkInfo <- TvInteractiveAppManager.unregisterAppLinkInfo
-android.app.INotificationManager broker called 63 missing 36
-  addAutomaticZenRule <- NotificationManager.addAutomaticZenRule
-  areBubblesEnabled <- NotificationManager.areBubblesEnabled
-  canBePromoted <- NotificationManager.canPostPromotedNotifications
-  cancelNotificationFromListener <- NotificationListenerService.cancelNotification
-  cancelNotificationsFromListener <- NotificationListenerService.cancelNotification, NotificationListenerService.cancelNotifications
-  clearRequestedListenerHints <- NotificationListenerService.clearRequestedListenerHints
-  createConversationNotificationChannelForPackageFromPrivilegedListener <- NotificationListenerService.createConversationNotificationChannelForPackage
-  getActiveNotificationsFromListener <- NotificationListenerService.getActiveNotifications
-  getAutomaticZenRule <- NotificationManager.getAutomaticZenRule
-  getAutomaticZenRuleState <- NotificationManager.getAutomaticZenRuleState
-  getAutomaticZenRules <- NotificationManager.getAutomaticZenRules
-  getConsolidatedNotificationPolicy <- NotificationManager.getConsolidatedNotificationPolicy
-  getConversationNotificationChannel <- NotificationManager.getNotificationChannel
-  getHintsFromListener <- NotificationListenerService.getCurrentListenerHints
-  getInterruptionFilterFromListener <- NotificationListenerService.getCurrentInterruptionFilter
-  getNotificationChannelGroupsFromPrivilegedListener <- NotificationListenerService.getNotificationChannelGroups
-  getNotificationChannelsFromPrivilegedListener <- NotificationListenerService.getNotificationChannels
-  getNotificationPolicy <- NotificationManager.getNotificationPolicy
-  getSnoozedNotificationsFromListener <- NotificationListenerService.getSnoozedNotifications
-  matchesCallFilter <- NotificationManager.matchesCallFilter
-  migrateNotificationFilter <- NotificationListenerService.migrateNotificationFilter
-  removeAutomaticZenRule <- NotificationManager.removeAutomaticZenRule
-  requestBindListener <- NotificationListenerService.requestRebind
-  requestHintsFromListener <- NotificationListenerService.requestListenerHints
-  requestInterruptionFilterFromListener <- NotificationListenerService.requestInterruptionFilter
-  requestUnbindListener <- NotificationListenerService.requestUnbind
-  requestUnbindListenerComponent <- NotificationListenerService.requestUnbind
-  setAutomaticZenRuleState <- NotificationManager.setAutomaticZenRuleState
-  setInterruptionFilter <- NotificationManager.setInterruptionFilter
-  setNotificationPolicy <- NotificationManager.setNotificationPolicy
-  setNotificationsShownFromListener <- NotificationListenerService.setNotificationsShown
-  shouldHideSilentStatusIcons <- NotificationManager.shouldHideSilentStatusBarIcons
-  snoozeNotificationUntilContextFromListener <- NotificationListenerService.snoozeNotification
-  snoozeNotificationUntilFromListener <- NotificationListenerService.snoozeNotification
-  updateAutomaticZenRule <- NotificationManager.updateAutomaticZenRule
-  updateNotificationChannelFromPrivilegedListener <- NotificationListenerService.updateNotificationChannel
 android.nfc.INfcCardEmulation none called 35 missing 35
   asBinder <- CardEmulation.registerNfcEventCallback, CardEmulation.unregisterNfcEventCallback
   getAidGroupForService <- CardEmulation.unregisterNfcEventCallback
@@ -328,69 +242,38 @@ android.media.tv.ITvInputManager none called 34 missing 34
   timeShiftSetPlaybackParams <- TvView.timeShiftSetPlaybackParams
   tune <- TvRecordingClient.tune, TvView.tune
   updateTvInputInfo <- TvInputManager.updateTvInputInfo
-android.content.pm.IPackageManager broker called 73 missing 32
-  canPackageQuery <- ApplicationPackageManager.queryServiceProperty
-  canonicalToCurrentPackageNames <- ApplicationPackageManager.canonicalToCurrentPackageNames
-  currentToCanonicalPackageNames <- ApplicationPackageManager.currentToCanonicalPackageNames
-  extendVerificationTimeout <- ApplicationPackageManager.extendVerificationTimeout
-  getArchivedPackage <- ApplicationPackageManager.getArchivedPackage
-  getChangedPackages <- ApplicationPackageManager.getChangedPackages
-  getInstalledModules <- ApplicationPackageManager.getInstalledModules
-  getInstantAppCookie <- ApplicationPackageManager.getInstantAppCookie
-  getLaunchIntentSenderForPackage <- ApplicationPackageManager.getLaunchIntentSenderForPackage
-  getMimeGroup <- ApplicationPackageManager.getMimeGroup
-  getModuleInfo <- ApplicationPackageManager.getInstalledModules
-  getPackageGids <- ApplicationPackageManager.getLaunchIntentSenderForPackage
-  getPackageInfoVersioned <- ApplicationPackageManager.addPreferredActivity, ApplicationPackageManager.canRequestPackageInstalls, ApplicationPackageManager.checkPermission
-  getPackagesHoldingPermissions <- ApplicationPackageManager.getPackagesHoldingPermissions
-  getPreferredActivities <- ApplicationPackageManager.getPreferredActivities
-  getSuspendedPackageAppExtras <- ApplicationPackageManager.getSuspendedPackageAppExtras
-  installExistingPackageAsUser <- ApplicationPackageManager.getApplicationLabel
-  isAppArchivable <- ApplicationPackageManager.getInstallerPackageName
-  isDeviceUpgrading <- ApplicationPackageManager.isDeviceUpgrading
-  isPackageQuarantinedForUser <- ApplicationPackageManager.isPackageSuspended
-  isPackageStoppedForUser <- ApplicationPackageManager.isPackageSuspended
-  queryContentProviders <- ApplicationPackageManager.queryContentProviders
-  queryInstrumentationAsUser <- ApplicationPackageManager.queryInstrumentation
-  queryIntentActivityOptions <- ApplicationPackageManager.queryIntentActivityOptions
-  relinquishUpdateOwnership <- ApplicationPackageManager.relinquishUpdateOwnership
-  setApplicationCategoryHint <- ApplicationPackageManager.setApplicationCategoryHint
-  setApplicationEnabledSetting <- ApplicationPackageManager.setApplicationEnabledSetting
-  setComponentEnabledSettings <- ApplicationPackageManager.setComponentEnabledSettings
-  setInstallerPackageName <- ApplicationPackageManager.setInstallerPackageName
-  setInstantAppCookie <- ApplicationPackageManager.clearInstantAppCookie, ApplicationPackageManager.updateInstantAppCookie
-  setMimeGroup <- ApplicationPackageManager.setMimeGroup
-  verifyPendingInstall <- ApplicationPackageManager.verifyPendingInstall
-android.content.pm.ILauncherApps none called 29 missing 29
-  addOnAppsChangedListener <- LauncherApps.registerCallback
-  getAllSessions <- LauncherApps.getAllPackageInstallerSessions
-  getAppMarketActivityIntent <- LauncherApps.getAppMarketActivityIntent
-  getApplicationInfo <- LauncherApps.shouldHideFromSuggestions
-  getLauncherActivities <- LauncherApps.getActivityList
-  getLauncherUserInfo <- LauncherApps.getLauncherUserInfo
-  getPreInstalledSystemPackages <- LauncherApps.getPreInstalledSystemPackages
-  getPrivateSpaceSettingsIntent <- LauncherApps.getPrivateSpaceSettingsIntent
-  getShortcutConfigActivities <- LauncherApps.getShortcutConfigActivityList
-  getShortcutConfigActivityIntent <- LauncherApps.getShortcutConfigActivityIntent
-  getShortcutIconFd <- LauncherApps.getShortcutIconDrawable
-  getShortcutIconUri <- LauncherApps.getShortcutIconDrawable
-  getShortcutIntent <- LauncherApps.getShortcutIntent
-  getShortcuts <- LauncherApps.getShortcuts
-  getSuspendedPackageLauncherExtras <- LauncherApps.getSuspendedPackageLauncherExtras
-  getUserProfiles <- LauncherApps.getProfiles
-  hasShortcutHostPermission <- LauncherApps.hasShortcutHostPermission
-  isActivityEnabled <- LauncherApps.isActivityEnabled
-  isPackageEnabled <- LauncherApps.isPackageEnabled
-  pinShortcuts <- LauncherApps.pinShortcuts
-  registerPackageInstallerCallback <- LauncherApps.registerPackageInstallerSessionCallback
-  removeOnAppsChangedListener <- LauncherApps.unregisterCallback
-  resolveLauncherActivityInternal <- LauncherApps.resolveActivity
-  setArchiveCompatibilityOptions <- LauncherApps.setArchiveCompatibility
-  shouldHideFromSuggestions <- LauncherApps.shouldHideFromSuggestions
-  showAppDetailsAsUser <- LauncherApps.startAppDetailsActivity
-  startActivityAsUser <- LauncherApps.startMainActivity
-  startSessionDetailsActivityAsUser <- LauncherApps.startPackageInstallerSessionDetailsActivity
-  startShortcut <- LauncherApps.startShortcut
+android.media.IAudioService broker called 66 missing 31
+  adjustVolumeGroupVolume <- AudioManager.adjustVolumeGroupVolume
+  clearPreferredMixerAttributes <- AudioManager.clearPreferredMixerAttributes
+  getActiveRecordingConfigurations <- AudioManager.getActiveRecordingConfigurations, AudioRecord.getActiveRecordingConfiguration, MediaRecorder.getActiveRecordingConfiguration
+  getAudioProductStrategies <- AudioManager.getVolumeGroupIdForAttributes
+  getAvailableCommunicationDeviceIds <- AudioManager.getAvailableCommunicationDevices
+  getCommunicationDevice <- AudioManager.getCommunicationDevice
+  getDevicesForAttributesUnprotected <- AudioManager.getAudioDevicesForAttributes
+  getVibrateSetting <- AudioManager.getVibrateSetting
+  getVolumeGroupIdForAttributes <- AudioManager.getVolumeGroupIdForAttributes
+  hasHapticChannels <- RingtoneManager.hasHapticChannels
+  isSurroundFormatEnabled <- AudioManager.isSurroundFormatEnabled
+  isVolumeGroupMuted <- AudioManager.isVolumeGroupMuted
+  loadSoundEffects <- AudioManager.loadSoundEffects
+  registerAudioPolicy <- MediaRoute2ProviderService.notifySystemRoutingSessionCreated
+  registerRecordingCallback <- AudioManager.registerAudioRecordingCallback, AudioRecord.registerAudioRecordingCallback, MediaRecorder.registerAudioRecordingCallback
+  setBluetoothScoOn <- AudioManager.setBluetoothScoOn
+  setCommunicationDevice <- AudioManager.clearCommunicationDevice, AudioManager.setCommunicationDevice
+  setEncodedSurroundMode <- AudioManager.setEncodedSurroundMode
+  setMicrophoneMute <- AudioManager.setMicrophoneMute
+  setPreferredMixerAttributes <- AudioManager.setPreferredMixerAttributes
+  setRingerModeExternal <- AudioManager.setRingerMode
+  setSpeakerphoneOn <- AudioManager.setSpeakerphoneOn
+  setSurroundFormatEnabled <- AudioManager.setSurroundFormatEnabled
+  setVibrateSetting <- AudioManager.setVibrateSetting
+  shouldVibrate <- AudioManager.shouldVibrate
+  startBluetoothSco <- AudioManager.startBluetoothSco
+  stopBluetoothSco <- AudioManager.stopBluetoothSco
+  unloadSoundEffects <- AudioManager.unloadSoundEffects
+  unregisterAudioPolicy <- MediaRoute2ProviderService.notifySessionReleased, MediaRoute2ProviderService.notifySystemRoutingSessionCreated
+  unregisterAudioPolicyAsync <- AudioRecord.release, AudioTrack.release
+  unregisterRecordingCallback <- AudioManager.unregisterAudioRecordingCallback, AudioRecord.unregisterAudioRecordingCallback, MediaRecorder.unregisterAudioRecordingCallback
 com.android.internal.telecom.IInCallAdapter none called 28 missing 28
   addConferenceParticipants <- Call.addConferenceParticipants
   answerCall <- Call.answer
@@ -445,6 +328,30 @@ android.app.appsearch.aidl.IAppSearchManager none called 24 missing 24
   setBlobVisibility <- AppSearchSession.setBlobVisibility
   setSchema <- AppSearchSession.setSchema
   unregisterObserverCallback <- GlobalSearchSession.reportSystemUsage
+android.app.INotificationManager broker called 63 missing 23
+  canBePromoted <- NotificationManager.canPostPromotedNotifications
+  cancelNotificationFromListener <- NotificationListenerService.cancelNotification
+  cancelNotificationsFromListener <- NotificationListenerService.cancelNotification, NotificationListenerService.cancelNotifications
+  clearRequestedListenerHints <- NotificationListenerService.clearRequestedListenerHints
+  createConversationNotificationChannelForPackageFromPrivilegedListener <- NotificationListenerService.createConversationNotificationChannelForPackage
+  getActiveNotificationsFromListener <- NotificationListenerService.getActiveNotifications
+  getConsolidatedNotificationPolicy <- NotificationManager.getConsolidatedNotificationPolicy
+  getHintsFromListener <- NotificationListenerService.getCurrentListenerHints
+  getInterruptionFilterFromListener <- NotificationListenerService.getCurrentInterruptionFilter
+  getNotificationChannelGroupsFromPrivilegedListener <- NotificationListenerService.getNotificationChannelGroups
+  getNotificationChannelsFromPrivilegedListener <- NotificationListenerService.getNotificationChannels
+  getSnoozedNotificationsFromListener <- NotificationListenerService.getSnoozedNotifications
+  matchesCallFilter <- NotificationManager.matchesCallFilter
+  migrateNotificationFilter <- NotificationListenerService.migrateNotificationFilter
+  requestBindListener <- NotificationListenerService.requestRebind
+  requestHintsFromListener <- NotificationListenerService.requestListenerHints
+  requestInterruptionFilterFromListener <- NotificationListenerService.requestInterruptionFilter
+  requestUnbindListener <- NotificationListenerService.requestUnbind
+  requestUnbindListenerComponent <- NotificationListenerService.requestUnbind
+  setNotificationsShownFromListener <- NotificationListenerService.setNotificationsShown
+  snoozeNotificationUntilContextFromListener <- NotificationListenerService.snoozeNotification
+  snoozeNotificationUntilFromListener <- NotificationListenerService.snoozeNotification
+  updateNotificationChannelFromPrivilegedListener <- NotificationListenerService.updateNotificationChannel
 android.view.autofill.IAutoFillManager none called 22 missing 22
   addClient <- AutofillManager.isEnabled, AutofillManager.notifyValueChanged, AutofillManager.notifyViewEntered
   cancelSession <- AutofillManager.cancel
@@ -509,6 +416,26 @@ android.companion.ICompanionDeviceManager none called 19 missing 19
   startObservingDevicePresence <- CompanionDeviceManager.startObservingDevicePresence
   startSystemDataTransfer <- CompanionDeviceManager.isPermissionTransferUserConsented
   stopObservingDevicePresence <- CompanionDeviceManager.stopObservingDevicePresence
+android.content.pm.IPackageManager broker called 73 missing 19
+  canonicalToCurrentPackageNames <- ApplicationPackageManager.canonicalToCurrentPackageNames
+  currentToCanonicalPackageNames <- ApplicationPackageManager.currentToCanonicalPackageNames
+  extendVerificationTimeout <- ApplicationPackageManager.extendVerificationTimeout
+  getArchivedPackage <- ApplicationPackageManager.getArchivedPackage
+  getInstantAppCookie <- ApplicationPackageManager.getInstantAppCookie
+  getLaunchIntentSenderForPackage <- ApplicationPackageManager.getLaunchIntentSenderForPackage
+  getMimeGroup <- ApplicationPackageManager.getMimeGroup
+  getPackageGids <- ApplicationPackageManager.getLaunchIntentSenderForPackage
+  getPreferredActivities <- ApplicationPackageManager.getPreferredActivities
+  getSuspendedPackageAppExtras <- ApplicationPackageManager.getSuspendedPackageAppExtras
+  installExistingPackageAsUser <- ApplicationPackageManager.getApplicationLabel
+  isAppArchivable <- ApplicationPackageManager.getInstallerPackageName
+  isPackageQuarantinedForUser <- ApplicationPackageManager.isPackageSuspended
+  relinquishUpdateOwnership <- ApplicationPackageManager.relinquishUpdateOwnership
+  setApplicationCategoryHint <- ApplicationPackageManager.setApplicationCategoryHint
+  setInstallerPackageName <- ApplicationPackageManager.setInstallerPackageName
+  setInstantAppCookie <- ApplicationPackageManager.clearInstantAppCookie, ApplicationPackageManager.updateInstantAppCookie
+  setMimeGroup <- ApplicationPackageManager.setMimeGroup
+  verifyPendingInstall <- ApplicationPackageManager.verifyPendingInstall
 android.view.IWindowManager app called 20 missing 18
   addKeyguardLockedStateListener <- KeyguardManager.addKeyguardLockedStateListener
   addToSurfaceSyncGroup <- SurfaceSyncGroup.add
@@ -566,24 +493,6 @@ com.android.internal.appwidget.IAppWidgetService broker called 28 missing 18
   stopListening <- AppWidgetHost.stopListening
   updateAppWidgetOptions <- AppWidgetManager.updateAppWidgetOptions
   updateAppWidgetProviderInfo <- AppWidgetManager.updateAppWidgetProviderInfo
-android.app.IActivityManager broker called 57 missing 17
-  addStartInfoTimestamp <- ActivityManager.addStartInfoTimestamp
-  appNotResponding <- ActivityManager.appNotResponding
-  checkContentUriPermissionFull <- ContextImpl.checkContentUriPermissionFull
-  getForegroundServiceType <- Service.getForegroundServiceType
-  getIntentForIntentSender <- RemoteAction.dump
-  getProcessMemoryInfo <- ActivityManager.getProcessMemoryInfo
-  getRunningServiceControlPanel <- ActivityManager.isTaskMoveAllowedOnDisplay
-  getServices <- ActivityManager.isTaskMoveAllowedOnDisplay
-  getTagForIntentSender <- ContextImpl.registerReceiver, LocationManager.getCurrentLocation, LocationManager.requestLocationUpdates
-  grantUriPermission <- ContextImpl.grantUriPermission
-  isVrModePackageEnabled <- VrListenerService.isVrModePackageEnabled
-  killBackgroundProcesses <- ActivityManager.killBackgroundProcesses
-  peekService <- BroadcastReceiver.peekService
-  revokeUriPermission <- ContextImpl.revokeUriPermission
-  setDumpHeapDebugLimit <- ActivityManager.clearWatchHeapLimit, ActivityManager.setWatchHeapLimit
-  setUserIsMonkey <- UiAutomation.setRunAsMonkey
-  updateServiceBindings <- ContextImpl.rebindService, ContextImpl.updateServiceBindings
 android.health.connect.aidl.IHealthConnectService none called 17 missing 17
   aggregateRecords <- HealthConnectManager.aggregate, HealthConnectManager.aggregateGroupByDuration, HealthConnectManager.aggregateGroupByPeriod
   canConnectMatchingApps <- HealthConnectManager.canConnectMatchingApps
@@ -654,38 +563,6 @@ com.android.internal.view.IInputMethodManager app called 17 missing 16
   showInputMethodPickerFromClient <- InputMethodManager.showInputMethodPicker
   startConnectionlessStylusHandwriting <- InputMethodManager.startConnectionlessStylusHandwriting, InputMethodManager.startConnectionlessStylusHandwritingForDelegation
   startStylusHandwriting <- InputMethodManager.acceptStylusHandwritingDelegation, InputMethodManager.startStylusHandwriting
-android.accounts.IAccountManager broker called 21 missing 15
-  accountAuthenticated <- AccountManager.notifyAccountAuthenticated
-  addAccountExplicitly <- AccountManager.addAccountExplicitly
-  addAccountExplicitlyWithVisibility <- AccountManager.addAccountExplicitly
-  clearPassword <- AccountManager.clearPassword
-  getAccountVisibility <- AccountManager.getAccountVisibility
-  getPackagesAndVisibilityForAccount <- AccountManager.getPackagesAndVisibilityForAccount
-  getPassword <- AccountManager.getPassword
-  getPreviousName <- AccountManager.getPreviousName
-  invalidateAuthToken <- AccountManager.invalidateAuthToken
-  peekAuthToken <- AccountManager.peekAuthToken
-  removeAccountExplicitly <- AccountManager.removeAccountExplicitly
-  setAccountVisibility <- AccountManager.setAccountVisibility
-  setAuthToken <- AccountManager.setAuthToken
-  setPassword <- AccountManager.setPassword
-  setUserData <- AccountManager.setUserData
-android.hardware.display.IDisplayManager app called 21 missing 15
-  connectWifiDisplay <- MediaRouter.selectRoute
-  disconnectWifiDisplay <- MediaRouter.selectRoute
-  getBrightness <- DisplayManager.getBrightness
-  getBrightnessByUnit <- DisplayManager.getBrightness
-  getDisplayTopology <- DisplayManager.getDisplayTopology
-  getHdrConversionMode <- DisplayManager.getHdrConversionMode
-  getHighestHdrSdrRatio <- Display.getHighestHdrSdrRatio
-  getRefreshRateSwitchingType <- DisplayManager.getMatchContentFrameRateUserPreference
-  getWifiDisplayStatus <- MediaRouter.selectRoute
-  registerCallbackWithEventMask <- Display.getRefreshRate, Display.registerHdrSdrRatioChangedListener, Display.unregisterHdrSdrRatioChangedListener
-  setBrightness <- DisplayManager.setBrightness
-  setBrightnessByUnit <- DisplayManager.setBrightness
-  setVirtualDisplayRotation <- VirtualDisplay.setRotation
-  startWifiDisplayScan <- MediaRouter.addCallback, MediaRouter.removeCallback, MediaRouter.selectRoute
-  stopWifiDisplayScan <- MediaRouter.addCallback, MediaRouter.removeCallback, MediaRouter.selectRoute
 android.adservices.adselection.AdSelectionService none called 14 missing 14
   getAdSelectionData <- AdSelectionManager.getAdSelectionData
   overrideAdSelectionConfigRemoteInfo <- TestAdSelectionManager.overrideAdSelectionConfigRemoteInfo
@@ -701,21 +578,6 @@ android.adservices.adselection.AdSelectionService none called 14 missing 14
   selectAdsFromOutcomes <- AdSelectionManager.selectAds
   setAppInstallAdvertisers <- AdSelectionManager.setAppInstallAdvertisers
   updateAdCounterHistogram <- AdSelectionManager.updateAdCounterHistogram
-android.app.IActivityTaskManager broker called 17 missing 14
-  addAppTask <- ActivityManager.addAppTask
-  getAppTaskThumbnailSize <- ActivityManager.addAppTask, ActivityManager.getAppTaskThumbnailSize
-  getDeviceConfigurationInfo <- ActivityManager.getDeviceConfigurationInfo
-  getLockTaskModeState <- ActivityManager.getLockTaskModeState
-  getTaskDescriptionIcon <- ActivityManager$TaskDescription.getIcon
-  getTasks <- ActivityManager.addAppTask
-  getVoiceInteractorPackageName <- VoiceInteractor.getPackageName
-  isActivityStartAllowedOnDisplay <- ActivityManager.isActivityStartAllowedOnDisplay
-  isTaskMoveAllowedOnDisplay <- ActivityManager.isTaskMoveAllowedOnDisplay
-  moveTaskToFront <- ActivityManager.moveTaskToFront
-  setVrThread <- ActivityManager.setVrThread
-  startActivities <- ContextImpl.startActivities
-  startActivityAsUser <- ContextImpl.startActivity, KeyChain.choosePrivateKeyAlias, SdkSandboxManager.startSdkSandboxActivity
-  startActivityIntentSender <- ContextImpl.startActivities, ContextImpl.startActivity
 android.hardware.camera2.extension.IImageCaptureExtenderImpl none called 14 missing 14
   getAvailableCaptureRequestKeys <- CameraExtensionCharacteristics.getAvailableCaptureRequestKeys
   getAvailableCaptureResultKeys <- CameraExtensionCharacteristics.getAvailableCaptureResultKeys
@@ -731,6 +593,21 @@ android.hardware.camera2.extension.IImageCaptureExtenderImpl none called 14 miss
   onDeInit <- CameraDeviceImpl.close, CameraExtensionCharacteristics.getAvailableCaptureRequestKeys, CameraExtensionCharacteristics.getAvailableCaptureResultKeys
   onDisableSession <- CameraDeviceImpl.close
   onInit <- CameraExtensionCharacteristics.getAvailableCaptureRequestKeys, CameraExtensionCharacteristics.getAvailableCaptureResultKeys
+android.hardware.display.IDisplayManager app called 21 missing 14
+  connectWifiDisplay <- MediaRouter.selectRoute
+  disconnectWifiDisplay <- MediaRouter.selectRoute
+  getBrightness <- DisplayManager.getBrightness
+  getBrightnessByUnit <- DisplayManager.getBrightness
+  getDisplayTopology <- DisplayManager.getDisplayTopology
+  getHdrConversionMode <- DisplayManager.getHdrConversionMode
+  getHighestHdrSdrRatio <- Display.getHighestHdrSdrRatio
+  getRefreshRateSwitchingType <- DisplayManager.getMatchContentFrameRateUserPreference
+  registerCallbackWithEventMask <- Display.getRefreshRate, Display.registerHdrSdrRatioChangedListener, Display.unregisterHdrSdrRatioChangedListener
+  setBrightness <- DisplayManager.setBrightness
+  setBrightnessByUnit <- DisplayManager.setBrightness
+  setVirtualDisplayRotation <- VirtualDisplay.setRotation
+  startWifiDisplayScan <- MediaRouter.addCallback, MediaRouter.removeCallback, MediaRouter.selectRoute
+  stopWifiDisplayScan <- MediaRouter.addCallback, MediaRouter.removeCallback, MediaRouter.selectRoute
 android.content.IContentService broker called 23 missing 13
   addPeriodicSync <- ContentResolver.addPeriodicSync
   cancelRequest <- ContentResolver.cancelSync
@@ -759,6 +636,19 @@ android.security.identity.ICredential none called 13 missing 13
   storeStaticAuthenticationData <- CredstoreIdentityCredential.getAuthKeysNeedingCertification
   storeStaticAuthenticationDataWithExpiration <- CredstoreIdentityCredential.getAuthKeysNeedingCertification
   update <- CredstoreIdentityCredential.update
+android.content.pm.ILauncherApps broker called 29 missing 12
+  getAllSessions <- LauncherApps.getAllPackageInstallerSessions
+  getAppMarketActivityIntent <- LauncherApps.getAppMarketActivityIntent
+  getLauncherUserInfo <- LauncherApps.getLauncherUserInfo
+  getPreInstalledSystemPackages <- LauncherApps.getPreInstalledSystemPackages
+  getPrivateSpaceSettingsIntent <- LauncherApps.getPrivateSpaceSettingsIntent
+  getShortcutConfigActivities <- LauncherApps.getShortcutConfigActivityList
+  getShortcutConfigActivityIntent <- LauncherApps.getShortcutConfigActivityIntent
+  getShortcutIntent <- LauncherApps.getShortcutIntent
+  registerPackageInstallerCallback <- LauncherApps.registerPackageInstallerSessionCallback
+  setArchiveCompatibilityOptions <- LauncherApps.setArchiveCompatibility
+  showAppDetailsAsUser <- LauncherApps.startAppDetailsActivity
+  startSessionDetailsActivityAsUser <- LauncherApps.startPackageInstallerSessionDetailsActivity
 android.hardware.input.IInputManager app called 16 missing 12
   cancelVibrate <- InputDeviceVibrator.cancel, InputDeviceVibratorManager.cancel
   getBatteryState <- InputDevice.getBatteryState
@@ -772,19 +662,6 @@ android.hardware.input.IInputManager app called 16 missing 12
   verifyInputEvent <- InputManager.verifyInputEvent
   vibrate <- InputDeviceVibrator.vibrate, InputDeviceVibratorManager.vibrate
   vibrateCombined <- InputDeviceVibrator.vibrate, InputDeviceVibratorManager.vibrate
-android.os.IUserManager broker called 25 missing 12
-  getMainDisplayIdAssignedToUser <- DisplayManager.createVirtualDisplay, Instrumentation.sendKeySync
-  getUserBadgeColorResId <- ApplicationPackageManager.getUserBadgedDrawableForDensity, ApplicationPackageManager.getUserBadgedIcon
-  getUserBadgeDarkColorResId <- ApplicationPackageManager.getUserBadgedDrawableForDensity, ApplicationPackageManager.getUserBadgedIcon
-  getUserBadgeLabelResId <- ApplicationPackageManager.getUserBadgedLabel
-  getUserBadgeResId <- ApplicationPackageManager.getUserBadgedDrawableForDensity
-  getUserCreationTime <- UserManager.getUserCreationTime
-  getUserIconBadgeResId <- ApplicationPackageManager.getUserBadgedIcon
-  getUserName <- UserManager.getUserName
-  getUsers <- UserManager.getUserCount
-  isForegroundUserAdmin <- UserManager.isForegroundUserAdmin
-  requestQuietModeEnabled <- UserManager.requestQuietModeEnabled
-  setUserRestriction <- UserManager.setUserRestriction
 android.view.accessibility.IAccessibilityManager none called 12 missing 12
   addAccessibilityInteractionConnection <- SurfaceControlViewHost.setView
   addClient <- AccessibilityManager.enableTrustedAccessibilityService, AccessibilityManager.getEnabledAccessibilityServiceList, AccessibilityManager.getInstalledAccessibilityServiceList
@@ -890,17 +767,16 @@ android.view.IWindowSession app called 15 missing 10
   setOnBackInvokedCallbackInfo <- MediaController.hide, MediaController.show, SurfaceControlViewHost.setView
   setShouldZoomOutWallpaper <- WallpaperService$Engine.onComputeColors, WallpaperService$Engine.setOffsetNotificationsEnabled, WallpaperService$Engine.setTouchEventsEnabled
   setWallpaperPosition <- WallpaperManager.clearWallpaperOffsets, WallpaperManager.setWallpaperOffsets
-com.android.internal.app.IAppOpsService broker called 22 missing 10
-  extractAsyncOps <- AppOpsManager.setOnOpNotedCallback
-  finishProxyOperationWithState <- AppOpsManager.finishProxyOp
-  isOperationActive <- AppOpsManager.isOpActive
-  noteOperationsInBatch <- AppOpsManager.noteOpNoThrow
-  noteProxyOperationWithState <- AppOpsManager.noteProxyOpNoThrow
-  startProxyOperationWithState <- AppOpsManager.startProxyOpNoThrow
-  startWatchingActive <- AppOpsManager.startWatchingActive
-  startWatchingAsyncNoted <- AppOpsManager.setOnOpNotedCallback
-  stopWatchingActive <- AppOpsManager.stopWatchingActive
-  stopWatchingAsyncNoted <- AppOpsManager.setOnOpNotedCallback
+android.app.IActivityManager broker called 57 missing 9
+  addStartInfoTimestamp <- ActivityManager.addStartInfoTimestamp
+  appNotResponding <- ActivityManager.appNotResponding
+  getIntentForIntentSender <- RemoteAction.dump
+  getProcessMemoryInfo <- ActivityManager.getProcessMemoryInfo
+  getTagForIntentSender <- ContextImpl.registerReceiver, LocationManager.getCurrentLocation, LocationManager.requestLocationUpdates
+  isVrModePackageEnabled <- VrListenerService.isVrModePackageEnabled
+  setDumpHeapDebugLimit <- ActivityManager.clearWatchHeapLimit, ActivityManager.setWatchHeapLimit
+  setUserIsMonkey <- UiAutomation.setRunAsMonkey
+  updateServiceBindings <- ContextImpl.rebindService, ContextImpl.updateServiceBindings
 android.content.pm.IPackageInstaller broker called 17 missing 9
   checkInstallConstraints <- PackageInstaller.checkInstallConstraints
   getDeveloperVerificationServiceProvider <- PackageInstaller.getDeveloperVerificationServiceProvider
@@ -1341,6 +1217,9 @@ android.adservices.adid.IAdIdService none called 2 missing 2
 android.adservices.ondevicepersonalization.aidl.IFederatedComputeService none called 2 missing 2
   cancel <- FederatedComputeScheduler.cancel
   schedule <- FederatedComputeScheduler.schedule
+android.app.IActivityTaskManager broker called 17 missing 2
+  addAppTask <- ActivityManager.addAppTask
+  getTasks <- ActivityManager.addAppTask
 android.app.IAppTraceRetriever none called 2 missing 2
   asBinder <- ApplicationExitInfo.writeToParcel
   getTraceFileDescriptor <- ApplicationExitInfo.getProcessStateSummary
@@ -1447,6 +1326,8 @@ android.os.IDeviceIdentifiersPolicyService none called 1 missing 1
   getSerialForPackage <- Build.getSerial
 android.os.INetworkManagementService none called 1 missing 1
   setUidCleartextNetworkPolicy <- StrictMode.setVmPolicy
+android.os.IRemoteCallback broker called 2 missing 1
+  asBinder <- ActivityOptions.toBundle
 android.os.IServiceManager broker called 3 missing 1
   registerForNotifications <- MediaCas.enumeratePlugins, MediaCas.isSystemIdSupported, MediaDescrambler.descramble
 android.security.identity.ICredentialStoreFactory none called 1 missing 1
@@ -1463,6 +1344,7 @@ com.android.internal.telephony.ICarrierConfigLoader broker called 3 missing 1
   notifyConfigChangedForSubId <- CarrierConfigManager.notifyConfigChangedForSubId
 com.android.internal.view.inline.IInlineContentProvider none called 1 missing 1
   provideContent <- InlineSuggestion.inflate
+android.accounts.IAccountManager broker called 21 missing 0
 android.adservices.adid.IAdIdProviderService fw called 1 missing 0
 android.adservices.appsetid.IAppSetIdProviderService fw called 1 missing 0
 android.adservices.cobalt.IAdServicesCobaltUploadService fw called 1 missing 0
@@ -1504,7 +1386,7 @@ android.os.IBatteryPropertiesRegistrar broker called 1 missing 0
 android.os.ICancellationSignal fw called 1 missing 0
 android.os.IDeviceIdleController broker called 2 missing 0
 android.os.IMessenger fw called 1 missing 0
-android.os.IRemoteCallback fw called 2 missing 0
+android.os.IUserManager broker called 25 missing 0
 android.os.IVibratorManagerService broker called 4 missing 0
 android.permission.IPermissionController fw called 4 missing 0
 android.provider.IOemMetadataService fw called 1 missing 0
@@ -1548,6 +1430,7 @@ android.view.translation.ITranslationDirectManager fw called 2 missing 0
 android.webkit.IWebViewUpdateService broker called 1 missing 0
 android.window.ISurfaceSyncGroup fw called 3 missing 0
 android.window.ITransactionReadyCallback fw called 2 missing 0
+com.android.internal.app.IAppOpsService broker called 22 missing 0
 com.android.internal.app.IVoiceInteractor fw called 3 missing 0
 com.android.internal.app.IVoiceInteractorCallback fw called 7 missing 0
 com.android.internal.app.IVoiceInteractorRequest fw called 2 missing 0
