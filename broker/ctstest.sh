@@ -27,6 +27,9 @@ mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   case $apk in ''|\#*) continue;; esac
   [ -n "$ONLY" ] && [[ " $ONLY " != *" $apk "* ]] && continue
+  # push DIR APK...: helper APKs the module's AndroidTest.xml pushes, for the shell's `pm install DIR/APK.apk` (the
+  # shell's commands run in the broker: its /data)
+  [ "$apk" = push ] && { d=$O/run/wegc/run/broker${runner#/data}; mkdir -p $d; for a in $tests; do cp $CTS/$a.apk $d/; done; continue; }
   # only an APK: what the next one's tests are about
   [ -z "$runner" ] && { $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
   p=${runner%%/*}; $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
@@ -43,6 +46,7 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
       # the command met the broker as it ended (nothing came): again
       [ -s $f.$again ] || < /dev/null timeout $lim $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       cp $WEGC_HOME/broker.log $f.$again.broker 2>/dev/null   # the next command may start another broker
+      cp $WEGC_HOME/shell-instrument.log $f.$again.shell 2>/dev/null   # the shell commands of the test (UiAutomation)
       python3 -I $CTSD/ctsresult.py $p $f.$again $O/results.txt > $f.state; grep -q crashed $f.state || break
       skip=$(sed -n 's/^crashed //p' $f.state | head -1); [ -n "$skip" ] || break
       s2=$(awk '{print $3}' $O/results.txt | grep -F "${t%%#*}#" | paste -sd, -); skip=$s2

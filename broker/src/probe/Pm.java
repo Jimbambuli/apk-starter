@@ -478,6 +478,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return packageInfo(k, flags, userId);
     }
     /** PMS.getInstalledPackages: every installed package (no package visibility filtering here; QUERY_ALL_PACKAGES). */
+    @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+            android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+        new PmShell(this).run(this, in, out, err, a, cb, rr);
+    }
     public ParceledListSlice<PackageInfo> getInstalledPackages(long flags, int userId) {
         Broker.who("package.getInstalledPackages");
         List<PackageInfo> l = new ArrayList<>();

@@ -59,6 +59,17 @@ final class BroadcastQueue {
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "broadcast"));
     static final long TIMEOUT_MS = 10000;
 
+    /** `am wait-for-broadcast-barrier`: what was enqueued before has been dispatched; idle: also no ordered broadcast
+     *  waits for a receiver any more (`wait-for-broadcast-idle`). */
+    static void barrier(boolean idle) throws Exception {
+        Q.submit(() -> { }).get();
+        for (int i = 0; idle && i < 600; i++) {
+            synchronized (LOCK) { if (ACTIVE.isEmpty()) break; }
+            Thread.sleep(100);
+            Q.submit(() -> { }).get();
+        }
+    }
+
     /** AMS.registerReceiverWithFeature: returns the first matching sticky intent (and delivers all of them). */
     static Intent register(IApplicationThread caller, String callerPackage, IIntentReceiver receiver, IntentFilter filter,
             String permission, int flags, int uid, int pid) {
@@ -298,6 +309,10 @@ final class BroadcastQueue {
                 try {
                     r.callerApp.scheduleRegisteredReceiver(r.resultTo, new Intent(r.intent), r.resultCode, r.resultData, r.resultExtras,
                             false, false, true, r.userId, ActivityManager.PROCESS_STATE_RECEIVER, r.callingUid, r.callerPackage);
+                } catch (RemoteException e) { D.log("broker: broadcast result: " + e); }
+            } else if (r.resultTo != null) {   // a sender without an app process (the shell's `am broadcast`): to its receiver directly, as performReceiveLocked
+                try {
+                    r.resultTo.performReceive(new Intent(r.intent), r.resultCode, r.resultData, r.resultExtras, false, false, r.userId);
                 } catch (RemoteException e) { D.log("broker: broadcast result: " + e); }
             }
         }

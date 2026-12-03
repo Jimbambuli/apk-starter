@@ -224,6 +224,10 @@ final class Am {
             return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
         }
         public int getCurrentUserId() { return 0; }   // one user
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            new AmShell(this).run(this, in, out, err, a, cb, rr);
+        }
         /** ActivityManagerService.clearApplicationUserData: an app its own data (ActivityManager.clearApplicationUserData), others' with
          *  CLEAR_APP_USER_DATA. keepState (Uri grants, alarms, jobs, notifications stay) is for instant apps: not here. */
         public boolean clearApplicationUserData(String pkg, boolean keepState, android.content.pm.IPackageDataObserver observer, int userId) throws RemoteException {
@@ -497,6 +501,27 @@ final class Am {
             D.log("broker: CRASH reported by uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ": "
                     + c.exceptionClassName + ": " + c.exceptionMessage + " at " + c.throwClassName + "." + c.throwMethodName + ":" + c.throwLineNumber);
             if (c != null) CRASHED.put(Binder.getCallingUid(), c);   // shown when the process has ended (processDied)
+            // AppErrors.crashApplicationInner: the activity controller (`am monitor`) hears of it first; the process ends anyway
+            android.app.IActivityController ctl = controller;
+            if (ctl != null && c != null) {
+                Start s = null;
+                for (Start x : ATTACHED.values()) if (x.thread == app) s = x;
+                long id = Binder.clearCallingIdentity();
+                try {
+                    ctl.appCrashed(s != null ? s.proc : String.valueOf(Binder.getCallingUid()), Binder.getCallingPid(), c.exceptionClassName,
+                            c.exceptionMessage, System.currentTimeMillis(), c.stackTrace);
+                } catch (RemoteException e) { controller = null; }
+                finally { Binder.restoreCallingIdentity(id); }
+            }
+        }
+        /** The activity controller of AMS (`am monitor`, SET_ACTIVITY_WATCHER): told of crashes (there are no ANRs here). */
+        volatile android.app.IActivityController controller;
+        public void setActivityController(android.app.IActivityController c, boolean monkey) {
+            if (checkComponentPermission(android.Manifest.permission.SET_ACTIVITY_WATCHER, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: setActivityController() from pid=" + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid()
+                        + " requires " + android.Manifest.permission.SET_ACTIVITY_WATCHER);
+            controller = c;
         }
         public boolean handleApplicationWtf(IBinder app, String tag, boolean system, android.app.ApplicationErrorReport.ParcelableCrashInfo c, int pid) {
             Broker.who("activity.handleApplicationWtf");
