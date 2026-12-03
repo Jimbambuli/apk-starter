@@ -49,6 +49,11 @@ public class Main extends Activity {
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true)))));
     }
     void start(Class<?> c) { startActivity(new Intent(this, c)); }
+    @Override public void onBackPressed() { if (getClass() != Main.class) { super.onBackPressed(); return; } log("back Main"); }   // Main stays
+    @Override public boolean onGenericMotionEvent(android.view.MotionEvent e) {
+        if (e.getAction() == android.view.MotionEvent.ACTION_SCROLL) log("scroll h " + e.getAxisValue(android.view.MotionEvent.AXIS_HSCROLL) + " v " + e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL));
+        return super.onGenericMotionEvent(e);
+    }
     @Override protected void onStop() { super.onStop(); log("stop " + getClass().getSimpleName()); }
     @Override protected void onRestart() { super.onRestart(); log("restart " + getClass().getSimpleName()); }
     @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); }
