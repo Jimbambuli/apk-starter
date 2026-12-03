@@ -29,9 +29,8 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
   if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
   else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
-  # app header (W2): only where the desktop draws no frame (client_side: KWin without a decoration plugin, test host)
-  if grep -q "decoration server_side" $L; then chk "the desktop draws the frame: no own header, no caption inset" "grep -q 'WINT insets Main caption 0' $L && ! grep -qE 'WIN [0-9]+ caption ' $L"
-  else chk "no frame from the desktop: own header shown, caption inset of its height" "grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"; fi
+  # app header (W2): no window bar chosen = "with Back" (A3, as 0.9.5): our header with Back, client_side asked for (the desktop's frame: bar-system)
+  chk "none chosen: own header with Back, client_side, caption inset of its height" "grep -q 'header with Back' $L && grep -q 'decoration client_side' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop, shown again: onRestart/onResume (W1)
@@ -72,8 +71,11 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   chk "with Back: a click is KEYCODE_BACK at the activity" "grep -q 'header: back' $L && grep -q 'INPUT back (header)' $L && grep -q 'WINT back Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
   S=bar-system; G=$O/gui-$S; L=$G/app.log
-  WEGC_APP_CONFIG="bar system" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 > $O/gui-$S.txt 2>&1
+  WEGC_APP_CONFIG="bar system" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 \
+    edge:420 wait:2 > $O/gui-$S.txt 2>&1
   chk "from the system: no header of ours, no caption inset" "grep -q 'WINT insets Main caption 0' $L && ! grep -qE 'WIN [0-9]+ caption ' $L"
+  if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
+  else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
 fi
 if [ "$WIN_BUTTONS" != 0 ]; then   # 9d: the window buttons in the desktop's order (GNOME button-layout through the Settings portal, a fake one), in our header "with Back"
   S=buttons; G=$O/gui-$S; L=$G/app.log
@@ -155,8 +157,7 @@ for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/p
   chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
   chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
   chk "not KWin: suspended counts only after our own request" "grep -q 'WAYLAND compositor not KWin' $L"
-  if grep -q "decoration server_side" $L; then echo "info $S frame from the desktop (server_side): no own header" >> $O/summary.txt
-  else chk "no frame from the desktop: own header shown, caption inset of its height" "grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"; fi
+  chk "none chosen: own header with Back, caption inset of its height" "grep -q 'header with Back' $L && grep -qE 'WIN [0-9]+ caption [0-9]+ px shown' $L && grep -qE 'WINT insets Main caption [1-9]' $L"
   if grep -qE 'WIN [0-9]+ icon ' $L; then echo "info $S window icon: given (xdg-toplevel-icon)" >> $O/summary.txt
   else echo "info $S window icon: none (no xdg-toplevel-icon)" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
