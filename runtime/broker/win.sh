@@ -2,6 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends.
+# env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
 chk() { if eval "$2"; then echo "ok   $S $1" >> $O/summary.txt; else echo "FAIL $S $1" >> $O/summary.txt; ok=1; fi; }
@@ -24,7 +25,40 @@ for S in ${SCALES:-1 1.5 2}; do
   chk "no window of their own" "[ \$(grep -cE 'WIN add .*toplevel.*(Asks|Floats|Over)' $L) = 0 ]"
   chk "the one below finishes: the translucent one goes on in a window" "[ \$(grep -c 'WINT click end over' $L) = 2 ] && [ \$(grep -c 'WINT click in popup' $L) = 3 ]"
   chk "right density from the start" "[ \"\$(grep -ohE 'create Main density [0-9]+' $L | sort -u)\" = 'create Main density $(awk "BEGIN{print 160*$S}")' ]"
-  chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"
+  if grep -q "decoration client_side" $L; then echo "info $S relaunch at the end of a drag: not checked (the compositor draws no frame: client_side)" >> $O/summary.txt
+  else chk "relaunches: one, at the end of the drag" "[ \$(grep -cE 'WIN [0-9]+ relaunch' $L) = 1 ] && grep -qE 'relaunch .*CONFIG_SCREEN_SIZE' $L"; fi
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+done
+if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop, shown again: onRestart/onResume (W1)
+  S=minimize; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    minimize:1 wait:2 minimize:0 wait:2 "clickcolor:224466=>WINT moveTaskToBack true" wait:2 minimize:0 wait:2 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+  N=2; grep -q "decoration client_side" $L && N=1   # no frame of the compositor: its "suspended" counts only after our own request
+  chk "minimized by the desktop (with its frame), then by moveTaskToBack: stopped $N times" "[ \$(grep -c 'WINT stop Main' $L) = $N ]"
+  chk "shown again: restarted and resumed" "[ \$(grep -c 'WINT restart Main' $L) = $N ] && [ \$(grep -c 'WINT resume Main' $L) = $((N + 1)) ]"
+  chk "moveTaskToBack through the broker" "grep -q 'broker: moveActivityTaskToBack' $G/broker.log && grep -q 'minimize (moveTaskToBack)' $L"
+  chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel
+  S=back; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:btn,275,1,sleep,40,btn,275,0=>WINT back Main" "fake:key,1,1,sleep,40,key,1,0=>INPUT back .escape not taken" \
+    "fake:haxis,15,sleep,40,haxis,-15=>WINT scroll h 1.5" \
+    "fake:key,125,1,key,1,1,sleep,40,key,1,0,key,125,0" "fake:key,125,1,key,105,1,sleep,40,key,105,0,key,125,0" > $O/gui-$S.txt 2>&1
+  chk "mouse side button: KEYCODE_BACK" "grep -q 'PASS fake:btn,275' $G/drive.txt"
+  chk "Escape no view takes: Back" "grep -q 'PASS fake:key,1,1' $G/drive.txt"
+  chk "horizontal wheel: AXIS_HSCROLL" "grep -q 'PASS fake:haxis' $G/drive.txt"
+  chk "Back reaches the activity each time" "[ \$(grep -c 'WINT back Main' $L) -ge 2 ]"
+  # Meta+Escape/Meta+Left: KWin keeps both (its own shortcuts; the app sees Meta, not the key): only noted, Back if they come
+  for k in ESCAPE DPAD_LEFT; do if grep -q "INPUT back (meta+KEYCODE_$k" $L; then echo "info $S Meta+$k: Back" >> $O/summary.txt
+    else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
+fi
+for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
+  S=$C; G=$O/gui-$C; L=$G/app.log
+  WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1
+  chk "the guest compositor runs" "grep -qiE 'Running Mutter|phoc' $G/kwin.log && ! grep -q 'KWin' $G/kwin.log"
+  chk "first frame" "grep -q 'TIME first_frame' $L && grep -q 'WINT create Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 done
 cat $O/summary.txt; exit $ok

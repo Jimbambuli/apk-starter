@@ -180,6 +180,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)d; (void)p; (void)t;
     if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) call_pointer(5, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
+    else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) call_pointer(6, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
 }
 static void p_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
 static void p_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }
@@ -526,7 +527,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     if (!strcmp(ifc, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
     else if (!strcmp(ifc, "wl_subcompositor")) subcomp = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
     else if (!strcmp(ifc, "wl_shm")) { shm = wl_registry_bind(r, name, &wl_shm_interface, 1); wl_shm_add_listener(shm, &shm_l, NULL); }
-    else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, umin(v, 3)); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
+    else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, umin(v, 6)); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
     else if (!strcmp(ifc, "wl_seat") && !seat) { seat = wl_registry_bind(r, name, &wl_seat_interface, 5); wl_seat_add_listener(seat, &seat_l, NULL); }
     else if (!strcmp(ifc, "zwp_text_input_manager_v3")) tim = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
     else if (!strcmp(ifc, "wl_data_device_manager")) ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, 3);
@@ -565,7 +566,7 @@ static void xs_configure(void *d, struct xdg_surface *s, uint32_t serial) {
     jcheck();
 }
 static const struct xdg_surface_listener xs_l = {xs_configure};
-// states as bits: 1 maximized, 2 fullscreen, 4 resizing, 8 activated
+// states as bits: 1 maximized, 2 fullscreen, 4 resizing, 8 activated, 16 suspended (xdg_wm_base 6: minimized, or hidden as the compositor sees it)
 static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *st) {
     (void)t; struct win *x = d;
     x->cfg_w = w; x->cfg_h = h; x->cfg_states = 0;
@@ -575,6 +576,7 @@ static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, 
         else if (*s == XDG_TOPLEVEL_STATE_FULLSCREEN) x->cfg_states |= 2;
         else if (*s == XDG_TOPLEVEL_STATE_RESIZING) x->cfg_states |= 4;
         else if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) x->cfg_states |= 8;
+        else if (*s == XDG_TOPLEVEL_STATE_SUSPENDED) x->cfg_states |= 16;
     }
 }
 static void tl_close(void *d, struct xdg_toplevel *t) {
@@ -668,6 +670,13 @@ static void act_done(void *d, struct xdg_activation_token_v1 *t, const char *tok
     xdg_activation_token_v1_destroy(t);
 }
 static const struct xdg_activation_token_v1_listener act_l = {act_done};
+// xdg_toplevel.set_minimized (Activity.moveTaskToBack): the desktop hides the window; it answers with "suspended" (xdg_wm_base 6), if at all
+static void nMinimize(JNIEnv *env, jclass c, jint id) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w || !w->tl) return;
+    xdg_toplevel_set_minimized(w->tl);
+    wl_display_flush(dpy);
+}
 static void nActivate(JNIEnv *env, jclass c, jint id, jstring token) {
     (void)c; struct win *w = find_win(id);
     if (!w || !w->tl || !activation) return;
@@ -1035,6 +1044,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nCursor", "(I)V", (void *)nCursor},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
+        {"nMinimize", "(I)V", (void *)nMinimize},
         {"nSetTitle", "(ILjava/lang/String;)V", (void *)nSetTitle},
         {"nPopup", "(IIIIIIZ)I", (void *)nPopup},
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
