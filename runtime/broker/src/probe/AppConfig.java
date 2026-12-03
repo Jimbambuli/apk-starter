@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   put PACKAGE {KEY: VALUE, null removes}    once PACKAGE {sdk, debug}: the next start only, the app is stopped
  *   session {id} -> package, label, version, installer of a session that waits for the user's answer
  *   menu PACKAGE {on: boolean}   makes or removes the desktop entry
+ *   file PACKAGE {fd, name} -> uri, type: an open file of the desktop as a document of OtherFiles, read access granted to PACKAGE
  */
 final class AppConfig extends ContentProvider {
     static final String AUTH = "io.github.jimbambuli.apkstarter.config", STARTER = "io.github.jimbambuli.apkstarter";
@@ -175,6 +176,18 @@ final class AppConfig extends ContentProvider {
                     Bundle r = new Bundle();
                     Boolean e = DesktopEntries.has(pkg);
                     if (e != null) r.putBoolean("menu_entry", e);
+                    return r;
+                }
+                case "file": {   // a file of the desktop for the app: content:// of OtherFiles, read access granted
+                    android.os.ParcelFileDescriptor fd = x.getParcelable("fd", android.os.ParcelFileDescriptor.class);
+                    String n = x.getString("name");
+                    if (fd == null || n == null || n.isEmpty()) throw new IllegalArgumentException("file: no file");
+                    Uri u = OtherFiles.forFile(fd, n);
+                    UriGrants.grantFromIntent(android.os.Process.SYSTEM_UID, new android.content.Intent().setData(u)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), k.uid, k.name);
+                    Bundle r = new Bundle();
+                    r.putString("uri", u.toString());
+                    r.putString("type", OtherFiles.type(n));
                     return r;
                 }
                 default: return null;

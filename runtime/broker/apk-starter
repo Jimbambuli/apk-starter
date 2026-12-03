@@ -257,7 +257,15 @@ options() {
         TELL=1; start_broker; install_files open "$t" -- "$@"
       elif [[ ${t,,} == */* || ${t,,} =~ \.(apk|apks|xapk|apkm)$ ]]; then TELL=1 failed 3 "$t: no such file (in a Flatpak: flatpak run --file-forwarding ... @@ FILE @@)"
       elif [[ $t =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]; then
-        export WEGC_START=$t; start_broker; start_cmd start "$t" $uri -- "$@"
+        # a file of the desktop (its menu entry: --uri %u): opened here and given as stdin, as a file to install is; the
+        # broker gives it to the app (probe.Shell.startFile). In a Flatpak: flatpak run --file-forwarding ... @@u %u @@
+        local f=
+        if [[ $uri == file:* ]]; then f=${uri#file://}; f=${f#localhost}; f=$(printf '%b' "${f//%/\\x}")
+          # --file-forwarding names the document portal's mount on the host; in the sandbox it is /run/flatpak/doc as well
+          [ -e "$f" ] || [ ! -f /.flatpak-info ] || [[ ! $f =~ /doc/([^/]+/[^/]+)$ ]] || f=/run/flatpak/doc/${BASH_REMATCH[1]}
+          [ -f "$f" ] && [ -r "$f" ] || TELL=1 failed 3 "$f: no such file (in a Flatpak: flatpak run --file-forwarding ... @@u URI @@)"; fi
+        export WEGC_START=$t; start_broker
+        if [ -n "$f" ]; then start_cmd start "$t" "$uri" -- "$@" < "$f"; else start_cmd start "$t" $uri -- "$@"; fi
       else wrong "not installed: $t" short; fi;;
   esac
 }

@@ -2,7 +2,7 @@
 Name=APK Starter
 Comment=Run Android apps on the Linux desktop
 Keywords=Android;APK;App;
-Exec=apk-starter %f
+Exec=apk-starter --uri %u io.github.jimbambuli.apkstarter
 Icon=io.github.Jimbambuli.ApkStarter
 Terminal=false
 Type=Application
