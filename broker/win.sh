@@ -38,6 +38,20 @@ if [ "$WIN_MINIMIZE" != 0 ]; then   # minimized (KWin says "suspended"): onStop,
   chk "takes clicks again afterwards" "grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
+if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel
+  S=back; G=$O/gui-$S; L=$G/app.log
+  WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "fake:btn,275,1,sleep,40,btn,275,0=>WINT back Main" "fake:key,1,1,sleep,40,key,1,0=>INPUT back .escape not taken" \
+    "fake:haxis,15,sleep,40,haxis,-15=>WINT scroll h 1.5" \
+    "fake:key,125,1,key,1,1,sleep,40,key,1,0,key,125,0" "fake:key,125,1,key,105,1,sleep,40,key,105,0,key,125,0" > $O/gui-$S.txt 2>&1
+  chk "mouse side button: KEYCODE_BACK" "grep -q 'PASS fake:btn,275' $G/drive.txt"
+  chk "Escape no view takes: Back" "grep -q 'PASS fake:key,1,1' $G/drive.txt"
+  chk "horizontal wheel: AXIS_HSCROLL" "grep -q 'PASS fake:haxis' $G/drive.txt"
+  chk "Back reaches the activity each time" "[ \$(grep -c 'WINT back Main' $L) -ge 2 ]"
+  # Meta+Escape/Meta+Left: KWin keeps both (its own shortcuts; the app sees Meta, not the key): only noted, Back if they come
+  for k in ESCAPE DPAD_LEFT; do if grep -q "INPUT back (meta+KEYCODE_$k" $L; then echo "info $S Meta+$k: Back" >> $O/summary.txt
+    else echo "info $S Meta+$k: not at the app (the compositor keeps it)" >> $O/summary.txt; fi; done
+fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log
   WEGC_COMPOSITOR=$C WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$C.txt 2>&1

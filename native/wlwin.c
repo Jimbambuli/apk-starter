@@ -180,6 +180,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)d; (void)p; (void)t;
     if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) call_pointer(5, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
+    else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) call_pointer(6, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
 }
 static void p_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
 static void p_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }

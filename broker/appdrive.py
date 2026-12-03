@@ -20,6 +20,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
+  fake:STEP,...[=>LOGPATTERN]  fakein steps at the window centre: btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
@@ -114,7 +115,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -205,6 +206,12 @@ def main():
                 subprocess.run([FAKEIN, "abs", str(x), str(y), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             else: print("tap: no %s (geometry %s)" % (arg, geo), flush=True)
             step(a, bool(m and geo) and (not pat or wait_log(pat, since, 20.0)))
+        elif kind == "fake":   # raw fakein steps at the window centre (btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS), comma-separated
+            geo = geometry()
+            if geo:
+                gx, gy, gw, gh = geo[-1]
+                subprocess.run([FAKEIN, "abs", str(gx + gw / 2), str(gy + gh / 2), "sleep", "80"] + arg.split(",") + ["sleep", "80"])
+            step(a, bool(geo) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "scroll":
             geo = geometry(); n, _, at = arg.partition("@"); n = int(n)
             if geo:
