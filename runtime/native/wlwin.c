@@ -75,6 +75,7 @@ struct win {
     struct xdg_dialog_v1 *dialog;                                                       // modal child of that parent
     struct buf bufs[2];
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
+    int32_t wm_caps;   // xdg_toplevel.wm_capabilities (v5) as bits: 1 window_menu, 2 maximize, 4 fullscreen, 8 minimize; -1 none sent
     int32_t geo_w, geo_h;             // window geometry set
     wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
     struct win *next;
@@ -661,7 +662,18 @@ static void tl_close(void *d, struct xdg_toplevel *t) {
     (void)t; (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midClose, (jint)((struct win *)d)->id); jcheck();
 }
 static void tl_bounds(void *d, struct xdg_toplevel *t, int32_t w, int32_t h) { (void)d; (void)t; (void)w; (void)h; }
-static void tl_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) { (void)d; (void)t; (void)c; }
+static void tl_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) {
+    (void)t; struct win *x = d; uint32_t *s;
+    x->wm_caps = 0;
+    wl_array_for_each(s, c) {
+        if (*s == XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU) x->wm_caps |= 1;
+        else if (*s == XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE) x->wm_caps |= 2;
+        else if (*s == XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN) x->wm_caps |= 4;
+        else if (*s == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE) x->wm_caps |= 8;
+    }
+}
+// what the desktop offers this toplevel (wm_capabilities bits, -1: it sent none)
+static jint nWmCaps(JNIEnv *env, jclass c, jint id) { (void)env; (void)c; struct win *w = find_win(id); return w ? w->wm_caps : -1; }
 static const struct xdg_toplevel_listener tl_l = {tl_configure, tl_close, tl_bounds, tl_caps};
 static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *z, uint32_t mode) { (void)z; ((struct win *)d)->deco_mode = (int32_t)mode; }
 static const struct zxdg_toplevel_decoration_v1_listener deco_l = {deco_configure};
@@ -698,7 +710,7 @@ static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
 
 static struct win *new_win(int32_t id, uint8_t role) {
     struct win *w = calloc(1, sizeof *w);
-    w->id = id; w->role = role;
+    w->id = id; w->role = role; w->wm_caps = -1;
     w->s = wl_compositor_create_surface(comp);
     wl_surface_set_user_data(w->s, w);
     if (fsman) { w->fs = wp_fractional_scale_manager_v1_get_fractional_scale(fsman, w->s); wp_fractional_scale_v1_add_listener(w->fs, &fs_l, w); }
@@ -898,6 +910,13 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_subsurface_set_position(w->sub, x, y);
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
+}
+// the position only, applied with the parent's next commit (its next frame): a commit of the parent here, in the middle of
+// a resize, would show its old buffer with the new configure (our navigation bar at the bottom edge, A3)
+static void nSubPosNext(JNIEnv *env, jclass c, jint id, jint x, jint y) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w || !w->sub) return;
+    wl_subsurface_set_position(w->sub, x, y);
 }
 static void nSubBelow(JNIEnv *env, jclass c, jint id, jint siblingId, jint parentId) {
     (void)env; (void)c; struct win *w = find_win(id), *s = find_win(siblingId), *p = find_win(parentId);
@@ -1170,6 +1189,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nToplevelOp", "(III)V", (void *)nToplevelOp},
         {"nDecorationMode", "(Z)V", (void *)nDecorationMode},
         {"nKwin", "()Z", (void *)nKwin},
+        {"nWmCaps", "(I)I", (void *)nWmCaps},
         {"nIconSize", "()I", (void *)nIconSize},
         {"nSetIcon", "(I[BI)Z", (void *)nSetIcon},
         {"nCapture", "(IZ)Z", (void *)nCapture},
@@ -1178,6 +1198,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
         {"nSub", "(IIII)I", (void *)nSub},
         {"nSubPos", "(IIII)V", (void *)nSubPos},
+        {"nSubPosNext", "(III)V", (void *)nSubPosNext},
         {"nSolid", "(IIIIIII)I", (void *)nSolid},
         {"nDestroy", "(I)V", (void *)nDestroy},
         {"nStats", "()[I", (void *)nStats},

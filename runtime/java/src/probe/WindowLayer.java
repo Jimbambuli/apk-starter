@@ -98,6 +98,9 @@ final class WindowLayer {
         boolean minimizeAsked;    // this process asked the desktop to minimize it (moveTaskToBack, own caption)
         boolean ownCaption;       // the desktop draws no frame (xdg-decoration client_side or none): our app header (W2)
         Caption caption;
+        boolean ownNav;           // A3 "+ navigation bar": SystemUI's navigation bar at the bottom of the toplevel
+        boolean phone;            // W4: the desktop fills the screen with it and offers no minimize (phoc/Phosh): a phone's fullscreen task
+        NavBar nav;
         Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
         Configuration reported;   // task override the activity has (ActivityRecord.mLastReportedConfiguration); at first
                                   // the one the broker launched it with: a new task's (probe.Am.taskConfig)
@@ -464,6 +467,8 @@ final class WindowLayer {
             place(w);
             bind(w);
             if (w == w.task.root && w.task.ownCaption && w.task.caption == null && w.task.host == null) showCaption(w.task);
+            if (w == w.task.root && w.task.ownNav && w.task.nav == null && w.task.host == null) showNav(w.task);
+            if (w == w.task.root && w.task.nav != null && attrs != null) w.task.nav.colors();   // the app's light navigation bar or not
             if (!wasVisible) {
                 refocus();
                 if (ownSurface(w)) res |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME;   // the app is asked to draw and the end reported (finishDrawing)
@@ -493,12 +498,33 @@ final class WindowLayer {
                 android.hardware.display.DisplayManagerGlobal.getInstance().getRealDisplay(android.view.Display.DEFAULT_DISPLAY)); });
     }
 
+    /** A3 "+ navigation bar": SystemUI's navigation bar at the bottom of the toplevel (NavBar), as showCaption. */
+    static void showNav(Task t) {
+        t.nav = new NavBar(t);
+        main.post(() -> { if (t.nav != null) t.nav.show(android.app.ActivityThread.currentApplication(),
+                android.hardware.display.DisplayManagerGlobal.getInstance().getRealDisplay(android.view.Display.DEFAULT_DISPLAY)); });
+    }
+
+    /**
+     * W4 Phosh: a desktop that fills the screen with the window from its first configure (maximized or fullscreen) and
+     * offers no minimize (xdg_toplevel.wm_capabilities) treats it as a phone does its apps (P0: phoc, unlike KWin and
+     * Mutter). The task is then WINDOWING_MODE_FULLSCREEN as on a phone, without our header, with SystemUI's navigation
+     * bar (Back; no Home: nothing to go to). A desktop that sends no capabilities (before xdg_wm_base 5): not a phone.
+     */
+    static void phone(Task t, int id, int states) {
+        int caps = Win.nWmCaps(id);
+        t.phone = caps >= 0 && (caps & 8) == 0 && (states & 3) != 0;
+        A3.log("WIN " + id + " wm_capabilities " + (caps < 0 ? "none" : Integer.toString(caps)) + (t.phone
+                ? ": no minimize, filled from the start: a phone's task (W4), fullscreen with a navigation bar" : ""));
+    }
+
     static InsetsState insets(Task t, Wnd w) {
         InsetsState s = new InsetsState();
         s.setDisplayFrame(new Rect(0, 0, t.pw(), t.ph()));
         // the header lies over the activity window only; a dialog's frame does not meet it (InsetsState.calculateInsets
         // intersects each source with the window frame), so only the toplevel gets the caption
         if (t.top().ownCaption && w.role == TOPLEVEL) Caption.insets(t.top(), s);
+        if (t.top().ownNav && w.role == TOPLEVEL) NavBar.insets(t.top(), s);
         return s;
     }
 
@@ -509,7 +535,7 @@ final class WindowLayer {
         int pw = t.pw(), ph = t.ph(), d = t.density();
         Rect b = new Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
-        c.windowConfiguration.setWindowingMode(WindowConfiguration.WINDOWING_MODE_FREEFORM);
+        c.windowConfiguration.setWindowingMode(t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM);   // W4
         c.windowConfiguration.setRotation(Surface.ROTATION_0);
         c.densityDpi = d;
         c.screenWidthDp = Math.round(pw * 160f / d); c.screenHeightDp = Math.round(ph * 160f / d);
@@ -554,7 +580,7 @@ final class WindowLayer {
         ClientWindowFrames f = r.frames;
         f.attachedFrame = isSub(w.attrs.type) ? new Rect(w.parent.frame) : null;
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
-        LAYOUT.computeFrames(w.attrs, st, safe, bounds, WindowConfiguration.WINDOWING_MODE_FREEFORM,
+        LAYOUT.computeFrames(w.attrs, st, safe, bounds, t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM,
                 w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), 1f, f);
         // the toplevel is the task: an activity window (WindowLayout does not fit a TYPE_BASE_APPLICATION window of a
         // multi-window task to the display frame) cannot be larger than it, as a freeform task's surface crops it; a
@@ -707,6 +733,7 @@ final class WindowLayer {
         w.task.stack.remove(w);
         if (root) w.task.root = null;
         if (root && !keep && w.task.caption != null) { w.task.caption.remove(); w.task.caption = null; }
+        if (root && !keep && w.task.nav != null) { w.task.nav.remove(); w.task.nav = null; }
         if (root && !keep) {
             taskById.remove(w.task.id);
             if (w.task.token != null) taskByToken.remove(w.task.token);
@@ -830,7 +857,9 @@ final class WindowLayer {
         if (activation && t.caption != null) t.caption.colors();   // focused or not (AppHeaderViewHolder: hasGlobalFocus)
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
-        if (first) t.ownCaption = deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
+        if (first) phone(t, id, states);
+        if (first) t.ownCaption = !t.phone && deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
+        if (first) t.ownNav = (t.phone || setting("wegc_bar", 0) == 3) && t.token != null && Apps.isActivity(t.token);   // A3 "+ navigation bar"
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
@@ -841,6 +870,7 @@ final class WindowLayer {
         }
         if (resized) { t.lw = lw; t.lh = lh; }
         if (resized && t.caption != null) t.caption.resize();
+        if (resized && t.nav != null) t.nav.resize();
         A3.log("WIN " + id + " configure " + lw + "x" + lh + " states=" + states + " -> task " + t.lw + "x" + t.lh + " logical, " + t.pw() + "x" + t.ph() + " px");
         boolean ended = (states & 4) == 0 && (t.held || guests(t).stream().anyMatch(g -> g.held));
         if (ended && !resized) resizeTask(t);
@@ -1243,6 +1273,11 @@ final class WindowLayer {
         Wnd w = focused != null && focused.task == t ? focused : t.root;
         if (w != null && w.vri != null) back(w, "header", KeyEvent.FLAG_VIRTUAL_HARD_KEY);
     }
+    /** The navigation bar's Back (KeyButtonView, keyCode 4): the same virtual hard key. */
+    static void navBack(Task t) {
+        Wnd w = focused != null && focused.task == t ? focused : t.root;
+        if (w != null && w.vri != null) back(w, "nav", KeyEvent.FLAG_VIRTUAL_HARD_KEY);
+    }
 
     /**
      * Escape that the app does not take is Back (APK Starter's choice since 0.9.5; AOSP 16 makes an unhandled Escape close
@@ -1276,11 +1311,31 @@ final class WindowLayer {
     static final ArrayList<Finger> fingers = new ArrayList<>();   // in the order they went down
     static final java.util.HashMap<Wnd, Long> touchDownTime = new java.util.HashMap<>();
 
+    /** One finger on our header or navigation bar (their own view hierarchies): a single-pointer touch gesture there. */
+    static Caption barTouch;
+    static int barWl;
+    static float barX, barY;
+    static long barDown;
+    static void barTouch(int action, float x, float y, long t) {
+        ViewRootImpl v = barTouch.vri();
+        barX = x; barY = y;
+        if (action == MotionEvent.ACTION_DOWN) { barDown = t; A3.log(String.format("INPUT touch down at %.0f,%.0f on %s", x, y, barTouch instanceof NavBar ? "the navigation bar" : "the header")); }
+        if (v == null) return;
+        float s = barTouch.task.scale120 / 120f;
+        MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+        pp[0].id = 0; pp[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+        pc[0].x = x * s; pc[0].y = y * s; pc[0].pressure = 1f;
+        v.dispatchInputEvent(MotionEvent.obtain(barDown, t, action, 1, pp, pc, 0, 0, 1f, 1f, A3.TOUCH_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0));
+    }
+
     static void touchscreen(int sid, int type, int wl, float x, float y, long tNs) {
         float[] p = new float[2];
         switch (type) {
             case 5: seatTouch = wl != 0; A3.log("INPUT seat touch " + (seatTouch ? "yes" : "no")); return;
             case 0: {
+                Caption bar = Caption.of(sid);
+                if (bar != null) { if (barTouch == null) { barTouch = bar; barWl = wl; barTouch(MotionEvent.ACTION_DOWN, x, y, tNs / 1000000); } return; }
                 Wnd w = at(sid, x, y, p);
                 if (w == null) return;
                 Finger f = new Finger();
@@ -1289,11 +1344,16 @@ final class WindowLayer {
                 fingers.add(f);
                 return;
             }
-            case 1: for (Finger f : fingers) if (f.wl == wl) f.up = true; return;
-            case 2: for (Finger f : fingers) if (f.wl == wl && !f.up && at(f.sid, x, y, p) == f.w) { f.x = p[0]; f.y = p[1]; f.moved = true; } return;
+            case 1:
+                if (barTouch != null && wl == barWl) { barTouch(MotionEvent.ACTION_UP, barX, barY, tNs / 1000000); barTouch = null; return; }
+                for (Finger f : fingers) if (f.wl == wl) f.up = true; return;
+            case 2:
+                if (barTouch != null && wl == barWl) { barTouch(MotionEvent.ACTION_MOVE, x, y, tNs / 1000000); return; }
+                for (Finger f : fingers) if (f.wl == wl && !f.up && at(f.sid, x, y, p) == f.w) { f.x = p[0]; f.y = p[1]; f.moved = true; } return;
             case 3: touchFrame(tNs / 1000000); return;
             case 4: {
                 long t = tNs / 1000000;
+                if (barTouch != null) { barTouch(MotionEvent.ACTION_CANCEL, barX, barY, t); barTouch = null; }
                 for (Wnd w : touchWindows()) { ArrayList<Finger> on = fingersOf(w); on.removeIf(f -> f.down); touchSend(w, MotionEvent.ACTION_CANCEL, on, t); }
                 fingers.clear(); touchDownTime.clear();
                 A3.log("INPUT touch cancel");
