@@ -22,6 +22,8 @@ import android.webkit.WebViewClient;
 public class Main extends Activity {
     long t0;
     WebView wv;
+    String dl;
+    android.webkit.ValueCallback<android.net.Uri[]> chooser;
 
     static void log(String s) { System.err.println("WEB " + s); Log.i("WegcWeb", s); }
     String times() {
@@ -33,6 +35,9 @@ public class Main extends Activity {
         t0 = SystemClock.uptimeMillis();
         String url = getIntent().getStringExtra("url");
         if (url == null) url = "file:///android_asset/test.html";   // local page (smoke test); am: WEGC_AM_URL
+        // ?dl=URL: the local page with its download link to URL (smoke test "files": a local HTTP server)
+        dl = android.net.Uri.parse(url).getQueryParameter("dl");
+        if (dl != null) url = "file:///android_asset/test.html";
         long tw = SystemClock.uptimeMillis();
         wv = new WebView(this);
         log("new WebView ms=" + (SystemClock.uptimeMillis() - tw) + " provider " + WebView.getCurrentWebViewPackage().packageName
@@ -41,6 +46,7 @@ public class Main extends Activity {
         wv.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onConsoleMessage(ConsoleMessage m) { log("CONSOLE " + m.message()); return true; }
             @Override public void onReceivedTitle(WebView v, String t) { log("title " + t); }
+            @Override public boolean onShowFileChooser(WebView v, android.webkit.ValueCallback<android.net.Uri[]> cb, FileChooserParams p) { return chooser(cb, p); }
         });
         wv.setWebViewClient(new WebViewClient() {
             boolean painted;
@@ -64,8 +70,9 @@ public class Main extends Activity {
                         + "var a=first('[data-wegc=link]'),as=a?[]:document.querySelectorAll('a[href]');for(var i=0;i<as.length&&!a;i++){var q=as[i].pathname||'';"
                         + "if(q.indexOf('/wiki/')==0&&q.indexOf(':')<0&&q!='/wiki/Main_Page'&&vis(as[i]))a=as[i]}"
                         + "var s=first('[data-wegc=search], input[name=search], #searchIcon, a[href*=\\\"Special:Search\\\"]');"
-                        + "return JSON.stringify({link:c(a),href:a?a.getAttribute('href'):null,search:c(s),searchTag:s?s.tagName+'#'+s.id:null,"
+                        + "return JSON.stringify({link:c(a),href:a?a.getAttribute('href'):null,search:c(s),file:c(first('[data-wegc=file]')),dl:c(first('[data-wegc=dl]')),searchTag:s?s.tagName+'#'+s.id:null,"
                         + "dpr:devicePixelRatio,w:innerWidth,h:innerHeight,y:scrollY})})()";
+                if (dl != null) v.evaluateJavascript("document.querySelector('[data-wegc=dl]').href=" + org.json.JSONObject.quote(dl), null);
                 // typed text and focus changes of the page, for the test drive (console -> log)
                 v.evaluateJavascript("document.addEventListener('input',function(e){console.log('INPUT '+e.target.value)},true);"
                         + "document.addEventListener('focusin',function(e){console.log('FOCUS '+e.target.tagName+'#'+e.target.id)},true)", null);
@@ -73,7 +80,7 @@ public class Main extends Activity {
                     log("TARGETS " + r + " webview_at_dp " + Math.round(l[0] / d) + " " + Math.round(l[1] / d));
                     try {
                         org.json.JSONObject o = new org.json.JSONObject(new org.json.JSONTokener(r).nextValue().toString());
-                        for (String k : new String[] {"link", "search"}) {
+                        for (String k : new String[] {"link", "search", "file", "dl"}) {
                             org.json.JSONArray p = o.optJSONArray(k);
                             // window pixels: CSS px * devicePixelRatio + the WebView's position (the window layer's logical
                             // pixels at output scale 1, as the appdrive taps them)
@@ -90,8 +97,49 @@ public class Main extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { log("navigate " + r.getUrl()); return false; }
         });
         wv.setOnScrollChangeListener((v, x, y, ox, oy) -> { if (Math.abs(y - oy) > 0) log("scroll y=" + y); });
+        wv.setDownloadListener(this::download);
+        registerReceiver(new android.content.BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, android.content.Intent i) { downloaded(i.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1)); }
+        }, new android.content.IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE), RECEIVER_EXPORTED);
         setContentView(wv);
         wv.loadUrl(url);
         log("loadUrl " + url + " " + times());
+    }
+
+    /** <input type=file>: the chooser's intent (GET_CONTENT) as a browser app starts it; the picked documents go to the page. */
+    boolean chooser(android.webkit.ValueCallback<android.net.Uri[]> cb, WebChromeClient.FileChooserParams p) {
+        android.content.Intent i = p.createIntent();
+        log("chooser " + i.getAction() + " " + i.getType() + " accept " + java.util.Arrays.toString(p.getAcceptTypes()));
+        try { startActivityForResult(i, 7); }
+        catch (android.content.ActivityNotFoundException e) { log("chooser none " + e); return false; }
+        chooser = cb;
+        return true;
+    }
+    @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (req != 7 || chooser == null) return;
+        android.net.Uri[] r = WebChromeClient.FileChooserParams.parseResult(res, data);
+        log("chooser result " + java.util.Arrays.toString(r));
+        chooser.onReceiveValue(r);
+        chooser = null;
+    }
+    /** A download of the page (DownloadListener): DownloadManager into the public Download folder, as browsers do. */
+    void download(String url, String agent, String disposition, String mime, long length) {
+        String name = android.webkit.URLUtil.guessFileName(url, disposition, mime);
+        long id = getSystemService(android.app.DownloadManager.class).enqueue(new android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                .setMimeType(mime).addRequestHeader("User-Agent", agent)
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED));
+        log("download " + url + " " + mime + " as " + name + " id " + id);
+    }
+    /** ACTION_DOWNLOAD_COMPLETE: the row and the file as the app gets them. */
+    void downloaded(long id) {
+        new Thread(() -> {
+            android.app.DownloadManager dm = getSystemService(android.app.DownloadManager.class);
+            try (android.database.Cursor c = dm.query(new android.app.DownloadManager.Query().setFilterById(id));
+                    android.os.ParcelFileDescriptor p = dm.openDownloadedFile(id); java.io.InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(p)) {
+                String local = c.moveToFirst() ? c.getString(c.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI)) : null;
+                log("download done " + id + " local " + local + " read " + new String(in.readAllBytes()).trim());
+            } catch (Exception e) { log("download done " + id + " error " + e); }
+        }).start();
     }
 }
