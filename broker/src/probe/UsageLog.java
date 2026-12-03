@@ -30,6 +30,7 @@ final class UsageLog {
 
     /** An activity is resumed or paused (UsageEvents ACTIVITY_RESUMED, ACTIVITY_PAUSED). */
     static synchronized void event(Am.Start s, boolean resumed) {
+        Usage.used(s.pkg.name, resumed);   // app usage limits (AppTimeLimitController): in the foreground from resume to pause
         long now = System.currentTimeMillis();
         long[] u = all().computeIfAbsent(s.pkg.name, p -> new long[] {now, now, 0, 0});
         u[1] = now;

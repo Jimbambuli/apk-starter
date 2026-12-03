@@ -87,6 +87,7 @@ public class Main extends Activity {
             case "launcher": launcher(); break;
             case "pass": pass(); break;
             case "account": account(); break;
+            case "usage": usage(); break;
             default: break;
         }
     }
@@ -161,6 +162,28 @@ public class Main extends Activity {
             catch (RuntimeException e) { r = e.toString(); }
             log("account password " + r);
         }, "account").start();
+    }
+    /** UsageStatsManager observers and limits (OBSERVE_APP_USAGE, SUSPEND_APPS: not this app's): SecurityException. */
+    void usage() {
+        android.app.usage.UsageStatsManager u = getSystemService(android.app.usage.UsageStatsManager.class);
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 0, new Intent("org.wegc.mod.USAGE").setPackage(pkg),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        String[] p = {"org.wegc.mod2"};
+        String r;
+        try {
+            u.getClass().getMethod("registerAppUsageObserver", int.class, String[].class, long.class, java.util.concurrent.TimeUnit.class, android.app.PendingIntent.class)
+                    .invoke(u, 1, p, 60L, java.util.concurrent.TimeUnit.SECONDS, pi);
+            r = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { r = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { r = e.toString(); }
+        log("usage observer " + r);
+        try {
+            u.getClass().getMethod("registerAppUsageLimitObserver", int.class, String[].class, java.time.Duration.class, java.time.Duration.class, android.app.PendingIntent.class)
+                    .invoke(u, 2, p, java.time.Duration.ofMinutes(1), java.time.Duration.ZERO, pi);
+            r = "allowed";
+        } catch (java.lang.reflect.InvocationTargetException e) { r = e.getCause().getClass().getSimpleName(); }
+        catch (Exception e) { r = e.toString(); }
+        log("usage limit " + r);
     }
     static void hand(IBinder to, String tag, IBinder b) throws RemoteException {
         Parcel d = Parcel.obtain(to);
