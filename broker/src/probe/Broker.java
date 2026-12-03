@@ -441,6 +441,7 @@ final class Broker {
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         LAZY.put("account", Services.Accounts::new);
+        LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
         android.content.Context ctx = D.systemContext();

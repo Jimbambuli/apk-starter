@@ -9,10 +9,11 @@
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
 #   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate)
+#   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
@@ -219,6 +220,17 @@ IN
   local L=$O/shell/run/apps/$P.log
   chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
   chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
+}
+
+# LauncherApps (probe.Launcher, started on first use): org.wegc.mod's launcher command
+launcher() {
+  run launcher <<'IN'
+start broker
+am launcher; has 60 'MOD launcher shortcuts' $L
+IN
+  local L=$O/launcher/run/apps/$P.log
+  chk "launcher apps: its own launcher activity, package enabled, no shortcut host" "grep -q 'MOD launcher own 1 org.wegc.mod.Main enabled true host false' $L"
+  chk "... shortcuts without the host permission: SecurityException" "grep -q 'MOD launcher shortcuts SecurityException' $L"
 }
 
 for p in $PARTS; do $p & done; wait
