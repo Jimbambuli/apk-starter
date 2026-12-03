@@ -241,6 +241,7 @@ final class WindowLayer {
                 case "remove": remove((IBinder) a[0]); return null;
                 case "grantInputChannel": return grant((SurfaceControl) a[1], (IBinder) a[2], (Integer) a[4], (Integer) a[7], (String) a[10]);
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
+                case "reportDropResult": Dnd.result((IWindow) a[0], (Boolean) a[1]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
             return A3.unknown("session", m);

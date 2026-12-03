@@ -87,6 +87,7 @@ static jclass winClass;
 static jmethodID midTouch;
 static jmethodID midPointer, midKey, midFocus, midKeymap, midTextInput, midSelection, midPrimary;
 static jmethodID midConfigure, midClose, midScale, midPopupConf, midPopupDone, midOutput;
+static jmethodID midDrag;
 static int opened;   // nOpen is through: later output events are changes
 static uint32_t last_serial; // newest input serial (selections and popup grabs need one)
 
@@ -424,12 +425,48 @@ static const struct wl_data_offer_listener off_l = {off_offer, off_actions, off_
 static void dd_data_offer(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
     (void)d; (void)dev; wl_data_offer_set_user_data(o, NULL); wl_data_offer_add_listener(o, &off_l, NULL);
 }
-static void dd_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
-    (void)d; (void)dev; (void)s; (void)sf; (void)x; (void)y; if (o) wl_data_offer_destroy(o); // drag and drop: not in this probe
+// drag and drop into our windows (W10, Java Dnd): the offer of the drag over us, its text type, where it is
+static struct wl_data_offer *dnd_offer;
+static const char *dnd_mime;
+static int32_t dnd_id = -1;
+static wl_fixed_t dnd_x, dnd_y;
+static void call_drag(int32_t type) {
+    jstring m = type == 0 && dnd_mime ? (*cur_env)->NewStringUTF(cur_env, dnd_mime) : NULL;
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midDrag, (jint)type, (jint)dnd_id, (jfloat)wl_fixed_to_double(dnd_x), (jfloat)wl_fixed_to_double(dnd_y), m); jcheck();
+    if (m) (*cur_env)->DeleteLocalRef(cur_env, m);
 }
-static void dd_leave(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
-static void dd_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dev; (void)t; (void)x; (void)y; }
-static void dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
+static void dnd_drop_offer(void) { if (dnd_offer) wl_data_offer_destroy(dnd_offer); dnd_offer = NULL; dnd_mime = NULL; dnd_id = -1; }
+static void dd_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
+    (void)d; (void)dev;
+    if (dnd_offer && dnd_offer != o) wl_data_offer_destroy(dnd_offer);
+    dnd_offer = o; dnd_mime = o ? wl_data_offer_get_user_data(o) : NULL; dnd_id = surf_id(sf); dnd_x = x; dnd_y = y;
+    if (o) {   // we take text, as a copy (version 3: without an action the desktop cancels the drop)
+        wl_data_offer_accept(o, s, dnd_mime);
+        wl_data_offer_set_actions(o, dnd_mime ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : 0, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    }
+    fprintf(stderr, "wlwin: drag enter on %d, text mime %s\n", dnd_id, dnd_mime ? dnd_mime : "-");
+    call_drag(0);
+}
+static void dd_leave(void *d, struct wl_data_device *dev) {
+    (void)d; (void)dev;
+    if (dnd_id >= 0) call_drag(2);
+    dnd_drop_offer();
+}
+static void dd_motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)dev; (void)t; dnd_x = x; dnd_y = y; if (dnd_id >= 0) call_drag(1);
+}
+static void dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; if (dnd_id >= 0) call_drag(3); dnd_id = -1; }
+static jstring read_offer(JNIEnv *env, struct wl_data_offer *o, const char *mime);
+// Dnd: the dropped offer's text (null: none)
+static jstring nDragText(JNIEnv *env, jclass c) { (void)c; return dnd_offer && dnd_mime ? read_offer(env, dnd_offer, dnd_mime) : NULL; }
+// Dnd: the target's reportDropResult: taken -> finish (version 3), then the offer is done
+static void nDragFinish(JNIEnv *env, jclass c, jboolean taken) {
+    (void)env; (void)c;
+    if (dnd_offer && taken) wl_data_offer_finish(dnd_offer);
+    fprintf(stderr, "wlwin: drop %s\n", taken ? "finished" : "not taken");
+    dnd_drop_offer();
+    wl_display_flush(dpy);
+}
 static void dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
     (void)d; (void)dev;
     if (sel_offer) wl_data_offer_destroy(sel_offer);
@@ -479,9 +516,13 @@ static jstring nGetSelection(JNIEnv *env, jclass c) {
     (void)c;
     if (own_src) return (*env)->NewStringUTF(env, own_text);
     if (!sel_offer || !sel_mime) return NULL;
+    return read_offer(env, sel_offer, sel_mime);
+}
+// the text of an offer (selection or drop) as the given type, read until its end (a second without data ends it too)
+static jstring read_offer(JNIEnv *env, struct wl_data_offer *o, const char *mime) {
     int32_t p[2];
     if (pipe2(p, O_CLOEXEC)) return NULL;
-    wl_data_offer_receive(sel_offer, sel_mime, p[1]);
+    wl_data_offer_receive(o, mime, p[1]);
     close(p[1]);
     wl_display_flush(dpy);
     size_t cap = 4096, n = 0;
@@ -1201,6 +1242,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     midKeymap = (*env)->GetStaticMethodID(env, winClass, "onKeymap", "()V");
     midTextInput = (*env)->GetStaticMethodID(env, winClass, "onTextInput", "(Ljava/lang/String;IILjava/lang/String;IIIIJ)V");
     midSelection = (*env)->GetStaticMethodID(env, winClass, "onSelection", "(ZZ)V");
+    midDrag = (*env)->GetStaticMethodID(env, winClass, "onDrag", "(IIFFLjava/lang/String;)V");
     midPrimary = (*env)->GetStaticMethodID(env, winClass, "onPrimary", "(ZZ)V");
     midConfigure = (*env)->GetStaticMethodID(env, winClass, "onConfigure", "(IIIII)V");
     midClose = (*env)->GetStaticMethodID(env, winClass, "onClose", "(I)V");
@@ -1244,6 +1286,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSetSelection", "(Ljava/lang/String;)I", (void *)nSetSelection},
         {"nHasSelection", "()I", (void *)nHasSelection},
         {"nGetSelection", "()Ljava/lang/String;", (void *)nGetSelection},
+        {"nDragText", "()Ljava/lang/String;", (void *)nDragText},
+        {"nDragFinish", "(Z)V", (void *)nDragFinish},
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
         {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},
