@@ -223,6 +223,8 @@ final class Am {
         int[] size = AppConfig.size(pkg);   // for its window layer: the size of a new task, the mouse as a touchscreen
         if (size != null) { d.putInt("wegc_task_w", size[0]); d.putInt("wegc_task_h", size[1]); }
         if (AppConfig.get(pkg, "mouse") != null) d.putInt("wegc_mouse_touch", 1);
+        String bar = AppConfig.get(pkg, "bar");   // its window bar (A3): 1 our header with Back, 2 the desktop's frame only, 3 + navigation bar
+        if (bar != null) d.putInt("wegc_bar", bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
     }

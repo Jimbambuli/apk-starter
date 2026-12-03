@@ -319,6 +319,7 @@ final class WindowLayer {
                 Win.nSetTitle(w.id, w.title);
                 A3.log("WIN " + w.id + " is the relaunched activity's window again");
             } else {
+                Win.nDecorationMode(setting("wegc_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
                 Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
                 icon(w);
                 w.created = true;
@@ -400,6 +401,7 @@ final class WindowLayer {
             A3.log("WIN " + r.id + " gets a toplevel: the activity below is gone");
             r.role = TOPLEVEL;
             r.title = title(r);
+            Win.nDecorationMode(setting("wegc_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
             Win.nToplevel(r.id, r.title, appId(r), 160, 120);
             icon(r);
             r.created = true;
@@ -815,7 +817,7 @@ final class WindowLayer {
         t.configured = true; t.states = states;
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
-        if (first) t.ownCaption = deco != 2 && t.token != null && Apps.isActivity(t.token);   // A3: and the app's setting (W2 c)
+        if (first) t.ownCaption = deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
@@ -1199,13 +1201,21 @@ final class WindowLayer {
     }
 
     /** Back as the system gives it (KeyGestureController KEY_GESTURE_TYPE_BACK): KEYCODE_BACK down and up to the focused window. */
-    static void back(Wnd w, String why) {
+    static void back(Wnd w, String why) { back(w, why, 0); }
+    static void back(Wnd w, String why, int flags) {
         long t = android.os.SystemClock.uptimeMillis();
         A3.log("INPUT back (" + why + ") -> " + w.name());
         w.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
-                KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+                flags | KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
         w.vri.dispatchInputEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
-                KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+                flags | KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+    }
+
+    /** The Back button of our header (A3 "with Back"): as the navigation bar's KeyButtonView sends it, a virtual hard key
+     *  down and up, to the task's focused window (else its activity window). */
+    static void headerBack(Task t) {
+        Wnd w = focused != null && focused.task == t ? focused : t.root;
+        if (w != null && w.vri != null) back(w, "header", KeyEvent.FLAG_VIRTUAL_HARD_KEY);
     }
 
     /**

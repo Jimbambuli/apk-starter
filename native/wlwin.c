@@ -54,6 +54,7 @@ static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct wl_touch *touch;   // W7: fingers (wl_touch), the window id comes with each down
 static struct zxdg_decoration_manager_v1 *decoman;
+static uint32_t deco_pref = ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;   // what new toplevels ask for (nDecorationMode)
 static int kwin;   // a global only KWin offers (KDE-own: appmenu, server decoration palette): its "suspended" means minimized (W1)
 static struct wp_fractional_scale_manager_v1 *fsman;
 static struct wp_viewporter *vpman;
@@ -727,7 +728,7 @@ static jint nToplevel(JNIEnv *env, jclass c, jint id, jstring title, jstring app
     if (decoman) {
         w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(decoman, w->tl);
         zxdg_toplevel_decoration_v1_add_listener(w->deco, &deco_l, w);
-        zxdg_toplevel_decoration_v1_set_mode(w->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        zxdg_toplevel_decoration_v1_set_mode(w->deco, deco_pref);
     }
     wl_surface_commit(w->s);
     wait_configured(w);
@@ -768,6 +769,10 @@ static void nToplevelOp(JNIEnv *env, jclass c, jint id, jint op, jint arg) {
         case 5: if (seat) xdg_toplevel_show_window_menu(w->tl, seat, last_serial, (arg >> 16) & 0xffff, arg & 0xffff); break;
     }
     wl_display_flush(dpy);
+}
+// the decoration mode new toplevels ask for (A3: an app with Back in its window bar draws its own header, also under KDE)
+static void nDecorationMode(JNIEnv *env, jclass c, jboolean client) {
+    (void)env; (void)c; deco_pref = client ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
 }
 static jboolean nKwin(JNIEnv *env, jclass c) { (void)env; (void)c; return kwin ? JNI_TRUE : JNI_FALSE; }
 // the icon size the desktop prefers, 0 if it names none, -1 without xdg-toplevel-icon
@@ -1163,6 +1168,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
         {"nMinimize", "(I)V", (void *)nMinimize},
         {"nToplevelOp", "(III)V", (void *)nToplevelOp},
+        {"nDecorationMode", "(Z)V", (void *)nDecorationMode},
         {"nKwin", "()Z", (void *)nKwin},
         {"nIconSize", "()I", (void *)nIconSize},
         {"nSetIcon", "(I[BI)Z", (void *)nSetIcon},

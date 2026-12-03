@@ -96,6 +96,7 @@ final class Caption {
         if (name != null) name.setText(app.getApplicationInfo().loadLabel(app.getPackageManager()));
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
         buttons();
+        if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
         host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "wegc caption");
         LayoutParams lp = new LayoutParams(task.pw(), height(task), LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSPARENT);
@@ -128,6 +129,30 @@ final class Caption {
         View.OnTouchListener drag = (v, e) -> drag(e);
         for (String n : new String[] {"desktop_mode_caption", "caption_handle"}) { View v = view.findViewById(id("id", n)); if (v != null) v.setOnTouchListener(drag); }
     }
+    /**
+     * A3 "with Back": a Back button at the start of the header (WMShell's layout stays as it is). Its icon is the navigation
+     * bar's (SystemUI ic_sysbar_back, in wmshell-res), its size, padding, background and colors those of the header's
+     * minimize button; a click is the navigation bar's KeyButtonView: KEYCODE_BACK down and up to the window.
+     */
+    private void backButton(Context ctx) {
+        android.widget.ImageButton min = view.findViewById(id("id", "minimize_window"));
+        android.widget.ImageButton b = new android.widget.ImageButton(ctx);
+        // (our own resource of that package, not in WMShell's R class)
+        b.setImageDrawable(ctx.getDrawable(res.getIdentifier("ic_sysbar_back", "drawable", "org.wegc.wmshell")));
+        if (min != null) {
+            b.setScaleType(min.getScaleType());
+            b.setPadding(min.getPaddingLeft(), min.getPaddingTop(), min.getPaddingRight(), min.getPaddingBottom());
+            b.setLayoutParams(new android.widget.LinearLayout.LayoutParams(min.getLayoutParams().width, min.getLayoutParams().height));
+            if (min.getBackground() != null) b.setBackground(min.getBackground().getConstantState().newDrawable(ctx.getResources()));
+            b.setImageTintList(min.getImageTintList());
+            b.setImageAlpha(min.getImageAlpha());
+        }
+        b.setContentDescription("Back");   // (SystemUI's accessibility_back is not among WMShell's strings)
+        b.setOnClickListener(v -> { A3.log("WIN " + task.topId() + " header: back"); WindowLayer.headerBack(task); });
+        ((android.view.ViewGroup) view).addView(b, 0);
+        A3.log("WIN " + task.topId() + " header with Back (A3)");
+    }
+
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
 
     private void maximize() {
