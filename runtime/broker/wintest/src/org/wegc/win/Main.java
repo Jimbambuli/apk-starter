@@ -40,12 +40,39 @@ public class Main extends Activity {
         log("mode " + getClass().getSimpleName() + (isInMultiWindowMode() ? " multi-window" : " fullscreen"));   // freeform task or a phone's (W4)
         look();
         content();
+        getWindow().getDecorView().setOnDragListener(this::drag);   // drops from the desktop (W10)
         // the header the desktop does not draw (W2): its height as the captionBar inset of the window
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
             log("insets " + getClass().getSimpleName() + " caption " + in.getInsets(android.view.WindowInsets.Type.captionBar()).top
                     + " nav " + in.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom);   // "+ navigation bar" (A3)
             return v.onApplyWindowInsets(in);
         });
+    }
+    /** A drag from the app (W10): a press on "carry" moved by 10 px starts a drag within the window with the text "carried". */
+    View carry() {
+        View v = block(0xff447799, "carry", () -> { });
+        float[] at = new float[2];
+        v.setOnTouchListener((x, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { at[0] = e.getX(); at[1] = e.getY(); }
+            else if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE && Math.hypot(e.getX() - at[0], e.getY() - at[1]) > 10 && at[0] >= 0) {
+                at[0] = -1;
+                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", "carried"), new View.DragShadowBuilder(x), null, 0));
+            } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) log("carry cancel");
+            return true;
+        });
+        return v;
+    }
+    /** Drag and drop (W10): what reaches the window, the dropped text. */
+    boolean drag(View v, android.view.DragEvent e) {
+        String n = getClass().getSimpleName();
+        switch (e.getAction()) {
+            case android.view.DragEvent.ACTION_DRAG_STARTED: log("drag started " + n + " " + e.getClipDescription().getMimeType(0)); return true;
+            case android.view.DragEvent.ACTION_DRAG_ENTERED: log("drag entered " + n); return true;
+            case android.view.DragEvent.ACTION_DRAG_EXITED: log("drag exited " + n); return true;
+            case android.view.DragEvent.ACTION_DROP: log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true;
+            case android.view.DragEvent.ACTION_DRAG_ENDED: log("drag ended " + n + " result " + e.getResult()); return true;
+        }
+        return true;
     }
     static boolean listening;
     void look() {   // the desktop's look (W5a): night mode, text size, contrast; changes in the process and of the contrast
@@ -88,7 +115,7 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class))));
+                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), carry()));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
@@ -139,6 +166,17 @@ public class Main extends Activity {
         return d;
     }
     void dialog() { ask(0xffff8800, "in dialog", () -> { }); }
+    /** A popup that is not focusable and watches outside touches (as a non-modal ListPopupWindow, AutoCompleteTextView's list):
+     *  a click next to it gives it ACTION_OUTSIDE, PopupWindow dismisses it. */
+    void watch() {
+        PopupWindow p = new PopupWindow(this);
+        p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
+        p.setContentView(column(Color.WHITE, block(0xffccaa66, "in watch", () -> { })));
+        p.setWidth(dp(120)); p.setHeight(dp(60));
+        p.setFocusable(false); p.setOutsideTouchable(true);
+        p.setOnDismissListener(() -> log("watch dismissed"));
+        p.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, dp(20), dp(20));
+    }
     void popup() {
         PopupWindow p = new PopupWindow(this);
         p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));

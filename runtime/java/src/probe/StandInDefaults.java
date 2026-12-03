@@ -47,8 +47,8 @@ final class StandInDefaults {
         "input_method.startStylusHandwriting", "input_method.isStylusHandwritingAvailableAsUser",
         // the window is not panned for a rectangle, holds no draw wake lock, has no window id for focus observers
         "session.onRectangleOnScreenRequested", "session.pokeDrawLock", "session.getWindowId",
-        // no system drag and drop between windows yet: no drag starts (null), nothing to cancel, nothing dropped
-        "session.cancelDragAndDrop", "session.dropForAccessibility", "session.performDrag", "session.reportDropResult",
+        // drags (W10, Dnd): a drag is not cancelled from the app (it ends at the drop), none is dropped for accessibility
+        "session.cancelDragAndDrop", "session.dropForAccessibility",
         "session.dragRecipientEntered", "session.dragRecipientExited",
         // no wallpaper
         "session.sendWallpaperCommand", "session.setWallpaperPosition", "session.setShouldZoomOutWallpaper",

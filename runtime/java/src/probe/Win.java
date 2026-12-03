@@ -45,6 +45,9 @@ public final class Win {
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);
     static native int nSetSelection(String text);
+    static native String nDragText();
+    static native void nDragFinish(boolean taken);
+    static native boolean nStartDrag(int id, String text);
     static native int nHasSelection();          // 0 none, 1 other client's text, 2 our own
     static native String nGetSelection();
     static native int nSetPrimary(String text);
@@ -157,5 +160,7 @@ public final class Win {
         WlIme.done(preedit, pb, pe, commit, delBefore, delAfter, serial, commits);
     }
     static void onSelection(boolean hasText, boolean own) { WlClipboard.selectionChanged(hasText, own); }
+    static void onDrag(int type, int id, float x, float y, String mime) { Dnd.event(type, id, x, y, mime); }
+    static void onDragSource(int how) { Dnd.sourceEnded(how == 1); }
     static void onPrimary(boolean hasText, boolean own) { WindowLayer.primaryChanged(hasText, own); }
 }
