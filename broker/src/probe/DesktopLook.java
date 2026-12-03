@@ -19,15 +19,18 @@ import java.util.Map;
  */
 final class DesktopLook {
     static final String SETTINGS = "org.freedesktop.portal.Settings", APPEARANCE = "org.freedesktop.appearance",
-            GNOME = "org.gnome.desktop.interface", KDE = "org.kde.kdeglobals.General";
+            GNOME = "org.gnome.desktop.interface", KDE = "org.kde.kdeglobals.General", GNOME_WM = "org.gnome.desktop.wm.preferences";
     static final float KDE_DEFAULT_PT = 10f;
     private static boolean read, night;
     private static Integer accent;   // ARGB, null: none or out of range
     private static float contrast, gnomeScale = -1f, kdeScale = -1f;
+    private static String buttonLayout;   // GNOME button-layout ("appmenu:minimize,maximize,close"), null: none given
     private static Dbus bus;
 
     static synchronized boolean night() { ensure(); return night; }
     static synchronized float contrast() { ensure(); return contrast; }
+    /** The order of the window buttons the desktop gives out (GNOME button-layout, 9d), null: none. */
+    static synchronized String buttonLayout() { ensure(); return buttonLayout; }
     static synchronized float fontScale() { ensure(); return gnomeScale > 0 ? gnomeScale : kdeScale > 0 ? kdeScale : 1f; }
 
     /** Once: ReadAll of the three namespaces, and SettingChanged from then on (no portal: an error at once, defaults). */
@@ -39,7 +42,7 @@ final class DesktopLook {
             bus = Dbus.session();
             bus.subscribe(Portal.NAME, Portal.PATH, SETTINGS, "SettingChanged", (p, i, m, a) -> changed((String) a[0], (String) a[1], a[2]));
             Map<String, Map<String, Object>> all = (Map<String, Map<String, Object>>) bus.call(Portal.NAME, Portal.PATH, SETTINGS, "ReadAll", "as",
-                    List.of(APPEARANCE, GNOME, KDE))[0];
+                    List.of(APPEARANCE, GNOME, KDE, GNOME_WM))[0];
             for (Map.Entry<String, Map<String, Object>> n : all.entrySet())
                 for (Map.Entry<String, Object> k : n.getValue().entrySet()) set(n.getKey(), k.getKey(), k.getValue());
             D.log("broker: look " + describe());
@@ -58,6 +61,7 @@ final class DesktopLook {
         else if (ns.equals(GNOME) && key.equals("text-scaling-factor") && v instanceof Number) gnomeScale = ((Number) v).floatValue();
         else if (ns.equals(KDE) && key.equals("font") && v instanceof String) kdeScale = kdePoints((String) v) / KDE_DEFAULT_PT;
         else if (ns.equals(APPEARANCE) && key.equals("accent-color") && v instanceof Object[]) accent = argb((Object[]) v);
+        else if (ns.equals(GNOME_WM) && key.equals("button-layout") && v instanceof String) buttonLayout = (String) v;   // (new processes take it)
         return n0 != night || c0 != contrast || g0 != gnomeScale || k0 != kdeScale || !java.util.Objects.equals(a0, accent);
     }
 
@@ -93,6 +97,6 @@ final class DesktopLook {
     }
 
     private static String describe() {
-        return "night " + night + " contrast " + contrast + " accent " + (accent == null ? "none" : "#" + Integer.toHexString(accent)) + " fontScale " + (gnomeScale > 0 ? gnomeScale : kdeScale > 0 ? kdeScale : 1f);
+        return "night " + night + " contrast " + contrast + " accent " + (accent == null ? "none" : "#" + Integer.toHexString(accent)) + " fontScale " + (gnomeScale > 0 ? gnomeScale : kdeScale > 0 ? kdeScale : 1f) + (buttonLayout == null ? "" : " buttons " + buttonLayout);
     }
 }

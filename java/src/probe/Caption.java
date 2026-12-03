@@ -97,6 +97,7 @@ final class Caption {
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
         buttons();
         if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
+        order(WindowLayer.stringSetting("wegc_button_layout"));
         base = app;
         colors();
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
@@ -221,6 +222,38 @@ final class Caption {
     }
     private static int withAlpha(int c, int a) { return android.graphics.Color.argb(a, android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)); }
     private static int dimen(String name) { return res.getDimensionPixelSize(id("dimen", name)); }
+
+    /**
+     * 9d: the window buttons in the order the desktop gives out (GNOME button-layout through the Settings portal,
+     * "left:right", e.g. "appmenu:minimize,maximize,close"): minimize, maximize and close where it names them, left of the
+     * drag area or right of it, the ones it does not name gone, as the desktop's own title bars. The app chip and the
+     * Back button (A3) stay at the start; other names (appmenu, menu, icon, spacer) have no button here. None given:
+     * WMShell's order.
+     */
+    private void order(String layout) {
+        if (layout == null || layout.isEmpty()) return;
+        android.view.ViewGroup root = (android.view.ViewGroup) view;
+        View handle = view.findViewById(id("id", "caption_handle"));
+        java.util.Map<String, View> buttons = new java.util.LinkedHashMap<>();
+        buttons.put("minimize", view.findViewById(id("id", "minimize_window")));
+        buttons.put("maximize", view.findViewById(id("id", "maximize_button_view")));
+        buttons.put("close", view.findViewById(id("id", "close_window")));
+        for (View b : buttons.values()) if (b != null) { root.removeView(b); b.setVisibility(View.GONE); }
+        String[] sides = layout.split(":", -1);
+        StringBuilder shown = new StringBuilder();
+        for (int s = 0; s < Math.min(2, sides.length); s++) {
+            int at = s == 0 ? root.indexOfChild(handle) : root.getChildCount();
+            for (String n : sides[s].split(",")) {
+                View b = buttons.remove(n.trim());
+                if (b == null) continue;
+                b.setVisibility(View.VISIBLE);
+                root.addView(b, at++);
+                shown.append(s == 0 ? " left " : " right ").append(n.trim());
+            }
+        }
+        for (View b : buttons.values()) if (b != null) root.addView(b);   // gone, but there for the view model's ids
+        A3.log("WIN " + task.topId() + " header buttons from the desktop (" + layout + "):" + shown);
+    }
 
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
 

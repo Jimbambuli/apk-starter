@@ -74,6 +74,17 @@ final class WindowLayer {
         } catch (ReflectiveOperationException e) { return def; }   // no settings: not bound by a broker
     }
 
+    private static Method stringCoreSetting;
+    /** A string setting of the broker for this app (Am.coreSettings), null: none. */
+    static String stringSetting(String key) {
+        android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
+        if (at == null) return null;
+        try {
+            if (stringCoreSetting == null) { stringCoreSetting = android.app.ActivityThread.class.getDeclaredMethod("getStringCoreSetting", String.class, String.class); stringCoreSetting.setAccessible(true); }
+            return (String) stringCoreSetting.invoke(at, key, null);
+        } catch (ReflectiveOperationException e) { return null; }
+    }
+
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
         final int id; IBinder token; Wnd root;
