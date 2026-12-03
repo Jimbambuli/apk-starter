@@ -1256,7 +1256,7 @@ final class WindowLayer {
                 if (bit == 0) return;
                 boolean first = buttons == 0;
                 buttons |= bit;
-                if (first) { downTime = t; send(w, MotionEvent.ACTION_DOWN, wx, wy, buttons, 0, 0, t, t); }
+                if (first) { downTime = t; outside(w, wx, wy, t); send(w, MotionEvent.ACTION_DOWN, wx, wy, buttons, 0, 0, t, t); }
                 // as Android's CursorInputMapper: ACTION_BUTTON_PRESS after the down (probe b: Chromium needs BUTTON_*)
                 send(w, MotionEvent.ACTION_BUTTON_PRESS, wx, wy, buttons, bit, 0, downTime, t);
                 log("down", w, wx, wy, arg);
@@ -1418,7 +1418,7 @@ final class WindowLayer {
             for (Finger f : fingersOf(w)) if (f.down && !f.up) {
                 f.down = false; f.moved = false;
                 on.add(f);
-                if (on.size() == 1) touchDownTime.put(w, t);
+                if (on.size() == 1) { touchDownTime.put(w, t); outside(w, f.x, f.y, t); }
                 touchSend(w, on.size() == 1 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_POINTER_DOWN | (on.size() - 1) << MotionEvent.ACTION_POINTER_INDEX_SHIFT, on, t);
                 if (on.size() == 1) A3.log(String.format("INPUT touch down at %.0f,%.0f in %s", f.x, f.y, w.name()));
             }
@@ -1452,6 +1452,7 @@ final class WindowLayer {
         if (buttons != 0) return false;
         if (type == 3 && arg == BTN_LEFT) {
             finger = true; downTime = t;
+            outside(w, x, y, t);
             send(w, MotionEvent.ACTION_DOWN, x, y, 0, 0, 0, t, t);
             log("down", w, x, y, arg);
             return true;
@@ -1512,6 +1513,10 @@ final class WindowLayer {
         if (actionButton != 0) ev.setActionButton(actionButton);
         vri.dispatchInputEvent(ev);
     }
+
+    /** A down from the desktop on w at x, y (w's pixels): ACTION_OUTSIDE to the windows above it that watch outside touches, as
+     *  InputDispatcher (a popup without a grab, e.g. a non-modal ListPopupWindow, gets no popup_done for a click next to it). */
+    static void outside(Wnd w, float x, float y, long t) { BrokerInput.outside(w, x + w.frame.left, y + w.frame.top, t); }
 
     /** popup_done (click outside, grab broken): what InputDispatcher gives a popup for a touch outside it. */
     static void popupDone(int id) {

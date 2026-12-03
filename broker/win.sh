@@ -165,6 +165,7 @@ fi
 if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at run time, a dialog's window info, translucent over a maximized window
   S=translucent; G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt
   WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:66ccaa=>WINT click watch" "waitlog:as xdg_popup" "clickcolor:ccaa66=>WINT click in watch" "clickcolor:aa0000=>WINT click dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
     maximize:1 wait:2 "clickcolor:aa00aa=>WINT click over" wait:2 shot:over "clickcolor:663300=>WINT click end over" maximize:0 wait:2 \
     "clickcolor:339966=>WINT click glass" wait:2 "clickcolor:00ccff=>WINT click glass dialog" "waitlog:WINT info" "clickcolor:ff8800=>WINT click in dialog" \
     "clickcolor:cc3399=>WINT new intent Glass" wait:1 "clickcolor:9933cc=>WINT click glass icon" wait:1 \
@@ -173,9 +174,10 @@ if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at r
   chk "setTranslucent(true) of an opaque activity: true, again false (no change)" "grep -q 'WINT translucent true again false' $L"
   chk "... its window becomes a layer in the toplevel of the one below" "grep -qE 'WIN [0-9]+ now a layer in the toplevel [0-9]+ of the activity below' $L"
   chk "... which shows through (more of the one below's ground on the screen than before)" "awk '/^color 3366cc/ { p[++n] = \$3 } END { exit !(n == 2 && p[2] > p[1] + 3) }' $D"
-  chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 2 ]"
+  chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 3 ]"
   chk "window infos (WindowInfosListener): the dialog's frame without its shadow (surface insets)" "awk '/WINT dialog frame/ { f = \$NF } /WINT info / && f && \$NF == f { m = 1 } END { exit !m }' $L"
   chk "setTranslucent(false) again: true" "grep -q 'WINT opaque true' $L"
+  chk "a popup that is not focusable and watches outside touches: a click in it stays, a mouse click next to it gives ACTION_OUTSIDE (dismissed)" "grep -q 'WINT click in watch' $L && grep -q 'WINT watch dismissed' $L"
   chk "an activity of a process that ran already (no pid of its own start): SINGLE_TOP brings its window to the front" "grep -q 'WINT new intent Glass' $L && grep -q 'broker: startActivity .*Glass.* is there, new intent' $G/broker.log && grep -qE 'WIN [0-9]+ to the front' $L"
   chk "... setTaskDescription gives its window the icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
   if grep -qE 'configure [0-9]+x[0-9]+ states=[0-9]*[13579] ' $L; then
