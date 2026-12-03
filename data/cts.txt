@@ -40,6 +40,7 @@ CtsSensorTestCases android.hardware.sensor.cts/androidx.test.runner.AndroidJUnit
 CtsBinderPermissionTestService
 CtsContentUriTestApp
 CtsContentTestCases android.content.cts/androidx.test.runner.AndroidJUnitRunner android.content.cts.ContextTest:1200
+CtsResourcesTestCases android.content.cts/androidx.test.runner.AndroidJUnitRunner android.content.res.cts.ConfigurationTest android.content.res.cts.ResourcesTest android.content.res.cts.Resources_ThemeTest android.content.res.cts.AssetManagerTest android.content.om.cts.FabricatedOverlayTest android.content.om.cts.OverlayInfoTest
 CtsUnaffiliatedAccountAuthenticators
 CtsAccountManagerTestCases android.accounts.cts/androidx.test.runner.AndroidJUnitRunner android.accounts.cts.AccountManagerTest android.accounts.cts.AccountTest android.accounts.cts.AuthenticatorDescriptionTest
 CtsMultiUserTestCases android.multiuser.cts/androidx.test.runner.AndroidJUnitRunner android.multiuser.cts.UserManagerTest
