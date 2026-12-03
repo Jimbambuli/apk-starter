@@ -39,6 +39,11 @@ public class Main extends Activity {
         log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
         look();
         content();
+        // the header the desktop does not draw (W2): its height as the captionBar inset of the window
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
+            log("insets " + getClass().getSimpleName() + " caption " + in.getInsets(android.view.WindowInsets.Type.captionBar()).top);
+            return v.onApplyWindowInsets(in);
+        });
     }
     static boolean listening;
     void look() {   // the desktop's look (W5a): night mode, text size, contrast; changes in the process and of the contrast
