@@ -899,6 +899,13 @@ static void nSubPos(JNIEnv *env, jclass c, jint id, jint parentId, jint x, jint 
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
 }
+// the position only, applied with the parent's next commit (its next frame): a commit of the parent here, in the middle of
+// a resize, would show its old buffer with the new configure (our navigation bar at the bottom edge, A3)
+static void nSubPosNext(JNIEnv *env, jclass c, jint id, jint x, jint y) {
+    (void)env; (void)c; struct win *w = find_win(id);
+    if (!w || !w->sub) return;
+    wl_subsurface_set_position(w->sub, x, y);
+}
 static void nSubBelow(JNIEnv *env, jclass c, jint id, jint siblingId, jint parentId) {
     (void)env; (void)c; struct win *w = find_win(id), *s = find_win(siblingId), *p = find_win(parentId);
     if (!w || !w->sub || !s || !s->sub || !p) return;
@@ -1178,6 +1185,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nPopupMove", "(IIIII)V", (void *)nPopupMove},
         {"nSub", "(IIII)I", (void *)nSub},
         {"nSubPos", "(IIII)V", (void *)nSubPos},
+        {"nSubPosNext", "(III)V", (void *)nSubPosNext},
         {"nSolid", "(IIIIIII)I", (void *)nSolid},
         {"nDestroy", "(I)V", (void *)nDestroy},
         {"nStats", "()[I", (void *)nStats},

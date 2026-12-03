@@ -41,7 +41,8 @@ public class Main extends Activity {
         content();
         // the header the desktop does not draw (W2): its height as the captionBar inset of the window
         getWindow().getDecorView().setOnApplyWindowInsetsListener((v, in) -> {
-            log("insets " + getClass().getSimpleName() + " caption " + in.getInsets(android.view.WindowInsets.Type.captionBar()).top);
+            log("insets " + getClass().getSimpleName() + " caption " + in.getInsets(android.view.WindowInsets.Type.captionBar()).top
+                    + " nav " + in.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom);   // "+ navigation bar" (A3)
             return v.onApplyWindowInsets(in);
         });
     }
