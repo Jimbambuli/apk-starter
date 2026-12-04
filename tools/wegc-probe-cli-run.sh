@@ -1,5 +1,5 @@
 #!/bin/bash
-# build host: wegc-probe-cli.sh with a test game pad (the runtime's uinput.py, at most 60 s, private /dev/input dir).
+# wegc-probe-cli.sh with a test game pad (the runtime's uinput.py, at most 60 s, private /dev/input dir).
 # usage: wegc-probe-cli-run.sh TREE OUTDIR   (env WEGC_STARTER_APK)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); D=$O-pad
 [ -d $D ] && weg $D > /dev/null; mkdir -p $D/dev/input; mkfifo $D/ctl

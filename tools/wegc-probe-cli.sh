@@ -1,4 +1,4 @@
-# Weg C probe of the command line (sourced by the runtime's broker/pkg.sh, LANG=C.UTF-8; build host): a test game pad
+# Weg C probe of the command line (sourced by the runtime's broker/pkg.sh, LANG=C.UTF-8): a test game pad
 # (uinput, private /dev/input dir as the runtime's input.sh) is passed on by apk-starter to the broker; the command
 # line installs org.wegc.gamepad (one APK), the desktop entry starts it, the app sees the pad and a button; the
 # starter app (English) lists it; the command line uninstalls it.
