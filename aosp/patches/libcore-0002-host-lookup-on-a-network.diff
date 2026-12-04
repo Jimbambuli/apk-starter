@@ -1,0 +1,36 @@
+diff --git a/luni/src/main/native/Portability.h b/luni/src/main/native/Portability.h
+index 74ffbe1..2d33495 100644
+--- a/luni/src/main/native/Portability.h
++++ b/luni/src/main/native/Portability.h
+@@ -25,6 +25,7 @@
+ #if defined(__BIONIC__)
+ extern "C" int android_getaddrinfofornet(const char*, const char*, const struct addrinfo*, unsigned, unsigned, struct addrinfo**);
+ #else
++#include <dlfcn.h>
+ #include <stdio.h>
+ #include <string.h>
+ // Weg C: a numeric IPv4 address as bionic's getaddrinfo takes it (its inet_pton: four decimal parts of 0..255, leading
+@@ -55,7 +56,7 @@ static inline bool bionic_inet_pton4(const char* src, unsigned char* dst) {
+   return true;
+ }
+ static inline int android_getaddrinfofornet(const char* hostname, const char* servname,
+-    const struct addrinfo* hints, unsigned /*netid*/, unsigned /*mark*/, struct addrinfo** res) {
++    const struct addrinfo* hints, unsigned netid, unsigned /*mark*/, struct addrinfo** res) {
+   if (hostname != NULL && hints != NULL && (hints->ai_flags & AI_NUMERICHOST) && strchr(hostname, ':') == NULL) {
+     unsigned char a[4];
+     if (!bionic_inet_pton4(hostname, a)) return EAI_NONAME;
+@@ -63,6 +64,14 @@ static inline int android_getaddrinfofornet(const char* hostname, const char* se
+     snprintf(quad, sizeof(quad), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+     return getaddrinfo(quad, servname, hints, res);
+   }
++  // Weg C: a lookup on a network (Network.getAllByName, bindProcessToNetwork) by the netd client of the host runtime
++  // (libwegc_netd: that network's DNS servers); without it, the host's resolver
++  typedef int (*gai_net)(const char*, const char*, const struct addrinfo*, unsigned, struct addrinfo**);
++  // (loaded for a lookup on a network; without it loaded, no process or resolver network was chosen)
++  static gai_net net;
++  void* lib = net == NULL ? dlopen("libwegc_netd.so", netid != 0 ? RTLD_NOW : RTLD_NOW | RTLD_NOLOAD) : NULL;
++  if (lib != NULL) net = (gai_net)dlsym(lib, "wegc_getaddrinfofornet");
++  if (net != NULL) return net(hostname, servname, hints, netid, res);
+   return getaddrinfo(hostname, servname, hints, res);
+ }
+ #endif

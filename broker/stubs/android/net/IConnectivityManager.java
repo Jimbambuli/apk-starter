@@ -20,6 +20,9 @@ public interface IConnectivityManager extends android.os.IInterface {
     NetworkRequest listenForNetwork(NetworkCapabilities networkCapabilities, android.os.Messenger messenger, android.os.IBinder binder,
             int callbackFlags, String callingPackageName, String callingAttributionTag, int declaredMethodsFlag) throws android.os.RemoteException;
     void releaseNetworkRequest(NetworkRequest networkRequest) throws android.os.RemoteException;
+    android.os.IBinder startOrGetTestNetworkService() throws android.os.RemoteException;
+    android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable registerNetworkAgent(INetworkAgent na, NetworkInfo ni, LinkProperties lp,
+            NetworkCapabilities nc, NetworkScore score, android.net.connectivity.android.net.LocalNetworkConfig localNetworkConfig, NetworkAgentConfig config, int factorySerialNumber) throws android.os.RemoteException;
     boolean isDefaultNetworkActive() throws android.os.RemoteException;
     int getRestrictBackgroundStatusByCaller() throws android.os.RemoteException;
     long getEnabledConnectivityManagerFeatures() throws android.os.RemoteException;

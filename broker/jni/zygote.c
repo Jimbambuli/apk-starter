@@ -317,3 +317,21 @@ JNIEXPORT jint JNICALL Java_probe_Life_nLock(JNIEnv* env, jclass c, jstring path
     if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); fd = -1; }
     return fd;
 }
+
+// ---- test networks (probe.TestNetworks): a persistent TUN/TAP device the CTS setup made beforehand, owned by the broker's
+// uid; attaching to it (TUNSETIFF with its name) needs no CAP_NET_ADMIN, creating one would. -errno on failure.
+#include <linux/if.h>
+#include <linux/if_tun.h>
+#include <sys/ioctl.h>
+JNIEXPORT jint JNICALL Java_probe_TestNetworks_nAttach(JNIEnv* env, jclass c, jstring name, jboolean tun) {
+    struct ifreq r;
+    memset(&r, 0, sizeof r);
+    const char* n = (*env)->GetStringUTFChars(env, name, NULL);
+    snprintf(r.ifr_name, IFNAMSIZ, "%s", n);
+    (*env)->ReleaseStringUTFChars(env, name, n);
+    r.ifr_flags = (tun ? IFF_TUN : IFF_TAP) | IFF_NO_PI;
+    int32_t fd = open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    if (ioctl(fd, TUNSETIFF, &r) != 0) { int32_t e = errno; close(fd); return -e; }
+    return fd;
+}
