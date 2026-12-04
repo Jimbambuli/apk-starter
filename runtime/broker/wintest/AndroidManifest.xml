@@ -16,4 +16,5 @@
         <activity android:name="org.wegc.win.StepC" />
         <activity android:name="org.wegc.win.Glass" />
     </application>
+    <instrumentation android:name="org.wegc.win.Nodes" android:targetPackage="org.wegc.win" />
 </manifest>
