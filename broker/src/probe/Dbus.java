@@ -46,8 +46,13 @@ final class Dbus {
         return new Dbus(nConnect(system));
     }
     void close() {
-        for (int id : mine) { HANDLERS.remove(id); SUBS.remove(id); }
+        for (int id : mine) { HANDLERS.remove(id); SUBS.remove(id); SUBTREES.remove(id); }
         nClose(c);
+    }
+    /** A connection to the bus at an address (AT-SPI's own bus). */
+    static synchronized Dbus open(String address) throws Error {
+        if (!loaded) { System.loadLibrary("wegc_dbus"); loaded = true; }
+        return new Dbus(nConnectAddress(address));
     }
     static Dbus system() throws Error { return open(true); }
     static Dbus session() throws Error { return open(false); }
@@ -98,13 +103,25 @@ final class Dbus {
         SUBS.put(id, nExport(c, id, path, xml));
         return id;
     }
+    /** All objects below path, with the interfaces of xml; the handler gets each call with its object's path. */
+    int exportSubtree(String path, String xml, Method h) throws Error {
+        int id = ids.incrementAndGet();
+        mine.add(id);
+        HANDLERS.put(id, h);
+        SUBTREES.put(id, nExportSubtree(c, id, path, xml));
+        return id;
+    }
+    static final Map<Integer, Integer> SUBTREES = new ConcurrentHashMap<>();
     void unexport(int id) {
+        Integer t = SUBTREES.remove(id);
+        if (t != null) nUnexportSubtree(c, t);
         Integer r = SUBS.remove(id);
         if (r != null) nUnexport(c, r);
         HANDLERS.remove(id);
         mine.remove(id);
     }
     void emit(String path, String itf, String member, String sig, Object... args) { nEmit(c, path, itf, member, sig, args); }
+    String uniqueName() { return nUniqueName(c); }
     /** RequestName; true if this connection owns it now. */
     boolean own(String name) throws Error {
         return ((Number) call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", name, 4 /* DO_NOT_QUEUE */)[0]).intValue() == 1;
@@ -138,6 +155,10 @@ final class Dbus {
     }
 
     static native long nConnect(boolean system) throws Error;
+    static native long nConnectAddress(String address) throws Error;
+    static native int nExportSubtree(long c, int id, String path, String xml) throws Error;
+    static native void nUnexportSubtree(long c, int reg);
+    static native String nUniqueName(long c);
     static native void nClose(long c);
     static native Object nCall(long c, String dest, String path, String itf, String method, String sig, Object[] args, int timeout) throws Error;
     static native int nSubscribe(long c, int id, String sender, String path, String itf, String member);

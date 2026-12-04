@@ -8,6 +8,7 @@ import android.os.Parcel;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 import android.view.IWindow;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityWindowAttributes;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -21,7 +22,8 @@ import java.util.Map;
 /**
  * AccessibilityManagerService ("accessibility") as far as a test's UiAutomation uses it (its UiAutomationManager and
  * AccessibilityWindowManager): accessibility is on while a UiAutomation is connected with accessibility (no
- * FLAG_DONT_USE_ACCESSIBILITY), as there (AccessibilityUserState.getClientStateLocked); the app windows then register
+ * FLAG_DONT_USE_ACCESSIBILITY), as there (AccessibilityUserState.getClientStateLocked), or while the desktop's assistive
+ * technology listens (Atspi, in the place of a bound accessibility service); the app windows then register
  * their interaction connections (ViewRootImpl.ensureConnection) and the UiAutomation's window and node queries
  * (Instrument.A11y) go to them. No accessibility services are installed or enabled (as on a device without any), no
  * magnification, no shortcuts.
@@ -46,8 +48,8 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     private final RemoteCallbackList<IAccessibilityManagerClient> clients = new RemoteCallbackList<>();
     private Instrument.A11y ui;   // the UiAutomation with accessibility; null: accessibility off
 
-    private synchronized int state() { return ui != null ? AccessibilityManager.STATE_FLAG_ACCESSIBILITY_ENABLED : 0; }
-    private synchronized int eventTypes() { return ui != null ? ui.getServiceInfo().eventTypes : 0; }
+    private synchronized int state() { return ui != null || Atspi.listening() ? AccessibilityManager.STATE_FLAG_ACCESSIBILITY_ENABLED : 0; }
+    private synchronized int eventTypes() { return (ui != null ? ui.getServiceInfo().eventTypes : 0) | (Atspi.listening() ? AccessibilityEvent.TYPES_ALL_MASK : 0); }
 
     /**
      * UiAutomationManager.registerUiTestAutomationServiceLocked, called by the shell's UiAutomationConnection (Instrument.Ui)
@@ -86,6 +88,7 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     }
 
     public long addClient(IAccessibilityManagerClient c, int userId) {
+        Atspi.start();   // the desktop's assistive technology (AT-SPI), from the first client on
         clients.register(c);
         return ((long) state() << 32) | (eventTypes() & 0xffffffffL);   // IntPair.of(state, relevant event types)
     }
@@ -107,21 +110,23 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         Instrument.A11y a;
         synchronized (this) { a = ui; }
         if (a != null) a.event(e);
+        Atspi.event(e);
     }
 
     public int addAccessibilityInteractionConnection(IWindow window, IBinder leash, IAccessibilityInteractionConnection c, String pkg, int userId) {
         IBinder w = window.asBinder();
         synchronized (this) {
             Conn n = new Conn(nextId++, Binder.getCallingUid(), w, c, pkg);
-            try { w.linkToDeath(() -> { synchronized (this) { conns.remove(w); } }, 0); }
+            try { w.linkToDeath(() -> { synchronized (this) { conns.remove(w); } Atspi.gone(n); }, 0); }
             catch (RemoteException e) { return AccessibilityWindowInfo.UNDEFINED_WINDOW_ID; }
             conns.put(w, n);
+            Atspi.window(n);
             return n.id;
         }
     }
     public synchronized void removeAccessibilityInteractionConnection(IWindow window) {
         Conn n = conns.get(window.asBinder());
-        if (n != null && n.uid == Binder.getCallingUid()) conns.remove(window.asBinder());
+        if (n != null && n.uid == Binder.getCallingUid()) { conns.remove(window.asBinder()); Atspi.gone(n); }
     }
     public synchronized void setAccessibilityWindowAttributes(int displayId, int windowId, int userId, AccessibilityWindowAttributes a) {
         for (Conn n : conns.values()) if (n.id == windowId && n.uid == Binder.getCallingUid()) n.title = a.getWindowTitle();
