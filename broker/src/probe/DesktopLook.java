@@ -42,7 +42,7 @@ final class DesktopLook {
             bus = Dbus.session();
             bus.subscribe(Portal.NAME, Portal.PATH, SETTINGS, "SettingChanged", (p, i, m, a) -> changed((String) a[0], (String) a[1], a[2]));
             Map<String, Map<String, Object>> all = (Map<String, Map<String, Object>>) bus.call(Portal.NAME, Portal.PATH, SETTINGS, "ReadAll", "as",
-                    List.of(APPEARANCE, GNOME, KDE, GNOME_WM))[0];
+                    List.of(APPEARANCE, GNOME, "org.kde.kdeglobals.*", GNOME_WM))[0];   // all of KDE's groups: the header's look (HeaderLook)
             for (Map.Entry<String, Map<String, Object>> n : all.entrySet())
                 for (Map.Entry<String, Object> k : n.getValue().entrySet()) set(n.getKey(), k.getKey(), k.getValue());
             D.log("broker: look " + describe());
@@ -54,7 +54,17 @@ final class DesktopLook {
     }
 
     /** One key; true if it changed a value used here. */
+    private static final Map<String, Map<String, Object>> ALL = new java.util.TreeMap<>();
+    /** What the portal gave out of the namespaces read, by namespace and key (a copy). */
+    static synchronized Map<String, Map<String, Object>> all() {
+        ensure();
+        Map<String, Map<String, Object>> c = new java.util.TreeMap<>();
+        for (Map.Entry<String, Map<String, Object>> n : ALL.entrySet()) c.put(n.getKey(), new java.util.TreeMap<>(n.getValue()));
+        return c;
+    }
+
     private static boolean set(String ns, String key, Object v) {
+        ALL.computeIfAbsent(ns, n -> new java.util.TreeMap<>()).put(key, v);
         boolean n0 = night; float c0 = contrast, g0 = gnomeScale, k0 = kdeScale; Integer a0 = accent;
         if (ns.equals(APPEARANCE) && key.equals("color-scheme") && v instanceof Number) night = ((Number) v).intValue() == 1;
         else if (ns.equals(APPEARANCE) && key.equals("contrast") && v instanceof Number) contrast = ((Number) v).intValue() == 1 ? 1f : 0f;

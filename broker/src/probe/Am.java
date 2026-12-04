@@ -230,6 +230,7 @@ final class Am {
         d.putInt("wegc_bar", bar == null || bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);   // none chosen: with Back, as 0.9.5
         String buttons = DesktopLook.buttonLayout();   // the order of our header's window buttons (9d)
         if (buttons != null) d.putString("wegc_button_layout", buttons);
+        HeaderLook.put(d);   // "with Back" in the desktop's style (W2b); nothing given: WMShell's header
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
     }
