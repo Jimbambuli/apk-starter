@@ -343,18 +343,20 @@ class Caption {
     }
     private static float[] deskMetrics;
     /**
-     * Height, button size and spacing in logical px. GNOME: GTK 4's Adwaita header bar (the broker's height, buttons 24 px,
-     * 6 px apart). KDE: KWin's title bar with the Breeze decoration as Breeze's Decoration::bordersFor() and KDecoration's
-     * settings compute it (also 0.9.5's ATL, system_theme.c kwin_title_bar): the grid unit is the ink height of "M" in the
-     * title font (made even), the small spacing a quarter of it (at least 2), a button two grid units (breezerc's default
-     * size), the bar max(font height, button) + 4 small spacings, the buttons 2 small spacings apart.
+     * Height, window button size, spacing between buttons and the distance of the outer buttons from the window's edges, in
+     * logical px. GNOME: libadwaita's header bar (its style sheet, 1.10: 47 px, window buttons 34 px with the 24 px circle,
+     * 3 px apart, 7 px from the edges; measured the same on a libadwaita window, W2c). KDE: KWin's title bar with the Breeze
+     * decoration as Breeze's Decoration::bordersFor() and KDecoration's settings compute it (also 0.9.5's ATL, system_theme.c
+     * kwin_title_bar): the grid unit is the ink height of "M" in the title font (made even), the small spacing a quarter of
+     * it (at least 2), a button two grid units (breezerc's default size), the bar max(font height, button) + 4 small spacings,
+     * the buttons 2 small spacings apart; from the edges 2 small spacings + 1 (measured on KCalc at Noto Sans 10: 5 px).
      */
     static float[] deskMetrics() {
         if (deskMetrics == null) {
             android.graphics.Paint p = new android.graphics.Paint();
             p.setTypeface(deskFont()); p.setTextSize(deskPx);
             int fixed = WindowLayer.setting("wegc_look_h", 0);
-            if (fixed > 0) deskMetrics = new float[] {fixed, 24, 6};
+            if (fixed > 0) deskMetrics = new float[] {fixed, 34, 3, 7};
             else {
                 android.graphics.Path path = new android.graphics.Path();
                 p.getTextPath("M", 0, 1, 0, 0, path);
@@ -365,7 +367,7 @@ class Caption {
                 int small = Math.max(2, grid / 4);
                 android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
                 int font = Math.round(-fm.ascent) + Math.round(fm.descent), button = grid * 2;
-                deskMetrics = new float[] {Math.max(font, button) + 4 * small, button, 2 * small};
+                deskMetrics = new float[] {Math.max(font, button) + 4 * small, button, 2 * small, 2 * small + 1};
             }
         }
         return deskMetrics;
@@ -378,10 +380,10 @@ class Caption {
     private View deskHeader(Context ctx, CharSequence label) {
         float s = task.scale120 / 120f;
         float[] m = deskMetrics();
-        int b = Math.round(m[1] * s), sp = Math.round(m[2] * s);
+        int b = Math.round(m[1] * s), sp = Math.round(m[2] * s), edge = Math.round(m[3] * s);
         android.widget.FrameLayout root = new android.widget.FrameLayout(ctx);
         android.widget.LinearLayout start = new android.widget.LinearLayout(ctx), end = new android.widget.LinearLayout(ctx);
-        for (android.widget.LinearLayout l : new android.widget.LinearLayout[] {start, end}) { l.setGravity(android.view.Gravity.CENTER_VERTICAL); l.setPadding(sp / 2, 0, sp / 2, 0); }
+        for (android.widget.LinearLayout l : new android.widget.LinearLayout[] {start, end}) { l.setGravity(android.view.Gravity.CENTER_VERTICAL); l.setPadding(edge, 0, edge, 0); }
         a11yName = label.toString();
         boolean back = WindowLayer.setting("wegc_bar", 0) == 1;
         if (back) deskButton(ctx, start, "go-previous", Math.round(WindowLayer.setting("wegc_look_back", Math.round(m[1])) * s), sp, res.getString(id("string", "back_button_text")),
@@ -409,7 +411,12 @@ class Caption {
         deskTitle.setTypeface(deskFont());
         deskTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, deskPx * s);
         deskTitle.setGravity(android.view.Gravity.CENTER);
-        int side = Math.max(start.getChildCount(), end.getChildCount()) * (b + sp) + sp;   // the title stays clear of the buttons
+        int side = edge;   // the title stays clear of the buttons
+        for (android.widget.LinearLayout l : new android.widget.LinearLayout[] {start, end}) {
+            int w = edge;
+            for (int i = 0; i < l.getChildCount(); i++) w += l.getChildAt(i).getLayoutParams().width + (i > 0 ? sp : 0);
+            side = Math.max(side, w + sp);
+        }
         android.widget.FrameLayout.LayoutParams tl = new android.widget.FrameLayout.LayoutParams(-1, -1);
         tl.leftMargin = tl.rightMargin = side;
         root.addView(deskTitle, tl);
@@ -435,7 +442,7 @@ class Caption {
         int pad = Math.max(0, (size - Math.round(16 * task.scale120 / 120f)) / 2);   // a 16 px icon, as GTK and KWin draw them
         b.setPadding(pad, pad, pad, pad);
         android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(size, size);
-        lp.leftMargin = lp.rightMargin = spacing / 2;
+        if (into.getChildCount() > 0) lp.leftMargin = spacing;
         b.setContentDescription(description);
         b.setOnClickListener(click);
         b.setFocusable(false);   // the pointer's, as KWin's buttons (else Back took the keyboard focus with the window: a focus box)
@@ -460,28 +467,94 @@ class Caption {
         int bgb = focused ? WindowLayer.setting("wegc_look_bgb", bg) : bg, line = WindowLayer.setting("wegc_look_line", 0);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] {bg, bgb});
+        float rr = deskRadius() * task.scale120 / 120f;   // the window's round top corners (W2c)
+        float[] radii = {rr, rr, rr, rr, 0, 0, 0, 0};
+        g.setCornerRadii(radii);
         if (line == 0) view.setBackground(g);
         else {   // GTK's header bar: a 1 px line below
-            android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
-                    new android.graphics.drawable.ColorDrawable(line), g});
+            android.graphics.drawable.GradientDrawable ld = new android.graphics.drawable.GradientDrawable();
+            ld.setColor(line); ld.setCornerRadii(radii);
+            android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {ld, g});
             l.setLayerInset(1, 0, 0, 0, Math.max(1, Math.round(task.scale120 / 120f)));
             view.setBackground(l);
         }
+        deskCorners();
         deskTitle.setTextColor(fg);
-        boolean round = "gnome".equals(WindowLayer.stringSetting("wegc_look"));
-        int frame = WindowLayer.setting("wegc_look_frame", 0), fill = WindowLayer.setting("wegc_look_button", 0);
+        boolean kde = "kde".equals(WindowLayer.stringSetting("wegc_look"));
+        int[][] hotStates = {{android.R.attr.state_pressed}, {android.R.attr.state_hovered}, {}};
+        int px1 = Math.max(1, Math.round(task.scale120 / 120f));
         for (java.util.Map.Entry<String, android.widget.ImageButton> e : deskButtons.entrySet()) {
             android.widget.ImageButton b = e.getValue();
+            boolean back = e.getKey().equals("go-previous");
+            android.graphics.drawable.GradientDrawable o = new android.graphics.drawable.GradientDrawable();
+            if (kde) {   // KWin's Breeze buttons (measured on KCalc, W2c): hovered a circle 2 px smaller than the button in the
+                // title color, the symbol in the bar's color; close: the circle #ff98a2 (light and dark the same); Back alike
+                int hot = e.getKey().equals("window-close") ? 0xffff98a2 : fg | 0xff000000;
+                o.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                o.setColor(new android.content.res.ColorStateList(hotStates, new int[] {hot, hot, 0}));
+                b.setBackground(new android.graphics.drawable.InsetDrawable(o, px1));
+                b.setImageTintList(new android.content.res.ColorStateList(hotStates, new int[] {bg, bg, fg}));
+                continue;
+            }
+            // libadwaita (its style sheet, measured on a libadwaita window, W2c): a window button is a 24 px circle of the
+            // text color at 10 %, 15 % hovered, 30 % pressed; Back a flat button (32 px, corners 6 px), 7 % hovered (measured),
+            // 16 % pressed (not measured). The symbols in the text color.
             b.setImageTintList(android.content.res.ColorStateList.valueOf(fg));
-            int r = b.getLayoutParams().height / (round ? 2 : 6);   // Adwaita's round title buttons; a flat back button as 0.9.5's under KWin
-            if (frame != 0 && e.getKey().equals("go-previous")) {   // 0.9.5 under GNOME: Back is a framed GTK button
-                android.graphics.drawable.GradientDrawable f = new android.graphics.drawable.GradientDrawable();
-                f.setColor(fill); f.setStroke(Math.max(1, Math.round(task.scale120 / 120f)), frame); f.setCornerRadius(5 * task.scale120 / 120f);
-                b.setBackground(f);
-            } else b.setBackground(background(fg | 0xff000000, r, 0, 0, 0, 0));
+            int a = fg >>> 24;
+            if (back) {
+                o.setCornerRadius(6 * task.scale120 / 120f);
+                o.setColor(new android.content.res.ColorStateList(hotStates, new int[] {withAlpha(fg, a * 16 / 100), withAlpha(fg, a * 7 / 100), 0}));
+                b.setBackground(o);
+            } else {
+                o.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                o.setColor(new android.content.res.ColorStateList(hotStates, new int[] {withAlpha(fg, a * 30 / 100), withAlpha(fg, a * 15 / 100), withAlpha(fg, a * 10 / 100)}));
+                b.setBackground(new android.graphics.drawable.InsetDrawable(o, Math.round((b.getLayoutParams().height - 24 * task.scale120 / 120f) / 2)));
+            }
         }
         String key = String.format("desktop %s, %s background #%08x foreground #%08x", WindowLayer.stringSetting("wegc_look"), focused ? "focused" : "unfocused", bg, fg);
         if (!key.equals(shownColors)) { shownColors = key; A3.log("WIN " + task.topId() + " header colors " + key); }
+    }
+
+    /**
+     * W2c: the desktop's window frame for our own header: shadow, round corners and the band to resize from, as the desktop's
+     * own programs have them (HeaderLook: libadwaita's window.csd, KWin's Breeze). Drawn by the window layer (Win.nFrame)
+     * below the toplevel; "radius, band, 2 x 3 shadows, 2 outline colors" in logical px, none where the desktop gives none.
+     */
+    static int[] deskFrame() {
+        String v = desk() ? WindowLayer.stringSetting("wegc_look_window") : null;
+        if (v == null) return null;
+        String[] p = v.split(",");
+        if (p.length != 28) return null;
+        int[] spec = new int[28];
+        for (int i = 0; i < 28; i++) spec[i] = (int) Long.parseLong(p[i].trim());
+        return spec;
+    }
+    /** The corner radius now: none maximized, fullscreen or tiled (as GTK's and KWin's windows). */
+    private int deskRadius() {
+        int[] f = deskFrame();
+        return f == null || (task.states & (1 | 2 | 32)) != 0 ? 0 : f[0];
+    }
+
+    /**
+     * W2c: the app's window with the desktop's round corners below the header too: its surface with alpha (format
+     * TRANSLUCENT; nothing composes our windows that could cut the corners off, as SurfaceFlinger's corner radius does for
+     * WMShell's freeform tasks) and its view tree clipped to that round outline. Square again maximized, fullscreen, tiled.
+     */
+    private void deskCorners() {
+        WindowLayer.Wnd r = task.top().root;
+        View decor = r != null && r.vri != null ? r.vri.getView() : null;
+        if (decor == null || deskFrame() == null) return;
+        float radius = deskRadius() * task.scale120 / 120f;
+        LayoutParams lp = decor.getLayoutParams() instanceof LayoutParams ? (LayoutParams) decor.getLayoutParams() : null;
+        if (radius > 0 && lp != null && lp.format != PixelFormat.TRANSLUCENT) {
+            lp.format = PixelFormat.TRANSLUCENT;
+            android.view.WindowManagerGlobal.getInstance().updateViewLayout(decor, lp);
+            A3.log("WIN " + task.topId() + " window with alpha for the round corners (" + Math.round(radius) + " px)");
+        }
+        decor.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius); }
+        });
+        decor.setClipToOutline(radius > 0);
     }
 
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
@@ -530,7 +603,11 @@ class Caption {
         android.view.ViewRootImpl v = view.getViewRootImpl();
         SurfaceControl sc = v != null ? v.getSurfaceControl() : null;
         if (top == 0 || sc == null || !sc.isValid()) return false;
-        if (!created) { Win.nSub(id, top, 0, y()); created = true; bySurface.put(id, this); }
+        if (!created) {
+            Win.nSub(id, top, 0, y()); created = true; bySurface.put(id, this);
+            int[] f = deskFrame();
+            if (f != null) { Win.nFrame(top, f); A3.log("WIN " + top + " frame of the desktop's style: radius " + f[0] + ", band " + f[1] + ", shadows " + java.util.Arrays.toString(f).replaceFirst("^\\[\\d+, \\d+, ", "[")); }
+        }
         new SurfaceControl.Transaction().setTrustedOverlay(sc, true).apply();   // as WindowDecoration's decor container: a trusted overlay
         bound = Gpu.bind(sc, id, task.scale120);
         if (bound) shown(top);
@@ -552,6 +629,7 @@ class Caption {
         if (host != null) host.release();
         host = null; view = null;
         if (bound) Gpu.nUnbind(id);
+        if (created && deskFrame() != null && task.topId() != 0) Win.nFrame(task.topId(), null);
         if (created) { Win.nDestroy(id); bySurface.remove(id); }
         bound = created = false;
     }

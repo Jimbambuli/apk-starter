@@ -710,6 +710,9 @@ final class Services {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public boolean hasDeviceOwner() { return false; }
+        public android.content.ComponentName getDeviceOwnerComponent(boolean callingUserOnly) { return null; }   // DevicePolicyManager.isDeviceOwnerApp: none
+        public android.content.ComponentName getDeviceOwnerComponentOnUser(int userId) { return null; }
+        public android.content.ComponentName getRestrictionsProvider(int userHandle) { return null; }   // set by a profile owner: none
         /** DevicePolicyManagerService without an admin (no FEATURE_DEVICE_ADMIN): null, no account type is managed */
         public String[] getAccountTypesWithManagementDisabledAsUser(int userId, String callerPackageName, boolean parent) { return null; }
         public int getPermissionPolicy(android.content.ComponentName admin) { return android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT; }

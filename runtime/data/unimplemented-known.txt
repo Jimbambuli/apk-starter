@@ -9,11 +9,9 @@ IServiceManager.getServiceDebugInfo
 IServiceManager.getDeclaredInstances
 IServiceManager.getConnectionInfo
 
-[not built: start info of apps (ApplicationStartInfo), the system's own grant check without non-system grants, an
- activity's local relaunch, the velocity tracker strategy of the broker's own input service (apps ask their local one)]
-IActivityManager.reportStartInfoViewTimestamps
+[not built: the system's own grant check without non-system grants, the velocity tracker strategy of the broker's own
+ input service (apps ask their local one)]
 IUriGrantsManager.checkGrantUriPermission_ignoreNonSystem
-IActivityClientController.activityLocalRelaunch
 IInputManager.getVelocityTrackerStrategy
 
 [test networks (TestNetworkManager, TAP interfaces) are not there]

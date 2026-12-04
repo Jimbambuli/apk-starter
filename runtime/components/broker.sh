@@ -35,7 +35,10 @@ build() {
   $JDK/bin/javac --release 17 -nowarn -cp $S/framework-classes.jar:$EPA:$S/android.jar -d $W/mcls $MONET   # its switch expressions: 17
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$CONNT:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$TELJ:$W/mcls:$S/android.jar -d $W/cls \
     $(find $R/broker/stubs -name '*.java') $(find $R/broker/src -name '*.java')
-  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W $(find $W/cls/probe $W/cls/com/android/server $W/mcls -name '*.class')
+  # stubs of services.jar's classes (com/android/server) stay out of the dex as well: services.jar has them
+  local STUBS="$(cd $R/broker/stubs && find com -name '*.java' | sed 's#\.java$##')"
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W \
+    $(find $W/cls/probe $W/cls/com/android/server $W/mcls -name '*.class' | grep -vE "^$W/cls/($(echo $STUBS | tr ' ' '|'))(\\$.*)?\.class$")
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
@@ -60,6 +63,8 @@ build() {
   cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c $R/broker/jni/wegcpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (wegcpath.c)
   cc -O2 -Wall -shared -fPIC -I$JDK/include -I$JDK/include/linux -o $OUT/libdrmframework_jni.so $R/broker/jni/drm_jni.c   # DrmManagerClient: a device without DRM plug-ins
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libandroid_servers.so $R/broker/jni/servers_jni.c   # natives of the services.jar services in the broker
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libvintf_jni.so $R/broker/jni/vintf_jni.c   # VintfRuntimeInfo: the running kernel
   # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio
   # protocol: PipeWire), MediaPlayer (with FFmpeg)
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
@@ -330,7 +335,7 @@ build() {
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
   mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   cp -r $R/broker/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
   weg $W > /dev/null

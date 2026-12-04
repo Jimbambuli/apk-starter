@@ -42,10 +42,10 @@ final class Instrument {
         return null;
     }
     static boolean start(ComponentName c, Bundle args, IInstrumentationWatcher w, android.app.IUiAutomationConnection ui) {
-        if (UserHandle.getAppId(Binder.getCallingUid()) != Process.SHELL_UID) throw new SecurityException("startInstrumentation: shell only");
-        InstrumentationInfo ii = info(c, 0);
+        InstrumentationInfo ii = info(c, 0);   // as AMS.startInstrumentation: an unknown one fails for any caller
         Pm.Pkg k = ii != null ? Broker.pm.byName.get(ii.targetPackage) : null;
         if (k == null) { report(w, c, "Unable to find instrumentation " + (ii == null ? "info" : "target package") + " for: " + c); return false; }
+        if (UserHandle.getAppId(Binder.getCallingUid()) != Process.SHELL_UID) throw new SecurityException("startInstrumentation: shell only");
         boolean other = !k.name.equals(c.getPackageName());
         if (other && Broker.pm.checkSignatures(k.name, c.getPackageName(), 0) < 0)
             throw new SecurityException("Permission Denial: starting instrumentation " + c + " not allowed because package " + c.getPackageName()
@@ -61,6 +61,7 @@ final class Instrument {
         finally { Binder.restoreCallingIdentity(id); }
     }
     private static void report(IInstrumentationWatcher w, ComponentName c, String error) {
+        if (w == null) return;   // an app's own call (Context.startInstrumentation) has no watcher
         Bundle b = new Bundle();
         b.putString("id", "ActivityManagerService");
         b.putString("Error", error);

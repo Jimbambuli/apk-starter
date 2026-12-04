@@ -22,6 +22,7 @@ final class HostNetwork {
         String transport, path, iface, gateway4, gateway6;
         boolean internet, validated, portal, metered, dflt;
         int mtu;
+        long metric = Long.MAX_VALUE;   // of its default route (netlink); the order of the networks that are not the default
         final List<String[]> addrs = new ArrayList<>();   // {address, prefix}
         final List<String> dns = new ArrayList<>(), domains = new ArrayList<>();
         boolean same(State o) { return o != null && String.valueOf(transport).equals(String.valueOf(o.transport)) && String.valueOf(path).equals(String.valueOf(o.path)); }
@@ -177,10 +178,25 @@ final class HostNetwork {
         return best;
     }
 
+    /** The interface the kernel routes an unbound socket to the internet through, rules included (a VPN that routes
+     *  everything in a table of its own, as wg-quick does), or null: a connected UDP socket's source address (no packet
+     *  is sent). */
+    static String routed(String probe) {
+        try (java.net.DatagramSocket d = new java.net.DatagramSocket(0, java.net.InetAddress.getByName(probe.contains(":") ? "::" : "0.0.0.0"))) {
+            d.connect(java.net.InetAddress.getByName(probe), 53);
+            java.net.InetAddress a = d.getLocalAddress();
+            if (a == null || a.isAnyLocalAddress()) return null;
+            java.net.NetworkInterface ni = java.net.NetworkInterface.getByInetAddress(a);
+            return ni == null || ni.isLoopback() ? null : ni.getName();
+        } catch (Exception e) { return null; }
+    }
+
     static List<State> readKernel() {
         List<State> r = new ArrayList<>();
         Map<String, String[]> r4 = defaultRoutes(false), r6 = defaultRoutes(true);
-        String def = lowest(r4);
+        String def = routed("198.18.0.1");   // benchmark addresses (RFC 2544, RFC 5180): no network has them, the default route takes them
+        if (def == null) def = routed("2001:2::1");
+        if (def == null) def = lowest(r4);
         if (def == null) def = lowest(r6);
         java.util.Enumeration<java.net.NetworkInterface> all;
         try { all = java.net.NetworkInterface.getNetworkInterfaces(); }
@@ -209,16 +225,22 @@ final class HostNetwork {
             try { for (String l : java.nio.file.Files.readAllLines(new java.io.File(sys, "uevent").toPath())) if (l.startsWith("DEVTYPE=")) devtype = l.substring(8); }
             catch (Exception e) {}
             s.transport = new java.io.File(sys, "wireless").exists() || devtype.equals("wlan") ? "wifi" : devtype.equals("wwan") ? "cellular"
-                    : devtype.equals("wireguard") || name.startsWith("tun") || name.startsWith("wg") ? "vpn" : "ethernet";
+                    : devtype.equals("wireguard") || tun(sys) || name.startsWith("tun") || name.startsWith("wg") ? "vpn" : "ethernet";
             if (r4.containsKey(name)) s.gateway4 = r4.get(name)[0];
             if (r6.containsKey(name)) s.gateway6 = r6.get(name)[0];
-            s.internet = s.validated = r4.containsKey(name) || r6.containsKey(name);
+            s.internet = s.validated = r4.containsKey(name) || r6.containsKey(name) || name.equals(def);
+            for (Map<String, String[]> m : List.of(r4, r6)) if (m.containsKey(name)) s.metric = Math.min(s.metric, Long.parseLong(m.get(name)[1]));
             s.dflt = name.equals(def);
             if (s.dflt) resolvConf(s);
             r.add(s);
         }
-        r.sort((a, b) -> a.dflt != b.dflt ? (a.dflt ? -1 : 1) : a.iface.compareTo(b.iface));
+        r.sort((a, b) -> a.dflt != b.dflt ? (a.dflt ? -1 : 1) : a.metric != b.metric ? Long.compare(a.metric, b.metric) : a.iface.compareTo(b.iface));
         return r;
+    }
+    /** A TUN device (layer 3: what VPN programs make; tun_flags IFF_TUN), not a TAP device (an Ethernet of its own). */
+    static boolean tun(java.io.File sys) {
+        try { return (Integer.decode(java.nio.file.Files.readString(new java.io.File(sys, "tun_flags").toPath()).trim()) & 0x0001) != 0; }
+        catch (Exception e) { return false; }
     }
     static void resolvConf(State s) {
         try {

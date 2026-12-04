@@ -192,6 +192,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             names.put(k.name, k); uids.put(k.uid, k);
         }
         byName = names; byUid = uids;
+        regrant();   // permissions apps define: their definers are all known now
         staticOverlays();
     }
 
@@ -274,12 +275,22 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         changed(k.name);
         u.put(k.uid, k);
         byName = n; byUid = u;
+        if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
+    }
+    /** The install-time grants of every package again (restorePermissionState of all packages), as permission definitions changed */
+    void regrant() {
+        for (Pkg o : byName.values()) {
+            Set<String> g = new HashSet<>();
+            for (String r : o.p.requestedPermissions) if (grantedAtInstall(o, r, o.runtime)) g.add(r);
+            o.granted.retainAll(g); o.granted.addAll(g);
+        }
     }
     synchronized void unpublish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
         n.remove(k.name); u.remove(k.uid);
         changed(k.name);
         byName = n; byUid = u;
+        if (!k.p.permissions.isEmpty()) regrant();   // its definitions are gone, and the grants of them
     }
 
     /**
@@ -423,7 +434,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     boolean grantedAtInstall(Pkg k, String perm, Map<String, Boolean> runtime) {
         Integer level = platform.get(perm);
         if (level == null) for (PackageParser.Permission own : k.p.permissions) if (own.info.name.equals(perm)) return true;
-        if (level == null) return false;
+        if (level == null) {   // a permission another app defines (PermissionManagerServiceImpl: its definition counts as the platform's)
+            Pkg owner = null; PackageParser.Permission def = null;
+            for (Pkg o : byName.values()) for (PackageParser.Permission d : o.p.permissions) if (d.info.name.equals(perm)) { owner = o; def = d; }
+            if (def == null) return false;
+            level = def.info.protectionLevel;
+            // shouldGrantPermissionBySignature: signed as the app that defines it
+            if ((level & PermissionInfo.PROTECTION_MASK_BASE) == PermissionInfo.PROTECTION_SIGNATURE) return compareSigning(signing(k), signing(owner)) == PackageManager.SIGNATURE_MATCH;
+        }
         switch (level & PermissionInfo.PROTECTION_MASK_BASE) {
             case PermissionInfo.PROTECTION_NORMAL: return true;
             case PermissionInfo.PROTECTION_DANGEROUS:
