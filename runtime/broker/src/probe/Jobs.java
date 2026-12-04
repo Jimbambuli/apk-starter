@@ -31,7 +31,9 @@ import java.util.concurrent.TimeUnit;
  * battery-not-low and storage-not-low count as met; device-idle and content triggers never are (not modelled).
  * Jobs outlive the broker (Schedule). A job of a package that has no window while others have one waits as in
  * maybeQueueReadyJobsForExecutionLocked (batched, at most BATCH_MS), so that no process of it comes between an app's
- * start and its work. Not built: quotas/standby buckets, expedited/user-initiated priority.
+ * start and its work. The system's own jobs (package "android", services of framework-res' manifest, scheduled by the
+ * services of services.jar here) run in the broker, as in system_server. Not built: quotas/standby buckets,
+ * expedited/user-initiated priority.
  */
 final class Jobs extends android.app.job.IJobScheduler.Stub {
     static final long MAX_RUN_MS = 10 * 60 * 1000, BATCH_MS = 31 * 60 * 1000;   // MAX_NON_ACTIVE_JOB_BATCH_DELAY_MS
@@ -40,6 +42,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         int uid, id, src; String pkg, ns; JobInfo info;   // src: the uid the job is for (scheduleAsPackage), else uid
         long earliest, latest, backoffs;       // elapsed realtime ms; latest Long.MAX_VALUE: no deadline
         long waits;                            // ready since then, batched
+        android.app.Service local;            // a job service of the system, made here
         boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; Clock.Timer timer; ScheduledFuture<?> limit;
         String key() { return Jobs.key(uid, ns, id); }
     }
@@ -110,9 +113,11 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     public int schedule(String ns, JobInfo job) { return schedule(ns, job, Binder.getCallingUid()); }
     int schedule(String ns, JobInfo job, int src) {
         int uid = Binder.getCallingUid();
-        Pm.Pkg k = Broker.pm.forUid(uid);
+        boolean system = uid == android.os.Process.myUid() || android.os.UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID;
+        Pm.Pkg k = system ? null : Broker.pm.forUid(uid);
+        String pkg = system ? "android" : k == null ? null : k.name;
         ComponentName cn = job.getService();
-        android.content.pm.ServiceInfo si = k == null || !cn.getPackageName().equals(k.name) ? null : Broker.pm.getServiceInfo(cn, 0, 0);
+        android.content.pm.ServiceInfo si = pkg == null || !cn.getPackageName().equals(pkg) ? null : Broker.pm.getServiceInfo(cn, 0, 0);
         if (si == null) throw new IllegalArgumentException("Tried to schedule job for non-existent component: " + cn);
         if (!android.Manifest.permission.BIND_JOB_SERVICE.equals(si.permission))
             throw new IllegalArgumentException("Scheduled service " + cn + " does not require android.permission.BIND_JOB_SERVICE permission");
@@ -120,7 +125,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             Job old = jobs.get(key(uid, ns, job.getId()));
             if (old != null) stop(old, "replaced");
             Job j = new Job();
-            j.uid = uid; j.src = src; j.id = job.getId(); j.pkg = k.name; j.ns = ns; j.info = job;
+            j.uid = uid; j.src = src; j.id = job.getId(); j.pkg = pkg; j.ns = ns; j.info = job;
             long now = SystemClock.elapsedRealtime();
             if (job.isPeriodic()) {   // JobStatus: first window [now + period - flex, now + period]
                 j.latest = now + job.getIntervalMillis();
@@ -130,7 +135,7 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
                 j.latest = job.getMaxExecutionDelayMillis() > 0 ? now + job.getMaxExecutionDelayMillis() : Long.MAX_VALUE;
             }
             jobs.put(j.key(), j);
-            D.log("broker: job " + j.id + " of " + k.name + " scheduled (" + cn.getShortClassName() + ", delay " + Math.max(0, j.earliest - now)
+            D.log("broker: job " + j.id + " of " + pkg + " scheduled (" + cn.getShortClassName() + ", delay " + Math.max(0, j.earliest - now)
                     + " ms, network " + (job.getRequiredNetwork() != null) + (job.isPeriodic() ? ", every " + job.getIntervalMillis() + " ms" : "") + ")");
             check(j);
         }
@@ -230,12 +235,28 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
                 } catch (RemoteException e) { D.log("broker: job " + j.id + " startJob: " + e); finished(j, false); }
             }
         };
+        if ("android".equals(j.pkg)) { startHere(j); return; }
         long t = Binder.clearCallingIdentity();
         try {
             int r = ActiveServices.bind(new Intent().setComponent(j.info.getService()), null, j.conn,
                     Context.BIND_AUTO_CREATE | Context.BIND_NOT_FOREGROUND, null, "android", android.os.Process.SYSTEM_UID, android.os.Process.myPid());
             if (r != 1) { D.log("broker: job " + j.id + " of " + j.pkg + ": bind failed (" + r + ")"); j.running = false; return; }
         } finally { Binder.restoreCallingIdentity(t); }
+        j.limit = Scheduling.TIMER.schedule(() -> stop(j, "timeout"), MAX_RUN_MS, TimeUnit.MILLISECONDS);
+    }
+    /** A job service of the system: made, created and bound in this process (ActivityThread.handleCreateService/handleBindService
+     *  of system_server's own services). */
+    private void startHere(Job j) {
+        ComponentName cn = j.info.getService();
+        try {
+            android.app.Service s = (android.app.Service) Class.forName(cn.getClassName()).getDeclaredConstructor().newInstance();
+            s.attach(Broker.context, null, cn.getClassName(), null, android.app.ActivityThread.currentApplication(), null);
+            s.onCreate();
+            j.local = s;
+            j.conn.connected(cn, s.onBind(new Intent().setComponent(cn)), null, false);
+        } catch (ReflectiveOperationException | RemoteException | RuntimeException e) {
+            D.log("broker: job " + j.id + " of " + j.pkg + ": " + e); j.running = false; return;
+        }
         j.limit = Scheduling.TIMER.schedule(() -> stop(j, "timeout"), MAX_RUN_MS, TimeUnit.MILLISECONDS);
     }
     /** stopJob (cancel, replaced, timeout); the app answers with acknowledgeStopMessage. */
@@ -250,7 +271,8 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         if (!j.running) return;
         j.running = false;
         if (j.limit != null) j.limit.cancel(false);
-        ActiveServices.unbind(j.conn);
+        if (j.local != null) { j.local.onUnbind(new Intent().setComponent(j.info.getService())); j.local.onDestroy(); j.local = null; }
+        else ActiveServices.unbind(j.conn);
         if (jobs.get(j.key()) != j) return;
         long now = SystemClock.elapsedRealtime();
         if (reschedule) {   // JobSchedulerService.getRescheduleJobForFailureLocked

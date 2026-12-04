@@ -14,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * (LocaleManagerService) and its grammatical gender (GrammaticalInflectionService). Kept in the user's system directory
  * ("PACKAGE locales TAGS", "PACKAGE gender N"); a commit hands the app's processes their configuration again (Host).
  * Night mode per app: not kept (nobody sets it here).
+ * The compat scale providers (CompatModePackages): a system service's scale of an app's windows, handed to its process
+ * as CompatibilityInfo when it starts (compatibilityInfo).
  */
 public final class WegcPackageConfigs extends ActivityTaskManagerInternal {
     /** the broker's side: the processes of a package get their configuration (probe.Am) */
@@ -35,6 +37,36 @@ public final class WegcPackageConfigs extends ActivityTaskManagerInternal {
             c.setLocales(new LocaleList(l));   // drops the duplicates
         }
         if (p.mGrammaticalGender != null) c.setGrammaticalGender(p.mGrammaticalGender);
+    }
+
+    /** CompatModePackages.mProviders: ordered by id, the first with a scale for the package wins */
+    private static final android.util.SparseArray<CompatScaleProvider> PROVIDERS = new android.util.SparseArray<>();
+    @Override public void registerCompatScaleProvider(int id, CompatScaleProvider provider) {
+        synchronized (PROVIDERS) {
+            if (PROVIDERS.contains(id)) throw new IllegalArgumentException("Duplicate id provided: " + id);
+            if (provider == null) throw new IllegalArgumentException("The passed CompatScaleProvider can not be null");
+            if (!CompatScaleProvider.isValidOrderId(id))
+                throw new IllegalArgumentException("Provided id " + id + " is not in range of valid ids for system services ["
+                        + CompatScaleProvider.COMPAT_SCALE_MODE_SYSTEM_FIRST + "," + CompatScaleProvider.COMPAT_SCALE_MODE_SYSTEM_LAST + "]");
+            PROVIDERS.put(id, provider);
+        }
+    }
+    @Override public void unregisterCompatScaleProvider(int id) {
+        synchronized (PROVIDERS) {
+            if (!PROVIDERS.contains(id)) throw new IllegalArgumentException("CompatScaleProvider with id (" + id + ") is not registered");
+            PROVIDERS.remove(id);
+        }
+    }
+    /** CompatModePackages.compatibilityInfoForPackageLocked as far as the providers go (no size compat mode, no downscaling
+     *  compat changes here): the app's scale from the first provider that has one, else the default */
+    public static android.content.res.CompatibilityInfo compatibilityInfo(android.content.pm.ApplicationInfo ai, android.content.res.Configuration global) {
+        android.content.res.CompatibilityInfo.CompatScale s = null;
+        synchronized (PROVIDERS) {
+            for (int i = 0; i < PROVIDERS.size() && s == null; i++) s = PROVIDERS.valueAt(i).getCompatScale(ai.packageName, ai.uid);
+        }
+        if (s == null) return android.content.res.CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO;
+        return new android.content.res.CompatibilityInfo(ai, global.screenLayout, global.smallestScreenWidthDp, false,
+                s.mScaleFactor, s.mDensityScaleFactor, s.mOverrideDensityDisplayIds);
     }
 
     @Override public PackageConfigurationUpdater createPackageConfigurationUpdater() {

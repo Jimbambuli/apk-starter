@@ -205,9 +205,25 @@ final class Broker {
             who("permissionmgr.getPermissionInfo");
             return pm.permissionInfo(name, flags);
         }
+        /** PermissionService.addPermission/removePermission: dynamic permissions in the caller's <permission-tree> (Pm) */
+        public boolean addPermission(android.content.pm.PermissionInfo info, boolean async) {
+            try { return pm.addPermission(info); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
+        public void removePermission(String name) {
+            try { pm.removePermission(name); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
         public android.content.pm.PermissionGroupInfo getPermissionGroupInfo(String name, int flags) {
             who("permissionmgr.getPermissionGroupInfo");
             return pm.permissionGroupInfo(name, flags);
+        }
+        /** PermissionService.isPermissionRevokedByPolicy: not granted and fixed by policy (POLICY_FIXED); never set here,
+         *  no device policy */
+        public boolean isPermissionRevokedByPolicy(String pkg, String p, String dev, int userId) {
+            if (userId != android.os.UserHandle.getCallingUserId() && Am.checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL,
+                    android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("isPermissionRevokedByPolicy: Neither user " + android.os.Binder.getCallingUid() + " nor current process has android.permission.INTERACT_ACROSS_USERS_FULL.");
+            if (pm.byName.get(pkg) == null || checkPermission(pkg, p, dev, userId) == android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+            return (rt.getFlags(pkg, p, userId) & android.content.pm.PackageManager.FLAG_PERMISSION_POLICY_FIXED) != 0;
         }
         public int checkPermission(String pkg, String p, String dev, int userId) {
             who("permissionmgr.checkPermission");
@@ -472,6 +488,8 @@ final class Broker {
         public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
         public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
         public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
+        public java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int user) { return pm.getInstalledApplications(flags, user).getList(); }
+        public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
     };
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
@@ -503,6 +521,8 @@ final class Broker {
         android.app.PropertyInvalidatedCache.disableForTestMode();
         // ActivityThread.initializeMainlineModules (SystemServer.run), its telephony part: TelephonyManager of system services finds "phone"
         android.telephony.TelephonyFrameworkInitializer.setTelephonyServiceManager(new android.os.TelephonyServiceManager());
+        // ... and its statsd part: StatsManager of system services finds "statsmanager"
+        android.os.StatsFrameworkInitializer.setStatsServiceManager(new android.os.StatsServiceManager());
         pm = new Pm(); Am.pm = pm;
         sm = new Sm(); Broker.sockDir = sockDir;
         HostHardware.PROBE.start();
@@ -561,8 +581,11 @@ final class Broker {
         LAZY.put("media_projection", () -> ScreenCapture.service(context));   // its consent is the desktop's ScreenCast dialog
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
+        LAZY.put("statsmanager", Stats::new);   // StatsManagerService without statsd: pullers kept, never pulled
+        LAZY.put("blob_store", () -> SystemServices.start(() -> new com.android.server.blob.BlobStoreManagerService(context), "blob_store"));   // in /data/system/blobstore
         LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
         LAZY.put("grammatical_inflection", () -> SystemServices.start(() -> new com.android.server.grammaticalinflection.GrammaticalInflectionService(context), "grammatical_inflection"));
+        LAZY.put("game", () -> SystemServices.start(() -> new com.android.server.app.GameManagerService.Lifecycle(context), "game"));   // game modes, their scale and frame rate
         LAZY.put("dropbox", () -> SystemServices.start(() -> new com.android.server.DropBoxManagerService(context), "dropbox"));   // in /data/system/dropbox
         LAZY.put("file_integrity", () -> SystemServices.start(() -> new com.android.server.security.FileIntegrityService(context), "file_integrity"));   // no fs-verity setup (installd)
         LAZY.put("crossprofileapps", () -> SystemServices.start(() -> new com.android.server.pm.CrossProfileAppsService(context), "crossprofileapps"));   // one user, no profiles
