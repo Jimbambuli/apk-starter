@@ -1505,6 +1505,8 @@ static jboolean nAttachLooper(JNIEnv *env, jclass c) {
     return l && add(l, ep, -2 /* ALOOPER_POLL_CALLBACK */, 1 /* ALOOPER_EVENT_INPUT */, on_wayland, NULL) == 1;
 }
 
+static void nFrameRateDivisor(JNIEnv *env, jclass c, jint n) { (void)env; (void)c; vsync_divisor(n); }
+
 static jintArray nStats(JNIEnv *env, jclass c) {
     (void)c;
     int32_t st[3];
@@ -1597,6 +1599,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSolid", "(IIIIIII)I", (void *)nSolid},
         {"nDestroy", "(I)V", (void *)nDestroy},
         {"nStats", "()[I", (void *)nStats},
+        {"nFrameRateDivisor", "(I)V", (void *)nFrameRateDivisor},
         {"nKeymapTable", "()[I", (void *)nKeymapTable},
         {"nTextInput", "(IIILjava/lang/String;IIIIII)V", (void *)nTextInput},
         {"nSetSelection", "(Ljava/lang/String;)I", (void *)nSetSelection},

@@ -42,6 +42,7 @@ public final class Win {
     static native void nFrame(int id, int[] spec);   // W2c: own shadow and resize band of a toplevel (radius, band, 2 x 3 shadows, 2 outlines), null: none
     static native int nSolid(int id, int parentId, int argb, int x, int y, int lw, int lh);
     static native void nDestroy(int id);
+    static native void nFrameRateDivisor(int n);  // vsyncs of this process: every nth (the uid's frame rate override)
     static native int[] nStats();               // vsyncs, frames presented, vsyncs without a frame callback (hidden), refresh mHz
     static native int[] nKeymapTable();         // per evdev code: 6 characters (base..shift+ralt) + role, see wlwin.c
     static native void nTextInput(int mode, int hint, int purpose, String text, int cursor, int anchor, int x, int y, int w, int h);

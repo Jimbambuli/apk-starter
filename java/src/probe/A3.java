@@ -160,6 +160,7 @@ public final class A3 {
         d.hdrCapabilities = new android.view.Display.HdrCapabilities();   // none
         d.supportedModes = new android.view.Display.Mode[] {new android.view.Display.Mode(1, W, H, WindowLayer.outHz)};
         d.modeId = d.defaultModeId = d.userPreferredModeId = 1; d.renderFrameRate = WindowLayer.outHz;
+        if (WindowLayer.divisor > 1) d.refreshRateOverride = WindowLayer.outHz / WindowLayer.divisor;   // the uid's frame rate override
         return d;
     }
 

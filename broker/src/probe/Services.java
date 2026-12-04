@@ -43,6 +43,10 @@ final class Services {
         public float getContrast(int userId) { return DesktopLook.contrast(); }
         public int getForceInvertState(int userId) { return android.app.UiModeManager.FORCE_INVERT_TYPE_OFF; }
         public int getForceInvertOverrideState(int userId, String pkg) { return 0; }
+        /** UiModeManagerService: the custom night times in microseconds of the day; never set here (setCustomNightMode*
+         *  needs MODIFY_DAY_NIGHT_MODE and night mode is locked), so its defaults 22:00 and 06:00 */
+        public long getCustomNightModeStart() { return java.time.LocalTime.of(22, 0).toNanoOfDay() / 1000; }
+        public long getCustomNightModeEnd() { return java.time.LocalTime.of(6, 0).toNanoOfDay() / 1000; }
     }
 
     /** TextServicesManagerService with no spell checker installed (AOSP default setting: spell checker enabled). */
@@ -86,6 +90,14 @@ final class Services {
      *  sandbox's view (box.sh storage_view: an app sees its own directories, MediaProvider and ExternalStorageProvider all
      *  of it, with the desktop's folders). No other volumes. */
     static final class Storage extends android.os.storage.IStorageManager.Stub {
+        /** StorageManagerService.mountProxyFileDescriptorBridge: AppFuse is a FUSE mount of vold; the broker's sandbox has no
+         *  /dev/fuse and may not mount, so the bridge cannot be made: null, as AOSP when a new bridge fails (the caller's
+         *  StorageManager.openProxyFileDescriptor throws IOException "Failed to mount proxy bridge"). RevocableFileDescriptor
+         *  (BlobStoreSession.openWrite) needs it. */
+        public com.android.internal.os.AppFuseMount mountProxyFileDescriptorBridge() {
+            D.log("broker: storage: no AppFuse bridge (no FUSE in the sandbox) for uid " + android.os.Binder.getCallingUid());
+            return null;
+        }
         /** StorageManagerService's H_VOLUME_BROADCAST when the volume is mounted: ACTION_MEDIA_MOUNTED to the holders of
          *  WRITE_MEDIA_STORAGE (MediaProvider's MediaService scans the volume: files the desktop put into its folders).
          *  The volume is there from the start here; the broadcast goes when MediaProvider is first used, once per
@@ -546,6 +558,23 @@ final class Services {
         }
         public String getNotificationDelegate(String callingPkg) { own(callingPkg); return delegates.get(callingPkg); }
         public boolean isPackagePaused(String pkg) { own(pkg); return false; }
+        /** NMS.canBePromoted: the caller's own package; with the rich ongoing UI the POST_PROMOTED_NOTIFICATIONS permission,
+         *  else PreferencesHelper's per-package setting, never changed here (no settings screen), so its default */
+        public boolean canBePromoted(String pkg) {
+            own(pkg);
+            if (!android.app.Flags.apiRichOngoing()) return false;
+            if (!android.app.Flags.uiRichOngoing()) return true;   // PreferencesHelper.DEFAULT_CAN_HAVE_PROMOTED_NOTIFS
+            return Am.checkComponentPermission(android.Manifest.permission.POST_PROMOTED_NOTIFICATIONS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        /** ManagedServices.setComponentState for an own listener component: it would be bound only with listener access,
+         *  which nobody has here (isNotificationListenerAccessGranted) */
+        public void requestBindListener(android.content.ComponentName c) { own(c.getPackageName()); }
+        /** ManagedServices.checkServiceTokenLocked: no listener is bound here, so the token is always unknown */
+        public void requestUnbindListener(android.service.notification.INotificationListener token) {
+            java.util.Objects.requireNonNull(token);
+            throw new SecurityException("Disallowed call from unknown notification listener: " + token.asBinder() + " " + token.getClass());
+        }
         public boolean areBubblesAllowed(String pkg) { return false; }
         public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
         public void silenceNotificationSound() {}
@@ -568,6 +597,19 @@ final class Services {
         }
         public boolean isNotificationPolicyAccessGranted(String pkg) { own(pkg); return policyAccess.contains(pkg); }
         public synchronized android.app.NotificationManager.Policy getNotificationPolicy(String pkg) { return policy; }
+        /** ZenModeHelper.updateAndApplyConsolidatedPolicyAndDeviceEffects with the manual zen mode only (automatic rules do
+         *  not activate here, see above): its custom policy (applyCustomPolicy) on top of the global policy */
+        public synchronized android.app.NotificationManager.Policy getConsolidatedNotificationPolicy() {
+            android.service.notification.ZenPolicy p = new android.service.notification.ZenPolicy();
+            if (zen == android.provider.Settings.Global.ZEN_MODE_NO_INTERRUPTIONS)
+                p.apply(android.service.notification.ZenPolicy.getBasePolicyInterruptionFilterNone());
+            else if (zen == android.provider.Settings.Global.ZEN_MODE_ALARMS)
+                p.apply(android.service.notification.ZenPolicy.getBasePolicyInterruptionFilterAlarms());
+            else { android.service.notification.ZenModeConfig g = new android.service.notification.ZenModeConfig(); g.applyNotificationPolicy(policy); p.apply(g.getZenPolicy()); }
+            android.service.notification.ZenModeConfig c = new android.service.notification.ZenModeConfig();
+            c.applyNotificationPolicy(policy);
+            return c.toNotificationPolicy(p);
+        }
         /** NMS.enforcePolicyAccess */
         void policyAccess(String pkg, String what) {
             if (UserHandleAppId() == android.os.Process.SYSTEM_UID || pkg != null && own(pkg) != null && policyAccess.contains(pkg)) return;
@@ -729,6 +771,8 @@ final class Services {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public boolean hasDeviceOwner() { return false; }
+        /** DPMS.startManagedQuickContact: there is no managed profile (getManagedUserId < 0), so nothing starts */
+        public void startManagedQuickContact(String lookupKey, long contactId, boolean ignored, long directoryId, android.content.Intent original) { }
         public android.content.ComponentName getDeviceOwnerComponent(boolean callingUserOnly) { return null; }   // DevicePolicyManager.isDeviceOwnerApp: none
         public android.content.ComponentName getDeviceOwnerComponentOnUser(int userId) { return null; }
         public android.content.ComponentName getRestrictionsProvider(int userHandle) { return null; }   // set by a profile owner: none
@@ -839,6 +883,50 @@ final class Services {
      * Wake locks are kept per binder as PowerManagerService does (WAKE_LOCK permission enforced); they do not keep
      * the desktop's screen on (not built: idle inhibition).
      */
+    /** PowerManagerService.LocalService for the services in the broker (GameManagerService): a device without a power HAL
+     *  (setPowerMode, setPowerBoost: nothing to tell, as PowerManagerService's native wrapper finds none), whose screen,
+     *  its timeouts, doze and power key are the desktop's (nothing of WindowManager, DreamManager or device admins to
+     *  apply), interactive, never asleep, without battery saver, device idle or low power standby (see Power). */
+    static final class PowerInternal extends android.os.PowerManagerInternal {
+        final java.util.List<LowPowerModeListener> observers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        @Override public void setUserActivityTimeoutOverrideFromWindowManager(long timeoutMillis) { }
+        @Override public void setUserInactiveOverrideFromWindowManager() { }
+        @Override public void setMaximumScreenOffTimeoutFromDeviceAdmin(int userId, long timeMs) { }
+        @Override public void setDozeOverrideFromDreamManager(int screenState, int reason, float screenBrightness, boolean useNormalBrightnessForDoze) { }
+        @Override public void setDrawWakeLockOverrideFromSidekick(boolean keepState) { }
+        @Override public android.os.PowerSaveState getLowPowerState(int serviceType) { return ((Power) Broker.SERVICES.get("power")).getPowerSaveState(serviceType); }
+        /** battery saver never changes here: kept, never called */
+        @Override public void registerLowPowerModeObserver(LowPowerModeListener listener) { observers.add(listener); }
+        @Override public boolean setDeviceIdleMode(boolean enabled) { return false; }
+        @Override public boolean setLightDeviceIdleMode(boolean enabled) { return false; }
+        @Override public void setDeviceIdleWhitelist(int[] appids) { }
+        @Override public void setDeviceIdleTempWhitelist(int[] appids) { }
+        @Override public void setLowPowerStandbyAllowlist(int[] uids) { }
+        @Override public void setLowPowerStandbyActive(boolean active) { }
+        /** the uid states PowerManagerService keeps to disable wake locks of idle uids: no wake lock is held for real here */
+        @Override public void startUidChanges() { }
+        @Override public void finishUidChanges() { }
+        @Override public void updateUidProcState(int uid, int procState) { }
+        @Override public void uidGone(int uid) { }
+        @Override public void uidActive(int uid) { }
+        @Override public void uidIdle(int uid) { }
+        @Override public boolean isGroupInteractive(int groupId) { return groupId == android.view.Display.DEFAULT_DISPLAY_GROUP; }
+        @Override public boolean isAnyDefaultAdjacentGroupInteractive() { return true; }
+        @Override public boolean isDefaultGroupAdjacent(int groupId) { return false; }
+        @Override public void setForceDisableWakelocks(boolean force) { }
+        @Override public void setPowerBoost(int boost, int durationMs) { }
+        @Override public void setPowerMode(int mode, boolean enabled) { }
+        @Override public boolean wasDeviceIdleFor(long ms) { return false; }
+        /** awake since boot, never asleep (PowerManagerService's initial values) */
+        @Override public android.os.PowerManager.WakeData getLastWakeup() { return new android.os.PowerManager.WakeData(0, android.os.PowerManager.WAKE_REASON_UNKNOWN, 0); }
+        @Override public android.os.PowerManager.SleepData getLastGoToSleep() { return new android.os.PowerManager.SleepData(0, android.os.PowerManager.GO_TO_SLEEP_REASON_APPLICATION); }
+        @Override public boolean interceptPowerKeyDown(android.view.KeyEvent event) { return false; }
+        @Override public void nap(long eventTime, boolean allowWake) { }
+        @Override public boolean isAmbientDisplaySuppressed() { return false; }
+        @Override public void setDevicePostured(boolean isPostured) { }
+        @Override public void updateSettings() { }
+    }
+
     static final class Power extends android.os.IPowerManager.Stub {
         final java.util.Map<IBinder, String> locks = new java.util.concurrent.ConcurrentHashMap<>();
         Power() { super(); }
@@ -877,6 +965,56 @@ final class Services {
         }
         @Override public boolean isDeviceIdleMode() { return false; }
         @Override public boolean isLightDeviceIdleMode() { return false; }
+        /** LowPowerStandbyController on a device without it (config_lowPowerStandbySupported false, AOSP's default):
+         *  never enabled, so every package is exempt and every reason allowed; its setters check the caller, log and change
+         *  nothing (policy null, no active standby ports) */
+        public boolean isLowPowerStandbySupported() { lowPowerStandby("isLowPowerStandbySupported"); return false; }
+        /** PMS: DEVICE_POWER, else MANAGE_LOW_POWER_STANDBY (enforceCallingOrSelfPermission with the method's name) */
+        static void lowPowerStandby(String method) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (Am.checkComponentPermission(android.Manifest.permission.DEVICE_POWER, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED
+                    || Am.checkComponentPermission(android.Manifest.permission.MANAGE_LOW_POWER_STANDBY, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED) return;
+            throw new SecurityException(method + ": Neither user " + uid + " nor current process has " + android.Manifest.permission.MANAGE_LOW_POWER_STANDBY + ".");
+        }
+        private static final String NOT_SUPPORTED = "Low Power Standby is not supported on this device";
+        public void setLowPowerStandbyEnabled(boolean enabled) { lowPowerStandby("setLowPowerStandbyEnabled"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        public void setLowPowerStandbyActiveDuringMaintenance(boolean active) { lowPowerStandby("setLowPowerStandbyActiveDuringMaintenance"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        /** forceActive: active only if supported (LowPowerStandbyController.updateActiveLocked), so never here */
+        public void forceLowPowerStandbyActive(boolean active) { lowPowerStandby("forceLowPowerStandbyActive"); }
+        public void setLowPowerStandbyPolicy(android.os.IPowerManager.LowPowerStandbyPolicy policy) { lowPowerStandby("setLowPowerStandbyPolicy"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        public android.os.IPowerManager.LowPowerStandbyPolicy getLowPowerStandbyPolicy() { lowPowerStandby("getLowPowerStandbyPolicy"); return null; }
+        /** SET_LOW_POWER_STANDBY_PORTS, the ports checked (validatePorts); their locks only matter while it is enabled */
+        public void acquireLowPowerStandbyPorts(IBinder token, java.util.List<android.os.IPowerManager.LowPowerStandbyPortDescription> ports) {
+            standbyPorts("acquireLowPowerStandbyPorts");
+            for (android.os.IPowerManager.LowPowerStandbyPortDescription d : ports)
+                if (d.portNumber < 0 || d.portNumber > 0xFFFF) throw new IllegalArgumentException("port out of range:" + d.portNumber);
+        }
+        public void releaseLowPowerStandbyPorts(IBinder token) { standbyPorts("releaseLowPowerStandbyPorts"); }
+        public java.util.List<android.os.IPowerManager.LowPowerStandbyPortDescription> getActiveLowPowerStandbyPorts() {
+            lowPowerStandby("getActiveLowPowerStandbyPorts");
+            return new java.util.ArrayList<>();
+        }
+        static void standbyPorts(String method) {
+            if (Am.checkComponentPermission(android.Manifest.permission.SET_LOW_POWER_STANDBY_PORTS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException(method + ": Neither user " + Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.SET_LOW_POWER_STANDBY_PORTS + ".");
+        }
+        public boolean isLowPowerStandbyEnabled() { return false; }
+        public boolean isExemptFromLowPowerStandby() { return true; }
+        public boolean isReasonAllowedInLowPowerStandby(int reason) { return true; }
+        public boolean isFeatureAllowedInLowPowerStandby(String feature) { return true; }
+        /** PMS.getBatteryDischargePrediction: null on power; on battery no enhanced (personalized) prediction is set, so
+         *  BatteryStatsImpl.computeBatteryTimeRemaining, which is -1 without measured discharge steps (none kept here) */
+        public android.os.ParcelDuration getBatteryDischargePrediction() {
+            return BatteryProperties.changed().getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0 ? null : new android.os.ParcelDuration(-1);
+        }
+        public boolean isBatteryDischargePredictionPersonalized() { return false; }
+        /** PMS.reboot: REBOOT (signature|privileged) first; restarting the machine is not built for whoever holds it */
+        public void reboot(boolean confirm, String reason, boolean wait) {
+            if (Am.checkComponentPermission(android.Manifest.permission.REBOOT, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Neither user " + Binder.getCallingUid() + " nor current process has android.permission.REBOOT.");
+            throw new UnsupportedOperationException("reboot: not built");
+        }
     }
 
     /** DeviceIdleController ("deviceidle"): no Doze and no app standby, so nothing is exempt from them: the exemption lists
@@ -1081,6 +1219,22 @@ final class Services {
         }
         /** BatteryStatsImpl.computeChargeTimeRemaining: -1 on battery, and on power without charge steps measured (none here) */
         public long computeChargeTimeRemaining() { return -1; }
+        /** BatteryStatsService.takeUidSnapshotsAsync: BATTERY_STATS unless only the caller's own uid is asked for (a
+         *  SecurityException goes to the receiver); a uid without statistics (all here) gets an empty UidHealthStats */
+        public void takeUidSnapshotsAsync(int[] uids, android.os.ResultReceiver rr) {
+            int caller = Binder.getCallingUid();
+            if (!java.util.Arrays.stream(uids).allMatch(u -> u == caller)
+                    && Am.checkComponentPermission(android.Manifest.permission.BATTERY_STATS, Binder.getCallingPid(), caller, 0, -1, true) != PackageManager.PERMISSION_GRANTED) {
+                rr.send(com.android.internal.app.IBatteryStats.RESULT_SECURITY_EXCEPTION, android.os.Bundle.forPair(com.android.internal.app.IBatteryStats.KEY_EXCEPTION_MESSAGE,
+                        "Neither user " + caller + " nor current process has android.permission.BATTERY_STATS."));
+                return;
+            }
+            android.os.health.HealthStatsParceler[] out = new android.os.health.HealthStatsParceler[uids.length];
+            for (int i = 0; i < uids.length; i++) out[i] = new android.os.health.HealthStatsParceler(new android.os.health.HealthStatsWriter(android.os.health.UidHealthStats.CONSTANTS));
+            android.os.Bundle b = new android.os.Bundle(1);
+            b.putParcelableArray(com.android.internal.app.IBatteryStats.KEY_UID_SNAPSHOTS, out);
+            rr.send(com.android.internal.app.IBatteryStats.RESULT_OK, b);
+        }
     }
 
     /**

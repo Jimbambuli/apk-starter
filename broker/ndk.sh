@@ -53,7 +53,10 @@ for N in $PARTS; do case $N in
   works) run works works "" && { works works
       chk works 'pixels: \[-1, 0, 0, -1, 0, 0, -1, -1\]'
       chk works 'memory: true true true exclusive 0'
-      chk works 'process memory: 2 true true other 0'
+      # in the Flatpak the system cannot read an app's /proc/PID/smaps_rollup (apps are not dumpable, as on Android, and the broker
+      # has no CAP_SYS_PTRACE in their user namespace; the sandbox is not loosened for it). AOSP has no way to ask the app instead:
+      # IApplicationThread.dumpMemInfo only prints the MemoryInfo the system read. So all zero, as AMS's Debug.getMemoryInfo failing.
+      if [ -f /.flatpak-info ]; then chk works 'process memory: 2 false false other 0'; else chk works 'process memory: 2 true true other 0'; fi
       chk works 'priority: true'
       chk works 'system memory: descriptor refused( fonts refused)* mapping refused'
       chk works 'java hints: null -1 headroom unsupported'

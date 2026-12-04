@@ -4,6 +4,8 @@ public abstract class ActivityTaskManagerInternal {
     public abstract PackageConfigurationUpdater createPackageConfigurationUpdater();
     public abstract PackageConfigurationUpdater createPackageConfigurationUpdater(String packageName, int userId);
     public abstract PackageConfig getApplicationConfig(String packageName, int userId);
+    public abstract void registerCompatScaleProvider(int id, CompatScaleProvider provider);
+    public abstract void unregisterCompatScaleProvider(int id);
     public static class PackageConfig {
         public final Integer mNightMode;
         public final android.os.LocaleList mLocales;
