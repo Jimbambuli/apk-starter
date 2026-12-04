@@ -35,6 +35,33 @@ final class SystemServices {
         t.start();
         MAIN = t.getThreadHandler();
     }
+    /** c, with ServiceConnection callbacks of a binding and broadcasts to a receiver without its own handler on
+     *  SystemServer's main thread, as there: the broker's main thread does not run its looper (Broker.main sleeps) */
+    static android.content.Context onMain(android.content.Context c) {
+        return new android.content.ContextWrapper(c) {
+            @Override public boolean bindServiceAsUser(android.content.Intent service, android.content.ServiceConnection conn, int flags, android.os.UserHandle user) {
+                return getBaseContext().bindServiceAsUser(service, conn, flags, MAIN, user);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f) {
+                return registerReceiver(r, f, null, null, 0);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, int flags) {
+                return registerReceiver(r, f, null, null, flags);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String perm, android.os.Handler h) {
+                return registerReceiver(r, f, perm, h, 0);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String perm, android.os.Handler h, int flags) {
+                return getBaseContext().registerReceiver(r, f, perm, h != null ? h : MAIN, flags);
+            }
+            @Override public android.content.Intent registerReceiverAsUser(android.content.BroadcastReceiver r, android.os.UserHandle u, android.content.IntentFilter f, String perm, android.os.Handler h) {
+                return registerReceiverAsUser(r, u, f, perm, h, 0);
+            }
+            @Override public android.content.Intent registerReceiverAsUser(android.content.BroadcastReceiver r, android.os.UserHandle u, android.content.IntentFilter f, String perm, android.os.Handler h, int flags) {
+                return getBaseContext().registerReceiverAsUser(r, u, f, perm, h != null ? h : MAIN, flags);
+            }
+        };
+    }
     /** a service SystemServer makes itself (not a SystemService), on its main thread, with the natives and LocalServices of the others */
     static IBinder binder(java.util.function.Supplier<IBinder> make) {
         IBinder[] b = new IBinder[1];
@@ -67,6 +94,8 @@ final class SystemServices {
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.WegcPackageConfigs());
+        if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
         com.android.server.wm.WegcPackageConfigs.host = Am::packageConfigurationChanged;
     }
 
