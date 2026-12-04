@@ -5,6 +5,7 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) &&
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null
 mkdir -p $RUN/xdg $RUN/home/.config $RUN/apk $O/hooks; chmod 700 $RUN/xdg; cp $B/st.apk $B/st2.apk $RUN/apk/
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
+. $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks FP_FILESYSTEMS=$RUN/apk
 mkdir -p $WEGC_HOME/run
 mkdir -p $O/else; echo "hallo datei" > $O/else/notiz.txt   # outside every directory the Flatpak gets

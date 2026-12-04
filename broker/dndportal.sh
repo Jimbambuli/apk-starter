@@ -4,6 +4,7 @@
 # never the machine's system bus. Ends them on TERM. Logs in DIR.
 D=$(mkdir -p $1 && readlink -f $1); shift
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus
+. $(dirname $(readlink -f $0))/docguard.sh; doc_guard || exit 2
 /usr/libexec/xdg-permission-store > $D/permission-store.log 2>&1 & P=($!)
 /usr/libexec/xdg-document-portal > $D/document-portal.log 2>&1 & P+=($!)
 for i in $(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done
