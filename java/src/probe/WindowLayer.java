@@ -855,9 +855,10 @@ final class WindowLayer {
         Task t = taskOfSurface(id);
         if (t == null) return;
         boolean first = !t.configured;
-        boolean activation = ((t.states ^ states) & 8) != 0;
+        boolean activation = ((t.states ^ states) & 8) != 0, maximized = ((t.states ^ states) & 1) != 0;
         t.configured = true; t.states = states;
         if (activation && t.caption != null) t.caption.colors();   // focused or not (AppHeaderViewHolder: hasGlobalFocus)
+        if (maximized && t.caption != null) t.caption.maximizeDescription();
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
         if (first) phone(t, id, states);
