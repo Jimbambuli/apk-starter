@@ -38,6 +38,8 @@ final class RuntimePermissions {
     RuntimePermissions(Pm pm) { this.pm = pm; }
 
     static boolean isRuntime(PermissionInfo i) { return i != null && i.getProtection() == PermissionInfo.PROTECTION_DANGEROUS; }
+    /** Signature spoofing only for microG, as on LineageOS: no other package gets FAKE_PACKAGE_SIGNATURE, not even by a decision. */
+    static boolean mayHold(Pm.Pkg k, String perm) { return !perm.equals(Pm.FAKE_PACKAGE_SIGNATURE) || Pm.isMicrogSigned(k); }
 
     /** After Pm.load: the persisted state over the registry's. */
     synchronized void load() {
@@ -49,7 +51,7 @@ final class RuntimePermissions {
                 if (f.length != 4 || f[0].startsWith("#")) continue;
                 Pm.Pkg k = pm.byName.get(f[0]);
                 if (k == null ? !pm.kept.containsKey(f[0]) : !k.p.requestedPermissions.contains(f[1])) continue;   // uninstalled, or no longer requested
-                boolean g = f[2].equals("granted");
+                boolean g = f[2].equals("granted") && (k == null || mayHold(k, f[1]));
                 decided.computeIfAbsent(f[0], x -> new HashMap<>()).put(f[1], g);
                 flags.computeIfAbsent(f[0], x -> new HashMap<>()).put(f[1], Integer.parseInt(f[3]));
                 if (k == null) continue;   // its data is kept
@@ -121,6 +123,7 @@ final class RuntimePermissions {
         if (!isRuntime(i) && (i.protectionLevel & PermissionInfo.PROTECTION_FLAG_DEVELOPMENT) == 0)
             throw new SecurityException("Permission " + perm + " requested by " + pkg + " is not a changeable permission type");
         if (!k.p.requestedPermissions.contains(perm)) throw new SecurityException("Package " + pkg + " has not requested permission " + perm);
+        if (grant && !mayHold(k, perm)) throw new SecurityException(method + ": only microG may hold " + perm + ", not " + pkg);
         int f = flags(pkg, perm);
         if ((f & PackageManager.FLAG_PERMISSION_SYSTEM_FIXED) != 0) throw new SecurityException(method + ": cannot change system-fixed permission " + perm + " of " + pkg);
         if ((f & PackageManager.FLAG_PERMISSION_POLICY_FIXED) != 0) {
