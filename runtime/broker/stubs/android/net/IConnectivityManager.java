@@ -23,9 +23,11 @@ public interface IConnectivityManager extends android.os.IInterface {
     android.os.IBinder startOrGetTestNetworkService() throws android.os.RemoteException;
     void setRequireVpnForUids(boolean requireVpn, UidRange[] ranges) throws android.os.RemoteException;
     int[] getSupportedKeepalives() throws android.os.RemoteException;
+    boolean isDefaultNetworkActive() throws android.os.RemoteException;
+    void registerNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) throws android.os.RemoteException;
+    void unregisterNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) throws android.os.RemoteException;
     android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable registerNetworkAgent(INetworkAgent na, NetworkInfo ni, LinkProperties lp,
             NetworkCapabilities nc, NetworkScore score, android.net.connectivity.android.net.LocalNetworkConfig localNetworkConfig, NetworkAgentConfig config, int factorySerialNumber) throws android.os.RemoteException;
-    boolean isDefaultNetworkActive() throws android.os.RemoteException;
     int getRestrictBackgroundStatusByCaller() throws android.os.RemoteException;
     long getEnabledConnectivityManagerFeatures() throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements IConnectivityManager {
