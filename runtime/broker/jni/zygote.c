@@ -229,7 +229,13 @@ JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logF
     if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); wegc_log_redirect(logFd); close(logFd); }
     if (wayland != NULL) {
         const char* w = (*env)->GetStringUTFChars(env, wayland, NULL);
-        setenv("WAYLAND_DISPLAY", w, 1);
+        // libwayland-client takes no socket path of sun_path's length (108) or more (a Flatpak's data folder in a long home):
+        // such a path goes through its directory, which the process keeps open (/proc/self/fd/N/NAME, as wlfocus.c binds it)
+        const char* slash = strrchr(w, '/');
+        char via[108];
+        int dir = strlen(w) >= sizeof via && slash != NULL ? open(slash == w ? "/" : strndupa(w, (size_t)(slash - w)), O_PATH | O_DIRECTORY) : -1;
+        if (dir >= 0 && (size_t)snprintf(via, sizeof via, "/proc/self/fd/%d/%s", dir, slash + 1) < sizeof via) setenv("WAYLAND_DISPLAY", via, 1);
+        else setenv("WAYLAND_DISPLAY", w, 1);
         (*env)->ReleaseStringUTFChars(env, wayland, w);
     }
     if (getenv("WEGC_BIO") == NULL) return;

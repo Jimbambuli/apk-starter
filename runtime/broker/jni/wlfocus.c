@@ -58,7 +58,7 @@ typedef struct Conn {
 	struct Conn *self;
 } Conn;
 typedef struct { Conn *k; int from, to, up; uint8_t pend[BUF * 2]; size_t npend; int broken; int reads; char mime[64]; } Dir;
-typedef struct { int lfd, ev, uid; char path[108]; char up[108]; pthread_t t; } Listener;
+typedef struct { int lfd, ev, uid; char path[4096]; char up[4096]; pthread_t t; } Listener;
 
 static void report(int uid, int has)
 {
@@ -427,13 +427,35 @@ static void *pump(void *arg)
 	return NULL;
 }
 
+/* The address of a socket path of any length: sun_path holds 108 bytes, a longer path (a Flatpak's data folder in a long home)
+ * goes through its directory, /proc/self/fd/N/NAME (*dir = N, to be closed after bind/connect; -1: not needed). */
+static int unix_addr(const char *path, struct sockaddr_un *a, int *dir)
+{
+	*dir = -1;
+	memset(a, 0, sizeof *a);
+	a->sun_family = AF_UNIX;
+	if (strlen(path) < sizeof a->sun_path) { strcpy(a->sun_path, path); return 0; }
+	const char *slash = strrchr(path, '/');
+	if (!slash) { errno = ENAMETOOLONG; return -1; }
+	char d[4096];
+	snprintf(d, sizeof d, "%.*s", (int)(slash - path), path);
+	*dir = open(d[0] ? d : "/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	if (*dir < 0) return -1;
+	if ((size_t)snprintf(a->sun_path, sizeof a->sun_path, "/proc/self/fd/%d/%s", *dir, slash + 1) >= sizeof a->sun_path) {
+		close(*dir); *dir = -1; errno = ENAMETOOLONG; return -1;
+	}
+	return 0;
+}
+
 static int unix_connect(const char *path)
 {
-	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	struct sockaddr_un a = {.sun_family = AF_UNIX};
-	snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
-	if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof a) == 0)
-		return fd;
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0), dir;
+	struct sockaddr_un a;
+	if (fd >= 0 && unix_addr(path, &a, &dir) == 0) {
+		int r = connect(fd, (struct sockaddr *)&a, sizeof a);
+		if (dir >= 0) close(dir);
+		if (r == 0) return fd;
+	}
 	if (fd >= 0)
 		close(fd);
 	return -1;
@@ -490,11 +512,13 @@ static jlong nStart(JNIEnv *e, jclass c, jstring jl, jstring ju, jint uid)
 	(*e)->ReleaseStringUTFChars(e, ju, u);
 	l->uid = uid;
 	unlink(l->path);
-	struct sockaddr_un a = {.sun_family = AF_UNIX};
-	snprintf(a.sun_path, sizeof a.sun_path, "%s", l->path);
+	struct sockaddr_un a;
+	int dir = -1;
 	l->lfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	l->ev = eventfd(0, EFD_CLOEXEC);
-	if (l->lfd < 0 || l->ev < 0 || bind(l->lfd, (struct sockaddr *)&a, sizeof a) || listen(l->lfd, 8)) {
+	int bad = l->lfd < 0 || l->ev < 0 || unix_addr(l->path, &a, &dir) || bind(l->lfd, (struct sockaddr *)&a, sizeof a) || listen(l->lfd, 8);
+	if (dir >= 0) { int e = errno; close(dir); errno = e; }
+	if (bad) {
 		fprintf(stderr, "wlfocus: %s: %s\n", l->path, strerror(errno));
 		if (l->lfd >= 0) close(l->lfd);
 		if (l->ev >= 0) close(l->ev);

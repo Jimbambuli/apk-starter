@@ -106,6 +106,11 @@ public class Main extends Activity {
             @Override public void onLost(Network net) { log("net callback onLost " + net); }
         });
         log("net callback registered, available " + avail.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        // every network with internet, as a listen gets them: one per interface of the host
+        cm.registerNetworkCallback(new android.net.NetworkRequest.Builder().build(), new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network net) { log("net listen onAvailable " + net + " " + caps(cm.getNetworkCapabilities(net)) + " all=" + cm.getAllNetworks().length); }
+            @Override public void onLost(Network net) { log("net listen onLost " + net + " all=" + cm.getAllNetworks().length); }
+        });
         String host = System.getProperty("wegc.systest.host", "example.org");
         long t = SystemClock.elapsedRealtime();
         java.net.InetAddress[] a = java.net.InetAddress.getAllByName(host);
