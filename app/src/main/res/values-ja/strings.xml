@@ -63,7 +63,7 @@
     <string name="setup_aurora_q">Aurora Store をセットアップしますか?</string>
     <string name="setup_aurora_text">Aurora StoreはF-Droidからダウンロードされ、Aurora OSSの署名証明書で確認されてからインストールされます。</string>
     <string name="setup_microg_q">microG をセットアップしますか？</string>
-    <string name="setup_microg_text">GmsCore、GsfProxy、microG CompanionはmicroGリポジトリからダウンロードされ、確認されてからインストールされます。</string>
+    <string name="setup_microg_text">GmsCoreとmicroG CompanionはmicroGリポジトリからダウンロードされ、確認されてからインストールされます。</string>
     <string name="set_up">セットアップ</string>
     <string name="not_now">後で</string>
     <string name="status_enabled">有効</string>
