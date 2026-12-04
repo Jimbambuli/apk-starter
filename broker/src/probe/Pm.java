@@ -1022,6 +1022,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         synchronized (k) {
             if (k.props != null) return k.props;
             com.android.server.pm.PackageProperty pp = new com.android.server.pm.PackageProperty();
+            long id = android.os.Binder.clearCallingIdentity();   // it asks platform_compat as PMS does, not as the app that called
             try {
                 android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> r =
                         com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(),
@@ -1033,6 +1034,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 com.android.internal.pm.pkg.component.ParsedUsesPermission u = ((com.android.internal.pm.pkg.parsing.ParsingPackage) r.getResult()).getUsesPermissionMapping().get(Bluetooth.SCAN);
                 k.neverForLocation = u != null && (u.getUsesPermissionFlags() & com.android.internal.pm.pkg.component.ParsedUsesPermission.FLAG_NEVER_FOR_LOCATION) != 0;
             } catch (Exception e) { D.log("broker: properties of " + k.name + " not read: " + e); }
+            finally { android.os.Binder.restoreCallingIdentity(id); }
             return k.props = pp;
         }
     }
