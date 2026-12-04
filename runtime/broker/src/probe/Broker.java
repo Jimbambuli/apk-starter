@@ -488,9 +488,10 @@ final class Broker {
         rt = new RuntimePermissions(pm);
         SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
-        LAZY.put("role", Roles::new);                // RoleManager: the SMS role (see Roles)
+        LAZY.put("role", Roles::new);                // RoleManager: the SMS and HOME roles (see Roles)
         LAZY.put("ecm_enhanced_confirmation", Services.Ecm::new);
         LAZY.put("device_policy", Services.DevicePolicy::new);
+        LAZY.put("supervision", Services.Supervision::new);   // asked when roles are granted (see Roles)
         SERVICES.put("package", pm);
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
@@ -523,6 +524,7 @@ final class Broker {
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
         LAZY.put("batterystats", Services.BatteryStats::new);
+        LAZY.put("device_identifiers", Services.DeviceIdentifiers::new);   // Build.getSerial
         LAZY.put("connectivity", Connectivity::new);
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
         LAZY.put("servicediscovery", Nsd::start);
@@ -544,6 +546,11 @@ final class Broker {
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
+        LAZY.put("media_router", () -> SystemServices.binder(() -> {   // routes of the device and of MediaRoute2ProviderServices
+            com.android.server.media.MediaRouterService r = new com.android.server.media.MediaRouterService(context);
+            try { r.systemRunning(); } catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
+            return r;
+        }));
         LAZY.put("media_session", MediaSessions::new);
         LAZY.put("sensorservice", Sensors::service);
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
@@ -584,6 +591,7 @@ final class Broker {
                 + " ready " + D.ms(t0) + " ms");
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
+        Roles.maybeGrantDefaultRoles();   // RoleService.onUserStarting
         PENDING.add(AppConfig::background);
         Autostart.start();
         Pm.collectGarbage();

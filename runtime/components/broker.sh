@@ -25,7 +25,7 @@ PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/a
 CAMMD=$X/system/media/camera
 EPA=$X/prebuilts/cmdline-tools/tools/lib/external/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar   # libmonet's annotations (javac only)
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
-keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
+keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/mediaparser_jni.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
   (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $X/external/sonic/sonic.[ch] $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; (cd $X && find external/libmonet frameworks/libs/systemui/monet/src -name '*.java' | LC_ALL=C sort | xargs sha256sum); sha256sum $EPA $CONN $CONNT $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
@@ -123,6 +123,7 @@ build() {
     cp -rL ${d#*:} $FS/inc/${d%%:*}; done
   # android.util.StatsLog (conscrypt metrics on every TLS handshake) without a desktop: the native component's stand-in
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libstats_jni.so $R/native/stats_stub.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libmediaparser-jni.so $R/native/mediaparser_jni.c   # MediaParser.<clinit>
   # MediaPlayer/MediaCodec.<clinit> load media_jni; their natives come from libwegc_audiosys, libwegc_player and libwegc_stagefright
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries

@@ -2,6 +2,8 @@ package android.content.pm;
 /** Compile-time stub of services.jar's PackageManagerInternal: the methods the broker implements (WegcAccounts). */
 public abstract class PackageManagerInternal {
     public abstract int getPackageUid(String packageName, long flags, int userId);
+    public abstract boolean isSameApp(String packageName, int callingUid, int userId);
+    public abstract boolean isSameApp(String packageName, long flags, int callingUid, int userId);
     public abstract boolean filterAppAccess(String packageName, int callingUid, int userId, boolean filterUninstalled);
     public abstract boolean hasSignatureCapability(int serverUid, int clientUid, int capability);
 }

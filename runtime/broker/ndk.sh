@@ -68,10 +68,19 @@ for N in $PARTS; do case $N in
       chk works 'hardware properties: SecurityException'   # no device owner, no DEVICE_POWER
       chk works 'slices: 0'
       chk works 'security state: [0-9]+\.[0-9]+\.[0-9]+ true'   # the running kernel's version
+      chk works 'options panel: 85 rotation 0'   # landscape output, not turned: DisplayContent's RIGHT|BOTTOM
+      chk works 'battery: true -1'   # no battery: on mains, no charge steps measured
+      chk works 'tasks: 1 \.Main true, app tasks 1 \.Main true'
+      chk works 'pending tag: p:org\.wegc\.TAG'
+      chk works 'serial: SecurityException'   # target SDK 36, no READ_PRIVILEGED_PHONE_STATE
+      chk works 'features: true true false'
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: written, empty valid false rest 42'
       chk works 'drm: false \[\] unsupported false unsupported'
+      chk works 'media router: 1 true Phone, router2 1 true 2 Phone'   # the device's route, TYPE_BUILTIN_SPEAKER, AOSP's name
+      chk works 'cas: false unsupported'
+      chk works 'media parser: android.media.mediaparser.Mp4Parser released'
       chk works 'etc1: 4x4 true true'
       chk works 'visibility: [12]'
       chk works 'gl: texture 255,128,0 6408 EGL_BAD_MATCH no sync .* 0x0'

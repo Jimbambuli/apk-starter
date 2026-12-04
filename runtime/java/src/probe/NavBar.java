@@ -1,6 +1,7 @@
 package probe;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -28,8 +29,8 @@ import android.widget.LinearLayout;
  * Buttons in config_navBarLayout's order (left[.5W],back[1WC];home;recent[1WC],right[.5W]), navigation_key_width wide,
  * SystemUI's ic_sysbar_* icons (in wmshell-res, org.wegc.wmshell), tinted as LightBarController does: the single-tone
  * colors (SettingsLib), dark when the app asks for APPEARANCE_LIGHT_NAVIGATION_BARS. Back is KeyButtonView's
- * KEYCODE_BACK (as our header's Back). Home: there is no launcher; the task goes to the back of the desktop as when the
- * launcher comes in front of it (minimized: onStop); where the desktop offers no minimize (phoc, W4) Home is invisible, as
+ * KEYCODE_BACK (as our header's Back). Home: the home screen (the HOME role's holder, the starter app) comes in front; without
+ * one the task goes to the back of the desktop as when a launcher comes in front of it (minimized: onStop); where the desktop offers no minimize (phoc, W4) Home is invisible, as
  * with STATUS_BAR_DISABLE_HOME. Recents: no overview service, so the button is invisible, as
  * NavigationBarView does when isRecentsButtonDisabled (!isOverviewEnabled).
  * In the toplevel it lies on its own Wayland subsurface over the app; pointer and touch reach it as our header (Caption).
@@ -70,7 +71,11 @@ final class NavBar extends Caption {
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         back = key(ctx, "ic_sysbar_back", "Back", v -> { A3.log("WIN " + task.topId() + " nav: back"); WindowLayer.navBack(task); });
-        home = key(ctx, "ic_sysbar_home", "Home", v -> { A3.log("WIN " + task.topId() + " nav: home"); task.minimizeAsked = true; Win.nMinimize(task.topId()); });
+        home = key(ctx, "ic_sysbar_home", "Home", v -> {   // the home screen in front, as SystemUI's Home (startHomeActivity)
+            A3.log("WIN " + task.topId() + " nav: home");
+            try { app.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (android.content.ActivityNotFoundException e) { task.minimizeAsked = true; Win.nMinimize(task.topId()); }   // none: to the back
+        });
         recents = key(ctx, "ic_sysbar_recent", "Overview", null);
         recents.setVisibility(View.INVISIBLE);   // isRecentsButtonDisabled: no overview
         int caps = Win.nWmCaps(task.topId());

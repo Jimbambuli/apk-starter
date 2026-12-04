@@ -259,12 +259,18 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
     (void)d; (void)p; (void)t; last_serial = serial;
     if (frame_ptr) {   // a press on the band: the desktop resizes the window from that edge (GTK: gtk_window_begin_resize_drag)
         uint32_t e = frame_edge(frame_ptr, px_, py_);
-        if (st && b == 0x110 && e && seat) { xdg_toplevel_resize(frame_ptr->tl, seat, serial, e); wl_display_flush(dpy); }
+        if (st && b == 0x110 && e && seat) {
+            fprintf(stderr, "wlwin: resize of %d from the band at %.0f,%.0f, edges %u\n", frame_ptr->id, wl_fixed_to_double(px_), wl_fixed_to_double(py_), e);
+            xdg_toplevel_resize(frame_ptr->tl, seat, serial, e); wl_display_flush(dpy);
+        }
         return;
     }
     if (in_edge) {
         uint32_t e = inner_edge(ptr_win, px_, py_);
-        if (st && b == 0x110 && e && seat) { xdg_toplevel_resize(ptr_win->tl, seat, serial, e); wl_display_flush(dpy); }
+        if (st && b == 0x110 && e && seat) {
+            fprintf(stderr, "wlwin: resize of %d from the inner band at %.0f,%.0f, edges %u\n", ptr_win->id, wl_fixed_to_double(px_), wl_fixed_to_double(py_), e);
+            xdg_toplevel_resize(ptr_win->tl, seat, serial, e); wl_display_flush(dpy);
+        }
         return;
     }
     call_pointer(st ? 3 : 4, px_, py_, (int32_t)b);
@@ -1361,11 +1367,14 @@ static void nFrame(JNIEnv *env, jclass c, jint id, jintArray spec) {
     wl_proxy_set_user_data((struct wl_proxy *)f->s, w);   // (pointer events: frame_ptr)
     if (vpman) f->vp = wp_viewporter_get_viewport(vpman, f->s);
     f->sub = wl_subcompositor_get_subsurface(subcomp, f->s, w->s);
-    wl_subsurface_set_position(f->sub, -f->m, -f->m);   // with the toplevel's next commit
+    wl_subsurface_set_position(f->sub, -f->m, -f->m);
     wl_subsurface_place_below(f->sub, w->s);
     wl_subsurface_set_desync(f->sub);
     w->fr = f;
     frame_update(w);
+    // position and place below are the toplevel's state, applied with its commit (as nSub): until the app's next frame the
+    // frame lay at 0,0 above the window and its band took the header's top (W2c: a click on Close resized the window)
+    wl_surface_commit(w->s);
     wl_display_flush(dpy);
 }
 

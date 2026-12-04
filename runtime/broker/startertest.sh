@@ -114,6 +114,9 @@ chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($
 SN=$(new $SL); chk "--setup-aurora: the starter" '[ $(rc $CLI --setup-aurora) = 0 ] && swait $SL $SN "ST setup aurora" 15'
 cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
 chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^org.wegc.mod"'
+# --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -c HOME` opens it
+SN=$(new $SL)
+chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $WEGC_HOME/run/broker/system/roles'
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

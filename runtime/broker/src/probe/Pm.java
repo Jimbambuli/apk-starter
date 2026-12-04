@@ -742,6 +742,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
         if (System.getenv("WEGC_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (probe.Midi)
+        // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
+        for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }
@@ -767,7 +769,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     public ParceledListSlice getSharedLibraries(String pkg, long flags, int userId) { return new ParceledListSlice<>(SharedLibs.withDependents(byName.values())); }
     public ParceledListSlice getDeclaredSharedLibraries(String pkg, long flags, int userId) { return ParceledListSlice.emptyList(); }   // packages declare none here
-    public boolean hasSystemFeature(String name, int version) { return systemFeatures().containsKey(name); }
+    /** PackageManagerService.hasSystemFeature: present, with at least that version */
+    public boolean hasSystemFeature(String name, int version) {
+        android.content.pm.FeatureInfo fi = systemFeatures().get(name);
+        return fi != null && fi.version >= version;
+    }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");
@@ -1047,11 +1053,29 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (r0.priority != r1.priority || r0.isDefault != r1.isDefault) return r0;
         ResolveInfo p = preferred.find(intent, type, l);
         if (p != null) return p;
+        ResolveInfo h = home(intent, l);
+        if (h != null) return h;
         Pkg d = byName.get(DesktopOpen.PKG);
         if (d != null) for (PackageParser.Activity a : d.p.activities) if (a.className.equals(DesktopOpen.RESOLVER)) return resolveInfo(a, null, updateFlags(flags), 0);
         return r0;
     }
     final Preferred preferred = new Preferred();
+    /** A home intent among several home screens: the one of the HOME role's holder (as PackageManagerService takes the
+     *  default home from the role, DefaultAppProvider.getDefaultHome), null: none of them holds it. */
+    static ResolveInfo home(Intent intent, List<ResolveInfo> l) {
+        if (!Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_HOME)) return null;
+        String holder = ((Roles) Broker.service("role")).first(android.app.role.RoleManager.ROLE_HOME);
+        for (ResolveInfo r : l) if (r.activityInfo != null && r.activityInfo.packageName.equals(holder)) return r;
+        return null;
+    }
+    /** ComputerEngine.getHomeActivitiesAsUser: the home screens; the HOME role holder's, null: none holds it. */
+    public ComponentName getHomeActivities(List<ResolveInfo> out) {
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        List<ResolveInfo> l = query(i, null, PackageManager.MATCH_DEFAULT_ONLY, 0);
+        out.addAll(l);
+        ResolveInfo h = home(i, l);
+        return h == null ? null : new ComponentName(h.activityInfo.packageName, h.activityInfo.name);
+    }
     public String getAppPredictionServicePackageName() { return null; }   // config_defaultAppPredictionService: none
     /** PackageMonitor of the choosers: accepted, packages do not change under an open chooser here (not told of changes). */
     /** PackageMonitorCallbackHelper: PackageMonitors (of the broker's modules, as of system_server's services) hear of package changes. */

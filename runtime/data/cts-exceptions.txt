@@ -79,7 +79,7 @@ android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_m
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_manifestRequestOnly_shouldNotReceiveIntent
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_whenRegistered_shouldReceiveIntent
 
-[MediaPlayer is our FFmpeg player (not NuPlayer): no subtitle or timed text tracks, no MediaDataSource, no data: URIs, no MIDI files, seeks land on the time asked for (F2f5 rest)]
+[MediaPlayer is our FFmpeg player (not NuPlayer): no subtitle or timed text tracks, no data: URIs, no MIDI files, seeks land on the time asked for (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testDeselectTrackForSubtitleTracks
 android.media.player.cts.MediaPlayerTest#testChangeSubtitleTrack
 android.media.player.cts.MediaPlayerTest#testOnSubtitleDataListener
@@ -89,11 +89,6 @@ android.media.player.cts.MediaPlayerTest#testChangeTimedTextTrackFast
 android.media.player.cts.MediaPlayerTest#testSeekWithTimedText
 android.media.player.cts.MediaPlayerTest#testGetTrackInfoForVideoWithTimedText
 android.media.player.cts.MediaPlayerTest#testDeselectTrackForTimedTextTrack
-android.media.player.cts.MediaPlayerTest#testNullMediaDataSourceIsRejected
-android.media.player.cts.MediaPlayerTest#testMediaDataSourceIsClosedOnReset
-android.media.player.cts.MediaPlayerTest#testPlaybackFromAMediaDataSource
-android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceReturnsAnError
-android.media.player.cts.MediaPlayerTest#testPlaybackFailsIfMediaDataSourceThrows
 android.media.player.cts.MediaPlayerTest#testPlayAudioFromDataURI
 android.media.player.cts.MediaPlayerTest#testPlayMidi
 android.media.player.cts.MediaPlayerTest#testSeekModes
@@ -166,3 +161,8 @@ android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_scrip
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderr
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderrInvalidCommand
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stdin
+
+[IAppTask: no top resumed activity is reported (TopResumedActivityChangeItem is never sent), so moveToFront is not seen; startActivity into a task is not built]
+android.app.cts.AppTaskTests#testMoveToFront
+android.app.cts.AppTaskTests#testStartActivityInTask_NewTask
+android.app.cts.AppTaskTests#testStartActivityInTask_NoNewTask
