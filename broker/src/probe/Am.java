@@ -737,6 +737,8 @@ final class Am {
             return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
         }
         public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** the first frame's times for the start record (AppStartInfoTracker.addTimestampToStart): none is kept */
+        public void reportStartInfoViewTimestamps(long renderThreadDrawStartTimeNs, long framePresentedTimeNs) {}
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
         /** ProcessList.getProcessesInErrorState: a crashing process ends at once here and none is "not responding": null. */
         public java.util.List<ActivityManager.ProcessErrorStateInfo> getProcessesInErrorState() { return null; }
@@ -1562,6 +1564,9 @@ final class Am {
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { UsageLog.event(s, false); s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
+        /** Activity.recreate: the app relaunches it itself, activityRelaunched ends it (ActivityRecord.startRelaunching:
+         *  only the window manager's count of relaunches in flight, which has no counterpart here) */
+        public void activityLocalRelaunch(IBinder token) { report("activityLocalRelaunch", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
