@@ -57,13 +57,15 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     /** One network as the callers see it. */
     static final class Net {
         Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State host;
+        Net under;   // a VPN's underlying network
         int legacyType() {
-            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? ConnectivityManager.TYPE_WIFI
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? ConnectivityManager.TYPE_VPN : caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? ConnectivityManager.TYPE_WIFI
                     : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? ConnectivityManager.TYPE_MOBILE : ConnectivityManager.TYPE_ETHERNET;
         }
         NetworkInfo info() {
             int type = legacyType();
-            NetworkInfo i = new NetworkInfo(type, 0, type == ConnectivityManager.TYPE_WIFI ? "WIFI" : type == ConnectivityManager.TYPE_MOBILE ? "MOBILE" : "ETHERNET", "");
+            NetworkInfo i = new NetworkInfo(type, 0, type == ConnectivityManager.TYPE_WIFI ? "WIFI" : type == ConnectivityManager.TYPE_MOBILE ? "MOBILE"
+                    : type == ConnectivityManager.TYPE_VPN ? "VPN" : "ETHERNET", "");
             i.setIsAvailable(true);
             i.setRoaming(false);
             i.setDetailedState(NetworkInfo.DetailedState.CONNECTED, null, null);
@@ -77,7 +79,8 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State host;
         boolean is(Network n) { return n != null && n.equals(net); }
         Net get(Network n) { for (Net x : all) if (x.net.equals(n)) return x; return null; }
-        NetworkInfo info() { return def == null ? null : def.info(); }
+        /** getActiveNetworkInfo: behind a VPN its underlying network's (ConnectivityService.getUnfilteredActiveNetworkState). */
+        NetworkInfo info() { return def == null ? null : def.under != null ? def.under.info() : def.info(); }
         /** LegacyTypeTracker: the default network if it is of the type, else the first of the type. */
         Net ofType(int type) {
             if (def != null && def.legacyType() == type) return def;
@@ -181,6 +184,20 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             n.all.add(x);
             if (s.dflt && n.def == null) n.def = x;
         }
+        // a VPN (applyUnderlyingCapabilities): over the first network that is no VPN and reaches the internet, the
+        // default one if it is that, else the next by route metric; its transports too, metered if that one is
+        for (Net x : n.all) {
+            if (!x.host.transport.equals("vpn")) continue;
+            for (Net u : n.all) if (x.under == null && !u.host.transport.equals("vpn") && u.host.internet) x.under = u;
+            NetworkCapabilities.Builder b = new NetworkCapabilities.Builder(x.caps);
+            if (x.under != null) {
+                for (int t : x.under.caps.getTransportTypes()) b.addTransportType(t);
+                if (!x.under.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) b.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+                b.setUnderlyingNetworks(List.of(x.under.net));
+            }
+            b.setTransportInfo(new android.net.VpnTransportInfo(android.net.VpnManager.TYPE_VPN_PLATFORM, null));   // the system's, no app's VpnService
+            x.caps = b.build();
+        }
         hostStates = states;
         for (Agent a : agents) if (a.connected) {   // a copy: the snapshots are compared
             Net x = new Net();
@@ -218,6 +235,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         NetworkCapabilities n = new NetworkCapabilities(c);
         android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? Wifi.transportInfo(uid) : null;
         if (i != null) n.setTransportInfo(Wifi.redacted(i, uid, pkg, includeLocation));
+        if (uid >= android.os.Process.FIRST_APPLICATION_UID) n.setUnderlyingNetworks(null);   // only for NETWORK_SETTINGS (system)
         return n;
     }
 

@@ -52,6 +52,7 @@ public class Main extends Activity {
         new Thread(() -> {
             if (("," + st + ",").contains(",net,")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
             if (st.contains("multinet")) try { multinet(app); } catch (Throwable e) { log("multinet FAILED " + e); e.printStackTrace(); }
+            if (st.contains("vpn")) try { vpn(app); } catch (Throwable e) { log("vpn FAILED " + e); e.printStackTrace(); }
             if (st.contains("nsd")) try { nsd(app); } catch (Throwable e) { log("nsd FAILED " + e); e.printStackTrace(); }
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
             try { localSocket(); } catch (Throwable e) { log("localsocket FAILED " + e); e.printStackTrace(); }
@@ -284,6 +285,30 @@ public class Main extends Activity {
         String r = who(s.getInputStream());
         s.close();
         return r;
+    }
+
+    /** A VPN of the host (vpn.sh): each network "iface transports [notvpn] [internet]", sorted; the default network's
+     *  interface and the legacy type of getActiveNetworkInfo. */
+    static void vpn(Context c) throws Exception {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (int i = 0; i < 50 && all.size() < 2; i++) {
+            all.clear();
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                StringBuilder t = new StringBuilder(cm.getLinkProperties(n).getInterfaceName());
+                for (int x = 0; x <= 10; x++) if (nc.hasTransport(x)) t.append(' ').append(x == NetworkCapabilities.TRANSPORT_VPN ? "vpn" : x == NetworkCapabilities.TRANSPORT_ETHERNET ? "ethernet" : String.valueOf(x));
+                if (nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) t.append(" notvpn");
+                if (nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) t.append(" internet");
+                if (nc.getTransportInfo() != null) t.append(" info=").append(nc.getTransportInfo().getClass().getSimpleName());
+                all.add(t.toString());
+            }
+            if (all.size() < 2) Thread.sleep(100);
+        }
+        java.util.Collections.sort(all);
+        log("vpn networks " + all);
+        Network d = cm.getActiveNetwork();
+        log("vpn default " + (d == null ? null : cm.getLinkProperties(d).getInterfaceName()) + " info " + cm.getActiveNetworkInfo().getTypeName());
     }
 
     /** One network of several (net2.sh: ethernet the default, Wi-Fi beside it, each with its own DNS server): a socket,
