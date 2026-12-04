@@ -104,4 +104,8 @@
     <string name="an_app">某个应用</string>
     <string name="open">打开</string>
     <string name="done">完成</string>
+    <string name="old_target_q">仍要安装 %1$s 吗?</string>
+    <string name="old_target_text">此应用是为旧版 Android 构建的。它可能不安全，或无法正常运行。</string>
+    <string name="install_anyway">仍然安装</string>
+    <string name="only_32bit">%1$s 是 32 位应用。APK Starter 只运行 64 位应用。</string>
 </resources>

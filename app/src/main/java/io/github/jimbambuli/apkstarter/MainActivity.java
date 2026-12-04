@@ -413,7 +413,7 @@ public class MainActivity extends AppCompatActivity {
         String pkg = apk.getName().replaceFirst("\\.apk$", "");
         work.execute(() -> {
             try {
-                Installer.commit(this, List.of(apk), pkg, true);
+                Installer.commit(this, List.of(apk), pkg, true, false);
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> {
                     message(getString(R.string.cannot_install, pkg, e.getMessage()));
@@ -466,11 +466,50 @@ public class MainActivity extends AppCompatActivity {
         message(getString(R.string.installing));
         work.execute(() -> {
             File dir = new File(getCacheDir(), "install-" + System.nanoTime());
+            boolean asking = false;
             try {
-                Installer.commit(this, Installer.prepare(this, uris, dir), name, false);
-                ui.post(() -> message(getString(R.string.preparing)));
+                List<File> apks = Installer.prepare(this, uris, dir);
+                PackageInfo p = Installer.base(getPackageManager(), apks);
+                String label = p != null ? getPackageManager().getApplicationLabel(p.applicationInfo).toString() : name;
+                if (Installer.only32Bit(apks)) {
+                    ui.post(() -> message(getString(R.string.only_32bit, label)));
+                } else if (p != null && Installer.old(p)) {
+                    asking = true;
+                    ui.post(() -> askOld(apks, dir, label));
+                } else {
+                    Installer.commit(this, apks, name, false, false);
+                    ui.post(() -> message(getString(R.string.preparing)));
+                }
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
+            } finally {
+                if (!asking) Installer.deleteTree(dir);
+            }
+        });
+    }
+
+    /** Built for an old Android version: installed only when the user says so. */
+    private void askOld(List<File> apks, File dir, String label) {
+        boolean[] yes = {false};
+        new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.old_target_q, label)).setMessage(R.string.old_target_text)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.install_anyway, (d, w) -> {
+                    yes[0] = true;
+                    commitAsked(apks, dir, label, true);
+                })
+                .setOnDismissListener(d -> {
+                    if (!yes[0]) work.execute(() -> Installer.deleteTree(dir));
+                }).show();
+    }
+
+    /** After the user said yes: the parts go to Android, then the copies go. */
+    private void commitAsked(List<File> apks, File dir, String label, boolean old) {
+        message(getString(R.string.installing));
+        work.execute(() -> {
+            try {
+                Installer.commit(this, apks, label, false, old);
+            } catch (java.io.IOException | RuntimeException e) {
+                ui.post(() -> message(getString(R.string.cannot_install, label, e.getMessage())));
             } finally {
                 Installer.deleteTree(dir);
             }
@@ -486,18 +525,14 @@ public class MainActivity extends AppCompatActivity {
             try {
                 List<File> apks = Installer.prepare(this, List.of(uri), dir);
                 PackageManager pm = getPackageManager();
-                PackageInfo p = null;
-                for (File f : apks) {   // the base APK: the one Android reads as a package (a split has no application)
-                    p = pm.getPackageArchiveInfo(f.getPath(), 0);
-                    if (p != null && p.applicationInfo != null) {
-                        p.applicationInfo.sourceDir = p.applicationInfo.publicSourceDir = f.getPath();
-                        break;
-                    }
-                    p = null;
-                }
-                if (p == null) throw new java.io.IOException("not an APK");
-                PackageInfo info = p;
+                PackageInfo info = Installer.base(pm, apks);
+                if (info == null) throw new java.io.IOException("not an APK");
                 CharSequence label = pm.getApplicationLabel(info.applicationInfo);
+                if (Installer.only32Bit(apks)) {
+                    Installer.deleteTree(dir);
+                    ui.post(() -> message(getString(R.string.only_32bit, label)));
+                    return;
+                }
                 android.graphics.drawable.Drawable icon = pm.getApplicationIcon(info.applicationInfo);
                 boolean update = installed(info.packageName);
                 ui.post(() -> askInstall(apks, dir, info, label.toString(), icon, update));
@@ -511,24 +546,16 @@ public class MainActivity extends AppCompatActivity {
     private void askInstall(List<File> apks, File dir, PackageInfo p, String label, android.graphics.drawable.Drawable icon,
             boolean update) {
         boolean[] yes = {false};
+        boolean old = Installer.old(p);   // built for an old Android version: said in the same question
         String version = p.versionName != null ? p.versionName : String.valueOf(p.getLongVersionCode());
         new MaterialAlertDialogBuilder(this).setIcon(icon)
                 .setTitle(getString(update ? R.string.update_q : R.string.install_q, label))
-                .setMessage(getString(R.string.version) + " " + version)
+                .setMessage(getString(R.string.version) + " " + version + (old ? "\n\n" + getString(R.string.old_target_text) : ""))
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(update ? R.string.update : R.string.install, (d, w) -> {
+                .setPositiveButton(old ? R.string.install_anyway : update ? R.string.update : R.string.install, (d, w) -> {
                     yes[0] = true;
                     openAfter = p.packageName;
-                    message(getString(R.string.installing));
-                    work.execute(() -> {
-                        try {
-                            Installer.commit(this, apks, label, false);
-                        } catch (java.io.IOException | RuntimeException e) {
-                            ui.post(() -> message(getString(R.string.cannot_install, label, e.getMessage())));
-                        } finally {
-                            Installer.deleteTree(dir);
-                        }
-                    });
+                    commitAsked(apks, dir, label, old);
                 })
                 .setOnDismissListener(d -> {
                     if (!yes[0]) work.execute(() -> Installer.deleteTree(dir));
