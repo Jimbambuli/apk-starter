@@ -23,6 +23,59 @@ static JavaVM *jvm;
 #include "audio_params.h"
 #include "audio_ports.h"
 
+/* Routing of a stream (AudioTrack/AudioRecord.setPreferredDevice, getRoutedDevices): the device port (audio_ports.h) of
+ * the sink or source the server plays it on or records it from. Selecting a device moves the stream there, as
+ * AudioTrack::setOutputDevice reroutes the track (NO_ERROR whatever the id; an unknown one leaves it where it is),
+ * 0 moves it back to the default device. */
+static const ApDev *st_port_of(int out, int id, uint32_t index) {   /* by port id, or (id < 0) by server index */
+    for (int i = 0; i < ap_cur.n; i++)
+        if (ap_cur.d[i].out == out && (id >= 0 ? ap_cur.d[i].id == id : ap_cur.d[i].index == index)) return &ap_cur.d[i];
+    return NULL;
+}
+static void st_moved(pa_context *c, int ok, void *u) { (void)c; (void)ok; *(int *)u = 1; pa_threaded_mainloop_signal(ml, 0); }
+static jboolean st_set_device(Stream *st, jint id) {
+    if (!st) return JNI_FALSE;
+    if (st->nul || !ap_start()) return JNI_TRUE;
+    int out = !st->record, done = 0;
+    pa_threaded_mainloop_lock(ml);
+    int def = out ? ap_cur.def_out : ap_cur.def_in;
+    const ApDev *d = id == 0 ? (def >= 0 ? &ap_cur.d[def] : NULL) : st_port_of(out, id, 0);
+    if (d) {
+        uint32_t s = pa_stream_get_index(st->s);
+        wait_op(out ? pa_context_move_sink_input_by_index(ctx, s, d->index, st_moved, &done)
+                    : pa_context_move_source_output_by_index(ctx, s, d->index, st_moved, &done), &done);
+    }
+    pa_threaded_mainloop_unlock(ml);
+    return JNI_TRUE;
+}
+/* for libwegc_player (wegc_audiosys_ports) */
+static int st_port_of_index(int out, uint32_t index) {
+    if (!ap_start()) return 0;
+    pa_threaded_mainloop_lock(ml);
+    const ApDev *d = st_port_of(out, -1, index); int id = d ? d->id : 0;
+    pa_threaded_mainloop_unlock(ml);
+    return id;
+}
+static int st_index_of_port(int out, int id, uint32_t *index) {
+    if (!ap_start()) return 0;
+    pa_threaded_mainloop_lock(ml);
+    int def = out ? ap_cur.def_out : ap_cur.def_in;
+    const ApDev *d = id == 0 ? (def >= 0 ? &ap_cur.d[def] : NULL) : st_port_of(out, id, 0);
+    if (d) *index = d->index;
+    pa_threaded_mainloop_unlock(ml);
+    return d != NULL;
+}
+static jintArray st_routed(JNIEnv *e, Stream *st) {
+    jint id = 0;
+    if (st && !st->nul && ap_start()) {
+        pa_threaded_mainloop_lock(ml);
+        const ApDev *d = st_port_of(!st->record, -1, pa_stream_get_device_index(st->s));
+        if (d) id = d->id;
+        pa_threaded_mainloop_unlock(ml);
+    }
+    return ap_ints(e, id ? 1 : 0, &id);
+}
+
 static int channels_of(int mask, int index_mask) {
     return __builtin_popcount(index_mask ? index_mask : mask);
 }
@@ -164,8 +217,6 @@ static jint min_buff(jint rate, jint ch, jint fmt) {   /* 40 ms, as a typical Au
 }
 static jint at_min_buff(JNIEnv *e, jclass c, jint rate, jint ch, jint fmt) { (void)e; (void)c; return min_buff(rate, ch, fmt); }
 static jboolean at_direct(JNIEnv *e, jobject t, jint a, jint b, jint c, jint d, jint f, jint g, jint h) { return JNI_FALSE; }
-static jboolean at_set_device(JNIEnv *e, jobject t, jint id) { (void)e; (void)t; (void)id; return JNI_FALSE; }
-static jintArray routed(JNIEnv *e, jobject t) { (void)t; return (*e)->NewIntArray(e, 0); }
 static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }
 static void nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; }
 static void nop_s(JNIEnv *e, jobject t, jstring s) { (void)e; (void)t; (void)s; }
@@ -192,6 +243,8 @@ static void at_set_params(JNIEnv *e, jobject t, jobject params) {
 }
 static jobject null_obj(JNIEnv *e, jobject t) { (void)e; (void)t; return NULL; }
 
+static jboolean at_set_device(JNIEnv *e, jobject t, jint id) { Track *k = TRACK(e, t); return st_set_device(k ? k->st : NULL, id); }
+static jintArray at_routed(JNIEnv *e, jobject t) { Track *k = TRACK(e, t); return st_routed(e, k ? k->st : NULL); }
 static const JNINativeMethod track_methods[] = {
     {"native_setup", "(Ljava/lang/Object;Ljava/lang/Object;[IIIIII[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;)I", at_setup},
     {"native_is_direct_output_supported", "(IIIIIII)Z", at_direct},
@@ -214,7 +267,7 @@ static const JNINativeMethod track_methods[] = {
     {"native_set_loop", "(III)I", at_set_loop}, {"native_reload_static", "()I", at_reload},
     {"native_get_output_sample_rate", "(I)I", at_output_rate}, {"native_get_min_buff_size", "(III)I", at_min_buff},
     {"native_setAuxEffectSendLevel", "(F)I", at_aux_level}, {"native_attachAuxEffect", "(I)I", at_set_marker /* 0 */},
-    {"native_setOutputDevice", "(I)Z", at_set_device}, {"native_getRoutedDeviceIds", "()[I", routed},
+    {"native_setOutputDevice", "(I)Z", at_set_device}, {"native_getRoutedDeviceIds", "()[I", at_routed},
     {"native_enableDeviceCallback", "()V", nop}, {"native_disableDeviceCallback", "()V", nop},
     {"native_getPortId", "()I", at_zero}, {"native_set_delay_padding", "(II)V", nop_ii},
     {"native_setLogSessionId", "(Ljava/lang/String;)V", nop_s}, {"native_setPlayerIId", "(I)V", nop_i},
@@ -286,6 +339,8 @@ static jint ar_dir(JNIEnv *e, jobject t, jint d) { (void)e; (void)t; (void)d; re
 static jint ar_field(JNIEnv *e, jobject t, jfloat f) { (void)e; (void)t; (void)f; return 0; }
 static jint ar_share(JNIEnv *e, jobject t, jstring p, jlong ms) { (void)e; (void)t; (void)p; (void)ms; return -38; /* INVALID_OPERATION */ }
 
+static jboolean ar_set_device(JNIEnv *e, jobject t, jint id) { return st_set_device(RECORD(e, t), id); }
+static jintArray ar_routed(JNIEnv *e, jobject t) { return st_routed(e, RECORD(e, t)); }
 static const JNINativeMethod record_methods[] = {
     {"native_setup", "(Ljava/lang/Object;Ljava/lang/Object;[IIIII[ILandroid/os/Parcel;JII)I", ar_setup},
     {"native_start", "(II)I", ar_start}, {"native_stop", "()V", ar_stop},
@@ -296,7 +351,7 @@ static const JNINativeMethod record_methods[] = {
     {"native_set_marker_pos", "(I)I", at_set_marker /* 0, no callbacks */}, {"native_get_marker_pos", "()I", at_zero},
     {"native_set_pos_update_period", "(I)I", at_set_marker}, {"native_get_pos_update_period", "()I", at_zero},
     {"native_get_min_buff_size", "(III)I", ar_min_buff}, {"native_getMetrics", "()Landroid/os/PersistableBundle;", null_obj},
-    {"native_setInputDevice", "(I)Z", at_set_device}, {"native_getRoutedDeviceIds", "()[I", routed},
+    {"native_setInputDevice", "(I)Z", ar_set_device}, {"native_getRoutedDeviceIds", "()[I", ar_routed},
     {"native_enableDeviceCallback", "()V", nop}, {"native_disableDeviceCallback", "()V", nop},
     {"native_get_timestamp", "(Landroid/media/AudioTimestamp;I)I", ar_get_timestamp},
     {"native_get_active_microphones", "(Ljava/util/ArrayList;)I", ar_mics}, {"native_getPortId", "()I", at_zero},
@@ -310,6 +365,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     for (int i = 0; i < n; i++)   /* one by one: a method missing in this framework version does not stop the rest */
         if ((*e)->RegisterNatives(e, c, &m[i], 1) != 0) { (*e)->ExceptionClear(e); LOG("%s.%s%s not registered", cls, m[i].name, m[i].signature); }
 }JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
+    wegc_audiosys_ports(st_port_of_index, st_index_of_port);
     (void)r; jvm = vm; JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
