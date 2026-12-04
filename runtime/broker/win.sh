@@ -219,13 +219,25 @@ if [ "$WIN_DND" != 0 ]; then   # drag and drop from the desktop (W10): text from
   S=dnd; G=$O/gui-$S; L=$G/app.log
   WEGC_GUI_HELPER="$T/own/bin/testdnd dropped-text-W10" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" \
     "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 "clickcolor:aa0000=>WINT click dialog" "clickcolor:ff8800=>WINT click in dialog" \
-    "dragcolor:447799,00aa00=>WINT drag ended Main result true" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
+    "dragcolor:447799,00aa00=>WINT drag ended Main result true" wait:1 "clickcolor:aa0000=>WINT click dialog" \
+    "clickcolor:ff8800=>WINT click in dialog" wait:1 "dragcolor:cc3366,7f3f1f=>DND our drag taken" wait:1 "dragcolor:6699ff,00aa00=>WINT drag ended Main result false" wait:1 > $O/gui-$S.txt 2>&1
   chk "a drag from another client: the window hears ACTION_DRAG_STARTED (text/plain) once, also over our header, its view ENTERED" "awk '/WINT drag started Main text\/plain/ { n++ } /WINT drag ended Main/ { exit } END { exit n != 1 }' $L && grep -q 'WINT drag entered Main' $L"
   chk "... the drop brings its text (ClipData), the window takes it (reportDropResult)" "grep -q 'WINT drop Main text dropped-text-W10' $L && grep -q 'DND drop taken' $L"
   chk "... ACTION_DRAG_ENDED with result true; the source hears the drop finished" "grep -q 'WINT drag ended Main result true' $L && grep -q 'testdnd .* finished' $G/helper.log"
   chk "a drag from the app within its window (startDragAndDrop -> performDrag, a Wayland drag of ours): started, the press cancelled" "grep -q 'WINT drag start true' $L && grep -q 'WINT carry cancel' $L"
-  chk "... dropped on the window: its own ClipData, ACTION_DRAG_ENDED result true" "grep -q 'WINT drop Main text carried' $L && [ \$(grep -c 'WINT drag ended Main result true' $L) = 2 ]"
+  chk "... dropped on the window: its own ClipData, ACTION_DRAG_ENDED result true" "grep -q 'WINT drop Main text carried' $L && [ \$(grep -c 'WINT drag ended Main result true' $L) -ge 2 ]"
   chk "takes clicks afterwards" "[ \$(grep -c 'WINT click dialog' $L) = 2 ]"
+  chk "View.cancelDragAndDrop (cancelDragAndDrop): the drag ends, ACTION_DRAG_ENDED result false, no drop" "grep -q 'WINT cancel drag' $L && grep -q 'DND our drag cancelled by the app' $L && grep -q 'WINT drag ended Main result false' $L && ! grep -q 'WINT drop Main text dropped$' $L"
+  chk "a global drag from the app (DRAG_FLAG_GLOBAL) onto another client: it gets the text, the app ACTION_DRAG_ENDED result true" "grep -q 'testdnd .* received flung-W10' $G/helper.log && grep -q 'DND our drag taken' $L && [ \$(grep -c 'WINT drag ended Main result true' $L) = 3 ]"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  # files (15b): a file manager's drag of two files, one in the desktop's Download (the broker's sandbox has it), one not
+  S=dndf; G=$O/gui-$S; L=$G/app.log; X=$G/files; mkdir -p $X/Downloads
+  echo file-content-W10 > $X/Downloads/dropped-W10.txt; echo secret-W10 > $X/secret-W10.txt; printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
+  WEGC_SYSAPPS=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_GUI_HELPER="$T/own/bin/testdnd file://$X/Downloads/dropped-W10.txt file://$X/secret-W10.txt" WEGC_HWUI_RENDERER=skiagl \
+    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 "dragin:testdnd,50%,60=>WINT drag ended Main" wait:1 > $O/gui-$S.txt 2>&1
+  chk "files from another client (15b): ACTION_DRAG_STARTED as text/uri-list; the broker read the offer along" "grep -q 'WINT drag started Main text/uri-list' $L && grep -q 'took a drop as text/uri-list' $G/broker.log"
+  chk "... only the file the broker can open is given (1 of 2), a content URI (the drag's description stays text/uri-list, ViewRootImpl), not readable before take" "grep -q 'drop for org.wegc.win: 1 of 2 file' $G/broker.log && grep -q 'WINT drop Main file text/uri-list before take' $L && ! grep -q 'before take file-content' $L"
+  chk "... readable after requestDragAndDropPermissions; the drop taken, the source hears it finished" "grep -q 'WINT drop Main file permissions true read file-content-W10' $L && grep -q 'DND drop taken' $L && grep -q 'testdnd .* finished' $G/helper.log"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too

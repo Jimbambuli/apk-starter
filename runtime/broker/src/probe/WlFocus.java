@@ -43,6 +43,22 @@ final class WlFocus {
     static int scale120() { int p = preferred; return p > 0 ? p : outputScale; }
     static volatile int preferred, outputScale;
 
+    /** What a drag of another client offered to an app of uid, read along by its proxy when the app took it (W10): per
+     *  uid the type (text/uri-list or application/vnd.portal.filetransfer), the bytes and when. Taken once by Windows (DROP). */
+    static final Map<Integer, Object[]> offers = new HashMap<>();
+
+    /** From the proxy threads: the app of uid read the drag's offer as mime, these bytes. */
+    static void offered(int uid, String mime, byte[] data) {
+        synchronized (offers) { offers.put(uid, new Object[] {mime, new String(data, java.nio.charset.StandardCharsets.UTF_8), android.os.SystemClock.uptimeMillis()}); }
+        D.log("broker: wlfocus: uid " + uid + " took a drop as " + mime + ", " + data.length + " bytes");
+    }
+    /** The drop the app of uid read last (mime, text), if within a minute; once. */
+    static String[] takeOffer(int uid) {
+        Object[] o;
+        synchronized (offers) { o = offers.remove(uid); }
+        return o == null || android.os.SystemClock.uptimeMillis() - (Long) o[2] > 60000 ? null : new String[] {(String) o[0], (String) o[1]};
+    }
+
     /** From the proxy threads: wp_fractional_scale_v1.preferred_scale of a window. */
     static void preferred(int scale120) { if (scale120 >= 60 && scale120 <= 1200) preferred = scale120; }
 
