@@ -1,5 +1,18 @@
 plugins { id "com.android.application" }
 
+// the commit the app is built from: APK_STARTER_COMMIT (a build from a copy without .git), else git
+String buildCommit(File dir) {
+    String c = System.getenv("APK_STARTER_COMMIT")
+    if (c) return c
+    try {
+        def p = ["git", "-C", dir.path, "rev-parse", "--short=12", "HEAD"].execute()
+        String out = p.text.trim()
+        return p.waitFor() == 0 && out ? out : "unknown"
+    } catch (IOException e) {
+        return "unknown"
+    }
+}
+
 android {
     namespace "io.github.jimbambuli.apkstarter"
     compileSdk 36
@@ -9,6 +22,7 @@ android {
         targetSdk 36
         versionCode 909
         versionName "0.9.9-dev"
+        resValue "string", "build_commit", buildCommit(rootDir)   // shown in the About dialog
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

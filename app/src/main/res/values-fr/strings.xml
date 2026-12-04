@@ -15,6 +15,7 @@
     <string name="background_hint">Les applications démarrent plus vite ; utilise en permanence un peu plus de mémoire.</string>
     <string name="about">À propos d’APK Starter</string>
     <string name="about_text">Exécuter des applications Android sur le bureau Linux.\nGPL-3.0-or-later. Ce programme est fourni sans aucune garantie.</string>
+    <string name="about_versions">Versions\nApplication de lancement : %1$s (%2$s)\nEnvironnement d\'exécution : %3$s\nDigitalis : %4$s\nART : %5$s</string>
     <string name="empty">Obtenez des applications avec Aurora Store ou ouvrez un fichier APK, elles se lancent comme des programmes normaux.</string>
     <string name="empty_drop">Ou déposez un fichier APK dans cette fenêtre, ou ouvrez-le avec APK Starter dans le gestionnaire de fichiers.</string>
     <string name="no_match">Aucune appli ne correspond.</string>

@@ -15,6 +15,7 @@
     <string name="background_hint">アプリの起動が速くなりますが、常に少し多くのメモリを使用します。</string>
     <string name="about">APK Starter について</string>
     <string name="about_text">LinuxデスクトップでAndroidアプリを実行します。\nGPL-3.0-or-later。このプログラムには一切の保証がありません。</string>
+    <string name="about_versions">バージョン\nスターターアプリ: %1$s (%2$s)\nランタイム: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Aurora Store でアプリを入手するか、APK ファイルを開いてください。通常のプログラムと同じように起動します。</string>
     <string name="empty_drop">または、APKファイルをこのウィンドウにドロップするか、ファイルマネージャーでAPK Starterで開いてください。</string>
     <string name="no_match">一致するアプリはありません。</string>

@@ -15,6 +15,7 @@
     <string name="background_hint">Apps starten sneller; gebruikt voortdurend wat meer geheugen.</string>
     <string name="about">Over APK Starter</string>
     <string name="about_text">Voer Android-apps uit op het Linux-bureaublad.\nGPL-3.0-or-later. Dit programma wordt geleverd zonder enige garantie.</string>
+    <string name="about_versions">Versies\nStarter-app: %1$s (%2$s)\nRuntime: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Haal apps op met Aurora Store of open een APK-bestand, ze starten als gewone programma\'s.</string>
     <string name="empty_drop">Of sleep een APK-bestand naar dit venster, of open het met APK Starter in de bestandsbeheerder.</string>
     <string name="no_match">Geen app gevonden.</string>
