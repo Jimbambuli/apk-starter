@@ -9,7 +9,10 @@ pipewire > $O/pipewire.log 2>&1 & DEV=$!
 for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done
  wireplumber > $O/wireplumber.log 2>&1 & DEV="$DEV $!"; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & DEV="$DEV $!"
 for i in $(seq 100); do [ -S $XDG_RUNTIME_DIR/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
-pactl load-module module-null-sink sink_name=wegc-testmic > /dev/null; pactl set-default-sink wegc-testmic; pactl set-default-source wegc-testmic.monitor
+# the test tone (below) into a sink; its monitor as a source of its own: a microphone as the server lists one (a sink's
+# monitor is no device of AudioManager.getDevices)
+pactl load-module module-null-sink sink_name=wegc-testmic > /dev/null; pactl set-default-sink wegc-testmic
+pactl load-module module-remap-source master=wegc-testmic.monitor source_name=wegc-mic > /dev/null; pactl set-default-source wegc-mic
 # The third is an external camera (FEATURE_CAMERA_EXTERNAL). As a camera, a test camera gives no old frames: with buffers of
 # pipewiresink's pool the live source waits for one while no stream takes frames, and then makes all it missed within
 # milliseconds (after a 10 minute pause 14752 frames into a 3 s recording); with its own buffers and the leaky queue it
