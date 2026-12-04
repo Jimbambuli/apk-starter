@@ -20,7 +20,7 @@ final class AppSettingsStore {
         if (b == null) return null;
         String sdk = b.getString("sdk"), debug = b.getString("debug");
         return new AppSettings(sdk == null ? 0 : Integer.parseInt(sdk), "debug".equals(debug), "full".equals(debug),
-                b.getString("mouse") != null, (Boolean) b.get("menu_entry"), b.getBoolean("preparing"));
+                b.getString("mouse") != null, (Boolean) b.get("menu_entry"), b.getBoolean("preparing"), b.getString("bar"));
     }
 
     /** value null: the default. */

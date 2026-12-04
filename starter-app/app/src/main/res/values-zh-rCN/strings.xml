@@ -15,6 +15,7 @@
     <string name="background_hint">应用启动更快，但会持续占用稍多内存。</string>
     <string name="about">关于 APK Starter</string>
     <string name="about_text">在 Linux 桌面上运行 Android 应用。\nGPL-3.0-or-later。本程序不提供任何担保。</string>
+    <string name="about_versions">版本\n启动器应用：%1$s (%2$s)\n运行时：%3$s\nDigitalis：%4$s\nART：%5$s</string>
     <string name="empty">通过 Aurora Store 获取应用，或打开 APK 文件--它们会像普通程序一样启动。</string>
     <string name="empty_drop">或者将 APK 文件拖到此窗口中，或在文件管理器中用 APK Starter 打开它。</string>
     <string name="no_match">没有匹配的应用。</string>
@@ -34,6 +35,12 @@
     <string name="permissions">权限</string>
     <string name="no_permissions">此应用不请求任何权限。</string>
     <string name="change_permissions">在系统中更改…</string>
+    <string name="appearance">外观</string>
+    <string name="window_bar">窗口栏</string>
+    <string name="bar_back">带返回按钮</string>
+    <string name="bar_system">系统提供</string>
+    <string name="bar_nav">系统提供 + 导航栏</string>
+    <string name="bar_next_start">下次启动 APK Starter 时生效。</string>
     <string name="android_version">Android 版本</string>
     <string name="sdk_standard">默认</string>
     <string name="input">输入</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">设置 Aurora Store？</string>
     <string name="setup_aurora_text">Aurora Store 从 F-Droid 下载，用 Aurora OSS 的签名证书校验后安装。</string>
     <string name="setup_microg_q">设置 microG？</string>
-    <string name="setup_microg_text">GmsCore、GsfProxy 和 microG Companion 从 microG 仓库下载，校验后安装。</string>
+    <string name="setup_microg_text">GmsCore 和 microG Companion 从 microG 仓库下载，校验后安装。</string>
     <string name="set_up">设置</string>
     <string name="not_now">以后再说</string>
     <string name="status_enabled">已启用</string>
@@ -96,4 +103,10 @@
     <string name="install">安装</string>
     <string name="update">更新</string>
     <string name="an_app">某个应用</string>
+    <string name="open">打开</string>
+    <string name="done">完成</string>
+    <string name="old_target_q">仍要安装 %1$s 吗?</string>
+    <string name="old_target_text">此应用是为旧版 Android 构建的。它可能不安全，或无法正常运行。</string>
+    <string name="install_anyway">仍然安装</string>
+    <string name="only_32bit">%1$s 是 32 位应用。APK Starter 只运行 64 位应用。</string>
 </resources>

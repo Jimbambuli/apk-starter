@@ -15,6 +15,7 @@
     <string name="background_hint">アプリの起動が速くなりますが、常に少し多くのメモリを使用します。</string>
     <string name="about">APK Starter について</string>
     <string name="about_text">LinuxデスクトップでAndroidアプリを実行します。\nGPL-3.0-or-later。このプログラムには一切の保証がありません。</string>
+    <string name="about_versions">バージョン\nスターターアプリ: %1$s (%2$s)\nランタイム: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Aurora Store でアプリを入手するか、APK ファイルを開いてください。通常のプログラムと同じように起動します。</string>
     <string name="empty_drop">または、APKファイルをこのウィンドウにドロップするか、ファイルマネージャーでAPK Starterで開いてください。</string>
     <string name="no_match">一致するアプリはありません。</string>
@@ -34,6 +35,12 @@
     <string name="permissions">権限</string>
     <string name="no_permissions">このアプリは権限を要求しません。</string>
     <string name="change_permissions">システムで変更…</string>
+    <string name="appearance">外観</string>
+    <string name="window_bar">ウィンドウバー</string>
+    <string name="bar_back">戻るボタン付き</string>
+    <string name="bar_system">システム</string>
+    <string name="bar_nav">システム + ナビゲーションバー</string>
+    <string name="bar_next_start">次回 APK Starter を起動したときに適用されます。</string>
     <string name="android_version">Android バージョン</string>
     <string name="sdk_standard">標準</string>
     <string name="input">入力</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Aurora Store をセットアップしますか?</string>
     <string name="setup_aurora_text">Aurora StoreはF-Droidからダウンロードされ、Aurora OSSの署名証明書で確認されてからインストールされます。</string>
     <string name="setup_microg_q">microG をセットアップしますか？</string>
-    <string name="setup_microg_text">GmsCore、GsfProxy、microG CompanionはmicroGリポジトリからダウンロードされ、確認されてからインストールされます。</string>
+    <string name="setup_microg_text">GmsCoreとmicroG CompanionはmicroGリポジトリからダウンロードされ、確認されてからインストールされます。</string>
     <string name="set_up">セットアップ</string>
     <string name="not_now">後で</string>
     <string name="status_enabled">有効</string>
@@ -96,4 +103,10 @@
     <string name="install">インストール</string>
     <string name="update">更新</string>
     <string name="an_app">アプリ</string>
+    <string name="open">開く</string>
+    <string name="done">完了</string>
+    <string name="old_target_q">それでも %1$s をインストールしますか?</string>
+    <string name="old_target_text">このアプリは古いバージョンの Android 向けに作られています。安全でない可能性や、正しく動作しない可能性があります。</string>
+    <string name="install_anyway">それでもインストール</string>
+    <string name="only_32bit">%1$s は 32 ビットアプリです。APK Starter は 64 ビットアプリのみ実行します。</string>
 </resources>

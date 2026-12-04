@@ -1,4 +1,4 @@
-# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8; build host):
+# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8):
 # the starter installs splitdemo.apks (base + 8 splits) picked in DocumentsUI, the list and the details update, the
 # desktop entry appears and starts the app (sound socket passed on: PULSE_SERVER -> apk-starter -> broker -> app), the
 # starter uninstalls it (its own dialog, PackageInstaller with DELETE_PACKAGES), list and entry update.

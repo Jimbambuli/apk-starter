@@ -15,6 +15,7 @@
     <string name="background_hint">Aplikacje uruchamiają się szybciej; stale potrzeba nieco więcej pamięci.</string>
     <string name="about">O programie APK Starter</string>
     <string name="about_text">Uruchamiaj aplikacje Androida na pulpicie Linuksa.\nGPL-3.0-or-later. Ten program jest dostarczany bez jakiejkolwiek gwarancji.</string>
+    <string name="about_versions">Wersje\nAplikacja startowa: %1$s (%2$s)\nŚrodowisko uruchomieniowe: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Pobierz aplikacje przez Aurora Store lub otwórz plik APK, uruchamiają się jak zwykłe programy.</string>
     <string name="empty_drop">Albo upuść plik APK w tym oknie, albo otwórz go w APK Starter z poziomu menedżera plików.</string>
     <string name="no_match">Brak pasujących aplikacji.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Uprawnienia</string>
     <string name="no_permissions">Ta aplikacja nie prosi o żadne uprawnienia.</string>
     <string name="change_permissions">Zmień w systemie…</string>
+    <string name="appearance">Wygląd</string>
+    <string name="window_bar">Pasek okna</string>
+    <string name="bar_back">Z przyciskiem Wstecz</string>
+    <string name="bar_system">Systemowy</string>
+    <string name="bar_nav">Systemowy + pasek nawigacji</string>
+    <string name="bar_next_start">Zostanie zastosowane przy następnym uruchomieniu APK Starter.</string>
     <string name="android_version">Wersja Androida</string>
     <string name="sdk_standard">Domyślnie</string>
     <string name="input">Wprowadzanie</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Skonfigurować Aurora Store?</string>
     <string name="setup_aurora_text">Aurora Store jest pobierany z F-Droid, sprawdzany za pomocą certyfikatu podpisu Aurora OSS i instalowany.</string>
     <string name="setup_microg_q">Skonfigurować microG?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy i microG Companion są pobierane z repozytorium microG, sprawdzane i instalowane.</string>
+    <string name="setup_microg_text">GmsCore i microG Companion są pobierane z repozytorium microG, sprawdzane i instalowane.</string>
     <string name="set_up">Skonfiguruj</string>
     <string name="not_now">Nie teraz</string>
     <string name="status_enabled">Włączona</string>
@@ -96,4 +103,10 @@
     <string name="install">Zainstaluj</string>
     <string name="update">Aktualizuj</string>
     <string name="an_app">Aplikacja</string>
+    <string name="open">Otwórz</string>
+    <string name="done">Gotowe</string>
+    <string name="old_target_q">Zainstalować mimo to %1$s?</string>
+    <string name="old_target_text">Ta aplikacja została zbudowana dla starej wersji Androida. Może być niebezpieczna lub działać nieprawidłowo.</string>
+    <string name="install_anyway">Zainstaluj mimo to</string>
+    <string name="only_32bit">%1$s jest aplikacją 32-bitową. APK Starter uruchamia tylko aplikacje 64-bitowe.</string>
 </resources>

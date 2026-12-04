@@ -15,6 +15,7 @@
     <string name="background_hint">Apps start faster; needs somewhat more memory all the time.</string>
     <string name="about">About APK Starter</string>
     <string name="about_text">Run Android apps on the Linux desktop.\nGPL-3.0-or-later. This program comes with absolutely no warranty.</string>
+    <string name="about_versions">Versions\nStarter app: %1$s (%2$s)\nRuntime: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Get apps with Aurora Store or open an APK file – they start like normal programs.</string>
     <string name="empty_drop">Or drop an APK file into this window, or open it with APK Starter in the file manager.</string>
     <string name="no_match">No app matches.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Permissions</string>
     <string name="no_permissions">This app asks for no permissions.</string>
     <string name="change_permissions">Change in the system…</string>
+    <string name="appearance">Appearance</string>
+    <string name="window_bar">Window bar</string>
+    <string name="bar_back">With back button</string>
+    <string name="bar_system">From the system</string>
+    <string name="bar_nav">From the system + navigation bar</string>
+    <string name="bar_next_start">Applies the next time APK Starter starts.</string>
     <string name="android_version">Android version</string>
     <string name="sdk_standard">Standard</string>
     <string name="input">Input</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Set up Aurora Store?</string>
     <string name="setup_aurora_text">Aurora Store is downloaded from F-Droid, checked against Aurora OSS\'s signing certificate and installed.</string>
     <string name="setup_microg_q">Set up microG?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy and microG Companion are downloaded from the microG repository, checked and installed.</string>
+    <string name="setup_microg_text">GmsCore and microG Companion are downloaded from the microG repository, checked and installed.</string>
     <string name="set_up">Set up</string>
     <string name="not_now">Not now</string>
     <string name="status_enabled">Enabled</string>
@@ -96,4 +103,10 @@
     <string name="install">Install</string>
     <string name="update">Update</string>
     <string name="an_app">An app</string>
+    <string name="open">Open</string>
+    <string name="done">Done</string>
+    <string name="old_target_q">Install %1$s anyway?</string>
+    <string name="old_target_text">This app was built for an old version of Android. It may be unsafe or may not work properly.</string>
+    <string name="install_anyway">Install anyway</string>
+    <string name="only_32bit">%1$s is a 32-bit app. APK Starter runs only 64-bit apps.</string>
 </resources>

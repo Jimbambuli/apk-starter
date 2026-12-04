@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.VersionedPackage;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -61,10 +62,14 @@ public class MainActivity extends AppCompatActivity {
     // of the process, not of one activity: it is relaunched (another density, language ...) while work runs, and the work
     // begun before ends after that
     static final ExecutorService work = Executors.newSingleThreadExecutor();
+    // the calls to the system's provider of the per-app settings (AppSettingsStore): it may wait for the desktop (its
+    // portal: menu entries), and the list, data sizes and permissions do not wait behind that
+    static final ExecutorService config = Executors.newSingleThreadExecutor();
     private static MainActivity shown;  // the newest
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
     private Boolean background;         // the services are kept ready; null: not here, or not known yet
+    private String bar;                 // this app's own window bar (back, system, nav); null: not here, or not known yet
     private SlidingPaneLayout panes;
     private DetailPane detail;
     private final Adapter adapter = new Adapter();
@@ -78,6 +83,7 @@ public class MainActivity extends AppCompatActivity {
     private OnBackPressedCallback closeDetail;
     private static final java.util.ArrayDeque<File> setupQueue = new java.util.ArrayDeque<>();
     private static File setupDir;      // the downloaded setup APKs while they are installed
+    private static String openAfter;   // installed from outside (VIEW): Open is offered once it is installed
 
     private final ActivityResultLauncher<String[]> pick =
             registerForActivityResult(new ActivityResultContracts.OpenMultipleDocuments(), this::install);
@@ -200,7 +206,7 @@ public class MainActivity extends AppCompatActivity {
         handleView(intent);
     }
 
-    /** Opened from the file manager («double-click»): install that file; or to set up Aurora Store or microG (the command
+    /** Opened from the file manager («double-click»): ask, then install that file; or to set up Aurora Store or microG (the command
      *  line, the activity alias Setup: only for holders of INSTALL_PACKAGES). */
     private void handleView(Intent intent) {
         if (intent.getComponent() != null && intent.getComponent().getClassName().endsWith(".Setup")) {
@@ -210,7 +216,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            install(List.of(intent.getData()));
+            confirmView(intent.getData());
             intent.setAction(Intent.ACTION_MAIN);
         }
     }
@@ -239,13 +245,20 @@ public class MainActivity extends AppCompatActivity {
     void reload() {
         work.execute(() -> {
             List<Apps.App> apps = Apps.load(this);
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                all = apps;
+                loaded = true;
+                show();
+            });
+        });
+        config.execute(() -> {
+            AppSettings own = settings.get(getPackageName());
             Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
                 if (isDestroyed()) return;
                 background = kept;
-                all = apps;
-                loaded = true;
-                show();
+                bar = own == null ? null : own.bar() == null ? "back" : own.bar();   // none chosen: the runtime's default, with Back
             });
         });
     }
@@ -292,6 +305,7 @@ public class MainActivity extends AppCompatActivity {
         int[] ids = {R.id.sort_name, R.id.sort_started, R.id.sort_installed, R.id.sort_size};
         m.getMenu().findItem(ids[sort]).setChecked(true);
         m.getMenu().findItem(R.id.background).setVisible(background != null);
+        m.getMenu().findItem(R.id.window_bar).setTitle(getString(R.string.window_bar) + "…").setVisible(bar != null);
         m.setOnMenuItemClickListener(this::onMenu);
         m.show();
     }
@@ -309,13 +323,43 @@ public class MainActivity extends AppCompatActivity {
             confirmSetup(R.string.setup_microg_q, R.string.setup_microg_text, "microG", true);
         } else if (id == R.id.background) {
             background();
+        } else if (id == R.id.window_bar) {
+            windowBar();
         } else if (id == R.id.about) {
-            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.about_text)
+            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name)
+                    .setMessage(getString(R.string.about_text) + "\n\n" + versions())
                     .setPositiveButton(android.R.string.ok, null).show();
         } else {
             return false;
         }
         return true;
+    }
+
+    /** What this app and the runtime are built from: the app's version and commit, the runtime's system properties
+     *  ro.wegc.build.* (its build: commit, Digitalis, the AOSP revision of ART) and the AOSP build id (Build.ID). */
+    private String versions() {
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            version = getString(R.string.unknown);
+        }
+        String digitalis = prop("digitalis"), bt = prop("binary_translation");
+        return getString(R.string.about_versions, version, getString(R.string.build_commit), prop("runtime"),
+                bt.equals(getString(R.string.unknown)) ? digitalis : digitalis + " (binary_translation " + bt + ")",
+                Build.ID + " (art " + prop("art") + ")");
+    }
+
+    /** A runtime system property ro.wegc.build.NAME (android.os.SystemProperties, hidden), else «unknown». */
+    private String prop(String name) {
+        try {
+            String v = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                    .invoke(null, "ro.wegc.build." + name);
+            if (v != null && !v.isEmpty()) return v;
+        } catch (ReflectiveOperationException e) {
+            // not this runtime
+        }
+        return getString(R.string.unknown);
     }
 
     /** The switch that keeps the Android services ready (off unless the user wants it). */
@@ -325,13 +369,38 @@ public class MainActivity extends AppCompatActivity {
         s.setChecked(background);
         s.setOnCheckedChangeListener((x, on) -> {
             background = on;
-            work.execute(() -> settings.background(getPackageName(), on));
+            config.execute(() -> settings.background(getPackageName(), on));
         });
         FrameLayout f = new FrameLayout(this);
         int p = Math.round(24 * getResources().getDisplayMetrics().density);
         f.setPadding(p, p / 3, p, 0);
         f.addView(s, new FrameLayout.LayoutParams(-1, -2));
         new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.background_hint).setView(f)
+                .setPositiveButton(R.string.close, null).show();
+    }
+
+    /** This app's own window bar, the same setting as an app's in its details (taken over at the next start). */
+    private void windowBar() {
+        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        int[] labels = {R.string.bar_back, R.string.bar_system, R.string.bar_nav};
+        for (int i = 0; i < labels.length; i++) {
+            com.google.android.material.radiobutton.MaterialRadioButton b = new com.google.android.material.radiobutton.MaterialRadioButton(this);
+            b.setId(View.generateViewId());
+            b.setText(labels[i]);
+            g.addView(b);
+            String v = AppSettings.BARS[i];
+            if (v.equals(bar)) g.check(b.getId());
+            b.setOnCheckedChangeListener((x, on) -> {
+                if (!on) return;
+                bar = v;
+                config.execute(() -> settings.put(getPackageName(), "bar", v));
+            });
+        }
+        FrameLayout f = new FrameLayout(this);
+        int p = Math.round(24 * getResources().getDisplayMetrics().density);
+        f.setPadding(p, p / 3, p, 0);
+        f.addView(g, new FrameLayout.LayoutParams(-1, -2));
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.window_bar).setMessage(R.string.bar_next_start).setView(f)
                 .setPositiveButton(R.string.close, null).show();
     }
 
@@ -381,7 +450,7 @@ public class MainActivity extends AppCompatActivity {
         String pkg = apk.getName().replaceFirst("\\.apk$", "");
         work.execute(() -> {
             try {
-                Installer.commit(this, List.of(apk), pkg, true);
+                Installer.commit(this, List.of(apk), pkg, true, false);
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> {
                     message(getString(R.string.cannot_install, pkg, e.getMessage()));
@@ -434,15 +503,109 @@ public class MainActivity extends AppCompatActivity {
         message(getString(R.string.installing));
         work.execute(() -> {
             File dir = new File(getCacheDir(), "install-" + System.nanoTime());
+            boolean asking = false;
             try {
-                Installer.commit(this, Installer.prepare(this, uris, dir), name, false);
-                ui.post(() -> message(getString(R.string.preparing)));
+                List<File> apks = Installer.prepare(this, uris, dir);
+                PackageInfo p = Installer.base(getPackageManager(), apks);
+                String label = p != null ? getPackageManager().getApplicationLabel(p.applicationInfo).toString() : name;
+                if (Installer.only32Bit(apks)) {
+                    ui.post(() -> message(getString(R.string.only_32bit, label)));
+                } else if (p != null && Installer.old(p)) {
+                    asking = true;
+                    ui.post(() -> askOld(apks, dir, label));
+                } else {
+                    Installer.commit(this, apks, name, false, false);
+                    ui.post(() -> message(getString(R.string.preparing)));
+                }
             } catch (java.io.IOException | RuntimeException e) {
                 ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
+            } finally {
+                if (!asking) Installer.deleteTree(dir);
+            }
+        });
+    }
+
+    /** Built for an old Android version: installed only when the user says so. */
+    private void askOld(List<File> apks, File dir, String label) {
+        boolean[] yes = {false};
+        new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.old_target_q, label)).setMessage(R.string.old_target_text)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.install_anyway, (d, w) -> {
+                    yes[0] = true;
+                    commitAsked(apks, dir, label, true);
+                })
+                .setOnDismissListener(d -> {
+                    if (!yes[0]) work.execute(() -> Installer.deleteTree(dir));
+                }).show();
+    }
+
+    /** After the user said yes: the parts go to Android, then the copies go. */
+    private void commitAsked(List<File> apks, File dir, String label, boolean old) {
+        message(getString(R.string.installing));
+        work.execute(() -> {
+            try {
+                Installer.commit(this, apks, label, false, old);
+            } catch (java.io.IOException | RuntimeException e) {
+                ui.post(() -> message(getString(R.string.cannot_install, label, e.getMessage())));
             } finally {
                 Installer.deleteTree(dir);
             }
         });
+    }
+
+    /** An APK opened from outside (VIEW, a double click in the file manager), as Android's PackageInstaller: first the
+     *  question with the app's name, icon and version (Install, or Update when it is installed), afterwards Open. */
+    private void confirmView(Uri uri) {
+        String name = Installer.displayName(getContentResolver(), uri);
+        work.execute(() -> {
+            File dir = new File(getCacheDir(), "install-" + System.nanoTime());
+            try {
+                List<File> apks = Installer.prepare(this, List.of(uri), dir);
+                PackageManager pm = getPackageManager();
+                PackageInfo info = Installer.base(pm, apks);
+                if (info == null) throw new java.io.IOException("not an APK");
+                CharSequence label = pm.getApplicationLabel(info.applicationInfo);
+                if (Installer.only32Bit(apks)) {
+                    Installer.deleteTree(dir);
+                    ui.post(() -> message(getString(R.string.only_32bit, label)));
+                    return;
+                }
+                android.graphics.drawable.Drawable icon = pm.getApplicationIcon(info.applicationInfo);
+                boolean update = installed(info.packageName);
+                ui.post(() -> askInstall(apks, dir, info, label.toString(), icon, update));
+            } catch (java.io.IOException | RuntimeException e) {
+                Installer.deleteTree(dir);
+                ui.post(() -> message(getString(R.string.cannot_install, name, e.getMessage())));
+            }
+        });
+    }
+
+    private void askInstall(List<File> apks, File dir, PackageInfo p, String label, android.graphics.drawable.Drawable icon,
+            boolean update) {
+        boolean[] yes = {false};
+        boolean old = Installer.old(p);   // built for an old Android version: said in the same question
+        String version = p.versionName != null ? p.versionName : String.valueOf(p.getLongVersionCode());
+        new MaterialAlertDialogBuilder(this).setIcon(icon)
+                .setTitle(getString(update ? R.string.update_q : R.string.install_q, label))
+                .setMessage(getString(R.string.version) + " " + version + (old ? "\n\n" + getString(R.string.old_target_text) : ""))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(old ? R.string.install_anyway : update ? R.string.update : R.string.install, (d, w) -> {
+                    yes[0] = true;
+                    openAfter = p.packageName;
+                    commitAsked(apks, dir, label, old);
+                })
+                .setOnDismissListener(d -> {
+                    if (!yes[0]) work.execute(() -> Installer.deleteTree(dir));
+                }).show();
+    }
+
+    /** After an install from outside: Done or Open (Android's InstallSuccess). */
+    private void offerOpen(String pkg, String label, Runnable then) {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+        MaterialAlertDialogBuilder d = new MaterialAlertDialogBuilder(this).setTitle(getString(R.string.installed_app, label))
+                .setNegativeButton(R.string.done, null).setOnDismissListener(x -> then.run());
+        if (launch != null) d.setPositiveButton(R.string.open, (x, w) -> startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        d.show();
     }
 
     /** PackageManager.DELETE_KEEP_DATA (hidden constant, public flag argument of PackageInstaller.uninstall). */
@@ -510,7 +673,10 @@ public class MainActivity extends AppCompatActivity {
             }
             message(getString(R.string.installed_app, label));
             reload();
-            if (!i.getBooleanExtra(Installer.EXTRA_SETUP, false)) offerMicrog(pkg);
+            if (pkg != null && pkg.equals(openAfter)) {
+                openAfter = null;
+                offerOpen(pkg, label, () -> offerMicrog(pkg));
+            } else if (!i.getBooleanExtra(Installer.EXTRA_SETUP, false)) offerMicrog(pkg);
             return;
         }
         String reason = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);

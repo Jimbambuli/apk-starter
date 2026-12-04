@@ -15,6 +15,7 @@
     <string name="background_hint">Apps starten sneller; gebruikt voortdurend wat meer geheugen.</string>
     <string name="about">Over APK Starter</string>
     <string name="about_text">Voer Android-apps uit op het Linux-bureaublad.\nGPL-3.0-or-later. Dit programma wordt geleverd zonder enige garantie.</string>
+    <string name="about_versions">Versies\nStarter-app: %1$s (%2$s)\nRuntime: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Haal apps op met Aurora Store of open een APK-bestand, ze starten als gewone programma\'s.</string>
     <string name="empty_drop">Of sleep een APK-bestand naar dit venster, of open het met APK Starter in de bestandsbeheerder.</string>
     <string name="no_match">Geen app gevonden.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Rechten</string>
     <string name="no_permissions">Deze app vraagt geen rechten.</string>
     <string name="change_permissions">Wijzigen in het systeem…</string>
+    <string name="appearance">Weergave</string>
+    <string name="window_bar">Vensterbalk</string>
+    <string name="bar_back">Met terugknop</string>
+    <string name="bar_system">Van het systeem</string>
+    <string name="bar_nav">Van het systeem + navigatiebalk</string>
+    <string name="bar_next_start">Wordt toegepast bij de volgende start van APK Starter.</string>
     <string name="android_version">Android-versie</string>
     <string name="sdk_standard">Standaard</string>
     <string name="input">Invoer</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Aurora Store instellen?</string>
     <string name="setup_aurora_text">Aurora Store wordt gedownload van F-Droid, gecontroleerd met het ondertekeningscertificaat van Aurora OSS en geïnstalleerd.</string>
     <string name="setup_microg_q">microG instellen?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy en microG Companion worden gedownload uit de microG-repository, gecontroleerd en geïnstalleerd.</string>
+    <string name="setup_microg_text">GmsCore en microG Companion worden gedownload uit de microG-repository, gecontroleerd en geïnstalleerd.</string>
     <string name="set_up">Instellen</string>
     <string name="not_now">Niet nu</string>
     <string name="status_enabled">Ingeschakeld</string>
@@ -96,4 +103,10 @@
     <string name="install">Installeren</string>
     <string name="update">Bijwerken</string>
     <string name="an_app">Een app</string>
+    <string name="open">Openen</string>
+    <string name="done">Klaar</string>
+    <string name="old_target_q">%1$s toch installeren?</string>
+    <string name="old_target_text">Deze app is gemaakt voor een oude Android-versie. Hij kan onveilig zijn of niet goed werken.</string>
+    <string name="install_anyway">Toch installeren</string>
+    <string name="only_32bit">%1$s is een 32-bits app. APK Starter voert alleen 64-bits apps uit.</string>
 </resources>
