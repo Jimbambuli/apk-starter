@@ -160,13 +160,27 @@ static int32_t net_of_query(unsigned netId, struct net *n)
 	return r != 0 ? r : n->ndns > 0 && n->ifindex > 0;
 }
 
-struct query { int fd; int32_t on; struct net n; size_t len; uint8_t msg[]; };
+static int32_t name_end(const uint8_t *a, int32_t len, int32_t off);
+/* netd's check of a query (DnsProxyListener parseQuery, on ns_initparse): a header, a question, every record its counts
+ * name inside the message */
+static int32_t query_ok(const uint8_t *m, int32_t len)
+{
+	if (len < 12 || (m[4] << 8 | m[5]) == 0) return 0;
+	int32_t off = 12;
+	for (int32_t s = 0; s < 4; s++)
+		for (int32_t i = 0, c = m[4 + 2 * s] << 8 | m[5 + 2 * s]; i < c; i++) {
+			if ((off = name_end(m, len, off)) < 0 || (off += s == 0 ? 4 : 10) > len) return 0;
+			if (s > 0 && (off += m[off - 2] << 8 | m[off - 1]) > len) return 0;
+		}
+	return 1;
+}
+struct query { int fd; int32_t on, err; struct net n; size_t len; uint8_t msg[]; };
 static void *send_query(void *a)
 {
 	struct query *q = a;
 	uint8_t answer[8192];
-	int32_t n = q->on ? net_send(&q->n, q->msg, q->len, answer, sizeof answer) : res_send(q->msg, (int)q->len, answer, sizeof answer);
-	int32_t head[2] = {n < 0 ? -1 : answer[3] & 0xf, n < 0 ? (q->on ? n : -ETIMEDOUT) : n};
+	int32_t n = q->err ? q->err : q->on ? net_send(&q->n, q->msg, q->len, answer, sizeof answer) : res_send(q->msg, (int)q->len, answer, sizeof answer);
+	int32_t head[2] = {n < 0 ? -1 : answer[3] & 0xf, n < 0 ? (q->on || q->err ? n : -ETIMEDOUT) : n};
 	struct iovec io[2] = {{head, sizeof head}, {answer, n > 0 ? (size_t)n : 0}};
 	struct msghdr m = {.msg_iov = io, .msg_iovlen = 2};
 	sendmsg(q->fd, &m, MSG_NOSIGNAL);
@@ -176,13 +190,16 @@ static void *send_query(void *a)
 }
 int resNetworkSend(unsigned netId, const uint8_t *msg, size_t len, uint32_t flags)
 {
-	(void)flags;
 	int sv[2];
 	pthread_t t;
+	char cmd[64];
+	/* netd's client sends "resnsend NETID FLAGS BASE64\0" as one command of at most 4096 bytes */
+	if ((size_t)snprintf(cmd, sizeof cmd, "resnsend %u %u ", netId, flags) + (len + 2) / 3 * 4 + 1 > 4096) return -EMSGSIZE;
 	struct query *q = malloc(sizeof *q + len);
 	if (!q) return -ENOMEM;
 	q->on = net_of_query(netId, &q->n);
 	if (q->on < 0) { int32_t r = q->on; free(q); return r; }
+	q->err = query_ok(msg, (int32_t)len) ? 0 : -EINVAL;   /* netd answers an invalid one with EINVAL */
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) { free(q); return -errno; }
 	q->fd = sv[1]; q->len = len;
 	memcpy(q->msg, msg, len);
@@ -249,7 +266,7 @@ int resNetworkQuery(unsigned netId, const char *dname, int ns_class, int ns_type
 {
 	uint8_t msg[NS_PACKETSZ];
 	int n = res_mkquery(ns_o_query, dname, ns_class, ns_type, NULL, 0, NULL, msg, sizeof msg);
-	return n < 0 ? -EINVAL : resNetworkSend(netId, msg, (size_t)n, flags);
+	return n < 0 ? -EMSGSIZE : resNetworkSend(netId, msg, (size_t)n, flags);   /* netd: a name its query cannot hold (label > 63, name > 255) */
 }
 int resNetworkResult(int fd, int *rcode, uint8_t *answer, size_t anslen)
 {
