@@ -165,13 +165,5 @@ android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stder
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderrInvalidCommand
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stdin
 
-[IntentTests, resetTaskIfNeeded: FLAG_ACTIVITY_RESET_TASK_IF_NEEDED does not reparent activities with allowTaskReparenting into the task of their affinity (ResetTargetTaskHelper): on the desktop that would move an activity's window from one toplevel to another, not built]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/reset-task_reparent_affinity_in.json]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/reset-task_reparent_affinity_in_and_out.json]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-1.json]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-3.json]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-4.json]
-android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-5.json]
-
-[IntentTests, forResult/test-15: not examined yet]
-android.server.wm.intent.IntentTests#verify[forResult/test-15.json]
+[IntentTests (one parameterized test, ctsresult.py compares its cases as one name): 7 of 96 cases fail. resetTaskIfNeeded reset-task_reparent_affinity_in, reset-task_reparent_affinity_in_and_out, test-1, test-3, test-4, test-5: FLAG_ACTIVITY_RESET_TASK_IF_NEEDED does not reparent activities with allowTaskReparenting into the task of their affinity (ResetTargetTaskHelper), on the desktop that would move an activity's window from one toplevel to another, not built; forResult/test-15: not examined yet]
+android.server.wm.intent.IntentTests#verify
