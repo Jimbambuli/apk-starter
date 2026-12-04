@@ -229,6 +229,19 @@ final class Works {
             try { new android.media.MediaDescrambler(0x4ad4); return s + "made"; }
             catch (android.media.MediaCasException.UnsupportedCasException e) { return s + "unsupported"; }
         });
+        // MediaParser's library (MediaParser.<clinit>) and its metrics on release
+        check("media parser", () -> {
+            android.media.MediaParser p = android.media.MediaParser.createByName(android.media.MediaParser.PARSER_NAME_MP4, new android.media.MediaParser.OutputConsumer() {
+                @Override public void onSeekMapFound(android.media.MediaParser.SeekMap m) { }
+                @Override public void onTrackCountFound(int n) { }
+                @Override public void onTrackDataFound(int i, android.media.MediaParser.TrackData d) { }
+                @Override public void onSampleDataFound(int i, android.media.MediaParser.InputReader r) { }
+                @Override public void onSampleCompleted(int i, long t, int f, int s, int o, android.media.MediaCodec.CryptoInfo c) { }
+            });
+            String n = p.getParserName();
+            p.release();
+            return n + " released";
+        });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
             for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));
