@@ -95,8 +95,8 @@ build() {
   cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
-  cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
-    -l:libpulse.so.0 -ldl -lpthread
+  cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -I$X/external/sonic -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
+    $X/external/sonic/sonic.c -l:libpulse.so.0 -ldl -lpthread -lm
   cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/broker/jni/aaudio_test.c -ldl -lm
   # OpenSL ES (libOpenSLES.so for native code of apps; SDL takes the PulseAudio socket); sles_test: test tool of sys.sh
   local SB=$BUILD/opensles-$ARCH
