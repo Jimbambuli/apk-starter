@@ -47,7 +47,7 @@ public final class Win {
     static native int nSetSelection(String text);
     static native String nDragText();
     static native void nDragFinish(boolean taken);
-    static native boolean nStartDrag(int id, String text);
+    static native boolean nStartDrag(int id, String text, int icon, int hotX, int hotY);
     static native void nCancelDrag();
     static native int nHasSelection();          // 0 none, 1 other client's text, 2 our own
     static native String nGetSelection();

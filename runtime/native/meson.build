@@ -64,7 +64,9 @@ endif
 # test tools: input driver (org_kde_kwin_fake_input) and test input method (KWin --inputmethod)
 executable('fakein', 'fakein.c', proto['fake-input'], dependencies: wl, install: true)
 executable('testim', 'testim.c', proto['input-method-unstable-v1'], dependencies: wl, install: true)
-executable('testdnd', 'testdnd.c', proto['xdg-shell'], dependencies: wl, install: true)   # W10: a drag source of the test
+gio = dependency('gio-unix-2.0', required: false)   # testdnd --ft (FileTransfer portal)
+executable('testdnd', 'testdnd.c', proto['xdg-shell'], dependencies: gio.found() ? [wl, gio] : wl,
+           c_args: gio.found() ? ['-DWITH_GIO'] : [], install: true)   # W10: a drag source (and target) of the test
 
 # native bridge shim: needs libdl_bio (bionic_translation); only built where that library is given
 dlbio = cc.find_library('dl_bio', dirs: get_option('biolib'), required: false)
