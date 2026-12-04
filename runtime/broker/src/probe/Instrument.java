@@ -309,6 +309,13 @@ final class Instrument {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
         }
         public void syncInputTransactions(boolean anim) {}
+        /** The display's rotation is the desktop's (the compositor's output transform), which a Wayland client does not
+         *  set: not frozen, as UiAutomationConnection when the window manager does not answer (false). */
+        public boolean setRotation(int rotation) { trusted(); return false; }
+        /** SurfaceFlinger's animation frame statistics count the frames of window animations; windows here are animated by
+         *  the desktop's compositor, not by this system, so there are none (frame count 0). */
+        public void clearWindowAnimationFrameStats() { trusted(); }
+        public android.view.WindowAnimationFrameStats getWindowAnimationFrameStats() { trusted(); return new android.view.WindowAnimationFrameStats(); }
         /** The display's picture is the desktop's, which a Wayland client does not read (the Screenshot portal asks the
          *  user): no capture, as UiAutomationConnection when captureDisplay cannot (UiAutomation.takeScreenshot: null). */
         public boolean takeScreenshot(android.graphics.Rect crop, android.window.ScreenCaptureInternal.ScreenCaptureListener l, int displayId) {
@@ -321,9 +328,9 @@ final class Instrument {
         public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) {
             executeShellCommandWithStderr(c, sink, source, null);
         }
-        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops, device_config on the device). */
+        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops, device_config, telecom on the device). */
         private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops", "input", "input",
-                "device_config", "device_config");
+                "device_config", "device_config", "telecom", "telecom");
         /**
          * UiAutomationConnection.executeShellCommandWithStderr: the shell runs the command (split at white space, as
          * Runtime.exec) in the background, its output goes into the pipes, which close at its end. Here the shell's

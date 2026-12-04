@@ -942,8 +942,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     /** System features (PackageManagerService: from /system/etc/permissions): a touchscreen as the configuration says
      *  (Am.config: TOUCHSCREEN_FINGER; apps are made for touch, the desktop's pointer comes as mouse events) and faketouch,
-     *  as handheld_core_hardware.xml without the multitouch levels (VLC takes a device without a touchscreen for a TV), an
-     *  external camera (Camera), the WebView if a provider is installed. */
+     *  as handheld_core_hardware.xml, multitouch with a touch seat (VLC takes a device without a touchscreen for a TV), an
+     *  external camera (Camera), Vulkan as the driver meets it, the WebView if a provider is installed. */
     android.util.ArrayMap<String, android.content.pm.FeatureInfo> systemFeatures() {
         android.util.ArrayMap<String, android.content.pm.FeatureInfo> f = new android.util.ArrayMap<>(Camera.systemFeatures());
         HostHardware.done();
@@ -963,11 +963,26 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }
+        // a seat with touch: Wayland touch tracks every point on its own (android.hardware.touchscreen.multitouch.distinct.xml)
+        if (HostHardware.touch)
+            for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH, PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT}) Sensors.feature(f, n);
+        // android.hardware.vulkan.level-N.xml, .version-1_X.xml, .compute-0.xml as the device's Vulkan driver meets them: of
+        // its best device, the version with patch 0; a device below level 0 (no ETC2) declares none of them
+        int[] vk = HostHardware.vulkan;
+        if (vk != null && vk[0] >= 0) {
+            versioned(f, PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL, vk[0]);
+            int v = vk[2] & ~0xfff;
+            versioned(f, PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, v == 0x400000 ? 0x400003 : v);   // 1.0 is declared as 1.0.3
+            if (vk[1] >= 0) versioned(f, PackageManager.FEATURE_VULKAN_HARDWARE_COMPUTE, vk[1]);
+        }
         if (byName.containsKey(Services.WebViewUpdate.PROVIDER)) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = PackageManager.FEATURE_WEBVIEW;
             f.put(fi.name, fi);
         }
         return f;
+    }
+    private static void versioned(Map<String, android.content.pm.FeatureInfo> f, String name, int version) {
+        android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = name; fi.version = version; f.put(name, fi);
     }
     /** As PMS: the features, then one FeatureInfo with the GLES version (ro.opengles.version). */
     public ParceledListSlice<android.content.pm.FeatureInfo> getSystemAvailableFeatures() {
