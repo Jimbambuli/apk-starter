@@ -227,6 +227,11 @@ final class ActiveServices {
 
     /** ActiveServices.bindServiceLocked: 1 bound, 0 not found, -1 permission denied (ContextImpl throws). */
     static int bind(Intent service, String type, IServiceConnection conn, long flags, String instance, String callingPackage, int uid, int pid) {
+        boolean system = uid == android.os.Process.SYSTEM_UID;   // the caller's ApplicationInfo.uid
+        if ((flags & Context.BIND_ALLOW_FREEZE) != 0 && !system)
+            throw new SecurityException("Non-system caller (pid=" + pid + ") set BIND_ALLOW_FREEZE when binding service " + service);
+        if ((flags & Context.BIND_SIMULATE_ALLOW_FREEZE) != 0 && !system)
+            throw new SecurityException("Non-system caller (pid=" + pid + ") set BIND_SIMULATE_ALLOW_FREEZE when binding service " + service);
         String[] denied = new String[1];
         ServiceInfo si = resolve(service, type, uid, pid, denied);
         if (si == null) return denied[0] != null ? -1 : 0;
