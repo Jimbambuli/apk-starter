@@ -509,6 +509,11 @@ static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text) {
 // Dnd: the dropped offer's text (null: none)
 static jstring nDragText(JNIEnv *env, jclass c) { (void)c; return dnd_offer && dnd_mime ? read_offer(env, dnd_offer, dnd_mime) : NULL; }
 // Dnd: the target's reportDropResult: taken -> finish (version 3), then the offer is done
+// Dnd.cancel: our drag ends (a destroyed source ends the desktop's drag)
+static void nCancelDrag(JNIEnv *env, jclass c) {
+    (void)env; (void)c;
+    if (drag_src) { wl_data_source_destroy(drag_src); drag_src = NULL; free(drag_text); drag_text = NULL; wl_display_flush(dpy); }
+}
 static void nDragFinish(JNIEnv *env, jclass c, jboolean taken) {
     (void)env; (void)c;
     if (dnd_offer && taken) wl_data_offer_finish(dnd_offer);
@@ -1340,6 +1345,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nDragText", "()Ljava/lang/String;", (void *)nDragText},
         {"nDragFinish", "(Z)V", (void *)nDragFinish},
         {"nStartDrag", "(ILjava/lang/String;)Z", (void *)nStartDrag},
+        {"nCancelDrag", "()V", (void *)nCancelDrag},
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},
         {"nRegisterDefaults", "(Ljava/lang/Class;[Ljava/lang/String;[Ljava/lang/String;[I)I", (void *)nRegisterDefaults},

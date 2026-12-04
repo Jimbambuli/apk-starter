@@ -1,7 +1,8 @@
 // Test drag source for W10 (drag and drop from the desktop): a second Wayland client, as a file manager or text editor
 // would be. A 100x100 toplevel (app_id testdnd, brown); a left button press on it starts a drag (wl_data_device.start_drag)
 // that offers TEXT as text/plain;charset=utf-8 and text/plain, copy; TEXT file://PATH: a file, as a file manager offers it,
-// also as text/uri-list (the URI and CRLF). Logs what the target does with it.
+// also as text/uri-list (the URI and CRLF). Logs what the target does with it. Also a drop target: text dropped on it is
+// taken as a copy and logged ("received TEXT"), as a text editor would.
 // usage: testdnd TEXT   (log to stderr)
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -47,6 +48,41 @@ static void s_performed(void *d, struct wl_data_source *s) { (void)d; (void)s; L
 static void s_finished(void *d, struct wl_data_source *s) { (void)d; LOG("finished"); wl_data_source_destroy(s); }
 static void s_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; LOG("action %u", a); }
 static const struct wl_data_source_listener src_l = {s_target, s_send, s_cancelled, s_performed, s_finished, s_action};
+
+// as a target: the offer over us, whether it has text/plain;charset=utf-8
+static struct wl_data_offer *in_offer;
+static int32_t in_text;
+static void o_offer(void *d, struct wl_data_offer *o, const char *m) { (void)d; if (o == in_offer || !in_offer) { if (!strcmp(m, "text/plain;charset=utf-8")) in_text = 1; } }
+static void o_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static void o_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static const struct wl_data_offer_listener off_l = {o_offer, o_actions, o_action};
+static void d_offer(void *d, struct wl_data_device *dv, struct wl_data_offer *o) { (void)d; (void)dv; in_offer = o; in_text = 0; wl_data_offer_add_listener(o, &off_l, NULL); }
+static void d_enter(void *d, struct wl_data_device *dv, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
+    (void)d; (void)dv; (void)sf; (void)x; (void)y;
+    if (!o) return;
+    wl_data_offer_accept(o, s, in_text ? "text/plain;charset=utf-8" : NULL);
+    wl_data_offer_set_actions(o, in_text ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : 0, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    LOG("drag enters, text %s", in_text ? "offered" : "not offered");
+}
+static void d_leave(void *d, struct wl_data_device *dv) { (void)d; (void)dv; }
+static void d_motion(void *d, struct wl_data_device *dv, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dv; (void)t; (void)x; (void)y; }
+static struct wl_display *dpy;
+static void d_drop(void *d, struct wl_data_device *dv) {
+    (void)d; (void)dv;
+    if (!in_offer || !in_text) { LOG("drop without text"); return; }
+    int32_t p[2];
+    if (pipe(p)) return;
+    wl_data_offer_receive(in_offer, "text/plain;charset=utf-8", p[1]);
+    close(p[1]);
+    wl_display_flush(dpy);
+    char b[256]; size_t n = 0; ssize_t r;
+    while (n + 1 < sizeof b && (r = read(p[0], b + n, sizeof b - 1 - n)) > 0) n += (size_t)r;
+    close(p[0]); b[n] = 0;
+    wl_data_offer_finish(in_offer);
+    LOG("received %s", b);
+}
+static void d_selection(void *d, struct wl_data_device *dv, struct wl_data_offer *o) { (void)d; (void)dv; (void)o; }
+static const struct wl_data_device_listener dd_l = {d_offer, d_enter, d_leave, d_motion, d_drop, d_selection};
 
 static void p_enter(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)p; (void)s; (void)sf; (void)x; (void)y; }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t s, struct wl_surface *sf) { (void)d; (void)p; (void)s; (void)sf; }
@@ -109,12 +145,13 @@ int main(int argc, char **argv) {
     text = argc > 1 ? argv[1] : "testdnd";
     static char all[4096];   // several arguments: one text, parted by spaces
     for (int32_t i = 2; i < argc && strlen(text) + strlen(argv[i]) + 2 < sizeof all; i++) { if (text != all) { snprintf(all, sizeof all, "%s", text); text = all; } strcat(all, " "); strcat(all, argv[i]); }
-    struct wl_display *dpy = wl_display_connect(NULL);
+    dpy = wl_display_connect(NULL);
     if (!dpy) { LOG("no display"); return 1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);
     wl_display_roundtrip(dpy); wl_display_roundtrip(dpy);
     if (!comp || !shm || !wm || !ddm || !seat) { LOG("globals missing"); return 2; }
     dd = wl_data_device_manager_get_data_device(ddm, seat);
+    wl_data_device_add_listener(dd, &dd_l, NULL);
     surf = wl_compositor_create_surface(comp);
     struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm, surf);
     xdg_surface_add_listener(xs, &xs_l, NULL);
