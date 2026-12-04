@@ -32,6 +32,9 @@ CTS=${WEGC_CTS:?directory with the CTS APKs}; : > $O/results.txt
 mapfile -t LIST < ${CTSLIST:-$CTSD/../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   case $apk in ''|\#*) continue;; esac
+  # "netns APK ...": only in the session with test networks (cts.sh), which runs nothing else
+  if [ "$apk" = netns ]; then [ -n "$WEGC_TEST_TAPS" ] || continue; read -r apk runner tests <<< "$runner $tests"
+  elif [ -n "$WEGC_TEST_TAPS" ]; then continue; fi
   [ -n "$ONLY" ] && [[ " $ONLY " != *" $apk "* ]] && continue
   # push DIR APK...: helper APKs the module's AndroidTest.xml pushes, for the shell's `pm install DIR/APK.apk` (the
   # shell's commands run in the broker: its /data)
