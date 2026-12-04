@@ -63,7 +63,7 @@
     <string name="setup_aurora_q">设置 Aurora Store？</string>
     <string name="setup_aurora_text">Aurora Store 从 F-Droid 下载，用 Aurora OSS 的签名证书校验后安装。</string>
     <string name="setup_microg_q">设置 microG？</string>
-    <string name="setup_microg_text">GmsCore、GsfProxy 和 microG Companion 从 microG 仓库下载，校验后安装。</string>
+    <string name="setup_microg_text">GmsCore 和 microG Companion 从 microG 仓库下载，校验后安装。</string>
     <string name="set_up">设置</string>
     <string name="not_now">以后再说</string>
     <string name="status_enabled">已启用</string>

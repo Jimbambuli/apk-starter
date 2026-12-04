@@ -63,7 +63,7 @@
     <string name="setup_aurora_q">¿Configurar Aurora Store?</string>
     <string name="setup_aurora_text">Aurora Store se descarga de F-Droid, se comprueba con el certificado de firma de Aurora OSS y se instala.</string>
     <string name="setup_microg_q">¿Configurar microG?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy y microG Companion se descargan del repositorio de microG, se comprueban y se instalan.</string>
+    <string name="setup_microg_text">GmsCore y microG Companion se descargan del repositorio de microG, se comprueban y se instalan.</string>
     <string name="set_up">Configurar</string>
     <string name="not_now">Ahora no</string>
     <string name="status_enabled">Activada</string>
