@@ -293,6 +293,25 @@ final class Am {
             return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
         }
         public int getCurrentUserId() { return 0; }   // one user
+        /** UserController.registerUserSwitchObserver (INTERACT_ACROSS_USERS_FULL): with one user there is never a switch to tell
+         *  the observers of, so none is kept */
+        public void registerUserSwitchObserver(android.app.IUserSwitchObserver o, String name) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: registerUserSwitchObserver() from pid=" + pid + ", uid=" + uid + " requires "
+                        + android.Manifest.permission.INTERACT_ACROSS_USERS_FULL);
+        }
+        public void unregisterUserSwitchObserver(android.app.IUserSwitchObserver o) { }
+        /** AMS.getPackageProcessState (PACKAGE_USAGE_STATS): the lowest state of the package's processes; every running process
+         *  is TOP here (UidObservers), PROCESS_STATE_NONEXISTENT without one */
+        public int getPackageProcessState(String pkg, String callingPackage) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.PACKAGE_USAGE_STATS, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: getPackageProcessState() from pid=" + pid + ", uid=" + uid + " requires "
+                        + android.Manifest.permission.PACKAGE_USAGE_STATS);
+            for (Start s : ATTACHED.values()) if (s.pkg != null && s.pkg.name.equals(pkg)) return android.app.ActivityManager.PROCESS_STATE_TOP;
+            return android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
+        }
         /** UserController.setStopUserOnSwitch: kept; with one user there is never a switch it would act on */
         volatile int stopUserOnSwitch = android.app.ActivityManager.STOP_USER_ON_SWITCH_DEFAULT;
         public void setStopUserOnSwitch(int value) {
@@ -878,11 +897,93 @@ final class Am {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             return r != null && r.key.type == ActivityManager.INTENT_SENDER_ACTIVITY;
         }
+        /** ActivityManagerService.getTagForIntentSenderLocked: the prefix, then the intent's action or short component (PendingIntent.getTag) */
+        public String getTagForIntentSender(android.content.IIntentSender sender, String prefix) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r == null || r.key.intent == null) return null;
+            StringBuilder b = new StringBuilder(128);
+            if (prefix != null) b.append(prefix);
+            if (r.key.intent.getAction() != null) b.append(r.key.intent.getAction());
+            else if (r.key.intent.getComponent() != null) r.key.intent.getComponent().appendShortString(b);
+            else b.append("?");
+            return b.toString();
+        }
         public boolean isIntentSenderTargetedToPackage(android.content.IIntentSender sender) {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             if (r == null || r.key.allIntents == null) return false;
             for (Intent in : r.key.allIntents) if (in.getPackage() == null && in.getComponent() == null) return false;
             return true;
+        }
+    }
+
+    /** The tasks: one per started activity (getTaskForActivity: its sequence is the task id), the most recently active first. */
+    static java.util.List<Start> tasks() {
+        java.util.List<Start> l = new java.util.ArrayList<>();
+        for (Start s : TOKENS.values()) if (!s.died && s.ai != null) l.add(s);
+        l.sort((a, b) -> a.resumedAt != b.resumedAt ? Long.compare(b.resumedAt, a.resumedAt) : Long.compare(b.seq, a.seq));
+        return l;
+    }
+    /** the task's token (Task.mRemoteToken), the same while it lives */
+    static final Map<Start, android.window.WindowContainerToken> TASK_TOKENS = new java.util.WeakHashMap<>();
+    static Start task(int id) { for (Start s : tasks()) if (s.seq == id) return s; return null; }
+    /** Task.fillTaskInfo for a task of one activity on display 0 */
+    static <T extends android.app.TaskInfo> T taskInfo(Start s, T t, boolean stripExtras) {
+        ComponentName c = new ComponentName(s.ai.packageName, s.ai.name);
+        Intent base = s.taskIntent != null ? s.taskIntent : s.intent;
+        t.taskId = (int) s.seq; t.userId = android.os.UserHandle.getUserId(s.uid); t.effectiveUid = s.uid;
+        t.baseIntent = base == null ? new Intent() : stripExtras ? base.cloneFilter() : new Intent(base);
+        t.baseActivity = t.topActivity = t.realActivity = c; t.topActivityInfo = s.ai;
+        t.numActivities = 1; t.isRunning = true; t.isVisible = t.isVisibleRequested = !s.paused; t.isFocused = !s.paused;
+        t.displayId = android.view.Display.DEFAULT_DISPLAY; t.lastActiveTime = s.resumedAt;
+        t.taskDescription = new ActivityManager.TaskDescription();
+        synchronized (TASK_TOKENS) { t.token = TASK_TOKENS.computeIfAbsent(s, x -> new android.window.WindowContainerToken(new android.window.IWindowContainerToken.Stub() {})); }
+        return t;
+    }
+    /** AppTaskImpl: a task handed out by getAppTasks, for the uid that asked */
+    static final class AppTask extends android.app.IAppTask.Stub {
+        final int taskId, callingUid;
+        AppTask(int taskId, int callingUid) { this.taskId = taskId; this.callingUid = callingUid; }
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        void checkCaller() {
+            int uid = Binder.getCallingUid();
+            if (uid != callingUid && uid != android.os.Process.SYSTEM_UID && uid != android.os.Process.ROOT_UID)
+                throw new SecurityException("Caller " + callingUid + " does not match caller of getAppTasks(): " + uid);
+        }
+        Start found() {
+            Start s = task(taskId);
+            if (s == null) throw new IllegalArgumentException("Unable to find task ID " + taskId);
+            return s;
+        }
+        public ActivityManager.RecentTaskInfo getTaskInfo() {
+            checkCaller();
+            ActivityManager.RecentTaskInfo t = taskInfo(found(), new ActivityManager.RecentTaskInfo(), false);
+            t.id = t.persistentId = t.taskId;
+            return t;
+        }
+        /** removeTaskById: its activity finishes */
+        public void finishAndRemoveTask() {
+            checkCaller();
+            Start s = found();
+            long id = Binder.clearCallingIdentity();
+            try { ACC.finishActivity(s.token, android.app.Activity.RESULT_CANCELED, null, 0); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** startActivityFromRecents: the task's window to the front (no background start limits here) */
+        public void moveToFront(IApplicationThread appThread, String callingPackage) {
+            checkCaller();
+            Atm.ownPackage(callingPackage);
+            Start s = found();
+            Windows.raise(pid(s), s.token, null);
+        }
+        /** Task: the flag on the base intent; there is no recents screen that reads it */
+        public void setExcludeFromRecents(boolean exclude) {
+            checkCaller();
+            Start s = found();
+            Intent base = s.taskIntent != null ? s.taskIntent : s.intent;
+            if (base == null) return;
+            if (exclude) base.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS); else base.removeFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         }
     }
 
@@ -1096,9 +1197,29 @@ final class Am {
          *  background launch restrictions here, so nothing to report */
         public boolean registerBackgroundActivityStartCallback(IBinder callback) { return true; }
         public void unregisterBackgroundActivityStartCallback(IBinder callback) {}
-        /** IAppTask objects are not built: no tasks to hand out (CameraManager.getRotationOverride then sees no
-         *  camera compat mode, as for an app without a task). */
-        public java.util.List<android.os.IBinder> getAppTasks(String pkg) { return new java.util.ArrayList<>(); }
+        /** ATMS.getAppTasks (RecentTasks.getAppTasksList): an IAppTask for each task of the caller's uid and package */
+        public java.util.List<android.os.IBinder> getAppTasks(String pkg) {
+            ownPackage(pkg);
+            int uid = Binder.getCallingUid();
+            java.util.List<android.os.IBinder> l = new java.util.ArrayList<>();
+            for (Start s : tasks()) if (s.uid == uid && s.ai != null && s.ai.packageName.equals(pkg)) l.add(new AppTask((int) s.seq, uid));
+            return l;
+        }
+        /** ATMS.getTasks (RunningTasks): without GET_TASKS (privileged) a caller sees only its own tasks; the most recent first */
+        public java.util.List<ActivityManager.RunningTaskInfo> getTasks(int maxNum, boolean filterOnlyVisibleRecents, boolean keepIntentExtra, int displayId) {
+            int uid = Binder.getCallingUid();
+            boolean allowed = checkComponentPermission(android.Manifest.permission.GET_TASKS, Binder.getCallingPid(), uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+            java.util.List<ActivityManager.RunningTaskInfo> l = new java.util.ArrayList<>();
+            for (Start s : tasks()) {
+                if (l.size() >= maxNum) break;
+                if (!allowed && s.uid != uid) continue;
+                if (displayId != android.view.Display.INVALID_DISPLAY && displayId != android.view.Display.DEFAULT_DISPLAY) continue;
+                ActivityManager.RunningTaskInfo t = taskInfo(s, new ActivityManager.RunningTaskInfo(), !keepIntentExtra);
+                t.id = t.taskId;
+                l.add(t);
+            }
+            return l;
+        }
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
                 android.app.ProfilerInfo profilerInfo, Bundle options) {

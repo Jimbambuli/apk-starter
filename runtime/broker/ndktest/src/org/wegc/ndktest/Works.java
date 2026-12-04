@@ -150,6 +150,37 @@ final class Works {
         });
         check("slices", () -> a.getSystemService(android.app.slice.SliceManager.class).getPinnedSlices().size());
         check("profiles", () -> a.getSystemService(android.content.pm.CrossProfileApps.class).getTargetUserProfiles().size());
+        // the options panel's place and the rotation (PhoneWindow catches only RemoteException)
+        check("options panel", () -> {
+            android.view.IWindowManager wm = android.view.WindowManagerGlobal.getWindowManagerService();
+            return wm.getPreferredOptionsPanelGravity(0) + " rotation " + wm.watchRotation(new android.view.IRotationWatcher.Stub() {
+                @Override public void onRotationChanged(int r) {}
+            }, 0);
+        });
+        // charging (BatteryManager)
+        check("battery", () -> {
+            android.os.BatteryManager b = a.getSystemService(android.os.BatteryManager.class);
+            return b.isCharging() + " " + b.computeChargeTimeRemaining();
+        });
+        // the own tasks (ActivityManager.getRunningTasks, getAppTasks)
+        check("tasks", () -> {
+            android.app.ActivityManager am = a.getSystemService(android.app.ActivityManager.class);
+            java.util.List<android.app.ActivityManager.RunningTaskInfo> r = am.getRunningTasks(5);
+            java.util.List<android.app.ActivityManager.AppTask> t = am.getAppTasks();
+            android.app.ActivityManager.RecentTaskInfo i = t.isEmpty() ? null : t.get(0).getTaskInfo();
+            return r.size() + " " + (r.isEmpty() ? "-" : r.get(0).topActivity.getShortClassName() + " " + (r.get(0).taskId == a.getTaskId()))
+                    + ", app tasks " + t.size() + " " + (i == null ? "-" : i.topActivity.getShortClassName() + " " + (i.taskId == a.getTaskId()));
+        });
+        // a PendingIntent's tag (LocationManager via AppOpsManager.toReceiverId)
+        check("pending tag", () -> android.app.PendingIntent.getBroadcast(a, 0, new android.content.Intent("org.wegc.TAG"), android.app.PendingIntent.FLAG_IMMUTABLE).getTag("p:"));
+        // the serial without permission (Build.getSerial)
+        check("serial", () -> { try { return android.os.Build.getSerial(); } catch (SecurityException e) { return "SecurityException"; } });
+        // features of a PC (pc_core_hardware.xml): both orientations, no home screen here
+        check("features", () -> {
+            android.content.pm.PackageManager pm = a.getPackageManager();
+            return pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT) + " " + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)
+                    + " " + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_HOME_SCREEN);
+        });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);
@@ -222,6 +253,34 @@ final class Works {
             try { new android.media.MediaDrm(widevine); s += "made"; } catch (android.media.UnsupportedSchemeException e) { s += "unsupported"; }
             s += " " + android.media.MediaCrypto.isCryptoSchemeSupported(widevine) + " ";
             try { new android.media.MediaCrypto(widevine, new byte[0]); return s + "made"; } catch (android.media.MediaCryptoException e) { return s + "unsupported"; }
+        });
+        // media routes as on a device without remote ones: the device's own route (MediaRouterService, MediaRouter2ServiceImpl)
+        check("media router", () -> {
+            android.media.MediaRouter r = a.getSystemService(android.media.MediaRouter.class);
+            android.media.MediaRouter.RouteInfo d = r.getDefaultRoute();
+            android.media.MediaRouter2.RoutingController c = android.media.MediaRouter2.getInstance(a).getSystemController();
+            android.media.MediaRoute2Info s = c.getSelectedRoutes().get(0);
+            return r.getRouteCount() + " " + (r.getSelectedRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == d) + " " + d.getName()
+                    + ", router2 " + c.getSelectedRoutes().size() + " " + s.isSystemRoute() + " " + s.getType() + " " + s.getName();
+        });
+        // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
+        check("cas", () -> {
+            String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
+            try { new android.media.MediaDescrambler(0x4ad4); return s + "made"; }
+            catch (android.media.MediaCasException.UnsupportedCasException e) { return s + "unsupported"; }
+        });
+        // MediaParser's library (MediaParser.<clinit>) and its metrics on release
+        check("media parser", () -> {
+            android.media.MediaParser p = android.media.MediaParser.createByName(android.media.MediaParser.PARSER_NAME_MP4, new android.media.MediaParser.OutputConsumer() {
+                @Override public void onSeekMapFound(android.media.MediaParser.SeekMap m) { }
+                @Override public void onTrackCountFound(int n) { }
+                @Override public void onTrackDataFound(int i, android.media.MediaParser.TrackData d) { }
+                @Override public void onSampleDataFound(int i, android.media.MediaParser.InputReader r) { }
+                @Override public void onSampleCompleted(int i, long t, int f, int s, int o, android.media.MediaCodec.CryptoInfo c) { }
+            });
+            String n = p.getParserName();
+            p.release();
+            return n + " released";
         });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());

@@ -13,17 +13,16 @@ missing sun.nio.ch.Net: remoteInetAddress remotePort
 missing android.graphics.Paint: nGetRunCharacterAdvance
 missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
-[DRM: no scheme is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
+[DRM and CAS: no scheme or CA system is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
 missing android.media.MediaCrypto: requiresSecureDecoderComponent setMediaDrmSession
-missing android.media.MediaDescrambler: native_descramble native_init native_release native_setup
+missing android.media.MediaDescrambler: native_descramble native_setup
 missing android.media.MediaDrm: closeSessionNative decryptNative encryptNative getConnectedHdcpLevel getKeyRequestNative getLogMessages getMaxHdcpLevel getMaxSessionCount getMetricsNative getOfflineLicenseKeySetIds getOfflineLicenseState getOpenSessionCount getPropertyByteArray getPropertyString getProvisionRequestNative getSecureStop getSecureStopIds getSecureStops getSecurityLevel openSessionNative provideKeyResponse provideProvisionResponseNative queryKeyStatus releaseSecureStops removeAllSecureStops removeKeys removeOfflineLicense removeSecureStop requiresSecureDecoder restoreKeys setCipherAlgorithmNative setMacAlgorithmNative setPlaybackId setPropertyByteArray setPropertyString signNative signRSANative verifyNative
 
 [sound effects and tones: AOSP has them in AudioFlinger and the media player service, which the desktop's sound server and our player stand in for]
 missing android.media.AudioTrack: native_get_audio_description_mix_level_db native_get_dual_mono_mode native_setPresentation native_set_audio_description_mix_level_db native_set_dual_mono_mode
 missing android.media.FaceDetector: fft_destroy fft_detect fft_get_face fft_initialize nativeClassInit
 missing android.media.JetPlayer: native_clearQueue native_closeJetFile native_finalize native_loadJetFromFile native_loadJetFromFileD native_pauseJet native_playJet native_queueJetSegment native_queueJetSegmentMuteArray native_release native_setMuteArray native_setMuteFlag native_setMuteFlags native_setup native_triggerClip
-missing android.media.MediaParser: nativeSubmitMetrics
-missing android.media.MediaPlayer: _prepareDrm _releaseDrm _setDataSource native_setRetransmitEndpoint
+missing android.media.MediaPlayer: _prepareDrm _releaseDrm native_setRetransmitEndpoint
 missing android.media.MediaSync: createInputSurface getPlaybackParams getSyncParams native_finalize native_flush native_getPlayTimeForPendingAudioFrames native_getTimestamp native_init native_release native_setAudioTrack native_setPlaybackParams native_setSurface native_setSyncParams native_setup native_updateQueuedAudioData
 missing android.media.RemoteDisplay: nativeDispose nativeListen nativePause nativeResume
 missing android.media.ResampleInputStream: fir21

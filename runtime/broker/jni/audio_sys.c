@@ -38,6 +38,7 @@ static jint as_out_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 48000; }
 static jint as_out_frames(JNIEnv *e, jclass c) { (void)e; (void)c; return 960; }
 static jint as_out_latency(JNIEnv *e, jclass c) { (void)e; (void)c; return 40; }
 static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
+static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume);
 static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
 static const JNINativeMethod system_methods[] = {
     {"native_getMaxChannelCount", "()I", as_max_channels},
@@ -77,7 +78,7 @@ static const JNINativeMethod system_methods[] = {
     {"getMasterVolume", "()F", as_one_f},
     {"setMasterMute", "(Z)I", as_ok},
     {"getMasterMute", "()Z", as_false},
-    {"getDevicesForAttributes", "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I", as_ok},
+    {"getDevicesForAttributes", "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I", devices_for},
     {"getMasterMono", "()Z", as_false},
     {"setMasterMono", "(Z)I", as_ok},
     {"setRttEnabled", "(Z)I", as_ok},
@@ -242,6 +243,10 @@ static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }   /* the finalizer o
 static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPorts", LIST_SIG), list, gen) : -1;
 }
+static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume) {   /* routing: libwegc_audio's ports */
+    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "getDevicesForAttributes",
+            "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I"), attrs, out, for_volume) : -1;
+}
 static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPatches", LIST_SIG), list, gen) : -1;
 }
@@ -324,6 +329,10 @@ static const JNINativeMethod drm_methods[] = {
     {"native_init", "()V", drm_init}, {"isCryptoSchemeSupportedNative", "([B)Z", mc_supported}, {"native_setup", "([B[B)V", mc_setup},
     {"release", "()V", drm_release}, {"native_finalize", "()V", drm_release},
 };
+// MediaDescrambler as on a device without a CAS HAL: the constructor finds no IMediaCasService and throws
+// UnsupportedCasException, so native_setup/native_descramble are never reached; native_init only looks up fields and
+// native_release has no descrambler to let go of (android_media_MediaDescrambler.cpp)
+static const JNINativeMethod descrambler_methods[] = { {"native_init", "()V", drm_init}, {"native_release", "()V", drm_release} };
 static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     jclass c = (*e)->FindClass(e, cls);
     if (!c) { (*e)->ExceptionClear(e); LOG("no class %s", cls); return; }
@@ -356,5 +365,6 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/MediaMuxer", muxer_methods, 1);
     reg(e, "android/media/MediaDrm", drm_methods, sizeof drm_methods / sizeof *drm_methods);
     reg(e, "android/media/MediaCrypto", crypto_methods, sizeof crypto_methods / sizeof *crypto_methods);
+    reg(e, "android/media/MediaDescrambler", descrambler_methods, 2);
     return JNI_VERSION_1_6;
 }

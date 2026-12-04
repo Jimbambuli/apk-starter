@@ -283,6 +283,25 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** ShortcutService's shell (`cmd shortcut`): who has the shortcut host permission (the default launcher: the HOME
+         *  role's holder, hasShortcutHostPermissionInner); "Success" after it, as there. */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback sc, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null) return handleDefaultCommands(cmd);
+                    java.io.PrintWriter pw = getOutPrintWriter();
+                    for (String o; (o = getNextOption()) != null; ) if (o.equals("--user")) Roles.user(user(o)); else { pw.println("Error: Unknown option: " + o); return 1; }
+                    String launcher = ((Roles) Broker.service("role")).first(Roles.HOME);
+                    switch (cmd) {
+                        case "has-shortcut-access": pw.println(getNextArgRequired().equals(launcher)); break;
+                        default: return unknown(cmd, "has-shortcut-access");
+                    }
+                    pw.println("Success");
+                    return 0;
+                }
+            }.run(this, in, out, err, a, sc, rr);
+        }
         synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
             if (k == null || !k.name.equals(pkg)) throw new SecurityException("Calling package name mismatch");
@@ -721,6 +740,37 @@ final class Services {
         public int getPermissionGrantState(android.content.ComponentName admin, String caller, String pkg, String perm) {
             return android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
         }
+        /** Asked when roles are granted: one user, so the device policy management role's qualification may be bypassed
+         *  unless the user has an account (hasIncompatibleAccountsOnAnyUser: no owner could be set then). */
+        public boolean shouldAllowBypassingDevicePolicyManagementRoleQualification() {
+            Roles.enforce(Roles.MANAGE);
+            long id = Binder.clearCallingIdentity();
+            try { return android.accounts.AccountManager.get(Broker.context).getAccounts().length == 0; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+    }
+
+    /** SupervisionManager ("supervision", SupervisionService): one user, the main one, not supervised; no supervising profile,
+     *  so no supervision credentials and no app holds supervision. The PermissionController asks it when it grants roles. */
+    static final class Supervision extends android.app.supervision.ISupervisionManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        private static void queryUsers() {
+            try { Roles.enforce(android.Manifest.permission.QUERY_USERS); } catch (SecurityException e) { Roles.enforce(android.Manifest.permission.MANAGE_USERS); }
+        }
+        public boolean isSupervisionEnabledForUser(int userId) { queryUsers(); Roles.user(userId); return false; }
+        public String getActiveSupervisionAppPackage(int userId) { Roles.user(userId); return null; }
+        public android.content.Intent createConfirmSupervisionCredentialsIntent(int userId) { queryUsers(); Roles.user(userId); return null; }   // not supervised
+        public boolean hasSupervisionCredentials() { queryUsers(); return false; }   // no supervising profile
+        /** No user but the main one, none supervised: roles' supervision qualification may be bypassed (as there). */
+        public boolean shouldAllowBypassingSupervisionRoleQualification() { Roles.enforce(Roles.MANAGE); return true; }
+        public android.app.supervision.SupervisionRecoveryInfo getSupervisionRecoveryInfo() { queryUsers(); return null; }   // none set
+        /** Supervising is not offered here (no supervising profile, no supervision app). */
+        public void setSupervisionEnabledForUser(int userId, boolean enabled) { throw new UnsupportedOperationException("no supervision on this device"); }
+        public void setSupervisionRecoveryInfo(android.app.supervision.SupervisionRecoveryInfo info) { throw new UnsupportedOperationException("no supervision on this device"); }
+        public void registerSupervisionListener(int userId, android.app.supervision.ISupervisionListener l) {}     // the state does not change
+        public void unregisterSupervisionListener(android.app.supervision.ISupervisionListener l) {}
     }
 
     static final class Search extends android.app.ISearchManager.Stub {
@@ -987,12 +1037,50 @@ final class Services {
         }
         public void scheduleUpdate() {}
     }
+    /**
+     * DeviceIdentifiersPolicyService ("device_identifiers", Build.getSerial): ro.serialno for a caller that may read device
+     * identifiers (TelephonyPermissions.checkCallingOrSelfReadDeviceIdentifiers with LegacyPermissionManagerService's
+     * checkDeviceIdentifierAccess: system or root, READ_PRIVILEGED_PHONE_STATE, the app op READ_DEVICE_IDENTIFIERS; no
+     * device owner and no carrier privileges here). Otherwise "unknown" for an app before Q with READ_PHONE_STATE, else
+     * the SecurityException.
+     */
+    static final class DeviceIdentifiers extends android.os.IDeviceIdentifiersPolicyService.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public String getSerial() { return serial(null); }
+        public String getSerialForPackage(String pkg, String featureId) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pkg == null ? null : Broker.pm.byName.get(pkg);
+            if (k == null || k.p == null || android.os.UserHandle.getUid(android.os.UserHandle.getUserId(uid), k.p.applicationInfo.uid) != uid)
+                throw new IllegalArgumentException("Invalid callingPackage or callingPackage does not belong to caller's uid:" + uid);
+            return serial(k);
+        }
+        static String serial(Pm.Pkg k) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid(), app = android.os.UserHandle.getAppId(uid);
+            boolean ok = app == android.os.Process.SYSTEM_UID || app == android.os.Process.ROOT_UID
+                    || Am.checkComponentPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED
+                    || k != null && Broker.appOps.checkOperation(android.app.AppOpsManager.OP_READ_DEVICE_IDENTIFIERS, uid, k.name) == android.app.AppOpsManager.MODE_ALLOWED;
+            if (ok) return android.os.SystemProperties.get("ro.serialno", android.os.Build.UNKNOWN);
+            if (k != null && k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.Q
+                    && Am.checkComponentPermission(android.Manifest.permission.READ_PHONE_STATE, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED)
+                return android.os.Build.UNKNOWN;
+            throw new SecurityException("getSerial: The uid " + uid + " does not meet the requirements to access device identifiers.");
+        }
+    }
     /** BatteryStatsService ("batterystats"): present, as BatteryManager needs it; no statistics are kept. */
     static final class BatteryStats extends com.android.internal.app.IBatteryStats.Stub {
         BatteryStats() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** BatteryStatsImpl.isCharging (no permission): mCharging starts true and goes false on battery; on power it goes false
+         *  only when the level falls, which needs the level history this service does not keep */
+        public boolean isCharging() {
+            return BatteryProperties.changed().getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        }
+        /** BatteryStatsImpl.computeChargeTimeRemaining: -1 on battery, and on power without charge steps measured (none here) */
+        public long computeChargeTimeRemaining() { return -1; }
     }
 
     /**

@@ -343,6 +343,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     static void packageBroadcast(String action, String pkg, Bundle extras) {
         Intent i = new Intent(action, Uri.fromParts("package", pkg, null)).putExtras(extras).addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
         Am.pm.notifyMonitors(i);
+        if (Intent.ACTION_PACKAGE_ADDED.equals(action) || Intent.ACTION_PACKAGE_REMOVED.equals(action) && !extras.getBoolean(Intent.EXTRA_REPLACING))
+            Roles.maybeGrantDefaultRoles();   // RoleService's package receiver
         long id = Binder.clearCallingIdentity();
         try { BroadcastQueue.broadcast(null, i, null, null, 0, null, null, null, null, null, false, false, Process.myUid(), Process.myPid(), 0); }
         finally { Binder.restoreCallingIdentity(id); }

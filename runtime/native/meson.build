@@ -44,6 +44,7 @@ wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/lin
 shared_library('wegc_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/weg-c/composer/include'),
   dependencies: [wl, dependency('wayland-server'), dependency('threads')], install: true)
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
+shared_library('mediaparser-jni', 'mediaparser_jni.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
 shared_library('media_jni', 'empty.c', install: true)
 # NDK libraries of apps without a Weg C implementation yet (data/bionic-wegc.cfg maps their names here)

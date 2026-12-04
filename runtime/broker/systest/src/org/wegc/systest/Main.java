@@ -167,6 +167,7 @@ public class Main extends Activity {
 
         // 0. devices (audio ports of the sound server): what is there, then one plugged in and out (sys.sh, pactl) through an AudioDeviceCallback
         log("audio devices out " + devs(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) + " in " + devs(am.getDevices(AudioManager.GET_DEVICES_INPUTS)));
+        log("audio devices for media " + devs(am.getAudioDevicesForAttributes(attrs).toArray(new android.media.AudioDeviceInfo[0])));   // where the policy routes it
         final java.util.concurrent.CountDownLatch plugged = new java.util.concurrent.CountDownLatch(1), unplugged = new java.util.concurrent.CountDownLatch(1);
         android.os.HandlerThread cbt = new android.os.HandlerThread("devcb"); cbt.start();
         android.media.AudioDeviceCallback cb = new android.media.AudioDeviceCallback() {

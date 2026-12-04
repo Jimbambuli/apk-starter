@@ -109,6 +109,7 @@ public final class A3 {
                     if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
                     // window layer: the IWindowSession of this process
                     if (name.equals("window") && m.getName().equals("openSession")) return WindowLayer.session();
+                    if (name.equals("window")) { Object v = rotation(m.getName(), args); if (v != NONE) return v; }
                     Object h = Apps.answer(name, m, args);
                     if (h != NONE) return h;
                     // AIDL sub-interfaces (e.g. getActivityClientController): a stand-in of that interface, not null
@@ -220,6 +221,31 @@ public final class A3 {
                 StringBuilder b = new StringBuilder();
                 for (int t : (int[]) args[0]) b.append(b.length() > 0 ? "," : "").append(t);
                 android.provider.Settings.Global.putString(c.getContentResolver(), android.provider.Settings.Global.USER_DISABLED_HDR_FORMATS, b.toString()); return null;
+            }
+            default: return NONE;
+        }
+    }
+
+    /** WindowManagerService for the one display (the Wayland output): its rotation and who watches it (watchRotation,
+     *  RotationWatcherController), and where the options panel goes (DisplayContent.getPreferredOptionsPanelGravity: by
+     *  the rotation and the natural orientation, which is that of the output untransformed). */
+    static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    static Object rotation(String method, Object[] args) {
+        switch (method) {
+            case "watchRotation":
+                if ((Integer) args[1] != 0) throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + args[1]);
+                rotationWatchers.add((android.view.IRotationWatcher) args[0]);
+                return WindowLayer.outRotation;
+            case "removeRotationWatcher":
+                rotationWatchers.removeIf(w -> w.asBinder() == ((android.view.IRotationWatcher) args[0]).asBinder()); return null;
+            case "getPreferredOptionsPanelGravity": {
+                if ((Integer) args[0] != 0) return android.view.Gravity.CENTER | android.view.Gravity.BOTTOM;
+                int r = WindowLayer.outRotation, bottom = android.view.Gravity.BOTTOM;
+                boolean portrait = (r & 1) == 0 ? WindowLayer.outW < WindowLayer.outH : WindowLayer.outH < WindowLayer.outW;
+                if (portrait) return r == android.view.Surface.ROTATION_90 ? android.view.Gravity.RIGHT | bottom
+                        : r == android.view.Surface.ROTATION_270 ? android.view.Gravity.START | bottom : android.view.Gravity.CENTER_HORIZONTAL | bottom;
+                return r == android.view.Surface.ROTATION_0 ? android.view.Gravity.RIGHT | bottom
+                        : r == android.view.Surface.ROTATION_180 ? android.view.Gravity.START | bottom : android.view.Gravity.CENTER_HORIZONTAL | bottom;
             }
             default: return NONE;
         }
