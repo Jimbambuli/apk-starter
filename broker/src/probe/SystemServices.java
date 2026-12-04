@@ -1,0 +1,76 @@
+package probe;
+
+import android.os.IBinder;
+import com.android.server.LocalServices;
+import com.android.server.SystemService;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * AOSP's system services of services.jar, run in the broker as SystemServiceManager runs them: constructor, onStart
+ * (publishBinderService ends up in PUBLISHED instead of servicemanager, Broker.Sm.addService), the boot phases and the
+ * one user's start. What they take from LocalServices and AMS has no own module for: Ami.
+ */
+final class SystemServices {
+    /** publishBinderService of the service being started on this thread */
+    static final ThreadLocal<Map<String, IBinder>> PUBLISHED = new ThreadLocal<>();
+    private static final int[] PHASES = {SystemService.PHASE_WAIT_FOR_DEFAULT_DISPLAY, SystemService.PHASE_LOCK_SETTINGS_READY,
+            SystemService.PHASE_SYSTEM_SERVICES_READY, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY,
+            SystemService.PHASE_ACTIVITY_MANAGER_READY, SystemService.PHASE_THIRD_PARTY_APPS_CAN_START, SystemService.PHASE_BOOT_COMPLETED};
+
+    /** The binder the service make makes publishes as name, after it went through every boot phase and the start of user 0 (it is late: the
+     *  broker makes a service on its first lookup). */
+    static IBinder start(java.util.function.Supplier<SystemService> make, String name) {
+        IBinder[] b = new IBinder[1];
+        Throwable[] e = new Throwable[1];
+        // on the thread with the looper the services expect (SystemServer's main thread: new Handler() in boot phases)
+        MAIN.runWithScissors(() -> { try { b[0] = startHere(make, name); } catch (Throwable x) { e[0] = x; } }, 0);   // an Error too: the thread must stay
+        if (e[0] != null) throw new RuntimeException(e[0]);
+        return b[0];
+    }
+    private static final android.os.Handler MAIN;
+    static {
+        android.os.HandlerThread t = new android.os.HandlerThread("system_server");
+        t.start();
+        MAIN = t.getThreadHandler();
+    }
+    private static IBinder startHere(java.util.function.Supplier<SystemService> make, String name) {
+        local();   // before the constructor: it takes them from LocalServices
+        SystemService s = make.get();
+        Map<String, IBinder> published = new HashMap<>();
+        PUBLISHED.set(published);
+        try { s.onStart(); } finally { PUBLISHED.remove(); }
+        for (int p : PHASES) s.onBootPhase(p);
+        SystemService.TargetUser user = new SystemService.TargetUser(new android.content.pm.UserInfo(0, null,
+                android.content.pm.UserInfo.FLAG_PRIMARY | android.content.pm.UserInfo.FLAG_FULL));
+        s.onUserStarting(user);
+        s.onUserUnlocking(user);
+        s.onUserUnlocked(user);
+        IBinder b = published.get(name);
+        if (b == null) throw new IllegalStateException(s + " published " + published.keySet() + ", not " + name);
+        return b;
+    }
+
+    private static synchronized void local() {
+        com.android.server.accounts.WegcAccounts.packageManagerInternal(Broker.PMI);
+        if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
+        if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.WegcPackageConfigs());
+        com.android.server.wm.WegcPackageConfigs.host = Am::packageConfigurationChanged;
+    }
+
+    /** ActivityManagerInternal as far as the services here use it (one user; probe.Am) */
+    static final class Ami extends android.app.ActivityManagerInternal {
+        @Override public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, int allowMode, String name, String pkg) {
+            return ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(pid, uid, userId, allowAll, allowMode == 2 /* ALLOW_FULL_ONLY */, name, pkg);
+        }
+        /** a process of uid is there (Am: every running process is TOP, UidObservers) */
+        @Override public boolean isAppForeground(int uid) {
+            for (Am.Start s : Am.ATTACHED.values()) if (s.uid == uid) return true;
+            return false;
+        }
+        /** AMS only logs the foreground service API use (statsd) */
+        @Override public void logFgsApiBegin(int apiType, int uid, int pid) { }
+        @Override public void logFgsApiEnd(int apiType, int uid, int pid) { }
+    }
+}

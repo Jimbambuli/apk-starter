@@ -36,6 +36,9 @@ final class Works {
     static native String mappedWritable(long from, long to, String file);
 
     interface Check { Object run() throws Throwable; }
+    interface Cond { boolean met(); }
+    /** waits up to 5 s for c (a configuration change comes asynchronously) */
+    static void waitFor(Cond c) throws InterruptedException { for (int i = 0; i < 100 && !c.met(); i++) Thread.sleep(50); }
     static void check(String what, Check c) {
         Object r;
         try { r = c.run(); } catch (Throwable t) { r = t; }
@@ -99,6 +102,43 @@ final class Works {
             p.recycle();
             return t.equals(r) + " " + t.equals(t.getClass().getDeclaredConstructor().newInstance());
         });
+        // managers without hardware (each as on an AOSP device): an app's own languages and grammatical gender reach its
+        // configuration and go again; DropBox, restrictions, USB device names, sensor privacy, profiles
+        android.content.res.Resources res = a.getApplicationContext().getResources();
+        check("locales", () -> {
+            android.app.LocaleManager m = a.getSystemService(android.app.LocaleManager.class);
+            m.setApplicationLocales(android.os.LocaleList.forLanguageTags("fr-FR"));
+            waitFor(() -> res.getConfiguration().getLocales().get(0).toLanguageTag().equals("fr-FR"));
+            String r = m.getApplicationLocales().toLanguageTags() + " config " + res.getConfiguration().getLocales().get(0).toLanguageTag();
+            m.setApplicationLocales(android.os.LocaleList.getEmptyLocaleList());
+            waitFor(() -> !res.getConfiguration().getLocales().get(0).toLanguageTag().equals("fr-FR"));
+            return r + ", reset " + m.getApplicationLocales().isEmpty() + " " + !res.getConfiguration().getLocales().get(0).toLanguageTag().equals("fr-FR");
+        });
+        check("gender", () -> {
+            android.app.GrammaticalInflectionManager m = a.getSystemService(android.app.GrammaticalInflectionManager.class);
+            m.setRequestedApplicationGrammaticalGender(android.content.res.Configuration.GRAMMATICAL_GENDER_FEMININE);
+            waitFor(() -> res.getConfiguration().getGrammaticalGender() == android.content.res.Configuration.GRAMMATICAL_GENDER_FEMININE);
+            String r = m.getApplicationGrammaticalGender() + " config " + res.getConfiguration().getGrammaticalGender();
+            m.setRequestedApplicationGrammaticalGender(android.content.res.Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);
+            return r;
+        });
+        check("dropbox", () -> {
+            android.os.DropBoxManager d = a.getSystemService(android.os.DropBoxManager.class);
+            d.addText("wegc_test", "hello");
+            Object next;
+            try { next = d.getNextEntry("wegc_test", 0); } catch (SecurityException e) { next = "SecurityException"; }
+            return d.isTagEnabled("wegc_test") + " next " + next;
+        });
+        check("restrictions", () -> {
+            android.content.RestrictionsManager r = a.getSystemService(android.content.RestrictionsManager.class);
+            return r.getApplicationRestrictions().isEmpty() + " " + r.hasRestrictionsProvider();
+        });
+        check("usb names", () -> android.hardware.usb.UsbDevice.getDeviceId("/dev/bus/usb/001/002") + " " + android.hardware.usb.UsbDevice.getDeviceName(1002));
+        check("sensor privacy", () -> {
+            android.hardware.SensorPrivacyManager m = a.getSystemService(android.hardware.SensorPrivacyManager.class);
+            return m.supportsSensorToggle(android.hardware.SensorPrivacyManager.Sensors.MICROPHONE) + " " + m.supportsSensorToggle(android.hardware.SensorPrivacyManager.Sensors.CAMERA);
+        });
+        check("profiles", () -> a.getSystemService(android.content.pm.CrossProfileApps.class).getTargetUserProfiles().size());
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

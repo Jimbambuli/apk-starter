@@ -1,0 +1,21 @@
+package com.android.server.wm;
+/** Compile-time stub of services.jar's ActivityTaskManagerInternal: the part the broker implements (WegcPackageConfigs). */
+public abstract class ActivityTaskManagerInternal {
+    public abstract PackageConfigurationUpdater createPackageConfigurationUpdater();
+    public abstract PackageConfigurationUpdater createPackageConfigurationUpdater(String packageName, int userId);
+    public abstract PackageConfig getApplicationConfig(String packageName, int userId);
+    public static class PackageConfig {
+        public final Integer mNightMode;
+        public final android.os.LocaleList mLocales;
+        public final Integer mGrammaticalGender;
+        public PackageConfig(Integer nightMode, android.os.LocaleList locales, Integer grammaticalGender) {
+            mNightMode = nightMode; mLocales = locales; mGrammaticalGender = grammaticalGender;
+        }
+    }
+    public interface PackageConfigurationUpdater {
+        PackageConfigurationUpdater setNightMode(int nightMode);
+        PackageConfigurationUpdater setLocales(android.os.LocaleList locales);
+        PackageConfigurationUpdater setGrammaticalGender(int gender);
+        boolean commit();
+    }
+}
