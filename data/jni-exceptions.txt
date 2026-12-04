@@ -57,7 +57,6 @@ missing android.filterfw.core.ShaderProgram: allocate beginShaderDrawing compile
 missing android.filterfw.core.VertexFrame: getNativeVboId nativeAllocate nativeDeallocate setNativeData setNativeFloats setNativeInts
 
 [camera: raw files, extensions, formats without a device (F2f)]
-missing android.hardware.camera2.DngCreator: nativeClassInit nativeDestroy nativeInit nativeSetDescription nativeSetGpsTags nativeSetOrientation nativeSetThumbnail nativeWriteImage nativeWriteInputStream
 missing android.hardware.camera2.impl.CameraExtensionJpegProcessor: compressJpegFromYUV420pNative
 
 [USB connections and MTP: no device is opened here (no permission is granted; the Flatpak has no device nodes), so nothing reaches them]
