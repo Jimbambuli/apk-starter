@@ -242,7 +242,7 @@ final class WindowLayer {
                 case "grantInputChannel": return grant((SurfaceControl) a[1], (IBinder) a[2], (Integer) a[4], (Integer) a[7], (String) a[10]);
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
                 case "reportDropResult": Dnd.result((IWindow) a[0], (Boolean) a[1]); return null;
-                case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (android.content.ClipData) a[10]);
+                case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (SurfaceControl) a[2], (Float) a[8], (Float) a[9], (android.content.ClipData) a[10]);
                 case "cancelDragAndDrop": Dnd.cancel((IBinder) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
@@ -1147,8 +1147,15 @@ final class WindowLayer {
     static float hscroll;
     static long downTime; static int buttons; static Wnd ptrTarget;
     /** A drag of ours took the pointer (Dnd.perform): as InputDispatcher transfers the touch to the drag, the window's gesture
-     *  ends with ACTION_CANCEL and its buttons are up (the desktop gives the release to the drag). Fingers: not yet. */
+     *  ends with ACTION_CANCEL and its buttons are up (the desktop gives the release to the drag); a finger drag the same
+     *  way: the window's fingers end with ACTION_CANCEL, the desktop sends their up to the drag. */
     static void cancelGesture(Wnd w) {
+        ArrayList<Finger> on = fingersOf(w);
+        on.removeIf(f -> f.down);
+        if (!on.isEmpty()) {
+            touchSend(w, MotionEvent.ACTION_CANCEL, on, android.os.SystemClock.uptimeMillis());
+            fingers.removeIf(f -> f.w == w); touchDownTime.remove(w);
+        }
         if (buttons == 0) return;
         buttons = 0;
         send(w, MotionEvent.ACTION_CANCEL, lastX, lastY, 0, 0, 0, downTime, android.os.SystemClock.uptimeMillis());
