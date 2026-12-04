@@ -7,7 +7,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_audioeffect_jni libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_audioeffect_jni libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_FFTEm libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
@@ -70,7 +70,7 @@ build() {
   # RenderScript: scripts' bitcode is compiled (bcc) and linked (ld.mc) at run time against the runtime library (frameworks-rs-0001)
   $cp $HX/bin/wegc-bcc $OUT/art/bin/bcc; $cp $HX/bin/wegc-ld.mc $OUT/art/bin/ld.mc
   local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
-    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libaudioeffect_jni.so libwegc_shaper.so libwegc_amidi.so libpdfclient.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
+    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libaudioeffect_jni.so libwegc_shaper.so libwegc_amidi.so libpdfclient.so libFFTEm.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
   # media extractors: loaded with the first file that is opened (MediaExtractorFactory)
   mkdir -p $OUT/art/lib64/extractors; for l in $EXTRACTORS; do $cp -L $HX/lib64/extractors/$l.so $OUT/art/lib64/extractors/; done
   for l in $OUT/art/bin/* $OUT/art/lib64/extractors/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
@@ -108,6 +108,7 @@ build() {
   $cp $PO/system/build.prop $OUT/system/
   python3 -I $R/aosp/vendor/weg-c/media/codecs_xml.py $X/frameworks/av/media/libstagefright/data/media_codecs_sw.xml > $OUT/system/etc/media_codecs.xml
   $cp $R/data/media_profiles.xml $OUT/system/etc/
+  mkdir -p $OUT/system/usr/share/bmd; $cp $X/external/neven/Embedded/common/data/APIEm/Modules/RFFstd_501.bmd $OUT/system/usr/share/bmd/   # FaceDetector (libFFTEm) as AOSP's prebuilt_usr_share
   # the compat changes of all modules, as PlatformCompat reads them from system/etc/compatconfig (probe.Services.Compat)
   mkdir -p $OUT/system/etc/compatconfig; $cp $X/out/soong/compat_config/merged_compat_config.xml $OUT/system/etc/compatconfig/
   # unchanged AOSP system apps (platform-signed with the build's key, as framework-res): file picker (Storage Access
