@@ -137,8 +137,9 @@ final class RuntimePermissions {
         D.log("broker: " + (grant ? "granted " : "revoked ") + perm + " to " + pkg + " uid " + k.uid + " by uid " + Binder.getCallingUid()
                 + (changed ? "" : " (unchanged)"));
         if (changed) notifyUid(k.uid);
-        // PermissionService: a process that had a runtime permission does not live on without it
-        if (changed && !grant) Zygote.IDLE.execute(() -> Am.killUid(k.uid, "permissions revoked"));
+        // PermissionService: a process that had a runtime permission does not live on without it; a development permission
+        // is revoked as an install-time one (onInstallPermissionRevoked), the app lives on
+        if (changed && !grant && isRuntime(i)) Zygote.IDLE.execute(() -> Am.killUid(k.uid, "permissions revoked"));
     }
 
     /** PermissionService.updatePermissionFlags: the caller needs GRANT or REVOKE_RUNTIME_PERMISSIONS; system flags only

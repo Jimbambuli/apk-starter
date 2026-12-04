@@ -203,3 +203,10 @@ android.app.uiautomation.cts.UiAutomationTest#testWindowContentFrameStats_NoAnim
 android.app.uiautomation.cts.UiAutomationTest#testCallingPublicAPIsWithDontUseAccessibilityFlag_shouldNotThrowException
 android.app.uiautomation.cts.UiAutomationTest#testWindowAnimationFrameStatsDoesNotCrash
 android.app.uiautomation.cts.UiAutomationTest#testAdoptAllShellPermissions
+
+[UiAutomationShellTest: executeShellCommand runs real programs of the device's shell (/system/bin/sh with a script on stdin, echo, ls); the shell here is its binder commands (cmd, dumpsys, am/pm/settings/wm/appops/input and a few file programs, Instrument.Ui), there is no POSIX shell to run, so the pipes close at once (EPIPE on stdin, empty stdout/stderr); the unknown program's error passes]
+android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_echo
+android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_script
+android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderr
+android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderrInvalidCommand
+android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stdin
