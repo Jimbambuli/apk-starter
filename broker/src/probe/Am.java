@@ -147,8 +147,6 @@ final class Am {
             if (t == null || s.pkg == null || !s.pkg.name.equals(pkg)) continue;
             ClientTransaction ct = new ClientTransaction(t);
             Configuration c = config(pkg);
-            // a gender taken back: the process' override says "not specified" (WindowProcessController keeps it so)
-            if (c.getGrammaticalGender() == Configuration.GRAMMATICAL_GENDER_UNDEFINED) c.setGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);
             ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(c, android.content.Context.DEVICE_ID_DEFAULT));
             try { t.scheduleTransaction(ct); n++; } catch (RemoteException e) { }   // gone: its death is handled elsewhere
         }
@@ -198,6 +196,7 @@ final class Am {
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
         c.setLocales(desktopLocales());
+        c.setGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);   // the system's (ATMS: mergedFinalSystemGrammaticalGender): none set
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         return c;
