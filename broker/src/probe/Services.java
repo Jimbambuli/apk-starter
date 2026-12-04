@@ -883,6 +883,50 @@ final class Services {
      * Wake locks are kept per binder as PowerManagerService does (WAKE_LOCK permission enforced); they do not keep
      * the desktop's screen on (not built: idle inhibition).
      */
+    /** PowerManagerService.LocalService for the services in the broker (GameManagerService): a device without a power HAL
+     *  (setPowerMode, setPowerBoost: nothing to tell, as PowerManagerService's native wrapper finds none), whose screen,
+     *  its timeouts, doze and power key are the desktop's (nothing of WindowManager, DreamManager or device admins to
+     *  apply), interactive, never asleep, without battery saver, device idle or low power standby (see Power). */
+    static final class PowerInternal extends android.os.PowerManagerInternal {
+        final java.util.List<LowPowerModeListener> observers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        @Override public void setUserActivityTimeoutOverrideFromWindowManager(long timeoutMillis) { }
+        @Override public void setUserInactiveOverrideFromWindowManager() { }
+        @Override public void setMaximumScreenOffTimeoutFromDeviceAdmin(int userId, long timeMs) { }
+        @Override public void setDozeOverrideFromDreamManager(int screenState, int reason, float screenBrightness, boolean useNormalBrightnessForDoze) { }
+        @Override public void setDrawWakeLockOverrideFromSidekick(boolean keepState) { }
+        @Override public android.os.PowerSaveState getLowPowerState(int serviceType) { return ((Power) Broker.SERVICES.get("power")).getPowerSaveState(serviceType); }
+        /** battery saver never changes here: kept, never called */
+        @Override public void registerLowPowerModeObserver(LowPowerModeListener listener) { observers.add(listener); }
+        @Override public boolean setDeviceIdleMode(boolean enabled) { return false; }
+        @Override public boolean setLightDeviceIdleMode(boolean enabled) { return false; }
+        @Override public void setDeviceIdleWhitelist(int[] appids) { }
+        @Override public void setDeviceIdleTempWhitelist(int[] appids) { }
+        @Override public void setLowPowerStandbyAllowlist(int[] uids) { }
+        @Override public void setLowPowerStandbyActive(boolean active) { }
+        /** the uid states PowerManagerService keeps to disable wake locks of idle uids: no wake lock is held for real here */
+        @Override public void startUidChanges() { }
+        @Override public void finishUidChanges() { }
+        @Override public void updateUidProcState(int uid, int procState) { }
+        @Override public void uidGone(int uid) { }
+        @Override public void uidActive(int uid) { }
+        @Override public void uidIdle(int uid) { }
+        @Override public boolean isGroupInteractive(int groupId) { return groupId == android.view.Display.DEFAULT_DISPLAY_GROUP; }
+        @Override public boolean isAnyDefaultAdjacentGroupInteractive() { return true; }
+        @Override public boolean isDefaultGroupAdjacent(int groupId) { return false; }
+        @Override public void setForceDisableWakelocks(boolean force) { }
+        @Override public void setPowerBoost(int boost, int durationMs) { }
+        @Override public void setPowerMode(int mode, boolean enabled) { }
+        @Override public boolean wasDeviceIdleFor(long ms) { return false; }
+        /** awake since boot, never asleep (PowerManagerService's initial values) */
+        @Override public android.os.PowerManager.WakeData getLastWakeup() { return new android.os.PowerManager.WakeData(0, android.os.PowerManager.WAKE_REASON_UNKNOWN, 0); }
+        @Override public android.os.PowerManager.SleepData getLastGoToSleep() { return new android.os.PowerManager.SleepData(0, android.os.PowerManager.GO_TO_SLEEP_REASON_APPLICATION); }
+        @Override public boolean interceptPowerKeyDown(android.view.KeyEvent event) { return false; }
+        @Override public void nap(long eventTime, boolean allowWake) { }
+        @Override public boolean isAmbientDisplaySuppressed() { return false; }
+        @Override public void setDevicePostured(boolean isPostured) { }
+        @Override public void updateSettings() { }
+    }
+
     static final class Power extends android.os.IPowerManager.Stub {
         final java.util.Map<IBinder, String> locks = new java.util.concurrent.ConcurrentHashMap<>();
         Power() { super(); }

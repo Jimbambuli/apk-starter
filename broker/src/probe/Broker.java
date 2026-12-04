@@ -585,6 +585,7 @@ final class Broker {
         LAZY.put("blob_store", () -> SystemServices.start(() -> new com.android.server.blob.BlobStoreManagerService(context), "blob_store"));   // in /data/system/blobstore
         LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
         LAZY.put("grammatical_inflection", () -> SystemServices.start(() -> new com.android.server.grammaticalinflection.GrammaticalInflectionService(context), "grammatical_inflection"));
+        LAZY.put("game", () -> SystemServices.start(() -> new com.android.server.app.GameManagerService.Lifecycle(context), "game"));   // game modes, their scale and frame rate
         LAZY.put("dropbox", () -> SystemServices.start(() -> new com.android.server.DropBoxManagerService(context), "dropbox"));   // in /data/system/dropbox
         LAZY.put("file_integrity", () -> SystemServices.start(() -> new com.android.server.security.FileIntegrityService(context), "file_integrity"));   // no fs-verity setup (installd)
         LAZY.put("crossprofileapps", () -> SystemServices.start(() -> new com.android.server.pm.CrossProfileAppsService(context), "crossprofileapps"));   // one user, no profiles

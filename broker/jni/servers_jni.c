@@ -31,6 +31,15 @@ static const JNINativeMethod GMS[] = {
     {"nativeSetGameDefaultFrameRateOverride", "(IF)V", (void*) gms_default},
 };
 
+/* LazyJniRegistrar (onload.cpp): a service's class registers its natives when it is loaded */
+static void lazy_gms(JNIEnv* e, jclass k) {
+    jclass c = (*e)->FindClass(e, "com/android/server/app/GameManagerService");
+    if (c) (*e)->RegisterNatives(e, c, GMS, sizeof GMS / sizeof GMS[0]);
+}
+static const JNINativeMethod LAZY[] = {
+    {"registerGameManagerService", "()V", (void*) lazy_gms},
+};
+
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     JNIEnv* e;
     if ((*vm)->GetEnv(vm, (void**) &e, JNI_VERSION_1_6) != JNI_OK) return -1;
@@ -39,7 +48,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     jclass w = (*e)->FindClass(e, "probe/Windows");
     if (!w || !(frame_rate = (*e)->GetStaticMethodID(e, w, "frameRateOverride", "(IIF)V"))) return -1;
     windows = (*e)->NewGlobalRef(e, w);
-    c = (*e)->FindClass(e, "com/android/server/app/GameManagerService");
-    if (!c || (*e)->RegisterNatives(e, c, GMS, sizeof GMS / sizeof GMS[0]) != 0) return -1;
+    c = (*e)->FindClass(e, "com/android/server/utils/LazyJniRegistrar");
+    if (!c || (*e)->RegisterNatives(e, c, LAZY, sizeof LAZY / sizeof LAZY[0]) != 0) return -1;
     return JNI_VERSION_1_6;
 }

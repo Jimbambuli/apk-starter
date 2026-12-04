@@ -94,6 +94,7 @@ final class SystemServices {
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.WegcPackageConfigs());
+        if (LocalServices.getService(android.os.PowerManagerInternal.class) == null) LocalServices.addService(android.os.PowerManagerInternal.class, new Services.PowerInternal());
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
         com.android.server.wm.WegcPackageConfigs.host = Am::packageConfigurationChanged;
