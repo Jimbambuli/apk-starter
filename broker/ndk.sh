@@ -73,6 +73,7 @@ for N in $PARTS; do case $N in
       chk works 'tasks: 1 \.Main true, app tasks 1 \.Main true'
       chk works 'pending tag: p:org\.wegc\.TAG'
       chk works 'serial: SecurityException'   # target SDK 36, no READ_PRIVILEGED_PHONE_STATE
+      chk works 'features: true true false'
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: written, empty valid false rest 42'
