@@ -535,8 +535,26 @@ cc_library_host_shared {
         "audio_utils/fixedfft.cpp", // Visualizer's FFT (the host libaudioutils has not got it)
         "AudioEffect.cpp",
         "AudioEffectJni.cpp",
+        // AOSP's effects factory (libeffects, vendor only there) and its configuration parser (libeffectsconfig)
+        "av/media/libeffects/factory/EffectsConfigLoader.c",
+        "av/media/libeffects/factory/EffectsFactory.c",
+        "av/media/libeffects/factory/EffectsFactoryState.c",
+        "av/media/libeffects/factory/EffectsXmlConfigLoader.cpp",
+        "av/media/libeffects/config/src/EffectsConfig.cpp",
+    ],
+    include_dirs: [
+        "frameworks/av/media/libeffects/factory",
+        "frameworks/av/media/libeffects/factory/include",
+        "frameworks/av/media/libeffects/factory/include/media",
+        "frameworks/av/media/libeffects/config/include",
+    ],
+    header_libs: [
+        "libaudioeffects",
+        "liberror_headers",
     ],
     static_libs: [
+        "libtinyxml2",
+        "libmedia_helper",
         "android.media.audio.common.types-V4-cpp",
         "framework-permission-aidl-cpp",
         "libaudioutils",
@@ -555,4 +573,70 @@ cc_library_host_shared {
     ],
     compile_multilib: "64",
     stl: "libc++_static",
+}
+
+// AOSP's software audio effects (frameworks/av/media/libeffects) that AOSP builds for the vendor partition only, here for
+// the host from their unchanged sources and with their flags; the bundle, reverb, downmix and pre-processing libraries are
+// AOSP's own host modules. Loaded by the effects factory from /vendor/lib64/soundfx (audio_effects.xml)
+cc_defaults {
+    name: "wegc_soundfx_defaults",
+    host_supported: true,
+    device_supported: false,
+    compile_multilib: "64",
+    relative_install_path: "soundfx",
+    cflags: [
+        "-O2",
+        "-fvisibility=hidden",
+        "-Wall",
+        "-Werror",
+        "-D__unused=__attribute__((__unused__))", // bionic's sys/cdefs.h
+    ],
+    shared_libs: ["liblog"],
+    header_libs: ["libaudioeffects"],
+}
+
+cc_library_host_shared {
+    name: "libwegc_visualizer",
+    stem: "libvisualizer",
+    defaults: ["wegc_soundfx_defaults"],
+    srcs: ["av/media/libeffects/visualizer/EffectVisualizer.cpp"],
+    cflags: [
+        "-DBUILD_FLOAT",
+        "-DSUPPORT_MC",
+    ],
+    header_libs: ["libaudioutils_headers"],
+}
+
+cc_library_host_shared {
+    name: "libwegc_ldnhncr",
+    stem: "libldnhncr",
+    defaults: ["wegc_soundfx_defaults"],
+    srcs: [
+        "av/media/libeffects/loudness/EffectLoudnessEnhancer.cpp",
+        "av/media/libeffects/loudness/dsp/core/dynamic_range_compression.cpp",
+    ],
+    include_dirs: ["frameworks/av/media/libeffects/loudness"],   // AOSP's module directory
+    shared_libs: [
+        "libaudioutils",
+        "libcutils",
+    ],
+}
+
+cc_library_host_shared {
+    name: "libwegc_dynproc",
+    stem: "libdynproc",
+    defaults: ["wegc_soundfx_defaults"],
+    srcs: [
+        "av/media/libeffects/dynamicsproc/EffectDynamicsProcessing.cpp",
+        "av/media/libeffects/dynamicsproc/dsp/DPBase.cpp",
+        "av/media/libeffects/dynamicsproc/dsp/DPFrequency.cpp",
+    ],
+    cflags: ["-Wthread-safety"],
+    include_dirs: ["frameworks/av/media/libeffects/dynamicsproc"],   // AOSP's module directory
+    shared_libs: [
+        "libaudioutils",
+        "libbase",
+        "libutils",
+    ],
+    header_libs: ["libeigen"],
 }
