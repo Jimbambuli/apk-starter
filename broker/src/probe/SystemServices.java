@@ -35,6 +35,15 @@ final class SystemServices {
         t.start();
         MAIN = t.getThreadHandler();
     }
+    /** c, with ServiceConnection callbacks of a binding without its own handler on SystemServer's main thread, as there:
+     *  the broker's main thread does not run its looper (Broker.main sleeps) */
+    static android.content.Context onMain(android.content.Context c) {
+        return new android.content.ContextWrapper(c) {
+            @Override public boolean bindServiceAsUser(android.content.Intent service, android.content.ServiceConnection conn, int flags, android.os.UserHandle user) {
+                return getBaseContext().bindServiceAsUser(service, conn, flags, MAIN, user);
+            }
+        };
+    }
     /** a service SystemServer makes itself (not a SystemService), on its main thread, with the natives and LocalServices of the others */
     static IBinder binder(java.util.function.Supplier<IBinder> make) {
         IBinder[] b = new IBinder[1];
