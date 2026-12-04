@@ -29,7 +29,7 @@ final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
             TRANSLUCENT = FIRST_CALL_TRANSACTION + 4;   // its OPS
-    static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
+    static final class W { IBinder client, ops; String title; int uid, pid; boolean visible, focusable = true; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
@@ -52,7 +52,7 @@ final class Windows extends Binder {
                 try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
-            w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder();
+            w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder(); w.focusable = d.readInt() != 0;
             if (!w.visible) Life.changed();
         }
         return true;
@@ -113,6 +113,9 @@ final class Windows extends Binder {
     }
 
     /** Life: the process shows a window (one without an activity, too). */
+    /** Whether the window of client can have the focus: one of the list (a window layer's, not a windowless one of a
+     *  SurfaceControlViewHost, as our header, Caption) without FLAG_NOT_FOCUSABLE. */
+    static boolean focusable(IBinder client) { synchronized (ALL) { W w = ALL.get(client); return w != null && w.focusable; } }
     static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 
     static boolean shownByUid(int uid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.uid == uid); } }

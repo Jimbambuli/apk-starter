@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -251,6 +251,15 @@ if [ "$WIN_DND" != 0 ]; then   # drag and drop from the desktop (W10): text from
   chk "files as a FileTransfer key (15b): the app takes the key before the paths; the broker read it along and asked the portal" "grep -q 'testdnd .* filetransfer key' $G/helper.log && grep -q 'took a drop as application/vnd.portal.filetransfer' $G/broker.log && grep -qE 'drop for org.wegc.win: [12] of 2 file.* from application/vnd.portal.filetransfer' $G/broker.log"
   chk "... the app reads the file after take; the source hears it finished" "grep -q 'WINT drop Main file permissions true read file-content-W10' $L && grep -q 'testdnd .* finished' $G/helper.log"
   grep -oE 'drop for org.wegc.win: [0-9]+ of 2' $G/broker.log | sed 's/^/info dndft /' >> $O/summary.txt
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`am instrument`, Nodes) queries Main's window's nodes
+  S=a11y; G=$O/gui-$S; L=$G/app.log
+  echo "env -u WAYLAND_DISPLAY bash $T/broker/box.sh am cmd instrument org.wegc.win/org.wegc.win.Nodes" > $O/a11y.sh
+  WEGC_GUI_DRIVE="bash $O/a11y.sh" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" > $O/gui-$S.txt 2>&1
+  R=$G/drive-extra.txt
+  chk "the active window: Main's, not our header's (getRootInActiveWindow); its nodes by id down to the blocks" "grep -qE 'root=org.wegc.win children [1-9]' $R && grep -q 'child=android.widget' $R && grep -q 'walk=.*dialog' $R && ! grep -q 'walk=.*Minimize' $R"
+  chk "a node by its text, its click action reaches the view" "grep -q 'found=1' $R && grep -q 'click=true' $R && grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too

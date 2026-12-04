@@ -45,3 +45,4 @@ CtsUnaffiliatedAccountAuthenticators
 CtsAccountManagerTestCases android.accounts.cts/androidx.test.runner.AndroidJUnitRunner android.accounts.cts.AccountManagerTest android.accounts.cts.AccountTest android.accounts.cts.AuthenticatorDescriptionTest
 CtsMultiUserTestCases android.multiuser.cts/androidx.test.runner.AndroidJUnitRunner android.multiuser.cts.UserManagerTest
 CtsWidgetTestCases android.widget.cts/android.widget.cts.runner.WidgetRunner android.widget.cts.PopupWindowTest android.widget.cts.ListPopupWindowTest
+CtsUiAutomationTestCases android.app.uiautomation.cts/androidx.test.runner.AndroidJUnitRunner android.app.uiautomation.cts.UiAutomationTest
