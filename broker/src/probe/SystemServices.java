@@ -97,12 +97,18 @@ final class SystemServices {
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
         com.android.server.wm.WegcPackageConfigs.host = Am::packageConfigurationChanged;
+        if (com.android.server.LocalManagerRegistry.getManager(com.android.server.usage.StorageStatsManagerLocal.class) == null)
+            com.android.server.LocalManagerRegistry.addManager(com.android.server.usage.StorageStatsManagerLocal.class, StorageStatsService.LOCAL);
     }
 
     /** ActivityManagerInternal as far as the services here use it (one user; probe.Am) */
     static final class Ami extends android.app.ActivityManagerInternal {
         @Override public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, int allowMode, String name, String pkg) {
             return ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(pid, uid, userId, allowAll, allowMode == 2 /* ALLOW_FULL_ONLY */, name, pkg);
+        }
+        /** UserController.ensureNotSpecialUser */
+        @Override public void ensureNotSpecialUser(int userId) {
+            if (userId < 0) throw new IllegalArgumentException("Call does not support special user #" + userId);
         }
         /** a process of uid is there (Am: every running process is TOP, UidObservers) */
         @Override public boolean isAppForeground(int uid) {

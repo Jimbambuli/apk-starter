@@ -13,7 +13,8 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 
 /** StorageStatsService ("storagestats"): the one volume; sizes are counted when asked (no quota). Its own package may ask
- *  without usage access. */
+ *  without usage access. Services add what they keep for a package (StorageStatsManagerLocal: BlobStoreManagerService
+ *  its blobs) to its data, as AOSP's augmenters on the internal volume. */
 final class StorageStatsService extends android.app.usage.IStorageStatsManager.Stub {
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -31,12 +32,25 @@ final class StorageStatsService extends android.app.usage.IStorageStatsManager.S
         Pm.Pkg k = Broker.pm.byName.get(pkg);
         enforce(k == null ? -1 : k.uid, caller);
         if (k == null) throw new android.os.ParcelableException(new android.content.pm.PackageManager.NameNotFoundException(pkg));
-        return stats(k);
+        return augmented(stats(k), k.uid, caller);   // one package per uid: AOSP's fast path through queryStatsForUid
     }
     public StorageStats queryStatsForUid(String volume, int uid, String caller) {
         enforce(uid, caller);
         Pm.Pkg k = Broker.pm.forUid(uid);
-        return k == null ? new StorageStats() : stats(k);
+        return augmented(k == null ? new StorageStats() : stats(k), uid, caller);
+    }
+
+    /** StorageStatsService.LocalService: the augmenters of the services, in the order they came */
+    static final java.util.List<com.android.server.usage.StorageStatsManagerLocal.StorageStatsAugmenter> AUGMENTERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    static final com.android.server.usage.StorageStatsManagerLocal LOCAL = (a, tag) -> AUGMENTERS.add(a);
+    /** queryStatsForUid: what the augmenters add to the uid's data (callerHasStatsPermission: asking for another uid
+     *  needs usage access anyway, about itself it is whether it has it) */
+    static StorageStats augmented(StorageStats s, int uid, String caller) {
+        boolean statsPermission = Binder.getCallingUid() != uid || Usage.access(caller);
+        android.content.pm.PackageStats p = new android.content.pm.PackageStats("StorageStatsService");
+        for (com.android.server.usage.StorageStatsManagerLocal.StorageStatsAugmenter a : AUGMENTERS) a.augmentStatsForUid(p, uid, statsPermission);
+        s.dataBytes += p.dataSize;   // translate: dataBytes = dataSize + externalDataSize
+        return s;
     }
 
     /** StorageStatsService.queryArtManagedStats: the ART files (dexopt output) of the uid's packages, without system

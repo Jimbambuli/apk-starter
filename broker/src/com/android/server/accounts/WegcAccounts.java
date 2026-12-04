@@ -23,6 +23,10 @@ public final class WegcAccounts {
         int getPackageUid(String pkg, long flags, int userId);
         /** true: the caller does not see the package (package visibility) */
         boolean filterAppAccess(String pkg, int callingUid, int userId);
+        /** PackageManagerInternal.getInstalledApplications: every installed package (no visibility filtering here) */
+        java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int userId);
+        /** PackageManager.checkUidSignatures (one user: the same for all users) */
+        int checkUidSignatures(int a, int b);
     }
 
     /**
@@ -41,6 +45,10 @@ public final class WegcAccounts {
             return pkg != null && android.os.UserHandle.isSameApp(h.getPackageUid(pkg, flags, userId), callingUid);
         }
         @Override public boolean filterAppAccess(String pkg, int callingUid, int userId, boolean filterUninstalled) { return h.filterAppAccess(pkg, callingUid, userId); }
+        @Override public java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int userId, int callingUid) { return h.getInstalledApplications(flags, userId); }
+        /** no instant apps here (PackageManagerService installs none) */
+        @Override public boolean isInstantApp(String pkg, int userId) { return false; }
+        @Override public int checkUidSignaturesForAllUsers(int a, int b) { return h.checkUidSignatures(a, b); }
     }
 
     /** PackageManagerInternal of this process (Pmi), for the other services of services.jar too (probe.SystemServices) */
