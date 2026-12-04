@@ -556,6 +556,7 @@ final class Broker {
         LAZY.put("appwidget", Scheduling.Widgets::new);
         LAZY.put("search", Services.Search::new);
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
+        LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
         LAZY.put("input", Input::start);
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);

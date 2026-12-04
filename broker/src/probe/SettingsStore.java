@@ -253,4 +253,50 @@ final class SettingsStore extends ContentProvider {
             }.run(this, in, out, err, a, cb, rr);
         }
     }
+
+    /**
+     * The "device_config" service of SettingsProvider (DeviceConfigService): the shell's `device_config get|put|delete|list`
+     * on the config table (names NAMESPACE/KEY) with the output of its MyShellCommand: get prints the value or "null", delete
+     * "Successfully deleted KEY from NAMESPACE", list the sorted KEY=VALUE lines of a namespace or NAMESPACE/KEY=VALUE of
+     * all. Writes go through the provider as the shell, so DeviceConfig listeners hear them. Not here: override,
+     * clear_override, list_namespaces, list_local_overrides, reset, the sync modes (no local overrides, no reset modes, no
+     * sync, see above): as an invalid command.
+     */
+    static final class ConfigService extends Binder {
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null || "help".equals(cmd) || "-h".equals(cmd)) return -1;
+                    String verb = cmd.toLowerCase(java.util.Locale.ROOT);
+                    if (!java.util.Arrays.asList("get", "put", "delete", "list").contains(verb)) {
+                        getErrPrintWriter().println("Invalid command: " + cmd); return -1;
+                    }
+                    java.util.List<String> x = new ArrayList<>();
+                    for (String n = getNextArg(); n != null; n = getNextArg()) x.add(n);
+                    boolean ok = verb.equals("list") ? x.size() <= 1 : verb.equals("put")
+                            ? x.size() == 3 || x.size() == 4 && "default".equalsIgnoreCase(x.get(3)) : x.size() == 2;
+                    if (!ok) { getErrPrintWriter().println("Bad arguments"); return -1; }
+                    SettingsStore s = Am.settings; java.io.PrintWriter pw = getOutPrintWriter();
+                    Properties p = s.table(0, "config");
+                    switch (verb) {
+                        case "get": pw.println(p.getProperty(x.get(0) + "/" + x.get(1))); return 0;
+                        case "put": s.put("config", 0, x.get(0) + "/" + x.get(1), x.get(2)); return 0;
+                        case "delete": {
+                            boolean had = p.getProperty(x.get(0) + "/" + x.get(1)) != null;
+                            if (had) s.put("config", 0, x.get(0) + "/" + x.get(1), null);
+                            pw.println((had ? "Successfully deleted " : "Failed to delete ") + x.get(1) + " from " + x.get(0)); return 0;
+                        }
+                        default: {
+                            java.util.TreeMap<String, String> m = new java.util.TreeMap<>();
+                            String prefix = x.isEmpty() ? "" : x.get(0) + "/";
+                            for (String n : p.stringPropertyNames()) if (n.startsWith(prefix)) m.put(n.substring(prefix.length()), p.getProperty(n));
+                            for (Map.Entry<String, String> e : m.entrySet()) pw.println(e.getKey() + "=" + e.getValue());
+                            return 0;
+                        }
+                    }
+                }
+            }.run(this, in, out, err, a, cb, rr);
+        }
+    }
 }
