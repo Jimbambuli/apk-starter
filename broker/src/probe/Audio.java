@@ -241,6 +241,31 @@ final class Audio extends android.media.IAudioService.Stub {
         if (!granted(android.Manifest.permission.MODIFY_AUDIO_ROUTING, Binder.getCallingUid()))
             throw new SecurityException("Missing MODIFY_AUDIO_ROUTING permission");
     }
+    /** AudioService.getDevicesForAttributes (MODIFY_AUDIO_ROUTING or QUERY_AUDIO_STATE) and its unprotected form for
+     *  AudioManager.getAudioDevicesForAttributes: what the audio policy routes the attributes to, Bluetooth addresses
+     *  anonymized unless the caller may connect to Bluetooth devices */
+    public List<android.media.AudioDeviceAttributes> getDevicesForAttributes(AudioAttributes a) {
+        int uid = Binder.getCallingUid();
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_ROUTING, uid) && !granted(android.Manifest.permission.QUERY_AUDIO_STATE, uid))
+            throw new SecurityException("Missing MODIFY_AUDIO_ROUTING or QUERY_AUDIO_STATE permissions");
+        return getDevicesForAttributesUnprotected(a);
+    }
+    public List<android.media.AudioDeviceAttributes> getDevicesForAttributesUnprotected(AudioAttributes a) {
+        java.util.Objects.requireNonNull(a);
+        boolean bt = granted(android.Manifest.permission.BLUETOOTH_CONNECT, Binder.getCallingUid()) || Binder.getCallingUid() == android.os.Process.SYSTEM_UID;
+        List<android.media.AudioDeviceAttributes> l;
+        long id = Binder.clearCallingIdentity();
+        try { l = android.media.AudioSystem.getDevicesForAttributes(a, false); } finally { Binder.restoreCallingIdentity(id); }
+        List<android.media.AudioDeviceAttributes> r = new ArrayList<>();
+        for (android.media.AudioDeviceAttributes d : l) {
+            if (!bt && d != null && android.media.AudioSystem.isBluetoothDevice(d.getInternalType()) && d.getAddress().length() == 17) {
+                d = new android.media.AudioDeviceAttributes(d);
+                d.setAddress("XX:XX:XX:XX" + d.getAddress().substring(11));   // Utils.anonymizeBluetoothAddress
+            }
+            r.add(d);
+        }
+        return r;
+    }
     final android.os.RemoteCallbackList<android.media.ICapturePresetDevicesRoleDispatcher> presetDispatchers = new android.os.RemoteCallbackList<>();
     public int setPreferredDevicesForCapturePreset(int preset, List<android.media.AudioDeviceAttributes> devices) {
         if (devices == null) return android.media.AudioSystem.ERROR;

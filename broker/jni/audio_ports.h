@@ -289,9 +289,26 @@ static void ap_finalize(JNIEnv *e, jobject t) {
     if (old) (*e)->DeleteGlobalRef(e, old);
 }
 
+/* AudioSystem.getDevicesForAttributes (AudioPolicyManager::getDevicesForAttributes): the device the patches above route the
+ * attributes to, a capture source from the default source, everything else to the default sink; none without a server */
+static jint ap_devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume) {
+    (void)c; (void)for_volume;
+    if (!attrs || !out || (*e)->GetArrayLength(e, out) < 1) return -2;   /* AUDIO_JAVA_BAD_VALUE */
+    jclass ac = (*e)->GetObjectClass(e, attrs), dc = (*e)->FindClass(e, "android/media/AudioDeviceAttributes");
+    int capture = (*e)->CallIntMethod(e, attrs, (*e)->GetMethodID(e, ac, "getCapturePreset", "()I")) != -1;   /* AUDIO_SOURCE_INVALID */
+    static ApSnap s; unsigned gen;
+    static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&lk);
+    ap_snapshot(&s, &gen);
+    int def = capture ? s.def_in : s.def_out;
+    jobject d = def < 0 ? NULL : (*e)->NewObject(e, dc, (*e)->GetMethodID(e, dc, "<init>", "(ILjava/lang/String;)V"), s.d[def].type, (*e)->NewStringUTF(e, s.d[def].addr));
+    pthread_mutex_unlock(&lk);
+    if (d) (*e)->SetObjectArrayElement(e, out, 0, d);
+    return 0;
+}
 static const JNINativeMethod ap_system_methods[] = {
     {"listAudioPorts", "(Ljava/util/ArrayList;[I)I", ap_list_ports},
     {"listAudioPatches", "(Ljava/util/ArrayList;[I)I", ap_list_patches},
+    {"getDevicesForAttributes", "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I", ap_devices_for},
 };
 static const JNINativeMethod ap_handler_methods[] = {
     {"native_setup", "(Ljava/lang/Object;)V", ap_setup}, {"native_finalize", "()V", ap_finalize},

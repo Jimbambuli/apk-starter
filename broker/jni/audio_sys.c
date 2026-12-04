@@ -38,6 +38,7 @@ static jint as_out_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 48000; }
 static jint as_out_frames(JNIEnv *e, jclass c) { (void)e; (void)c; return 960; }
 static jint as_out_latency(JNIEnv *e, jclass c) { (void)e; (void)c; return 40; }
 static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
+static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume);
 static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
 static const JNINativeMethod system_methods[] = {
     {"native_getMaxChannelCount", "()I", as_max_channels},
@@ -77,7 +78,7 @@ static const JNINativeMethod system_methods[] = {
     {"getMasterVolume", "()F", as_one_f},
     {"setMasterMute", "(Z)I", as_ok},
     {"getMasterMute", "()Z", as_false},
-    {"getDevicesForAttributes", "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I", as_ok},
+    {"getDevicesForAttributes", "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I", devices_for},
     {"getMasterMono", "()Z", as_false},
     {"setMasterMono", "(Z)I", as_ok},
     {"setRttEnabled", "(Z)I", as_ok},
@@ -241,6 +242,10 @@ static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }   /* the finalizer o
 #define LIST_SIG "(Ljava/util/ArrayList;[I)I"
 static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPorts", LIST_SIG), list, gen) : -1;
+}
+static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume) {   /* routing: libwegc_audio's ports */
+    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "getDevicesForAttributes",
+            "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I"), attrs, out, for_volume) : -1;
 }
 static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPatches", LIST_SIG), list, gen) : -1;
