@@ -201,6 +201,9 @@ public final class D {
         long t0 = System.nanoTime();
         if (a[0].equals("broker")) {
             init(true);
+            // AudioSystem's natives, as libandroid_runtime registers them in system_server too: AudioService's parcels
+            // (AudioFormat, AudioMixerAttributes) and its calls into the audio policy need them
+            try { System.loadLibrary("wegc_audiosys"); } catch (Throwable e) { log("broker: no audio: " + e); }
             Broker.run(a[1], a[2], t0);
             return;
         }

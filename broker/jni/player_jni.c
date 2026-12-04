@@ -36,8 +36,6 @@ static jlong get_long(JNIEnv *e, jobject o, const char *f) {
     jclass c = (*e)->GetObjectClass(e, o);
     return (*e)->GetLongField(e, o, (*e)->GetFieldID(e, c, f, "J"));
 }
-static jboolean at_set_device(JNIEnv *e, jobject t, jint id) { (void)e; (void)t; (void)id; return JNI_FALSE; }
-static jintArray routed(JNIEnv *e, jobject t) { (void)t; return (*e)->NewIntArray(e, 0); }
 static void nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; }
 
 /* ================= MediaPlayer (FFmpeg demuxer and audio decoder; picture: libwegc_media) ================= */
@@ -70,6 +68,7 @@ typedef struct {
     Shapers shapers; Speed speed; int64_t base_us, pos0;   /* the clock: media time at the stream position pos0 */
     int64_t play_us, play_t0;   /* time spent playing (metrics), since play_t0 while it plays */
     jobject next;               /* setNextMediaPlayer: started when this one completes */
+    uint32_t device;            /* setPreferredDevice: the server's sink index, PA_INVALID_INDEX: none (the default sink) */
 } Player;
 static jclass mp_class, d_class; static jmethodID mp_post;
 #define PLAYER(e, t) ((Player *)(intptr_t)get_long(e, t, "mNativeContext"))
@@ -114,6 +113,35 @@ static int64_t mp_clock(void *u) {
     return p->wall_base_us + (p->playing && !p->completed ? (int64_t)((mono_us() - p->wall_t0) * p->speed.speed) : 0);
 }
 static void mp_at(Player *p, int64_t us) { p->base_us = p->wall_base_us = us; p->pos0 = 0; p->wall_t0 = mono_us(); }   /* after a flush */
+/* routing (AudioRouting of MediaPlayer): the stream moves to the preferred device's sink, the routed device is the port
+ * (libwegc_audio's ports, wegc_audiosys_*) of the sink it plays on; as audio_jni.c for AudioTrack */
+static void mp_moved(pa_context *c, int ok, void *u) { (void)c; (void)ok; *(int *)u = 1; pa_threaded_mainloop_signal(ml, 0); }
+static void mp_move(Player *p) {
+    if (!p->st || p->st->nul || p->device == PA_INVALID_INDEX) return;
+    int done = 0;
+    pa_threaded_mainloop_lock(ml);
+    wait_op(pa_context_move_sink_input_by_index(ctx, pa_stream_get_index(p->st->s), p->device, mp_moved, &done), &done);
+    pa_threaded_mainloop_unlock(ml);
+}
+static jboolean mp_set_device(JNIEnv *e, jobject t, jint id) {
+    Player *p = PLAYER(e, t); uint32_t index;
+    if (!p) return JNI_FALSE;
+    if (!wegc_audiosys_index_of(e, 1, id, &index)) return JNI_TRUE;   /* unknown: stays where it is (AudioTrack::setOutputDevice) */
+    pthread_mutex_lock(&p->lock); p->device = index; mp_move(p); pthread_mutex_unlock(&p->lock);
+    return JNI_TRUE;
+}
+static jintArray mp_routed(JNIEnv *e, jobject t) {
+    Player *p = PLAYER(e, t); uint32_t index = PA_INVALID_INDEX; jint id = 0;
+    if (p) {
+        pthread_mutex_lock(&p->lock);
+        if (p->st && !p->st->nul) { pa_threaded_mainloop_lock(ml); index = pa_stream_get_device_index(p->st->s); pa_threaded_mainloop_unlock(ml); }
+        pthread_mutex_unlock(&p->lock);
+    }
+    if (index != PA_INVALID_INDEX) id = wegc_audiosys_port_of(e, 1, index);
+    jintArray a = (*e)->NewIntArray(e, id ? 1 : 0);
+    if (id) (*e)->SetIntArrayRegion(e, a, 0, 1, &id);
+    return a;
+}
 static void mp_video_open(Player *p) {
     if (p->vs || !p->anw || p->vstream < 0 || !p->fmt || vsink_load() < 0) return;
     AVStream *s = p->fmt->streams[p->vstream];
@@ -171,6 +199,7 @@ static int mp_open(Player *p) {
     p->st = st_open(0, p->rate, p->channels, 2, p->rate / 5 * 2 * p->channels, "MediaPlayer");
     if (!p->st) return -1;
     if (p->vol_l != 1 || p->vol_r != 1) st_volume(p->st, p->vol_l, p->vol_r);
+    mp_move(p);
     shaper_stream(&p->shapers, p->st);
     p->prepared = 1;
     mp_video_open(p);
@@ -269,6 +298,7 @@ static void mp_init(JNIEnv *e, jclass c) {
 static void mp_setup(JNIEnv *e, jobject t, jobject weak, jobject parcel, jint piid) {
     (void)parcel; (void)piid;
     Player *p = calloc(1, sizeof *p);
+    p->device = PA_INVALID_INDEX;
     p->weak = (*e)->NewGlobalRef(e, weak); p->fd = -1; p->seek_ms = -1; p->vol_l = p->vol_r = 1; p->speed = SPEED_DEFAULT; p->session = session_id();
     pthread_mutex_init(&p->lock, NULL); pthread_cond_init(&p->cond, NULL);
     set_long(e, t, "mNativeContext", (jlong)(intptr_t)p);
@@ -522,7 +552,7 @@ static const JNINativeMethod player_methods[] = {
     {"getAudioSessionId", "()I", mp_session}, {"native_setAudioSessionId", "(I)V", mp_set_session},
     {"_setAuxEffectSendLevel", "(F)V", mp_aux}, {"attachAuxEffect", "(I)V", nop_i},
     {"native_pullBatteryData", "(Landroid/os/Parcel;)I", mp_zero_p}, {"setNextMediaPlayer", "(Landroid/media/MediaPlayer;)V", mp_next},
-    {"native_setOutputDevice", "(I)Z", at_set_device}, {"native_getRoutedDeviceIds", "()[I", routed},
+    {"native_setOutputDevice", "(I)Z", mp_set_device}, {"native_getRoutedDeviceIds", "()[I", mp_routed},
     {"native_enableDeviceCallback", "(Z)V", mp_dev_cb},
 };
 
