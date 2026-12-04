@@ -136,11 +136,6 @@ android.app.uiautomation.cts.UiAutomationTest#testTakeScreenshot
 android.app.uiautomation.cts.UiAutomationTest#testWindowContentFrameStats
 android.app.uiautomation.cts.UiAutomationTest#testWindowContentFrameStats_NoAnimation
 
-[UiAutomationTest: not built: setRotation (the desktop's display does not rotate) and the window animation frame statistics (UiAutomationConnection 6, 11); testAdoptAllShellPermissions: one of its calls throws UnsupportedOperationException instead of SecurityException, not investigated]
-android.app.uiautomation.cts.UiAutomationTest#testCallingPublicAPIsWithDontUseAccessibilityFlag_shouldNotThrowException
-android.app.uiautomation.cts.UiAutomationTest#testWindowAnimationFrameStatsDoesNotCrash
-android.app.uiautomation.cts.UiAutomationTest#testAdoptAllShellPermissions
-
 [UiAutomationShellTest: executeShellCommand runs real programs of the device's shell (/system/bin/sh with a script on stdin, echo, ls); the shell here is its binder commands (cmd, dumpsys, am/pm/settings/wm/appops/input and a few file programs, Instrument.Ui), there is no POSIX shell to run, so the pipes close at once (EPIPE on stdin, empty stdout/stderr); the unknown program's error passes]
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_echo
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_script
