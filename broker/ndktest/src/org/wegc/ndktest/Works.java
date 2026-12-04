@@ -162,6 +162,15 @@ final class Works {
             android.os.BatteryManager b = a.getSystemService(android.os.BatteryManager.class);
             return b.isCharging() + " " + b.computeChargeTimeRemaining();
         });
+        // the own tasks (ActivityManager.getRunningTasks, getAppTasks)
+        check("tasks", () -> {
+            android.app.ActivityManager am = a.getSystemService(android.app.ActivityManager.class);
+            java.util.List<android.app.ActivityManager.RunningTaskInfo> r = am.getRunningTasks(5);
+            java.util.List<android.app.ActivityManager.AppTask> t = am.getAppTasks();
+            android.app.ActivityManager.RecentTaskInfo i = t.isEmpty() ? null : t.get(0).getTaskInfo();
+            return r.size() + " " + (r.isEmpty() ? "-" : r.get(0).topActivity.getShortClassName() + " " + (r.get(0).taskId == a.getTaskId()))
+                    + ", app tasks " + t.size() + " " + (i == null ? "-" : i.topActivity.getShortClassName() + " " + (i.taskId == a.getTaskId()));
+        });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

@@ -21,7 +21,7 @@ CtsNativeMidiTestCases android.nativemidi.cts/androidx.test.runner.AndroidJUnitR
 CtsNNAPIJavaTestCases android.neuralnetworks.cts/androidx.test.runner.AndroidJUnitRunner android.neuralnetworks.cts.ModelAssetTest
 CtsUsesLibraryApp com.android.cts.useslibrary/androidx.test.runner.AndroidJUnitRunner com.android.cts.useslibrary.UsesLibraryTest
 CtsAppTestStubs
-CtsAppTestCases android.app.cts/androidx.test.runner.AndroidJUnitRunner android.app.cts.DialogTest android.app.cts.AlertDialogTest android.app.cts.AlertDialog_BuilderTest
+CtsAppTestCases android.app.cts/androidx.test.runner.AndroidJUnitRunner android.app.cts.DialogTest android.app.cts.AlertDialogTest android.app.cts.AlertDialog_BuilderTest android.app.cts.AppTaskTests android.app.cts.ActivityManagerTest#testGetRunningTasks
 # DownloadManagerTest one method at a time, each with its own limit (downloads wait for jobs); not run: the two
 # testDownloadManagerSupportsHttp(s)WithExternalWebServer (they download from www.example.com: the internet, not the device)
 CtsAppTestStubs
