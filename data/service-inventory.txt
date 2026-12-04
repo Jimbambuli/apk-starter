@@ -242,14 +242,13 @@ android.media.tv.ITvInputManager none called 34 missing 34
   timeShiftSetPlaybackParams <- TvView.timeShiftSetPlaybackParams
   tune <- TvRecordingClient.tune, TvView.tune
   updateTvInputInfo <- TvInputManager.updateTvInputInfo
-android.media.IAudioService broker called 66 missing 31
+android.media.IAudioService broker called 66 missing 30
   adjustVolumeGroupVolume <- AudioManager.adjustVolumeGroupVolume
   clearPreferredMixerAttributes <- AudioManager.clearPreferredMixerAttributes
   getActiveRecordingConfigurations <- AudioManager.getActiveRecordingConfigurations, AudioRecord.getActiveRecordingConfiguration, MediaRecorder.getActiveRecordingConfiguration
   getAudioProductStrategies <- AudioManager.getVolumeGroupIdForAttributes
   getAvailableCommunicationDeviceIds <- AudioManager.getAvailableCommunicationDevices
   getCommunicationDevice <- AudioManager.getCommunicationDevice
-  getDevicesForAttributesUnprotected <- AudioManager.getAudioDevicesForAttributes
   getVibrateSetting <- AudioManager.getVibrateSetting
   getVolumeGroupIdForAttributes <- AudioManager.getVolumeGroupIdForAttributes
   hasHapticChannels <- RingtoneManager.hasHapticChannels
