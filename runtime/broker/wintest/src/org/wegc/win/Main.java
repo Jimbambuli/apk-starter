@@ -26,6 +26,12 @@ public class Main extends Activity {
         return v;
     }
     int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    /** Blocks side by side in the place of one (the column is full). */
+    LinearLayout row(View... blocks) {
+        LinearLayout l = new LinearLayout(this);
+        for (View b : blocks) l.addView(b, new LinearLayout.LayoutParams(0, dp(40), 1));
+        return l;
+    }
     LinearLayout column(int ground, View... blocks) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -48,20 +54,28 @@ public class Main extends Activity {
             return v.onApplyWindowInsets(in);
         });
     }
-    /** A drag from the app (W10): a press on "carry" moved by 10 px starts a drag within the window with the text "carried". */
-    View carry() {
-        View v = block(0xff447799, "carry", () -> { });
+    /** A drag from the app (W10): a press on "carry" moved by 10 px starts a drag within the window with the text "carried";
+     *  on "fling" a global drag (DRAG_FLAG_GLOBAL) with the text "flung-W10", which other clients may take. */
+    View carry() { return carry(0xff447799, "carry", "carried", 0); }
+    View carry(int color, String name, String text, int flags) {
+        View v = block(color, name, () -> { });
         float[] at = new float[2];
         v.setOnTouchListener((x, e) -> {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { at[0] = e.getX(); at[1] = e.getY(); }
             else if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE && Math.hypot(e.getX() - at[0], e.getY() - at[1]) > 10 && at[0] >= 0) {
                 at[0] = -1;
-                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", "carried"), new View.DragShadowBuilder(x), null, 0));
-            } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) log("carry cancel");
+                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", text), new View.DragShadowBuilder(x), null, flags));
+                if (name.equals("drop")) x.postDelayed(() -> { log("cancel drag"); x.cancelDragAndDrop(); }, 300);   // cancelDragAndDrop
+            } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) log(name + " cancel");
             return true;
         });
         return v;
     }
+    String read(android.net.Uri u) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) { return new String(in.readAllBytes()).trim(); }
+        catch (Exception x) { return x.getClass().getSimpleName(); }
+    }
+
     /** Drag and drop (W10): what reaches the window, the dropped text. */
     boolean drag(View v, android.view.DragEvent e) {
         String n = getClass().getSimpleName();
@@ -69,7 +83,15 @@ public class Main extends Activity {
             case android.view.DragEvent.ACTION_DRAG_STARTED: log("drag started " + n + " " + e.getClipDescription().getMimeType(0)); return true;
             case android.view.DragEvent.ACTION_DRAG_ENTERED: log("drag entered " + n); return true;
             case android.view.DragEvent.ACTION_DRAG_EXITED: log("drag exited " + n); return true;
-            case android.view.DragEvent.ACTION_DROP: log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true;
+            case android.view.DragEvent.ACTION_DROP: {
+                android.net.Uri u = e.getClipData().getItemAt(0).getUri();
+                if (u == null) { log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true; }
+                // a file (15b): not readable before the permissions are taken, then readable (as the CTS drag targets do)
+                log("drop " + n + " file " + e.getClipDescription().getMimeType(0) + " before take " + read(u));
+                android.view.DragAndDropPermissions p = requestDragAndDropPermissions(e);
+                log("drop " + n + " file permissions " + (p != null) + " read " + read(u));
+                return true;
+            }
             case android.view.DragEvent.ACTION_DRAG_ENDED: log("drag ended " + n + " result " + e.getResult()); return true;
         }
         return true;
@@ -115,7 +137,7 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), carry()));
+                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0))));
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });

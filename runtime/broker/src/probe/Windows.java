@@ -19,15 +19,21 @@ import java.util.Map;
  *   cmd window dump-visible-window-views a zip, one entry per visible window: its views encoded by the app
  *                                         (as WindowManagerShellCommand; BrokerWindows.VIEWS)
  * Both need DUMP (signature|privileged|development: the shell holds it), here the shell and system uids.
+ * DROP (W10, from an app's window layer, probe.Dnd): the files a drag of another client brought to the app, which its
+ * proxy read along (WlFocus.offered: file:// URIs of text/uri-list, or a FileTransfer portal key), as content URIs of
+ * OtherFiles with their types and an IDragAndDropPermissions that grants read access on take (as DragState gives
+ * DragAndDropPermissionsHandler with a global drag with URI access). Only what the desktop offered, never the app's word.
+ * A file the broker cannot open (natively only the desktop's folders are in its sandbox) is left out.
  */
 final class Windows extends Binder {
-    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2;   // BrokerWindows
+    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
             TRANSLUCENT = FIRST_CALL_TRANSACTION + 4;   // its OPS
     static final class W { IBinder client, ops; String title; int uid, pid; boolean visible; }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
+        if (code == DROP) { drop(Binder.getCallingUid(), r); return true; }
         if (code != ADD && code != REMOVE && code != SIZE) return super.onTransact(code, d, r, f);
         IBinder c = d.readStrongBinder();
         if (c == null) return true;
@@ -50,6 +56,60 @@ final class Windows extends Binder {
             if (!w.visible) Life.changed();
         }
         return true;
+    }
+
+    private static void drop(int uid, Parcel r) {
+        String[] o = WlFocus.takeOffer(uid);
+        java.util.List<String> paths = new ArrayList<>();
+        if (o != null && o[0].equals("text/uri-list")) {
+            for (String l : o[1].split("\r?\n")) if (l.startsWith("file:")) paths.add(android.net.Uri.parse(l.trim()).getPath());
+        } else if (o != null) try {   // FileTransfer portal: the files of the key, as paths this sandbox can open
+            Dbus b = Dbus.session();
+            try {
+                Object v = b.call("org.freedesktop.portal.Documents", "/org/freedesktop/portal/documents", "org.freedesktop.portal.FileTransfer",
+                        "RetrieveFiles", "sa{sv}", o[1].trim(), new java.util.HashMap<String, Object>())[0];
+                if (v instanceof java.util.List) for (Object p : (java.util.List<?>) v) paths.add(String.valueOf(p));
+                else if (v instanceof Object[]) for (Object p : (Object[]) v) paths.add(String.valueOf(p));
+            } finally { b.close(); }
+        } catch (Exception e) { D.log("broker: drop: FileTransfer: " + e); }
+        String pkg = Broker.pm.getNameForUid(uid);
+        java.util.List<android.net.Uri> uris = new ArrayList<>();
+        java.util.List<String> types = new ArrayList<>();
+        for (String p : paths) {
+            java.io.File file = new java.io.File(p);
+            try {
+                android.net.Uri u = OtherFiles.forFile(android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY), file.getName());
+                uris.add(u); types.add(OtherFiles.type(file.getName()));
+            } catch (java.io.FileNotFoundException | RuntimeException e) { D.log("broker: drop for " + pkg + ": " + p + " not given: " + e.getMessage()); }
+        }
+        D.log("broker: drop for " + pkg + ": " + (o == null ? "nothing the desktop offered" : uris.size() + " of " + paths.size() + " file(s) from " + o[0]));
+        r.writeInt(uris.size());
+        for (int i = 0; i < uris.size(); i++) { r.writeString(uris.get(i).toString()); r.writeString(types.get(i)); }
+        r.writeStrongBinder(uris.isEmpty() || pkg == null ? null : new DropPermissions(uid, pkg, uris).asBinder());
+    }
+
+    /** DragAndDropPermissionsHandler: read access to the dropped files for the target, given on take, taken back on release. */
+    static final class DropPermissions extends com.android.internal.view.IDragAndDropPermissions.Stub {
+        final int uid; final String pkg; final java.util.List<android.net.Uri> uris; boolean taken;
+        DropPermissions(int u, String p, java.util.List<android.net.Uri> l) { uid = u; pkg = p; uris = l; }
+        @Override public void take(IBinder activityToken) { takeTransient(); }
+        @Override public synchronized void takeTransient() {
+            if (taken || Binder.getCallingUid() != uid) return;
+            taken = true;
+            android.content.Intent i = new android.content.Intent().addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            android.content.ClipData c = android.content.ClipData.newRawUri("", uris.get(0));
+            for (int n = 1; n < uris.size(); n++) c.addItem(new android.content.ClipData.Item(uris.get(n)));
+            i.setClipData(c);
+            long id = Binder.clearCallingIdentity();
+            try { UriGrants.grantFromIntent(Process.SYSTEM_UID, i, uid, pkg); } finally { Binder.restoreCallingIdentity(id); }
+        }
+        @Override public synchronized void release() {
+            if (!taken || Binder.getCallingUid() != uid) return;
+            taken = false;
+            long id = Binder.clearCallingIdentity();
+            try { for (android.net.Uri u : uris) UriGrants.revoke(Process.SYSTEM_UID, pkg, u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
     }
 
     /** Life: the process shows a window (one without an activity, too). */
