@@ -133,6 +133,36 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
         } finally { Binder.restoreCallingIdentity(id); }
     }
 
+    /** LauncherAppsService.getPreInstalledSystemPackages: the system image's packages the user may have (all for the one full
+     *  user, UserSystemPackageInstaller without an allowlist); another user is not of the caller's profile group: none */
+    public List<String> getPreInstalledSystemPackages(UserHandle u) {
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        if (!user(u)) return l;
+        for (Pm.Pkg k : Broker.pm.byName.values())
+            if (k.p != null && (k.p.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) l.add(k.name);
+        return l;
+    }
+    /** LauncherAppsService.getAppMarketActivityIntent: the app's page at its installer (ACTION_SHOW_APP_INFO, if the installer
+     *  has that activity), else the app market (CATEGORY_APP_MARKET); a one-shot activity PendingIntent of the system */
+    public android.content.IntentSender getAppMarketActivityIntent(String callingPkg, String pkg, UserHandle u) {
+        caller(callingPkg);
+        if (!user(u)) return null;
+        long id = Binder.clearCallingIdentity();
+        try {
+            Intent i = null;
+            String installer = pkg == null ? null : Broker.pm.byName.containsKey(pkg) ? Broker.pm.getInstallerPackageName(pkg) : null;
+            if (installer != null && Broker.pm.byName.containsKey(installer)) {
+                i = new Intent(Intent.ACTION_SHOW_APP_INFO).setPackage(installer).putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
+                        .putExtra(Intent.EXTRA_CALLING_PACKAGE, callingPkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (Broker.pm.resolveIntent(i, null, PackageManager.MATCH_ALL, 0) == null) i = null;
+            }
+            if (i == null) i = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MARKET).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return new android.content.IntentSender(PendingIntents.get(android.app.ActivityManager.INTENT_SENDER_ACTIVITY, "android", null, null, 0,
+                    new Intent[] {i}, new String[] {null}, android.app.PendingIntent.FLAG_ONE_SHOT | android.app.PendingIntent.FLAG_IMMUTABLE
+                    | android.app.PendingIntent.FLAG_CANCEL_CURRENT, null, 0, android.os.Process.SYSTEM_UID));
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+
     // shortcuts: ShortcutService.hasShortcutHostPermission is the default launcher's only (see above)
     public boolean hasShortcutHostPermission(String callingPkg) { caller(callingPkg); return false; }
     private static SecurityException noHost() { return new SecurityException("Caller can't access shortcut information"); }
