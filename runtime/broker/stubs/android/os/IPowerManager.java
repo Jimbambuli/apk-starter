@@ -16,6 +16,8 @@ public interface IPowerManager extends android.os.IInterface {
     boolean isDeviceIdleMode() throws RemoteException;
     boolean isLightDeviceIdleMode() throws RemoteException;
     void shutdown(boolean confirm, String reason, boolean wait) throws RemoteException;
+    class LowPowerStandbyPolicy { }
+    class LowPowerStandbyPortDescription { public int protocol; public int portMatcher; public int portNumber; public byte[] localAddress; }
     abstract class Stub extends android.os.Binder implements IPowerManager {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }

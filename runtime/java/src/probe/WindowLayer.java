@@ -121,7 +121,14 @@ final class WindowLayer {
         VirtualDisplays.VDisplay display;   // its windows are on a virtual display: nothing of Wayland
         int density() { return display != null ? display.dpi : Math.round(160 * scale120 / 120f); }
         int logical(int px) { return Math.round(px * 120f / scale120); }
+        /** scale120 of the app's buffers: its windows are drawn at 1/compat() of their size (WindowState.mGlobalScale) */
+        int client120() { return Math.round(scale120 / compat()); }
     }
+
+    /** WindowState.mGlobalScale of this process's windows: the override scale ATMS gave it in its CompatibilityInfo
+     *  (CompatModePackages, a compat scale provider such as the game service; 1 without one). The app draws its windows
+     *  at 1/scale of their frames, gets frames, insets and input in its own coordinates, its surfaces are shown scaled up. */
+    static float compat() { return 1f / android.content.res.CompatibilityInfo.getOverrideInvertedScale(); }
 
     /** The override configuration the broker launched the activity with (ActivityThread.createBaseContextForActivity), or null. */
     static Configuration launched(IBinder token) {
@@ -198,6 +205,30 @@ final class WindowLayer {
         outRotation = (4 - (o[4] & 3)) & 3;
     }
 
+    /** The frame rate override of this uid (the broker's, from the game service), 0: none. Applies when it divides the
+     *  display's rate (RefreshRateSelector::getFrameRateDivisor, DisplayManagerService.getDisplayInfoForFrameRateOverride):
+     *  the vsyncs of the process are every nth, Display.getRefreshRate is the override. */
+    static float rateOverride;
+    static int divisor = 1;
+    static void frameRateOverride(float hz) {
+        rateOverride = hz;
+        applyDivisor();
+    }
+    private static void applyDivisor() {
+        int n = 1;
+        if (rateOverride > 0) {
+            float p = outHz / rateOverride;
+            if (Math.abs(p - Math.round(p)) <= 0.0009f && Math.round(p) > 1) n = Math.round(p);
+        }
+        if (n == divisor) return;
+        divisor = n;
+        A3.log("WIN frame rate override " + rateOverride + " Hz on " + outHz + " Hz: every " + n + ". vsync");
+        Win.nFrameRateDivisor(n);
+        for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)   // DisplayManagerService.sendDisplayEventFrameRateOverrideLocked
+            try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_REFRESH_RATE_CHANGED); }
+            catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
+    }
+
     static final java.util.List<android.hardware.display.IDisplayManagerCallback> displayCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** wl_output changed (the desktop turned or resized it): DisplayManagerService.handleLogicalDisplayChangedLocked. */
     static void outputChanged() {
@@ -208,6 +239,7 @@ final class WindowLayer {
         for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
             try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
             catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
+        if (hz != outHz) applyDivisor();
         if (r != outRotation) for (android.view.IRotationWatcher rw : A3.rotationWatchers)
             try { rw.onRotationChanged(outRotation); } catch (android.os.RemoteException e) { A3.rotationWatchers.remove(rw); }
     }
@@ -399,7 +431,7 @@ final class WindowLayer {
         g.lw = g.host.lw; g.lh = g.host.lh; g.states = g.host.states;
         if (g.scale120 == g.host.scale120) return;
         g.scale120 = g.host.scale120;
-        for (Wnd w : g.stack) if (w.bound) Gpu.nScale(w.id, g.scale120);
+        for (Wnd w : g.stack) if (w.bound) Gpu.nScale(w.id, g.client120());
     }
 
     /** The toplevel's activity is gone, translucent ones in it are not: the lowest gets a toplevel, the others are layers in it. */
@@ -494,7 +526,7 @@ final class WindowLayer {
     static void bind(Wnd w) {
         if (w.role == VIRTUAL) { VirtualDisplays.place(w); return; }
         if (w.sc == null || !w.created || w.bound) return;
-        w.bound = Gpu.bind(w.sc, w.id, w.task.scale120);
+        w.bound = Gpu.bind(w.sc, w.id, w.task.client120());
     }
     static void unbind(Wnd w) {
         if (w.bound) Gpu.nUnbind(w.id);
@@ -591,7 +623,7 @@ final class WindowLayer {
         f.attachedFrame = isSub(w.attrs.type) ? new Rect(w.parent.frame) : null;
         Rect safe = new Rect(); st.getDisplayCutoutSafe(safe);
         LAYOUT.computeFrames(w.attrs, st, safe, bounds, t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM,
-                w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), 1f, f);
+                w.reqW, w.reqH, WindowInsets.Type.defaultVisible(), compat(), f);
         // the toplevel is the task: an activity window (WindowLayout does not fit a TYPE_BASE_APPLICATION window of a
         // multi-window task to the display frame) cannot be larger than it, as a freeform task's surface crops it; a
         // floating (dialog-themed) activity whose wrap_content measure exceeded the task is laid out within the task
@@ -609,6 +641,12 @@ final class WindowLayer {
         w.frame.set(f.frame);
         r.mergedConfiguration.setConfiguration(procConfig(), config(t));
         r.insetsState.set(st, true);
+        float g = compat();
+        if (g != 1f) {   // WindowState.fillClientWindowFramesAndConfiguration, getCompatInsetsState: in the app's coordinates
+            f.frame.scale(1f / g); f.displayFrame.scale(1f / g);
+            if (f.attachedFrame != null) f.attachedFrame.scale(1f / g);
+            r.insetsState.scale(1f / g);
+        }
         r.syncSeqId = 0;
     }
 
@@ -627,7 +665,8 @@ final class WindowLayer {
                 dim(t);
             }
             Rect rf = root != null ? root.frame : t.bounds();
-            int x = t.logical(w.frame.left - in.left - rf.left), y = t.logical(w.frame.top - in.top - rf.top);
+            float g = compat();   // the surface insets are the app's pixels (WindowState.transformFrameToSurfacePosition)
+            int x = t.logical(w.frame.left - Math.round(in.left * g) - rf.left), y = t.logical(w.frame.top - Math.round(in.top * g) - rf.top);
             if (!w.created) {
                 Win.nSub(w.id, top, x, y); w.created = true;
                 ArrayList<Wnd> all = stack(t);   // new ones are on top; not over windows that are over it (an activity's dialog shown before its own window)
@@ -656,7 +695,7 @@ final class WindowLayer {
                 A3.log("WIN " + w.name() + " as xdg_popup on " + p.id + " at " + x + "," + y + " " + lw + "x" + lh + (grab ? " grab" : ""));
             } else Win.nPopupMove(w.id, x, y, lw, lh);
         }
-        if (w.created && (w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) == 0) Win.nInsets(w.id, in.left, in.top, in.right, in.bottom, t.scale120);
+        if (w.created && (w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) == 0) Win.nInsets(w.id, in.left, in.top, in.right, in.bottom, t.client120());
     }
 
     /** The modal layers in the toplevel, the dim below the topmost window that asks for it (Dimmer: one for all of them). */
@@ -708,7 +747,7 @@ final class WindowLayer {
         h.layoutParamsFlags = attrs.flags; h.layoutParamsType = attrs.type;
         h.packageName = attrs.packageName; h.ownerPid = android.os.Process.myPid(); h.ownerUid = android.os.Process.myUid();
         h.surfaceInset = attrs.surfaceInsets.left;
-        h.frame.set(frame); h.touchableRegion.set(0, 0, frame.width(), frame.height()); h.scaleFactor = 1;
+        h.frame.set(frame); h.touchableRegion.set(0, 0, frame.width(), frame.height()); h.scaleFactor = 1f / compat();   // InputMonitor
         new SurfaceControl.Transaction().setInputWindowInfo(sc, h).apply();
     }
     static android.view.InputChannel grant(SurfaceControl sc, IBinder client, int flags, int type, String name) {
@@ -1042,7 +1081,7 @@ final class WindowLayer {
         if (t == null || t.scale120 == scale120) return;
         A3.log("WIN " + id + " fractional scale " + scale120 + "/120 -> density " + Math.round(160 * scale120 / 120f));
         t.scale120 = scale120;
-        for (Wnd w : t.stack) if (w.bound) Gpu.nScale(w.id, scale120);
+        for (Wnd w : t.stack) if (w.bound) Gpu.nScale(w.id, t.client120());
         if (t.root.vri != null && t.root.sc != null) resizeTask(t);
     }
 
@@ -1185,12 +1224,12 @@ final class WindowLayer {
             w = byDim.get(id);
             Wnd root = w.task.top().root;
             Rect r = root != null ? root.frame : w.task.bounds();
-            p[0] = x * w.task.scale120 / 120f + r.left - w.frame.left; p[1] = y * w.task.scale120 / 120f + r.top - w.frame.top;
+            p[0] = (x * w.task.scale120 / 120f + r.left - w.frame.left) / compat(); p[1] = (y * w.task.scale120 / 120f + r.top - w.frame.top) / compat();
         } else {
             w = byId.get(id);
             if (w == null) return null;
             Rect in = w.attrs.surfaceInsets;   // not shown of a toplevel
-            p[0] = x * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.left); p[1] = y * w.task.scale120 / 120f - (w.role == TOPLEVEL ? 0 : in.top);
+            p[0] = x * w.task.client120() / 120f - (w.role == TOPLEVEL ? 0 : in.left); p[1] = y * w.task.client120() / 120f - (w.role == TOPLEVEL ? 0 : in.top);
         }
         return w;
     }
