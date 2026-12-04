@@ -196,7 +196,133 @@ final class Audio extends android.media.IAudioService.Stub {
     public void registerSpatializerCallback(android.media.ISpatializerCallback cb) {}
     public void unregisterSpatializerCallback(android.media.ISpatializerCallback cb) {}
     public void registerSpatializerHeadTrackerAvailableCallback(android.media.ISpatializerHeadTrackerAvailableCallback cb, boolean register) {}
-    public boolean isSpeakerphoneOn() { return false; }
+    /** Speakerphone as AudioDeviceBroker: each requester (cb, until it asks again or dies) adds a communication route
+     *  client for the built-in speaker, the last one decides (setSpeakerphoneOn needs MODIFY_AUDIO_SETTINGS);
+     *  ACTION_SPEAKERPHONE_STATE_CHANGED to registered receivers when the answer of isSpeakerphoneOn changes. The
+     *  desktop's output stays the default sink (no earpiece to switch from: the communication device is the speaker). */
+    static final class RouteClient { IBinder cb; boolean speaker; }
+    final List<RouteClient> routeClients = new ArrayList<>();
+    public void setSpeakerphoneOn(IBinder cb, boolean on, android.content.AttributionSource src) {
+        if (src == null || cb == null || !granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, Binder.getCallingUid())) return;
+        boolean was = isSpeakerphoneOn();
+        synchronized (routeClients) {
+            routeClients.removeIf(c -> c.cb == cb);
+            RouteClient c = new RouteClient(); c.cb = cb; c.speaker = on;
+            try {
+                cb.linkToDeath(() -> { boolean w = isSpeakerphoneOn(); synchronized (routeClients) { routeClients.remove(c); } speakerphoneChanged(w); }, 0);
+                routeClients.add(c);
+            } catch (RemoteException e) {}
+        }
+        speakerphoneChanged(was);
+    }
+    void speakerphoneChanged(boolean was) {
+        if (was == isSpeakerphoneOn()) return;
+        long id = Binder.clearCallingIdentity();
+        try { BroadcastQueue.system(new android.content.Intent(AudioManager.ACTION_SPEAKERPHONE_STATE_CHANGED).setFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY), false, 0); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    public boolean isSpeakerphoneOn() { synchronized (routeClients) { return !routeClients.isEmpty() && routeClients.get(routeClients.size() - 1).speaker; } }
+
+    /** Product strategies of the audio policy engine (AudioSystem: audio_sys.c), MODIFY_AUDIO_ROUTING or MODIFY_AUDIO_SETTINGS_PRIVILEGED. */
+    public List<android.media.audiopolicy.AudioProductStrategy> getAudioProductStrategies(boolean filterInternal) {
+        int uid = Binder.getCallingUid();
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_ROUTING, uid) && !granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS_PRIVILEGED, uid))
+            throw new SecurityException("uid " + uid + " needs MODIFY_AUDIO_ROUTING or MODIFY_AUDIO_SETTINGS_PRIVILEGED");
+        long id = Binder.clearCallingIdentity();
+        try {
+            ArrayList<android.media.audiopolicy.AudioProductStrategy> l = new ArrayList<>();   // AudioSystemAdapter.getAudioProductStrategies
+            if (android.media.audiopolicy.AudioProductStrategy.native_list_audio_product_strategies(l) != android.media.AudioSystem.SUCCESS) l.clear();
+            return filterInternal ? android.media.audiopolicy.AudioProductStrategy.filterNonInternalStrategies(l) : l;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+
+    /** Preferred devices of capture presets (AudioService -> AudioDeviceBroker -> AudioSystem's device roles); all MODIFY_AUDIO_ROUTING. */
+    static void enforceRouting() {
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_ROUTING, Binder.getCallingUid()))
+            throw new SecurityException("Missing MODIFY_AUDIO_ROUTING permission");
+    }
+    final android.os.RemoteCallbackList<android.media.ICapturePresetDevicesRoleDispatcher> presetDispatchers = new android.os.RemoteCallbackList<>();
+    public int setPreferredDevicesForCapturePreset(int preset, List<android.media.AudioDeviceAttributes> devices) {
+        if (devices == null) return android.media.AudioSystem.ERROR;
+        enforceRouting();
+        for (android.media.AudioDeviceAttributes a : devices) if (a.getRole() == android.media.AudioDeviceAttributes.ROLE_OUTPUT) return android.media.AudioSystem.ERROR;
+        long id = Binder.clearCallingIdentity();
+        try {
+            int st = android.media.AudioSystem.setDevicesRoleForCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, devices);
+            if (st == android.media.AudioSystem.SUCCESS) presetChanged(preset);
+            return st;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public int clearPreferredDevicesForCapturePreset(int preset) {
+        enforceRouting();
+        long id = Binder.clearCallingIdentity();
+        try {
+            int st = android.media.AudioSystem.clearDevicesRoleForCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED);
+            if (st == android.media.AudioSystem.SUCCESS) presetChanged(preset);
+            return st;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public List<android.media.AudioDeviceAttributes> getPreferredDevicesForCapturePreset(int preset) {
+        enforceRouting();
+        List<android.media.AudioDeviceAttributes> l = new ArrayList<>();
+        long id = Binder.clearCallingIdentity();
+        try { return android.media.AudioSystem.getDevicesForRoleAndCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, l) == android.media.AudioSystem.SUCCESS ? l : new ArrayList<>(); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    void presetChanged(int preset) {   // AudioDeviceBroker.onCapturePresetDevicesRoleChanged -> dispatchDevicesRoleForCapturePreset
+        List<android.media.AudioDeviceAttributes> l = new ArrayList<>();
+        android.media.AudioSystem.getDevicesForRoleAndCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, l);
+        int n = presetDispatchers.beginBroadcast();
+        for (int i = 0; i < n; i++) try { presetDispatchers.getBroadcastItem(i).dispatchDevicesRoleChanged(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, l); } catch (RemoteException e) {}
+        presetDispatchers.finishBroadcast();
+    }
+    public void registerCapturePresetDevicesRoleDispatcher(android.media.ICapturePresetDevicesRoleDispatcher d) { if (d == null) return; enforceRouting(); presetDispatchers.register(d); }
+    public void unregisterCapturePresetDevicesRoleDispatcher(android.media.ICapturePresetDevicesRoleDispatcher d) { if (d == null) return; enforceRouting(); presetDispatchers.unregister(d); }
+
+    /** Preferred mixer attributes (AudioService -> AudioPolicyManager via AudioSystem): MODIFY_AUDIO_SETTINGS, the listeners hear of each change. */
+    final android.os.RemoteCallbackList<android.media.IPreferredMixerAttributesDispatcher> mixerDispatchers = new android.os.RemoteCallbackList<>();
+    public List<android.media.AudioMixerAttributes> getSupportedMixerAttributes(int portId) {
+        List<android.media.AudioMixerAttributes> l = new ArrayList<>();
+        long id = Binder.clearCallingIdentity();
+        try { return android.media.AudioSystem.getSupportedMixerAttributes(portId, l) == android.media.AudioSystem.SUCCESS ? l : new ArrayList<>(); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    public int setPreferredMixerAttributes(AudioAttributes aa, int portId, android.media.AudioMixerAttributes m) {
+        java.util.Objects.requireNonNull(aa); java.util.Objects.requireNonNull(m);
+        int uid = Binder.getCallingUid();
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, uid)) return android.media.AudioSystem.PERMISSION_DENIED;
+        long id = Binder.clearCallingIdentity();
+        try {
+            int st = android.media.AudioSystem.setPreferredMixerAttributes(aa, portId, uid, m);
+            if (st == android.media.AudioSystem.SUCCESS) mixerChanged(aa, portId, m);
+            return st;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public android.media.AudioMixerAttributes getPreferredMixerAttributes(AudioAttributes aa, int portId) {
+        java.util.Objects.requireNonNull(aa);
+        List<android.media.AudioMixerAttributes> l = new ArrayList<>();
+        long id = Binder.clearCallingIdentity();
+        try { return android.media.AudioSystem.getPreferredMixerAttributes(aa, portId, l) == android.media.AudioSystem.SUCCESS && !l.isEmpty() ? l.get(0) : null; }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    public int clearPreferredMixerAttributes(AudioAttributes aa, int portId) {
+        java.util.Objects.requireNonNull(aa);
+        int uid = Binder.getCallingUid();
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, uid)) return android.media.AudioSystem.PERMISSION_DENIED;
+        long id = Binder.clearCallingIdentity();
+        try {
+            int st = android.media.AudioSystem.clearPreferredMixerAttributes(aa, portId, uid);
+            if (st == android.media.AudioSystem.SUCCESS) mixerChanged(aa, portId, null);
+            return st;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    void mixerChanged(AudioAttributes aa, int portId, android.media.AudioMixerAttributes m) {
+        int n = mixerDispatchers.beginBroadcast();
+        for (int i = 0; i < n; i++) try { mixerDispatchers.getBroadcastItem(i).dispatchPrefMixerAttributesChanged(aa, portId, m); } catch (RemoteException e) {}
+        mixerDispatchers.finishBroadcast();
+    }
+    public void registerPreferredMixerAttributesDispatcher(android.media.IPreferredMixerAttributesDispatcher d) { if (d != null) mixerDispatchers.register(d); }
+    public void unregisterPreferredMixerAttributesDispatcher(android.media.IPreferredMixerAttributesDispatcher d) { if (d != null) mixerDispatchers.unregister(d); }
     public boolean isCameraSoundForced() { return false; }   // config_camera_sound_forced
     public boolean isBluetoothScoOn() { return false; }
     public boolean isBluetoothA2dpOn() { return false; }

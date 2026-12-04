@@ -71,9 +71,6 @@ android.net.cts.NetworkRequestTest#testParceling
 android.media.recorder.cts.MediaRecorderTest#testGetActiveRecordingConfiguration
 android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
 
-[audio ports and their events (AudioPortEventHandler) are not built: no device of a recording to describe as a microphone (F2g)]
-android.media.recorder.cts.MediaRecorderTest#testGetActiveMicrophones
-
 [network: test networks (TestNetworkManager) are not there; NsdManagerTest makes two TAP test networks in @Before as the shell (MANAGE_TEST_NETWORKS), every case fails there. Not without a large rebuild: a TAP interface needs CAP_NET_ADMIN in its network namespace (the broker runs in the host's network namespace and bubblewrap leaves it no capabilities; only persistent TAP devices made beforehand by the owner of a CTS-only namespace could be attached without it), and the test networks are NetworkAgents of TRANSPORT_TEST, which probe.Connectivity does not model (one network at a time); the app sandbox (--unshare-net) stays as it is]
 android.net.cts.ConnectivityFrameworkInitializerTest#testServicesRegistered
 android.net.cts.NsdManagerTest#testAdvertiseServiceWithNoAttributes_TxtRecordIstNotEmpty

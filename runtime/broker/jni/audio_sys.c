@@ -31,6 +31,9 @@ static jint as_max_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 192000; 
 static jint as_min_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 4000; }     /* SAMPLE_RATE_HZ_MIN */
 static jint as_new_session(JNIEnv *e, jclass c) { (void)e; (void)c; return session_id(); }
 static jint as_new_id(JNIEnv *e, jclass c) { (void)e; (void)c; static int n = 1; return __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED); }
+/* AudioPolicyManager::setPreferredMixerAttributes: no output profile of a device supports other mixer attributes than the
+ * mixer's own (getSupportedMixerAttributes lists none), so there is no compatible profile: BAD_VALUE */
+static jint as_bad_value(JNIEnv *e, jclass c) { (void)e; (void)c; return -2; }
 static jint as_out_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 48000; }
 static jint as_out_frames(JNIEnv *e, jclass c) { (void)e; (void)c; return 960; }
 static jint as_out_latency(JNIEnv *e, jclass c) { (void)e; (void)c; return 40; }
@@ -140,7 +143,7 @@ static const JNINativeMethod system_methods[] = {
     {"nativeGetSoundDose", "(Landroid/media/ISoundDoseCallback;)Landroid/os/IBinder;", as_null},
     {"getDirectProfilesForAttributes", "(Landroid/media/AudioAttributes;Ljava/util/ArrayList;)I", as_ok},
     {"getSupportedMixerAttributes", "(ILjava/util/List;)I", as_ok},
-    {"setPreferredMixerAttributes", "(Landroid/media/AudioAttributes;IILandroid/media/AudioMixerAttributes;)I", as_ok},
+    {"setPreferredMixerAttributes", "(Landroid/media/AudioAttributes;IILandroid/media/AudioMixerAttributes;)I", as_bad_value},
     {"getPreferredMixerAttributes", "(Landroid/media/AudioAttributes;ILjava/util/List;)I", as_ok},
     {"clearPreferredMixerAttributes", "(Landroid/media/AudioAttributes;II)I", as_ok},
     {"supportsBluetoothVariableLatency", "()Z", as_false},
@@ -164,19 +167,38 @@ static jboolean load(JNIEnv *e, const char *lib) {   /* false: UnsatisfiedLinkEr
 static void init(JNIEnv *e, jclass c, const char *lib) {
     if (load(e, lib)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
 }
-/* the codec classes: AOSP's media_jni (libwegc_stagefright) on the codec layer (libwegc_media) */
-static jboolean load_media(JNIEnv *e) { return load(e, "wegc_media") && load(e, "wegc_stagefright"); }
+/* the codec classes: AOSP's media_jni (libwegc_stagefright) on the codec layer (libwegc_media). Its JNI_OnLoad registers
+ * MediaRecorder's natives too: when MediaRecorder's class initializer ran before (mr_init), its real native_init is due
+ * now, whichever class loads the library (else native_setup finds no fields: JNI error "fid == null") */
+static int mr_pending;
+static jboolean load_media(JNIEnv *e) {
+    if (!load(e, "wegc_media") || !load(e, "wegc_stagefright")) return JNI_FALSE;
+    if (__atomic_exchange_n(&mr_pending, 0, __ATOMIC_ACQ_REL)) {
+        jclass c = (*e)->FindClass(e, "android/media/MediaRecorder");
+        (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
+    }
+    return !(*e)->ExceptionCheck(e);
+}
 static void media_init(JNIEnv *e, jclass c) {
     if (load_media(e)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
 }
 /* MediaRecorder: its class initializer runs for AudioRecord too (the audio sources), so only with the first recorder */
 #define SETUP_RECORDER "(Ljava/lang/Object;Ljava/lang/String;Landroid/os/Parcel;)V"
-static void mr_init(JNIEnv *e, jclass c) { (void)e; (void)c; }
+static void mr_init(JNIEnv *e, jclass c) { (void)e; (void)c; __atomic_store_n(&mr_pending, 1, __ATOMIC_RELEASE); }
 static void mr_setup(JNIEnv *e, jobject t, jobject weak, jstring pkg, jobject parcel) {
-    if (!load_media(e)) return;
+    if (!load_media(e)) return;   /* runs the real native_init (mr_pending) */
     jclass c = (*e)->FindClass(e, "android/media/MediaRecorder");
-    (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
     (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, c, "native_setup", SETUP_RECORDER), weak, pkg, parcel);
+}
+static int (*ports_port_of)(int, uint32_t), (*ports_index_of)(int, int, uint32_t *);
+void wegc_audiosys_ports(int (*port_of)(int, uint32_t), int (*index_of)(int, int, uint32_t *)) { ports_port_of = port_of; ports_index_of = index_of; }
+int wegc_audiosys_port_of(JNIEnv *e, int out, uint32_t index) {
+    if (!ports_port_of && !load(e, "wegc_audio")) { (*e)->ExceptionClear(e); return 0; }
+    return ports_port_of ? ports_port_of(out, index) : 0;
+}
+int wegc_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
+    if (!ports_index_of && !load(e, "wegc_audio")) { (*e)->ExceptionClear(e); return 0; }
+    return ports_index_of ? ports_index_of(out, id, index) : 0;
 }
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
 #define SETUP_MUXER "(Ljava/io/FileDescriptor;I)J"

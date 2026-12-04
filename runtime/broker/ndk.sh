@@ -53,6 +53,7 @@ for N in $PARTS; do case $N in
   works) run works works "" && { works works
       chk works 'pixels: \[-1, 0, 0, -1, 0, 0, -1, -1\]'
       chk works 'memory: true true true exclusive 0'
+      chk works 'process memory: 2 true true other 0'
       chk works 'priority: true'
       chk works 'system memory: descriptor refused( fonts refused)* mapping refused'
       chk works 'java hints: null -1 headroom unsupported'
