@@ -24,7 +24,7 @@ import android.os.SystemClock;
 
 /**
  * System test app (broker smoke "sys"): network (ConnectivityManager, DNS, HTTPS), audio (AudioTrack tone,
- * MediaPlayer ogg/mp3, AudioRecord, AudioManager volume/focus), background work (JobScheduler, AlarmManager) and the
+ * MediaPlayer ogg/mp3, SoundPool, ToneGenerator, audio effects, AudioRecord, AudioManager volume/focus), background work (JobScheduler, AlarmManager) and the
  * AndroidKeyStore (AES-GCM, HMAC, EC and RSA keys of the broker's keystore2).
  * Public SDK only; every result is a "SYS ..." line on stderr. Steps are selected by the intent extra
  * "org.wegc.steps" (default: all) so a single run of the smoke test covers everything.
@@ -221,6 +221,19 @@ public class Main extends Activity {
                 + " unloaded-play " + sp.play(sid + 99, 1f, 1f, 1, 0, 1f));
         SystemClock.sleep(1000);
         sp.release();
+
+        // 2c. ToneGenerator: the dial tone of the default table (425 Hz), 0.6 s
+        android.media.ToneGenerator tg = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100);
+        log("audio tone started " + tg.startTone(android.media.ToneGenerator.TONE_SUP_DIAL, 600) + " session " + (tg.getAudioSessionId() != 0));
+        SystemClock.sleep(900);
+        tg.release();
+
+        // 2d. audio effects: none (no effect libraries), as on a device without them (AOSP's JNI: queryEffects() null)
+        android.media.audiofx.AudioEffect.Descriptor[] fx = android.media.audiofx.AudioEffect.queryEffects();
+        String vis;
+        try { new android.media.audiofx.Visualizer(0); vis = "created"; } catch (Throwable e) { vis = e.getClass().getSimpleName(); }
+        log("audio effects " + (fx == null ? "null" : fx.length) + " ns " + android.media.audiofx.NoiseSuppressor.isAvailable()
+                + " aec " + android.media.audiofx.AcousticEchoCanceler.isAvailable() + " visualizer " + vis);
 
         // 3. AudioRecord: 1 s from the default source, RMS of the samples (without RECORD_AUDIO: not initialized, as on Android)
         int rmin = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
