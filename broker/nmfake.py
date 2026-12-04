@@ -6,8 +6,8 @@ PropertiesChanged on the manager when the state named in the control file change
 (GetDevices, GetDeviceByIpIface) with type and state; wlan0 a Wi-Fi device (WifiService: its wireless properties, an access
 point "wegc-test"); a saved connection for each device (Settings), ActivateConnection; the radio switch WirelessEnabled
 (Set): off, the Wi-Fi connection ends, on again, it is active again.
-usage: nmfake.py CONTROLFILE"""
-import os, subprocess, sys
+usage: nmfake.py CONTROLFILE [host]"""
+import os, socket, subprocess, sys
 from gi.repository import Gio, GLib
 
 ctl = sys.argv[1]
@@ -33,6 +33,14 @@ STATES = {
                  metered=4, n=3, dns6=False),
 }
 cur = ['ethernet']
+# host: in the machine's own network namespace (sys.sh, modules.sh) the networks are on interfaces that are not there (ifindex 0:
+# the host's resolver, nothing bound), never on one of the machine's with the test's addresses and DNS servers
+if sys.argv[2:] == ['host']:
+    have = {n for _, n in socket.if_nameindex()}
+    for s in STATES.values():
+        s['iface'] = 'fake-' + s['iface']
+        if s['iface'] in have:
+            sys.exit('nmfake: ' + s['iface'] + ' is an interface of the machine')
 ACTIVE = {'ethernet': ['ethernet'], 'wifi-metered': ['wifi-metered'], 'both': ['ethernet', 'wifi-metered'], 'wifi': ['wifi']}
 radio = [True]   # WirelessEnabled: off, no Wi-Fi connection is active; on again, NetworkManager connects the saved one (autoconnect)
 
