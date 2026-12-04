@@ -7,7 +7,8 @@ from gi.repository import Gio, GLib
 
 out = sys.argv[1]
 SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'wegc.thread_priority'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/wegcprio.c)
-LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl', 'libwegcprio'}   # our own libraries in the broker (libwegcprio: preloaded)
+LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl', 'libwegcprio', 'libwegc_audiosys'}   # our own libraries in the broker (libwegcprio: preloaded;
+# libwegc_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)
 NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc_camsvc')
 THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',
            'FileObserver', 'process reaper', 'process-launche', 'zygote-cmd', 'zygote-10140', 'zygote-idle', 'broadcast'}
