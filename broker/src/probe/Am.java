@@ -59,6 +59,7 @@ final class Am {
         boolean resumedBefore;
         long resumedAt;       // activityResumed (uptime ms), 0 while paused: "dumpsys activity top" takes the newest
         volatile boolean died; // its process ended (processDied): the record is gone, as ActivityRecord after appDied
+        android.os.Debug.MemoryInfo lastMemInfo; long lastMemInfoTime;   // getProcessMemoryInfo's last sample (ProcessProfileRecord)
         /** Work for the process once attached (services, broadcasts), in order (attachApplicationLocked). */
         final java.util.List<ProcAction> onAttach = new java.util.ArrayList<>();
     }
@@ -657,6 +658,33 @@ final class Am {
             o.hiddenAppThreshold = cachedMin; o.secondaryServerThreshold = cachedMin;
             o.visibleAppThreshold = visible; o.foregroundAppThreshold = foreground;
         }
+        /** ActivityManagerService.getProcessMemoryInfo for a caller without REAL_GET_TASKS (apps): the figures of its own
+         *  uid's processes from the kernel (Debug.getMemoryInfo: /proc smaps_rollup), at most one sample per process in
+         *  MEMORY_INFO_THROTTLE_TIME (5 min) unless the caller runs an instrumentation; empty for every other pid. A pid is
+         *  the caller's (its pid namespace: the one of its uid), read here as this process sees it (Rpc.outerPid). */
+        public android.os.Debug.MemoryInfo[] getProcessMemoryInfo(int[] pids) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+            if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call getProcessMemoryInfo");
+            boolean instrumented = false;
+            for (Start s : ATTACHED.values()) if (s.uid == uid && s.pid == pid && !s.died) instrumented = s.instrument != null;
+            long lastNow = android.os.SystemClock.uptimeMillis() - 5 * 60 * 1000;
+            android.os.Debug.MemoryInfo[] infos = new android.os.Debug.MemoryInfo[pids.length];
+            for (int i = pids.length - 1; i >= 0; i--) {
+                android.os.Debug.MemoryInfo mi = infos[i] = new android.os.Debug.MemoryInfo();
+                Start proc = null;
+                for (Start s : ATTACHED.values()) if (s.uid == uid && s.pid == pids[i] && !s.died) proc = s;
+                if (proc == null) continue;   // not one of the caller's: not allowed to see other uids
+                synchronized (proc) {
+                    if (proc.lastMemInfoTime >= lastNow && proc.lastMemInfo != null && !instrumented) { mi.set(proc.lastMemInfo); continue; }
+                }
+                int outer = Rpc.outerPid(uid, pids[i]);
+                android.os.Debug.MemoryInfo memInfo = new android.os.Debug.MemoryInfo();
+                if (outer != 0) android.os.Debug.getMemoryInfo(outer, memInfo);
+                mi.set(memInfo);
+                synchronized (proc) { proc.lastMemInfo = memInfo; proc.lastMemInfoTime = android.os.SystemClock.uptimeMillis(); }
+            }
+            return infos;
+        }
         /** ActivityManagerService.getRunningAppProcesses for a caller without GET_TASKS-like rights: its own uid's
          *  running processes, each in the foreground as getMyMemoryState says (desktop apps are not trimmed). */
         public java.util.List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
@@ -694,6 +722,25 @@ final class Am {
         }
         public void serviceDoneExecuting(IBinder token, int type, int startId, int res) {}
         public void updateServiceGroup(android.app.IServiceConnection conn, int group, int importance) {}
+        /** ActivityManagerService.updateServiceBindings (only with the aconfig flag enable_batch_update_bindings, as there):
+         *  every connection must be bound; unbind ends it (unbindService), otherwise only the binding flags change, which
+         *  rank the service's process for the OOM killer (nothing ranks processes here, as updateServiceGroup). */
+        public void updateServiceBindings(java.util.List<android.app.BindUpdateInfo> updates) {
+            boolean on;   // the generated flag code of the framework (not on the broker's compile class path, as in Pm)
+            try { on = (Boolean) Class.forName("android.content.flags.Flags").getMethod("enableUpdateServiceBindings").invoke(null); }
+            catch (ReflectiveOperationException e) { on = false; }
+            if (!on)
+                throw new UnsupportedOperationException("aconfig flag android.content.flags.enable_batch_update_bindings not enabled");
+            long id = Binder.clearCallingIdentity();
+            try {
+                for (android.app.BindUpdateInfo u : updates) {
+                    boolean bound;
+                    synchronized (ActiveServices.LOCK) { bound = ActiveServices.CONNS.containsKey(u.connection); }
+                    if (!bound) throw new IllegalArgumentException("Could not find connection for " + u.connection);
+                    if (u.unbind) ActiveServices.unbind(android.app.IServiceConnection.Stub.asInterface(u.connection));
+                }
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
         public void setServiceForeground(android.content.ComponentName cn, IBinder token, int id, android.app.Notification n, int flags, int fgsType) {
             if (n != null && token instanceof ActiveServices.Sr) {   // foreground service: its notification is shown (ServiceRecord.postNotification)
                 ActiveServices.Sr r = (ActiveServices.Sr) token;

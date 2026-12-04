@@ -119,6 +119,11 @@ final class Works {
             Debug.getMemoryInfo(m);
             return (Debug.getNativeHeapAllocatedSize() > 0) + " " + (Debug.getPss() > 1000) + " " + (m.getTotalPss() > 1000) + " exclusive " + Process.getExclusiveCores().length;
         });
+        // the system's figures of the own process (ActivityManagerService: Debug.getMemoryInfo of the pid), none of a pid that is not its
+        check("process memory", () -> {
+            Debug.MemoryInfo[] m = a.getSystemService(android.app.ActivityManager.class).getProcessMemoryInfo(new int[] {Process.myPid(), 4194304});
+            return m.length + " " + (m[0].getTotalPss() > 1000) + " " + (m[0].getTotalPss() > Debug.getPss() / 2) + " other " + m[1].getTotalPss();
+        });
         check("priority", () -> { Process.setThreadPriority(19); Process.setThreadPriority(-16); return Process.getThreadPriority(Process.myTid()) <= 19; });   // not allowed here: no error
         // shared memory that comes from the system is nobody's to write: the descriptor system_server sends (made here the same way), the
         // font map's, and what is mapped of both
