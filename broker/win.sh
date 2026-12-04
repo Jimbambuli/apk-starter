@@ -263,7 +263,8 @@ if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`a
   chk "the header's buttons described with the app's name (AppHeaderViewHolder.populateA11yStrings)" "grep -q 'header=.*Minimize Window test' $R && grep -q 'header=.*Close Window test' $R && grep -qE 'header=.*(Maximize|Restore) Window test' $R && ! grep -q 'header=.*%1' $R"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
-SPI=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/libexec/at-spi2/at-spi-bus-launcher 2>/dev/null | head -1)
+SPI=${WIN_ATSPI_LAUNCHER:-}   # (env: a launcher outside the system's paths, with at-spi2-registryd next to it)
+[ -n "$SPI" ] || SPI=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/libexec/at-spi2/at-spi-bus-launcher 2>/dev/null | head -1)
 if [ "$WIN_ATSPI" != 0 ] && [ -z "$SPI" ]; then echo "info atspi not checked: no at-spi-bus-launcher on this machine" >> $O/summary.txt
 elif [ "$WIN_ATSPI" != 0 ]; then   # AT-SPI (W13 b): an assistive technology on the test's own AT-SPI bus (atspidrive.py, libatspi)
   S=atspi; G=$O/gui-$S; L=$G/app.log
@@ -274,6 +275,7 @@ elif [ "$WIN_ATSPI" != 0 ]; then   # AT-SPI (W13 b): an assistive technology on 
   chk "an assistive technology listens: accessibility on" "grep -q 'atspi: an assistive technology listens' $G/broker.log"
   chk "the app on the AT-SPI desktop (Socket.Embed), its frame, the nodes by name" "grep -q 'app=Window test' $R && grep -q 'toolkit=Android role application' $R && grep -q 'frames=Window test/frame' $R && grep -q 'names=.*dialog' $R"
   chk "a node: role, actions, extents in the window, its click reaches the view" "grep -qE 'found=dialog role .*button' $R && grep -q 'actions=.*click' $R && grep -qE 'extents=[0-9]+,[0-9]+ [1-9][0-9]*x[1-9]' $R && grep -q 'click=True' $R && grep -q 'WINT click dialog' $L"
+  chk "a text node's Text (as Orca reads it): text, count, word/sentence/character at an offset, a part" "grep -q 'text=Hello world. Second sentence.' $R && grep -q 'textcount=29' $R && grep -q \"word='world. ' 6-13 sentence='Second sentence.' 13-29 char='e'\" $R && grep -q \"part='world'\" $R"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too

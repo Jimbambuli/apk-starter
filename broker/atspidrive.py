@@ -54,6 +54,16 @@ def main():
     ext = found.get_extents(Atspi.CoordType.WINDOW)
     print("extents=%d,%d %dx%d" % (ext.x, ext.y, ext.width, ext.height))
     print("click=%s" % (act.do_action(acts.index("click")) if "click" in acts else "none"))
+    label = next((n for f in frames for n in walk(f) if n.get_role_name() == "label" and n.get_name().startswith("Hello")), None)   # Text, as Orca reads it
+    txt = label.get_text_iface() if label else None
+    print("text=%s" % (Atspi.Text.get_text(txt, 0, -1) if txt else "none"))
+    if txt:
+        w = Atspi.Text.get_string_at_offset(txt, 7, Atspi.TextGranularity.WORD)
+        s = Atspi.Text.get_string_at_offset(txt, 15, Atspi.TextGranularity.SENTENCE)
+        c = Atspi.Text.get_string_at_offset(txt, 1, Atspi.TextGranularity.CHAR)
+        print("textcount=%d caret=%d" % (Atspi.Text.get_character_count(txt), Atspi.Text.get_caret_offset(txt)))
+        print("word=%r %d-%d sentence=%r %d-%d char=%r" % (w.content, w.start_offset, w.end_offset, s.content, s.start_offset, s.end_offset, c.content))
+        print("part=%r" % Atspi.Text.get_text(txt, 6, 11))
 
 
 main()
