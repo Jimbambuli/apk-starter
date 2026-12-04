@@ -61,6 +61,9 @@ public class MainActivity extends AppCompatActivity {
     // of the process, not of one activity: it is relaunched (another density, language ...) while work runs, and the work
     // begun before ends after that
     static final ExecutorService work = Executors.newSingleThreadExecutor();
+    // the calls to the system's provider of the per-app settings (AppSettingsStore): it may wait for the desktop (its
+    // portal: menu entries), and the list, data sizes and permissions do not wait behind that
+    static final ExecutorService config = Executors.newSingleThreadExecutor();
     private static MainActivity shown;  // the newest
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
@@ -241,15 +244,20 @@ public class MainActivity extends AppCompatActivity {
     void reload() {
         work.execute(() -> {
             List<Apps.App> apps = Apps.load(this);
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                all = apps;
+                loaded = true;
+                show();
+            });
+        });
+        config.execute(() -> {
             AppSettings own = settings.get(getPackageName());
             Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
                 if (isDestroyed()) return;
                 background = kept;
                 bar = own == null ? null : own.bar() == null ? "back" : own.bar();   // none chosen: the runtime's default, with Back
-                all = apps;
-                loaded = true;
-                show();
             });
         });
     }
@@ -332,7 +340,7 @@ public class MainActivity extends AppCompatActivity {
         s.setChecked(background);
         s.setOnCheckedChangeListener((x, on) -> {
             background = on;
-            work.execute(() -> settings.background(getPackageName(), on));
+            config.execute(() -> settings.background(getPackageName(), on));
         });
         FrameLayout f = new FrameLayout(this);
         int p = Math.round(24 * getResources().getDisplayMetrics().density);
@@ -356,7 +364,7 @@ public class MainActivity extends AppCompatActivity {
             b.setOnCheckedChangeListener((x, on) -> {
                 if (!on) return;
                 bar = v;
-                work.execute(() -> settings.put(getPackageName(), "bar", v));
+                config.execute(() -> settings.put(getPackageName(), "bar", v));
             });
         }
         FrameLayout f = new FrameLayout(this);
