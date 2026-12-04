@@ -36,6 +36,10 @@ public:
 
     protected:
         virtual size_t onMoreData([[maybe_unused]] const AudioTrack::Buffer& buffer) { return 0; }
+        // events this AudioTrack never reports; AOSP's declarations, which MediaPlayerService.h's AudioOutput overrides
+        virtual void onUnderrun() {}
+        virtual void onNewIAudioTrack() {}
+        virtual void onStreamEnd() {}
         virtual ~IAudioTrackCallback() = default;
     };
     enum transfer_type { TRANSFER_DEFAULT, TRANSFER_CALLBACK };
