@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit;
  * The shell's package commands (uid 2000, as `pm`/`am` of PackageManagerShellCommand/ActivityManagerShellCommand), for
  * the command line apk-starter (broker/apk-starter): through the same public APIs as any installer, the broker checks
  * as for every caller (the shell holds INSTALL_PACKAGES and DELETE_PACKAGES).
- *   install SIZE...   the APK parts one after the other on stdin (as `pm install -S SIZE`), one session: base + splits
- *   open SIZE... [-- INTENT-ARGS]   as install, unless this version is installed; then starts it
+ *   install [--bypass-low-target-sdk-block] SIZE...   the APK parts one after the other on stdin (as `pm install -S SIZE`), one session: base + splits
+ *   open [--bypass-low-target-sdk-block] SIZE... [-- INTENT-ARGS]   as install, unless this version is installed; then starts it
  *   remove-all [-k]   every app the user installed
  *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
  *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
@@ -64,6 +64,13 @@ final class Shell {
             case "install": case "open": {
                 PackageInstaller pi = pm.getPackageInstaller();
                 PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                if (a.length > 1 && a[1].equals("--bypass-low-target-sdk-block")) {   // as pm install; only the shell keeps it
+                    p.installFlags |= PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK;
+                    String[] rest = new String[a.length - 1];
+                    rest[0] = a[0];
+                    System.arraycopy(a, 2, rest, 1, a.length - 2);
+                    a = rest;
+                }
                 int id = pi.createSession(p);
                 int parts = 1;
                 while (parts < a.length && !a[parts].equals("--")) parts++;

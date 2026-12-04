@@ -74,7 +74,8 @@ final class PmShell extends ShellCmd {
         boolean grant = false; long size = -1; String installer = null;
         for (String o; (o = getNextOption()) != null; ) {
             switch (o) {
-                case "-r": case "--dont-kill": case "--bypass-low-target-sdk-block": case "--restrict-permissions": case "--force-queryable": break;
+                case "-r": case "--dont-kill": case "--restrict-permissions": case "--force-queryable": break;
+                case "--bypass-low-target-sdk-block": p.installFlags |= PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK; break;
                 case "-t": p.installFlags |= PackageManager.INSTALL_ALLOW_TEST; break;
                 case "-d": p.installFlags |= PackageManager.INSTALL_REQUEST_DOWNGRADE; break;
                 case "-g": grant = true; break;
