@@ -223,6 +223,12 @@ final class Works {
             s += " " + android.media.MediaCrypto.isCryptoSchemeSupported(widevine) + " ";
             try { new android.media.MediaCrypto(widevine, new byte[0]); return s + "made"; } catch (android.media.MediaCryptoException e) { return s + "unsupported"; }
         });
+        // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
+        check("cas", () -> {
+            String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
+            try { new android.media.MediaDescrambler(0x4ad4); return s + "made"; }
+            catch (android.media.MediaCasException.UnsupportedCasException e) { return s + "unsupported"; }
+        });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
             for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));

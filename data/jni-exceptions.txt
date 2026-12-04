@@ -13,9 +13,9 @@ missing sun.nio.ch.Net: remoteInetAddress remotePort
 missing android.graphics.Paint: nGetRunCharacterAdvance
 missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
-[DRM: no scheme is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
+[DRM and CAS: no scheme or CA system is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
 missing android.media.MediaCrypto: requiresSecureDecoderComponent setMediaDrmSession
-missing android.media.MediaDescrambler: native_descramble native_init native_release native_setup
+missing android.media.MediaDescrambler: native_descramble native_setup
 missing android.media.MediaDrm: closeSessionNative decryptNative encryptNative getConnectedHdcpLevel getKeyRequestNative getLogMessages getMaxHdcpLevel getMaxSessionCount getMetricsNative getOfflineLicenseKeySetIds getOfflineLicenseState getOpenSessionCount getPropertyByteArray getPropertyString getProvisionRequestNative getSecureStop getSecureStopIds getSecureStops getSecurityLevel openSessionNative provideKeyResponse provideProvisionResponseNative queryKeyStatus releaseSecureStops removeAllSecureStops removeKeys removeOfflineLicense removeSecureStop requiresSecureDecoder restoreKeys setCipherAlgorithmNative setMacAlgorithmNative setPlaybackId setPropertyByteArray setPropertyString signNative signRSANative verifyNative
 
 [sound effects and tones: AOSP has them in AudioFlinger and the media player service, which the desktop's sound server and our player stand in for]
