@@ -104,4 +104,8 @@
     <string name="an_app">アプリ</string>
     <string name="open">開く</string>
     <string name="done">完了</string>
+    <string name="old_target_q">それでも %1$s をインストールしますか?</string>
+    <string name="old_target_text">このアプリは古いバージョンの Android 向けに作られています。安全でない可能性や、正しく動作しない可能性があります。</string>
+    <string name="install_anyway">それでもインストール</string>
+    <string name="only_32bit">%1$s は 32 ビットアプリです。APK Starter は 64 ビットアプリのみ実行します。</string>
 </resources>
