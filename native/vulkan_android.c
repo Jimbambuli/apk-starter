@@ -132,6 +132,18 @@ API VkResult vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice pd, VkSu
 	return r;
 }
 
+/* vkGetImageSubresourceLayout2EXT, a name of Android's libvulkan (its trampoline calls the device's function), which the
+ * system loader does not export: the device's function under the name of the extension the app enabled
+ * (VK_EXT_host_image_copy, VK_EXT_image_compression_control), of VK_KHR_maintenance5 or of Vulkan 1.4 (the same one) */
+API void vkGetImageSubresourceLayout2EXT(VkDevice d, VkImage image, const VkImageSubresource2KHR *sub, VkSubresourceLayout2KHR *layout)
+{
+	static const char *const names[] = {"vkGetImageSubresourceLayout2EXT", "vkGetImageSubresourceLayout2KHR", "vkGetImageSubresourceLayout2"};
+	for (uint32_t i = 0; i < sizeof names / sizeof *names; i++) {
+		PFN_vkGetImageSubresourceLayout2EXT f = (PFN_vkGetImageSubresourceLayout2EXT)vkGetDeviceProcAddr(d, names[i]);
+		if (f) { f(d, image, sub, layout); return; }
+	}
+}
+
 API PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance inst, const char *n)
 {
 	REAL(PFN_vkGetInstanceProcAddr, vkGetInstanceProcAddr);
