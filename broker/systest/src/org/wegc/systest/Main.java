@@ -321,6 +321,34 @@ public class Main extends Activity {
         Network r = got.poll(5, java.util.concurrent.TimeUnit.SECONDS);
         log("multinet request wifi " + (r != null && r.equals(w)) + " peer " + who(r.getSocketFactory().createSocket("203.0.113.1", 7000)));
         cm.unregisterNetworkCallback(cb);
+        // mDNS: a device in the Wi-Fi network (not the default one) is found on all networks and on the Wi-Fi network, not on ethernet
+        log("multinet nsd all " + nsdFind(c, null) + " ethernet " + nsdFind(c, e) + " wifi " + nsdFind(c, w));
+    }
+    /** The services _wegctest._tcp found within 4 s (on one network, or on all), each "name@netId", the first resolved. */
+    static String nsdFind(Context c, Network on) throws Exception {
+        android.net.nsd.NsdManager nm = c.getSystemService(android.net.nsd.NsdManager.class);
+        java.util.List<android.net.nsd.NsdServiceInfo> found = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        android.net.nsd.NsdManager.DiscoveryListener dl = new android.net.nsd.NsdManager.DiscoveryListener() {
+            @Override public void onStartDiscoveryFailed(String t, int e) { log("multinet nsd start failed " + e); }
+            @Override public void onStopDiscoveryFailed(String t, int e) { }
+            @Override public void onDiscoveryStarted(String t) { }
+            @Override public void onDiscoveryStopped(String t) { }
+            @Override public void onServiceFound(android.net.nsd.NsdServiceInfo s) { found.add(s); }
+            @Override public void onServiceLost(android.net.nsd.NsdServiceInfo s) { }
+        };
+        nm.discoverServices("_wegctest._tcp", android.net.nsd.NsdManager.PROTOCOL_DNS_SD, on, Runnable::run, dl);
+        Thread.sleep(4000);
+        nm.stopServiceDiscovery(dl);
+        StringBuilder b = new StringBuilder("[");
+        for (android.net.nsd.NsdServiceInfo s : new java.util.ArrayList<>(found)) b.append(s.getServiceName()).append('@').append(s.getNetwork()).append(' ');
+        if (found.isEmpty()) return b.append(']').toString();
+        java.util.concurrent.LinkedBlockingQueue<String> res = new java.util.concurrent.LinkedBlockingQueue<>();
+        nm.resolveService(found.get(0), new android.net.nsd.NsdManager.ResolveListener() {
+            @Override public void onResolveFailed(android.net.nsd.NsdServiceInfo s, int e) { res.add("failed " + e); }
+            @Override public void onServiceResolved(android.net.nsd.NsdServiceInfo s) { res.add(s.getHostAddresses() + ":" + s.getPort()); }
+        });
+        String rs = res.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        return b.toString().trim() + "] resolved " + rs;
     }
 
     /** NsdManager: a discovery starts and stops, a service registers (its callback, either way) and unregisters. */

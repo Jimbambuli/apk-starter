@@ -4,6 +4,7 @@
 # wlan0 198.51.100.20/24 (default route, metric 600), each with its own DNS server (.53 of its subnet) that answers
 # who.test differently; a server behind the router (203.0.113.1/.2) answers with the address a connection came from.
 # The fake NetworkManager (nmfake.py, state "both") describes the two as ethernet (default) and metered Wi-Fi.
+# A device in the Wi-Fi network announces _wegctest._tcp over mDNS (mdnsfake.py): NsdManager finds it there.
 # Nothing of the machine's networks is touched. Apps keep their sandbox and no capabilities (the netd client binds
 # sockets with SO_BINDTOIFINDEX, which needs none on a socket not yet bound to an interface).
 # usage: net2.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{broker.log,app.log,netsrv.log,summary.txt}
@@ -23,7 +24,7 @@ if [ "$3" != in ]; then
   nice -n 19 timeout 120 unshare -rn dbus-run-session -- bash $0 $T $O in
   cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
   { grep -E '^D broker: net|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -30; grep -E 'SYS |FATAL|Exception|Caused by' $O/app.log | head -40
-    cat $O/net.txt; cat $O/netsrv.log; } | cut -c1-300 > $O/summary.txt
+    cat $O/net.txt; cat $O/netsrv.log; tail -5 $O/mdns.log; } | cut -c1-300 > $O/summary.txt
   ok() { grep -q "$1" $O/app.log || { echo "FAIL $2" >> $O/summary.txt; r=1; }; }
   r=0
   ok 'SYS multinet networks wifi [0-9]* ethernet [0-9]* default ' "two networks"
@@ -36,6 +37,7 @@ if [ "$3" != in ]; then
   ok 'SYS multinet process wifi peer 198.51.100.20 lookup 203.0.113.2$' "the process's sockets and lookups on the Wi-Fi network"
   ok 'SYS multinet process none peer 192.0.2.10$' "unbound process: the default network again"
   ok 'SYS multinet request wifi true peer 198.51.100.20$' "requestNetwork Wi-Fi without INTERNET beside the default network"
+  ok 'SYS multinet nsd all \[wegc-far@101\] resolved \[/198.51.100.1\]:7000 ethernet \[\] wifi \[wegc-far@101\]' "NsdManager: a device in the Wi-Fi network, found on all networks and on that one"
   grep FAIL $O/summary.txt
   exit $r
 fi
@@ -55,6 +57,7 @@ nsenter -t $RP -n bash -c 'ip link set lo up; ip addr add 203.0.113.1/32 dev lo;
   ip addr add 198.51.100.1/24 dev wlan0r; ip addr add 198.51.100.53/24 dev wlan0r; ip link set wlan0r up'
 { ip -br addr; ip route; } > $O/net.txt
 nsenter -t $RP -n python3 -I $B/netsrv.py 192.0.2.53=203.0.113.1 198.51.100.53=203.0.113.2 > $O/netsrv.log 2>&1 & SRV=$!
+nsenter -t $RP -n python3 -I $B/mdnsfake.py wlan0r 198.51.100.1 wegc-far > $O/mdns.log 2>&1 & MD=$!   # a device in the Wi-Fi network
 python3 -I $B/nmfake.py $O/nm.ctl > $O/nmfake.log 2>&1 & NM=$!
 for i in $(seq 50); do grep -q '^bus ' $O/nmfake.log && grep -q serving $O/netsrv.log && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=$(sed -n 's/^bus //p' $O/nmfake.log)
@@ -64,4 +67,4 @@ for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: ser
 bash $B/box.sh am $P 1 headless 2> $O/am.log
 for i in $(seq 300); do grep -q 'SYS done' $WEGC_RUN/apps/$P.log 2>/dev/null && break; sleep 0.1; done
 kill $BP 2>/dev/null; wait $BP 2>/dev/null
-kill $NM $SRV $RP 2>/dev/null; wait 2>/dev/null
+kill $NM $SRV $MD $RP 2>/dev/null; wait 2>/dev/null
