@@ -150,6 +150,13 @@ final class Works {
         });
         check("slices", () -> a.getSystemService(android.app.slice.SliceManager.class).getPinnedSlices().size());
         check("profiles", () -> a.getSystemService(android.content.pm.CrossProfileApps.class).getTargetUserProfiles().size());
+        // the options panel's place and the rotation (PhoneWindow catches only RemoteException)
+        check("options panel", () -> {
+            android.view.IWindowManager wm = android.view.WindowManagerGlobal.getWindowManagerService();
+            return wm.getPreferredOptionsPanelGravity(0) + " rotation " + wm.watchRotation(new android.view.IRotationWatcher.Stub() {
+                @Override public void onRotationChanged(int r) {}
+            }, 0);
+        });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

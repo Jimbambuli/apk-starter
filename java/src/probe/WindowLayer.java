@@ -208,6 +208,8 @@ final class WindowLayer {
         for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
             try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
             catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
+        if (r != outRotation) for (android.view.IRotationWatcher rw : A3.rotationWatchers)
+            try { rw.onRotationChanged(outRotation); } catch (android.os.RemoteException e) { A3.rotationWatchers.remove(rw); }
     }
 
     /** Wayland events on the main Looper (main thread). App processes started by the broker: ActivityThread.main
