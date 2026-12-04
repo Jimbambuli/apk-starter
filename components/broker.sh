@@ -196,7 +196,7 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/pdex $(find $W/pcls -name '*.class')
   $AAPT2 link --manifest $R/broker/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
   (cd $W/pdex && $JDK/bin/jar -u -M -f $W/permtest.apk classes.dex)
-  # microG test app (org.wegc.gmstest: Play Services signature, accounts, push, licensing): public SDK only
+  # microG test app (org.wegc.gmstest: Play Services signature, accounts, push, licensing, location): public SDK only
   mkdir -p $W/mscls $W/msdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mscls $(find $R/broker/gmstest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/msdex $(find $W/mscls -name '*.class')

@@ -460,6 +460,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (k.priv && DEFAULT_GRANTS.contains(perm) && hostsAuthority(k, "media", "downloads")) return true;
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
+                // LineageOS for microG: microG Services is a privileged app holding INSTALL_LOCATION_PROVIDER, the system's network
+                // and fused provider (WegcLocation); here no app is privileged, so microG itself only (isMicrogSigned)
+                if (perm.equals(android.Manifest.permission.INSTALL_LOCATION_PROVIDER) && isMicrogSigned(k)) return true;
                 if (platformSigner != null && k.p.mSigningDetails.signatures != null
                         && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures())))
                     return true;
