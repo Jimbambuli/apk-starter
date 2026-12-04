@@ -43,7 +43,10 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   # only an APK: what the next one's tests are about
   [ -z "$runner" ] && { $CLI install --allow-old-target $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
   p=${runner%%/*}; $CLI install --allow-old-target $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
-  for m in CAMERA RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE WRITE_SECURE_SETTINGS; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done   # (storage, the development permission: as an install with -g)
+  # the window bar "from the system" (A3): a test device's form factor, no app header of ours over the test's window (the
+  # CTS read pixels of the window at fixed places, as on a device whose activities have no caption)
+  < /dev/null timeout 10 $CLI shell config put $p bar system > /dev/null 2>&1
+  for m in CAMERA RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE WRITE_SECURE_SETTINGS READ_PHONE_STATE; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done   # (storage, the development permission: as an install with -g)
   # "all files access" (MANAGE_EXTERNAL_STORAGE) for the modules that declare it (the media modules read their files in
   # /sdcard/test by path): its app op, as the user allows it in the settings (broker: only with the permission declared)
   < /dev/null timeout 10 $CLI shell cmd appops set $p MANAGE_EXTERNAL_STORAGE allow > /dev/null 2>&1

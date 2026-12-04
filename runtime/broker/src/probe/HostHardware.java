@@ -10,6 +10,8 @@ final class HostHardware {
     private static boolean fprint /* runs, or can be started */, fingerprint /* it has a reader */;
     static boolean nfc /* neard has an adapter */;
     static boolean wifi /* the kernel has a Wi-Fi device (cfg80211: /sys/class/ieee80211) */;
+    static int[] vulkan /* {hardware level, compute level, apiVersion} of the best Vulkan device (hosthw.c), or null */;
+    static boolean touch /* a Wayland seat has touch */;
     private static boolean mm /* ModemManager runs */; private static long mmAsked;
     static String modemText /* the interfaces and capabilities of its modem at the start, if it has one */; private static boolean modem /* it has one now */;
     private static final java.nio.file.Path SEEN = java.nio.file.Paths.get("/data/system/modem");
@@ -21,6 +23,7 @@ final class HostHardware {
         wifi = phys != null && phys.length > 0;
         // each answers for itself, beside the others; iio-sensor-proxy, BlueZ and ModemManager run when there is something (udev, the desktop): never started from here
         java.util.List<java.util.concurrent.Future<?>> all = new java.util.ArrayList<>();
+        all.add(beside(() -> { gpuAndSeat(); return null; }));   // the desktop's Vulkan loader and compositor (hosthw.c)
         if (bluez = running.contains("'" + Bluez.NAME + "'")) all.add(beside(() -> { bluetooth(); return null; }));
         mm = running.contains("'" + Modem.MM + "'");
         if (mm || java.nio.file.Files.exists(SEEN)) all.add(beside(() -> { phone(); return null; }));
@@ -41,6 +44,14 @@ final class HostHardware {
     }
     private static <T> T get(java.util.concurrent.Future<T> f) {
         try { return f.get(); } catch (InterruptedException | java.util.concurrent.ExecutionException e) { throw new IllegalStateException(e); }
+    }
+    private static native int[] nVulkan();
+    private static native boolean nSeatTouch();
+    private static void gpuAndSeat() {
+        try { System.loadLibrary("wegc_hosthw"); } catch (Throwable e) { D.log("broker: no host hardware library: " + e); return; }
+        vulkan = nVulkan();
+        touch = nSeatTouch();
+        D.log("broker: host vulkan " + (vulkan == null ? "none" : "level " + vulkan[0] + " compute " + vulkan[1] + " version 0x" + Integer.toHexString(vulkan[2])) + ", seat touch " + touch);
     }
     private static void bluetooth() {
         String o = String.valueOf(HostNetwork.gdbus("--system", "--dest", Bluez.NAME, "--object-path", "/", "--method", Bluez.OM + ".GetManagedObjects"));
