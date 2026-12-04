@@ -315,6 +315,34 @@ final class Works {
             c.removeDefaultNetworkActiveListener(l);
             return active + " removed";
         });
+        // HttpEngine (Cronet of the Tethering APEX): one request to a server of this process, which the cleartext policy refuses
+        check("http engine", () -> {
+            try (java.net.ServerSocket s = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+                new Thread(() -> {
+                    try (java.net.Socket c = s.accept()) {
+                        java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream()));
+                        for (String l = r.readLine(); l != null && !l.isEmpty(); l = r.readLine()) { }
+                        c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".getBytes());
+                    } catch (java.io.IOException e) { Main.log("http server " + e); }
+                }).start();
+                android.net.http.HttpEngine e = new android.net.http.HttpEngine.Builder(a).build();
+                java.util.concurrent.CompletableFuture<String> done = new java.util.concurrent.CompletableFuture<>();
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                e.newUrlRequestBuilder("http://127.0.0.1:" + s.getLocalPort() + "/", java.util.concurrent.Executors.newSingleThreadExecutor(), new android.net.http.UrlRequest.Callback() {
+                    @Override public void onRedirectReceived(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i, String u) { q.cancel(); }
+                    @Override public void onResponseStarted(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i) { q.read(ByteBuffer.allocateDirect(64)); }
+                    @Override public void onReadCompleted(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i, ByteBuffer b) {
+                        b.flip(); while (b.hasRemaining()) body.write(b.get()); b.clear(); q.read(b);
+                    }
+                    @Override public void onSucceeded(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i) { done.complete(i.getHttpStatusCode() + " " + body); }
+                    @Override public void onFailed(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i, android.net.http.HttpException x) { done.complete("failed " + x); }
+                    @Override public void onCanceled(android.net.http.UrlRequest q, android.net.http.UrlResponseInfo i) { done.complete("canceled"); }
+                }).build().start();
+                String r = done.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                e.shutdown();
+                return r;
+            }
+        });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
             for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));

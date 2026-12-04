@@ -74,6 +74,7 @@ for N in $PARTS; do case $N in
       chk works 'tasks: 1 \.Main true, app tasks 1 \.Main true'
       chk works 'pending tag: p:org\.wegc\.TAG'
       chk works 'network activity: true removed'   # no idle timers: always active
+      chk works 'http engine: failed .*net::ERR_CLEARTEXT_NOT_PERMITTED.*'   # Cronet asks NetworkSecurityPolicy: no cleartext at target SDK 36
       chk works 'serial: SecurityException'   # target SDK 36, no READ_PRIVILEGED_PHONE_STATE
       chk works 'features: true true false'
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction

@@ -36,7 +36,7 @@ final class Jni {
         return l;
     }
 
-    static void run() throws Throwable {
+    static void run(android.content.Context ctx) throws Throwable {
         for (String l : Files.readAllLines(Paths.get("/proc/self/maps")))
             if (l.contains(".oat") || l.contains("boot.art")) {
                 String[] r = l.split(" ")[0].split("-");
@@ -52,6 +52,7 @@ final class Jni {
         for (String l : new String[] {"wegc_audio", "wegc_player", "wegc_media", "wegc_stagefright"}) load.invoke(null, l);
         rec.invoke(null);
         Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "media.camera");   // this process's camera provider
+        new android.net.http.HttpEngine.Builder(ctx).build().shutdown();   // HttpEngine: Cronet's library (J.N)
         List<String> jars = new ArrayList<>();
         for (String j : System.getProperty("java.boot.class.path").split(":")) jars.add(j);
         Map<Class<?>, Integer> all = new HashMap<>();
