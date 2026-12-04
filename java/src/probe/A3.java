@@ -109,6 +109,7 @@ public final class A3 {
                     if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
                     // window layer: the IWindowSession of this process
                     if (name.equals("window") && m.getName().equals("openSession")) return WindowLayer.session();
+                    if (name.equals("window") && m.getName().equals("getWindowInsets")) { WindowLayer.metricsInsets((android.os.IBinder) args[1], (android.view.InsetsState) args[2]); return null; }
                     if (name.equals("window")) { Object v = rotation(m.getName(), args); if (v != NONE) return v; }
                     Object h = Apps.answer(name, m, args);
                     if (h != NONE) return h;

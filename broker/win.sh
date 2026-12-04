@@ -94,6 +94,30 @@ if [ "$WIN_BAR" != 0 ]; then   # the app's window bar (A3): "with Back" = our he
   chk "+ navigation bar: Home sends the task back (onStop)" "grep -q 'nav: home' $L && grep -q 'WINT stop Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
+if [ "$WIN_COORDS" != 0 ]; then   # W2d: what an app reads of its places under our header, as AOSP gives them in a freeform task with WMShell's caption
+  # (the window is the task, at the display's origin: on screen = in window); Coords is an activity over Main in its task
+  for S in back-1 back-1.5 nav-1 system-1; do
+    G=$O/gui-coords-$S; L=$G/app.log; D=$G/drive.txt; H=; [ ${S%-*} = back ] && H=color:dce2f9=1.5   # the header's light background
+    WEGC_SCALE=${S#*-} WEGC_APP_CONFIG="bar ${S%-*}" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" \
+      "clickcolor:cc9900=>WINT resume Coords" "waitlog:WINT coords pixelcopy surface " shot:coords $H "clickcolor:cc6600=>WINT coords touch" > $O/gui-coords-$S.txt 2>&1
+    grep "WINT coords" $L | sed "s/^.*WINT coords/$S/" >> $O/coords.txt
+    C=$(grep -ohE 'WINT insets Main caption [0-9]+' $L | head -1 | awk '{print $NF}'); N=$(grep -ohE 'WINT insets Main caption [0-9]+ nav [0-9]+' $L | head -1 | awk '{print $NF}'); P=$(grep -oh 'WINT coords dp [0-9]*' $L | awk '{print $NF}')
+    px() { awk "BEGIN { printf \"%d\", $1 * $P / 1000 + 0.5 }"; }
+    WH=$(grep -oh 'WINT coords decor in window 0,0 on screen 0,0 size [0-9x]*' $L | awk '{print $NF}')
+    X=$(px 30); Y=$((C + $(px 20))); SY=$((C + $(px 80))); SW=$(px 100)x$(px 60)
+    if [ ${S%-*} = system ]; then chk "from the system: no header, no caption inset" "[ \"$C\" = 0 ]"
+    elif [ ${S%-*} = nav ]; then chk "+ navigation bar (the desktop's frame, no header): over the one on top of Main too, the same navigationBars inset" "[ \"$N\" -gt 0 ] && grep -q 'WINT insets Coords caption $C nav $N' $L"
+    else chk "the header over the task's activities: over the one on top of Main too, the same captionBar inset" "[ \"$C\" -gt 0 ] && grep -q 'WINT insets Coords caption $C ' $L && grep -q 'WINT coords insets caption Insets{left=0, top=$C, right=0, bottom=0} visible true' $L && grep -q 'PASS $H' $D"; fi
+    chk "content below the header: in window and on screen 0,$C" "grep -q 'WINT coords content in window 0,$C on screen 0,$C ' $L"
+    chk "a view: getLocationInWindow/OnScreen" "grep -q 'WINT coords block in window $X,$Y on screen $X,$Y size $(px 60)x$(px 40)' $L"
+    chk "a press: getRawX/Y - getX/Y = the view's place on screen" "grep -oh 'WINT coords touch .*' $L | head -1 | tr ',' ' ' | awk '{ exit !(\$5 > 0 && \$8 - \$5 == \$13 && \$9 - \$6 == \$14) }'"
+    chk "a SurfaceView: place and surface frame" "grep -q 'WINT coords surfaceview in window $X,$SY on screen $X,$SY size $SW frame \[0,0\]\[${SW/x/,}\]' $L"
+    chk "window metrics: the window's bounds, the caption inset" "grep -q 'WINT coords metrics current \[0,0\]\[${WH/x/,}\] caption Insets{left=0, top=$C,' $L"
+    chk "PixelCopy of the window: the window's size, the view's colour at its place" "grep -q 'WINT coords pixelcopy window 0 $WH block #ffcc6600' $L"
+    chk "PixelCopy of the SurfaceView and of its Surface: its colour" "grep -qE 'WINT coords pixelcopy surfaceview 0 $SW centre #ff00(65|66)c[ce]' $L && grep -qE 'WINT coords pixelcopy surface 0 centre #ff00(65|66)c[ce]' $L"
+    chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  done
+fi
 if [ "$WIN_BUTTONS" != 0 ]; then   # 9d: the window buttons in the desktop's order (GNOME button-layout through the Settings portal, a fake one), in our header "with Back"
   S=buttons; G=$O/gui-$S; L=$G/app.log
   printf '%s\n' "org.gnome.desktop.wm.preferences button-layout s close,minimize:maximize" > $O/buttons.ctl
