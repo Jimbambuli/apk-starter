@@ -66,6 +66,13 @@ final class Local {
         return android.os.Service.serviceWithMetadata(w);
     }
 
+    /** The binder a lookup found: getService/checkService answer it, getService2/checkService2 a Service union (empty if none). */
+    static IBinder binder(Object r) {
+        if (r == null || r instanceof IBinder) return (IBinder) r;
+        try { return ((android.os.Service) r).getServiceWithMetadata().service; }
+        catch (IllegalStateException e) { return null; }   // another union member: no binder
+    }
+
     /** IServiceManager that answers the process-local services and forwards everything else to target. */
     static Object wrap(Object target) {
         Class<?> c = IServiceManager.class;
@@ -85,14 +92,9 @@ final class Local {
             try { r = m.invoke(target, args); }
             catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
             // telephony: the system properties of the phone process come with the first look at it (probe.Telephony.Props)
-            if (lookup && r != null && java.util.Arrays.asList("phone", "isub").contains(args[0]) && !(target instanceof Broker.Sm)) Telephony.Props.register(android.os.ServiceManager.getService("telephony.registry"));
+            if (lookup && java.util.Arrays.asList("phone", "isub").contains(args[0]) && binder(r) != null && !(target instanceof Broker.Sm)) Telephony.Props.register(android.os.ServiceManager.getService("telephony.registry"));
             // camera: this process's provider (the HAL's place, probe.Camera) registers with the broker's CameraService
-            if (lookup && "media.camera".equals(args[0]) && r != null) {
-                IBinder b = null;
-                try { b = r instanceof IBinder ? (IBinder) r : ((android.os.Service) r).getServiceWithMetadata().service; }
-                catch (IllegalStateException e) { /* another union member: no binder */ }
-                if (b != null) Camera.registerProvider(b);
-            }
+            if (lookup && "media.camera".equals(args[0]) && binder(r) != null) Camera.registerProvider(binder(r));
             return r;
         });
     }

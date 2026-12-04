@@ -42,6 +42,14 @@ public interface ITelecomService extends android.os.IInterface {
     void addNewIncomingCall(PhoneAccountHandle h, Bundle extras, String pkg) throws android.os.RemoteException;
     void addCall(android.telecom.CallAttributes a, ICallEventCallback cb, String callId, String pkg) throws android.os.RemoteException;
     ParceledListSlice<android.telecom.PhoneAccount> getRegisteredPhoneAccounts(String pkg, String feature) throws android.os.RemoteException;
+    void setTestDefaultDialer(String pkg) throws android.os.RemoteException;
+    void setSystemDialer(android.content.ComponentName cn) throws android.os.RemoteException;
+    boolean enablePhoneAccount(PhoneAccountHandle h, boolean enabled) throws android.os.RemoteException;
+    ParceledListSlice<android.telecom.PhoneAccount> getAllPhoneAccounts() throws android.os.RemoteException;
+    ParceledListSlice<PhoneAccountHandle> getAllPhoneAccountHandles() throws android.os.RemoteException;
+    void cleanupStuckCalls() throws android.os.RemoteException;
+    void resetCarMode() throws android.os.RemoteException;
+    void waitOnHandlers() throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements ITelecomService {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
