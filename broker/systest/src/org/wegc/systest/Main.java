@@ -329,8 +329,12 @@ public class Main extends Activity {
         log("multinet socket wifi peer " + who(w.getSocketFactory().createSocket("203.0.113.1", 7000)));
         java.net.Socket x = new java.net.Socket();
         w.bindSocket(x);
-        try { e.bindSocket(x); log("multinet rebind allowed"); } catch (java.io.IOException ex) { log("multinet rebind " + ex.getMessage()); }
-        x.close();
+        try { e.bindSocket(x); log("multinet rebind allowed peer " + who(x)); } catch (java.io.IOException ex) { log("multinet rebind " + ex.getMessage()); }
+        try (java.net.ServerSocket lo = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()); java.net.Socket y = new java.net.Socket()) {
+            w.bindSocket(y);   // a socket of a network still reaches this machine (Android: the local table before the networks' rules)
+            y.connect(lo.getLocalSocketAddress(), 5000);
+            log("multinet loopback from wifi " + y.isConnected());
+        } catch (java.io.IOException ex) { log("multinet loopback from wifi " + ex); }
         java.net.HttpURLConnection h = (java.net.HttpURLConnection) w.openConnection(new java.net.URL("http://who.test:7000/"));
         log("multinet connection wifi peer " + who(h.getInputStream()));
         log("multinet process bound " + cm.bindProcessToNetwork(w) + " " + cm.getBoundNetworkForProcess());

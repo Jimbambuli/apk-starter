@@ -48,7 +48,7 @@ while True: f.write(block); f.flush(); time.sleep(0.1)
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
 export WEGC_PULSE=$O/xdg/pulse/native
 if [ "$SYS_NM" != host ]; then
-  python3 -I $B/nmfake.py $O/nm.ctl > $O/nmfake.log 2>&1 & NM=\$!
+  python3 -I $B/nmfake.py $O/nm.ctl host > $O/nmfake.log 2>&1 & NM=\$!
   for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
   export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
 fi

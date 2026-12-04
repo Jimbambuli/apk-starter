@@ -2,9 +2,10 @@
  * netd's client side for AOSP's net.c (android/multinetwork.h) and NetworkUtils: the host's networks as the broker
  * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]", first "default
  * netId" for the default network. Where netd marks a
- * socket with a network (fwmark), it is bound to that network's interface here (SO_BINDTOIFINDEX; the kernel allows it
- * without CAP_NET_RAW on a socket not yet bound to one). A process's network (bindProcessToNetwork) binds its new sockets
- * (libwegcuid's socket(), wegc_net_process); a resolver's network is kept. A query on a network with DNS servers goes to
+ * socket with a network (fwmark), it is bound to that network's interface (SO_BINDTOIFINDEX; the kernel allows it without
+ * CAP_NET_RAW on a socket not yet bound to one): in an app process by libwegcuid when it connects or sends, not to an address
+ * of this machine (wegc_net_socket); a process's network (bindProcessToNetwork) the same for its sockets (wegc_net_process);
+ * a resolver's network is kept. A query on a network with DNS servers goes to
  * them, from a socket bound to its interface, on a thread each, the answer through a socket pair as from netd: the caller
  * polls the descriptor and reads it with resNetworkResult. Without a network or without servers of its own (the kernel's
  * view knows them only for the default network) it goes to the host's resolver (glibc's res_send). Socket tags (traffic
@@ -61,10 +62,14 @@ static int32_t net_get(unsigned netId, struct net *n)
 	return r;
 }
 
-/* a socket to an interface: already there (a socket of a process on a network, libwegcuid) is no change; binding it
- * anew needs CAP_NET_RAW */
+/* a socket of a network: in an app process libwegcuid binds it to the interface when it connects or sends, except to an
+ * address of this machine (loopback stays reachable as on Android); elsewhere it is bound now: already there is no change,
+ * binding it anew needs CAP_NET_RAW */
 static int32_t bind_if(int fd, int32_t ifindex)
 {
+	int32_t (*f)(int, int32_t) = (int32_t (*)(int, int32_t))dlsym(RTLD_DEFAULT, "wegc_net_socket");
+	if (f != NULL && f(fd, ifindex) == 0) return 0;
+	if (ifindex <= 0) return 0;
 	int32_t cur = 0;
 	socklen_t l = sizeof cur;
 	if (getsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &cur, &l) == 0 && cur == ifindex) return 0;
@@ -75,7 +80,7 @@ int setNetworkForSocket(unsigned netId, int fd)
 	struct net n = {0};
 	int32_t r = netId == NETID_UNSET ? 0 : net_get(netId, &n);
 	if (r != 0) return r;
-	if (n.ifindex > 0 && bind_if(fd, n.ifindex) != 0) return -errno;
+	if (bind_if(fd, n.ifindex) != 0) return -errno;
 	return 0;
 }
 #ifdef WEGC_NETD_OF_PROCESS
@@ -127,7 +132,7 @@ static int32_t net_send(const struct net *n, const uint8_t *msg, size_t len, uin
 {
 	int32_t r = -ETIMEDOUT;
 	for (int32_t i = 0; i < n->ndns && r < 0; i++) {
-		/* the kernel's socket(), not libwegcuid's, which would bind it to the process's network */
+		/* this network's, whatever the process's network is */
 		int fd = (int)syscall(SYS_socket, n->dns[i].ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 		if (fd < 0) { r = -errno; continue; }
 		socklen_t al = n->dns[i].ss_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
