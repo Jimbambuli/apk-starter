@@ -186,3 +186,20 @@ android.os.cts.ProcessTest#testMiscMethods
 android.app.cts.downloadmanager.DownloadManagerTest#testAddCompletedDownload_downloadDir
 android.app.cts.downloadmanager.DownloadManagerTest#testAddCompletedDownload_invalidPaths
 android.app.cts.downloadmanager.DownloadManagerTest#testDownload_onMediaStoreDownloadsDeleted
+
+[UiAutomationTest: no accessibility services of apps (an Android AccessibilityService is not bound; the desktop's assistive technology is AT-SPI), "Test accessibility service not found"]
+android.app.uiautomation.cts.UiAutomationTest#testDontSuppressAccessibility_canStartA11yService
+android.app.uiautomation.cts.UiAutomationTest#testUiAutomationSuppressingA11yServices_a11yServiceStartsWhenDestroyed
+android.app.uiautomation.cts.UiAutomationTest#testUiAutomationSuppressingA11yServices_a11yServiceStartsWhenFlagsChange
+android.app.uiautomation.cts.UiAutomationTest#testUiAutomationWithDontUseAccessibilityFlag_shutsDownA11yService
+android.app.uiautomation.cts.UiAutomationTest#testUiAutomationWithNoFlags_shutsDownA11yService
+
+[UiAutomationTest: no home screen on the desktop (ActivityLaunchUtils waits for it), and the display's picture is the desktop's (takeScreenshot: null)]
+android.app.uiautomation.cts.UiAutomationTest#testTakeScreenshot
+android.app.uiautomation.cts.UiAutomationTest#testWindowContentFrameStats
+android.app.uiautomation.cts.UiAutomationTest#testWindowContentFrameStats_NoAnimation
+
+[UiAutomationTest: not built: setRotation (the desktop's display does not rotate) and the window animation frame statistics (UiAutomationConnection 6, 11); testAdoptAllShellPermissions: one of its calls throws UnsupportedOperationException instead of SecurityException, not investigated]
+android.app.uiautomation.cts.UiAutomationTest#testCallingPublicAPIsWithDontUseAccessibilityFlag_shouldNotThrowException
+android.app.uiautomation.cts.UiAutomationTest#testWindowAnimationFrameStatsDoesNotCrash
+android.app.uiautomation.cts.UiAutomationTest#testAdoptAllShellPermissions

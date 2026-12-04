@@ -110,7 +110,7 @@ index a9eaf07..a0b4d13 100644
      }
  
  #ifdef BINDER_WITH_KERNEL_IPC
-@@ -595,15 +604,75 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -595,15 +604,110 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
      // writeStrongBinder. Consider re-implementing this in terms of copying data, except
      // at object offsets, where we write the object again.
  
@@ -145,6 +145,41 @@ index a9eaf07..a0b4d13 100644
 +            setDataPosition(pos);
 +        }
 +    }
++#ifdef BINDER_WITH_KERNEL_IPC
++    // Weg C: an RPC Parcel that gets objects of a kernel-format Parcel (a call of this process on a binder it forwards
++    // from another session, RpcForwarder::onTransact): data copied, objects written again for this session
++    if (!dataOnly && isForRpc() && parcel->maybeKernelFields() != nullptr) {
++        if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) return BAD_TYPE;
++        if (len > INT32_MAX || offset > parcel->mDataSize || len > parcel->mDataSize - offset) {
++            return BAD_VALUE;
++        }
++        const auto* other = parcel->maybeKernelFields();
++        std::vector<binder_size_t> objects(other->mObjects, other->mObjects + other->mObjectsSize);
++        std::sort(objects.begin(), objects.end());
++        const size_t savedPos = parcel->mDataPos;
++        auto restorePos = make_scope_guard([&]() { parcel->mDataPos = savedPos; });
++        size_t at = offset;
++        for (binder_size_t pos : objects) {
++            if (pos < at || pos + sizeof(flat_binder_object) > offset + len) continue;
++            if (pos > at) {
++                if (status_t st = appendFrom(parcel, at, pos - at); st != OK) return st;
++            }
++            const auto* flat = reinterpret_cast<const flat_binder_object*>(parcel->mData + pos);
++            parcel->mDataPos = pos;
++            if (flat->hdr.type == BINDER_TYPE_FD) {
++                int fd = parcel->readFileDescriptor();
++                if (fd < 0) return BAD_VALUE;
++                if (status_t st = writeDupFileDescriptor(fd); st != OK) return st;
++            } else {
++                sp<IBinder> b;
++                if (status_t st = parcel->unflattenBinder(&b); st != OK) return st;
++                if (status_t st = flattenBinder(b); st != OK) return st;
++            }
++            at = parcel->mDataPos;
++        }
++        return at < offset + len ? appendFrom(parcel, at, offset + len - at) : OK;
++    }
++#endif // BINDER_WITH_KERNEL_IPC
 +    if (isForRpc() != parcel->isForRpc() && !dataOnly) {
          ALOGE("Cannot append Parcel from one context to another. They may be different formats, "
                "and objects are specific to a context.");
@@ -190,7 +225,7 @@ index a9eaf07..a0b4d13 100644
          }
          if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) {
              ALOGE("Can only build a Parcel when preparing to send it.");
-@@ -651,6 +720,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -651,6 +755,7 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
      if (mDataPos > mDataSize) mDataSize = mDataPos;
  
      err = NO_ERROR;
@@ -198,7 +233,7 @@ index a9eaf07..a0b4d13 100644
  
      if (auto* kernelFields = maybeKernelFields()) {
  #ifdef BINDER_WITH_KERNEL_IPC
-@@ -776,7 +846,18 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
+@@ -776,7 +881,18 @@ status_t Parcel::appendFrom(const Parcel* parcel, size_t offset, size_t len) {
                  if (objectType == RpcFields::TYPE_BINDER) {
                      uint64_t addr = 0;
                      if (status_t status = readRpcBinderAddress(&addr); status != OK) return status;
@@ -218,7 +253,7 @@ index a9eaf07..a0b4d13 100644
                      if (binder == nullptr) {
                          ALOGE("Invalid state could not find address: %" PRIu64
                                ". Terminating!" PRIu64,
-@@ -1043,7 +1124,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
+@@ -1043,7 +1159,8 @@ status_t Parcel::hasFileDescriptorsInRange(size_t offset, size_t len, bool* resu
  #endif // BINDER_WITH_KERNEL_IPC
      } else if (const auto* rpcFields = maybeRpcFields()) {
          for (uint32_t pos : rpcFields->mObjectPositions) {
@@ -228,7 +263,7 @@ index a9eaf07..a0b4d13 100644
                  const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
                  if (*type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
                      *result = true;
-@@ -1068,6 +1150,22 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
+@@ -1068,6 +1185,22 @@ void Parcel::markForBinder(const sp<IBinder>& binder) {
      }
  }
  
@@ -251,7 +286,7 @@ index a9eaf07..a0b4d13 100644
  void Parcel::markForRpc(const sp<RpcSession>& session) {
      LOG_ALWAYS_FATAL_IF(mData != nullptr && mOwner == nullptr,
                          "format must be set before data is written OR on IPC data");
-@@ -1114,6 +1212,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
+@@ -1114,6 +1247,15 @@ constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
  
  #endif // BINDER_WITH_KERNEL_IPC
  
@@ -267,7 +302,7 @@ index a9eaf07..a0b4d13 100644
  // Write RPC headers.  (previously just the interface token)
  status_t Parcel::writeInterfaceToken(const String16& interface)
  {
-@@ -1121,7 +1228,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
+@@ -1121,7 +1263,7 @@ status_t Parcel::writeInterfaceToken(const String16& interface)
  }
  
  status_t Parcel::writeInterfaceToken(const char16_t* str, size_t len) {
@@ -276,7 +311,7 @@ index a9eaf07..a0b4d13 100644
  #ifdef BINDER_WITH_KERNEL_IPC
          const IPCThreadState* threadState = IPCThreadState::self();
          writeInt32(threadState->getStrictModePolicy() | STRICT_MODE_PENALTY_GATHER);
-@@ -1189,7 +1296,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
+@@ -1189,7 +1331,7 @@ bool Parcel::enforceInterface(const char16_t* interface,
                                size_t len,
                                IPCThreadState* threadState) const
  {
@@ -285,7 +320,7 @@ index a9eaf07..a0b4d13 100644
  #ifdef BINDER_WITH_KERNEL_IPC
          // StrictModePolicy.
          int32_t strictPolicy = readInt32();
-@@ -3692,7 +3799,14 @@ void Parcel::initState()
+@@ -3692,7 +3834,14 @@ void Parcel::initState()
      mDataPos = 0;
      ALOGV("initState Setting data size of %p to %zu", this, mDataSize);
      ALOGV("initState Setting data pos of %p to %zu", this, mDataPos);

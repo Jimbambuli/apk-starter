@@ -463,6 +463,7 @@ final class Broker {
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
         LAZY.put("statusbar", StatusBar::new);
+        LAZY.put("accessibility", Accessibility::service);   // on while a test's UiAutomation is connected (Instrument.A11y)
         LAZY.put("uimode", Services.UiMode::new);
         LAZY.put("textservices", Services.TextServices::new);
         LAZY.put("media_metrics", Services.MediaMetrics::new);
