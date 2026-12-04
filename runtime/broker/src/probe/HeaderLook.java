@@ -62,13 +62,14 @@ final class HeaderLook {
             b.putString("wegc_look_buttons", ":minimize,maximize,close");   // KWin's default (kwinrc is not in the portal)
         } else if (!gnome.isEmpty()) {
             // as 0.9.5's GTK header bar under GNOME (GTK's own Adwaita, measured on its screenshot under mutter, W2b):
-            // a gradient #e1dedb to #dad6d2, a 1 px line #bfb8b1 below, text #2e3436, Back a framed button. Dark and
-            // backdrop: Adwaita-dark's and the backdrop colors of that theme (not seen on a screenshot of 0.9.5)
+            // a gradient #e1dedb to #dad6d2, a 1 px line #bfb8b1 below, text #2e3436, Back a framed button. Dark (color-scheme
+            // prefer-dark, measured as well): #2b2b2b to #262626, a line #070707, text #eeeeec, Back #393939 framed #1b1b1b.
+            // Backdrop (unfocused): Adwaita's backdrop colors (not seen on a screenshot of 0.9.5)
             b.putString("wegc_look", "gnome");
-            b.putInt("wegc_look_bg", night ? 0xff2d2d2d : 0xffe1dedb); b.putInt("wegc_look_bgb", night ? 0xff262626 : 0xffdad6d2);
-            b.putInt("wegc_look_line", night ? 0xff1b1b1b : 0xffbfb8b1); b.putInt("wegc_look_fg", night ? 0xffeeeeec : 0xff2e3436);
+            b.putInt("wegc_look_bg", night ? 0xff2b2b2b : 0xffe1dedb); b.putInt("wegc_look_bgb", night ? 0xff262626 : 0xffdad6d2);
+            b.putInt("wegc_look_line", night ? 0xff070707 : 0xffbfb8b1); b.putInt("wegc_look_fg", night ? 0xffeeeeec : 0xff2e3436);
             b.putInt("wegc_look_bg2", night ? 0xff353535 : 0xfff6f5f4); b.putInt("wegc_look_fg2", night ? 0xff919190 : 0xff929595);
-            b.putInt("wegc_look_frame", night ? 0xff1b1b1b : 0xffcdc7c2); b.putInt("wegc_look_button", night ? 0xff353535 : 0xfff8f7f7);
+            b.putInt("wegc_look_frame", night ? 0xff1b1b1b : 0xffcdc7c2); b.putInt("wegc_look_button", night ? 0xff393939 : 0xfff8f7f7);
             b.putInt("wegc_look_h", 47); b.putInt("wegc_look_back", 34);   // 46 px and the line; Back a GTK button (24 px, padding, border)
             String font = str(gnome.get("font-name"), "Adwaita Sans 11");
             int sp = font.lastIndexOf(' ');
