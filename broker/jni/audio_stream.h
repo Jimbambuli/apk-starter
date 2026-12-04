@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dlfcn.h>
 #include <unistd.h>
 #include <pulse/pulseaudio.h>
 
@@ -56,7 +57,26 @@ typedef struct {
     /* playback without a sound server (none on the desktop, or the launcher gave none): the samples are consumed at
      * the stream's rate and dropped, like a device whose output is muted; apps see a working stream as on Android */
     int nul, corked; int64_t nul_base, nul_t0;
+    int session, enc;            /* audio session (0: none), Android encoding: the effects of the stream */
+    uint8_t *fx; size_t fx_len;  /* playback: what is written, after the effects */
 } Stream;
+/* the effects of the process (audio_sys.h), from libwegc_audiosys, which every app process has loaded */
+static int (*fx_active)(int, int);
+static void (*fx_process)(int, int, void *, uint32_t, int, int, int);
+static void fx_resolve(void) {
+    void *h = dlopen("libwegc_audiosys.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h) return;
+    fx_active = (int (*)(int, int))dlsym(h, "wegc_audiosys_effects_active");
+    fx_process = (void (*)(int, int, void *, uint32_t, int, int, int))dlsym(h, "wegc_audiosys_effects_process");
+}
+/* playback: the effects run on a copy of what the app wrote; the copy is what is played */
+static const uint8_t *st_effects(Stream *st, const uint8_t *p, size_t len) {
+    if (!fx_active || !fx_active(st->session, 0)) return p;
+    if (st->fx_len < len) { free(st->fx); st->fx = malloc(len); st->fx_len = len; }
+    memcpy(st->fx, p, len);
+    fx_process(st->session, 0, st->fx, len / st->frame, st->enc, st->rate, st->channels);
+    return st->fx;
+}
 static int64_t st_now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 static int64_t nul_consumed(Stream *st) {
     int64_t c = st->nul_base + (st->corked ? 0 : (st_now_us() - st->nul_t0) * st->rate / 1000000);
@@ -90,7 +110,8 @@ static Stream *st_open(int record, int rate, int channels, int enc, uint32_t buf
     int server = pulse();
     if (!server && record) return NULL;
     Stream *st = calloc(1, sizeof *st);
-    st->record = record; st->rate = rate; st->channels = channels; st->fmt = f; st->frame = bps * channels;
+    static pthread_once_t fx_once = PTHREAD_ONCE_INIT; pthread_once(&fx_once, fx_resolve);
+    st->record = record; st->rate = rate; st->channels = channels; st->fmt = f; st->frame = bps * channels; st->enc = enc;
     st->buffer_frames = buffer_bytes / st->frame; if (st->buffer_frames < (uint32_t)rate / 50) st->buffer_frames = rate / 50;
     st->vol_l = st->vol_r = st->shape = 1;
     if (!server) { st->nul = 1; st->corked = 1; st->nul_t0 = st_now_us(); LOG("stream %s: no sound server, output dropped", name); return st; }
@@ -149,6 +170,7 @@ static void st_drain(Stream *st) {
 }
 static void st_close(Stream *st) {
     if (!st) return;
+    free(st->fx);
     if (st->nul) { free(st); return; }
     pa_threaded_mainloop_lock(ml);
     if (st->record && st->peek) pa_stream_drop(st->s);
@@ -171,6 +193,7 @@ static long st_write(Stream *st, const uint8_t *p, size_t len, int blocking) {
             int64_t room = (int64_t)st->buffer_frames - (st->written - nul_consumed(st));
             if (room <= 0) { if (!blocking) break; usleep(5000); continue; }
             size_t w = (size_t)room * st->frame; if (w > len - done) w = len - done;
+            st_effects(st, p + done, w);
             done += w; st->written += w / st->frame;
         }
         return done;
@@ -183,7 +206,7 @@ static long st_write(Stream *st, const uint8_t *p, size_t len, int blocking) {
         if (w < (size_t)st->frame) { if (!blocking) break; pa_threaded_mainloop_wait(ml); continue; }
         if (w > len - done) w = len - done;
         w -= w % st->frame;
-        if (pa_stream_write(st->s, p + done, w, NULL, 0, PA_SEEK_RELATIVE) < 0) break;
+        if (pa_stream_write(st->s, st_effects(st, p + done, w), w, NULL, 0, PA_SEEK_RELATIVE) < 0) break;
         done += w; st->written += w / st->frame;
     }
     pa_threaded_mainloop_unlock(ml);
@@ -208,6 +231,7 @@ static long st_read(Stream *st, uint8_t *p, size_t len, int blocking) {
     }
     st->written += done / st->frame;
     pa_threaded_mainloop_unlock(ml);
+    if (done && fx_active && fx_active(st->session, 1)) fx_process(st->session, 1, p, done / st->frame, st->enc, st->rate, st->channels);
     return done;
 }
 /* frames played (playback) since start/flush: written minus what is still queued */

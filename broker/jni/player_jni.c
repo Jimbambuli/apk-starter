@@ -238,6 +238,7 @@ static int mp_open(Player *p) {
     p->duration_ms = p->fmt->duration > 0 ? p->fmt->duration / 1000 : 0;
     p->st = st_open(0, p->rate, p->channels, 2, p->rate / 5 * 2 * p->channels, "MediaPlayer");
     if (!p->st) return -1;
+    p->st->session = p->session;
     if (p->vol_l != 1 || p->vol_r != 1) st_volume(p->st, p->vol_l, p->vol_r);
     mp_move(p);
     shaper_stream(&p->shapers, p->st);
@@ -504,7 +505,7 @@ static void mp_set_sync(JNIEnv *e, jobject t, jobject s) { (void)e; (void)t; (vo
 static void mp_stream_type(JNIEnv *e, jobject t, jint s) { (void)e; (void)t; (void)s; }
 static jint mp_get_stream_type(JNIEnv *e, jobject t) { (void)e; (void)t; return 3; /* STREAM_MUSIC */ }
 static jint mp_session(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p ? p->session : 0; }
-static void mp_set_session(JNIEnv *e, jobject t, jint s) { Player *p = PLAYER(e, t); if (p) p->session = s; }
+static void mp_set_session(JNIEnv *e, jobject t, jint s) { Player *p = PLAYER(e, t); if (p) { p->session = s; if (p->st) p->st->session = s; } }
 static jint mp_invoke(JNIEnv *e, jobject t, jobject req, jobject reply) {   /* GET_TRACK_INFO etc.: no in-band tracks */
     (void)t; (void)req;
     jclass c = (*e)->FindClass(e, "android/os/Parcel");
