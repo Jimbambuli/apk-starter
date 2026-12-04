@@ -267,6 +267,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             for (Req q : new ArrayList<>(reqs)) match(q, old);
             if (old.def != null && !old.def.net.equals(cur.net)) broadcast(cur.info(), old.info());
             else if (old.def == null && cur.def != null) broadcast(cur.info(), null);
+            if (cur.def != null && (old.def == null || !old.def.net.equals(cur.def.net))) reportNetworkActive();
         }
         IBinder jobs = Broker.SERVICES.get("jobscheduler");
         if (jobs != null) Scheduling.TIMER.execute(((Jobs) jobs)::networkChanged);
@@ -366,7 +367,18 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     }
     /** As ConnectivityService (NetworkPolicyManager.isNetworkMetered): no network counts as metered. */
     public boolean isActiveNetworkMetered() { Snap s = state(); return s.caps == null || !s.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED); }
-    public boolean isDefaultNetworkActive() { use(Binder.getCallingUid()); return cur.net != null; }
+    /** NetworkActivityTracker: no interface has an idle timer (netd's idletimer), so the default network is always active,
+     *  with or without one, and as on V+ (mTrackMultiNetworkActivities) the listeners hear onNetworkActive whenever a
+     *  network becomes the default one (updateDefaultNetworkActivity). */
+    final android.os.RemoteCallbackList<android.net.connectivity.android.net.INetworkActivityListener> activity = new android.os.RemoteCallbackList<>();
+    public boolean isDefaultNetworkActive() { return true; }
+    public void registerNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) { use(Binder.getCallingUid()); activity.register(l); }
+    public void unregisterNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) { activity.unregister(l); }
+    void reportNetworkActive() {
+        for (int i = activity.beginBroadcast() - 1; i >= 0; i--)
+            try { activity.getBroadcastItem(i).onNetworkActive(); } catch (RemoteException | RuntimeException e) { D.log("broker: net: activity listener: " + e); }
+        activity.finishBroadcast();
+    }
     public android.net.ProxyInfo getGlobalProxy() { return null; }
     public android.net.ProxyInfo getProxyForNetwork(Network n) { return null; }
     public void reportNetworkConnectivity(Network n, boolean has) { Broker.who("connectivity.reportNetworkConnectivity"); }
