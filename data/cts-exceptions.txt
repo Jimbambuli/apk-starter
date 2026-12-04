@@ -49,9 +49,10 @@ android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltModeLinkTrainin
 android.usb.cts.UsbPortStatusApiTest#test_UsbApiForGetPlugState
 android.usb.cts.UsbPortStatusApiTest#test_UsbApiForDisplayPortAltMode
 
-[what the desktop's Vulkan driver has (VK_KHR_performance_query); features android.hardware.vulkan.* are not declared]
+[what the desktop's Vulkan driver has: VK_KHR_performance_query; KHR extensions beyond Android's dEQP lists, and no android.software.vulkan.deqp.level (no dEQP run is claimed); not all of the Android Baseline Profile 2021 (vpGetPhysicalDeviceProfileSupport, which part not checked)]
 android.graphics.cts.VulkanFeaturesTest#testVulkanBlockedExtensions
-android.graphics.cts.VulkanFeaturesTest#testVulkanHardwareFeatures
+android.graphics.cts.VulkanFeaturesTest#testVulkanExposedDeviceExtensions
+android.graphics.cts.VulkanFeaturesTest#testAndroidBaselineProfile2021Support
 
 [a system file only SELinux hides from apps on Android]
 android.graphics.fonts.SystemFontsTest#testFontsFallbackUnreadable
