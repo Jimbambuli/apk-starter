@@ -171,6 +171,8 @@ final class Works {
             return r.size() + " " + (r.isEmpty() ? "-" : r.get(0).topActivity.getShortClassName() + " " + (r.get(0).taskId == a.getTaskId()))
                     + ", app tasks " + t.size() + " " + (i == null ? "-" : i.topActivity.getShortClassName() + " " + (i.taskId == a.getTaskId()));
         });
+        // a PendingIntent's tag (LocationManager via AppOpsManager.toReceiverId)
+        check("pending tag", () -> android.app.PendingIntent.getBroadcast(a, 0, new android.content.Intent("org.wegc.TAG"), android.app.PendingIntent.FLAG_IMMUTABLE).getTag("p:"));
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

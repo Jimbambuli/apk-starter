@@ -878,6 +878,17 @@ final class Am {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             return r != null && r.key.type == ActivityManager.INTENT_SENDER_ACTIVITY;
         }
+        /** ActivityManagerService.getTagForIntentSenderLocked: the prefix, then the intent's action or short component (PendingIntent.getTag) */
+        public String getTagForIntentSender(android.content.IIntentSender sender, String prefix) {
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            if (r == null || r.key.intent == null) return null;
+            StringBuilder b = new StringBuilder(128);
+            if (prefix != null) b.append(prefix);
+            if (r.key.intent.getAction() != null) b.append(r.key.intent.getAction());
+            else if (r.key.intent.getComponent() != null) r.key.intent.getComponent().appendShortString(b);
+            else b.append("?");
+            return b.toString();
+        }
         public boolean isIntentSenderTargetedToPackage(android.content.IIntentSender sender) {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             if (r == null || r.key.allIntents == null) return false;
