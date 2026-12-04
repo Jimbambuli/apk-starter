@@ -79,6 +79,8 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
   # the app header in the desktop's style (W2b): icons of its icon theme (librsvg), its font's file (fontconfig), opened on use
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_look.so $R/broker/jni/look.c -ldl
+  # system features from the desktop's Vulkan devices and Wayland seats (HostHardware), opened at the broker's start
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$X/external/vulkan-headers/include -o $OUT/libwegc_hosthw.so $R/broker/jni/hosthw.c -ldl
   # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
   # codec layer of app processes (FFmpeg, VA-API) under AOSP's media stack (libwegc_stagefright); picture of MediaPlayer to
