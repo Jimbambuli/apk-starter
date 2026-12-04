@@ -2,7 +2,8 @@
 """Fake NetworkManager for the broker's system smoke test (sys.sh): its own bus (dbus-daemon, printed as "bus ADDRESS"),
 the NetworkManager objects ConnectivityService reads (manager, active connection, device, IP4Config, IP6Config) and
 PropertiesChanged on the manager when the state named in the control file changes: ethernet | wifi-metered | both
-(ethernet the primary connection, wifi-metered active beside it) | none.
+(ethernet the primary connection, wifi-metered active beside it) | none. Its devices (GetDevices, GetDeviceByIpIface) with
+type and state; wlan0 a Wi-Fi device (WifiService: its wireless properties, an access point "wegc-test").
 usage: nmfake.py CONTROLFILE"""
 import os, subprocess, sys
 from gi.repository import Gio, GLib
@@ -35,7 +36,7 @@ def st():
 
 def mgr_props():
     s = st()
-    return {'State': GLib.Variant('u', 70 if s else 20), 'Connectivity': GLib.Variant('u', 4 if s else 1),
+    return {'WirelessEnabled': GLib.Variant('b', True), 'State': GLib.Variant('u', 70 if s else 20), 'Connectivity': GLib.Variant('u', 4 if s else 1),
             'Metered': GLib.Variant('u', s['metered'] if s else 0), 'PrimaryConnection': GLib.Variant('o', s['ac'] if s else '/'),
             'PrimaryConnectionType': GLib.Variant('s', s['type'] if s else ''),
             'ActiveConnections': GLib.Variant('ao', [STATES[k]['ac'] for k in ACTIVE.get(cur[0], [])])}
@@ -49,8 +50,15 @@ def props(path, iface):
             return {'Type': GLib.Variant('s', s['type']), 'Devices': GLib.Variant('ao', [P + '/Devices/%d' % n]),
                     'Ip4Config': GLib.Variant('o', P + '/IP4Config/%d' % n), 'Ip6Config': GLib.Variant('o', P + '/IP6Config/%d' % n)}
         if path == P + '/Devices/%d' % n:
-            return {'Interface': GLib.Variant('s', s['iface']), 'IpInterface': GLib.Variant('s', s['iface']), 'Mtu': GLib.Variant('u', 1500),
-                    'Metered': GLib.Variant('u', s['metered'])}
+            on = any(STATES[k] is s for k in ACTIVE.get(cur[0], []))
+            d = {'Interface': GLib.Variant('s', s['iface']), 'IpInterface': GLib.Variant('s', s['iface']), 'Mtu': GLib.Variant('u', 1500),
+                 'Metered': GLib.Variant('u', s['metered']), 'State': GLib.Variant('u', 100 if on else 30),
+                 'DeviceType': GLib.Variant('u', 2 if s['type'] == '802-11-wireless' else 1)}
+            if s['type'] == '802-11-wireless':   # the wireless properties too (one dictionary for all interfaces of the object)
+                d.update({'HwAddress': GLib.Variant('s', '02:00:00:00:00:%02d' % n), 'Bitrate': GLib.Variant('u', 433300),
+                          'ActiveAccessPoint': GLib.Variant('o', AP if on else '/'), 'WirelessCapabilities': GLib.Variant('u', 1792),
+                          'AccessPoints': GLib.Variant('ao', [AP]), 'LastScan': GLib.Variant('x', 1000)})
+            return d
         if path == P + '/IP4Config/%d' % n:
             return {'AddressData': GLib.Variant('aa{sv}', [{'address': GLib.Variant('s', s['addr']), 'prefix': GLib.Variant('u', 24)}]),
                     'Gateway': GLib.Variant('s', s['gw']),
@@ -61,7 +69,12 @@ def props(path, iface):
                     'Gateway': GLib.Variant('s', 'fe80::1'),
                     'Nameservers': GLib.Variant('aay', [bytes([0x20, 0x01, 0x0d, 0xb8] + [0] * 11 + [0x53])]),
                     'Domains': GLib.Variant('as', []), 'Searches': GLib.Variant('as', [])}
+    if path == AP:
+        return {'Ssid': GLib.Variant('ay', b'wegc-test'), 'HwAddress': GLib.Variant('s', '02:00:00:00:01:01'), 'Strength': GLib.Variant('y', 80),
+                'Frequency': GLib.Variant('u', 5180), 'Flags': GLib.Variant('u', 1), 'WpaFlags': GLib.Variant('u', 0),
+                'RsnFlags': GLib.Variant('u', 0x188), 'LastSeen': GLib.Variant('i', 1000), 'Mode': GLib.Variant('u', 2), 'MaxBitrate': GLib.Variant('u', 866000)}
     return {}
+AP = P + '/AccessPoint/1'
 
 PROPS_XML = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.DBus.Properties">
 <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
@@ -78,8 +91,19 @@ def call(c, sender, path, iface, method, params, inv):
         inv.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', 'no such property')
 
 paths = [P] + [x for s in STATES.values() for x in (s['ac'], P + '/Devices/%d' % s['n'], P + '/IP4Config/%d' % s['n'], P + '/IP6Config/%d' % s['n'])]
-for path in paths:
+for path in paths + [AP]:
     conn.register_object(path, PROPS_XML, call, None, None)
+NM_XML = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.NetworkManager">
+<method name="GetDevices"><arg type="ao" direction="out"/></method>
+<method name="GetDeviceByIpIface"><arg type="s" direction="in"/><arg type="o" direction="out"/></method></interface></node>''').interfaces[0]
+def nm_call(c, sender, path, iface, method, params, inv):
+    if method == 'GetDevices':
+        return inv.return_value(GLib.Variant('(ao)', ([P + '/Devices/%d' % s['n'] for s in STATES.values()],)))
+    for s in STATES.values():
+        if s['iface'] == params.unpack()[0]:
+            return inv.return_value(GLib.Variant('(o)', (P + '/Devices/%d' % s['n'],)))
+    inv.return_dbus_error('org.freedesktop.NetworkManager.UnknownDevice', 'no device')
+conn.register_object(P, NM_XML, nm_call, None, None)
 
 def poll():
     try:

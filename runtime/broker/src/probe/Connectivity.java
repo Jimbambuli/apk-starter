@@ -36,8 +36,10 @@ import java.util.concurrent.TimeUnit;
  * a request whose network is replaced gets no LOST while a successor exists. Callbacks are Messages to the request's
  * Messenger as in callCallbackForRequest (bundle: NetworkRequest, Network, NetworkCapabilities, LinkProperties);
  * CONNECTIVITY_ACTION as LegacyTypeTracker, for the default network. The host's networks are followed while someone uses
- * them (an app's calls, requests or receivers, a job waiting for a network). Not modelled: per-uid blocking, VPN
- * ownership, PendingIntent requests, NetworkAgents.
+ * them (an app's calls, requests or receivers, a job waiting for a network). NetworkAgents of apps (registerNetworkAgent)
+ * only for test networks (TRANSPORT_TEST, MANAGE_TEST_NETWORKS: the shell's instrumentation, TestNetworks): a network
+ * beside the host's from the agent's CONNECTED to its DISCONNECTED or death, never the default one. Not modelled: per-uid
+ * blocking, VPN ownership, PendingIntent requests, network scores, agents of other transports (NETWORK_FACTORY).
  */
 final class Connectivity extends android.net.IConnectivityManager.Stub implements Broker.Receives, Broker.Died {
     static final int NONE = 0, LISTEN = 1, TRACK_DEFAULT = 2, REQUEST = 3, TRACK_SYSTEM_DEFAULT = 5;   // NetworkRequest.Type
@@ -49,17 +51,21 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     final java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger(1);
     final List<Req> reqs = new ArrayList<>();
     final HostNetwork host = new HostNetwork();
+    List<HostNetwork.State> hostStates = List.of();   // the last ones applied
+    final List<Agent> agents = new ArrayList<>();     // registered, until DISCONNECTED or death
     int nextNetId = 100;
     /** One network as the callers see it. */
     static final class Net {
         Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State host;
+        Net under;   // a VPN's underlying network
         int legacyType() {
-            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? ConnectivityManager.TYPE_WIFI
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? ConnectivityManager.TYPE_VPN : caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? ConnectivityManager.TYPE_WIFI
                     : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? ConnectivityManager.TYPE_MOBILE : ConnectivityManager.TYPE_ETHERNET;
         }
         NetworkInfo info() {
             int type = legacyType();
-            NetworkInfo i = new NetworkInfo(type, 0, type == ConnectivityManager.TYPE_WIFI ? "WIFI" : type == ConnectivityManager.TYPE_MOBILE ? "MOBILE" : "ETHERNET", "");
+            NetworkInfo i = new NetworkInfo(type, 0, type == ConnectivityManager.TYPE_WIFI ? "WIFI" : type == ConnectivityManager.TYPE_MOBILE ? "MOBILE"
+                    : type == ConnectivityManager.TYPE_VPN ? "VPN" : "ETHERNET", "");
             i.setIsAvailable(true);
             i.setRoaming(false);
             i.setDetailedState(NetworkInfo.DetailedState.CONNECTED, null, null);
@@ -73,7 +79,8 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         Network net; NetworkCapabilities caps; LinkProperties lp; HostNetwork.State host;
         boolean is(Network n) { return n != null && n.equals(net); }
         Net get(Network n) { for (Net x : all) if (x.net.equals(n)) return x; return null; }
-        NetworkInfo info() { return def == null ? null : def.info(); }
+        /** getActiveNetworkInfo: behind a VPN its underlying network's (ConnectivityService.getUnfilteredActiveNetworkState). */
+        NetworkInfo info() { return def == null ? null : def.under != null ? def.under.info() : def.info(); }
         /** LegacyTypeTracker: the default network if it is of the type, else the first of the type. */
         Net ofType(int type) {
             if (def != null && def.legacyType() == type) return def;
@@ -110,7 +117,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             D.log("broker: net: no users");
             host.stop();
             started = false;
-            synchronized (this) { cur = new Snap(); }
+            synchronized (this) { cur = new Snap(); publish(cur); }
             BroadcastQueue.unsticky(ConnectivityManager.CONNECTIVITY_ACTION);
         }
     }
@@ -122,9 +129,26 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     Snap state() { enforceAccess(); use(Binder.getCallingUid()); return cur; }
     /** For the broker's own modules, for the calling app. */
     HostNetwork.State host() { use(Binder.getCallingUid()); return cur.host; }
+    /** WifiManager's network: the one on its device's interface (WifiHost), else the first Wi-Fi network. */
     Network wifiNetwork() {
         use(Binder.getCallingUid());
-        for (Net x : cur.all) if ("wifi".equals(x.host.transport)) return x.net;
+        Net w = wifi(cur);
+        return w == null ? null : w.net;
+    }
+    static Net wifi(Snap s) {
+        Wifi f = (Wifi) Broker.SERVICES.get("wifi");
+        String dev = f == null ? null : f.host.iface;
+        Net first = null;
+        for (Net x : s.all) if (x.host != null && "wifi".equals(x.host.transport)) {
+            if (x.host.iface.equals(dev)) return x;
+            if (first == null) first = x;
+        }
+        return first;
+    }
+    /** The host state of the network on an interface (null: none), for the Wi-Fi of a device. */
+    HostNetwork.State state(String iface) {
+        use(Binder.getCallingUid());
+        for (Net x : cur.all) if (x.host != null && x.host.iface.equals(iface)) return x.host;
         return null;
     }
 
@@ -143,7 +167,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         for (HostNetwork.State s : states) {
             Net x = new Net();
             x.host = s;
-            for (Net o : cur.all) if (s.same(o.host)) x.net = o.net;
+            for (Net o : cur.all) if (o.host != null && s.same(o.host)) x.net = o.net;
             if (x.net == null) x.net = new Network(nextNetId++);
             NetworkCapabilities.Builder b = new NetworkCapabilities.Builder();
             b.addTransportType(s.transport.equals("wifi") ? NetworkCapabilities.TRANSPORT_WIFI : s.transport.equals("cellular") ? NetworkCapabilities.TRANSPORT_CELLULAR
@@ -177,15 +201,59 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             n.all.add(x);
             if (s.dflt && n.def == null) n.def = x;
         }
+        // a VPN (applyUnderlyingCapabilities): over the first network that is no VPN and reaches the internet, the
+        // default one if it is that, else the next by route metric; its transports too, metered if that one is
+        for (Net x : n.all) {
+            if (!x.host.transport.equals("vpn")) continue;
+            for (Net u : n.all) if (x.under == null && !u.host.transport.equals("vpn") && u.host.internet) x.under = u;
+            NetworkCapabilities.Builder b = new NetworkCapabilities.Builder(x.caps);
+            if (x.under != null) {
+                for (int t : x.under.caps.getTransportTypes()) b.addTransportType(t);
+                if (!x.under.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) b.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+                b.setUnderlyingNetworks(List.of(x.under.net));
+            }
+            b.setTransportInfo(new android.net.VpnTransportInfo(android.net.VpnManager.TYPE_VPN_PLATFORM, null));   // the system's, no app's VpnService
+            x.caps = b.build();
+        }
+        hostStates = states;
+        for (Agent a : agents) if (a.connected) {   // a copy: the snapshots are compared
+            Net x = new Net();
+            x.net = a.network; x.caps = a.caps; x.lp = a.lp;
+            n.all.add(x);
+        }
         if (n.def != null) { n.net = n.def.net; n.caps = n.def.caps; n.lp = n.def.lp; n.host = n.def.host; }
+        publish(n);
         return n;
     }
 
+    /** The networks for the netd client in the app processes (libwegc_netd, as netd knows them from ConnectivityService):
+     *  WEGC_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole. */
+    static void publish(Snap n) {
+        StringBuilder b = new StringBuilder();
+        for (Net x : n.all) {
+            int i;
+            try { i = android.system.Os.if_nametoindex(x.lp.getInterfaceName()); } catch (Throwable e) { i = 0; }
+            if (i < 0) i = 0;   // 0: not an interface of this namespace (a test's fake NetworkManager): no binding, the host's resolver
+            b.append(x.net.getNetId()).append(' ').append(i);
+            for (InetAddress d : x.lp.getDnsServers()) b.append(' ').append(d.getHostAddress());
+            b.append('\n');
+        }
+        java.io.File dir = new java.io.File(System.getenv("WEGC_RUN"), "net"), t = new java.io.File(dir, "networks.new");
+        try {
+            dir.mkdirs();
+            java.nio.file.Files.write(t.toPath(), b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.move(t.toPath(), new java.io.File(dir, "networks").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.io.IOException e) { D.log("broker: net: networks for apps: " + e); }
+    }
+
     /** The capabilities for a caller (createWithLocationInfoSanitizedIfNecessaryWhenParceled): its view of the Wi-Fi info. */
-    static NetworkCapabilities capsFor(NetworkCapabilities c, int uid, String pkg, boolean includeLocation) {
-        NetworkCapabilities n = new NetworkCapabilities(c);
-        android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? Wifi.transportInfo(uid) : null;
+    static NetworkCapabilities capsFor(Net x, int uid, String pkg, boolean includeLocation) {
+        NetworkCapabilities c = x.caps, n = new NetworkCapabilities(c);
+        android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && x.host != null && x.host.transport.equals("wifi") ? Wifi.transportInfo(uid, x.host.iface) : null;
         if (i != null) n.setTransportInfo(Wifi.redacted(i, uid, pkg, includeLocation));
+        if (uid >= android.os.Process.FIRST_APPLICATION_UID) n.setUnderlyingNetworks(null);   // only for NETWORK_SETTINGS (system)
         return n;
     }
 
@@ -259,7 +327,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         Bundle b = new Bundle();
         b.putParcelable(NetworkRequest.class.getSimpleName(), q.r);
         if (n != null) b.putParcelable(Network.class.getSimpleName(), n);
-        if ((all || what == ConnectivityManager.CALLBACK_CAP_CHANGED) && x != null) b.putParcelable(NetworkCapabilities.class.getSimpleName(), capsFor(x.caps, q.uid, q.pkg, q.location));
+        if ((all || what == ConnectivityManager.CALLBACK_CAP_CHANGED) && x != null) b.putParcelable(NetworkCapabilities.class.getSimpleName(), capsFor(x, q.uid, q.pkg, q.location));
         if ((all || what == ConnectivityManager.CALLBACK_IP_CHANGED) && x != null) b.putParcelable(LinkProperties.class.getSimpleName(), new LinkProperties(x.lp));
         Message msg = Message.obtain();
         msg.what = what; msg.setData(b);
@@ -290,9 +358,9 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     public LinkProperties getActiveLinkProperties() { Snap s = state(); return s.lp == null ? null : new LinkProperties(s.lp); }
     public LinkProperties getLinkPropertiesForType(int type) { Net x = state().ofType(type); return x == null ? null : new LinkProperties(x.lp); }
     public LinkProperties getLinkProperties(Network n) { Net x = state().get(n); return x == null ? null : new LinkProperties(x.lp); }
-    public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { Net x = state().get(n); return x == null ? null : capsFor(x.caps, Binder.getCallingUid(), pkg, false); }
+    public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { Net x = state().get(n); return x == null ? null : capsFor(x, Binder.getCallingUid(), pkg, false); }
     public NetworkCapabilities[] getDefaultNetworkCapabilitiesForUser(int user, String pkg, String tag) {
-        Snap s = state(); return s.caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(s.caps, Binder.getCallingUid(), pkg, false)};
+        Snap s = state(); return s.caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(s.def, Binder.getCallingUid(), pkg, false)};
     }
     /** As ConnectivityService (NetworkPolicyManager.isNetworkMetered): no network counts as metered. */
     public boolean isActiveNetworkMetered() { Snap s = state(); return s.caps == null || !s.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED); }
@@ -336,6 +404,98 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     public NetworkRequest listenForNetwork(NetworkCapabilities nc, Messenger m, android.os.IBinder b, int flags, String pkg, String tag, int declared) {
         return register(nc, -1, LISTEN, m, 0, pkg, flags);   // ConnectivityManager.TYPE_NONE (hidden)
     }
+    /** ConnectivityService.startOrGetTestNetworkService: MANAGE_TEST_NETWORKS first, then the service (its interfaces
+     *  only in the CTS setup, TestNetworks). */
+    public IBinder startOrGetTestNetworkService() {
+        TestNetworks.enforce();
+        synchronized (this) { if (testNetworks == null) testNetworks = new TestNetworks(); return testNetworks; }
+    }
+    TestNetworks testNetworks;
+
+    /** ConnectivityService.registerNetworkAgent for a test network (TRANSPORT_TEST needs MANAGE_TEST_NETWORKS; any other
+     *  transport NETWORK_FACTORY, which no app gets here): a netId now, the network with the agent's CONNECTED. */
+    public android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable registerNetworkAgent(android.net.INetworkAgent na, NetworkInfo ni, LinkProperties lp,
+            NetworkCapabilities nc, android.net.NetworkScore score, android.net.connectivity.android.net.LocalNetworkConfig local, android.net.NetworkAgentConfig cfg, int provider) {
+        if (!nc.hasTransport(NetworkCapabilities.TRANSPORT_TEST) || nc.getTransportTypes().length != 1)
+            throw new SecurityException("uid " + Binder.getCallingUid() + " does not have android.permission.NETWORK_FACTORY (only test networks here)");
+        TestNetworks.enforce();
+        int uid = Binder.getCallingUid();
+        use(uid);
+        Agent a = new Agent(na, uid);
+        try { na.asBinder().linkToDeath(a, 0); } catch (RemoteException e) { throw new IllegalStateException("agent died"); }
+        synchronized (this) {
+            a.network = new Network(nextNetId++);
+            a.lp = new LinkProperties(lp);
+            a.caps = a.mix(nc);
+            agents.add(a);
+        }
+        D.log("broker: net: agent " + a.network + " of uid " + uid + " on " + lp.getInterfaceName());
+        android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable r = new android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable();
+        r.network = a.network; r.registry = a;
+        try { na.onRegistered(); } catch (RemoteException e) { }
+        if (ni != null && ni.getDetailedState() == NetworkInfo.DetailedState.CONNECTED) a.sendNetworkInfo(ni);
+        return r;
+    }
+    /** The rematch after an agent's change (the host's networks as they were). */
+    void rematch() { synchronized (this) { update(hostStates); } }
+
+    /** One agent (NetworkAgentInfo): the registry it reports to. Its callbacks are oneway. */
+    final class Agent extends android.net.INetworkAgentRegistry.Stub implements IBinder.DeathRecipient {
+        final android.net.INetworkAgent na; final int uid;
+        Network network; NetworkCapabilities caps; LinkProperties lp; boolean connected, gone;
+        Agent(android.net.INetworkAgent na, int uid) { this.na = na; this.uid = uid; }
+        /** ConnectivityService.mixInCapabilities: a network without INTERNET needs no validation (NetworkMonitor), so it is
+         *  validated at once; it is not suspended and in the foreground. */
+        NetworkCapabilities mix(NetworkCapabilities nc) {
+            NetworkCapabilities c = new NetworkCapabilities(nc);
+            if (!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) c.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            c.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+            c.addCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND);
+            return c;
+        }
+        public void sendNetworkCapabilities(NetworkCapabilities nc) {
+            synchronized (Connectivity.this) { if (gone) return; caps = mix(nc); }
+            if (connected) rematch();
+        }
+        public void sendLinkProperties(LinkProperties l) {
+            synchronized (Connectivity.this) { if (gone) return; lp = new LinkProperties(l); }
+            if (connected) rematch();
+        }
+        public void sendNetworkInfo(NetworkInfo i) {
+            NetworkInfo.DetailedState st = i.getDetailedState();
+            if (st == NetworkInfo.DetailedState.CONNECTED && !connected && !gone) {
+                connected = true;
+                rematch();
+                try { na.onNetworkCreated(); } catch (RemoteException e) { }
+            } else if (st == NetworkInfo.DetailedState.DISCONNECTED) disconnect();
+        }
+        /** ConnectivityService.disconnectAndDestroyNetwork: gone for its requests, then the agent is told. */
+        void disconnect() {
+            synchronized (Connectivity.this) { if (gone) return; gone = true; agents.remove(this); }
+            na.asBinder().unlinkToDeath(this, 0);
+            if (connected) rematch();
+            D.log("broker: net: agent " + network + " gone");
+            try { na.onDisconnected(); na.onNetworkDestroyed(); } catch (RemoteException e) { }
+        }
+        public void binderDied() { disconnect(); }
+        public void sendLocalNetworkConfig(android.net.LocalNetworkConfig c) { }   // javac: the interface as compiled
+        public void sendLocalNetworkConfig(android.net.connectivity.android.net.LocalNetworkConfig c) { }   // at run time (jarjar)
+        public void sendScore(android.net.NetworkScore s) { }
+        public void sendExplicitlySelected(boolean e, boolean p) { }
+        public void sendSocketKeepaliveEvent(int slot, int reason) { }
+        public void sendUnderlyingNetworks(List<Network> n) { }
+        public void sendEpsQosSessionAvailable(int id, android.net.QosSession s, android.telephony.data.EpsBearerQosSessionAttributes a) { }
+        public void sendNrQosSessionAvailable(int id, android.net.QosSession s, android.telephony.data.NrQosSessionAttributes a) { }
+        public void sendQosSessionLost(int id, android.net.QosSession s) { }
+        public void sendQosCallbackError(int id, int type) { }
+        public void sendTeardownDelayMs(int ms) { }
+        public void sendLingerDuration(int ms) { }
+        public void sendAddDscpPolicy(android.net.DscpPolicy p) { }
+        public void sendRemoveDscpPolicy(int id) { }
+        public void sendRemoveAllDscpPolicies() { }
+        public void sendUnregisterAfterReplacement(int ms) { disconnect(); }
+    }
+
     public synchronized void releaseNetworkRequest(NetworkRequest r) {
         reqs.removeIf(q -> { boolean m = q.r.equals(r) && q.uid == Binder.getCallingUid(); if (m && q.timeout != null) q.timeout.cancel(false); return m; });
     }

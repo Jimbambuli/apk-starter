@@ -137,15 +137,40 @@ final class Am {
     }
 
     static void configurationChanged() { configurationChanged(false); }
+
+    /** An app's own configuration changed (WegcPackageConfigs: its languages, its grammatical gender): its processes get
+     *  theirs, as ATMS's PackageConfigurationUpdater.commit does (WindowProcessController.applyAppSpecificConfig). */
+    static void packageConfigurationChanged(String pkg) {
+        int n = 0;
+        for (Start s : new ArrayList<>(ATTACHED.values())) {
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null || s.pkg == null || !s.pkg.name.equals(pkg)) continue;
+            ClientTransaction ct = new ClientTransaction(t);
+            Configuration c = config(pkg);
+            ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(c, android.content.Context.DEVICE_ID_DEFAULT));
+            try { t.scheduleTransaction(ct); n++; } catch (RemoteException e) { }   // gone: its death is handled elsewhere
+        }
+        D.log("broker: configuration of " + pkg + " to " + n + " processes");
+    }
+    /** the configuration of pkg's processes: the global one with the app's own (WegcPackageConfigs) */
+    static Configuration config(String pkg) {
+        Configuration c = config();
+        com.android.server.wm.WegcPackageConfigs.apply(pkg, c);
+        return c;
+    }
     /** ... with assets: a new assets sequence first (ATMS.updateAssetConfiguration: CONFIG_ASSETS_PATHS). */
     static void configurationChanged(boolean assets) {
         if (assets) assetsSeq++;
         Configuration c = config();
         java.util.List<IApplicationThread> all;
         synchronized (PROCS) { all = new ArrayList<>(PROCS.values()); }
+        Map<IApplicationThread, String> pkgs = new java.util.HashMap<>();
+        for (Start s : ATTACHED.values()) { IApplicationThread t = s.pkg == null ? null : PROCS.get(s.proc); if (t != null) pkgs.put(t, s.pkg.name); }
         for (IApplicationThread t : all) {
             ClientTransaction ct = new ClientTransaction(t);
-            ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(c, android.content.Context.DEVICE_ID_DEFAULT));
+            Configuration pc = new Configuration(c);
+            com.android.server.wm.WegcPackageConfigs.apply(pkgs.get(t), pc);
+            ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(pc, android.content.Context.DEVICE_ID_DEFAULT));
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
         }
         D.log("broker: configuration to " + all.size() + " processes: uiMode 0x" + Integer.toHexString(c.uiMode) + " fontScale " + c.fontScale);
@@ -171,6 +196,7 @@ final class Am {
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
         c.setLocales(desktopLocales());
+        c.setGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);   // the system's (ATMS: mergedFinalSystemGrammaticalGender): none set
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         return c;
@@ -392,7 +418,7 @@ final class Am {
                 if (s.codePkg != null) new File(Zygote.dir(s.zygote.uid) + "/iso/" + uid + ".sock").delete();   // connected: no one else
                 PENDING.remove(seq);
                 D.log("broker: process " + s.pkg.name + " attached " + D.ms(s.t0) + " ms after startActivity");
-                Configuration cfg = config();
+                Configuration cfg = config(s.pkg.name);
                 // as AMS.attachApplicationLocked: the providers of this process are installed by bindApplication
                 java.util.List<android.content.pm.ProviderInfo> providers = s.appInfo != null ? new ArrayList<>() : pm.providersFor(s.pkg, s.proc);
                 android.content.pm.ApplicationInfo app = s.appInfo != null ? s.appInfo : pm.getApplicationInfo(s.pkg.name, PackageManager.GET_SHARED_LIBRARY_FILES, 0);
@@ -710,6 +736,8 @@ final class Am {
             return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
         }
         public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** the first frame's times for the start record (AppStartInfoTracker.addTimestampToStart): none is kept */
+        public void reportStartInfoViewTimestamps(long renderThreadDrawStartTimeNs, long framePresentedTimeNs) {}
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
         /** ProcessList.getProcessesInErrorState: a crashing process ends at once here and none is "not responding": null. */
         public java.util.List<ActivityManager.ProcessErrorStateInfo> getProcessesInErrorState() { return null; }
@@ -1034,7 +1062,7 @@ final class Am {
         ClientTransaction t = new ClientTransaction(thread);
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
         // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
-        Configuration over = WlFocus.display != null ? taskConfig(hostSize(s)) : new Configuration(), proc = config();
+        Configuration over = WlFocus.display != null ? taskConfig(hostSize(s)) : new Configuration(), proc = config(s.pkg.name);
         if (s.ai != null && s.ai.applicationInfo != null && s.appInfo == null) s.ai.applicationInfo.overlayPaths = Pm.overlayPaths(s.pkg);   // the overlays now (ATMS.updateActivityApplicationInfo)
         proc.updateFrom(over);
         t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
@@ -1535,6 +1563,9 @@ final class Am {
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { UsageLog.event(s, false); s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
+        /** Activity.recreate: the app relaunches it itself, activityRelaunched ends it (ActivityRecord.startRelaunching:
+         *  only the window manager's count of relaunches in flight, which has no counterpart here) */
+        public void activityLocalRelaunch(IBinder token) { report("activityLocalRelaunch", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
