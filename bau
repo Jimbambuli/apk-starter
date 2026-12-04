@@ -86,6 +86,16 @@ if [ $ARCH = x86_64 ]; then
   cp $R/run.sh $TREE/; cp $R/data/{graphics_classes.txt,bus.conf,drive.py,ndk-exceptions.txt,ndk-arm64-exceptions.txt,jni-exceptions.txt,service-exceptions.txt} $TREE/data/
 fi
 for c in $COMPONENTS; do echo "$c ${KEY[$c]}"; done > $TREE/components.txt
+# what the tree is built from, as system properties every process gets (apk-starter: WEGC_BUILD_PROPS; probe.D): the
+# runtime's commit (WEGC_RUNTIME_COMMIT, else git), the revision of AOSP's art (the repo manifest in the aosp key), Digitalis
+# (its BUILD-INFO)
+if [ $ARCH = x86_64 ]; then
+  RC=${WEGC_RUNTIME_COMMIT:-$([ -e $R/.git ] && git -C $R rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}
+  ART=$(grep -oP '<project [^>]*path="art" revision="\K[0-9a-f]{12}' $STORE/aosp-$ARCH/${KEY[aosp]}/.keytext || echo unknown)
+  bi() { awk -v p=$1 '$1 == p {print substr($2, 1, 12)}' $TREE/digitalis/BUILD-INFO; }
+  printf 'ro.wegc.build.runtime=%s\nro.wegc.build.art=%s\nro.wegc.build.digitalis=%s\nro.wegc.build.binary_translation=%s\n' \
+    $RC $ART $(bi digitalis) $(bi frameworks/libs/binary_translation) > $TREE/data/build.prop
+fi
 echo "tree     $TREE"
 
 if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
