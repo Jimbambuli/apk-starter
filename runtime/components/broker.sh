@@ -111,12 +111,12 @@ build() {
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
     -o $OUT/libwegc_camsvc.so $R/broker/jni/camera_svc.c $W/camera_metadata.o -l:libpipewire-0.3.so.0 -lpthread
   cc -O2 -shared -fPIC -Wall -Wno-unused-parameter -I$JDK/include -I$JDK/include/linux $CI -I$PW_INC/pipewire-0.3 -I$PW_INC/spa-0.2 -D_GNU_SOURCE \
-    $(pkg-config --cflags libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c \
+    $(pkg-config --cflags libavcodec libswscale) -o $OUT/libwegc_camera.so $R/broker/jni/camera_jni.c $R/broker/jni/screencast.c \
     -l:libpipewire-0.3.so.0 $(pkg-config --libs libavcodec libswscale libavutil) -lpthread
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,audio_params.h,audio_ports.h,camera.h,camera_svc.c,camera_jni.c} $X/external/sonic/sonic.{c,h} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,audio_params.h,audio_ports.h,camera.h,camera_svc.c,camera_jni.c,screencast.c} $X/external/sonic/sonic.{c,h} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp $R/aosp/vendor/weg-c/media/include/wegc_codec.h $FS/jni/; cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do
@@ -164,6 +164,12 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/cdex $(find $W/ccls -name '*.class')
   $AAPT2 link --manifest $R/broker/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
   (cd $W/cdex && $JDK/bin/jar -u -M -f $W/camtest.apk classes.dex)
+  # screen capture test app (org.wegc.casttest): public SDK only
+  mkdir -p $W/castcls $W/castdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/castcls $(find $R/broker/casttest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/castdex $(find $W/castcls -name '*.class')
+  $AAPT2 link --manifest $R/broker/casttest/AndroidManifest.xml -I $S/android.jar -o $W/casttest.apk
+  (cd $W/castdex && $JDK/bin/jar -u -M -f $W/casttest.apk classes.dex)
   # TextureView/SurfaceTexture test app (org.wegc.textest): public SDK only
   mkdir -p $W/tcls $W/tdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/tcls $(find $R/broker/textest/src -name '*.java')
@@ -299,7 +305,7 @@ build() {
     [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
     $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
   done
-  for a in hello prov systest mediatest camtest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 files files2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest casttest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 files files2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
@@ -334,9 +340,9 @@ build() {
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
-  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
+  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/casttest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/cast.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   cp -r $R/broker/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
   weg $W > /dev/null

@@ -32,7 +32,8 @@ if [ "$3" != in ]; then
   ok 'SYS multinet dns wifi 203.0.113.2 ethernet 203.0.113.1$' "each network's DNS server (Network.getAllByName)"
   ok 'SYS multinet default peer 192.0.2.10$' "an unbound socket over the default network"
   ok 'SYS multinet socket wifi peer 198.51.100.20$' "Network.getSocketFactory/bindSocket: over the Wi-Fi network"
-  ok 'SYS multinet rebind .*EPERM' "binding a bound socket again needs CAP_NET_RAW (refused)"
+  ok 'SYS multinet rebind allowed peer 192.0.2.10$' "an unconnected socket bound to another network again: over that one (Network.bindSocket allows it, as on Android)"
+  ok 'SYS multinet loopback from wifi true$' "a socket of the Wi-Fi network reaches 127.0.0.1 (Android: the local table before the networks' rules)"
   ok 'SYS multinet connection wifi peer 198.51.100.20$' "Network.openConnection: lookup and connection on the Wi-Fi network"
   ok 'SYS multinet process bound true ' "bindProcessToNetwork"
   ok 'SYS multinet process wifi peer 198.51.100.20 lookup 203.0.113.2$' "the process's sockets and lookups on the Wi-Fi network"
@@ -41,6 +42,7 @@ if [ "$3" != in ]; then
   ok 'SYS multinet nsd all \[wegc-far@101\] resolved \[/198.51.100.1\]:7000 ethernet \[\] wifi \[wegc-far@101\]' "NsdManager: a device in the Wi-Fi network, found on all networks and on that one"
   ok 'SYS multinet wifi dhcp 198.51.100.20 info 198.51.100.20 ssid .* transport WifiInfo ethernet null$' "WifiManager: the Wi-Fi network's addresses and WifiInfo, though ethernet is the default network"
   ok 'SYS multinet testnet denied .*MANAGE_TEST_NETWORKS' "TestNetworkManager: refused to an app (SecurityException)"
+  ok 'SYS multinet wifi saved 0 enable false vpn com.android.vpndialogs/.ConfirmDialog$' "an app (target Q+): no saved networks, no radio switch; VpnService.prepare asks for consent"
   grep FAIL $O/summary.txt
   exit $r
 fi
