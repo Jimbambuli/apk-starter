@@ -30,9 +30,15 @@ final class SystemServices {
     }
     private static final android.os.Handler MAIN;
     static {
+        System.loadLibrary("android_servers");   // the natives of these services (SystemServer.run): jni/servers_jni.c
         android.os.HandlerThread t = new android.os.HandlerThread("system_server");
         t.start();
         MAIN = t.getThreadHandler();
+    }
+    /** a service SystemServer makes itself (not a SystemService), with the natives and LocalServices of the others */
+    static IBinder binder(java.util.function.Supplier<IBinder> make) {
+        local();
+        return make.get();
     }
     private static IBinder startHere(java.util.function.Supplier<SystemService> make, String name) {
         local();   // before the constructor: it takes them from LocalServices

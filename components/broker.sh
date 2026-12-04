@@ -63,6 +63,8 @@ build() {
   cc -O2 -Wall -shared -fPIC -o $OUT/libwegcprio.so $R/broker/jni/wegcprio.c $R/broker/jni/prio.c $R/broker/jni/wegcpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (wegcpath.c)
   cc -O2 -Wall -shared -fPIC -I$JDK/include -I$JDK/include/linux -o $OUT/libdrmframework_jni.so $R/broker/jni/drm_jni.c   # DrmManagerClient: a device without DRM plug-ins
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libframework-connectivity-tiramisu-jni.so $R/broker/jni/connectivity_jni.c
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libandroid_servers.so $R/broker/jni/servers_jni.c   # natives of the services.jar services in the broker
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libvintf_jni.so $R/broker/jni/vintf_jni.c   # VintfRuntimeInfo: the running kernel
   # sound of app processes: AudioSystem and the entry points (audio_sys.c); on first use AudioTrack/AudioRecord (PulseAudio
   # protocol: PipeWire), MediaPlayer (with FFmpeg)
   mkdir -p $W/inc; ln -s $PULSE_INC/pulse $W/inc/pulse
