@@ -10,6 +10,8 @@ public interface ITelephonyRegistry extends android.os.IInterface {
     void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) throws android.os.RemoteException;
     void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) throws android.os.RemoteException;
     void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) throws android.os.RemoteException;
+    void addSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg, String feature) throws android.os.RemoteException;
+    void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements ITelephonyRegistry {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }

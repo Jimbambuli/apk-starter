@@ -321,8 +321,9 @@ final class Instrument {
         public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) {
             executeShellCommandWithStderr(c, sink, source, null);
         }
-        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops on the device). */
-        private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops", "input", "input");
+        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops, device_config on the device). */
+        private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops", "input", "input",
+                "device_config", "device_config");
         /**
          * UiAutomationConnection.executeShellCommandWithStderr: the shell runs the command (split at white space, as
          * Runtime.exec) in the background, its output goes into the pipes, which close at its end. Here the shell's
@@ -379,14 +380,20 @@ final class Instrument {
         }
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }
 
-        /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync) and AOSP's `content`
+        /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync), toolbox getprop and AOSP's `content`
          *  command (frameworks/base/cmds/content: delete, update, insert, query with --uri, --where, --bind NAME:TYPE:VALUE,
          *  --projection A:B, --sort),
          *  run as the shell (uid 2000) in its sandbox, which has the shared storage as on Android. */
-        static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content");
+        static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content", "getprop");
         static void program(String prog, java.util.List<String> a, java.io.InputStream in, java.io.PrintStream out) throws Exception {
             switch (prog) {
                 case "sync": return;   // writes are on the disk's page cache already, as after fsync for the next reader
+                case "getprop": {   // toolbox getprop NAME [DEFAULT]: the value, else DEFAULT (empty); the list of all is not here
+                    if (a.isEmpty() || a.get(0).startsWith("-")) throw new IllegalArgumentException("only NAME [DEFAULT] is supported here");
+                    if (a.size() > 2) throw new IllegalArgumentException("Max 2 arguments (see \"getprop --help\")");
+                    out.println(android.os.SystemProperties.get(a.get(0), a.size() == 2 ? a.get(1) : ""));
+                    return;
+                }
                 case "mkdir": {
                     boolean p = a.remove("-p");
                     for (String d : a) {
