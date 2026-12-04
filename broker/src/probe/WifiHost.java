@@ -84,8 +84,68 @@ final class WifiHost {
         int caps = num(all(device, WIFI), "WirelessCapabilities");
         return (caps & CAP_FREQ_VALID) != 0 && (caps & cap) != 0;
     }
+    /** The radio switch; also for the shell while no app uses Wi-Fi (its own connection then). */
     void setEnabled(boolean on) {
-        try { bus.set(NM, NMP, NM, "WirelessEnabled", "b", on); } catch (Dbus.Error e) { D.log("broker: wifi: WirelessEnabled: " + e.getMessage()); }
+        Dbus b = bus, own = null;
+        try {
+            if (b == null) b = own = Dbus.system();
+            b.set(NM, NMP, NM, "WirelessEnabled", "b", on);
+        } catch (Dbus.Error e) { D.log("broker: wifi: WirelessEnabled: " + e.getMessage()); }
+        finally { if (own != null) own.close(); }
+    }
+
+    /** The saved Wi-Fi networks (WifiConfigManager's): NetworkManager's saved Wi-Fi connections. networkId: the number of
+     *  the connection's object (Settings/N), as WifiInfo.getNetworkId of a connected one; no secrets (GetSettings has none). */
+    List<android.net.wifi.WifiConfiguration> saved() {
+        List<android.net.wifi.WifiConfiguration> l = new ArrayList<>();
+        Dbus bus = this.bus;
+        if (bus == null) return l;
+        String current = current();
+        try {
+            for (Object p : (List<?>) bus.call(NM, NMP + "/Settings", NM + ".Settings", "ListConnections", "")[0]) {
+                Map<?, ?> s = (Map<?, ?>) bus.call(NM, (String) p, NM + ".Settings.Connection", "GetSettings", "")[0];
+                Map<?, ?> c = (Map<?, ?>) s.get("connection"), w = (Map<?, ?>) s.get("802-11-wireless"), sec = (Map<?, ?>) s.get("802-11-wireless-security");
+                if (c == null || !"802-11-wireless".equals(c.get("type")) || w == null || !(w.get("ssid") instanceof byte[])) continue;
+                android.net.wifi.WifiConfiguration f = new android.net.wifi.WifiConfiguration();
+                f.networkId = networkId((String) p);
+                f.SSID = WifiSsid.fromBytes((byte[]) w.get("ssid")).toString();   // quoted if UTF-8, else hex
+                f.setSecurityParams(securityType(sec == null ? null : (String) sec.get("key-mgmt")));
+                f.status = p.equals(current) ? android.net.wifi.WifiConfiguration.Status.CURRENT : android.net.wifi.WifiConfiguration.Status.ENABLED;
+                l.add(f);
+            }
+        } catch (Dbus.Error | RuntimeException e) { D.log("broker: wifi: saved networks: " + e); }
+        return l;
+    }
+    static int networkId(String settingsPath) {
+        try { return Integer.parseInt(settingsPath.substring(settingsPath.lastIndexOf('/') + 1)); } catch (RuntimeException e) { return -1; }
+    }
+    /** NetworkManager's key-mgmt -> WifiConfiguration.SECURITY_TYPE_* */
+    static int securityType(String km) {
+        if (km == null) return android.net.wifi.WifiConfiguration.SECURITY_TYPE_OPEN;
+        switch (km) {
+            case "none": return android.net.wifi.WifiConfiguration.SECURITY_TYPE_WEP;   // static WEP keys
+            case "owe": return android.net.wifi.WifiConfiguration.SECURITY_TYPE_OWE;
+            case "sae": return android.net.wifi.WifiConfiguration.SECURITY_TYPE_SAE;
+            case "wpa-eap": case "ieee8021x": return android.net.wifi.WifiConfiguration.SECURITY_TYPE_EAP;
+            case "wpa-eap-suite-b-192": return android.net.wifi.WifiConfiguration.SECURITY_TYPE_EAP_WPA3_ENTERPRISE_192_BIT;
+            default: return android.net.wifi.WifiConfiguration.SECURITY_TYPE_PSK;   // wpa-psk
+        }
+    }
+    /** The saved connection the device has active, or null. */
+    String current() {
+        Dbus bus = this.bus;
+        Object ac = all(device, DEV).get("ActiveConnection");
+        if (bus == null || !(ac instanceof String) || ac.equals("/")) return null;
+        try { return (String) bus.get(NM, (String) ac, NM + ".Connection.Active", "Connection"); } catch (Dbus.Error e) { return null; }
+    }
+    /** ClientModeImpl.connect: NetworkManager activates the saved connection on the device; null or the error. */
+    String activate(int networkId) {
+        Dbus bus = this.bus;
+        if (bus == null || device == null) return "no Wi-Fi device";
+        try {
+            bus.call(NM, NMP, NM, "ActivateConnection", "ooo", NMP + "/Settings/" + networkId, device, "/");
+            return null;
+        } catch (Dbus.Error e) { return e.getMessage(); }
     }
     void requestScan() {
         Dbus.EXEC.execute(() -> {   // polkit may refuse; the result comes as LastScan
@@ -138,7 +198,11 @@ final class WifiHost {
         info.setTxLinkSpeedMbps(bitrate);
         info.setCurrentSecurityType(securityType(ap));
         if (state >= NM_DEVICE_STATE_IP_CONFIG) {
-            info.setNetworkId(0);   // the one network known here is the active connection
+            String c = null;   // the saved network of the connection (saved())
+            Object ac = dev.get("ActiveConnection");
+            if (ac instanceof String && !ac.equals("/") && bus != null)
+                try { c = (String) bus.get(NM, (String) ac, NM + ".Connection.Active", "Connection"); } catch (Dbus.Error e) { }
+            info.setNetworkId(c == null ? -1 : networkId(c));
             HostNetwork.State s = ifc == null ? null : Connectivity.service().state(ifc);
             if (s != null && "wifi".equals(s.transport)) {
                 info.setMeteredHint(s.metered);

@@ -41,6 +41,7 @@ if [ "$3" != in ]; then
   ok 'SYS multinet nsd all \[wegc-far@101\] resolved \[/198.51.100.1\]:7000 ethernet \[\] wifi \[wegc-far@101\]' "NsdManager: a device in the Wi-Fi network, found on all networks and on that one"
   ok 'SYS multinet wifi dhcp 198.51.100.20 info 198.51.100.20 ssid .* transport WifiInfo ethernet null$' "WifiManager: the Wi-Fi network's addresses and WifiInfo, though ethernet is the default network"
   ok 'SYS multinet testnet denied .*MANAGE_TEST_NETWORKS' "TestNetworkManager: refused to an app (SecurityException)"
+  ok 'SYS multinet wifi saved 0 enable false vpn com.android.vpndialogs/.ConfirmDialog$' "an app (target Q+): no saved networks, no radio switch; VpnService.prepare asks for consent"
   grep FAIL $O/summary.txt
   exit $r
 fi

@@ -355,6 +355,8 @@ public class Main extends Activity {
                 + " transport " + wi.getClass().getSimpleName() + " ethernet " + cm.getNetworkCapabilities(e).getTransportInfo());
         // test networks are for the shell's instrumentation only (MANAGE_TEST_NETWORKS)
         try { c.getSystemService("test_network"); log("multinet testnet allowed"); } catch (SecurityException se) { log("multinet testnet denied " + se.getMessage()); }
+        // an app targeting Q or later: no saved networks, no radio switch (as AOSP); VpnService.prepare: the confirmation intent (no VPN)
+        log("multinet wifi saved " + wm.getConfiguredNetworks().size() + " enable " + wm.setWifiEnabled(false) + " vpn " + android.net.VpnService.prepare(c).getComponent().flattenToShortString());
     }
     static String v4(int a) { return (a & 255) + "." + (a >> 8 & 255) + "." + (a >> 16 & 255) + "." + (a >>> 24); }
     /** The services _wegctest._tcp found within 4 s (on one network, or on all), each "name@netId", the first resolved. */

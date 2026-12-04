@@ -334,6 +334,11 @@ final class Instrument {
             trusted();
             java.util.List<String> a = new java.util.ArrayList<>();
             for (java.util.StringTokenizer t = new java.util.StringTokenizer(c); t.hasMoreTokens(); ) a.add(t.nextToken());
+            if (a.size() == 3 && a.get(0).equals("svc") && a.get(1).equals("wifi") && (a.get(2).equals("enable") || a.get(2).equals("disable"))) {
+                String on = a.get(2) + "d";   // AOSP's svc script: `svc wifi enable|disable` is `cmd wifi set-wifi-enabled enabled|disabled`
+                a.clear();
+                a.addAll(java.util.List.of("cmd", "wifi", "set-wifi-enabled", on));
+            }
             String prog = a.isEmpty() ? "" : a.remove(0);
             D.log("shell: command " + c);
             if (FILE_PROGRAMS.contains(prog)) {
