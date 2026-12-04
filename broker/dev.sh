@@ -196,6 +196,18 @@ IN
   chk $D/app.log 'DEV result 7 -1' "REQUEST_ROLE of the holder: OK"; chk $D/app.log 'tel role = true true org.wegc.dev' "... the role is held"; chk $D/app.log 'tel write = content://sms/1' "... it may write"
   chk $D/app.log 'tel inbox = 1 \+41790000002 geschrieben org.wegc.dev; $' "... and stores what it sends itself"; chk $D/app.log 'tel delivered = \+41790000009 zugestellt content://sms/' "SMS_DELIVER"
   no $D/broker.log 'FATAL' "no failure"
+  # a second SMS app (org.wegc.dev3 holds the role: SmsRoleBehavior's fallback takes the first qualifying package, Role's ArrayMap
+  # orders them by the name's hash): not the default one; the user makes it the default (PermissionController), in a window
+  D=$O/teldef2; mkdir -p $D; mkfifo $D.ctl
+  python3 -I $G/devfake.py $D.bus mm < $D.ctl > $D.log 2>&1 & FP=$!; exec 9> $D.ctl; sleep 1
+  WEGC_SYSTEM_BUS=unix:path=$D.bus WEGC_SYSAPPS=1 WEGC_EXTRA="$B/dev3.apk org.wegc.dev3 10172" WEGC_AM_URL=telrole,telwrite,telsend,5000,telinbox,telaskrole,12000,telrole,telwrite WEGC_HWUI_RENDERER=skiagl \
+    bash $G/gui.sh $T $D $B/dev.apk org.wegc.dev 10170 "$TEL $P.READ_SMS=granted" "waitlog:done telinbox" wait:3 \
+    app:com.android.permissioncontroller shot:role "click:Devtest" wait:1 "click:Set as default" app:org.wegc.dev "waitlog:DEV result 7 -1" "waitlog:done telwrite[\s\S]*done telwrite" > $D.txt 2>&1
+  kill $FP; exec 9>&-
+  chk $D/app.log 'tel role = true false org.wegc.dev3' "a second SMS app: the other one holds the role"; chk $D/app.log 'tel write = (null|content://sms/inbox/0)' "... written only by the default SMS app"
+  chk $D/app.log 'answer eins result -1' "... sent"; chk $D/app.log 'tel inbox = 2 \+41791234567 Grüezi € org.wegc.dev; ' "... and stored for an app that is not the default one"
+  chk $D/app.log 'DEV result 7 -1' "REQUEST_ROLE: the user agrees"; chk $D/app.log 'tel role = true true org.wegc.dev$' "... the role is held"; chk $D/app.log 'tel write = content://sms/[0-9]' "... it may write"
+  no $D/broker.log 'FATAL' "no failure"
 }
 
 telnosim() {
