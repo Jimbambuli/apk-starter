@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -263,7 +263,8 @@ if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`a
   chk "the header's buttons described with the app's name (AppHeaderViewHolder.populateA11yStrings)" "grep -q 'header=.*Minimize Window test' $R && grep -q 'header=.*Close Window test' $R && grep -qE 'header=.*(Maximize|Restore) Window test' $R && ! grep -q 'header=.*%1' $R"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
-SPI=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/libexec/at-spi2/at-spi-bus-launcher 2>/dev/null | head -1)
+SPI=${WIN_ATSPI_LAUNCHER:-}   # (env: a launcher outside the system's paths, with at-spi2-registryd next to it)
+[ -n "$SPI" ] || SPI=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/libexec/at-spi2/at-spi-bus-launcher 2>/dev/null | head -1)
 if [ "$WIN_ATSPI" != 0 ] && [ -z "$SPI" ]; then echo "info atspi not checked: no at-spi-bus-launcher on this machine" >> $O/summary.txt
 elif [ "$WIN_ATSPI" != 0 ]; then   # AT-SPI (W13 b): an assistive technology on the test's own AT-SPI bus (atspidrive.py, libatspi)
   S=atspi; G=$O/gui-$S; L=$G/app.log
@@ -274,7 +275,23 @@ elif [ "$WIN_ATSPI" != 0 ]; then   # AT-SPI (W13 b): an assistive technology on 
   chk "an assistive technology listens: accessibility on" "grep -q 'atspi: an assistive technology listens' $G/broker.log"
   chk "the app on the AT-SPI desktop (Socket.Embed), its frame, the nodes by name" "grep -q 'app=Window test' $R && grep -q 'toolkit=Android role application' $R && grep -q 'frames=Window test/frame' $R && grep -q 'names=.*dialog' $R"
   chk "a node: role, actions, extents in the window, its click reaches the view" "grep -qE 'found=dialog role .*button' $R && grep -q 'actions=.*click' $R && grep -qE 'extents=[0-9]+,[0-9]+ [1-9][0-9]*x[1-9]' $R && grep -q 'click=True' $R && grep -q 'WINT click dialog' $L"
+  chk "a text node's Text (as Orca reads it): text, count, word/sentence/character at an offset, a part" "grep -q 'text=Hello world. Second sentence.' $R && grep -q 'textcount=29' $R && grep -q \"word='world. ' 6-13 sentence='Second sentence.' 13-29 char='e'\" $R && grep -q \"part='world'\" $R"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_STYLUS" != 0 ]; then   # stylus (W15): tablet-v2 tools of the stylus test compositor (broker/tablet; WIN_WLR_ROOT: wlroots' headers)
+  S=stylus; G=$O/gui-$S; L=$G/app.log
+  if ! TC=$(WEGC_WLR_ROOT=$WIN_WLR_ROOT bash $T/broker/tablet/build.sh $O/tablet 2> $O/tablet-build.log | tail -1) || [ ! -x "$TC" ]; then
+    echo "info stylus not checked: no stylus test compositor ($TC)" >> $O/summary.txt
+  else
+    printf '%s\n' 'for i in $(seq 100); do grep -q "WINT resume Main" $2 && break; sleep 0.1; done; F=$1/run/tablet.in' \
+      'for c in "in 200 300" "move 210 300" "move 210 300 0.5 30 0" down "move 220 310 0.7 30 0" "button 1" up "button 0" out "ein 200 300" "move 200 300 0.3 0 0" down up out; do echo "$c" > $F; sleep 0.3; done' > $O/stylus.sh
+    WEGC_COMPOSITOR=tablet WEGC_TABLET_COMP=$TC WEGC_GUI_DRIVE="bash $O/stylus.sh" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" > $O/gui-$S.txt 2>&1
+    chk "the stylus test compositor runs, the window maps" "grep -q 'comp: toplevel mapped' $G/kwin.log && grep -q 'TIME first_frame' $L"
+    chk "in range without contact: hover enter and move, tool stylus, source touchscreen|stylus, the stylus device" "grep -q 'stylus ACTION_HOVER_ENTER tool stylus source 0x5002 device wayland-tablet-tool' $L && grep -q 'stylus ACTION_HOVER_MOVE tool stylus' $L"
+    chk "contact: down with pressure, tilt and orientation (TouchInputMapper), move with the stylus button, up" "grep -qE 'stylus ACTION_DOWN tool stylus .* pressure 0.50 tilt 0.52 orientation -1.57 buttons 0' $L && grep -qE 'stylus ACTION_MOVE tool stylus .* pressure 0.70 .* buttons 32 at' $L && grep -q 'stylus ACTION_UP tool stylus' $L"
+    chk "out of range: hover exit; the eraser as its own tool with its own axes and buttons" "grep -q 'stylus ACTION_HOVER_EXIT tool stylus' $L && grep -qE 'stylus ACTION_DOWN tool eraser .* pressure 0.30 tilt 0.00 orientation [-0-9.]+ buttons 0' $L && grep -q 'stylus ACTION_UP tool eraser' $L"
+    chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  fi
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
   S=$C; G=$O/gui-$C; L=$G/app.log

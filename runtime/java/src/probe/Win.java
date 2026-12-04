@@ -141,6 +141,7 @@ public final class Win {
     // ---- called from wlwin.c on the main thread ----
     static void onPointer(int id, int type, float x, float y, int arg, long tNs) { WindowLayer.pointer(id, type, x, y, arg, tNs); }
     static void onTouch(int id, int type, int finger, float x, float y, long tNs) { WindowLayer.touchscreen(id, type, finger, x, y, tNs); }
+    static void onStylus(int id, int type, float x, float y, float a, float b, long tNs) { WindowLayer.stylus(id, type, x, y, a, b, tNs); }
     static long keyNs; // arrival of the last key press
     static void onKey(int evdev, int state, long tNs) {
         int kc = evdev < MAP.length ? MAP[evdev] : 0;

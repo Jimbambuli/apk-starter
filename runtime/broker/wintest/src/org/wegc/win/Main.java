@@ -130,7 +130,7 @@ public class Main extends Activity {
         return "night " + ((c.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) + " fontScale " + c.fontScale;
     }
     void content() {
-        setContentView(column(GROUND,
+        View root = column(GROUND,
                 block(0xffaa0000, "dialog", this::dialog), block(0xff00aa00, "popup", this::popup),
                 block(0xff0000aa, "asks", () -> start(Asks.class)), block(0xff00aaaa, "floats", () -> start(Floats.class)),
                 block(0xffaa00aa, "over", () -> start(Over.class)),
@@ -138,7 +138,24 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0))));
+                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0)), text());
+        root.setOnTouchListener((v, e) -> pen(e)); root.setOnHoverListener((v, e) -> pen(e));   // a stylus beside the blocks (W15)
+        setContentView(root);
+    }
+    /** A stylus's events as the app sees them: action, tool, source, pressure, tilt, orientation, buttons, place. */
+    boolean pen(android.view.MotionEvent e) {
+        int tool = e.getToolType(0);
+        if (tool != android.view.MotionEvent.TOOL_TYPE_STYLUS && tool != android.view.MotionEvent.TOOL_TYPE_ERASER) return false;
+        log(String.format(java.util.Locale.ROOT, "stylus %s tool %s source 0x%x device %s pressure %.2f tilt %.2f orientation %.2f buttons %d at %.0f,%.0f",
+                android.view.MotionEvent.actionToString(e.getActionMasked()), tool == android.view.MotionEvent.TOOL_TYPE_ERASER ? "eraser" : "stylus", e.getSource(),
+                e.getDevice() != null ? e.getDevice().getName() : "none", e.getPressure(), e.getAxisValue(android.view.MotionEvent.AXIS_TILT), e.getOrientation(), e.getButtonState(), e.getX(), e.getY()));
+        return true;
+    }
+    View text() {   // a text for an assistive technology's reading (W13 b, AT-SPI Text), last in the column
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText("Hello world. Second sentence.");
+        t.setTextSize(9);
+        return t;
     }
     View capture() {   // pointer capture (W8): a click asks for it, the right button gives it back
         View v = block(0xff336699, "capture", () -> { });
