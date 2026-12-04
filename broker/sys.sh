@@ -61,8 +61,8 @@ PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > 
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
 ${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
 for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
-# network changes through the fake NetworkManager: ethernet -> wifi (metered) -> no network -> ethernet
-[ "$SYS_NM" != host ] && for s in wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
+# network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet
+[ "$SYS_NM" != host ] && for s in both wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
 kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
@@ -87,7 +87,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net https https://[^ ]* -> 200 ' $O/app.log \
   && grep -q 'SYS net callback onAvailable' $O/app.log \
   && grep -q 'SYS net callback onCapabilitiesChanged wifi=true ethernet=false internet=true validated=true notMetered=false' $O/app.log \
-  && grep -q 'SYS net callback onLost' $O/app.log \
+  && grep -q 'SYS net callback onLost' $O/app.log && [ "$SYS_NM" = host -o "$(grep -c 'SYS net callback onLost' $O/app.log)" = 1 ] \
+  && { [ "$SYS_NM" = host ] || grep -q 'SYS net listen onAvailable .* wifi=true .* all=2' $O/app.log && grep -q 'SYS net listen onLost .* all=1' $O/app.log; } \
   && grep -q 'SYS net dnsresolver raw rcode 0 answer true [1-9]' $O/app.log \
   && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log \
   && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _wegctest._tcp' $O/app.log \

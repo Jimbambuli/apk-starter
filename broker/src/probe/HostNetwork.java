@@ -6,34 +6,37 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The host's network as the broker sees it (the network-agent side of ConnectivityService): NetworkManager on the system
- * bus (in Flatpak: --system-talk-name=org.freedesktop.NetworkManager), else the kernel's (Netlink): the default route's
- * interface, its addresses (getifaddrs) and kind (/sys/class/net), the resolver of /etc/resolv.conf; a default route counts
- * as validated (no connectivity check, as NetworkManager's UNKNOWN). Netlink's route, address and link groups tell of changes.
- * After a change the whole state is read again and handed to the listener.
+ * The host's networks as the broker sees them (the network-agent side of ConnectivityService): every interface with an
+ * address is a network of its own, as each NetworkAgent is on a device. From NetworkManager on the system bus (in Flatpak:
+ * --system-talk-name=org.freedesktop.NetworkManager): its active connections, the default network its primary connection;
+ * else from the kernel (Netlink): the interfaces that are up with an address other than link-local (getifaddrs), their kind
+ * (/sys/class/net) and default routes, the default network the one of the default route with the lowest metric, which also
+ * gets the resolver of /etc/resolv.conf (the kernel has no per-interface DNS). A network with a default route counts as
+ * having internet and as validated (no connectivity check, as NetworkManager's UNKNOWN). Netlink's route, address and link
+ * groups tell of changes. After a change the whole state is read again and handed to the listener.
  */
 final class HostNetwork {
-    /** One snapshot. transport: "wifi", "ethernet", "cellular", "bluetooth", "vpn" (null: no network). */
+    /** One network. transport: "wifi", "ethernet", "cellular", "bluetooth", "vpn". path: its identity (NetworkManager's
+     *  active connection, or "netlink IFACE"); dflt: the default network. */
     static final class State {
         String transport, path, iface, gateway4, gateway6;
-        boolean internet, validated, portal, metered;
+        boolean internet, validated, portal, metered, dflt;
         int mtu;
         final List<String[]> addrs = new ArrayList<>();   // {address, prefix}
         final List<String> dns = new ArrayList<>(), domains = new ArrayList<>();
         boolean same(State o) { return o != null && String.valueOf(transport).equals(String.valueOf(o.transport)) && String.valueOf(path).equals(String.valueOf(o.path)); }
         @Override public String toString() {
-            if (transport == null) return "none";
             StringBuilder a = new StringBuilder();
             for (String[] x : addrs) a.append(x[0]).append('/').append(x[1]).append(' ');
-            return transport + " " + iface + " internet=" + internet + " validated=" + validated + " portal=" + portal + " metered=" + metered
-                    + " addrs=" + a.toString().trim() + " gw=" + gateway4 + "," + gateway6 + " dns=" + dns + " mtu=" + mtu;
+            return transport + " " + iface + (dflt ? " default" : "") + " internet=" + internet + " validated=" + validated + " portal=" + portal
+                    + " metered=" + metered + " addrs=" + a.toString().trim() + " gw=" + gateway4 + "," + gateway6 + " dns=" + dns + " mtu=" + mtu;
         }
     }
-    interface Listener { void changed(State s); }
+    interface Listener { void changed(List<State> nets); }
 
     static final String NM = "org.freedesktop.NetworkManager", NMP = "/org/freedesktop/NetworkManager";
     boolean netlink;   // NetworkManager not reachable: the kernel's
-    volatile State state = new State();
+    volatile List<State> nets = List.of();
 
     static String gdbus(String... a) {
         List<String> cmd = new ArrayList<>(List.of("gdbus", "call"));
@@ -64,8 +67,8 @@ final class HostNetwork {
     static int num(Object v) { return v instanceof Number ? ((Number) v).intValue() : -1; }
     static String str(Object v) { return v instanceof String && !((String) v).isEmpty() ? (String) v : null; }
 
-    State read() {
-        State s = new State();
+    List<State> read() {
+        List<State> r = new ArrayList<>();
         Map<String, Object> nm;
         try {
             if (bus == null) bus = Dbus.system();
@@ -73,48 +76,69 @@ final class HostNetwork {
         } catch (Dbus.Error e) { netlink = true; return readKernel(); }
         netlink = false;
         try {
-            int st = num(nm.get("State")), conn = num(nm.get("Connectivity")), met = num(nm.get("Metered"));
-            String primary = str(nm.get("PrimaryConnection")), type = str(nm.get("PrimaryConnectionType"));
-            if (primary == null || primary.equals("/") || st < 50) return s;   // NM_STATE_CONNECTED_LOCAL = 50
-            s.path = primary;
-            s.transport = type == null ? "ethernet" : type.equals("802-11-wireless") ? "wifi" : type.equals("gsm") || type.equals("cdma") ? "cellular"
-                    : type.equals("bluetooth") ? "bluetooth" : type.equals("vpn") || type.equals("wireguard") ? "vpn" : "ethernet";
-            s.internet = st >= 60;                                           // CONNECTED_SITE / CONNECTED_GLOBAL
-            // NM_CONNECTIVITY_FULL; UNKNOWN (checking disabled) with CONNECTED_GLOBAL counts as validated
-            s.validated = conn == 4 || (conn == 0 && st == 70);
-            s.portal = conn == 2;
-            s.metered = met == 1 || met == 3;                                // NM_METERED_YES / GUESS_YES
-            Map<String, Object> ac = bus.getAll(NM, primary, NM + ".Connection.Active");
-            List<Object> devs = list(ac.get("Devices"));
-            if (!devs.isEmpty()) {
-                Map<String, Object> dev = bus.getAll(NM, (String) devs.get(0), NM + ".Device");
-                s.iface = str(dev.get("IpInterface"));
-                if (s.iface == null) s.iface = str(dev.get("Interface"));
-                s.mtu = num(dev.get("Mtu"));
-            }
-            for (String v : new String[] {"4", "6"}) {
-                String cp = str(ac.get("Ip" + v + "Config"));
-                if (cp == null || cp.equals("/")) continue;
-                Map<String, Object> ip = bus.getAll(NM, cp, NM + ".IP" + v + "Config");
-                for (Map<String, Object> a : maps(ip.get("AddressData"))) s.addrs.add(new String[] {(String) a.get("address"), String.valueOf(a.get("prefix"))});
-                String gw = str(ip.get("Gateway"));
-                if (v.equals("4")) {
-                    s.gateway4 = gw;
-                    for (Map<String, Object> a : maps(ip.get("NameserverData"))) s.dns.add((String) a.get("address"));
-                } else {   // Nameservers aay (16 bytes each)
-                    s.gateway6 = gw;
-                    for (Object a : list(ip.get("Nameservers"))) s.dns.add(java.net.InetAddress.getByAddress((byte[]) a).getHostAddress());
-                }
-                for (String k : new String[] {"Searches", "Domains"}) for (Object dom : list(ip.get(k))) if (!s.domains.contains(dom)) s.domains.add((String) dom);
+            int st = num(nm.get("State")), conn = num(nm.get("Connectivity"));
+            if (st < 50) return r;   // below NM_STATE_CONNECTED_LOCAL
+            String primary = str(nm.get("PrimaryConnection"));
+            List<Object> active = new ArrayList<>(list(nm.get("ActiveConnections")));
+            if (primary != null && !primary.equals("/") && !active.contains(primary)) active.add(0, primary);
+            for (Object ac : active) {
+                State s = readActive((String) ac, ac.equals(primary), st, conn, num(nm.get("Metered")));
+                if (s != null) r.add(s);
             }
         } catch (Dbus.Error | java.net.UnknownHostException e) { D.log("broker: net: " + e); }   // it changes just now: a signal follows
+        return r;
+    }
+    /** One active connection of NetworkManager as a network; null: not activated, loopback, or without an address. */
+    State readActive(String path, boolean primary, int st, int conn, int managerMetered) throws Dbus.Error, java.net.UnknownHostException {
+        Map<String, Object> ac = bus.getAll(NM, path, NM + ".Connection.Active");
+        int acState = num(ac.get("State"));
+        if (acState >= 0 && acState != 2) return null;   // NM_ACTIVE_CONNECTION_STATE_ACTIVATED
+        String type = str(ac.get("Type"));
+        State s = new State();
+        s.path = path; s.dflt = primary;
+        s.transport = type == null ? "ethernet" : type.equals("802-11-wireless") ? "wifi" : type.equals("gsm") || type.equals("cdma") ? "cellular"
+                : type.equals("bluetooth") ? "bluetooth" : type.equals("vpn") || type.equals("wireguard") || type.equals("tun") ? "vpn" : "ethernet";
+        int met = -1, dc = -1;
+        List<Object> devs = list(ac.get("Devices"));
+        if (!devs.isEmpty()) {
+            Map<String, Object> dev = bus.getAll(NM, (String) devs.get(0), NM + ".Device");
+            s.iface = str(dev.get("IpInterface"));
+            if (s.iface == null) s.iface = str(dev.get("Interface"));
+            s.mtu = num(dev.get("Mtu"));
+            met = num(dev.get("Metered"));
+            dc = Math.max(num(dev.get("Ip4Connectivity")), num(dev.get("Ip6Connectivity")));   // per device since NetworkManager 1.16
+        }
+        if (s.iface == null || s.iface.equals("lo") || "loopback".equals(type)) return null;
+        for (String v : new String[] {"4", "6"}) {
+            String cp = str(ac.get("Ip" + v + "Config"));
+            if (cp == null || cp.equals("/")) continue;
+            Map<String, Object> ip = bus.getAll(NM, cp, NM + ".IP" + v + "Config");
+            for (Map<String, Object> a : maps(ip.get("AddressData"))) s.addrs.add(new String[] {(String) a.get("address"), String.valueOf(a.get("prefix"))});
+            String gw = str(ip.get("Gateway"));
+            if (v.equals("4")) {
+                s.gateway4 = gw;
+                for (Map<String, Object> a : maps(ip.get("NameserverData"))) s.dns.add((String) a.get("address"));
+            } else {   // Nameservers aay (16 bytes each)
+                s.gateway6 = gw;
+                for (Object a : list(ip.get("Nameservers"))) s.dns.add(java.net.InetAddress.getByAddress((byte[]) a).getHostAddress());
+            }
+            for (String k : new String[] {"Searches", "Domains"}) for (Object dom : list(ip.get(k))) if (!s.domains.contains(dom)) s.domains.add((String) dom);
+        }
+        if (s.addrs.isEmpty()) return null;
+        if (met < 0 && primary) met = managerMetered;
+        s.metered = met == 1 || met == 3;                                    // NM_METERED_YES / GUESS_YES
+        // internet: a gateway while NetworkManager is CONNECTED_SITE or CONNECTED_GLOBAL. Validated: NM_CONNECTIVITY_FULL of the
+        // device (else of the host); UNKNOWN (checking disabled) with CONNECTED_GLOBAL counts as validated
+        s.internet = st >= 60 && (primary || s.gateway4 != null || s.gateway6 != null);
+        int c = dc > 0 && !primary ? dc : conn;
+        s.validated = s.internet && (c == 4 || (c <= 0 && st == 70));
+        s.portal = c == 2;
         return s;
     }
 
-    /** /proc/net/route, /proc/net/ipv6_route: {interface, gateway} of the default route with the lowest metric, or null. */
-    static String[] defaultRoute(boolean v6) {
-        String[] best = null;
-        long metric = Long.MAX_VALUE;
+    /** /proc/net/route, /proc/net/ipv6_route: interface -> {gateway, metric} of its default route with the lowest metric. */
+    static Map<String, String[]> defaultRoutes(boolean v6) {
+        Map<String, String[]> r = new java.util.HashMap<>();
         try {
             for (String l : java.nio.file.Files.readAllLines(java.nio.file.Path.of(v6 ? "/proc/net/ipv6_route" : "/proc/net/route"))) {
                 String[] f = l.trim().split("\\s+");
@@ -131,43 +155,72 @@ final class HostNetwork {
                     if (gw.equals("0.0.0.0")) gw = null;
                 }
                 if ((flags & 1) == 0 || (flags & 0x200) != 0 || iface.equals("lo")) continue;   // RTF_UP, not RTF_REJECT
-                if (m < metric) { metric = m; best = new String[] {iface, gw}; }
+                String[] old = r.get(iface);
+                if (old == null || m < Long.parseLong(old[1])) r.put(iface, new String[] {gw, String.valueOf(m)});
             }
-        } catch (Exception e) { return best; }
-        return best;
+        } catch (Exception e) { return r; }
+        return r;
     }
     static byte[] hex(String h) {
         byte[] b = new byte[h.length() / 2];
         for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16);
         return b;
     }
+    /** The interface with the lowest metric among the routes, or null. */
+    static String lowest(Map<String, String[]> routes) {
+        String best = null;
+        long m = Long.MAX_VALUE;
+        for (Map.Entry<String, String[]> e : routes.entrySet()) {
+            long x = Long.parseLong(e.getValue()[1]);
+            if (best == null || x < m || (x == m && e.getKey().compareTo(best) < 0)) { m = x; best = e.getKey(); }
+        }
+        return best;
+    }
 
-    State readKernel() {
-        State s = new State();
-        String[] r4 = defaultRoute(false), r6 = defaultRoute(true), r = r4 != null ? r4 : r6;
-        if (r == null) return s;
-        s.iface = r[0];
-        s.path = "netlink " + r[0];
-        java.io.File sys = new java.io.File("/sys/class/net", r[0]);
-        String devtype = "";
-        try { for (String l : java.nio.file.Files.readAllLines(new java.io.File(sys, "uevent").toPath())) if (l.startsWith("DEVTYPE=")) devtype = l.substring(8); }
-        catch (Exception e) {}
-        s.transport = new java.io.File(sys, "wireless").exists() || devtype.equals("wlan") ? "wifi" : devtype.equals("wwan") ? "cellular"
-                : devtype.equals("wireguard") || r[0].startsWith("tun") ? "vpn" : "ethernet";
-        s.internet = s.validated = true;
-        if (r4 != null && r4[0].equals(r[0])) s.gateway4 = r4[1];
-        if (r6 != null && r6[0].equals(r[0])) s.gateway6 = r6[1];
-        try {
-            java.net.NetworkInterface ni = java.net.NetworkInterface.getByName(r[0]);
-            if (ni != null) {
+    static List<State> readKernel() {
+        List<State> r = new ArrayList<>();
+        Map<String, String[]> r4 = defaultRoutes(false), r6 = defaultRoutes(true);
+        String def = lowest(r4);
+        if (def == null) def = lowest(r6);
+        java.util.Enumeration<java.net.NetworkInterface> all;
+        try { all = java.net.NetworkInterface.getNetworkInterfaces(); }
+        catch (java.net.SocketException e) { D.log("broker: net: " + e); return r; }
+        while (all != null && all.hasMoreElements()) {
+            java.net.NetworkInterface ni = all.nextElement();
+            State s = new State();
+            try {
+                if (!ni.isUp() || ni.isLoopback()) continue;
                 s.mtu = ni.getMTU();
-                for (java.net.InterfaceAddress a : ni.getInterfaceAddresses()) {
-                    String h = a.getAddress().getHostAddress();
-                    int pct = h.indexOf('%');
-                    s.addrs.add(new String[] {pct < 0 ? h : h.substring(0, pct), String.valueOf(a.getNetworkPrefixLength())});
-                }
+            } catch (java.net.SocketException e) { continue; }
+            boolean global = false;
+            for (java.net.InterfaceAddress a : ni.getInterfaceAddresses()) {
+                java.net.InetAddress x = a.getAddress();
+                global |= !x.isLinkLocalAddress();
+                String h = x.getHostAddress();
+                int pct = h.indexOf('%');
+                s.addrs.add(new String[] {pct < 0 ? h : h.substring(0, pct), String.valueOf(a.getNetworkPrefixLength())});
             }
-        } catch (java.net.SocketException e) { D.log("broker: net: " + e); }
+            if (!global) continue;
+            String name = ni.getName();
+            s.iface = name;
+            s.path = "netlink " + name;
+            java.io.File sys = new java.io.File("/sys/class/net", name);
+            String devtype = "";
+            try { for (String l : java.nio.file.Files.readAllLines(new java.io.File(sys, "uevent").toPath())) if (l.startsWith("DEVTYPE=")) devtype = l.substring(8); }
+            catch (Exception e) {}
+            s.transport = new java.io.File(sys, "wireless").exists() || devtype.equals("wlan") ? "wifi" : devtype.equals("wwan") ? "cellular"
+                    : devtype.equals("wireguard") || name.startsWith("tun") || name.startsWith("wg") ? "vpn" : "ethernet";
+            if (r4.containsKey(name)) s.gateway4 = r4.get(name)[0];
+            if (r6.containsKey(name)) s.gateway6 = r6.get(name)[0];
+            s.internet = s.validated = r4.containsKey(name) || r6.containsKey(name);
+            s.dflt = name.equals(def);
+            if (s.dflt) resolvConf(s);
+            r.add(s);
+        }
+        r.sort((a, b) -> a.dflt != b.dflt ? (a.dflt ? -1 : 1) : a.iface.compareTo(b.iface));
+        return r;
+    }
+    static void resolvConf(State s) {
         try {
             for (String l : java.nio.file.Files.readAllLines(java.nio.file.Path.of("/etc/resolv.conf"))) {
                 String[] f = l.trim().split("\\s+");
@@ -176,7 +229,6 @@ final class HostNetwork {
                     for (int i = 1; i < f.length; i++) if (!s.domains.contains(f[i])) s.domains.add(f[i]);
             }
         } catch (Exception e) {}
-        return s;
     }
 
     /** Changes of links, addresses and routes: a Netlink socket of the route groups; every message reads the state again. */
@@ -214,8 +266,8 @@ final class HostNetwork {
     /** First state now; then (until stop) every signal that changes it is handed to l. */
     synchronized void start(Listener l) {
         listener = l;
-        state = read();
-        D.log("broker: net host network (" + (netlink ? "netlink" : "NetworkManager") + "): " + state);
+        nets = read();
+        D.log("broker: net host networks (" + (netlink ? "netlink" : "NetworkManager") + "): " + nets);
         if (netlink) {
             if (bus != null) { bus.close(); bus = null; }
             watchKernel();
@@ -227,13 +279,13 @@ final class HostNetwork {
         }
     }
     private void check() {
-        State s;
+        List<State> s;
         Listener l;
         synchronized (this) {
             if (listener == null) return;
             s = read();
-            if (s.toString().equals(state.toString())) return;
-            state = s; l = listener;
+            if (s.toString().equals(nets.toString())) return;
+            nets = s; l = listener;
         }
         D.log("broker: net changed: " + s);
         l.changed(s);
