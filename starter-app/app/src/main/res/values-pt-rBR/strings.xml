@@ -15,6 +15,7 @@
     <string name="background_hint">Os aplicativos iniciam mais rápido; usa sempre um pouco mais de memória.</string>
     <string name="about">Sobre o APK Starter</string>
     <string name="about_text">Execute apps Android no desktop Linux.\nGPL-3.0-or-later. Este programa não oferece nenhuma garantia.</string>
+    <string name="about_versions">Versões\nApp inicializador: %1$s (%2$s)\nAmbiente de execução: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Obtenha apps com a Aurora Store ou abra um arquivo APK: eles iniciam como programas normais.</string>
     <string name="empty_drop">Ou solte um arquivo APK nesta janela, ou abra-o com o APK Starter no gerenciador de arquivos.</string>
     <string name="no_match">Nenhum aplicativo corresponde.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Permissões</string>
     <string name="no_permissions">Este app não solicita permissões.</string>
     <string name="change_permissions">Alterar no sistema…</string>
+    <string name="appearance">Aparência</string>
+    <string name="window_bar">Barra da janela</string>
+    <string name="bar_back">Com botão Voltar</string>
+    <string name="bar_system">Do sistema</string>
+    <string name="bar_nav">Do sistema + barra de navegação</string>
+    <string name="bar_next_start">Vale a partir da próxima vez que o APK Starter for iniciado.</string>
     <string name="android_version">Versão do Android</string>
     <string name="sdk_standard">Padrão</string>
     <string name="input">Entrada</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Configurar o Aurora Store?</string>
     <string name="setup_aurora_text">A Aurora Store é baixada do F-Droid, verificada com o certificado de assinatura da Aurora OSS e instalada.</string>
     <string name="setup_microg_q">Configurar o microG?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy e microG Companion são baixados do repositório do microG, verificados e instalados.</string>
+    <string name="setup_microg_text">GmsCore e microG Companion são baixados do repositório do microG, verificados e instalados.</string>
     <string name="set_up">Configurar</string>
     <string name="not_now">Agora não</string>
     <string name="status_enabled">Ativado</string>
@@ -96,4 +103,10 @@
     <string name="install">Instalar</string>
     <string name="update">Atualizar</string>
     <string name="an_app">Um app</string>
+    <string name="open">Abrir</string>
+    <string name="done">Concluído</string>
+    <string name="old_target_q">Instalar %1$s mesmo assim?</string>
+    <string name="old_target_text">Este app foi criado para uma versão antiga do Android. Ele pode não ser seguro ou não funcionar corretamente.</string>
+    <string name="install_anyway">Instalar mesmo assim</string>
+    <string name="only_32bit">%1$s é um app de 32 bits. O APK Starter executa apenas apps de 64 bits.</string>
 </resources>

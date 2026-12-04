@@ -15,6 +15,7 @@
     <string name="background_hint">Aplikace se spouštějí rychleji; trvale to vyžaduje o něco více paměti.</string>
     <string name="about">O aplikaci APK Starter</string>
     <string name="about_text">Spouštějte aplikace pro Android na linuxové ploše.\nGPL-3.0-or-later. Tento program je poskytován bez jakékoli záruky.</string>
+    <string name="about_versions">Verze\nSpouštěcí aplikace: %1$s (%2$s)\nBěhové prostředí: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Získejte aplikace přes Aurora Store nebo otevřete soubor APK, spouštějí se jako běžné programy.</string>
     <string name="empty_drop">Nebo přetáhněte soubor APK do tohoto okna, nebo jej otevřete pomocí APK Starter ve správci souborů.</string>
     <string name="no_match">Žádná aplikace neodpovídá.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Oprávnění</string>
     <string name="no_permissions">Tato aplikace nežádá žádná oprávnění.</string>
     <string name="change_permissions">Změnit v systému…</string>
+    <string name="appearance">Vzhled</string>
+    <string name="window_bar">Lišta okna</string>
+    <string name="bar_back">S tlačítkem Zpět</string>
+    <string name="bar_system">Ze systému</string>
+    <string name="bar_nav">Ze systému + navigační lišta</string>
+    <string name="bar_next_start">Projeví se při příštím spuštění APK Starter.</string>
     <string name="android_version">Verze systému Android</string>
     <string name="sdk_standard">Výchozí</string>
     <string name="input">Vstup</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Nastavit Aurora Store?</string>
     <string name="setup_aurora_text">Aurora Store se stáhne z F-Droid, zkontroluje se podpisovým certifikátem Aurora OSS a nainstaluje se.</string>
     <string name="setup_microg_q">Nastavit microG?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy a microG Companion se stáhnou z úložiště microG, zkontrolují se a nainstalují.</string>
+    <string name="setup_microg_text">GmsCore a microG Companion se stáhnou z úložiště microG, zkontrolují se a nainstalují.</string>
     <string name="set_up">Nastavit</string>
     <string name="not_now">Teď ne</string>
     <string name="status_enabled">Povoleno</string>
@@ -96,4 +103,10 @@
     <string name="install">Nainstalovat</string>
     <string name="update">Aktualizovat</string>
     <string name="an_app">Aplikace</string>
+    <string name="open">Otevřít</string>
+    <string name="done">Hotovo</string>
+    <string name="old_target_q">Přesto nainstalovat %1$s?</string>
+    <string name="old_target_text">Tato aplikace byla vytvořena pro starou verzi Androidu. Může být nebezpečná nebo nemusí fungovat správně.</string>
+    <string name="install_anyway">Přesto nainstalovat</string>
+    <string name="only_32bit">%1$s je 32bitová aplikace. APK Starter spouští pouze 64bitové aplikace.</string>
 </resources>

@@ -15,6 +15,7 @@
     <string name="background_hint">Apps starten schneller, braucht dauerhaft etwas mehr Arbeitsspeicher.</string>
     <string name="about">Über APK Starter</string>
     <string name="about_text">Android-Apps auf dem Linux-Desktop ausführen.\nGPL-3.0-or-later. Für dieses Programm besteht keinerlei Garantie.</string>
+    <string name="about_versions">Versionen\nStarter-App: %1$s (%2$s)\nLaufzeit: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Apps mit Aurora Store holen oder eine APK-Datei öffnen, sie starten wie normale Programme.</string>
     <string name="empty_drop">Oder eine APK-Datei in dieses Fenster ziehen oder sie im Dateimanager mit APK Starter öffnen.</string>
     <string name="no_match">Keine App passt.</string>
@@ -34,6 +35,12 @@
     <string name="permissions">Berechtigungen</string>
     <string name="no_permissions">Diese App verlangt keine Berechtigungen.</string>
     <string name="change_permissions">Im System ändern…</string>
+    <string name="appearance">Darstellung</string>
+    <string name="window_bar">Fensterleiste</string>
+    <string name="bar_back">Mit Zurück-Knopf</string>
+    <string name="bar_system">Vom System</string>
+    <string name="bar_nav">Vom System + Navigationsleiste</string>
+    <string name="bar_next_start">Gilt ab dem nächsten Start von APK Starter.</string>
     <string name="android_version">Android-Version</string>
     <string name="sdk_standard">Standard</string>
     <string name="input">Eingabe</string>
@@ -57,7 +64,7 @@
     <string name="setup_aurora_q">Aurora Store einrichten?</string>
     <string name="setup_aurora_text">Aurora Store wird von F-Droid heruntergeladen, mit dem Signaturzertifikat von Aurora OSS geprüft und installiert.</string>
     <string name="setup_microg_q">microG einrichten?</string>
-    <string name="setup_microg_text">GmsCore, GsfProxy und microG Companion werden aus dem microG-Repository heruntergeladen, geprüft und installiert.</string>
+    <string name="setup_microg_text">GmsCore und microG Companion werden aus dem microG-Repository heruntergeladen, geprüft und installiert.</string>
     <string name="set_up">Einrichten</string>
     <string name="not_now">Nicht jetzt</string>
     <string name="status_enabled">Aktiviert</string>
@@ -96,4 +103,10 @@
     <string name="install">Installieren</string>
     <string name="update">Aktualisieren</string>
     <string name="an_app">Eine App</string>
+    <string name="open">Öffnen</string>
+    <string name="done">Fertig</string>
+    <string name="old_target_q">%1$s trotzdem installieren?</string>
+    <string name="old_target_text">Diese App wurde für eine alte Android-Version gebaut. Sie kann unsicher sein oder nicht richtig funktionieren.</string>
+    <string name="install_anyway">Trotzdem installieren</string>
+    <string name="only_32bit">%1$s ist eine 32-Bit-App. APK Starter führt nur 64-Bit-Apps aus.</string>
 </resources>

@@ -1,4 +1,4 @@
-# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh; a desktop of scale 1.5; build host): its activity is relaunched
+# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh; a desktop of scale 1.5): its activity is relaunched
 # while its first work runs (the desktop's fractional scale comes with its window), from the third start on at once with
 # an app selected; the set-up of Aurora Store, begun before the relaunch, downloads and installs it after that; then Aurora
 # Store starts. env: WEGC_STARTER_APK. Results: $O/summary.txt

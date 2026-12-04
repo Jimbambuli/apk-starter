@@ -116,7 +116,7 @@ final class DetailPane {
         delete.setText(R.string.delete_data);
         delete.setOnClickListener(v -> deleteData(app));
         root.addView(delete, new LinearLayout.LayoutParams(-2, -2));
-        a.work.execute(() -> {
+        a.config.execute(() -> {
             AppSettings s = a.settings.get(app.pkg());
             if (s != null) {
                 a.ui.post(() -> {
@@ -138,7 +138,7 @@ final class DetailPane {
             entry.setOnClickListener(v -> {
                 entry.setEnabled(false);
                 a.message(a.getString(R.string.menu_updating));
-                a.work.execute(() -> {
+                a.config.execute(() -> {
                     Boolean now = a.settings.menu(app.pkg(), !s.menuEntry());
                     a.ui.post(() -> {
                         if (now == null) a.message(a.getString(R.string.menu_failed, app.label()));
@@ -148,6 +148,10 @@ final class DetailPane {
             });
             into.addView(entry, new LinearLayout.LayoutParams(-2, -2));
         }
+        section(R.string.appearance);   // as 0.9.5: the window bar, then the Android version
+        label(R.string.window_bar);
+        radio(new String[] {a.getString(R.string.bar_back), a.getString(R.string.bar_system), a.getString(R.string.bar_nav)},
+                AppSettings.BARS, s.bar() == null ? "back" : s.bar(), v -> save(app.pkg(), "bar", v));   // none chosen: the runtime's default, with Back
         label(R.string.android_version);
         String[] sdkValues = new String[AppSettings.SDK_CHOICES.length + 1];
         String[] sdkLabels = new String[sdkValues.length];
@@ -229,7 +233,7 @@ final class DetailPane {
     }
 
     private void save(String pkg, String key, String value) {
-        a.work.execute(() -> a.settings.put(pkg, key, value));
+        a.config.execute(() -> a.settings.put(pkg, key, value));
     }
 
     private void radio(String[] labels, String[] values, String current, java.util.function.Consumer<String> chosen) {
