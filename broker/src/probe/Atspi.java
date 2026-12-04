@@ -16,7 +16,7 @@ import java.util.*;
  * has one appears on the AT-SPI bus as an application (its own connection, Socket.Embed into the registry's desktop):
  * its windows as frames, below them the windows' nodes (AccessibilityNodeInfo through the window's connection, as
  * AbstractAccessibilityServiceConnection asks them), with name, role, states, extents and actions (Accessible,
- * Component, Action); focus changes go out as object:state-changed:focused. The desktop does not tell where a window
+ * Component, Action; Text for reading a node's text); focus changes go out as object:state-changed:focused. The desktop does not tell where a window
  * is (xdg-shell): extents are in window coordinates for every coordinate type, as GTK's on Wayland. All on the "dbus" thread.
  */
 final class Atspi {
@@ -34,7 +34,11 @@ final class Atspi {
             + m("GetMDIZOrder", "", "n") + m("GrabFocus", "", "b") + m("GetAlpha", "", "d")
             + "</interface><interface name='" + A + "Action'>" + Mpris.props("NActions i", "read") + m("GetDescription", "i", "s")
             + m("GetName", "i", "s") + m("GetLocalizedName", "i", "s") + m("GetKeyBinding", "i", "s") + m("GetActions", "", "a(sss)")
-            + m("DoAction", "i", "b") + "</interface></node>";
+            + m("DoAction", "i", "b") + "</interface><interface name='" + A + "Text'>" + Mpris.props("CharacterCount i CaretOffset i", "read")
+            + m("GetText", "ii", "s") + m("GetStringAtOffset", "iu", "sii") + m("GetCharacterAtOffset", "i", "i")
+            + m("GetAttributeValue", "is", "s") + m("GetAttributes", "i", "a{ss}ii") + m("GetAttributeRun", "ib", "a{ss}ii")
+            + m("GetDefaultAttributes", "", "a{ss}") + m("GetDefaultAttributeSet", "", "a{ss}") + m("GetNSelections", "", "i")
+            + m("GetSelection", "i", "ii") + "</interface></node>";
     static String m(String name, String in, String out) {
         StringBuilder b = new StringBuilder("<method name='" + name + "'>");
         for (String t : split(in)) b.append("<arg type='").append(t).append("' direction='in'/>");
@@ -189,7 +193,8 @@ final class Atspi {
         return nodeCall(window, n, itf, method, args);
     }
     static final Map<String, String[]> PROPS = Map.of(A + "Accessible", new String[] {"Name", "Description", "Parent", "ChildCount", "Locale", "AccessibleId", "HelpText"},
-            A + "Application", new String[] {"ToolkitName", "Version", "AtspiVersion", "Id"}, A + "Action", new String[] {"NActions"});
+            A + "Application", new String[] {"ToolkitName", "Version", "AtspiVersion", "Id"}, A + "Action", new String[] {"NActions"},
+            A + "Text", new String[] {"CharacterCount", "CaretOffset"});
 
     private Dbus.Var prop(String rel, String itf, String p) throws Exception {
         String nm, desc = "", acc = ""; Object[] parent; int count, actions = 0;
@@ -208,6 +213,10 @@ final class Atspi {
             int u = rel.indexOf('_'), window = Integer.parseInt(rel.substring(2, u));
             AccessibilityNodeInfo n = node(window, Long.parseUnsignedLong(rel.substring(u + 1), 16));
             if (n == null) return null;
+            if (itf.equals(A + "Text")) switch (p) {
+                case "CharacterCount": return new Dbus.Var("i", Text.of(n).count());
+                case "CaretOffset": return new Dbus.Var("i", Text.of(n).caret());
+            }
             nm = name(n); desc = n.getTooltipText() != null ? n.getTooltipText().toString() : ""; parent = parent(window, n); count = n.getChildCount();
             acc = n.getViewIdResourceName() != null ? n.getViewIdResourceName() : ""; actions = n.getActionList().size();
         }
@@ -263,6 +272,7 @@ final class Atspi {
     }
     private Object[] nodeCall(int window, AccessibilityNodeInfo n, String itf, String method, Object[] args) throws Exception {
         String self = "/n" + window + "_" + Long.toHexString(n.getSourceNodeId());
+        if (itf.equals(A + "Text")) return Text.of(n).call(method, args);
         switch (method) {
             case "GetChildAtIndex": { int i = ((Number) args[0]).intValue(); return new Object[] {"(so)", i >= 0 && i < n.getChildCount() ? ref("/n" + window + "_" + Long.toHexString(n.getChildId(i))) : new Object[] {"", NULL}}; }
             case "GetChildren": { List<Object> l = new ArrayList<>(); for (int i = 0; i < n.getChildCount(); i++) l.add(ref("/n" + window + "_" + Long.toHexString(n.getChildId(i)))); return new Object[] {"a(so)", l}; }
@@ -276,7 +286,11 @@ final class Atspi {
             case "GetRole": return new Object[] {"u", (long) role(n)};
             case "GetRoleName": case "GetLocalizedRoleName": return new Object[] {"s", roleName(role(n))};
             case "GetState": return new Object[] {"au", states(state(n))};
-            case "GetInterfaces": return new Object[] {"as", new ArrayList<>(List.of(A + "Accessible", A + "Component", A + "Action"))};
+            case "GetInterfaces": {
+                List<Object> l = new ArrayList<>(List.of(A + "Accessible", A + "Component", A + "Action"));
+                if (n.getText() != null) l.add(A + "Text");
+                return new Object[] {"as", l};
+            }
             case "GetActions": { List<Object> l = new ArrayList<>(); for (AccessibilityNodeInfo.AccessibilityAction a : n.getActionList()) l.add(new Object[] {actionName(a), label(a), ""}); return new Object[] {"a(sss)", l}; }
             case "GetName": case "GetLocalizedName": case "GetDescription": case "GetKeyBinding": {
                 List<AccessibilityNodeInfo.AccessibilityAction> l = n.getActionList(); int i = ((Number) args[0]).intValue();
@@ -376,6 +390,79 @@ final class Atspi {
     }
     static String label(AccessibilityNodeInfo.AccessibilityAction a) {
         return a.getLabel() != null ? a.getLabel().toString() : a.toString().replaceAll("^AccessibilityAction: (ACTION_)?| - .*$", "").replace('_', ' ');
+    }
+
+    // ---------------------------------------------------------------- Text: a node's text for reading
+    /**
+     * AT-SPI's Text of a node with text (AccessibilityNodeInfo.getText; GTK has it on labels and entries alike): offsets in
+     * characters (code points), caret and selection from getTextSelectionStart/End. Segments at an offset as ATK defines
+     * them (from the start of the segment to the start of the next): words by BreakIterator, starting at a letter or digit
+     * (AOSP's AccessibilityIterators.WordTextSegmentIterator), sentences by BreakIterator, lines and paragraphs at '\n'
+     * (the node carries no layout, so a wrapped line is not a line here). No attributes (Android's spans stay unread).
+     */
+    static final class Text {
+        // AtspiTextGranularity
+        static final int CHAR = 0, WORD = 1, SENTENCE = 2, LINE = 3, PARAGRAPH = 4;
+        final String s; final int start, end;
+        private Text(AccessibilityNodeInfo n) {
+            s = n.getText() == null ? "" : n.getText().toString(); start = n.getTextSelectionStart(); end = n.getTextSelectionEnd();
+        }
+        static Text of(AccessibilityNodeInfo n) { return new Text(n); }
+        int count() { return s.codePointCount(0, s.length()); }
+        int caret() { return Math.max(cp(end), 0); }   // no selection (-1): the start, as a label without caret in GTK
+        private int index(int cp) { return s.offsetByCodePoints(0, Math.max(0, Math.min(cp, count()))); }
+        private int cp(int index) { return index < 0 ? -1 : s.codePointCount(0, Math.min(index, s.length())); }
+        private Object[] segment(int a, int b) { return new Object[] {"sii", s.substring(a, b), cp(a), cp(b)}; }
+
+        Object[] call(String method, Object[] args) throws Dbus.Error {
+            switch (method) {
+                case "GetText": {
+                    int a = ((Number) args[0]).intValue(), b = ((Number) args[1]).intValue();
+                    int i = index(a), j = b < 0 ? s.length() : index(b);
+                    return new Object[] {"s", i < j ? s.substring(i, j) : ""};
+                }
+                case "GetStringAtOffset": return at(((Number) args[0]).intValue(), ((Number) args[1]).intValue());
+                case "GetCharacterAtOffset": {
+                    int o = ((Number) args[0]).intValue();
+                    return new Object[] {"i", o >= 0 && o < count() ? s.codePointAt(index(o)) : 0};
+                }
+                case "GetAttributeValue": return new Object[] {"s", ""};
+                case "GetAttributes": case "GetAttributeRun": return new Object[] {"a{ss}ii", new LinkedHashMap<String, Object>(), 0, count()};
+                case "GetDefaultAttributes": case "GetDefaultAttributeSet": return new Object[] {"a{ss}", new LinkedHashMap<String, Object>()};
+                case "GetNSelections": return new Object[] {"i", start >= 0 && end >= 0 && start != end ? 1 : 0};
+                case "GetSelection": {
+                    boolean has = ((Number) args[0]).intValue() == 0 && start >= 0 && end >= 0 && start != end;
+                    return new Object[] {"ii", has ? cp(Math.min(start, end)) : 0, has ? cp(Math.max(start, end)) : 0};
+                }
+            }
+            throw new Dbus.Error("org.freedesktop.DBus.Error.UnknownMethod", method);
+        }
+        private Object[] at(int offset, int granularity) {
+            if (offset < 0 || offset > count() || s.isEmpty()) return new Object[] {"sii", "", 0, 0};
+            int i = index(offset);
+            switch (granularity) {
+                case CHAR: return i < s.length() ? segment(i, i + Character.charCount(s.codePointAt(i))) : segment(i, i);
+                case WORD: {
+                    java.text.BreakIterator b = java.text.BreakIterator.getWordInstance(); b.setText(s);
+                    int a = 0, z = s.length();
+                    for (int k = b.first(); k != java.text.BreakIterator.DONE; k = b.next()) {
+                        boolean wordStart = k < s.length() && Character.isLetterOrDigit(s.codePointAt(k));
+                        if (!wordStart) continue;
+                        if (k <= i) a = k; else { z = k; break; }
+                    }
+                    return segment(a, z);
+                }
+                case SENTENCE: {
+                    java.text.BreakIterator b = java.text.BreakIterator.getSentenceInstance(); b.setText(s);
+                    int z = i >= s.length() ? s.length() : b.following(i), a = b.preceding(z == java.text.BreakIterator.DONE ? s.length() : z);
+                    return segment(Math.max(a, 0), z == java.text.BreakIterator.DONE ? s.length() : z);
+                }
+                default: {   // LINE, PARAGRAPH
+                    int a = i == 0 ? 0 : s.lastIndexOf('\n', i - 1) + 1, z = s.indexOf('\n', i);
+                    return segment(a, z < 0 ? s.length() : z + 1);
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------- the window's interaction connection
