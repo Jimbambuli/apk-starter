@@ -120,7 +120,8 @@ final class Works {
             waitFor(() -> res.getConfiguration().getGrammaticalGender() == android.content.res.Configuration.GRAMMATICAL_GENDER_FEMININE);
             String r = m.getApplicationGrammaticalGender() + " config " + res.getConfiguration().getGrammaticalGender();
             m.setRequestedApplicationGrammaticalGender(android.content.res.Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);
-            return r;
+            waitFor(() -> res.getConfiguration().getGrammaticalGender() != android.content.res.Configuration.GRAMMATICAL_GENDER_FEMININE);
+            return r + ", reset " + m.getApplicationGrammaticalGender() + " config " + res.getConfiguration().getGrammaticalGender();
         });
         check("dropbox", () -> {
             android.os.DropBoxManager d = a.getSystemService(android.os.DropBoxManager.class);

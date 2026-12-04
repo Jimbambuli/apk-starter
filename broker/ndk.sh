@@ -59,7 +59,7 @@ for N in $PARTS; do case $N in
       chk works 'java hints: null -1 headroom unsupported'
       chk works 'transfer token: true false'
       chk works 'locales: fr-FR config fr-FR, reset true true'
-      chk works 'gender: 2 config 2'
+      chk works 'gender: 2 config 2, reset 0 config 0'
       chk works 'dropbox: true next SecurityException'
       chk works 'restrictions: true false'
       chk works 'usb names: 1002 /dev/bus/usb/001/002'
