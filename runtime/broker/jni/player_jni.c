@@ -36,7 +36,6 @@ static jlong get_long(JNIEnv *e, jobject o, const char *f) {
     jclass c = (*e)->GetObjectClass(e, o);
     return (*e)->GetLongField(e, o, (*e)->GetFieldID(e, c, f, "J"));
 }
-static void nop_i(JNIEnv *e, jobject t, jint i) { (void)e; (void)t; (void)i; }
 
 /* ================= MediaPlayer (FFmpeg demuxer and audio decoder; picture: libwegc_media) ================= */
 enum { MEDIA_PREPARED = 1, MEDIA_PLAYBACK_COMPLETE = 2, MEDIA_SEEK_COMPLETE = 4, MEDIA_SET_VIDEO_SIZE = 5, MEDIA_ERROR = 100,
@@ -238,6 +237,7 @@ static int mp_open(Player *p) {
     p->duration_ms = p->fmt->duration > 0 ? p->fmt->duration / 1000 : 0;
     p->st = st_open(0, p->rate, p->channels, 2, p->rate / 5 * 2 * p->channels, "MediaPlayer");
     if (!p->st) return -1;
+    p->st->session = p->session;
     if (p->vol_l != 1 || p->vol_r != 1) st_volume(p->st, p->vol_l, p->vol_r);
     mp_move(p);
     shaper_stream(&p->shapers, p->st);
@@ -416,6 +416,9 @@ static jint mp_prepare_async_j(JNIEnv *e, jobject t, jobject parcel) {
 /* a call in a state that does not take it (mediaplayer.cpp: INVALID_OPERATION): no exception, an error event
  * (android_media_MediaPlayer process_media_player_call) */
 static void invalid(Player *p) { mp_event(p, MEDIA_ERROR, -38 /* INVALID_OPERATION */, 0); }
+/* attachAuxEffect: without a data source INVALID_OPERATION as an error event (MediaPlayer::attachAuxEffect through the JNI's
+ * process_media_player_call); the sends to auxiliary effects are not built, an attached effect gets no signal */
+static void mp_attach_aux(JNIEnv *e, jobject t, jint id) { (void)id; Player *p = PLAYER(e, t); if (p && p->fd < 0 && !p->url && !p->mds) invalid(p); }
 static void player_start(Player *p) {
     pthread_mutex_lock(&p->lock);
     if (p->completed) { p->completed = 0; p->seek_ms = 0; }
@@ -504,7 +507,7 @@ static void mp_set_sync(JNIEnv *e, jobject t, jobject s) { (void)e; (void)t; (vo
 static void mp_stream_type(JNIEnv *e, jobject t, jint s) { (void)e; (void)t; (void)s; }
 static jint mp_get_stream_type(JNIEnv *e, jobject t) { (void)e; (void)t; return 3; /* STREAM_MUSIC */ }
 static jint mp_session(JNIEnv *e, jobject t) { Player *p = PLAYER(e, t); return p ? p->session : 0; }
-static void mp_set_session(JNIEnv *e, jobject t, jint s) { Player *p = PLAYER(e, t); if (p) p->session = s; }
+static void mp_set_session(JNIEnv *e, jobject t, jint s) { Player *p = PLAYER(e, t); if (p) { p->session = s; if (p->st) p->st->session = s; } }
 static jint mp_invoke(JNIEnv *e, jobject t, jobject req, jobject reply) {   /* GET_TRACK_INFO etc.: no in-band tracks */
     (void)t; (void)req;
     jclass c = (*e)->FindClass(e, "android/os/Parcel");
@@ -615,7 +618,7 @@ static const JNINativeMethod player_methods[] = {
     {"native_invoke", "(Landroid/os/Parcel;Landroid/os/Parcel;)I", mp_invoke},
     {"native_setMetadataFilter", "(Landroid/os/Parcel;)I", mp_zero_p}, {"native_getMetadata", "(ZZLandroid/os/Parcel;)Z", mp_metadata},
     {"getAudioSessionId", "()I", mp_session}, {"native_setAudioSessionId", "(I)V", mp_set_session},
-    {"_setAuxEffectSendLevel", "(F)V", mp_aux}, {"attachAuxEffect", "(I)V", nop_i},
+    {"_setAuxEffectSendLevel", "(F)V", mp_aux}, {"attachAuxEffect", "(I)V", mp_attach_aux},
     {"native_pullBatteryData", "(Landroid/os/Parcel;)I", mp_zero_p}, {"setNextMediaPlayer", "(Landroid/media/MediaPlayer;)V", mp_next},
     {"native_setOutputDevice", "(I)Z", mp_set_device}, {"native_getRoutedDeviceIds", "()[I", mp_routed},
     {"native_enableDeviceCallback", "(Z)V", mp_dev_cb},

@@ -231,12 +231,59 @@ public class Main extends Activity {
         SystemClock.sleep(900);
         tg.release();
 
-        // 2d. audio effects: none (no effect libraries), as on a device without them (AOSP's JNI: queryEffects() null)
+        // 2d. audio effects: AOSP's software effects as on a device (queryEffects, isAvailable). Measured: an Equalizer on a
+        // track's session with all bands at their minimum, as the Visualizer after it in the chain sees it (RMS in mB), and an
+        // echo canceller on a record session whose far end plays the source's own 330 Hz (RMS of the recording)
         android.media.audiofx.AudioEffect.Descriptor[] fx = android.media.audiofx.AudioEffect.queryEffects();
         String vis;
-        try { new android.media.audiofx.Visualizer(0); vis = "created"; } catch (Throwable e) { vis = e.getClass().getSimpleName(); }
+        try { new android.media.audiofx.Visualizer(0).release(); vis = "created"; } catch (Throwable e) { vis = e.getClass().getSimpleName(); }
         log("audio effects " + (fx == null ? "null" : fx.length) + " ns " + android.media.audiofx.NoiseSuppressor.isAvailable()
-                + " aec " + android.media.audiofx.AcousticEchoCanceler.isAvailable() + " visualizer " + vis);
+                + " aec " + android.media.audiofx.AcousticEchoCanceler.isAvailable() + " agc " + android.media.audiofx.AutomaticGainControl.isAvailable()
+                + " visualizer " + vis);
+        AudioFormat mono = new AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
+        AudioTrack et = new AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(mono).setBufferSizeInBytes(Math.max(min, 9600))
+                .setTransferMode(AudioTrack.MODE_STREAM).build();
+        android.media.audiofx.Equalizer eq = new android.media.audiofx.Equalizer(0, et.getAudioSessionId());
+        android.media.audiofx.Visualizer v = new android.media.audiofx.Visualizer(et.getAudioSessionId());
+        v.setMeasurementMode(android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS);
+        v.setEnabled(true);
+        android.media.audiofx.Visualizer.MeasurementPeakRms peakRms = new android.media.audiofx.Visualizer.MeasurementPeakRms();
+        short[] k = sine(rate, 1000, 0.5);
+        et.play();
+        et.write(k, 0, k.length);
+        v.getMeasurementPeakRms(peakRms);
+        int before = peakRms.mRms;
+        short low = eq.getBandLevelRange()[0];
+        for (short b = 0; b < eq.getNumberOfBands(); b++) eq.setBandLevel(b, low);
+        eq.setEnabled(true);
+        et.write(k, 0, k.length); et.write(k, 0, k.length);
+        v.getMeasurementPeakRms(peakRms);
+        log("audio effects equalizer bands " + eq.getNumberOfBands() + " level " + low + " rms " + before + " -> " + peakRms.mRms + " mB");
+        et.stop(); v.release(); eq.release(); et.release();
+        if (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            AudioRecord er = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, 9600);
+            android.media.audiofx.AcousticEchoCanceler aec = android.media.audiofx.AcousticEchoCanceler.create(er.getAudioSessionId());
+            AudioTrack far = new AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(mono).setBufferSizeInBytes(9600)
+                    .setTransferMode(AudioTrack.MODE_STREAM).build();
+            short[] tone = sine(rate, 330, 0.1), got = new short[rate / 10];
+            long[] rms = new long[2];
+            for (int pass = 0; pass < 2; pass++) {   // 4 s each, without and with the echo canceller; the last second counts
+                aec.setEnabled(pass == 1);
+                er.startRecording(); far.play();
+                double sum = 0; int n = 0;
+                for (int i = 0; i < 40; i++) {
+                    far.write(tone, 0, tone.length);
+                    int r = er.read(got, 0, got.length);
+                    if (i >= 30) for (int j = 0; j < r; j++) { sum += (double) got[j] * got[j]; n++; }
+                }
+                far.stop(); er.stop();
+                rms[pass] = Math.round(Math.sqrt(sum / Math.max(1, n)));
+            }
+            log("audio effects echo canceller rms " + rms[0] + " -> " + rms[1]);
+            aec.release(); far.release(); er.release();
+        }
 
         // 3. AudioRecord: 1 s from the default source, RMS of the samples (without RECORD_AUDIO: not initialized, as on Android)
         int rmin = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);

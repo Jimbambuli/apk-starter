@@ -110,6 +110,7 @@ static jint at_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArra
     Track *k = calloc(1, sizeof *k); k->st = st; k->mode = mode; k->enc = fmt; k->loop_end = -1; k->speed = SPEED_DEFAULT;
     (*e)->SetIntArrayRegion(e, rate, 0, 1, &r);
     jint s; (*e)->GetIntArrayRegion(e, session, 0, 1, &s); if (s == 0) { s = session_id(); (*e)->SetIntArrayRegion(e, session, 0, 1, &s); }
+    st->session = s;
     set_long(e, t, "mNativeTrackInJavaObj", (jlong)(intptr_t)k);
     return 0;
 }
@@ -296,6 +297,7 @@ static jint ar_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArra
     if (!st) return -20;
     (*e)->SetIntArrayRegion(e, rate, 0, 1, &r);
     jint s; (*e)->GetIntArrayRegion(e, session, 0, 1, &s); if (s == 0) { s = session_id(); (*e)->SetIntArrayRegion(e, session, 0, 1, &s); }
+    st->session = s;
     set_long(e, t, "mNativeAudioRecordHandle", (jlong)(intptr_t)st);
     return 0;
 }

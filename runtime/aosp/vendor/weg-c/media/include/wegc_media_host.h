@@ -41,6 +41,21 @@ inline size_t strlcat(char* to, const char* from, size_t size) {
 }
 inline pid_t getTid() { return gettid(); }   // Thread::getTid
 inline int androidGetThreadPriority(pid_t) { return 0; }
+#else
+#include <string.h>
+static inline size_t strlcpy(char* to, const char* from, size_t size) {   // as above, for C (AOSP's effects factory)
+    const size_t n = strlen(from);
+    if (size != 0) {
+        const size_t k = n < size ? n : size - 1;
+        memcpy(to, from, k);
+        to[k] = 0;
+    }
+    return n;
+}
+static inline size_t strlcat(char* to, const char* from, size_t size) {
+    const size_t n = strnlen(to, size);
+    return n == size ? n + strlen(from) : n + strlcpy(to + n, from, size - n);
+}
 #endif
 #ifndef __unused
 #define __unused __attribute__((__unused__))
