@@ -132,13 +132,27 @@ final class Audio extends android.media.IAudioService.Stub {
     public int getStreamMaxVolume(int s) { return MAX[stream(s)]; }
     public synchronized int getLastAudibleStreamVolume(int s) { return index[stream(s)]; }
     public void setStreamVolume(int s, int i, int flags, String pkg) { setStreamVolumeWithAttribution(s, i, flags, pkg, null); }
-    public synchronized void setStreamVolumeWithAttribution(int s, int i, int flags, String pkg, String tag) {
-        index[stream(s)] = Math.max(MIN[s], Math.min(MAX[s], i));
-        D.log("broker: audio volume stream " + s + " = " + index[s] + "/" + MAX[s] + " from uid " + Binder.getCallingUid());
+    public void setStreamVolumeWithAttribution(int s, int i, int flags, String pkg, String tag) {
+        int old, now;
+        synchronized (this) {
+            old = index[stream(s)];
+            now = index[s] = Math.max(MIN[s], Math.min(MAX[s], i));
+        }
+        D.log("broker: audio volume stream " + s + " = " + now + "/" + MAX[s] + " from uid " + Binder.getCallingUid());
+        if (now != old) volumeChanged(s, old, now);
+    }
+    /** VolumeStreamState.setIndex: a changed index goes to all registered receivers as VOLUME_CHANGED_ACTION (sendBroadcastToAll:
+     *  REGISTERED_ONLY_BEFORE_BOOT, FOREGROUND, no permission). Each stream is its own alias here. AOSP's delivery group
+     *  options (only the most recent per stream) only drop stale ones of a queue; this broker's queue has no such policy. */
+    void volumeChanged(int s, int old, int now) {
+        BroadcastQueue.system(new android.content.Intent(AudioManager.VOLUME_CHANGED_ACTION)
+                .putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, s).putExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, now)
+                .putExtra(AudioManager.EXTRA_PREV_VOLUME_STREAM_VALUE, old).putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE_ALIAS, s)
+                .addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT | android.content.Intent.FLAG_RECEIVER_FOREGROUND), false, 0);
     }
     public void adjustStreamVolume(int s, int dir, int flags, String pkg) { adjustStreamVolumeWithAttribution(s, dir, flags, pkg, null); }
-    public synchronized void adjustStreamVolumeWithAttribution(int s, int dir, int flags, String pkg, String tag) {
-        if (dir == AudioManager.ADJUST_RAISE || dir == AudioManager.ADJUST_LOWER) setStreamVolumeWithAttribution(s, index[stream(s)] + dir, flags, pkg, tag);
+    public void adjustStreamVolumeWithAttribution(int s, int dir, int flags, String pkg, String tag) {
+        if (dir == AudioManager.ADJUST_RAISE || dir == AudioManager.ADJUST_LOWER) setStreamVolumeWithAttribution(s, getStreamVolume(s) + dir, flags, pkg, tag);
     }
     public void adjustSuggestedStreamVolume(int dir, int s, int flags) {
         adjustStreamVolumeWithAttribution(s == AudioManager.USE_DEFAULT_STREAM_TYPE ? AudioManager.STREAM_MUSIC : s, dir, flags, null, null);
