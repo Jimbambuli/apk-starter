@@ -35,8 +35,29 @@ android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewEdgeCove
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewRotated
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewTranslate
 
-[DnsResolverTest: the class wants a configured Wi-Fi network ("The device has no configured wifi network"), there is none in the test setup]
-loading:android.net.cts.DnsResolverTest
+[DnsResolverTest, MultinetworkApiTest in the CTS setup's Wi-Fi (pasta): raw queries on the network time out (ETIMEDOUT), DnsResolver.query without a network finds no DNS network (getNetworkForDns: NETID_UNSET, netd gives the default one), private DNS settings are not followed; open (N1)]
+android.net.cts.DnsResolverTest#testContinuousQueries
+android.net.cts.DnsResolverTest#testContinuousQueriesInline
+android.net.cts.DnsResolverTest#testPrivateDnsBypass
+android.net.cts.DnsResolverTest#testQueryCancelForInetAddress
+android.net.cts.DnsResolverTest#testQueryForInetAddress
+android.net.cts.DnsResolverTest#testQueryForInetAddressInline
+android.net.cts.DnsResolverTest#testQueryForInetAddressIpv4
+android.net.cts.DnsResolverTest#testQueryForInetAddressIpv4Inline
+android.net.cts.DnsResolverTest#testQueryForInetAddressIpv6
+android.net.cts.DnsResolverTest#testQueryForInetAddressIpv6Inline
+android.net.cts.DnsResolverTest#testRawQuery
+android.net.cts.DnsResolverTest#testRawQueryBlob
+android.net.cts.DnsResolverTest#testRawQueryBlobInline
+android.net.cts.DnsResolverTest#testRawQueryInline
+android.net.cts.DnsResolverTest#testRawQueryNXDomain
+android.net.cts.DnsResolverTest#testRawQueryNXDomainInline
+android.net.cts.DnsResolverTest#testRawQueryNXDomainInlineWithPrivateDns
+android.net.cts.DnsResolverTest#testRawQueryNXDomainWithPrivateDns
+android.net.cts.DnsResolverTest#testRawQueryRoot
+android.net.cts.DnsResolverTest#testRawQueryRootInline
+android.net.cts.MultinetworkApiTest#testResNApi
+android.net.cts.MultinetworkApiTest#testResNApiNXDomainPrivateDns
 
 [after the shell identity: UsbPortStatusApiTest finds no port after the shell command add-port, NetworkWatchlistTest a broken pipe, PacProxyManagerTest no PROXY_CHANGE_ACTION broadcast; not investigated (CTS groundwork round)]
 android.net.cts.NetworkWatchlistTest#testGetWatchlistConfigHash
@@ -74,7 +95,7 @@ android.media.recorder.cts.MediaRecorderTest#testAudioRecordInfoCallback
 [network: traffic per uid, which Linux does not count for a process (NetworkStatsService without its BPF programs)]
 android.net.cts.TrafficStatsTest#testTrafficStatsForLocalhost
 
-[network: the test switches Wi-Fi off and on; the test machine has no Wi-Fi network]
+[network: the test switches Wi-Fi off and on (that works in the CTS setup) and wants the socket on Wi-Fi aborted (ECONNABORTED): netd destroys it (SOCK_DESTROY), which needs CAP_NET_ADMIN; the two other cases fail after the first (Looper)]
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_manifestRequestOnlyPreN_shouldReceiveIntent
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_manifestRequestOnly_shouldNotReceiveIntent
 android.net.cts.api23test.ConnectivityManagerApi23Test#testConnectivityChanged_whenRegistered_shouldReceiveIntent

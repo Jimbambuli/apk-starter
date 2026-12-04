@@ -2,8 +2,10 @@
 """Fake NetworkManager for the broker's system smoke test (sys.sh): its own bus (dbus-daemon, printed as "bus ADDRESS"),
 the NetworkManager objects ConnectivityService reads (manager, active connection, device, IP4Config, IP6Config) and
 PropertiesChanged on the manager when the state named in the control file changes: ethernet | wifi-metered | both
-(ethernet the primary connection, wifi-metered active beside it) | none. Its devices (GetDevices, GetDeviceByIpIface) with
-type and state; wlan0 a Wi-Fi device (WifiService: its wireless properties, an access point "wegc-test").
+(ethernet the primary connection, wifi-metered active beside it) | none | wifi (the CTS setup's Wi-Fi alone). Its devices
+(GetDevices, GetDeviceByIpIface) with type and state; wlan0 a Wi-Fi device (WifiService: its wireless properties, an access
+point "wegc-test"); a saved connection for each device (Settings), ActivateConnection; the radio switch WirelessEnabled
+(Set): off, the Wi-Fi connection ends, on again, it is active again.
 usage: nmfake.py CONTROLFILE"""
 import os, subprocess, sys
 from gi.repository import Gio, GLib
@@ -26,20 +28,30 @@ STATES = {
                      dns='192.0.2.53', metered=4, n=1),
     'wifi-metered': dict(ac=P + '/ActiveConnection/2', type='802-11-wireless', iface='wlan0', addr='198.51.100.20',
                          gw='198.51.100.1', dns='198.51.100.53', metered=1, n=2),
+    # the CTS setup's Wi-Fi (broker/cts.sh): the interface and addresses pasta gives the namespace, IPv6 2001:db8::3/64 via fe80::1 as for the others, DNS only over IPv4
+    'wifi': dict(ac=P + '/ActiveConnection/3', type='802-11-wireless', iface='wlan0', addr='10.0.2.15', gw='10.0.2.2', dns='10.0.2.3',
+                 metered=4, n=3, dns6=False),
 }
 cur = ['ethernet']
-ACTIVE = {'ethernet': ['ethernet'], 'wifi-metered': ['wifi-metered'], 'both': ['ethernet', 'wifi-metered']}
+ACTIVE = {'ethernet': ['ethernet'], 'wifi-metered': ['wifi-metered'], 'both': ['ethernet', 'wifi-metered'], 'wifi': ['wifi']}
+radio = [True]   # WirelessEnabled: off, no Wi-Fi connection is active; on again, NetworkManager connects the saved one (autoconnect)
+
+def active():
+    return [k for k in ACTIVE.get(cur[0], []) if radio[0] or STATES[k]['type'] != '802-11-wireless']
 
 def st():
-    a = ACTIVE.get(cur[0])
+    a = active()
     return STATES[a[0]] if a else None
 
 def mgr_props():
     s = st()
-    return {'WirelessEnabled': GLib.Variant('b', True), 'State': GLib.Variant('u', 70 if s else 20), 'Connectivity': GLib.Variant('u', 4 if s else 1),
+    return {'WirelessEnabled': GLib.Variant('b', radio[0]), 'State': GLib.Variant('u', 70 if s else 20), 'Connectivity': GLib.Variant('u', 4 if s else 1),
             'Metered': GLib.Variant('u', s['metered'] if s else 0), 'PrimaryConnection': GLib.Variant('o', s['ac'] if s else '/'),
             'PrimaryConnectionType': GLib.Variant('s', s['type'] if s else ''),
-            'ActiveConnections': GLib.Variant('ao', [STATES[k]['ac'] for k in ACTIVE.get(cur[0], [])])}
+            'ActiveConnections': GLib.Variant('ao', [STATES[k]['ac'] for k in active()])}
+
+def saved(s):   # its saved connection (Settings.Connection)
+    return P + '/Settings/%d' % s['n']
 
 def props(path, iface):
     if path == P:
@@ -48,12 +60,15 @@ def props(path, iface):
         n = s['n']
         if path == s['ac']:
             return {'Type': GLib.Variant('s', s['type']), 'Devices': GLib.Variant('ao', [P + '/Devices/%d' % n]),
+                    'Connection': GLib.Variant('o', saved(s)),
                     'Ip4Config': GLib.Variant('o', P + '/IP4Config/%d' % n), 'Ip6Config': GLib.Variant('o', P + '/IP6Config/%d' % n)}
         if path == P + '/Devices/%d' % n:
-            on = any(STATES[k] is s for k in ACTIVE.get(cur[0], []))
+            on = any(STATES[k] is s for k in active())
+            wifi = s['type'] == '802-11-wireless'
             d = {'Interface': GLib.Variant('s', s['iface']), 'IpInterface': GLib.Variant('s', s['iface']), 'Mtu': GLib.Variant('u', 1500),
-                 'Metered': GLib.Variant('u', s['metered']), 'State': GLib.Variant('u', 100 if on else 30),
-                 'DeviceType': GLib.Variant('u', 2 if s['type'] == '802-11-wireless' else 1)}
+                 'Metered': GLib.Variant('u', s['metered']), 'State': GLib.Variant('u', 100 if on else 20 if wifi and not radio[0] else 30),
+                 'ActiveConnection': GLib.Variant('o', s['ac'] if on else '/'),
+                 'DeviceType': GLib.Variant('u', 2 if wifi else 1)}
             if s['type'] == '802-11-wireless':   # the wireless properties too (one dictionary for all interfaces of the object)
                 d.update({'HwAddress': GLib.Variant('s', '02:00:00:00:00:%02d' % n), 'Bitrate': GLib.Variant('u', 433300),
                           'ActiveAccessPoint': GLib.Variant('o', AP if on else '/'), 'WirelessCapabilities': GLib.Variant('u', 1792),
@@ -67,7 +82,7 @@ def props(path, iface):
         if path == P + '/IP6Config/%d' % n:
             return {'AddressData': GLib.Variant('aa{sv}', [{'address': GLib.Variant('s', '2001:db8::%d' % n), 'prefix': GLib.Variant('u', 64)}]),
                     'Gateway': GLib.Variant('s', 'fe80::1'),
-                    'Nameservers': GLib.Variant('aay', [bytes([0x20, 0x01, 0x0d, 0xb8] + [0] * 11 + [0x53])]),
+                    'Nameservers': GLib.Variant('aay', [bytes([0x20, 0x01, 0x0d, 0xb8] + [0] * 11 + [0x53])] if s.get('dns6', True) else []),
                     'Domains': GLib.Variant('as', []), 'Searches': GLib.Variant('as', [])}
     if path == AP:
         return {'Ssid': GLib.Variant('ay', b'wegc-test'), 'HwAddress': GLib.Variant('s', '02:00:00:00:01:01'), 'Strength': GLib.Variant('y', 80),
@@ -79,9 +94,24 @@ AP = P + '/AccessPoint/1'
 PROPS_XML = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.DBus.Properties">
 <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
 <method name="Get"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<method name="Set"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/></method>
 <signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal></interface></node>''').interfaces[0]
 
+def changed():   # the manager's and the devices' properties
+    conn.emit_signal(None, P, 'org.freedesktop.DBus.Properties', 'PropertiesChanged', GLib.Variant('(sa{sv}as)', (NM, mgr_props(), [])))
+    for s in STATES.values():
+        d = P + '/Devices/%d' % s['n']
+        conn.emit_signal(None, d, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                         GLib.Variant('(sa{sv}as)', (NM + '.Device', {k: props(d, '')[k] for k in ('State', 'ActiveConnection')}, [])))
+
 def call(c, sender, path, iface, method, params, inv):
+    if method == 'Set':   # only the radio switch (polkit would ask; here it is allowed)
+        if path != P or params.unpack()[1] != 'WirelessEnabled':
+            return inv.return_dbus_error('org.freedesktop.DBus.Error.PropertyReadOnly', 'read only')
+        radio[0] = bool(params.unpack()[2])
+        print('radio', radio[0], flush=True)
+        inv.return_value(None)
+        return changed()
     p = props(path, params.unpack()[0])
     if method == 'GetAll':
         inv.return_value(GLib.Variant('(a{sv})', (p,)))
@@ -93,17 +123,46 @@ def call(c, sender, path, iface, method, params, inv):
 paths = [P] + [x for s in STATES.values() for x in (s['ac'], P + '/Devices/%d' % s['n'], P + '/IP4Config/%d' % s['n'], P + '/IP6Config/%d' % s['n'])]
 for path in paths + [AP]:
     conn.register_object(path, PROPS_XML, call, None, None)
+
+def devices():   # the devices of the state's setup
+    return [STATES[k] for k in (['wifi'] if cur[0] == 'wifi' else ['ethernet', 'wifi-metered'])]
 NM_XML = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.NetworkManager">
 <method name="GetDevices"><arg type="ao" direction="out"/></method>
-<method name="GetDeviceByIpIface"><arg type="s" direction="in"/><arg type="o" direction="out"/></method></interface></node>''').interfaces[0]
+<method name="GetDeviceByIpIface"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="in"/><arg type="o" direction="out"/></method>
+</interface></node>''').interfaces[0]
 def nm_call(c, sender, path, iface, method, params, inv):
     if method == 'GetDevices':
-        return inv.return_value(GLib.Variant('(ao)', ([P + '/Devices/%d' % s['n'] for s in STATES.values()],)))
-    for s in STATES.values():
+        return inv.return_value(GLib.Variant('(ao)', ([P + '/Devices/%d' % s['n'] for s in devices()],)))
+    if method == 'ActivateConnection':   # the saved connection of an active one: active already (no other is saved)
+        for k in active():
+            if saved(STATES[k]) == params.unpack()[0]:
+                return inv.return_value(GLib.Variant('(o)', (STATES[k]['ac'],)))
+        return inv.return_dbus_error('org.freedesktop.NetworkManager.UnknownConnection', 'not available')
+    for s in devices():
         if s['iface'] == params.unpack()[0]:
             return inv.return_value(GLib.Variant('(o)', (P + '/Devices/%d' % s['n'],)))
     inv.return_dbus_error('org.freedesktop.NetworkManager.UnknownDevice', 'no device')
 conn.register_object(P, NM_XML, nm_call, None, None)
+
+# the saved connections (Settings): one for each device of the setup, without secrets (GetSettings does not give them)
+SET_XML = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.NetworkManager.Settings">
+<method name="ListConnections"><arg type="ao" direction="out"/></method></interface>
+<interface name="org.freedesktop.NetworkManager.Settings.Connection">
+<method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method></interface></node>''').interfaces
+def settings_call(c, sender, path, iface, method, params, inv):
+    if method == 'ListConnections':
+        return inv.return_value(GLib.Variant('(ao)', ([saved(s) for s in devices()],)))
+    s = next(s for s in STATES.values() if saved(s) == path)
+    d = {'connection': {'id': GLib.Variant('s', s['iface'] + '-' + str(s['n'])), 'type': GLib.Variant('s', s['type']),
+                        'uuid': GLib.Variant('s', '00000000-0000-4000-8000-%012d' % s['n']), 'interface-name': GLib.Variant('s', s['iface'])}}
+    if s['type'] == '802-11-wireless':
+        d['802-11-wireless'] = {'ssid': GLib.Variant('ay', b'wegc-test'), 'mode': GLib.Variant('s', 'infrastructure')}
+        d['802-11-wireless-security'] = {'key-mgmt': GLib.Variant('s', 'wpa-psk')}
+    inv.return_value(GLib.Variant('(a{sa{sv}})', (d,)))
+conn.register_object(P + '/Settings', SET_XML[0], settings_call, None, None)
+for s in STATES.values():
+    conn.register_object(saved(s), SET_XML[1], settings_call, None, None)
 
 def poll():
     try:

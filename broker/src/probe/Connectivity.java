@@ -412,6 +412,14 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     }
     TestNetworks testNetworks;
 
+    /** ConnectivityService.setRequireVpnForUids (NETWORK_STACK or NETWORK_SETTINGS): netd's firewall rejects the uids' traffic
+     *  outside a VPN. Without netd there is none: an empty list changes nothing, ranges cannot be blocked. */
+    public void setRequireVpnForUids(boolean requireVpn, android.net.UidRange[] ranges) {
+        if (Am.checkComponentPermission(android.Manifest.permission.NETWORK_STACK, -1, Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            RuntimePermissions.enforce(android.Manifest.permission.NETWORK_SETTINGS, "setRequireVpnForUids");
+        if (ranges.length > 0) throw new UnsupportedOperationException("setRequireVpnForUids: rejecting traffic of uids outside a VPN needs netd's firewall (BPF), which is not there");
+    }
+
     /** ConnectivityService.registerNetworkAgent for a test network (TRANSPORT_TEST needs MANAGE_TEST_NETWORKS; any other
      *  transport NETWORK_FACTORY, which no app gets here): a netId now, the network with the agent's CONNECTED. */
     public android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable registerNetworkAgent(android.net.INetworkAgent na, NetworkInfo ni, LinkProperties lp,
