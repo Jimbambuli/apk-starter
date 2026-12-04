@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * The phone process on the modem of ModemManager (probe.Modem): ITelephony ("phone"), ISub ("isub"), IPhoneSubInfo, ISms, ICarrierConfigLoader and TelephonyRegistry, what apps
  * without privileges may ask, with the permission checks of PhoneInterfaceManager, SubscriptionManagerService and SmsController.
  * The services are there if the desktop has a modem. Connected while a process uses them or an app waits for SMS. Calls are the desktop dialer's
- * (probe.Telephony.Telecom): the call state is always idle. Not from ModemManager, and so not here: delivery reports, SMS on
+ * (probe.Telecom): the call state is always idle. Not from ModemManager, and so not here: delivery reports, SMS on
  * the SIM, data SMS to a port, cell broadcast, cells.
  */
 final class Telephony implements Broker.Died, Modem.Observer {
@@ -539,49 +539,5 @@ final class Telephony implements Broker.Died, Modem.Observer {
     static String defaultApp() { return ((Roles) Broker.service("role")).first(Roles.SMS); }
     private static void received(Intent i) {
         BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {Manifest.permission.RECEIVE_SMS}, null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0, Integer.MAX_VALUE);
-    }
-
-    /** TelecomServiceImpl ("telecom"): no phone accounts, no calls; placeCall goes to the desktop's dialer (tel: link). */
-    static final class Telecom extends com.android.internal.telecom.ITelecomService.Stub {
-        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        public void placeCall(Uri handle, Bundle extras, String pkg, String feature) {
-            Broker.who("telecom.placeCall");
-            int uid = Binder.getCallingUid();
-            if (Broker.appOps.checkPackage(uid, pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
-            if (!granted(Manifest.permission.CALL_PHONE)) throw new SecurityException("Package " + pkg + " is not allowed to place phone calls");
-            if (!allowed(pkg, "placeCall", Manifest.permission.CALL_PHONE) || handle == null) return;
-            DesktopOpen.dial(handle, uid);
-        }
-        public boolean isInCall(String pkg, String feature) { allowed(pkg, "isInCall", READ); return false; }
-        public boolean isInManagedCall(String pkg, String feature) { allowed(pkg, "isInManagedCall", READ); return false; }
-        public boolean isRinging(String pkg) { return false; }
-        public int getCallState() { return TelephonyManager.CALL_STATE_IDLE; }
-        public int getCallStateUsingPackage(String pkg, String feature) { return TelephonyManager.CALL_STATE_IDLE; }
-        public boolean endCall(String pkg) { if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw denied("endCall", Manifest.permission.ANSWER_PHONE_CALLS); return false; }
-        public void acceptRingingCall(String pkg) { if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw denied("acceptRingingCall", Manifest.permission.ANSWER_PHONE_CALLS); }
-        public void silenceRinger(String pkg) {}
-        public void showInCallScreen(boolean pad, String pkg, String feature) {}
-        public void cancelMissedCallsNotification(String pkg) {}
-        public String getDefaultDialerPackage(String pkg) { return null; }
-        public String getDefaultDialerPackageForUser(int user) { return null; }
-        public String getSystemDialerPackage(String pkg) { return null; }
-        public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme, String pkg, String feature) { allowed(pkg, "getDefaultOutgoingPhoneAccount", PRIVILEGED, READ); return null; }
-        public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) { return null; }
-        public PhoneAccountHandle getSimCallManager(int sub, String pkg) { return null; }
-        public android.telecom.PhoneAccount getPhoneAccount(PhoneAccountHandle h, String pkg) { return null; }
-        public ParceledListSlice<PhoneAccountHandle> getCallCapablePhoneAccounts(boolean disabled, String pkg, String feature, boolean all) { allowed(pkg, "getCallCapablePhoneAccounts", PRIVILEGED, READ); return ParceledListSlice.emptyList(); }
-        public ParceledListSlice<PhoneAccountHandle> getSelfManagedPhoneAccounts(String pkg, String feature) { allowed(pkg, "getSelfManagedPhoneAccounts", PRIVILEGED, READ); return ParceledListSlice.emptyList(); }
-        public ParceledListSlice<PhoneAccountHandle> getOwnSelfManagedPhoneAccounts(String pkg, String feature) { return ParceledListSlice.emptyList(); }
-        public boolean isVoiceMailNumber(PhoneAccountHandle h, String number, String pkg, String feature) { allowed(pkg, "isVoiceMailNumber", PRIVILEGED, READ); return false; }
-        public String getVoiceMailNumber(PhoneAccountHandle h, String pkg, String feature) { allowed(pkg, "getVoiceMailNumber", PRIVILEGED, READ); return null; }
-        public String getLine1Number(PhoneAccountHandle h, String pkg, String feature) { number(pkg, "getLine1Number"); return null; }
-        public boolean isTtySupported(String pkg, String feature) { return false; }
-        public int getCurrentTtyMode(String pkg, String feature) { return android.telecom.TelecomManager.TTY_MODE_OFF; }
-        public boolean isIncomingCallPermitted(PhoneAccountHandle h, String pkg) { return false; }
-        public boolean isOutgoingCallPermitted(PhoneAccountHandle h, String pkg) { return false; }
-        public boolean isInEmergencyCall() { return false; }
-        public boolean handlePinMmi(String dial, String pkg) { return false; }
     }
 }
