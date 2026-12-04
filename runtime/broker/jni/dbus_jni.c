@@ -201,9 +201,14 @@ static gpointer loop(gpointer p) {
   return NULL;
 }
 
+static jlong connectTo(JNIEnv* e, char* a, GError* err);
 static jlong nConnect(JNIEnv* e, jclass c, jboolean system) {
   GError* err = NULL;
   char* a = g_dbus_address_get_for_bus_sync(system ? G_BUS_TYPE_SYSTEM : G_BUS_TYPE_SESSION, NULL, &err);
+  return connectTo(e, a, err);
+}
+static jlong nConnectAddress(JNIEnv* e, jclass c, jstring ja) { return connectTo(e, cstr(e, ja), NULL); }   // another bus (AT-SPI's)
+static jlong connectTo(JNIEnv* e, char* a, GError* err) {
   GDBusConnection* d = a ? g_dbus_connection_new_for_address_sync(a, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT
       | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, &err) : NULL;
   g_free(a);
@@ -287,6 +292,40 @@ static jint nExport(JNIEnv* e, jclass c, jlong d, jint id, jstring jpath, jstrin
   return last;
 }
 static void nUnexport(JNIEnv* e, jclass c, jlong d, jint reg) { g_dbus_connection_unregister_object((GDBusConnection*) d, reg); }
+
+// ---- a subtree: every object below a path has the same interfaces, calls go to the same handler (with their path)
+typedef struct { int id; GDBusNodeInfo* n; } Subtree;
+static gchar** subEnumerate(GDBusConnection* d, const char* sender, const char* path, gpointer p) { return g_new0(gchar*, 1); }
+static GDBusInterfaceInfo** subIntrospect(GDBusConnection* d, const char* sender, const char* path, const char* node, gpointer p) {
+  GDBusInterfaceInfo** in = ((Subtree*) p)->n->interfaces;
+  guint k = 0;
+  while (in && in[k]) k++;
+  GDBusInterfaceInfo** r = g_new0(GDBusInterfaceInfo*, k + 1);
+  for (guint i = 0; i < k; i++) r[i] = g_dbus_interface_info_ref(in[i]);
+  return r;
+}
+static const GDBusInterfaceVTable* subDispatch(GDBusConnection* d, const char* sender, const char* path, const char* itf, const char* node,
+    gpointer* out, gpointer p) {
+  *out = GINT_TO_POINTER(((Subtree*) p)->id);
+  return &VT;
+}
+static const GDBusSubtreeVTable SVT = {subEnumerate, subIntrospect, subDispatch, {0}};
+static void subFree(gpointer p) { g_dbus_node_info_unref(((Subtree*) p)->n); g_free(p); }
+static jint nExportSubtree(JNIEnv* e, jclass c, jlong d, jint id, jstring jpath, jstring jxml) {
+  GError* err = NULL;
+  char *path = cstr(e, jpath), *xml = cstr(e, jxml);
+  GDBusNodeInfo* n = g_dbus_node_info_new_for_xml(xml, &err);
+  guint r = 0;
+  if (n) {
+    Subtree* s = g_new0(Subtree, 1); s->id = id; s->n = n;
+    r = g_dbus_connection_register_subtree((GDBusConnection*) d, path, &SVT, G_DBUS_SUBTREE_FLAGS_DISPATCH_TO_UNENUMERATED_NODES, s, subFree, &err);
+  }
+  g_free(path); g_free(xml);
+  if (err) throwErr(e, err);
+  return r;
+}
+static void nUnexportSubtree(JNIEnv* e, jclass c, jlong d, jint reg) { g_dbus_connection_unregister_subtree((GDBusConnection*) d, reg); }
+static jstring nUniqueName(JNIEnv* e, jclass c, jlong d) { return str(e, g_dbus_connection_get_unique_name((GDBusConnection*) d)); }
 static void nReply(JNIEnv* e, jclass c, jlong inv, jstring sig, jobjectArray args) {
   g_dbus_method_invocation_return_value((GDBusMethodInvocation*) inv, params(e, sig, args));
 }
@@ -329,7 +368,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* v, void* r) {
   onCall = (*e)->GetStaticMethodID(e, cDbus, "onCall", "(IJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V");
   onName = (*e)->GetStaticMethodID(e, cDbus, "onName", "(IZ)V");
   static const JNINativeMethod M[] = {
-    {"nConnect", "(Z)J", nConnect}, {"nClose", "(J)V", nClose},
+    {"nConnect", "(Z)J", nConnect}, {"nConnectAddress", "(Ljava/lang/String;)J", nConnectAddress}, {"nClose", "(J)V", nClose},
+    {"nExportSubtree", "(JILjava/lang/String;Ljava/lang/String;)I", nExportSubtree}, {"nUnexportSubtree", "(JI)V", nUnexportSubtree},
+    {"nUniqueName", "(J)Ljava/lang/String;", nUniqueName},
     {"nCall", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;I)Ljava/lang/Object;", nCall},
     {"nSubscribe", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", nSubscribe},
     {"nUnsubscribe", "(JI)V", nUnsubscribe}, {"nWatch", "(JILjava/lang/String;Z)V", nWatch},

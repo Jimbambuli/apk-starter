@@ -93,8 +93,10 @@ class Caption {
         view = View.inflate(ctx, id("layout", "desktop_mode_app_header"), null);
         android.widget.TextView name = view.findViewById(id("id", "application_name"));
         android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
-        if (name != null) name.setText(app.getApplicationInfo().loadLabel(app.getPackageManager()));
+        CharSequence label = app.getApplicationInfo().loadLabel(app.getPackageManager());
+        if (name != null) name.setText(label);
         if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
+        descriptions(label);
         buttons();
         tall();
         if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
@@ -170,10 +172,28 @@ class Caption {
             b.setLayoutParams(new android.widget.LinearLayout.LayoutParams(min.getLayoutParams().width, min.getLayoutParams().height));
         }
         back = b;   // its colors: colors()
-        b.setContentDescription("Back");   // (SystemUI's accessibility_back is not among WMShell's strings)
+        b.setContentDescription(res.getString(id("string", "back_button_text")));   // (WMShell's caption_window_decor's Back button)
         b.setOnClickListener(v -> { A3.log("WIN " + task.topId() + " header: back"); WindowLayer.headerBack(task); });
         ((android.view.ViewGroup) view).addView(b, 0);
         A3.log("WIN " + task.topId() + " header with Back (A3)");
+    }
+
+    private String a11yMaximize, a11yRestore;
+    /** AppHeaderViewHolder.populateA11yStrings: the app chip's and the buttons' descriptions with the app's name. */
+    private void descriptions(CharSequence name) {
+        for (String[] d : new String[][] {{"open_menu_button", "desktop_mode_app_header_chip_text"}, {"close_window", "close_button_text"},
+                {"minimize_window", "minimize_button_text"}}) {
+            View v = view.findViewById(id("id", d[0]));
+            if (v != null) v.setContentDescription(res.getString(id("string", d[1]), name));
+        }
+        a11yMaximize = res.getString(id("string", "maximize_button_text"), name);
+        a11yRestore = res.getString(id("string", "restore_button_text"), name);
+        maximizeDescription();
+    }
+    /** AppHeaderViewHolder.updateMaximizeButtonContentDescription: "Restore" on a maximized window, else "Maximize". */
+    void maximizeDescription() {
+        View m = view == null ? null : view.findViewById(id("id", "maximize_window"));
+        if (m != null && a11yMaximize != null) m.setContentDescription((task.states & 1) != 0 ? a11yRestore : a11yMaximize);
     }
 
     private Context base;

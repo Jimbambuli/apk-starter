@@ -10,7 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.List;
 
 /** Node queries of a UiAutomation (W13, broker/win.sh part a11y, through `am instrument`): Main's window as the active one,
- *  its root, a child (by id), the block "dialog" by its text (content description) and a click on it as an action. */
+ *  its root, a child (by id), the block "dialog" by its text (content description) and a click on it as an action; the
+ *  descriptions in the other windows (the header). */
 public class Nodes extends Instrumentation {
     @Override public void onCreate(Bundle arguments) { start(); }
 
@@ -34,6 +35,9 @@ public class Nodes extends Instrumentation {
             StringBuilder walk = new StringBuilder();
             walk(root, walk, 0);
             r.putString("walk", walk.toString());
+            StringBuilder header = new StringBuilder();   // the other windows: our header (WMShell's on Android)
+            for (android.view.accessibility.AccessibilityWindowInfo w : ua.getWindows()) if (!w.isActive()) walk(w.getRoot(), header, 0);
+            r.putString("header", header.toString());
             List<AccessibilityNodeInfo> found = root == null ? List.of() : root.findAccessibilityNodeInfosByText("dialog");
             r.putString("found", String.valueOf(found.size()));
             r.putString("click", found.isEmpty() ? "none" : String.valueOf(found.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK)));
