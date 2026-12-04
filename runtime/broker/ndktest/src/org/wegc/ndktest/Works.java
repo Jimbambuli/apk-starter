@@ -270,6 +270,23 @@ final class Works {
             return r.getRouteCount() + " " + (r.getSelectedRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == d) + " " + d.getName()
                     + ", router2 " + c.getSelectedRoutes().size() + " " + s.isSystemRoute() + " " + s.getType() + " " + s.getName();
         });
+        // DngCreator's natives (DngCreator.<clinit>) on the metadata of CameraMetadataNative: two sizes that do not fit the image
+        check("dng", () -> {
+            Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "media.camera");   // camera2's natives
+            Class<?> n = Class.forName("android.hardware.camera2.impl.CameraMetadataNative");
+            Object c = n.getConstructor().newInstance(), r = n.getConstructor().newInstance();
+            java.lang.reflect.Method set = n.getMethod("set", android.hardware.camera2.CameraCharacteristics.Key.class, Object.class);
+            set.invoke(c, android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE, 0);
+            set.invoke(c, android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE, new android.graphics.Rect(0, 0, 4, 2));
+            set.invoke(c, android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, new android.util.Size(4, 2));
+            n.getMethod("set", android.hardware.camera2.CaptureResult.Key.class, Object.class).invoke(r, android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP, 1L);   // not empty
+            android.hardware.camera2.CameraCharacteristics cc = android.hardware.camera2.CameraCharacteristics.class.getConstructor(n).newInstance(c);
+            android.hardware.camera2.CaptureResult cr = android.hardware.camera2.CaptureResult.class.getConstructor(n, int.class).newInstance(r, 0);
+            try (android.hardware.camera2.DngCreator d = new android.hardware.camera2.DngCreator(cc, cr)) {
+                d.writeByteBuffer(new java.io.ByteArrayOutputStream(), new android.util.Size(2, 2), ByteBuffer.allocateDirect(8), 0);
+                return "written";
+            } catch (AssertionError e) { return "AssertionError " + e.getMessage().substring(0, 40); }
+        });
         // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
         check("cas", () -> {
             String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
