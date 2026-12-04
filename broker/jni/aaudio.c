@@ -923,6 +923,8 @@ aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *builder, AAu
 		stream->session_id = atomic_fetch_add(&next_session_id, 1);
 	else
 		stream->session_id = builder->session_id;
+	if (stream->session_id > 0)
+		stream->pcm->session = stream->session_id;
 	stream->frames_per_data_callback = builder->frames_per_data_callback;
 	stream->data_callback = builder->data_callback;
 	stream->data_callback_user_data = builder->data_callback_user_data;
