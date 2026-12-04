@@ -474,12 +474,18 @@ final class Broker {
         m.setAccessible(true); m.invoke(a, ctx);
         java.lang.reflect.Field f = Class.forName("android.app.ActivityThread").getDeclaredField("mInitialApplication");
         f.setAccessible(true); f.set(android.app.ActivityThread.currentActivityThread(), a);
+        // and the system package's (LoadedApk.makeApplicationInner keeps it): getApplicationContext() of the system context, as in system_server
+        f = Class.forName("android.app.ContextImpl").getDeclaredField("mPackageInfo"); f.setAccessible(true);
+        Object apk = f.get(ctx);
+        f = Class.forName("android.app.LoadedApk").getDeclaredField("mApplication"); f.setAccessible(true); f.set(apk, a);
     }
 
     /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
     static void run(String reg, String sockDir, long t0) throws Throwable {
         // no nonces are published to the apps (app_jni.c: an empty store), so system services have nothing to invalidate
         android.app.PropertyInvalidatedCache.disableForTestMode();
+        // ActivityThread.initializeMainlineModules (SystemServer.run), its telephony part: TelephonyManager of system services finds "phone"
+        android.telephony.TelephonyFrameworkInitializer.setTelephonyServiceManager(new android.os.TelephonyServiceManager());
         pm = new Pm(); Am.pm = pm;
         sm = new Sm(); Broker.sockDir = sockDir;
         HostHardware.PROBE.start();
@@ -534,6 +540,11 @@ final class Broker {
         LAZY.put("platform_compat", Services.Compat::new);
         LAZY.put("wegc.thread_priority", Priority::new);   // raising a thread priority of an app (jni/wegcprio.c)
         LAZY.put("media.camera", Camera.Service::new);
+        LAZY.put("media_projection", () -> SystemServices.start(() -> {   // MediaProjectionManagerService takes WM's part when it is made
+            if (com.android.server.LocalServices.getService(com.android.server.wm.WindowManagerInternal.class) == null)
+                com.android.server.LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, new com.android.server.wm.WegcContentRecording());
+            return new com.android.server.media.projection.MediaProjectionManagerService(context);
+        }, "media_projection"));
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
         LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
