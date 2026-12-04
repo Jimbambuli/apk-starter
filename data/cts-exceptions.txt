@@ -166,3 +166,8 @@ android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_scrip
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderr
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderrInvalidCommand
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stdin
+
+[IAppTask: no top resumed activity is reported (TopResumedActivityChangeItem is never sent), so moveToFront is not seen; startActivity into a task is not built]
+android.app.cts.AppTaskTests#testMoveToFront
+android.app.cts.AppTaskTests#testStartActivityInTask_NewTask
+android.app.cts.AppTaskTests#testStartActivityInTask_NoNewTask

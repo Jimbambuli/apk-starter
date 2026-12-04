@@ -102,6 +102,7 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _wegctest._tcp' $O/app.log \
   && grep -q 'SYS nsd discovery stopped _wegctest._tcp' $O/app.log && grep -q 'SYS nsd unregistered wegc-systest' $O/app.log \
   && grep -q "SYS audio devices out \\[2 sink '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\] in \\[15 source '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\]$" $O/app.log \
+  && grep -q "SYS audio devices for media \\[2 sink '[^']*' addr '' ch \\[1\\]" $O/app.log \
   && grep -q "SYS audio devcb added \\[22 sink 'Plug' addr 'card=3;device=0' ch \\[2\\] rates \\[44100\\]" $O/app.log \
   && grep -q "SYS audio devcb removed \\[22 sink 'Plug'" $O/app.log && grep -q 'SYS audio devcb plug true unplug true' $O/app.log \
   && grep -q 'SYS audio track wrote 72000' $O/app.log \
