@@ -22,10 +22,13 @@ cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/
 printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131" > $WEGC_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
 mkdir -p $WEGC_RUN/broker/system; echo "uid 10130 android:record_audio 0" > $WEGC_RUN/broker/system/appops-modes.txt
-cat > $O/inner.sh <<IN
+# before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not
+# inner.sh's; with the caller's XDG_RUNTIME_DIR the document portal would unmount the session's and mount its own there
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
-unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
+. $B/docguard.sh; doc_guard || exit 2
+cat > $O/inner.sh <<IN
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
 if [ "$SYS_SOUND" = pulseaudio ]; then   # machines without PipeWire: a private PulseAudio with the same modules
