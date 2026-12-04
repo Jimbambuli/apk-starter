@@ -116,7 +116,7 @@ final class DetailPane {
         delete.setText(R.string.delete_data);
         delete.setOnClickListener(v -> deleteData(app));
         root.addView(delete, new LinearLayout.LayoutParams(-2, -2));
-        a.work.execute(() -> {
+        a.config.execute(() -> {
             AppSettings s = a.settings.get(app.pkg());
             if (s != null) {
                 a.ui.post(() -> {
@@ -138,7 +138,7 @@ final class DetailPane {
             entry.setOnClickListener(v -> {
                 entry.setEnabled(false);
                 a.message(a.getString(R.string.menu_updating));
-                a.work.execute(() -> {
+                a.config.execute(() -> {
                     Boolean now = a.settings.menu(app.pkg(), !s.menuEntry());
                     a.ui.post(() -> {
                         if (now == null) a.message(a.getString(R.string.menu_failed, app.label()));
@@ -233,7 +233,7 @@ final class DetailPane {
     }
 
     private void save(String pkg, String key, String value) {
-        a.work.execute(() -> a.settings.put(pkg, key, value));
+        a.config.execute(() -> a.settings.put(pkg, key, value));
     }
 
     private void radio(String[] labels, String[] values, String current, java.util.function.Consumer<String> chosen) {

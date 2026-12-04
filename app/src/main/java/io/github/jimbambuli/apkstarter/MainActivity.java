@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.VersionedPackage;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -61,6 +62,9 @@ public class MainActivity extends AppCompatActivity {
     // of the process, not of one activity: it is relaunched (another density, language ...) while work runs, and the work
     // begun before ends after that
     static final ExecutorService work = Executors.newSingleThreadExecutor();
+    // the calls to the system's provider of the per-app settings (AppSettingsStore): it may wait for the desktop (its
+    // portal: menu entries), and the list, data sizes and permissions do not wait behind that
+    static final ExecutorService config = Executors.newSingleThreadExecutor();
     private static MainActivity shown;  // the newest
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
@@ -241,15 +245,20 @@ public class MainActivity extends AppCompatActivity {
     void reload() {
         work.execute(() -> {
             List<Apps.App> apps = Apps.load(this);
+            ui.post(() -> {
+                if (isDestroyed()) return;
+                all = apps;
+                loaded = true;
+                show();
+            });
+        });
+        config.execute(() -> {
             AppSettings own = settings.get(getPackageName());
             Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
                 if (isDestroyed()) return;
                 background = kept;
                 bar = own == null ? null : own.bar() == null ? "back" : own.bar();   // none chosen: the runtime's default, with Back
-                all = apps;
-                loaded = true;
-                show();
             });
         });
     }
@@ -317,12 +326,40 @@ public class MainActivity extends AppCompatActivity {
         } else if (id == R.id.window_bar) {
             windowBar();
         } else if (id == R.id.about) {
-            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.about_text)
+            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name)
+                    .setMessage(getString(R.string.about_text) + "\n\n" + versions())
                     .setPositiveButton(android.R.string.ok, null).show();
         } else {
             return false;
         }
         return true;
+    }
+
+    /** What this app and the runtime are built from: the app's version and commit, the runtime's system properties
+     *  ro.wegc.build.* (its build: commit, Digitalis, the AOSP revision of ART) and the AOSP build id (Build.ID). */
+    private String versions() {
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            version = getString(R.string.unknown);
+        }
+        String digitalis = prop("digitalis"), bt = prop("binary_translation");
+        return getString(R.string.about_versions, version, getString(R.string.build_commit), prop("runtime"),
+                bt.equals(getString(R.string.unknown)) ? digitalis : digitalis + " (binary_translation " + bt + ")",
+                Build.ID + " (art " + prop("art") + ")");
+    }
+
+    /** A runtime system property ro.wegc.build.NAME (android.os.SystemProperties, hidden), else «unknown». */
+    private String prop(String name) {
+        try {
+            String v = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                    .invoke(null, "ro.wegc.build." + name);
+            if (v != null && !v.isEmpty()) return v;
+        } catch (ReflectiveOperationException e) {
+            // not this runtime
+        }
+        return getString(R.string.unknown);
     }
 
     /** The switch that keeps the Android services ready (off unless the user wants it). */
@@ -332,7 +369,7 @@ public class MainActivity extends AppCompatActivity {
         s.setChecked(background);
         s.setOnCheckedChangeListener((x, on) -> {
             background = on;
-            work.execute(() -> settings.background(getPackageName(), on));
+            config.execute(() -> settings.background(getPackageName(), on));
         });
         FrameLayout f = new FrameLayout(this);
         int p = Math.round(24 * getResources().getDisplayMetrics().density);
@@ -356,7 +393,7 @@ public class MainActivity extends AppCompatActivity {
             b.setOnCheckedChangeListener((x, on) -> {
                 if (!on) return;
                 bar = v;
-                work.execute(() -> settings.put(getPackageName(), "bar", v));
+                config.execute(() -> settings.put(getPackageName(), "bar", v));
             });
         }
         FrameLayout f = new FrameLayout(this);
