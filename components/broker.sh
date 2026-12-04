@@ -330,5 +330,6 @@ build() {
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
   cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
+  cp -r $R/broker/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
   weg $W > /dev/null
 }

@@ -1361,6 +1361,61 @@ final class WindowLayer {
      * Android pointer ids: the lowest free per window, as the mapper's id bits.
      */
     static boolean seatTouch;   // the seat has touch: the touchscreen device is reported (A3 getInputDeviceIds)
+
+    // ---- stylus (W15): a tablet-v2 tool's events of one frame into MotionEvents as InputReader's TouchInputMapper makes them
+    // for a stylus: hover exit, then up/move/down, then hover enter and move (in range without contact); tool pen or eraser,
+    // pressure, tilt and orientation from the tool's tilt (cookPointerData), stylus buttons in the button state
+    static boolean seatStylus;   // a tool came in range: the stylus device is reported (A3 getInputDeviceIds)
+    static int stylusSid = -1, stylusTool;   // the tool in range: 0 pen, 1 eraser; each keeps its own axes and buttons (tablet-v2)
+    static final int[] stylusButtonsOf = new int[2];
+    static boolean stylusIn, stylusWasIn, stylusDown, stylusWasDown, stylusEraser;
+    static float stylusX, stylusY;
+    static final float[] stylusPressureOf = new float[2], stylusTiltXOf = new float[2], stylusTiltYOf = new float[2];
+    static long stylusDownTime;
+    static void stylus(int sid, int type, float x, float y, float a, float b, long tNs) {
+        switch (type) {
+            case 0: stylusIn = true; stylusSid = sid; stylusEraser = a == 1; stylusTool = stylusEraser ? 1 : 0; seatStylus = true; return;
+            case 1: stylusIn = false; stylusDown = false; return;
+            case 2: stylusDown = true; return;
+            case 3: stylusDown = false; return;
+            case 4: stylusX = x; stylusY = y; return;
+            case 5: stylusPressureOf[stylusTool] = a; return;
+            case 6: stylusTiltXOf[stylusTool] = a; stylusTiltYOf[stylusTool] = b; return;
+            case 7: { int bit = a == 1 ? MotionEvent.BUTTON_STYLUS_PRIMARY : MotionEvent.BUTTON_STYLUS_SECONDARY; stylusButtonsOf[stylusTool] = b != 0 ? stylusButtonsOf[stylusTool] | bit : stylusButtonsOf[stylusTool] & ~bit; return; }
+            case 8: break;
+            default: return;
+        }
+        long t = tNs / 1000000;
+        float[] p = new float[2];
+        Wnd w = stylusSid >= 0 ? at(stylusSid, stylusX, stylusY, p) : null;
+        boolean hover = stylusIn && !stylusDown, wasHover = stylusWasIn && !stylusWasDown;
+        if (w != null) {
+            if (wasHover && !hover) stylusSend(w, MotionEvent.ACTION_HOVER_EXIT, p, t);
+            if (stylusWasDown && !stylusDown) stylusSend(w, MotionEvent.ACTION_UP, p, t);
+            else if (stylusWasDown) stylusSend(w, MotionEvent.ACTION_MOVE, p, t);
+            else if (stylusDown) { stylusDownTime = t; outside(w, p[0], p[1], t); stylusSend(w, MotionEvent.ACTION_DOWN, p, t);
+                A3.log(String.format("INPUT stylus down at %.0f,%.0f in %s", p[0], p[1], w.name())); }
+            if (hover && !wasHover) stylusSend(w, MotionEvent.ACTION_HOVER_ENTER, p, t);
+            if (hover) stylusSend(w, MotionEvent.ACTION_HOVER_MOVE, p, t);
+        }
+        stylusWasIn = stylusIn; stylusWasDown = stylusDown;
+        if (!stylusIn) stylusSid = -1;
+    }
+    static void stylusSend(Wnd w, int action, float[] p, long t) {
+        if (w.vri == null) return;
+        MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+        pp[0].id = 0; pp[0].toolType = stylusEraser ? MotionEvent.TOOL_TYPE_ERASER : MotionEvent.TOOL_TYPE_STYLUS;
+        MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+        pc[0].x = p[0]; pc[0].y = p[1];
+        boolean down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP;
+        pc[0].pressure = down ? stylusPressureOf[stylusTool] : 0f;
+        double tx = Math.toRadians(stylusTiltXOf[stylusTool]), ty = Math.toRadians(stylusTiltYOf[stylusTool]);   // TouchInputMapper::cookPointerData
+        pc[0].orientation = (float) Math.atan2(-Math.sin(tx), Math.sin(ty));
+        pc[0].setAxisValue(MotionEvent.AXIS_TILT, (float) Math.acos(Math.cos(tx) * Math.cos(ty)));
+        MotionEvent ev = MotionEvent.obtain(down ? stylusDownTime : t, t, action, 1, pp, pc, meta, stylusButtonsOf[stylusTool], 1f, 1f, A3.STYLUS_ID, 0,
+                InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS, 0);
+        w.vri.dispatchInputEvent(ev);
+    }
     static final class Finger { int wl, sid, id; Wnd w; float x, y; boolean down, up, moved; }
     static final ArrayList<Finger> fingers = new ArrayList<>();   // in the order they went down
     static final java.util.HashMap<Wnd, Long> touchDownTime = new java.util.HashMap<>();
