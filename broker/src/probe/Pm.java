@@ -260,6 +260,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
             sb.append('\n');
         }
+        if (dynamic().values().removeIf(i -> !byName.containsKey(i.packageName))) saveDynamic();
         java.nio.file.Path f = Paths.get(reg, "packages.conf"), t = Paths.get(reg, "packages.conf.tmp");
         Files.write(t, sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -575,7 +576,78 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (Pkg k : byName.values())
             for (PackageParser.Permission own : k.p.permissions)
                 if (own.info.name.equals(name)) return installed(PackageParser.generatePermissionInfo(own, flags));
-        return null;
+        i = dynamic().get(name);
+        return i == null ? null : installed(new PermissionInfo(i));
+    }
+
+    /** Dynamic permissions (PermissionService.addPermission, Permission.TYPE_DYNAMIC): added at run time by the app that
+     *  declares their <permission-tree>, kept in dynamic-permissions.conf beside packages.conf; they go with the tree's
+     *  package (saveConf drops those whose package is gone, as the policy's trimPermissions on its removal). */
+    private Map<String, PermissionInfo> dynamic;
+    private static final int MAX_PERMISSION_TREE_FOOTPRINT = 32768;
+    private synchronized Map<String, PermissionInfo> dynamic() {
+        if (dynamic != null) return dynamic;
+        dynamic = new LinkedHashMap<>();
+        android.os.Parcel in = android.os.Parcel.obtain();
+        try {
+            byte[] b = Files.readAllBytes(Paths.get(reg, "dynamic-permissions.conf"));
+            in.unmarshall(b, 0, b.length); in.setDataPosition(0);
+            for (int n = in.readInt(); n > 0; n--) { PermissionInfo i = PermissionInfo.CREATOR.createFromParcel(in); dynamic.put(i.name, i); }
+        } catch (java.io.IOException | RuntimeException e) { /* none yet */ }
+        finally { in.recycle(); }
+        return dynamic;
+    }
+    private void saveDynamic() throws java.io.IOException {
+        android.os.Parcel out = android.os.Parcel.obtain();
+        try {
+            out.writeInt(dynamic.size());
+            for (PermissionInfo i : dynamic.values()) i.writeToParcel(out, 0);
+            java.nio.file.Path f = Paths.get(reg, "dynamic-permissions.conf"), t = Paths.get(reg, "dynamic-permissions.conf.tmp");
+            Files.write(t, out.marshall());
+            Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } finally { out.recycle(); }
+    }
+    /** getAndEnforcePermissionTree: the tree whose name the permission's begins with (and a dot) must be the caller's */
+    private Pkg permissionTree(String name, int uid) {
+        find: for (Pkg k : byName.values())
+            if (k.p != null) for (PackageParser.Permission t : k.p.permissions)
+                if (t.tree && name.length() > t.info.name.length() && name.startsWith(t.info.name) && name.charAt(t.info.name.length()) == '.') {
+                    if (UserHandle.getAppId(k.uid) == UserHandle.getAppId(uid)) return k;
+                    break find;
+                }
+        throw new SecurityException("Calling UID " + uid + " is not allowed to add to or remove from the permission tree");
+    }
+    private static boolean isStatic(Pkg k, String name) {
+        for (PackageParser.Permission p : k.p.permissions) if (!p.tree && p.info.name.equals(name)) return true;
+        return false;
+    }
+    /** PermissionService.addPermission: true if it is new */
+    synchronized boolean addPermission(PermissionInfo info) throws java.io.IOException {
+        Objects.requireNonNull(info.name, "permissionName cannot be null");
+        int uid = android.os.Binder.getCallingUid();
+        if (info.labelRes == 0 && info.nonLocalizedLabel == null) throw new SecurityException("Label must be specified in permission");
+        Pkg tree = permissionTree(info.name, uid);
+        if (UserHandle.getAppId(tree.uid) != android.os.Process.SYSTEM_UID) {   // enforcePermissionTreeSize: all of the tree's app
+            int size = info.calculateFootprint();
+            for (PackageParser.Permission p : tree.p.permissions) if (!p.tree) size += p.info.calculateFootprint();
+            for (PermissionInfo p : dynamic().values()) if (tree.name.equals(p.packageName)) size += p.calculateFootprint();
+            if (size > MAX_PERMISSION_TREE_FOOTPRINT) throw new SecurityException("Permission tree size cap exceeded");
+        }
+        if (platformInfo.containsKey(info.name) || byName.values().stream().anyMatch(k -> k.p != null && isStatic(k, info.name)))
+            throw new SecurityException("Not allowed to modify non-dynamic permission " + info.name);
+        PermissionInfo i = new PermissionInfo(info);
+        i.packageName = tree.name;
+        i.protectionLevel = PermissionInfo.fixProtectionLevel(i.protectionLevel);
+        boolean added = dynamic().put(i.name, i) == null;
+        saveDynamic();
+        return added;
+    }
+    /** PermissionService.removePermission */
+    synchronized void removePermission(String name) throws java.io.IOException {
+        permissionTree(name, android.os.Binder.getCallingUid());
+        if (platformInfo.containsKey(name) || byName.values().stream().anyMatch(k -> k.p != null && isStatic(k, name)))
+            throw new SecurityException("Not allowed to modify non-dynamic permission " + name);
+        if (dynamic().remove(name) != null) saveDynamic();
     }
     /** PermissionService.generatePermissionInfo: every registered permission is installed. */
     static PermissionInfo installed(PermissionInfo i) { if (i != null) i.flags |= PermissionInfo.FLAG_INSTALLED; return i; }
@@ -587,6 +659,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (Pkg k : byName.values())
             for (PackageParser.Permission own : k.p.permissions)
                 if (Objects.equals(own.info.group, group)) l.add(installed(PackageParser.generatePermissionInfo(own, flags)));
+        for (PermissionInfo i : dynamic().values()) if (Objects.equals(i.group, group)) l.add(installed(new PermissionInfo(i)));
         return l;
     }
     /** PermissionService.getAllPermissionGroups: the platform's and the installed apps' groups. */
