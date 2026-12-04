@@ -39,6 +39,7 @@
     <string name="bar_back">戻るボタン付き</string>
     <string name="bar_system">システム</string>
     <string name="bar_nav">システム + ナビゲーションバー</string>
+    <string name="bar_next_start">次回 APK Starter を起動したときに適用されます。</string>
     <string name="android_version">Android バージョン</string>
     <string name="sdk_standard">標準</string>
     <string name="input">入力</string>

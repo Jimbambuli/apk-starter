@@ -39,6 +39,7 @@
     <string name="bar_back">Con botón Atrás</string>
     <string name="bar_system">Del sistema</string>
     <string name="bar_nav">Del sistema + barra de navegación</string>
+    <string name="bar_next_start">Se aplica la próxima vez que se inicie APK Starter.</string>
     <string name="android_version">Versión de Android</string>
     <string name="sdk_standard">Predeterminado</string>
     <string name="input">Entrada</string>
