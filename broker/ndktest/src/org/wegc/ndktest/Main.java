@@ -18,7 +18,7 @@ public class Main extends Activity {
             try {
                 System.loadLibrary("ndktest");
                 if ("ndk".equals(part)) ndk();
-                else if ("jni".equals(part)) Jni.run();
+                else if ("jni".equals(part)) Jni.run(this);
                 else if ("services".equals(part)) Services.run(this);
                 else if ("works".equals(part)) Works.run(this);
                 else if ("vsync".equals(part)) Vsync.run(this);
