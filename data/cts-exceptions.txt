@@ -96,28 +96,10 @@ android.media.player.cts.MediaPlayerTest#testPlayAudioFromDataURI
 android.media.player.cts.MediaPlayerTest#testPlayMidi
 android.media.player.cts.MediaPlayerTest#testSeekModes
 
-[no audio effects: audioserver here has no effect libraries (libaudioeffect_jni answers as an effects factory without any), so no Equalizer or Visualizer can be created (RuntimeException ... Error: -3, NO_INIT as AOSP's AudioEffect::set) and queryEffects() is null; the tests need one]
-android.media.audio.cts.AudioEffectTest#test0_0QueryEffects
-android.media.audio.cts.AudioEffectTest#test1_3GetEnabledAfterRelease
-android.media.audio.cts.AudioEffectTest#test1_4InsertOnMediaPlayer
-android.media.audio.cts.AudioEffectTest#test2_0SetEnabledGetEnabled
-android.media.audio.cts.AudioEffectTest#test2_1SetEnabledAfterRelease
-android.media.audio.cts.AudioEffectTest#test4_0setEnabledLowerPriority
-android.media.audio.cts.VisualizerTest#test0_0ConstructorAndRelease
-android.media.audio.cts.VisualizerTest#test1_0CaptureRates
-android.media.audio.cts.VisualizerTest#test1_1CaptureSize
-android.media.audio.cts.VisualizerTest#test1_2SetIllegalCaptureSize
-android.media.audio.cts.VisualizerTest#test2_0PollingCapture
-android.media.audio.cts.VisualizerTest#test2_1ListenerCapture
-android.media.audio.cts.VisualizerTest#test2_2IllegalCaptureSize
-android.media.audio.cts.VisualizerTest#test3_0MeasurementModeNone
-android.media.audio.cts.VisualizerTest#test4_0MeasurementModePeakRms
-android.media.audio.cts.VisualizerTest#test4_1MeasurePeakRms
-android.media.audio.cts.VisualizerTest#test4_2MeasurePeakRmsLongMP3
+[AudioManager.setRingerMode: IAudioService.setRingerModeExternal is not implemented in the broker (the ringer is always normal); the gapless tests call it (UnsupportedOperationException from the broker, seen since the effects work)]
 android.media.player.cts.MediaPlayerTest#testGapless1
 android.media.player.cts.MediaPlayerTest#testGapless2
 android.media.player.cts.MediaPlayerTest#testGapless3
-android.media.player.cts.MediaPlayerTest#testPlayAudioTwice
 
 [MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
