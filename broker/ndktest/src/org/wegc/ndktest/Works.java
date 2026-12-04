@@ -173,6 +173,8 @@ final class Works {
         });
         // a PendingIntent's tag (LocationManager via AppOpsManager.toReceiverId)
         check("pending tag", () -> android.app.PendingIntent.getBroadcast(a, 0, new android.content.Intent("org.wegc.TAG"), android.app.PendingIntent.FLAG_IMMUTABLE).getTag("p:"));
+        // the serial without permission (Build.getSerial)
+        check("serial", () -> { try { return android.os.Build.getSerial(); } catch (SecurityException e) { return "SecurityException"; } });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

@@ -523,6 +523,7 @@ final class Broker {
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
         LAZY.put("batterystats", Services.BatteryStats::new);
+        LAZY.put("device_identifiers", Services.DeviceIdentifiers::new);   // Build.getSerial
         LAZY.put("connectivity", Connectivity::new);
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
         LAZY.put("servicediscovery", Nsd::start);
