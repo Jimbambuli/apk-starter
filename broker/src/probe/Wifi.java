@@ -204,17 +204,18 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         return host.enabled() ? redacted(host.connectionInfo(), uid, pkg, true) : new WifiInfo();
     }
     /** The network's TransportInfo for an app (ConnectivityService), not redacted. */
-    static WifiInfo transportInfo(int uid) {
+    static WifiInfo transportInfo(int uid, String iface) {
         Wifi w = service();
         w.use(uid);
-        return w.host.enabled() ? w.host.connectionInfo() : null;
+        return w.host.enabled() ? w.host.connectionInfo(iface) : null;
     }
     public Network getCurrentNetwork() { enforceAccess(); return Connectivity.service().wifiNetwork(); }
-    /** WifiServiceImpl.getDhcpInfo from the network's addresses (NetworkManager's lease data is not asked). */
+    /** WifiServiceImpl.getDhcpInfo from the addresses of the Wi-Fi network, also when another one is the default
+     *  (NetworkManager's lease data is not asked). */
     public DhcpInfo getDhcpInfo(String pkg) {
         enforceAccess();
         DhcpInfo d = new DhcpInfo();
-        HostNetwork.State s = Connectivity.service().host();
+        HostNetwork.State s = host.iface == null ? null : Connectivity.service().state(host.iface);
         if (s == null || !"wifi".equals(s.transport)) return d;
         for (String[] a : s.addrs) if (a[0].indexOf(':') < 0) {
             d.ipAddress = htl(a[0]);

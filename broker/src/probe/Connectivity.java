@@ -129,9 +129,26 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     Snap state() { enforceAccess(); use(Binder.getCallingUid()); return cur; }
     /** For the broker's own modules, for the calling app. */
     HostNetwork.State host() { use(Binder.getCallingUid()); return cur.host; }
+    /** WifiManager's network: the one on its device's interface (WifiHost), else the first Wi-Fi network. */
     Network wifiNetwork() {
         use(Binder.getCallingUid());
-        for (Net x : cur.all) if (x.host != null && "wifi".equals(x.host.transport)) return x.net;
+        Net w = wifi(cur);
+        return w == null ? null : w.net;
+    }
+    static Net wifi(Snap s) {
+        Wifi f = (Wifi) Broker.SERVICES.get("wifi");
+        String dev = f == null ? null : f.host.iface;
+        Net first = null;
+        for (Net x : s.all) if (x.host != null && "wifi".equals(x.host.transport)) {
+            if (x.host.iface.equals(dev)) return x;
+            if (first == null) first = x;
+        }
+        return first;
+    }
+    /** The host state of the network on an interface (null: none), for the Wi-Fi of a device. */
+    HostNetwork.State state(String iface) {
+        use(Binder.getCallingUid());
+        for (Net x : cur.all) if (x.host != null && x.host.iface.equals(iface)) return x.host;
         return null;
     }
 
@@ -231,9 +248,10 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     }
 
     /** The capabilities for a caller (createWithLocationInfoSanitizedIfNecessaryWhenParceled): its view of the Wi-Fi info. */
-    static NetworkCapabilities capsFor(NetworkCapabilities c, int uid, String pkg, boolean includeLocation) {
-        NetworkCapabilities n = new NetworkCapabilities(c);
-        android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? Wifi.transportInfo(uid) : null;
+    static NetworkCapabilities capsFor(Net x, int uid, String pkg, boolean includeLocation) {
+        NetworkCapabilities c = x.caps, n = new NetworkCapabilities(c);
+        android.net.wifi.WifiInfo i = uid >= android.os.Process.FIRST_APPLICATION_UID && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && x.host != null && x.host.transport.equals("wifi") ? Wifi.transportInfo(uid, x.host.iface) : null;
         if (i != null) n.setTransportInfo(Wifi.redacted(i, uid, pkg, includeLocation));
         if (uid >= android.os.Process.FIRST_APPLICATION_UID) n.setUnderlyingNetworks(null);   // only for NETWORK_SETTINGS (system)
         return n;
@@ -309,7 +327,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         Bundle b = new Bundle();
         b.putParcelable(NetworkRequest.class.getSimpleName(), q.r);
         if (n != null) b.putParcelable(Network.class.getSimpleName(), n);
-        if ((all || what == ConnectivityManager.CALLBACK_CAP_CHANGED) && x != null) b.putParcelable(NetworkCapabilities.class.getSimpleName(), capsFor(x.caps, q.uid, q.pkg, q.location));
+        if ((all || what == ConnectivityManager.CALLBACK_CAP_CHANGED) && x != null) b.putParcelable(NetworkCapabilities.class.getSimpleName(), capsFor(x, q.uid, q.pkg, q.location));
         if ((all || what == ConnectivityManager.CALLBACK_IP_CHANGED) && x != null) b.putParcelable(LinkProperties.class.getSimpleName(), new LinkProperties(x.lp));
         Message msg = Message.obtain();
         msg.what = what; msg.setData(b);
@@ -340,9 +358,9 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     public LinkProperties getActiveLinkProperties() { Snap s = state(); return s.lp == null ? null : new LinkProperties(s.lp); }
     public LinkProperties getLinkPropertiesForType(int type) { Net x = state().ofType(type); return x == null ? null : new LinkProperties(x.lp); }
     public LinkProperties getLinkProperties(Network n) { Net x = state().get(n); return x == null ? null : new LinkProperties(x.lp); }
-    public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { Net x = state().get(n); return x == null ? null : capsFor(x.caps, Binder.getCallingUid(), pkg, false); }
+    public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { Net x = state().get(n); return x == null ? null : capsFor(x, Binder.getCallingUid(), pkg, false); }
     public NetworkCapabilities[] getDefaultNetworkCapabilitiesForUser(int user, String pkg, String tag) {
-        Snap s = state(); return s.caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(s.caps, Binder.getCallingUid(), pkg, false)};
+        Snap s = state(); return s.caps == null ? new NetworkCapabilities[0] : new NetworkCapabilities[] {capsFor(s.def, Binder.getCallingUid(), pkg, false)};
     }
     /** As ConnectivityService (NetworkPolicyManager.isNetworkMetered): no network counts as metered. */
     public boolean isActiveNetworkMetered() { Snap s = state(); return s.caps == null || !s.caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED); }
