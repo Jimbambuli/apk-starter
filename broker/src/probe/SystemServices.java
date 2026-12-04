@@ -35,12 +35,30 @@ final class SystemServices {
         t.start();
         MAIN = t.getThreadHandler();
     }
-    /** c, with ServiceConnection callbacks of a binding without its own handler on SystemServer's main thread, as there:
-     *  the broker's main thread does not run its looper (Broker.main sleeps) */
+    /** c, with ServiceConnection callbacks of a binding and broadcasts to a receiver without its own handler on
+     *  SystemServer's main thread, as there: the broker's main thread does not run its looper (Broker.main sleeps) */
     static android.content.Context onMain(android.content.Context c) {
         return new android.content.ContextWrapper(c) {
             @Override public boolean bindServiceAsUser(android.content.Intent service, android.content.ServiceConnection conn, int flags, android.os.UserHandle user) {
                 return getBaseContext().bindServiceAsUser(service, conn, flags, MAIN, user);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f) {
+                return registerReceiver(r, f, null, null, 0);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, int flags) {
+                return registerReceiver(r, f, null, null, flags);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String perm, android.os.Handler h) {
+                return registerReceiver(r, f, perm, h, 0);
+            }
+            @Override public android.content.Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String perm, android.os.Handler h, int flags) {
+                return getBaseContext().registerReceiver(r, f, perm, h != null ? h : MAIN, flags);
+            }
+            @Override public android.content.Intent registerReceiverAsUser(android.content.BroadcastReceiver r, android.os.UserHandle u, android.content.IntentFilter f, String perm, android.os.Handler h) {
+                return registerReceiverAsUser(r, u, f, perm, h, 0);
+            }
+            @Override public android.content.Intent registerReceiverAsUser(android.content.BroadcastReceiver r, android.os.UserHandle u, android.content.IntentFilter f, String perm, android.os.Handler h, int flags) {
+                return getBaseContext().registerReceiverAsUser(r, u, f, perm, h != null ? h : MAIN, flags);
             }
         };
     }
