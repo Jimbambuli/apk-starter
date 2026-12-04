@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
@@ -261,6 +261,19 @@ if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`a
   chk "the active window: Main's, not our header's (getRootInActiveWindow); its nodes by id down to the blocks" "grep -qE 'root=org.wegc.win children [1-9]' $R && grep -q 'child=android.widget' $R && grep -q 'walk=.*dialog' $R && ! grep -q 'walk=.*Minimize' $R"
   chk "a node by its text, its click action reaches the view" "grep -q 'found=1' $R && grep -q 'click=true' $R && grep -q 'WINT click dialog' $L"
   chk "the header's buttons described with the app's name (AppHeaderViewHolder.populateA11yStrings)" "grep -q 'header=.*Minimize Window test' $R && grep -q 'header=.*Close Window test' $R && grep -qE 'header=.*(Maximize|Restore) Window test' $R && ! grep -q 'header=.*%1' $R"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+SPI=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/libexec/at-spi2/at-spi-bus-launcher 2>/dev/null | head -1)
+if [ "$WIN_ATSPI" != 0 ] && [ -z "$SPI" ]; then echo "info atspi not checked: no at-spi-bus-launcher on this machine" >> $O/summary.txt
+elif [ "$WIN_ATSPI" != 0 ]; then   # AT-SPI (W13 b): an assistive technology on the test's own AT-SPI bus (atspidrive.py, libatspi)
+  S=atspi; G=$O/gui-$S; L=$G/app.log
+  echo "exec bash $T/broker/atspibus.sh $SPI" > $O/atspi-bus.sh
+  echo "python3 -I $T/broker/atspidrive.py" > $O/atspi.sh
+  WEGC_GUI_HELPER="bash $O/atspi-bus.sh" WEGC_GUI_DRIVE="bash $O/atspi.sh" WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" > $O/gui-$S.txt 2>&1
+  R=$G/drive-extra.txt
+  chk "an assistive technology listens: accessibility on" "grep -q 'atspi: an assistive technology listens' $G/broker.log"
+  chk "the app on the AT-SPI desktop (Socket.Embed), its frame, the nodes by name" "grep -q 'app=Window test' $R && grep -q 'toolkit=Android role application' $R && grep -q 'frames=Window test/frame' $R && grep -q 'names=.*dialog' $R"
+  chk "a node: role, actions, extents in the window, its click reaches the view" "grep -qE 'found=dialog role .*button' $R && grep -q 'actions=.*click' $R && grep -qE 'extents=[0-9]+,[0-9]+ [1-9][0-9]*x[1-9]' $R && grep -q 'click=True' $R && grep -q 'WINT click dialog' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
