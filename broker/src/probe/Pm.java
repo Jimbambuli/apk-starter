@@ -699,6 +699,68 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public boolean isInstantApp(String pkg, int userId) { return false; }
     /** As PMS for packages without a recorded installer (preinstalled / installed by the shell): null; unknown package:
      *  IllegalArgumentException. */
+    /** ComputerEngine.getPackageGids: PermissionService.getGidsForUid of an installed package (SystemConfig's global gids
+     *  and those of each permission it holds, etc/permissions); null for an unknown one */
+    public int[] getPackageGids(String pkg, long flags, int userId) {
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) return null;
+        com.android.server.SystemConfig sc = com.android.server.SystemConfig.getInstance();
+        android.util.IntArray gids = android.util.IntArray.wrap(sc.getGlobalGids().clone());
+        int uid = UserHandle.getUid(userId, k.uid);
+        for (Map.Entry<String, com.android.server.SystemConfig.PermissionEntry> e : sc.getPermissions().entrySet()) {
+            int[] g = e.getValue().gids;
+            if (g == null || g.length == 0 || Am.checkComponentPermission(e.getKey(), -1, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) continue;
+            for (int x : g) gids.add(e.getValue().perUser ? UserHandle.getUid(userId, x) : x);
+        }
+        return gids.toArray();
+    }
+    /** ResolveIntentHelper.getLaunchIntentSenderForPackage: the caller's own package; the package's info activity, else its
+     *  launcher activity (no component if none: sending fails), as an immutable activity PendingIntent of the caller */
+    public android.content.IntentSender getLaunchIntentSenderForPackage(String pkg, String callingPkg, String featureId, int userId) throws android.os.RemoteException {
+        Objects.requireNonNull(pkg);
+        int uid = android.os.Binder.getCallingUid();
+        if (!UserHandle.isSameApp(uid, getPackageUid(callingPkg, 0, userId)))
+            throw new SecurityException("getLaunchIntentSenderForPackage() from calling uid: " + uid + " does not own package: " + callingPkg);
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_INFO).setPackage(pkg);
+        List<ResolveInfo> l = query(i, null, 0, userId);
+        if (l.isEmpty()) { i.removeCategory(Intent.CATEGORY_INFO); i.addCategory(Intent.CATEGORY_LAUNCHER); l = query(i, null, 0, userId); }
+        Intent out = new Intent(i).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!l.isEmpty()) { out.setPackage(null); out.setClassName(l.get(0).activityInfo.packageName, l.get(0).activityInfo.name); }
+        return new android.content.IntentSender(((android.app.IActivityManager) Broker.SERVICES.get("activity")).getIntentSenderWithFeature(
+                android.app.ActivityManager.INTENT_SENDER_ACTIVITY, callingPkg, featureId, null, null, 1, new Intent[] {out}, null,
+                android.app.PendingIntent.FLAG_IMMUTABLE, null, userId));
+    }
+    /** ComputerEngine: no package is renamed here (no original-package), so every name stays */
+    public String[] canonicalToCurrentPackageNames(String[] names) { return names.clone(); }
+    public String[] currentToCanonicalPackageNames(String[] names) { return names.clone(); }
+    /** PackageManagerService with HIDE_EPHEMERAL_APIS (true in AOSP): no instant app cookies */
+    public byte[] getInstantAppCookie(String pkg, int userId) { return null; }
+    public boolean setInstantAppCookie(String pkg, byte[] cookie, int userId) { return true; }
+    /** PreferredActivityHelper.getPreferredActivities: every entry, or a package's "always" choices */
+    public int getPreferredActivities(List<android.content.IntentFilter> filters, List<ComponentName> activities, String pkg) {
+        int n = 0;
+        synchronized (preferred) {
+            for (Preferred.P p : preferred.list) {
+                if (pkg != null && !(p.activity.getPackageName().equals(pkg) && p.always)) continue;
+                if (filters != null) filters.add(new android.content.IntentFilter(p.filter));
+                if (activities != null) activities.add(p.activity);
+                n++;
+            }
+        }
+        return n;
+    }
+    /** PackageArchiver.isAppArchivable: not for system apps; else the installer of record must handle unarchival
+     *  (ACTION_UNARCHIVE_PACKAGE receiver) and the app have a launcher activity */
+    public boolean isAppArchivable(String pkg, UserHandle user) {
+        Objects.requireNonNull(pkg); Objects.requireNonNull(user);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException("Package " + pkg + " not found."));
+        if ((k.p.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) return false;
+        if (k.installer == null || !byName.containsKey(k.installer)) return false;
+        if (android.os.Binder.getCallingUid() != android.os.Process.SHELL_UID
+                && queryReceivers(new Intent(Intent.ACTION_UNARCHIVE_PACKAGE).setPackage(k.installer), null, 0, user.getIdentifier()).isEmpty()) return false;
+        return !query(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg), null, 0, user.getIdentifier()).isEmpty();
+    }
     public String getInstallerPackageName(String pkg) {
         Pkg k = byName.get(pkg);
         if (k == null) throw new IllegalArgumentException("Unknown package: " + pkg);

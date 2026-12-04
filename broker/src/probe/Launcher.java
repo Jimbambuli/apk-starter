@@ -163,6 +163,29 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
         } finally { Binder.restoreCallingIdentity(id); }
     }
 
+    /** LauncherAppsService: no private space here (and no system activity for its settings), so null */
+    public android.content.IntentSender getPrivateSpaceSettingsIntent() { return null; }
+    /** LauncherAppsService.getShortcutConfigActivities: the package's ACTION_CREATE_SHORTCUT activities */
+    public ParceledListSlice getShortcutConfigActivities(String callingPkg, String pkg, UserHandle u) {
+        if (!user(u)) return null;
+        List<LauncherActivityInfoInternal> l = new ArrayList<>();
+        for (Object o : Broker.pm.queryIntentActivities(new Intent(Intent.ACTION_CREATE_SHORTCUT).setPackage(pkg), null, 0, 0).getList())
+            l.add(info(((ResolveInfo) o).activityInfo));
+        return new ParceledListSlice<>(l);
+    }
+    /** LauncherAppsService.ensureShortcutPermission: shortcut host only (see below) */
+    public android.content.IntentSender getShortcutConfigActivityIntent(String callingPkg, ComponentName c, UserHandle u) { caller(callingPkg); throw noHost(); }
+    /** LauncherAppsService.showAppDetailsAsUser: the settings' app details for the package, started for the caller */
+    public void showAppDetailsAsUser(android.app.IApplicationThread t, String callingPkg, String featureId, ComponentName c, android.graphics.Rect bounds,
+            Bundle opts, UserHandle u) {
+        if (!user(u)) return;
+        Pm.Pkg target = Broker.pm.byName.get(c.getPackageName());
+        Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", c.getPackageName(), null))
+                .putExtra("uId", target != null ? target.uid : -1).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        i.setSourceBounds(bounds);
+        Am.startActivityAs(Binder.getCallingUid(), Binder.getCallingPid(), callingPkg, i, null);
+    }
+
     // shortcuts: ShortcutService.hasShortcutHostPermission is the default launcher's only (see above)
     public boolean hasShortcutHostPermission(String callingPkg) { caller(callingPkg); return false; }
     private static SecurityException noHost() { return new SecurityException("Caller can't access shortcut information"); }

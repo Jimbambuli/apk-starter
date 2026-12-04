@@ -39,6 +39,23 @@ final class StorageStatsService extends android.app.usage.IStorageStatsManager.S
         return k == null ? new StorageStats() : stats(k);
     }
 
+    /** StorageStatsService.queryArtManagedStats: the ART files (dexopt output) of the uid's packages, without system
+     *  apps; a uid shared by several packages: empty. Here the broker's dexopt keeps none per package (boot image only). */
+    public StorageStats queryArtManagedStats(String pkg, int userId, int uid) {
+        if (userId != android.os.UserHandle.getCallingUserId() && Am.checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS,
+                Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("StorageStatsService: Neither user " + Binder.getCallingUid() + " nor current process has android.permission.INTERACT_ACROSS_USERS.");
+        if (pkg != null && !pkg.isEmpty()) {
+            Pm.Pkg k = Broker.pm.byName.get(pkg);
+            if (k == null) throw new android.os.ParcelableException(new android.content.pm.PackageManager.NameNotFoundException(pkg));
+            uid = k.uid;
+        }
+        if (Binder.getCallingUid() != uid) {
+            Pm.Pkg c = Broker.pm.forUid(Binder.getCallingUid());
+            enforce(uid, c != null ? c.name : null);
+        }
+        return new StorageStats();
+    }
     static StorageStats stats(Pm.Pkg k) {
         StorageStats s = new StorageStats();
         s.packageName = k.name; s.uid = k.uid;
