@@ -73,6 +73,7 @@ for N in $PARTS; do case $N in
       chk works 'surface parcel: written, empty valid false rest 42'
       chk works 'drm: false \[\] unsupported false unsupported'
       chk works 'cas: false unsupported'
+      chk works 'media parser: android.media.mediaparser.Mp4Parser released'
       chk works 'etc1: 4x4 true true'
       chk works 'visibility: [12]'
       chk works 'gl: texture 255,128,0 6408 EGL_BAD_MATCH no sync .* 0x0'
