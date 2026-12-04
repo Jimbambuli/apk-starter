@@ -39,9 +39,10 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   # push DIR APK...: helper APKs the module's AndroidTest.xml pushes, for the shell's `pm install DIR/APK.apk` (the
   # shell's commands run in the broker: its /data)
   [ "$apk" = push ] && { d=$O/run/wegc/run/broker${runner#/data}; mkdir -p $d; for a in $tests; do cp $CTS/$a.apk $d/; done; continue; }
+  # installed as tradefed (TestAppInstallSetup) does: with the bypass of the low target SDK block
   # only an APK: what the next one's tests are about
-  [ -z "$runner" ] && { $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
-  p=${runner%%/*}; $CLI install $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
+  [ -z "$runner" ] && { $CLI install --allow-old-target $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
+  p=${runner%%/*}; $CLI install --allow-old-target $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || { echo "FAIL $p install" >> $O/results.txt; continue; }
   for m in CAMERA RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE WRITE_SECURE_SETTINGS; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done   # (storage, the development permission: as an install with -g)
   # "all files access" (MANAGE_EXTERNAL_STORAGE) for the modules that declare it (the media modules read their files in
   # /sdcard/test by path): its app op, as the user allows it in the settings (broker: only with the permission declared)
