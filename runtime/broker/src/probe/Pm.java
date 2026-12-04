@@ -452,14 +452,17 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         switch (level & PermissionInfo.PROTECTION_MASK_BASE) {
             case PermissionInfo.PROTECTION_NORMAL: return true;
             case PermissionInfo.PROTECTION_DANGEROUS:
-                // no decision in the registry: FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs)
-                if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
+                // FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs), unless revoked
+                if (perm.equals(FAKE_PACKAGE_SIGNATURE)) return isMicrogSigned(k) && !Boolean.FALSE.equals(runtime.get(perm));
                 // a permission split from others (PackageParser added it): granted as those (AppIdPermissionPolicy.inheritImplicitPermissionStates)
                 if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
                 // DefaultPermissionGrantPolicy: the system packages of the "media" and "downloads" providers, system fixed
                 if (k.priv && DEFAULT_GRANTS.contains(perm) && hostsAuthority(k, "media", "downloads")) return true;
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
+                // LineageOS for microG: microG Services is a privileged app holding INSTALL_LOCATION_PROVIDER, the system's network
+                // and fused provider (WegcLocation); here no app is privileged, so microG itself only (isMicrogSigned)
+                if (perm.equals(android.Manifest.permission.INSTALL_LOCATION_PROVIDER) && isMicrogSigned(k)) return true;
                 if (platformSigner != null && k.p.mSigningDetails.signatures != null
                         && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures())))
                     return true;
@@ -510,11 +513,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /**
      * lineageos4microg mayFakeSignature with LineageOS' restriction: a package holding FAKE_PACKAGE_SIGNATURE, targeting
      * API 23+, with the "fake-signature" meta-data, is seen with that signature (signatures and signingInfo), and only
-     * Google's certificate may be faked. Nothing else is spoofed.
+     * microG itself (isMicrogSigned) may fake, and only Google's certificate. Nothing else is spoofed.
      */
     static PackageInfo mayFakeSignature(Pkg k, PackageInfo pi) {
         Bundle md = k.p.mAppMetaData;
-        if (pi == null || md == null || !k.granted.contains(FAKE_PACKAGE_SIGNATURE)
+        if (pi == null || md == null || !k.granted.contains(FAKE_PACKAGE_SIGNATURE) || !isMicrogSigned(k)
                 || k.p.applicationInfo.targetSdkVersion <= Build.VERSION_CODES.LOLLIPOP_MR1) return pi;
         String fake = md.getString("fake-signature");
         if (TextUtils.isEmpty(fake)) return pi;
@@ -1022,6 +1025,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         synchronized (k) {
             if (k.props != null) return k.props;
             com.android.server.pm.PackageProperty pp = new com.android.server.pm.PackageProperty();
+            long id = android.os.Binder.clearCallingIdentity();   // it asks platform_compat as PMS does, not as the app that called
             try {
                 android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> r =
                         com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(),
@@ -1033,6 +1037,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 com.android.internal.pm.pkg.component.ParsedUsesPermission u = ((com.android.internal.pm.pkg.parsing.ParsingPackage) r.getResult()).getUsesPermissionMapping().get(Bluetooth.SCAN);
                 k.neverForLocation = u != null && (u.getUsesPermissionFlags() & com.android.internal.pm.pkg.component.ParsedUsesPermission.FLAG_NEVER_FOR_LOCATION) != 0;
             } catch (Exception e) { D.log("broker: properties of " + k.name + " not read: " + e); }
+            finally { android.os.Binder.restoreCallingIdentity(id); }
             return k.props = pp;
         }
     }

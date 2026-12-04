@@ -52,10 +52,17 @@ final class ActiveServices {
         IServiceConnection conn; Sr sr; Bind b; long flags; int uid, pid;
     }
 
-    /** Life: a started service runs in the process, or the system is bound to one (a job). */
-    static boolean works(Am.Start s) {
+    /** Life: a started service runs in the process. */
+    static boolean started(Am.Start s) {
         synchronized (LOCK) {
-            for (Sr r : SERVICES.values()) if (in(r, s) && (r.startRequested || r.bindings.values().stream().anyMatch(b -> b.conns.stream().anyMatch(c -> c.pid == android.os.Process.myPid())))) return true;
+            for (Sr r : SERVICES.values()) if (in(r, s) && r.startRequested) return true;
+            return false;
+        }
+    }
+    /** Life: the system is bound to a service in the process (a job, the role controller). */
+    static boolean boundBySystem(Am.Start s) {
+        synchronized (LOCK) {
+            for (Sr r : SERVICES.values()) if (in(r, s) && r.bindings.values().stream().anyMatch(b -> b.conns.stream().anyMatch(c -> c.pid == android.os.Process.myPid()))) return true;
             return false;
         }
     }

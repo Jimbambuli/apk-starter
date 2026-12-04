@@ -34,6 +34,7 @@ W=${WEGC_HOME:-$D/wegc}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own) WEGC_WV=$(readlink -f $T/webview)
 export WEGC_RUN=$W/run WEGC_REG=$W/reg
+[ -f $T/data/build.prop ] && export WEGC_BUILD_PROPS="$(grep "^ro\.wegc\.build\.[a-z_]*=[^ ]*$" $T/data/build.prop | tr '\n' ' ')"   # what the tree is built from (bau)
 STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9 ALLOW_OLD=
 mkdir -p $W/reg $W/run
 

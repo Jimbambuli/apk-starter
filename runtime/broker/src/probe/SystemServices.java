@@ -107,6 +107,8 @@ final class SystemServices {
         @Override public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, int allowMode, String name, String pkg) {
             return ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(pid, uid, userId, allowAll, allowMode == 2 /* ALLOW_FULL_ONLY */, name, pkg);
         }
+        /** the one user, always in the foreground (CurrentUserServiceSupplier) */
+        @Override public int getCurrentUserId() { return 0; }
         /** UserController.ensureNotSpecialUser */
         @Override public void ensureNotSpecialUser(int userId) {
             if (userId < 0) throw new IllegalArgumentException("Call does not support special user #" + userId);

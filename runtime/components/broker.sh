@@ -196,6 +196,12 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/pdex $(find $W/pcls -name '*.class')
   $AAPT2 link --manifest $R/broker/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
   (cd $W/pdex && $JDK/bin/jar -u -M -f $W/permtest.apk classes.dex)
+  # microG test app (org.wegc.gmstest: Play Services signature, accounts, push, licensing, location): public SDK only
+  mkdir -p $W/mscls $W/msdex
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mscls $(find $R/broker/gmstest/src -name '*.java')
+  $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/msdex $(find $W/mscls -name '*.class')
+  $AAPT2 link --manifest $R/broker/gmstest/AndroidManifest.xml -I $S/android.jar -o $W/gmstest.apk
+  (cd $W/msdex && $JDK/bin/jar -u -M -f $W/gmstest.apk classes.dex)
   # hardware test app (org.wegc.hwtest: sensors, location, Wi-Fi ...): public SDK, NDK sensors for x86_64 and arm64
   mkdir -p $W/kcls $W/kdex
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/kcls $(find $R/broker/hwtest/src -name '*.java')
@@ -301,16 +307,17 @@ build() {
     [ "$n" = 3 ] && sed -i -e 's/Version="36"/Version="30"/' -e 's/ android:maxSdkVersion="30"//' -e '/BLUETOOTH_\(SCAN\|CONNECT\|ADVERTISE\)/d' $W/bt$n.xml
     $AAPT2 link --manifest $W/bt$n.xml -I $S/android.jar -o $W/bt$n.apk; (cd $W/bdex && $JDK/bin/jar -u -M -f $W/bt$n.apk classes.dex)
   done
-  # devices test app (broker/dev.sh): org.wegc.dev, .dev2 (requests no permissions), the same dex
+  # devices test app (broker/dev.sh): org.wegc.dev, .dev2 (requests no permissions), .dev3 (a second SMS app), the same dex
   mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/broker/devtest/res -o $W/vres.zip
   $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/broker/devtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/vdex $(find $W/vcls -name '*.class')
-  for n in "" 2; do
+  for n in "" 2 3; do
     sed -e "s/package=\"org.wegc.dev\"/package=\"org.wegc.dev$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.dev.\1/' $R/broker/devtest/AndroidManifest.xml > $W/dev$n.xml
     [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
+    [ "$n" = 3 ] && sed -i -e 's/android:label="Devtest"/android:label="Devthree"/' -e 's/wegcdev"/wegcdev3"/' $W/dev$n.xml
     $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
   done
-  for a in hello prov systest mediatest camtest casttest textest gamepad permtest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 files files2 bt bt2 bt3 dev dev2 st st2 ststarter st_arm st_old; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
+  for a in hello prov systest mediatest camtest casttest textest gamepad permtest gmstest hwtest sharetest isotest ndktest nattest surf surf2 win mod mod2 files files2 bt bt2 bt3 dev dev2 dev3 st st2 ststarter st_arm st_old; do   # signed (AOSP test key): the PackageManager verifies certificates as at install
     $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
@@ -345,9 +352,9 @@ build() {
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
-  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/casttest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_old.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $OUT/
+  mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/casttest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/gmstest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/ststarter.apk $W/st_arm.apk $W/st_old.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $W/dev3.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/cast.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/cast.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/broker/microgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
   cp -r $R/broker/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
   weg $W > /dev/null
