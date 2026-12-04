@@ -205,6 +205,13 @@ final class Broker {
             who("permissionmgr.getPermissionInfo");
             return pm.permissionInfo(name, flags);
         }
+        /** PermissionService.addPermission/removePermission: dynamic permissions in the caller's <permission-tree> (Pm) */
+        public boolean addPermission(android.content.pm.PermissionInfo info, boolean async) {
+            try { return pm.addPermission(info); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
+        public void removePermission(String name) {
+            try { pm.removePermission(name); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
         public android.content.pm.PermissionGroupInfo getPermissionGroupInfo(String name, int flags) {
             who("permissionmgr.getPermissionGroupInfo");
             return pm.permissionGroupInfo(name, flags);
