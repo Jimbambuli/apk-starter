@@ -260,6 +260,7 @@ if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`a
   R=$G/drive-extra.txt
   chk "the active window: Main's, not our header's (getRootInActiveWindow); its nodes by id down to the blocks" "grep -qE 'root=org.wegc.win children [1-9]' $R && grep -q 'child=android.widget' $R && grep -q 'walk=.*dialog' $R && ! grep -q 'walk=.*Minimize' $R"
   chk "a node by its text, its click action reaches the view" "grep -q 'found=1' $R && grep -q 'click=true' $R && grep -q 'WINT click dialog' $L"
+  chk "the header's buttons described with the app's name (AppHeaderViewHolder.populateA11yStrings)" "grep -q 'header=.*Minimize Window test' $R && grep -q 'header=.*Close Window test' $R && grep -qE 'header=.*(Maximize|Restore) Window test' $R && ! grep -q 'header=.*%1' $R"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 for C in $WIN_GUESTS; do   # guest compositors (gui.sh WEGC_COMPOSITOR, mutter/phoc): the window comes up there too
