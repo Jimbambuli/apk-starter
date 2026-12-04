@@ -35,6 +35,7 @@
 #include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
+#include "tablet-v2-client-protocol.h"
 #include "xdg-dialog-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
@@ -711,6 +712,57 @@ static void t_shape(void *d, struct wl_touch *t, int32_t id, wl_fixed_t a, wl_fi
 static void t_orientation(void *d, struct wl_touch *t, int32_t id, wl_fixed_t o) { (void)d; (void)t; (void)id; (void)o; }
 static const struct wl_touch_listener touch_l = {t_down, t_up, t_motion, t_frame, t_cancel, t_shape, t_orientation};
 
+// ---- stylus (W15): tablet-v2 tools; every event to Java (onStylus type: 0 proximity in (a: 0 pen, 1 eraser), 1 out, 2 down,
+// 3 up, 4 motion x y, 5 pressure a 0..1, 6 tilt a b in degrees, 7 button a (1 BTN_STYLUS, 2 BTN_STYLUS2) b pressed, 8 frame);
+// Java gathers a frame into MotionEvents as InputReader's TouchInputMapper does for a stylus
+static struct zwp_tablet_manager_v2 *tabman;
+static struct zwp_tablet_seat_v2 *tabseat;
+static jmethodID midStylus;
+static int32_t stylus_win = -1;
+static void call_stylus(int32_t type, double x, double y, double a, double b) {
+    vsync_kick();
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midStylus, (jint)stylus_win, (jint)type, (jfloat)x, (jfloat)y, (jfloat)a, (jfloat)b, (jlong)now_ns());
+    jcheck();
+}
+static void tt_type(void *d, struct zwp_tablet_tool_v2 *t, uint32_t type) { (void)t; *(uint32_t *)d = type; }
+static void tt_serial(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+static void tt_wacom(void *d, struct zwp_tablet_tool_v2 *t, uint32_t hi, uint32_t lo) { (void)d; (void)t; (void)hi; (void)lo; }
+static void tt_cap(void *d, struct zwp_tablet_tool_v2 *t, uint32_t c) { (void)d; (void)t; (void)c; }
+static void tt_done(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; }
+static void tt_removed(void *d, struct zwp_tablet_tool_v2 *t) { free(d); zwp_tablet_tool_v2_destroy(t); }
+static void tt_in(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, struct zwp_tablet_v2 *tab, struct wl_surface *s) {
+    (void)t; (void)tab; last_serial = serial; stylus_win = surf_id(s);
+    call_stylus(0, 0, 0, *(uint32_t *)d == ZWP_TABLET_TOOL_V2_TYPE_ERASER ? 1 : 0, 0);
+}
+static void tt_out(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; call_stylus(1, 0, 0, 0, 0); }
+static void tt_down(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial) { (void)d; (void)t; last_serial = serial; call_stylus(2, 0, 0, 0, 0); }
+static void tt_up(void *d, struct zwp_tablet_tool_v2 *t) { (void)d; (void)t; call_stylus(3, 0, 0, 0, 0); }
+static void tt_motion(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)t; call_stylus(4, wl_fixed_to_double(x), wl_fixed_to_double(y), 0, 0); }
+static void tt_pressure(void *d, struct zwp_tablet_tool_v2 *t, uint32_t p) { (void)d; (void)t; call_stylus(5, 0, 0, p / 65535.0, 0); }
+static void tt_distance(void *d, struct zwp_tablet_tool_v2 *t, uint32_t v) { (void)d; (void)t; (void)v; }
+static void tt_tilt(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)t; call_stylus(6, 0, 0, wl_fixed_to_double(x), wl_fixed_to_double(y)); }
+static void tt_rotation(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t v) { (void)d; (void)t; (void)v; }
+static void tt_slider(void *d, struct zwp_tablet_tool_v2 *t, int32_t v) { (void)d; (void)t; (void)v; }
+static void tt_wheel(void *d, struct zwp_tablet_tool_v2 *t, wl_fixed_t a, int32_t c) { (void)d; (void)t; (void)a; (void)c; }
+static void tt_button(void *d, struct zwp_tablet_tool_v2 *t, uint32_t serial, uint32_t button, uint32_t state) {
+    (void)d; (void)t; last_serial = serial;
+    if (button == 0x14b || button == 0x14c) call_stylus(7, 0, 0, button == 0x14b ? 1 : 2, state == ZWP_TABLET_TOOL_V2_BUTTON_STATE_PRESSED);   // BTN_STYLUS, BTN_STYLUS2
+}
+static void tt_frame(void *d, struct zwp_tablet_tool_v2 *t, uint32_t time) { (void)d; (void)t; (void)time; call_stylus(8, 0, 0, 0, 0); }
+static const struct zwp_tablet_tool_v2_listener tool_l = {tt_type, tt_serial, tt_wacom, tt_cap, tt_done, tt_removed, tt_in, tt_out,
+    tt_down, tt_up, tt_motion, tt_pressure, tt_distance, tt_tilt, tt_rotation, tt_slider, tt_wheel, tt_button, tt_frame};
+static void ts_tablet(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_v2 *t) { (void)d; (void)s; (void)t; }   // tablets: only their tools matter
+static void ts_tool(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_tool_v2 *t) {
+    (void)d; (void)s; zwp_tablet_tool_v2_add_listener(t, &tool_l, calloc(1, sizeof(uint32_t)));
+}
+static void ts_pad(void *d, struct zwp_tablet_seat_v2 *s, struct zwp_tablet_pad_v2 *p) { (void)d; (void)s; zwp_tablet_pad_v2_destroy(p); }   // pads: not an Android input
+static const struct zwp_tablet_seat_v2_listener tabseat_l = {ts_tablet, ts_tool, ts_pad};
+static void tablet_seat(void) {
+    if (!tabman || !seat || tabseat) return;
+    tabseat = zwp_tablet_manager_v2_get_tablet_seat(tabman, seat);
+    zwp_tablet_seat_v2_add_listener(tabseat, &tabseat_l, NULL);
+}
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     (void)d;
     int has = (caps & WL_SEAT_CAPABILITY_TOUCH) != 0;
@@ -731,7 +783,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(ifc, "wl_subcompositor")) subcomp = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
     else if (!strcmp(ifc, "wl_shm")) { shm = wl_registry_bind(r, name, &wl_shm_interface, 1); wl_shm_add_listener(shm, &shm_l, NULL); }
     else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, umin(v, 6)); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
-    else if (!strcmp(ifc, "wl_seat") && !seat) { seat = wl_registry_bind(r, name, &wl_seat_interface, 5); wl_seat_add_listener(seat, &seat_l, NULL); }
+    else if (!strcmp(ifc, "wl_seat") && !seat) { seat = wl_registry_bind(r, name, &wl_seat_interface, 5); wl_seat_add_listener(seat, &seat_l, NULL); tablet_seat(); }
+    else if (!strcmp(ifc, "zwp_tablet_manager_v2")) { tabman = wl_registry_bind(r, name, &zwp_tablet_manager_v2_interface, 1); tablet_seat(); }
     else if (!strcmp(ifc, "zwp_text_input_manager_v3")) tim = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
     else if (!strcmp(ifc, "wl_data_device_manager")) ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, 3);
     else if (!strcmp(ifc, "zwp_primary_selection_device_manager_v1")) psm = wl_registry_bind(r, name, &zwp_primary_selection_device_manager_v1_interface, 1);
@@ -1298,6 +1351,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/Win"));
     midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
     midTouch = (*env)->GetStaticMethodID(env, winClass, "onTouch", "(IIIFFJ)V");
+    midStylus = (*env)->GetStaticMethodID(env, winClass, "onStylus", "(IIFFFFJ)V");
     midKey = (*env)->GetStaticMethodID(env, winClass, "onKey", "(IIJ)V");
     midFocus = (*env)->GetStaticMethodID(env, winClass, "onFocus", "(IZ)V");
     midKeymap = (*env)->GetStaticMethodID(env, winClass, "onKeymap", "()V");

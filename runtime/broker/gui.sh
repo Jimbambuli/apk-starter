@@ -7,6 +7,8 @@
 #   env WEGC_SCALE=1.5: the desktop's display scale before the app starts (kscreen-doctor; fractional: density 160 * scale).
 #   env WEGC_COMPOSITOR=mutter|phoc: that guest compositor (headless) instead of KWin; WEGC_COMPOSITOR_ENV: a file sourced for it
 #     alone (an own prefix; WEGC_MUTTER_ARGS). Without KWin no screenshot and no ACTIONs (fake input and screenshot are KWin's).
+#   env WEGC_COMPOSITOR=tablet: the stylus test compositor WEGC_TABLET_COMP (broker/tablet/comp.c); the drive writes its stylus
+#     lines into OUTDIR/run/tablet.in.
 #   env WEGC_HZ=120000: the refresh rate of the desktop's output, in mHz (a custom mode).
 #   env WEGC_OUTPUT2="1920x1080@50000 2": KWin with a second output right of the first: its mode (a custom one) and scale.
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
@@ -62,6 +64,9 @@ case $GK in
   phoc) printf "[output:HEADLESS-1]\\nmode = ${W}x$H\\n" > $RUN/phoc.ini   # wlroots names its socket wayland-N itself: linked as wegc
     ( [ -n "$WEGC_COMPOSITOR_ENV" ] && . "$WEGC_COMPOSITOR_ENV"; WLR_BACKENDS=headless exec phoc -C $RUN/phoc.ini ) > $O/kwin.log 2>&1 &
     for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wayland-0 ] && break; sleep 0.2; done; ln -s wayland-0 $XDG_RUNTIME_DIR/wegc;;
+  tablet) mkfifo $RUN/tablet.in   # the stylus test compositor (broker/tablet, WEGC_TABLET_COMP): its stylus from lines into $RUN/tablet.in
+    $WEGC_TABLET_COMP $W $H < $RUN/tablet.in > $O/kwin.log 2>&1 &
+    exec 9<> $RUN/tablet.in;;
 esac
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
