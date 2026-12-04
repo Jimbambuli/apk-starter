@@ -78,6 +78,7 @@ public final class A3 {
                         return null;
                     }
                     if (m.getName().equals("getOverlaySupport")) return android.hardware.OverlayProperties.getDefault(); // no HW overlays
+                    if (name.equals("display")) { Object v = brightness(m.getName(), args); if (v != NONE) return v; }
                     // DisplayManagerService without a Wi-Fi display adapter: an empty status (feature state unavailable)
                     if (name.equals("display") && m.getName().equals("getWifiDisplayStatus")) return new android.hardware.display.WifiDisplayStatus();
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
@@ -184,6 +185,46 @@ public final class A3 {
     /** A method of a stand-in without an answer of its own: the Java default only where that is the right answer
      *  (StandInDefaults: what a device without that part answers); anything else is logged once as UNIMPLEMENTED and fails
      *  as the broker's methods do (UnsupportedOperationException). */
+    /**
+     * DisplayManagerService's brightness calls with their permission checks, and the HDR types the user turned off. The desktop has no light sensor, so there is no
+     * BrightnessTracker and no automatic brightness: DisplayPowerController answers null for slider events, ambient
+     * statistics and the default curve. A configuration set is kept for this process only (AOSP keeps it per user).
+     */
+    private static android.hardware.display.BrightnessConfiguration brightnessConfig;
+    static Object brightness(String method, Object[] args) {
+        android.content.Context c = android.app.ActivityThread.currentApplication();
+        switch (method) {
+            case "getBrightnessEvents":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.BRIGHTNESS_SLIDER_USAGE, "getBrightnessEvents"); return null;
+            case "getAmbientBrightnessStats":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.ACCESS_AMBIENT_LIGHT_STATS, "getAmbientBrightnessStats"); return null;
+            case "getDefaultBrightnessConfiguration":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONFIGURE_DISPLAY_BRIGHTNESS, "getDefaultBrightnessConfiguration"); return null;
+            case "setBrightnessConfigurationForUser": case "setBrightnessConfigurationForDisplay":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONFIGURE_DISPLAY_BRIGHTNESS, "Permission required to change the display brightness");
+                brightnessConfig = (android.hardware.display.BrightnessConfiguration) args[0]; return null;
+            case "getBrightnessConfigurationForUser": case "getBrightnessConfigurationForDisplay":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONFIGURE_DISPLAY_BRIGHTNESS, "Permission required to read the display brightness");
+                return brightnessConfig;
+            // HDR types the user turned off: DisplayManagerService keeps them in Settings.Global (are_user_disabled_hdr_formats_allowed,
+            // default 1, and user_disabled_hdr_formats, a comma list); writing needs WRITE_SECURE_SETTINGS, which the provider checks
+            case "areUserDisabledHdrTypesAllowed":
+                return android.provider.Settings.Global.getInt(c.getContentResolver(), android.provider.Settings.Global.ARE_USER_DISABLED_HDR_FORMATS_ALLOWED, 1) != 0;
+            case "setAreUserDisabledHdrTypesAllowed":
+                android.provider.Settings.Global.putInt(c.getContentResolver(), android.provider.Settings.Global.ARE_USER_DISABLED_HDR_FORMATS_ALLOWED, (Boolean) args[0] ? 1 : 0); return null;
+            case "getUserDisabledHdrTypes": {
+                String s = android.provider.Settings.Global.getString(c.getContentResolver(), android.provider.Settings.Global.USER_DISABLED_HDR_FORMATS);
+                return s == null || s.isEmpty() ? new int[0] : java.util.Arrays.stream(s.split(",")).mapToInt(Integer::parseInt).toArray();
+            }
+            case "setUserDisabledHdrTypes": {
+                StringBuilder b = new StringBuilder();
+                for (int t : (int[]) args[0]) b.append(b.length() > 0 ? "," : "").append(t);
+                android.provider.Settings.Global.putString(c.getContentResolver(), android.provider.Settings.Global.USER_DISABLED_HDR_FORMATS, b.toString()); return null;
+            }
+            default: return NONE;
+        }
+    }
+
     static Object unknown(String service, java.lang.reflect.Method m) {
         String what = service + "." + m.getName();
         if (StandInDefaults.OK.contains(what)) return defaults(m.getReturnType());

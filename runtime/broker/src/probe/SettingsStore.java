@@ -207,4 +207,50 @@ final class SettingsStore extends ContentProvider {
     }
     @Override public int update(Uri uri, ContentValues v, String sel, String[] args) { throw new UnsupportedOperationException("update not supported, use insert"); }
     @Override public String getType(Uri uri) { return null; }
+
+    /**
+     * The "settings" service of SettingsProvider (SettingsService): the shell's `settings [--user USER] get|put|delete|list
+     * NAMESPACE ...` (system, secure, global) with the output of its MyShellCommand: get prints the value or "null", delete
+     * "Deleted N rows", list the sorted KEY=VALUE lines. Reads and writes go through the provider as the shell. Not here:
+     * reset, put's TAG and "default" (no tags are kept, see above).
+     */
+    static final class Service extends Binder {
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null) return handleDefaultCommands(cmd);
+                    int user = 0; String verb = null, table = null, key = null, value = null;
+                    for (String x = cmd; x != null; x = getNextArg()) {
+                        if (x.equals("--user")) user = user(x);
+                        else if (verb == null) verb = x;
+                        else if (table == null) table = x;
+                        else if (key == null && !verb.equals("list")) key = x;
+                        else if (value == null && verb.equals("put")) value = x;
+                    }
+                    boolean known = table != null && (table.equals("system") || table.equals("secure") || table.equals("global"));
+                    if (verb == null || !known || !verb.equals("list") && key == null || verb.equals("put") && value == null
+                            || !java.util.Arrays.asList("get", "put", "delete", "list").contains(verb)) {
+                        getErrPrintWriter().println("Bad arguments"); return -1;
+                    }
+                    SettingsStore s = Am.settings; java.io.PrintWriter pw = getOutPrintWriter();
+                    int u = table.equals("global") ? 0 : user;   // Global only for user 0, as userOf
+                    switch (verb) {
+                        case "get": pw.println(table.equals("secure") && Settings.Secure.ANDROID_ID.equals(key)
+                                ? s.ssaid(u, Binder.getCallingUid()) : s.table(u, table).getProperty(key)); return 0;
+                        case "put": s.put(table, u, key, value); return 0;
+                        case "delete": { boolean had = s.table(u, table).getProperty(key) != null; s.put(table, u, key, null);
+                            pw.println("Deleted " + (had ? 1 : 0) + " rows"); return 0; }
+                        default: {
+                            java.util.TreeMap<String, String> m = new java.util.TreeMap<>();
+                            java.util.Properties p = s.table(u, table);
+                            for (String n : p.stringPropertyNames()) m.put(n, p.getProperty(n));
+                            for (Map.Entry<String, String> e : m.entrySet()) pw.println(e.getKey() + "=" + e.getValue());
+                            return 0;
+                        }
+                    }
+                }
+            }.run(this, in, out, err, a, cb, rr);
+        }
+    }
 }
