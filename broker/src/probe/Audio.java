@@ -107,6 +107,11 @@ final class Audio extends android.media.IAudioService.Stub {
         for (int i = 0; i < n; i++) try { playbackCbs.getBroadcastItem(i).dispatchPlaybackConfigChange(l, false); } catch (RemoteException e) {}
         playbackCbs.finishBroadcast();
     }
+    /** AudioPlayerStateMonitor.isPlaybackActive: a player of uid is active. */
+    boolean playing(int uid) {
+        synchronized (players) { for (android.media.AudioPlaybackConfiguration c : players.values()) if (c.getClientUid() == uid && c.isActive()) return true; }
+        return false;
+    }
     public void registerPlaybackCallback(android.media.IPlaybackConfigDispatcher cb) { playbackCbs.register(cb); }
     public void unregisterPlaybackCallback(android.media.IPlaybackConfigDispatcher cb) { playbackCbs.unregister(cb); }
     /** AudioService.getActivePlaybackConfigurations for an app (no MODIFY_AUDIO_ROUTING): the active players, anonymized. */
