@@ -148,24 +148,61 @@ final class DesktopEntries {
         try {
             Portal.request(bus, ITF, "PrepareInstall", "ssva{sv}", new Object[] {"", name, new Dbus.Var("(sv)", new Object[] {"bytes", new Dbus.Var("ay", png)})}, o, (r, m) -> {
                 try {
-                    if (r == 0 && m.get("token") != null) bus.call(Portal.NAME, Portal.PATH, ITF, "Install", "sssa{sv}", m.get("token"), PREFIX + pkg + ".desktop", entry, new java.util.HashMap<>());
+                    if (r == 0 && m.get("token") != null) { bus.call(Portal.NAME, Portal.PATH, ITF, "Install", "sssa{sv}", m.get("token"), PREFIX + pkg + ".desktop", entry, new java.util.HashMap<>()); ENTRIES.put(pkg, true); }
                     D.log("broker: desktop entry of " + pkg + ": portal response " + r);
                 } finally { bus.close(); }
             });
         } catch (Dbus.Error e) { bus.close(); throw e; }
     }
 
-    /** Whether there is one; null: cannot be told here. */
+    /** The portal's answers on the entries (GetDesktopEntry, and what Install and Uninstall did), kept: the settings
+     *  provider asks at each "get", and a portal whose backend does not answer costs the D-Bus timeout (10 s) per call. */
+    private static final java.util.Map<String, Boolean> ENTRIES = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Its last question ran into the timeout: nobody waits for it until it answers again (asked in the background). */
+    private static volatile boolean portalSlow;
+    private static final java.util.Map<String, java.util.concurrent.CompletableFuture<Boolean>> ASKING = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ExecutorService ASK = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "desktop-entries"); t.setDaemon(true); return t;
+    });
+    static final long WAIT_MS = 1000;   // a portal that answers does so in milliseconds
+
+    /** Whether there is one; null: cannot be told here (or not yet: the portal has not answered). Through the portal: what
+     *  it said last, asked again in the background; without an answer so far, waited for at most WAIT_MS, and not at all
+     *  while it is known not to answer. */
     static Boolean has(String pkg) {
         File data = data();
         if (data != null) return entry(data, pkg).exists();
         if (!PORTAL) return null;
+        java.util.concurrent.CompletableFuture<Boolean> f = ASKING.computeIfAbsent(pkg, p -> {   // one question per entry at a time
+            java.util.concurrent.CompletableFuture<Boolean> n = new java.util.concurrent.CompletableFuture<>();
+            ASK.execute(() -> { ASKING.remove(p); n.complete(ask(p)); });
+            return n;
+        });
+        Boolean known = ENTRIES.get(pkg);
+        if (known != null || portalSlow) return known;
+        try { return f.get(WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS); }
+        catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException | InterruptedException e) { return ENTRIES.get(pkg); }
+    }
+
+    /** GetDesktopEntry; the answer kept (null: no such portal, nothing kept) */
+    private static Boolean ask(String pkg) {
         try {
             Dbus bus = Dbus.session();
-            try { bus.call(Portal.NAME, Portal.PATH, ITF, "GetDesktopEntry", "s", PREFIX + pkg + ".desktop"); return true; }
-            catch (Dbus.Error e) { return e.name.contains("ServiceUnknown") || e.name.contains("UnknownMethod") || e.name.contains("UnknownInterface") ? null : (Boolean) false; }
+            try { bus.call(Portal.NAME, Portal.PATH, ITF, "GetDesktopEntry", "s", PREFIX + pkg + ".desktop"); return known(pkg, true); }
+            catch (Dbus.Error e) {
+                if (e.name.contains("ServiceUnknown") || e.name.contains("UnknownMethod") || e.name.contains("UnknownInterface")) { portalSlow = false; return null; }
+                if (e.name.contains("NoReply") || e.name.contains("Timeout") || e.getMessage().contains("Timeout was reached")) {
+                    if (!portalSlow) D.log("broker: desktop portal does not answer (" + e.getMessage() + "): its answers are not waited for");
+                    portalSlow = true; return ENTRIES.get(pkg);
+                }
+                return known(pkg, false);
+            }
             finally { bus.close(); }
         } catch (Dbus.Error e) { return null; }
+    }
+    private static Boolean known(String pkg, boolean b) {
+        if (portalSlow) D.log("broker: desktop portal answers again");
+        portalSlow = false; ENTRIES.put(pkg, b); return b;
     }
 
     static CharSequence label(Context res, ApplicationInfo ai, String pkg) {
@@ -183,7 +220,7 @@ final class DesktopEntries {
         File data = data();
         if (PORTAL) try {
             Dbus bus = Dbus.session();
-            try { bus.call(Portal.NAME, Portal.PATH, ITF, "Uninstall", "sa{sv}", PREFIX + pkg + ".desktop", new java.util.HashMap<>()); D.log("broker: desktop entry of " + pkg + " removed"); }
+            try { bus.call(Portal.NAME, Portal.PATH, ITF, "Uninstall", "sa{sv}", PREFIX + pkg + ".desktop", new java.util.HashMap<>()); ENTRIES.put(pkg, false); D.log("broker: desktop entry of " + pkg + " removed"); }
             finally { bus.close(); }
         } catch (Dbus.Error e) { D.log("broker: desktop entry of " + pkg + " not removed: " + e); }
         if (data == null) return;
