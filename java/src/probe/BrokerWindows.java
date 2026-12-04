@@ -13,9 +13,11 @@ import android.os.Parcel;
  * ICON gives an activity's toplevel its icon again (Activity.setTaskDescription).
  * TRANSLUCENT: the activity became translucent or opaque (Activity.setTranslucent, ActivityClientController.convertToTranslucent).
  * SIZE: the desktop gave the activity's window this size (the next start keeps it, AppConfig, unless maximized).
+ * DROP: the files of the drop the window layer just read (W10), as the broker read them along (Windows.drop).
  */
 final class BrokerWindows {
-    static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2;   // as Windows.java
+    static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
+            DROP = IBinder.FIRST_CALL_TRANSACTION + 3;   // as Windows.java
     static IBinder broker;
     static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
             ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4;   // as Windows.java
@@ -59,6 +61,25 @@ final class BrokerWindows {
 
     /** probe.D, after the broker connection: its "window" service. */
     static synchronized void connected(IBinder b) { broker = b; }
+
+    /** DROP: the dropped files as ClipData (null: none) and the IDragAndDropPermissions for them. */
+    static synchronized Object[] drop() {
+        if (broker == null) return new Object[2];
+        Parcel p = Parcel.obtain(broker), r = Parcel.obtain(broker);
+        try {
+            broker.transact(DROP, p, r, 0);
+            int n = r.readInt();
+            String[] types = new String[n];
+            android.net.Uri[] uris = new android.net.Uri[n];
+            for (int i = 0; i < n; i++) { uris[i] = android.net.Uri.parse(r.readString()); types[i] = r.readString(); }
+            IBinder perms = r.readStrongBinder();
+            if (n == 0) return new Object[2];
+            android.content.ClipData c = new android.content.ClipData(new android.content.ClipDescription("", types), new android.content.ClipData.Item(uris[0]));
+            for (int i = 1; i < n; i++) c.addItem(new android.content.ClipData.Item(uris[i]));
+            return new Object[] {c, com.android.internal.view.IDragAndDropPermissions.Stub.asInterface(perms)};
+        } catch (android.os.RemoteException e) { A3.log("WIN broker: " + e); return new Object[2]; }
+        finally { p.recycle(); r.recycle(); }
+    }
 
     static synchronized void size(IBinder activity, int w, int h, boolean keep) {
         if (broker == null || activity == null) return;
