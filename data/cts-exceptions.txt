@@ -39,7 +39,6 @@ android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewTranslat
 android.net.cts.DnsResolverTest#testPrivateDnsBypass
 android.net.cts.DnsResolverTest#testRawQueryNXDomainInlineWithPrivateDns
 android.net.cts.DnsResolverTest#testRawQueryNXDomainWithPrivateDns
-android.net.cts.MultinetworkApiTest#testResNApi
 android.net.cts.MultinetworkApiTest#testResNApiNXDomainPrivateDns
 
 [after the shell identity: UsbPortStatusApiTest finds no port after the shell command add-port, NetworkWatchlistTest a broken pipe, PacProxyManagerTest no PROXY_CHANGE_ACTION broadcast; not investigated (CTS groundwork round)]
