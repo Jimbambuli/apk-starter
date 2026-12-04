@@ -136,9 +136,10 @@ if [ -n "$WEGC_BIO" ]; then
   if [ "$role" = zygote ] && [ -n "$WEGC_N" ]; then
     # XDG_DATA_DIRS: our bionic map first, then the default (the Vulkan loader finds the ICDs there)
     # LINKER_DIE_AT_RUNTIME: an NDK function we lack fails when called (with its name), not the whole library at load
+    # BIONIC_LD_LIBRARY_PATH: also the Tethering APEX's bionic libraries (Cronet; HttpEngine loads it by name, nbshim)
     # WEGC_BIONIC: probe.D loads libwvndk (NDK pieces with JNI: ALooper, AndroidBitmap) before any bionic library
     NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share
-         --setenv BIONIC_LD_LIBRARY_PATH /system/lib64:/data/app-lib/$WV/x86_64 --setenv LINKER_DIE_AT_RUNTIME 1 --setenv WEGC_BIONIC 1)
+         --setenv BIONIC_LD_LIBRARY_PATH /system/lib64:/data/app-lib/$WV/x86_64:/system/apex/com.android.tethering/lib64 --setenv LINKER_DIE_AT_RUNTIME 1 --setenv WEGC_BIONIC 1)
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
   fi
 fi

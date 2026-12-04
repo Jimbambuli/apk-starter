@@ -7,7 +7,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_audioeffect_jni libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_FFTEm libwegc_dng libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_audioeffect_jni libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_FFTEm libwegc_dng libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
@@ -103,6 +103,12 @@ build() {
   $cp $I/packages/modules/Connectivity/service/service-connectivity/android_common_apex31/dex/service-connectivity.jar $OUT/system/framework/
   mkdir -p $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources
   $cp $I/packages/modules/Connectivity/service/ServiceConnectivityResources/ServiceConnectivityResources/android_common_apex31/ServiceConnectivityResources.apk $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources/
+  # HttpEngine: Cronet as the Tethering APEX has it (CronetInTetheringApexDefaults: its jni_libs), the same build for Android
+  # (bionic); framework-connectivity-t loads it by name, the app's native bridge links it (broker/box.sh)
+  mkdir -p $OUT/system/apex/com.android.tethering/lib64
+  local CR=$I/external/cronet/stable
+  $cp $CR/components/cronet/android/stable_cronet_components_cronet_android_cronet/android_x86_64_shared_apex31/libmainlinecronet.*.so \
+    $CR/third_party/boringssl/stable_cronet_lib{crypto,ssl,pki}/android_x86_64_shared_apex31/stable_cronet_lib*.so $OUT/system/apex/com.android.tethering/lib64/
   for l in $SDKLIBS $TESTLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.impl/android_common/dex/$l.jar") $OUT/system/framework/; done
   for l in $SDKLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.xml/android_common/$l.xml") $OUT/system/etc/permissions/; done
   $cp $PO/system/build.prop $OUT/system/
