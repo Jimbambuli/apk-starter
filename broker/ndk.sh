@@ -68,6 +68,7 @@ for N in $PARTS; do case $N in
       chk works 'hardware properties: SecurityException'   # no device owner, no DEVICE_POWER
       chk works 'slices: 0'
       chk works 'security state: [0-9]+\.[0-9]+\.[0-9]+ true'   # the running kernel's version
+      chk works 'options panel: 85 rotation 0'   # landscape output, not turned: DisplayContent's RIGHT|BOTTOM
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: written, empty valid false rest 42'
