@@ -17,7 +17,8 @@ if [ "$3" != in ]; then
   export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8 HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg
   export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus WEGC_AM_STEPS=multinet
   P=org.wegc.systest
-  mkdir -p $WEGC_RUN $WEGC_REG/$P $O/xdg $O/home; chmod 700 $O/xdg
+  mkdir -p $WEGC_RUN $WEGC_REG/$P $O/xdg $O/home $O/sys/class/ieee80211/phy0; chmod 700 $O/xdg
+  export WEGC_SYSFS=$O/sys   # a Wi-Fi device of the kernel (HostHardware: FEATURE_WIFI); NetworkManager's wlan0 is it
   cp $WEGC_B/systest.apk $WEGC_REG/$P/base.apk
   echo "$P 10130" > $WEGC_REG/packages.conf
   unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
@@ -38,6 +39,7 @@ if [ "$3" != in ]; then
   ok 'SYS multinet process none peer 192.0.2.10$' "unbound process: the default network again"
   ok 'SYS multinet request wifi true peer 198.51.100.20$' "requestNetwork Wi-Fi without INTERNET beside the default network"
   ok 'SYS multinet nsd all \[wegc-far@101\] resolved \[/198.51.100.1\]:7000 ethernet \[\] wifi \[wegc-far@101\]' "NsdManager: a device in the Wi-Fi network, found on all networks and on that one"
+  ok 'SYS multinet wifi dhcp 198.51.100.20 info 198.51.100.20 ssid .* transport WifiInfo ethernet null$' "WifiManager: the Wi-Fi network's addresses and WifiInfo, though ethernet is the default network"
   ok 'SYS multinet testnet denied .*MANAGE_TEST_NETWORKS' "TestNetworkManager: refused to an app (SecurityException)"
   grep FAIL $O/summary.txt
   exit $r

@@ -348,9 +348,15 @@ public class Main extends Activity {
         cm.unregisterNetworkCallback(cb);
         // mDNS: a device in the Wi-Fi network (not the default one) is found on all networks and on the Wi-Fi network, not on ethernet
         log("multinet nsd all " + nsdFind(c, null) + " ethernet " + nsdFind(c, e) + " wifi " + nsdFind(c, w));
+        // WifiManager's view is the Wi-Fi network's, not the default network's (ethernet here)
+        android.net.wifi.WifiManager wm = c.getSystemService(android.net.wifi.WifiManager.class);
+        android.net.wifi.WifiInfo wi = (android.net.wifi.WifiInfo) cm.getNetworkCapabilities(w).getTransportInfo();
+        log("multinet wifi dhcp " + v4(wm.getDhcpInfo().ipAddress) + " info " + v4(wm.getConnectionInfo().getIpAddress()) + " ssid " + wi.getSSID()
+                + " transport " + wi.getClass().getSimpleName() + " ethernet " + cm.getNetworkCapabilities(e).getTransportInfo());
         // test networks are for the shell's instrumentation only (MANAGE_TEST_NETWORKS)
         try { c.getSystemService("test_network"); log("multinet testnet allowed"); } catch (SecurityException se) { log("multinet testnet denied " + se.getMessage()); }
     }
+    static String v4(int a) { return (a & 255) + "." + (a >> 8 & 255) + "." + (a >> 16 & 255) + "." + (a >>> 24); }
     /** The services _wegctest._tcp found within 4 s (on one network, or on all), each "name@netId", the first resolved. */
     static String nsdFind(Context c, Network on) throws Exception {
         android.net.nsd.NsdManager nm = c.getSystemService(android.net.nsd.NsdManager.class);
