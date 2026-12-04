@@ -112,6 +112,7 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
   chk "KDE: the title bar's colors of the color scheme (Colors:Header, [Inactive]), the title font, Breeze's icons (librsvg)" "grep -q 'header look kde bg #ffdee0e2 fg #ff232629, inactive #ffeff0f1 #ff707d8a, font Noto Sans 10.0 ' $G/broker.log && grep -q 'go-previous /.*breeze.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
   chk "KDE: our header in that style, KWin's Breeze height from the font, Back, KWin's button order" "grep -qE 'header in the desktop.s style \(kde\): (2[4-9]|3[0-4]) px high, buttons [0-9]+ px, Back right minimize right maximize right close' $L && grep -q 'header with Back' $L && grep -qE 'WINT insets Main caption (2[4-9]|3[0-4])\b' $L"
   chk "KDE: active colors" "grep -q 'header colors desktop kde, focused background #ffdee0e2 foreground #ff232629' $L"
+  chk "KDE: no header button takes the keyboard focus (as KWin's buttons: no focus box on Back)" "! grep -q 'header: focus' $L"
   chk "KDE: a click on Back is KEYCODE_BACK at the activity" "grep -q 'header: back' $L && grep -q 'WINT back Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
   S=desk-gnome; G=$O/gui-$S; L=$G/app.log
@@ -121,6 +122,7 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
     bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:gnome "fake:at,-24,23,btn,272,1,sleep,40,btn,272,0=>header: close" > $O/gui-$S.txt 2>&1
   chk "GNOME: Adwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff2d2d2d fg #ffeeeeec, inactive #ff353535 #ff919190, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
   chk "GNOME: 47 px, Back, button-layout (minimize, close right)" "grep -qE 'header in the desktop.s style \(gnome\): 47 px high, buttons 24 px, Back right minimize right close, title 14.6' $L && grep -qE 'WINT insets Main caption 47\b' $L"
+  chk "GNOME: no header button takes the keyboard focus" "! grep -q 'header: focus' $L"
   chk "GNOME: the rightmost button closes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
