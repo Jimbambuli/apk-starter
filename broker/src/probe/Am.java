@@ -471,7 +471,7 @@ final class Am {
                 thread.bindApplication(s.procName != null ? s.procName : s.proc, app,
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
-                        0, false, false, false, false, cfg, CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO, null, coreSettings(s.pkg.name),
+                        0, false, false, false, false, cfg, com.android.server.wm.WegcPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
                         Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
