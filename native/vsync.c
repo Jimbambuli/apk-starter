@@ -37,7 +37,7 @@ static struct wl_display *dpy;
 static struct wl_event_queue *queue;
 static struct wp_presentation *pres;
 static struct surf *surfs, *tick;             // tick: the surface that was drawn last (and is not hidden)
-static int32_t wake_main = -1, efd = -1, latency = 1;
+static int32_t wake_main = -1, efd = -1, latency = 1, divisor = 1;   // divisor: the uid's frame rate override (Scheduler::isVsyncValid)
 static int64_t phase, period = 16666667, last_ts, kick_until;
 static int32_t stats[3];
 
@@ -155,11 +155,13 @@ static void *loop(void *a) {
         int64_t ts = grid_floor(now);
         if (ts <= last_ts) ts = last_ts + 1;
         last_ts = ts;
+        // a frame rate override of the uid: only the vsyncs in its phase (VSyncPredictor::isVSyncInPhase); the request stays
+        if (divisor > 1 && llabs((ts - phase + period / 2) / period) % divisor != 0) continue;
         stats[0]++;
         asked = 0;
         if (tick) ask_frame(tick, ts);
         if (rate_changed) { rate_changed = 0; wake(wake_main); }
-        int64_t p = period, expected = ts + latency * period;
+        int64_t p = period * divisor, expected = ts + latency * period;   // Scheduler::getVsyncPeriod(uid): the render period
         void (*fn)(int64_t, int64_t, int64_t) = tick_fn;
         pthread_mutex_unlock(&mu);
         fn(ts, p, expected);
@@ -275,6 +277,12 @@ int32_t vsync_refresh_mhz(void) {
     pthread_mutex_unlock(&mu);
     return r;
 }
+void vsync_divisor(int32_t n) {
+    pthread_mutex_lock(&mu);
+    divisor = n > 1 ? n : 1;
+    pthread_mutex_unlock(&mu);
+}
+
 void vsync_stats(int32_t out[3]) {
     pthread_mutex_lock(&mu);
     for (int32_t i = 0; i < 3; i++) out[i] = stats[i];
