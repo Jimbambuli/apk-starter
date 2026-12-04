@@ -162,6 +162,30 @@ final class Broker {
                 return android.content.Context.PERMISSION_REQUEST_STATE_UNREQUESTABLE;
             return android.content.Context.PERMISSION_REQUEST_STATE_REQUESTABLE;
         }
+        /** PermissionManagerService.AttributionSourceRegistry: the attribution sources an app registered for itself (ContextImpl
+         *  for a context with a next source), each with the chain before it that was registered too; isolated uids are not resolved */
+        private final WeakHashMap<IBinder, android.content.AttributionSource> attributions = new WeakHashMap<>();
+        public IBinder registerAttributionSource(android.content.AttributionSourceState state) {
+            IBinder token = new Binder();
+            android.content.AttributionSource source = new android.content.AttributionSource(state).withToken(token);
+            int callingUid = Binder.getCallingUid(), sourceUid = source.getUid();
+            if (sourceUid != callingUid && checkUidPermission(callingUid, android.Manifest.permission.UPDATE_APP_OPS_STATS, android.content.Context.DEVICE_ID_DEFAULT)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Cannot register attribution source for uid:" + sourceUid + " from uid:" + callingUid);
+            Pm.Pkg k = source.getPackageName() == null ? null : pm.byName.get(source.getPackageName());
+            if (k == null || k.uid != sourceUid) throw new SecurityException("Cannot register attribution source for package:" + source.getPackageName() + " from uid:" + callingUid);
+            android.content.AttributionSource next = source.getNext();
+            if (next != null && next.getNext() != null && !isRegistered(next)) throw new SecurityException("Cannot register forged attribution source:" + source);
+            synchronized (attributions) { attributions.put(token, source.withDefaultToken()); }
+            return token;
+        }
+        public boolean isRegisteredAttributionSource(android.content.AttributionSourceState state) { return isRegistered(new android.content.AttributionSource(state)); }
+        private boolean isRegistered(android.content.AttributionSource source) {
+            synchronized (attributions) {
+                android.content.AttributionSource cached = attributions.get(source.getToken());
+                return cached != null && cached.equalsExceptToken(source);
+            }
+        }
         public int checkUidPermission(int uid, String p, int deviceId) {
             who("permissionmgr.checkUidPermission");
             if (UserHandle.getAppId(uid) == Process.SHELL_UID || Instrument.Delegate.forUid(uid, p))   // AccessCheckDelegate.checkUidPermission
