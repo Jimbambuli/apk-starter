@@ -23,6 +23,7 @@ if [ -n "$WEGC_IMPL_OPENED" ]; then
 fi
 python3 -I $B/portalimpl.py > $D/impl.log 2>&1 & P+=($!)
 if [ "$DOCS" = documents ]; then
+  . $B/docguard.sh; doc_guard || { kill ${P[@]}; exit 2; }
   /usr/libexec/xdg-permission-store > $D/permission-store.log 2>&1 & P+=($!)
   /usr/libexec/xdg-document-portal > $D/document-portal.log 2>&1 & P+=($!)
   for i in $(seq 50); do findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && break; sleep 0.1; done

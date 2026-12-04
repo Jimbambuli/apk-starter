@@ -31,6 +31,14 @@ import android.os.SystemClock;
  */
 public class Main extends Activity {
     static void log(String s) { System.err.println("SYS " + s); }
+    static String devs(android.media.AudioDeviceInfo[] d) {
+        StringBuilder b = new StringBuilder();
+        for (android.media.AudioDeviceInfo i : d)
+            b.append('[').append(i.getType()).append(' ').append(i.isSink() ? "sink" : "source").append(" '").append(i.getProductName())
+             .append("' addr '").append(i.getAddress()).append("' ch ").append(java.util.Arrays.toString(i.getChannelCounts()))
+             .append(" rates ").append(java.util.Arrays.toString(i.getSampleRates())).append(" enc ").append(java.util.Arrays.toString(i.getEncodings())).append(']');
+        return b.toString();
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -154,6 +162,20 @@ public class Main extends Activity {
         android.media.AudioFocusRequest fr = new android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(f -> log("audio focus change " + f)).build();
         log("audio focus request " + am.requestAudioFocus(fr));
+
+        // 0. devices (audio ports of the sound server): what is there, then one plugged in and out (sys.sh, pactl) through an AudioDeviceCallback
+        log("audio devices out " + devs(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) + " in " + devs(am.getDevices(AudioManager.GET_DEVICES_INPUTS)));
+        final java.util.concurrent.CountDownLatch plugged = new java.util.concurrent.CountDownLatch(1), unplugged = new java.util.concurrent.CountDownLatch(1);
+        android.os.HandlerThread cbt = new android.os.HandlerThread("devcb"); cbt.start();
+        android.media.AudioDeviceCallback cb = new android.media.AudioDeviceCallback() {
+            @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d) { log("audio devcb added " + devs(d)); if (plugged.getCount() == 1 && unplugged.getCount() == 1 && d.length == 1) plugged.countDown(); }
+            @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] d) { log("audio devcb removed " + devs(d)); unplugged.countDown(); }
+        };
+        am.registerAudioDeviceCallback(cb, new android.os.Handler(cbt.getLooper()));
+        SystemClock.sleep(300);   // the first onAudioDevicesAdded (all devices) before the plug
+        log("audio devcb registered");
+        log("audio devcb plug " + plugged.await(10, java.util.concurrent.TimeUnit.SECONDS) + " unplug " + unplugged.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        am.unregisterAudioDeviceCallback(cb); cbt.quitSafely();
 
         // 1. AudioTrack, streaming mode: 440 Hz, 1.5 s
         int rate = 48000;

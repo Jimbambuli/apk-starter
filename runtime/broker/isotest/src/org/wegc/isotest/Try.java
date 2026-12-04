@@ -48,7 +48,7 @@ final class Try {
         open("tmp-create", "/tmp/iso-new", CREAT); open("shm-create", "/dev/shm/iso-new", CREAT);
         open("apk-write", b.getString("apk"), RDWR); open("gpu", "/dev/dri/renderD128", RDWR); open("gpu-read", "/dev/dri/renderD128", RD); open("tty", "/dev/tty", RDWR);
         // other packages and the host: the app's own sandbox
-        open("other-apk", "/data/app/org.wegc.prov/base.apk", RD); open("other-apk-host", b.getString("reg") + "/org.wegc.prov/base.apk", RD);
+        open("rescache-create", "/data/resource-cache/iso-new", CREAT); open("other-apk", "/data/app/org.wegc.prov/base.apk", RD); open("other-apk-host", b.getString("reg") + "/org.wegc.prov/base.apk", RD);
         open("other-data", b.getString("run") + "/apps/org.wegc.prov", DIR); open("broker-sockets", b.getString("run") + "/sock", DIR); open("zygote-dir", b.getString("run") + "/zyg", DIR);
         open("home", b.getString("home"), DIR); open("session", b.getString("xdg"), DIR);
         // the other processes of the app's sandbox
@@ -82,6 +82,11 @@ final class Try {
         t("handle", call(304, -100, new byte[16], 0));
         // what has to work
         out.append("need-apk-read=").append(call(257, -100, b.getString("apk"), RD, 0) >= 0).append('\n');
+        // the idmaps and fabricated overlays of /data/resource-cache, as every app reads them on a device (the framework's resources)
+        String[] rc = new java.io.File("/data/resource-cache").list();
+        int rcOk = 0;
+        for (String e : rc == null ? new String[0] : rc) { long fd = call(257, -100, "/data/resource-cache/" + e, RD, 0); if (fd >= 0) { rcOk++; call(3, fd); } }
+        out.append("need-rescache-read=").append(rcOk).append(" of ").append(rc == null ? -1 : rc.length).append(' ').append(rc == null ? "" : String.join(",", rc)).append('\n');
         out.append("need-memfd=").append(call(319, "x", 1) >= 0).append(" need-pair=").append(call(53, 1, 1, 0, new byte[8]) >= 0).append(" need-kill-own=").append(call(62, Process.myPid(), 0) >= 0).append('\n');
         // natives that are loaded on first use (audio_sys.c), here confined already
         String c;
