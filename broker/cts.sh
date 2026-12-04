@@ -6,6 +6,8 @@
 # attaches to without capabilities (probe.TestNetworks); their results are added to OUTDIR/results.txt.
 # usage: WEGC_CTS=DIR cts.sh TREE OUTDIR    env ONLY="APK ...", CTSLIST, LIMIT (s for a class)
 T=$(readlink -f $1); mkdir -p $2; O=$(readlink -f $2); export CTSD=$(cd "$(dirname "$0")" && pwd -P)
+# the starter app is the home screen (HOME role; tests go home with `am start -c HOME`): in a tree without it (no Flatpak) its stand-in
+export WEGC_STARTER_APK=${WEGC_STARTER_APK-$T/broker/ststarter.apk}
 if [ "$3" = netns ]; then   # inside: a user namespace of our own (our uid, its capabilities until the exec below) with its network namespace
   ip link set lo up
   for i in 0 1 2 3; do ip tuntap add mode tap user $(id -u) group $(id -g) name testtap$i && ip link set testtap$i up || exit 1; done

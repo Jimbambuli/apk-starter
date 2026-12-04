@@ -1047,11 +1047,29 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (r0.priority != r1.priority || r0.isDefault != r1.isDefault) return r0;
         ResolveInfo p = preferred.find(intent, type, l);
         if (p != null) return p;
+        ResolveInfo h = home(intent, l);
+        if (h != null) return h;
         Pkg d = byName.get(DesktopOpen.PKG);
         if (d != null) for (PackageParser.Activity a : d.p.activities) if (a.className.equals(DesktopOpen.RESOLVER)) return resolveInfo(a, null, updateFlags(flags), 0);
         return r0;
     }
     final Preferred preferred = new Preferred();
+    /** A home intent among several home screens: the one of the HOME role's holder (as PackageManagerService takes the
+     *  default home from the role, DefaultAppProvider.getDefaultHome), null: none of them holds it. */
+    static ResolveInfo home(Intent intent, List<ResolveInfo> l) {
+        if (!Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_HOME)) return null;
+        String holder = ((Roles) Broker.service("role")).first(android.app.role.RoleManager.ROLE_HOME);
+        for (ResolveInfo r : l) if (r.activityInfo != null && r.activityInfo.packageName.equals(holder)) return r;
+        return null;
+    }
+    /** ComputerEngine.getHomeActivitiesAsUser: the home screens; the HOME role holder's, null: none holds it. */
+    public ComponentName getHomeActivities(List<ResolveInfo> out) {
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        List<ResolveInfo> l = query(i, null, PackageManager.MATCH_DEFAULT_ONLY, 0);
+        out.addAll(l);
+        ResolveInfo h = home(i, l);
+        return h == null ? null : new ComponentName(h.activityInfo.packageName, h.activityInfo.name);
+    }
     public String getAppPredictionServicePackageName() { return null; }   // config_defaultAppPredictionService: none
     /** PackageMonitor of the choosers: accepted, packages do not change under an open chooser here (not told of changes). */
     /** PackageMonitorCallbackHelper: PackageMonitors (of the broker's modules, as of system_server's services) hear of package changes. */

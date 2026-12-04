@@ -283,6 +283,25 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** ShortcutService's shell (`cmd shortcut`): who has the shortcut host permission (the default launcher: the HOME
+         *  role's holder, hasShortcutHostPermissionInner); "Success" after it, as there. */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback sc, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null) return handleDefaultCommands(cmd);
+                    java.io.PrintWriter pw = getOutPrintWriter();
+                    for (String o; (o = getNextOption()) != null; ) if (o.equals("--user")) Roles.user(user(o)); else { pw.println("Error: Unknown option: " + o); return 1; }
+                    String launcher = ((Roles) Broker.service("role")).first(Roles.HOME);
+                    switch (cmd) {
+                        case "has-shortcut-access": pw.println(getNextArgRequired().equals(launcher)); break;
+                        default: return unknown(cmd, "has-shortcut-access");
+                    }
+                    pw.println("Success");
+                    return 0;
+                }
+            }.run(this, in, out, err, a, sc, rr);
+        }
         synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
             if (k == null || !k.name.equals(pkg)) throw new SecurityException("Calling package name mismatch");
@@ -721,6 +740,37 @@ final class Services {
         public int getPermissionGrantState(android.content.ComponentName admin, String caller, String pkg, String perm) {
             return android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
         }
+        /** Asked when roles are granted: one user, so the device policy management role's qualification may be bypassed
+         *  unless the user has an account (hasIncompatibleAccountsOnAnyUser: no owner could be set then). */
+        public boolean shouldAllowBypassingDevicePolicyManagementRoleQualification() {
+            Roles.enforce(Roles.MANAGE);
+            long id = Binder.clearCallingIdentity();
+            try { return android.accounts.AccountManager.get(Broker.context).getAccounts().length == 0; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+    }
+
+    /** SupervisionManager ("supervision", SupervisionService): one user, the main one, not supervised; no supervising profile,
+     *  so no supervision credentials and no app holds supervision. The PermissionController asks it when it grants roles. */
+    static final class Supervision extends android.app.supervision.ISupervisionManager.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        private static void queryUsers() {
+            try { Roles.enforce(android.Manifest.permission.QUERY_USERS); } catch (SecurityException e) { Roles.enforce(android.Manifest.permission.MANAGE_USERS); }
+        }
+        public boolean isSupervisionEnabledForUser(int userId) { queryUsers(); Roles.user(userId); return false; }
+        public String getActiveSupervisionAppPackage(int userId) { Roles.user(userId); return null; }
+        public android.content.Intent createConfirmSupervisionCredentialsIntent(int userId) { queryUsers(); Roles.user(userId); return null; }   // not supervised
+        public boolean hasSupervisionCredentials() { queryUsers(); return false; }   // no supervising profile
+        /** No user but the main one, none supervised: roles' supervision qualification may be bypassed (as there). */
+        public boolean shouldAllowBypassingSupervisionRoleQualification() { Roles.enforce(Roles.MANAGE); return true; }
+        public android.app.supervision.SupervisionRecoveryInfo getSupervisionRecoveryInfo() { queryUsers(); return null; }   // none set
+        /** Supervising is not offered here (no supervising profile, no supervision app). */
+        public void setSupervisionEnabledForUser(int userId, boolean enabled) { throw new UnsupportedOperationException("no supervision on this device"); }
+        public void setSupervisionRecoveryInfo(android.app.supervision.SupervisionRecoveryInfo info) { throw new UnsupportedOperationException("no supervision on this device"); }
+        public void registerSupervisionListener(int userId, android.app.supervision.ISupervisionListener l) {}     // the state does not change
+        public void unregisterSupervisionListener(android.app.supervision.ISupervisionListener l) {}
     }
 
     static final class Search extends android.app.ISearchManager.Stub {

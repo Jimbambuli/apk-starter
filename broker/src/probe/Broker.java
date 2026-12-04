@@ -488,9 +488,10 @@ final class Broker {
         rt = new RuntimePermissions(pm);
         SERVICES.put("permissionmgr", new Perm(rt));
         SERVICES.put("permission_checker", new PermChecker());
-        LAZY.put("role", Roles::new);                // RoleManager: the SMS role (see Roles)
+        LAZY.put("role", Roles::new);                // RoleManager: the SMS and HOME roles (see Roles)
         LAZY.put("ecm_enhanced_confirmation", Services.Ecm::new);
         LAZY.put("device_policy", Services.DevicePolicy::new);
+        LAZY.put("supervision", Services.Supervision::new);   // asked when roles are granted (see Roles)
         SERVICES.put("package", pm);
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
@@ -584,6 +585,7 @@ final class Broker {
                 + " ready " + D.ms(t0) + " ms");
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
         if (boot) BroadcastQueue.bootCompleted();
+        Roles.maybeGrantDefaultRoles();   // RoleService.onUserStarting
         PENDING.add(AppConfig::background);
         Autostart.start();
         Pm.collectGarbage();
