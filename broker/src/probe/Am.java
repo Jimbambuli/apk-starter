@@ -799,6 +799,10 @@ final class Am {
                 if (r.foreground && id == 0) LAST_ACTIVE.put(r.pkg.uid, SystemClock.elapsedRealtime());
                 r.foreground = id != 0;
                 r.fgsType = id == 0 ? 0 : fgsType == android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST ? r.si.getForegroundServiceType() : fgsType;
+                int pid = 0, types = 0;   // the process's types now (ProcessServiceRecord.updateHasForegroundServices)
+                for (Start x : ATTACHED.values()) if (r.app != null && x.thread == r.app.asBinder()) pid = x.pid;
+                synchronized (ActiveServices.LOCK) { for (ActiveServices.Sr o : ActiveServices.SERVICES.values()) if (o.foreground && o.app == r.app) types |= o.fgsType; }
+                SystemServices.Ami.foregroundServicesChanged(pid, r.pkg.uid, types);
             }
         }
 

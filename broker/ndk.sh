@@ -61,6 +61,7 @@ for N in $PARTS; do case $N in
       chk works 'locales: fr-FR config fr-FR, reset true true'
       chk works 'gender: 2 config 2, reset 0 config 0'
       chk works 'dropbox: true next SecurityException'
+      chk works 'media projection: com.android.systemui/.mediaprojection.permission.MediaProjectionPermissionActivity SecurityException'
       chk works 'restrictions: true false'
       chk works 'usb names: 1002 /dev/bus/usb/001/002'
       chk works 'sensor privacy: false false'

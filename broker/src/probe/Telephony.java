@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Telephony implements Broker.Died, Modem.Observer {
     private static Telephony one;
     static synchronized IBinder service(String n) {
-        if (!HostHardware.modem()) return null;
+        if (!HostHardware.modem()) return "telephony.registry".equals(n) ? NO_PHONES : null;
         if (one == null) one = new Telephony();
         Telephony t = one;
         switch (n) {
@@ -130,6 +130,26 @@ final class Telephony implements Broker.Died, Modem.Observer {
         Listener(int uid, int pid, int subId, String pkg, IPhoneStateListener cb, Set<Integer> events) { this.uid = uid; this.pid = pid; this.subId = subId; this.pkg = pkg; this.cb = cb; this.events = events; }
     }
     static final int PROPERTIES = 0x00776701;
+    /** TelephonyRegistry of a device without phones (system_server runs it there too, mNumPhones 0): listeners are checked and
+     *  nothing is ever told (no valid phone id); the subscription list (empty) once on registration. */
+    private static final ITelephonyRegistry.Stub NO_PHONES = new ITelephonyRegistry.Stub() {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public void listenWithEventList(boolean renounceFine, boolean renounceCoarse, int subId, String pkg, String feature, IPhoneStateListener cb, int[] events, boolean notifyNow) {
+            for (int x : events)   // TelephonyRegistry.checkListenerPermission
+                if ((x == TelephonyCallback.EVENT_CALL_STATE_CHANGED || x == TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED) && targetSdk() >= Build.VERSION_CODES.S)
+                    if (!allowed(pkg, "listen", PRIVILEGED, READ)) return;
+        }
+        public void addOnSubscriptionsChangedListener(String pkg, String feature, IOnSubscriptionsChangedListener cb) throws RemoteException { cb.onSubscriptionsChanged(); }
+        public void addOnOpportunisticSubscriptionsChangedListener(String pkg, String feature, IOnSubscriptionsChangedListener cb) throws RemoteException { cb.onSubscriptionsChanged(); }
+        public void removeOnSubscriptionsChangedListener(String pkg, IOnSubscriptionsChangedListener cb) {}
+        public void addCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg, String feature) {}
+        public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) {}
+        public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) { if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED); }
+        public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) {}
+    };
+
     final class Registry extends ITelephonyRegistry.Stub {
         private final Map<IBinder, Listener> listeners = new ConcurrentHashMap<>();
         private final Map<IBinder, Object[]> subs = new ConcurrentHashMap<>(), props = new ConcurrentHashMap<>();   // {pid, callback}

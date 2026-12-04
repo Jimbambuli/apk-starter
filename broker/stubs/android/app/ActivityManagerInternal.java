@@ -5,4 +5,8 @@ public abstract class ActivityManagerInternal {
     public abstract boolean isAppForeground(int uid);
     public abstract void logFgsApiBegin(int apiType, int uid, int pid);
     public abstract void logFgsApiEnd(int apiType, int uid, int pid);
+    public abstract boolean hasRunningForegroundService(int uid, int foregroundServiceType);
+    public abstract void registerProcessObserver(IProcessObserver processObserver);
+    public abstract void unregisterProcessObserver(IProcessObserver processObserver);
+    public abstract void notifyMediaProjectionEvent(int uid, android.os.IBinder projectionToken, int event);
 }

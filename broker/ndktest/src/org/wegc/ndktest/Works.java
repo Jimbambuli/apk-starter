@@ -130,6 +130,13 @@ final class Works {
             try { next = d.getNextEntry("wegc_test", 0); } catch (SecurityException e) { next = "SecurityException"; }
             return d.isTagEnabled("wegc_test") + " next " + next;
         });
+        check("media projection", () -> {   // AOSP's service: the consent dialog's component; the active projection only for MANAGE_MEDIA_PROJECTION
+            android.media.projection.MediaProjectionManager m = a.getSystemService(android.media.projection.MediaProjectionManager.class);
+            String r = m.createScreenCaptureIntent().getComponent().flattenToShortString();
+            try { r += " " + m.getClass().getMethod("getActiveProjectionInfo").invoke(m); }
+            catch (java.lang.reflect.InvocationTargetException e) { r += " " + e.getCause().getClass().getSimpleName(); }
+            return r;
+        });
         check("restrictions", () -> {
             android.content.RestrictionsManager r = a.getSystemService(android.content.RestrictionsManager.class);
             return r.getApplicationRestrictions().isEmpty() + " " + r.hasRestrictionsProvider();
