@@ -329,6 +329,10 @@ static const JNINativeMethod drm_methods[] = {
     {"native_init", "()V", drm_init}, {"isCryptoSchemeSupportedNative", "([B)Z", mc_supported}, {"native_setup", "([B[B)V", mc_setup},
     {"release", "()V", drm_release}, {"native_finalize", "()V", drm_release},
 };
+// MediaDescrambler as on a device without a CAS HAL: the constructor finds no IMediaCasService and throws
+// UnsupportedCasException, so native_setup/native_descramble are never reached; native_init only looks up fields and
+// native_release has no descrambler to let go of (android_media_MediaDescrambler.cpp)
+static const JNINativeMethod descrambler_methods[] = { {"native_init", "()V", drm_init}, {"native_release", "()V", drm_release} };
 static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     jclass c = (*e)->FindClass(e, cls);
     if (!c) { (*e)->ExceptionClear(e); LOG("no class %s", cls); return; }
@@ -361,5 +365,6 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/MediaMuxer", muxer_methods, 1);
     reg(e, "android/media/MediaDrm", drm_methods, sizeof drm_methods / sizeof *drm_methods);
     reg(e, "android/media/MediaCrypto", crypto_methods, sizeof crypto_methods / sizeof *crypto_methods);
+    reg(e, "android/media/MediaDescrambler", descrambler_methods, 2);
     return JNI_VERSION_1_6;
 }

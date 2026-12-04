@@ -35,10 +35,13 @@ final class SystemServices {
         t.start();
         MAIN = t.getThreadHandler();
     }
-    /** a service SystemServer makes itself (not a SystemService), with the natives and LocalServices of the others */
+    /** a service SystemServer makes itself (not a SystemService), on its main thread, with the natives and LocalServices of the others */
     static IBinder binder(java.util.function.Supplier<IBinder> make) {
-        local();
-        return make.get();
+        IBinder[] b = new IBinder[1];
+        Throwable[] e = new Throwable[1];
+        MAIN.runWithScissors(() -> { try { local(); b[0] = make.get(); } catch (Throwable x) { e[0] = x; } }, 0);
+        if (e[0] != null) throw new RuntimeException(e[0]);
+        return b[0];
     }
     private static IBinder startHere(java.util.function.Supplier<SystemService> make, String name) {
         local();   // before the constructor: it takes them from LocalServices
@@ -59,6 +62,8 @@ final class SystemServices {
 
     private static synchronized void local() {
         com.android.server.accounts.WegcAccounts.packageManagerInternal(Broker.PMI);
+        if (LocalServices.getService(com.android.server.pm.UserManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.pm.UserManagerInternal.class, new com.android.server.pm.WegcUsers((android.os.IUserManager) Broker.SERVICES.get("user")));
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.WegcPackageConfigs());

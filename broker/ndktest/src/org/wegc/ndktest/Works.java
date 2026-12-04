@@ -254,6 +254,34 @@ final class Works {
             s += " " + android.media.MediaCrypto.isCryptoSchemeSupported(widevine) + " ";
             try { new android.media.MediaCrypto(widevine, new byte[0]); return s + "made"; } catch (android.media.MediaCryptoException e) { return s + "unsupported"; }
         });
+        // media routes as on a device without remote ones: the device's own route (MediaRouterService, MediaRouter2ServiceImpl)
+        check("media router", () -> {
+            android.media.MediaRouter r = a.getSystemService(android.media.MediaRouter.class);
+            android.media.MediaRouter.RouteInfo d = r.getDefaultRoute();
+            android.media.MediaRouter2.RoutingController c = android.media.MediaRouter2.getInstance(a).getSystemController();
+            android.media.MediaRoute2Info s = c.getSelectedRoutes().get(0);
+            return r.getRouteCount() + " " + (r.getSelectedRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == d) + " " + d.getName()
+                    + ", router2 " + c.getSelectedRoutes().size() + " " + s.isSystemRoute() + " " + s.getType() + " " + s.getName();
+        });
+        // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
+        check("cas", () -> {
+            String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
+            try { new android.media.MediaDescrambler(0x4ad4); return s + "made"; }
+            catch (android.media.MediaCasException.UnsupportedCasException e) { return s + "unsupported"; }
+        });
+        // MediaParser's library (MediaParser.<clinit>) and its metrics on release
+        check("media parser", () -> {
+            android.media.MediaParser p = android.media.MediaParser.createByName(android.media.MediaParser.PARSER_NAME_MP4, new android.media.MediaParser.OutputConsumer() {
+                @Override public void onSeekMapFound(android.media.MediaParser.SeekMap m) { }
+                @Override public void onTrackCountFound(int n) { }
+                @Override public void onTrackDataFound(int i, android.media.MediaParser.TrackData d) { }
+                @Override public void onSampleDataFound(int i, android.media.MediaParser.InputReader r) { }
+                @Override public void onSampleCompleted(int i, long t, int f, int s, int o, android.media.MediaCodec.CryptoInfo c) { }
+            });
+            String n = p.getParserName();
+            p.release();
+            return n + " released";
+        });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
             for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));
