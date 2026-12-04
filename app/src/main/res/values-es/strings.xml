@@ -104,4 +104,8 @@
     <string name="an_app">Una aplicación</string>
     <string name="open">Abrir</string>
     <string name="done">Listo</string>
+    <string name="old_target_q">¿Instalar %1$s de todos modos?</string>
+    <string name="old_target_text">Esta aplicación se creó para una versión antigua de Android. Puede no ser segura o no funcionar correctamente.</string>
+    <string name="install_anyway">Instalar de todos modos</string>
+    <string name="only_32bit">%1$s es una aplicación de 32 bits. APK Starter solo ejecuta aplicaciones de 64 bits.</string>
 </resources>

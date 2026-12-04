@@ -4,7 +4,9 @@ import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -21,6 +23,7 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -119,11 +122,54 @@ final class Installer {
         return keep;
     }
 
-    /** Writes the parts into a new session and commits it; the result arrives as ACTION_STATUS broadcast. */
-    static void commit(Context c, List<File> apks, String name, boolean setup) throws IOException {
+    /** The base APK as a package (a split has no application), its paths set for label and icon; null if there is none. */
+    static PackageInfo base(PackageManager pm, List<File> apks) {
+        for (File f : apks) {
+            PackageInfo p = pm.getPackageArchiveInfo(f.getPath(), 0);
+            if (p != null && p.applicationInfo != null) {
+                p.applicationInfo.sourceDir = p.applicationInfo.publicSourceDir = f.getPath();
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /** Built for an old Android version: below PackageManagerService.MIN_INSTALLABLE_TARGET_SDK, Android installs it only
+     *  when the installer asks for it (INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK), here after the user said so. */
+    static boolean old(PackageInfo p) {
+        return p.applicationInfo.targetSdkVersion < Build.VERSION_CODES.N;
+    }
+
+    /** Native code only for 32-bit processors, none for this device: Android does not install it. */
+    static boolean only32Bit(List<File> apks) throws IOException {
+        Set<String> abis = new TreeSet<>();
+        for (File f : apks) {
+            try (ZipFile z = new ZipFile(f)) {
+                abis.addAll(Apps.libAbis(z));
+            }
+        }
+        if (abis.isEmpty()) return false;
+        for (String abi : Build.SUPPORTED_ABIS) if (abis.contains(abi)) return false;
+        return Set.of("armeabi", "armeabi-v7a", "x86", "mips").containsAll(abis);
+    }
+
+    /** PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK (hidden flag of SessionParams.installFlags). */
+    private static final int INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK = 0x01000000;
+
+    /** Writes the parts into a new session and commits it; the result arrives as ACTION_STATUS broadcast. old: built for
+     *  an old Android version, installed anyway as the user said (pm install --bypass-low-target-sdk-block). */
+    static void commit(Context c, List<File> apks, String name, boolean setup, boolean old) throws IOException {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        if (old) {
+            try {
+                java.lang.reflect.Field f = PackageInstaller.SessionParams.class.getField("installFlags");
+                f.setInt(params, f.getInt(params) | INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK);
+            } catch (ReflectiveOperationException e) {
+                throw new IOException(e);
+            }
+        }
         int id = pi.createSession(params);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             for (int i = 0; i < apks.size(); i++) {
