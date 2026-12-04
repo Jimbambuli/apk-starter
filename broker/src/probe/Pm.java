@@ -650,6 +650,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Pkg k = byName.get(cn.getPackageName());
         if (k != null) for (PackageParser.Service x : k.p.services)
             if (x.className.equals(cn.getClassName())) return PackageParser.generateServiceInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        if (k == null && "android".equals(cn.getPackageName()))   // the platform package's services (framework-res: system jobs, Jobs)
+            for (com.android.internal.pm.pkg.component.ParsedService x : platformPkg.getServices())
+                if (x.getClassName().equals(cn.getClassName())) {
+                    android.content.pm.ServiceInfo si = new android.content.pm.ServiceInfo();
+                    si.packageName = "android"; si.name = x.getClassName(); si.permission = x.getPermission(); si.exported = x.isExported();
+                    si.applicationInfo = getApplicationInfo("android", flags, userId);
+                    return si;
+                }
         return null;
     }
     public android.content.pm.ProviderInfo getProviderInfo(ComponentName cn, long flags, int userId) {

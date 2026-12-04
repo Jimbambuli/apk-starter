@@ -481,6 +481,8 @@ final class Broker {
         public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
         public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
         public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
+        public java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int user) { return pm.getInstalledApplications(flags, user).getList(); }
+        public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
     };
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
@@ -512,6 +514,8 @@ final class Broker {
         android.app.PropertyInvalidatedCache.disableForTestMode();
         // ActivityThread.initializeMainlineModules (SystemServer.run), its telephony part: TelephonyManager of system services finds "phone"
         android.telephony.TelephonyFrameworkInitializer.setTelephonyServiceManager(new android.os.TelephonyServiceManager());
+        // ... and its statsd part: StatsManager of system services finds "statsmanager"
+        android.os.StatsFrameworkInitializer.setStatsServiceManager(new android.os.StatsServiceManager());
         pm = new Pm(); Am.pm = pm;
         sm = new Sm(); Broker.sockDir = sockDir;
         HostHardware.PROBE.start();
@@ -570,6 +574,8 @@ final class Broker {
         LAZY.put("media_projection", () -> ScreenCapture.service(context));   // its consent is the desktop's ScreenCast dialog
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
+        LAZY.put("statsmanager", Stats::new);   // StatsManagerService without statsd: pullers kept, never pulled
+        LAZY.put("blob_store", () -> SystemServices.start(() -> new com.android.server.blob.BlobStoreManagerService(context), "blob_store"));   // in /data/system/blobstore
         LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
         LAZY.put("grammatical_inflection", () -> SystemServices.start(() -> new com.android.server.grammaticalinflection.GrammaticalInflectionService(context), "grammatical_inflection"));
         LAZY.put("dropbox", () -> SystemServices.start(() -> new com.android.server.DropBoxManagerService(context), "dropbox"));   // in /data/system/dropbox
