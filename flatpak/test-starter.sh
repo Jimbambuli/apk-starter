@@ -6,6 +6,7 @@ T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$(readlink -f $3); 
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null
 mkdir -p $RUN/xdg $RUN/home/.config $O/hooks; chmod 700 $RUN/xdg; rm -f $O/*.log $O/shot-*.png $O/drive*.txt
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
+. $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=de_CH.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks
 mkdir -p $WEGC_HOME/run/media/0/Download; cp $APK $WEGC_HOME/run/media/0/Download/   # the shared storage in the Flatpak
 PKG=${FP_PKG:-com.marktka.calculatorYou}
