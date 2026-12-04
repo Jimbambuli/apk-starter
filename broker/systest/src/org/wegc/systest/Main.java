@@ -50,7 +50,8 @@ public class Main extends Activity {
         try { links(app); } catch (Throwable e) { log("links FAILED " + e); }
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
-            if (st.contains("net")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
+            if (("," + st + ",").contains(",net,")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
+            if (st.contains("multinet")) try { multinet(app); } catch (Throwable e) { log("multinet FAILED " + e); e.printStackTrace(); }
             if (st.contains("nsd")) try { nsd(app); } catch (Throwable e) { log("nsd FAILED " + e); e.printStackTrace(); }
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
             try { localSocket(); } catch (Throwable e) { log("localsocket FAILED " + e); e.printStackTrace(); }
@@ -271,6 +272,57 @@ public class Main extends Activity {
 
     /** AndroidKeyStore: keys stay in the broker; a key made in an earlier run (same data dir) is found again. */
     /** LocalServerSocket/LocalSocket (abstract and file system): data, descriptor, peer credentials. */
+    /** Which address a server of net2.sh saw (the network a connection went over): its answer to a GET. */
+    static String who(java.io.InputStream in) throws Exception {
+        String r = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        return r.substring(r.lastIndexOf('\n') + 1);
+    }
+    static String who(java.net.Socket s) throws Exception {
+        if (!s.isConnected()) s.connect(new java.net.InetSocketAddress("203.0.113.1", 7000), 5000);
+        s.setSoTimeout(5000);
+        s.getOutputStream().write("GET / HTTP/1.0\r\n\r\n".getBytes());
+        String r = who(s.getInputStream());
+        s.close();
+        return r;
+    }
+
+    /** One network of several (net2.sh: ethernet the default, Wi-Fi beside it, each with its own DNS server): a socket,
+     *  a lookup, a connection and the process on the Wi-Fi network; a request for Wi-Fi without INTERNET. */
+    static void multinet(Context c) throws Exception {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        Network w = null, e = null;
+        for (int i = 0; i < 50 && (w == null || e == null); i++) {
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) w = n; else if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) e = n;
+            }
+            if (w == null || e == null) Thread.sleep(100);
+        }
+        log("multinet networks wifi " + w + " ethernet " + e + " default " + cm.getActiveNetwork());
+        log("multinet dns wifi " + w.getAllByName("who.test")[0].getHostAddress() + " ethernet " + e.getAllByName("who.test")[0].getHostAddress());
+        log("multinet default peer " + who(new java.net.Socket()));
+        log("multinet socket wifi peer " + who(w.getSocketFactory().createSocket("203.0.113.1", 7000)));
+        java.net.Socket x = new java.net.Socket();
+        w.bindSocket(x);
+        try { e.bindSocket(x); log("multinet rebind allowed"); } catch (java.io.IOException ex) { log("multinet rebind " + ex.getMessage()); }
+        x.close();
+        java.net.HttpURLConnection h = (java.net.HttpURLConnection) w.openConnection(new java.net.URL("http://who.test:7000/"));
+        log("multinet connection wifi peer " + who(h.getInputStream()));
+        log("multinet process bound " + cm.bindProcessToNetwork(w) + " " + cm.getBoundNetworkForProcess());
+        log("multinet process wifi peer " + who(new java.net.Socket()) + " lookup " + java.net.InetAddress.getByName("who.test").getHostAddress());
+        cm.bindProcessToNetwork(null);
+        log("multinet process none peer " + who(new java.net.Socket()));
+        java.util.concurrent.LinkedBlockingQueue<Network> got = new java.util.concurrent.LinkedBlockingQueue<>();
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) { got.add(n); }
+        };
+        cm.requestNetwork(new android.net.NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb);
+        Network r = got.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        log("multinet request wifi " + (r != null && r.equals(w)) + " peer " + who(r.getSocketFactory().createSocket("203.0.113.1", 7000)));
+        cm.unregisterNetworkCallback(cb);
+    }
+
     /** NsdManager: a discovery starts and stops, a service registers (its callback, either way) and unregisters. */
     static void nsd(Context c) throws Exception {
         android.net.nsd.NsdManager nm = c.getSystemService(android.net.nsd.NsdManager.class);

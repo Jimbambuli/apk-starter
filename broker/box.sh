@@ -191,7 +191,7 @@ DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_RO
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/broker/resource-cache $R/sock $R/shell $R/apps $R/storage $DX
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
-    ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
+    ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --setenv WEGC_NET $R/net --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
     # the shared storage with the desktop's folders (above); the apps' sandboxes are made in here: the folders too
     link_xdg; ex+=(--setenv WEGC_PATHS "$WEGC_PATHS"); for x in "${SM_RW[@]}"; do ex+=(--bind "$x" "$x"); done; for x in "${SM_RO[@]}"; do ex+=(--ro-bind "$x" "$x"); done
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
@@ -258,6 +258,8 @@ case $role in
     # getuid() of isolated processes (wegc_set_uid; the app's own uid is the one of the user namespace)
     ex+=(--setenv WEGC_UID $uid --setenv LD_PRELOAD $B/libwegcuid.so)
     [ "$WEGC_APP_NET" = 1 ] || [ "$WEGC_JDWP" = "$pkg" ] || ex+=(--unshare-net)
+    # the host's networks for the netd client (libwegc_netd: a socket or process on one network), as the broker lists them
+    [ "$WEGC_APP_NET" = 1 ] && mkdir -p $R/net && ex+=(--ro-bind $R/net /run/wegc/net --setenv WEGC_NET /run/wegc/net)
     ex+=(--unsetenv PIPEWIRE_REMOTE)
     # own pid namespace; a /dev without devpts (an app has no terminals)
     DEV=(--tmpfs /dev --tmpfs /dev/shm); for n in null zero full random urandom tty; do DEV+=(--dev-bind /dev/$n /dev/$n); done
