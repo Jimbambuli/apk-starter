@@ -35,7 +35,11 @@ export PIPEWIRE_RUNTIME_DIR=$RUN/xdg WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=
 unset PIPEWIRE_REMOTE PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
 pipewire > $D/pipewire.log 2>&1 & PW1=\$!; for i in \$(seq 100); do [ -S \$XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done; wireplumber > $D/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $D/pipewire-pulse.log 2>&1 & PW3=\$!
-CAMSINK='pipewiresink mode=provide client-name=wegc-testcam stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam,node.description=Weg-C-Testkamera'
+# the test camera drops frames it could not send in time, as a camera does (max-lateness 100 ms): without, a sink that was
+# held up (no consumer between two sessions, or starved under load) sends its whole backlog at once, its pool runs empty, its
+# next buffer is the one the app still reads (EBUSY), and pipewiresink, the graph's driver, then waits for a cycle that only it
+# could start: the camera stops for good (a V4L2 or libcamera node drops frames instead)
+CAMSINK='pipewiresink mode=provide max-lateness=100000000 client-name=wegc-testcam stream-properties=props,media.class=Video/Source,media.role=Camera,node.name=wegc-testcam,node.description=Weg-C-Testkamera'
 cam() { gst-launch-1.0 -q $SRC ! $3 ! \$CAMSINK >> $D/gst.log 2>&1 & GP=\$!; }
 [ "$4" = clip ] || cam
 [ -n "$CAM2" ] && { gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=YUY2,width=320,height=240,framerate=30/1 ! \${CAMSINK//wegc-testcam/wegc-testcam2} >> $D/gst.log 2>&1 & GP2=\$!; }
