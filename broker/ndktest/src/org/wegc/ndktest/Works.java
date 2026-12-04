@@ -223,6 +223,15 @@ final class Works {
             s += " " + android.media.MediaCrypto.isCryptoSchemeSupported(widevine) + " ";
             try { new android.media.MediaCrypto(widevine, new byte[0]); return s + "made"; } catch (android.media.MediaCryptoException e) { return s + "unsupported"; }
         });
+        // media routes as on a device without remote ones: the device's own route (MediaRouterService, MediaRouter2ServiceImpl)
+        check("media router", () -> {
+            android.media.MediaRouter r = a.getSystemService(android.media.MediaRouter.class);
+            android.media.MediaRouter.RouteInfo d = r.getDefaultRoute();
+            android.media.MediaRouter2.RoutingController c = android.media.MediaRouter2.getInstance(a).getSystemController();
+            android.media.MediaRoute2Info s = c.getSelectedRoutes().get(0);
+            return r.getRouteCount() + " " + (r.getSelectedRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == d) + " " + d.getName()
+                    + ", router2 " + c.getSelectedRoutes().size() + " " + s.isSystemRoute() + " " + s.getType() + " " + s.getName();
+        });
         // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
         check("cas", () -> {
             String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
