@@ -374,6 +374,32 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     public boolean isDefaultNetworkActive() { return true; }
     public void registerNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) { use(Binder.getCallingUid()); activity.register(l); }
     public void unregisterNetworkActivityListener(android.net.connectivity.android.net.INetworkActivityListener l) { activity.unregister(l); }
+    /** ConnectivityService.getConnectionOwnerUid: the owner is shown only to the network stack and to the VpnService VPN
+     *  that applies to it. There is no VpnService VPN here (Vpns) and no app holds NETWORK_STACK; sock_diag would not tell
+     *  the app either (every app socket belongs to the one desktop user). */
+    public int getConnectionOwnerUid(android.net.connectivity.android.net.ConnectionInfo c) {   // as jarjar renamed it
+        if (c.protocol != android.system.OsConstants.IPPROTO_TCP && c.protocol != android.system.OsConstants.IPPROTO_UDP)
+            throw new IllegalArgumentException("Unsupported protocol " + c.protocol);
+        return android.os.Process.INVALID_UID;
+    }
+    /** ConnectivityDiagnosticsManager: reports and data stall notices go to callbacks whose caller administers or owns the
+     *  network (checkConnectivityDiagnosticsPermissions: NETWORK_STACK, owner or administrator uid, carrier privileges);
+     *  no app is one here, so a callback is kept until it is unregistered and never called. */
+    final android.os.RemoteCallbackList<android.net.IConnectivityDiagnosticsCallback> diagnostics = new android.os.RemoteCallbackList<>();
+    public void registerConnectivityDiagnosticsCallback(android.net.IConnectivityDiagnosticsCallback cb, android.net.NetworkRequest request, String pkg) {
+        java.util.Objects.requireNonNull(cb, "callback must not be null");
+        java.util.Objects.requireNonNull(request, "request must not be null");
+        java.util.Objects.requireNonNull(pkg, "callingPackageName must not be null");
+        if (request.legacyType != -1)   // ConnectivityManager.TYPE_NONE (hidden)
+            throw new IllegalArgumentException("ConnectivityManager.TYPE_* are deprecated. Please use NetworkCapabilities instead.");
+        if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != android.app.AppOpsManager.MODE_ALLOWED)   // AppOpsManager.checkPackage
+            throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+        diagnostics.register(cb);
+    }
+    public void unregisterConnectivityDiagnosticsCallback(android.net.IConnectivityDiagnosticsCallback cb) {
+        java.util.Objects.requireNonNull(cb, "callback must be non-null");
+        diagnostics.unregister(cb);
+    }
     void reportNetworkActive() {
         for (int i = activity.beginBroadcast() - 1; i >= 0; i--)
             try { activity.getBroadcastItem(i).onNetworkActive(); } catch (RemoteException | RuntimeException e) { D.log("broker: net: activity listener: " + e); }
