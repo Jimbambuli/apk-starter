@@ -14,7 +14,7 @@
  * context per library).
  */
 #define AP_MAX 64
-typedef struct { int id, out, type, rate, channels, enc; char name[128], addr[64]; } ApDev;
+typedef struct { int id, out, type, rate, channels, enc; uint32_t index; char name[128], addr[64]; } ApDev;   /* index: the server's */
 typedef struct { ApDev d[AP_MAX]; int n, def_out, def_in; } ApSnap;   /* def_*: index into d, -1: none */
 
 static ApSnap ap_cur, ap_next;
@@ -71,7 +71,7 @@ static void ap_add(int out, uint32_t index, const char *name, const char *desc, 
                    const char *port, int port_type) {
     if (ap_next.n >= AP_MAX) return;
     ApDev *d = &ap_next.d[ap_next.n++]; memset(d, 0, sizeof *d);
-    d->out = out; d->id = ap_id(out, index, port); d->type = ap_type(out, pl, port_type);
+    d->out = out; d->index = index; d->id = ap_id(out, index, port); d->type = ap_type(out, pl, port_type);
     d->rate = ss->rate; d->channels = ss->channels; d->enc = ap_enc(ss->format);
     snprintf(d->name, sizeof d->name, "%s", desc && *desc ? desc : name);
     const char *a = pa_proplist_gets(pl, "api.bluez5.address"), *card = pa_proplist_gets(pl, "alsa.card"), *dev = pa_proplist_gets(pl, "alsa.device");
