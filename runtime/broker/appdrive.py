@@ -21,6 +21,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   minimize:0|1             the desktop minimises (1) or shows the app's windows again
   maximize:0|1             the desktop maximises (1) or restores the app's windows
   dragcolor:C1,C2[=>PAT]   a drag with the left button from the middle of color C1 (RRGGBB) to that of C2
+  tdragcolor:C1,C2[=>PAT]  the same with a finger
   dragin:RC,X,Y[=>PAT]     a drag from the window of the other client RC (e.g. testdnd) to X, Y of the app's window (as fake's at)
   output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh WEGC_OUTPUT2)
   close:[=>LOGPATTERN]     the desktop closes the app's windows
@@ -136,7 +137,7 @@ def main():
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
-        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output", "dragin", "dragcolor") else (arg, "", "")
+        arg, _, pat = arg.partition("=>") if kind in ("click", "dclick", "type", "notify-click", "tap", "tapxy", "scroll", "scale", "resize", "close", "clickcolor", "fake", "output", "dragin", "dragcolor", "tdragcolor") else (arg, "", "")
         since = log_len()
         if kind == "app":
             RC, LOG = arg, os.path.join(os.path.dirname(LOG), arg + ".log")
@@ -149,12 +150,16 @@ def main():
             c = color_at(arg)
             if c: subprocess.run([FAKEIN, "abs", str(c[0]), str(c[1]), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             step(a, c is not None and (not pat or wait_log(pat, since)))
-        elif kind == "dragcolor":   # RRGGBB,RRGGBB: pressed in the middle of the first color, moved in steps to the second's, released
+        elif kind in ("dragcolor", "tdragcolor"):   # RRGGBB,RRGGBB: pressed in the middle of the first color, moved in steps to the second's, released
             c1, c2 = color_at(arg.split(",")[0]), color_at(arg.split(",")[1])
-            if c1 and c2:
+            if c1 and c2 and kind == "dragcolor":
                 cmd = [FAKEIN, "abs", str(c1[0]), str(c1[1]), "sleep", "100", "btn", "272", "1", "sleep", "150"]
                 for k in range(1, 9): cmd += ["abs", str(c1[0] + (c2[0] - c1[0]) * k / 8), str(c1[1] + (c2[1] - c1[1]) * k / 8), "sleep", "80"]
                 subprocess.run(cmd + ["sleep", "300", "btn", "272", "0", "sleep", "300"])
+            elif c1 and c2:   # a finger: down, moved in steps (each a frame), up
+                cmd = [FAKEIN, "abs", str(c1[0]), str(c1[1]), "sleep", "100", "tdown", "0", str(c1[0]), str(c1[1]), "tframe", "sleep", "150"]   # (the touch device of fakein comes first)
+                for k in range(1, 9): cmd += ["tmove", "0", str(c1[0] + (c2[0] - c1[0]) * k / 8), str(c1[1] + (c2[1] - c1[1]) * k / 8), "tframe", "sleep", "80"]
+                subprocess.run(cmd + ["sleep", "300", "tup", "0", "tframe", "sleep", "300"])
             step(a, bool(c1 and c2) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "edge":   # N: the window's right edge dragged by N logical pixels, in steps
             n = int(arg); geo = geometry()

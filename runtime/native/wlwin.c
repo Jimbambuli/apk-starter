@@ -44,7 +44,7 @@
 #include "wlcomp.h"
 
 static struct wl_display *dpy;
-static struct wl_compositor *comp;
+static struct wl_compositor *comp; static uint32_t comp_v;
 static struct wl_subcompositor *subcomp;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
@@ -65,7 +65,7 @@ static int32_t ep = -1, wfd = -1;   // wfd: the vsync thread read events for thi
 static struct wp_presentation *pres; static uint32_t pres_clock = UINT32_MAX;
 
 struct buf { struct wl_buffer *b; uint8_t *px; int32_t w, h, size; uint8_t busy, dead; };
-enum { ROLE_TOPLEVEL = 1, ROLE_POPUP = 2, ROLE_SUB = 3 };
+enum { ROLE_TOPLEVEL = 1, ROLE_POPUP = 2, ROLE_SUB = 3, ROLE_ICON = 4 };
 struct win {
     int32_t id; uint8_t role, mapped, configured;
     struct wl_surface *s; struct xdg_surface *xs; struct xdg_toplevel *tl; struct xdg_popup *pp; struct wl_subsurface *sub;
@@ -409,11 +409,13 @@ static struct wl_data_source *own_src;    // our source while we own the selecti
 static char *own_text;
 static const char *TEXT_MIMES[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"};
 static struct wl_data_offer *uri_offer;   // the newest offer with text/uri-list (files): a drag of it brings files (W10)
+static struct wl_data_offer *ft_offer;    // the newest with a FileTransfer portal key (files, as a sandboxed app takes them)
 
 static void off_offer(void *d, struct wl_data_offer *o, const char *mime) {
     (void)d;
     if (!strcmp(mime, "application/x-wegc-drag") && !wl_data_offer_get_user_data(o)) wl_data_offer_set_user_data(o, (void *)"application/x-wegc-drag");
     if (!strcmp(mime, "text/uri-list")) uri_offer = o;
+    if (!strcmp(mime, "application/vnd.portal.filetransfer")) ft_offer = o;
     for (int32_t i = 0; i < 5; i++) {
         if (strcmp(mime, TEXT_MIMES[i])) continue;
         const char *cur = wl_data_offer_get_user_data(o);
@@ -438,12 +440,13 @@ static void call_drag(int32_t type) {
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midDrag, (jint)type, (jint)dnd_id, (jfloat)wl_fixed_to_double(dnd_x), (jfloat)wl_fixed_to_double(dnd_y), m); jcheck();
     if (m) (*cur_env)->DeleteLocalRef(cur_env, m);
 }
-static void dnd_drop_offer(void) { if (dnd_offer) wl_data_offer_destroy(dnd_offer); if (uri_offer == dnd_offer) uri_offer = NULL; dnd_offer = NULL; dnd_mime = NULL; dnd_id = -1; }
+static void dnd_drop_offer(void) { if (dnd_offer) wl_data_offer_destroy(dnd_offer); if (uri_offer == dnd_offer) uri_offer = NULL; if (ft_offer == dnd_offer) ft_offer = NULL; dnd_offer = NULL; dnd_mime = NULL; dnd_id = -1; }
 static void dd_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
     (void)d; (void)dev;
     if (dnd_offer && dnd_offer != o) wl_data_offer_destroy(dnd_offer);
     dnd_offer = o; dnd_mime = o ? wl_data_offer_get_user_data(o) : NULL; dnd_id = surf_id(sf); dnd_x = x; dnd_y = y;
     if (o && o == uri_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-wegc-drag"))) dnd_mime = "text/uri-list";   // files before their text
+    if (o && o == ft_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-wegc-drag"))) dnd_mime = "application/vnd.portal.filetransfer";   // the portal before paths a sandbox may not see
     if (o) {   // we take files or text, as a copy (version 3: without an action the desktop cancels the drop)
         wl_data_offer_accept(o, s, dnd_mime);
         wl_data_offer_set_actions(o, dnd_mime ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : 0, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
@@ -485,10 +488,12 @@ static void ds_finished(void *d, struct wl_data_source *s) { (void)d; ds_end(s, 
 static void ds_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
 static const struct wl_data_source_listener ds_l = {ds_target, ds_send, ds_cancelled, ds_performed, ds_finished, ds_action};
 // Dnd.start: a drag from surface id with the newest input serial (the press that holds the implicit grab); text: what other
-// clients get (null: only an own type, so the drag stays with us, as a drag without DRAG_FLAG_GLOBAL on Android)
-static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text) {
+// clients get (null: only an own type, so the drag stays with us, as a drag without DRAG_FLAG_GLOBAL on Android); icon: a
+// surface id for the drag icon (0: none; the composer gets it with Gpu.bind), its point hotX, hotY under the pointer
+static struct win *new_win(int32_t id, uint8_t role);
+static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text, jint icon, jint hotX, jint hotY) {
     (void)c;
-    struct win *w = find_win(id);
+    struct win *w = find_win(id), *ic = NULL;
     if (!ddm || !dd || !w) return JNI_FALSE;
     if (drag_src) { wl_data_source_destroy(drag_src); drag_src = NULL; free(drag_text); drag_text = NULL; }
     drag_src = wl_data_device_manager_create_data_source(ddm);
@@ -501,9 +506,10 @@ static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text) {
         for (int32_t i = 0; i < 5; i++) wl_data_source_offer(drag_src, TEXT_MIMES[i]);
     }
     wl_data_source_set_actions(drag_src, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-    wl_data_device_start_drag(dd, drag_src, w->s, NULL, last_serial);
+    if (icon > 0) { ic = new_win(icon, ROLE_ICON); ic->configured = 1; if (comp_v >= 5) wl_surface_offset(ic->s, -hotX, -hotY); }
+    wl_data_device_start_drag(dd, drag_src, w->s, ic ? ic->s : NULL, last_serial);
     wl_display_flush(dpy);
-    fprintf(stderr, "wlwin: drag from %d with serial %u, text %s\n", id, last_serial, drag_text ? "offered" : "not offered");
+    fprintf(stderr, "wlwin: drag from %d with serial %u, text %s, icon %d at %d,%d\n", id, last_serial, drag_text ? "offered" : "not offered", icon, hotX, hotY);
     return JNI_TRUE;
 }
 // Dnd: the dropped offer's text (null: none)
@@ -721,7 +727,7 @@ static void pres_clock_id(void *d, struct wp_presentation *p, uint32_t clk) { (v
 static const struct wp_presentation_listener pres_l = {pres_clock_id};
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *ifc, uint32_t v) {
     (void)d;
-    if (!strcmp(ifc, "wl_compositor")) comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+    if (!strcmp(ifc, "wl_compositor")) { comp_v = v < 5 ? v : 5; comp = wl_registry_bind(r, name, &wl_compositor_interface, comp_v); }   // 5: wl_surface.offset (drag icon)
     else if (!strcmp(ifc, "wl_subcompositor")) subcomp = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
     else if (!strcmp(ifc, "wl_shm")) { shm = wl_registry_bind(r, name, &wl_shm_interface, 1); wl_shm_add_listener(shm, &shm_l, NULL); }
     else if (!strcmp(ifc, "xdg_wm_base")) { wm = wl_registry_bind(r, name, &xdg_wm_base_interface, umin(v, 6)); xdg_wm_base_add_listener(wm, &wm_l, NULL); }
@@ -1344,7 +1350,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nGetSelection", "()Ljava/lang/String;", (void *)nGetSelection},
         {"nDragText", "()Ljava/lang/String;", (void *)nDragText},
         {"nDragFinish", "(Z)V", (void *)nDragFinish},
-        {"nStartDrag", "(ILjava/lang/String;)Z", (void *)nStartDrag},
+        {"nStartDrag", "(ILjava/lang/String;III)Z", (void *)nStartDrag},
         {"nCancelDrag", "()V", (void *)nCancelDrag},
         {"nSetPrimary", "(Ljava/lang/String;)I", (void *)nSetPrimary},
         {"nGetPrimary", "()Ljava/lang/String;", (void *)nGetPrimary},

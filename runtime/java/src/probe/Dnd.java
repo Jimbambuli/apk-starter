@@ -22,10 +22,11 @@ import java.util.ArrayList;
  * (the press that holds the implicit grab), as InputDispatcher transfers the touch: the window's gesture ends with
  * ACTION_CANCEL. Without DRAG_FLAG_GLOBAL the only valid target is the source window and the desktop is offered only a type
  * of ours (no other client takes it); with it, other windows of the process are targets and other clients get the first
- * text item. Dropped on us, the target gets the source's ClipData itself. The drag shadow is not shown (no drag icon yet).
+ * text item. Dropped on us, the target gets the source's ClipData itself. The drag shadow (the SurfaceControl the app drew
+ * it into) is the drag's icon, its touch point under the pointer, as DragState shows it on its own layer.
  */
 final class Dnd {
-    static final class Local { WindowLayer.Wnd src; ClipData data; ClipDescription desc; boolean global; final IBinder token = new android.os.Binder(); }
+    static final class Local { WindowLayer.Wnd src; ClipData data; ClipDescription desc; boolean global; int icon; final IBinder token = new android.os.Binder(); }
     static Local local;                 // our own drag, from performDrag until it ends
     static ArrayList<WindowLayer.Wnd> started = new ArrayList<>();   // windows that got ACTION_DRAG_STARTED
     static WindowLayer.Wnd target;      // window under the pointer
@@ -34,19 +35,26 @@ final class Dnd {
     static Runnable leaving;            // the drag left a surface of ours: it ends, unless it enters another one right away
 
     /** IWindowSession.performDrag: the token of the drag, null if none starts. */
-    static IBinder perform(IWindow window, int flags, ClipData data) {
+    static IBinder perform(IWindow window, int flags, android.view.SurfaceControl shadow, float thumbX, float thumbY, ClipData data) {
         WindowLayer.Wnd w = WindowLayer.byClient.get(window.asBinder());
         if (w == null || local != null || desc != null) return null;
         Local l = new Local();
         l.src = w; l.data = data; l.desc = data != null ? data.getDescription() : null;
         l.global = (flags & (View.DRAG_FLAG_GLOBAL | View.DRAG_FLAG_GLOBAL_SAME_APPLICATION)) != 0;
         CharSequence text = l.global && data != null && data.getItemCount() > 0 ? data.getItemAt(0).getText() : null;
-        if (!Win.nStartDrag(w.id, text != null ? text.toString() : null)) return null;
+        float s = w.task.scale120 / 120f;
+        int icon = shadow != null && shadow.isValid() ? WindowLayer.nextId++ : 0;
+        if (!Win.nStartDrag(w.id, text != null ? text.toString() : null, icon, Math.round(thumbX / s), Math.round(thumbY / s))) return null;
+        if (icon != 0 && Gpu.bind(shadow, icon, w.task.scale120)) { l.icon = icon; A3.log("DND drag icon " + icon + " (the shadow), touch point " + Math.round(thumbX) + "," + Math.round(thumbY)); }
+        else if (icon != 0) Win.nDestroy(icon);
         local = l;
         WindowLayer.cancelGesture(w);
         A3.log("DND drag from " + w.name() + (l.global ? " (global, text " + (text != null ? "offered)" : "not offered)") : " (within its window)"));
         return l.token;
     }
+
+    /** Files: a URI list, or the key of the desktop's FileTransfer portal (as a sandboxed app takes them: wlwin prefers it). */
+    static boolean files(String mime) { return mime.equals(ClipDescription.MIMETYPE_TEXT_URILIST) || mime.equals("application/vnd.portal.filetransfer"); }
 
     static boolean valid(WindowLayer.Wnd w) { return local == null || local.global || w == local.src; }
 
@@ -60,7 +68,7 @@ final class Dnd {
         if (type == 0) {
             if (mime == null) { A3.log("DND enter without text: not offered to the app"); return; }
             desc = local != null ? local.desc : new ClipDescription("", new String[] {
-                    mime.equals(ClipDescription.MIMETYPE_TEXT_URILIST) ? ClipDescription.MIMETYPE_TEXT_URILIST : ClipDescription.MIMETYPE_TEXT_PLAIN});
+                    files(mime) ? ClipDescription.MIMETYPE_TEXT_URILIST : ClipDescription.MIMETYPE_TEXT_PLAIN});
             started.clear(); target = null;
             for (WindowLayer.Wnd w : WindowLayer.byId.values())
                 if (w.visible && w.client != null && valid(w) && !started.contains(w)) { started.add(w); send(w, DragEvent.ACTION_DRAG_STARTED, 0, 0, null, false); }
@@ -128,6 +136,7 @@ final class Dnd {
 
     static void end(boolean result) {
         if (local != null && !started.contains(local.src)) started.add(local.src);   // the source hears the end in any case
+        if (local != null && local.icon != 0) { Gpu.nUnbind(local.icon); Win.nDestroy(local.icon); }
         for (WindowLayer.Wnd w : started) send(w, DragEvent.ACTION_DRAG_ENDED, 0, 0, null, result);
         started.clear(); target = null; desc = null; local = null;
     }

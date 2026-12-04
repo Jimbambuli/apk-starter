@@ -2,8 +2,9 @@
 // would be. A 100x100 toplevel (app_id testdnd, brown); a left button press on it starts a drag (wl_data_device.start_drag)
 // that offers TEXT as text/plain;charset=utf-8 and text/plain, copy; TEXT file://PATH: a file, as a file manager offers it,
 // also as text/uri-list (the URI and CRLF). Logs what the target does with it. Also a drop target: text dropped on it is
-// taken as a copy and logged ("received TEXT"), as a text editor would.
-// usage: testdnd TEXT   (log to stderr)
+// taken as a copy and logged ("received TEXT"), as a text editor would. --ft first: the files also as a FileTransfer of the
+// document portal on the session bus (application/vnd.portal.filetransfer, its key), as Dolphin or Nautilus offer them.
+// usage: testdnd [--ft] TEXT   (log to stderr)
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +15,11 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include "xdg-shell-client-protocol.h"
+#ifdef WITH_GIO
+#include <fcntl.h>
+#include <gio/gio.h>
+#include <gio/gunixfdlist.h>
+#endif
 
 static struct wl_compositor *comp;
 static struct wl_shm *shm;
@@ -28,12 +34,46 @@ static int32_t configured;
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 #define LOG(...) do { fprintf(stderr, "testdnd %.1f ", now_ms()); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); fflush(stderr); } while (0)
 
+static char *ft_key;   // the FileTransfer of the files (--ft)
+#ifdef WITH_GIO
+static GDBusConnection *bus;   // kept: the transfer lives as long as its connection
+static void ft_start(void) {
+    GError *e = NULL;
+    bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &e);
+    GVariant *r = bus ? g_dbus_connection_call_sync(bus, "org.freedesktop.portal.Documents", "/org/freedesktop/portal/documents",
+        "org.freedesktop.portal.FileTransfer", "StartTransfer", g_variant_new_parsed("({'autostop': <false>},)"), G_VARIANT_TYPE("(s)"),
+        G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &e) : NULL;
+    if (!r) { LOG("filetransfer: %s", e ? e->message : "no bus"); return; }
+    g_variant_get(r, "(s)", &ft_key); g_variant_unref(r);
+    GUnixFDList *fl = g_unix_fd_list_new();
+    GVariantBuilder fds; g_variant_builder_init(&fds, G_VARIANT_TYPE("ah"));
+    char *all = strdup(text);
+    for (char *t = strtok(all, " "); t; t = strtok(NULL, " ")) {
+        if (strncmp(t, "file://", 7)) continue;
+        int32_t fd = open(t + 7, O_PATH | O_CLOEXEC);
+        if (fd < 0) { LOG("filetransfer: %s not there", t + 7); continue; }
+        g_variant_builder_add(&fds, "h", g_unix_fd_list_append(fl, fd, NULL)); close(fd);
+    }
+    free(all);
+    r = g_dbus_connection_call_with_unix_fd_list_sync(bus, "org.freedesktop.portal.Documents", "/org/freedesktop/portal/documents",
+        "org.freedesktop.portal.FileTransfer", "AddFiles", g_variant_new("(saha{sv})", ft_key, &fds, NULL), NULL,
+        G_DBUS_CALL_FLAGS_NONE, 5000, fl, NULL, NULL, &e);
+    g_object_unref(fl);
+    if (!r) { LOG("filetransfer: AddFiles: %s", e->message); free(ft_key); ft_key = NULL; return; }
+    g_variant_unref(r);
+    LOG("filetransfer key %s", ft_key);
+}
+#else
+static void ft_start(void) { LOG("filetransfer: built without gio"); }
+#endif
+
 static void s_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; LOG("target accepts %s", m ? m : "nothing"); }
 static void s_send(void *d, struct wl_data_source *s, const char *mime, int32_t fd) {
     (void)d; (void)s;
     char buf[4096];
     const char *t = text;
-    if (!strcmp(mime, "text/uri-list")) {   // one URI per line; spaces in TEXT part them
+    if (!strcmp(mime, "application/vnd.portal.filetransfer")) t = ft_key;
+    else if (!strcmp(mime, "text/uri-list")) {   // one URI per line; spaces in TEXT part them
         size_t k = 0;
         for (const char *c = text; *c && k + 3 < sizeof buf; c++) if (*c == ' ') { buf[k++] = '\r'; buf[k++] = '\n'; } else buf[k++] = *c;
         buf[k++] = '\r'; buf[k++] = '\n'; buf[k] = 0; t = buf;
@@ -92,6 +132,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
     if (b != 0x110 || !st || !dd) return;   // BTN_LEFT pressed: the drag starts (its implicit grab)
     struct wl_data_source *src = wl_data_device_manager_create_data_source(ddm);
     wl_data_source_add_listener(src, &src_l, NULL);
+    if (ft_key) wl_data_source_offer(src, "application/vnd.portal.filetransfer");
     if (!strncmp(text, "file://", 7)) wl_data_source_offer(src, "text/uri-list");
     wl_data_source_offer(src, "text/plain;charset=utf-8");
     wl_data_source_offer(src, "text/plain");
@@ -142,9 +183,12 @@ static void tl_close(void *d, struct xdg_toplevel *t) { (void)d; (void)t; exit(0
 static const struct xdg_toplevel_listener tl_l = {tl_configure, tl_close, NULL, NULL};
 
 int main(int argc, char **argv) {
+    int32_t ft = argc > 1 && !strcmp(argv[1], "--ft");
+    if (ft) { argv++; argc--; }
     text = argc > 1 ? argv[1] : "testdnd";
     static char all[4096];   // several arguments: one text, parted by spaces
     for (int32_t i = 2; i < argc && strlen(text) + strlen(argv[i]) + 2 < sizeof all; i++) { if (text != all) { snprintf(all, sizeof all, "%s", text); text = all; } strcat(all, " "); strcat(all, argv[i]); }
+    if (ft) ft_start();
     dpy = wl_display_connect(NULL);
     if (!dpy) { LOG("no display"); return 1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);

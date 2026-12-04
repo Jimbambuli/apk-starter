@@ -64,7 +64,7 @@ public class Main extends Activity {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { at[0] = e.getX(); at[1] = e.getY(); }
             else if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE && Math.hypot(e.getX() - at[0], e.getY() - at[1]) > 10 && at[0] >= 0) {
                 at[0] = -1;
-                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", text), new View.DragShadowBuilder(x), null, flags));
+                log("drag start " + x.startDragAndDrop(android.content.ClipData.newPlainText("", text), new View.DragShadowBuilder(x), null, flags) + " tool " + e.getToolType(0));
                 if (name.equals("drop")) x.postDelayed(() -> { log("cancel drag"); x.cancelDragAndDrop(); }, 300);   // cancelDragAndDrop
             } else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) log(name + " cancel");
             return true;
