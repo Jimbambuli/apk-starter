@@ -175,6 +175,12 @@ final class Works {
         check("pending tag", () -> android.app.PendingIntent.getBroadcast(a, 0, new android.content.Intent("org.wegc.TAG"), android.app.PendingIntent.FLAG_IMMUTABLE).getTag("p:"));
         // the serial without permission (Build.getSerial)
         check("serial", () -> { try { return android.os.Build.getSerial(); } catch (SecurityException e) { return "SecurityException"; } });
+        // features of a PC (pc_core_hardware.xml): both orientations, no home screen here
+        check("features", () -> {
+            android.content.pm.PackageManager pm = a.getPackageManager();
+            return pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT) + " " + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)
+                    + " " + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_HOME_SCREEN);
+        });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);

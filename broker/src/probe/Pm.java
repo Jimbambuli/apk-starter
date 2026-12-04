@@ -742,6 +742,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
         if (System.getenv("WEGC_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (probe.Midi)
+        // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
+        for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
             android.content.pm.FeatureInfo fi = new android.content.pm.FeatureInfo(); fi.name = n; f.put(n, fi);
         }
@@ -767,7 +769,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     public ParceledListSlice getSharedLibraries(String pkg, long flags, int userId) { return new ParceledListSlice<>(SharedLibs.withDependents(byName.values())); }
     public ParceledListSlice getDeclaredSharedLibraries(String pkg, long flags, int userId) { return ParceledListSlice.emptyList(); }   // packages declare none here
-    public boolean hasSystemFeature(String name, int version) { return systemFeatures().containsKey(name); }
+    /** PackageManagerService.hasSystemFeature: present, with at least that version */
+    public boolean hasSystemFeature(String name, int version) {
+        android.content.pm.FeatureInfo fi = systemFeatures().get(name);
+        return fi != null && fi.version >= version;
+    }
     public void notifyPackageUse(String pkg, int reason) {}
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");
