@@ -15,6 +15,7 @@
     <string name="background_hint">Aplikace se spouštějí rychleji; trvale to vyžaduje o něco více paměti.</string>
     <string name="about">O aplikaci APK Starter</string>
     <string name="about_text">Spouštějte aplikace pro Android na linuxové ploše.\nGPL-3.0-or-later. Tento program je poskytován bez jakékoli záruky.</string>
+    <string name="about_versions">Verze\nSpouštěcí aplikace: %1$s (%2$s)\nBěhové prostředí: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Získejte aplikace přes Aurora Store nebo otevřete soubor APK, spouštějí se jako běžné programy.</string>
     <string name="empty_drop">Nebo přetáhněte soubor APK do tohoto okna, nebo jej otevřete pomocí APK Starter ve správci souborů.</string>
     <string name="no_match">Žádná aplikace neodpovídá.</string>

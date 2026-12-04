@@ -15,6 +15,7 @@
     <string name="background_hint">应用启动更快，但会持续占用稍多内存。</string>
     <string name="about">关于 APK Starter</string>
     <string name="about_text">在 Linux 桌面上运行 Android 应用。\nGPL-3.0-or-later。本程序不提供任何担保。</string>
+    <string name="about_versions">版本\n启动器应用：%1$s (%2$s)\n运行时：%3$s\nDigitalis：%4$s\nART：%5$s</string>
     <string name="empty">通过 Aurora Store 获取应用，或打开 APK 文件--它们会像普通程序一样启动。</string>
     <string name="empty_drop">或者将 APK 文件拖到此窗口中，或在文件管理器中用 APK Starter 打开它。</string>
     <string name="no_match">没有匹配的应用。</string>

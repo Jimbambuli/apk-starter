@@ -15,6 +15,7 @@
     <string name="background_hint">Le app si avviano più rapidamente; richiede sempre un po’ più di memoria.</string>
     <string name="about">Informazioni su APK Starter</string>
     <string name="about_text">Esegui app Android sul desktop Linux.\nGPL-3.0-or-later. Questo programma non offre alcuna garanzia.</string>
+    <string name="about_versions">Versioni\nApp di avvio: %1$s (%2$s)\nAmbiente di esecuzione: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Scarica app con Aurora Store o apri un file APK: si avviano come normali programmi.</string>
     <string name="empty_drop">Oppure trascina un file APK in questa finestra, o aprilo con APK Starter nel gestore file.</string>
     <string name="no_match">Nessuna app corrisponde.</string>

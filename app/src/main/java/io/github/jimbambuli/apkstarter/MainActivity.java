@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.VersionedPackage;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -325,12 +326,40 @@ public class MainActivity extends AppCompatActivity {
         } else if (id == R.id.window_bar) {
             windowBar();
         } else if (id == R.id.about) {
-            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.about_text)
+            new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name)
+                    .setMessage(getString(R.string.about_text) + "\n\n" + versions())
                     .setPositiveButton(android.R.string.ok, null).show();
         } else {
             return false;
         }
         return true;
+    }
+
+    /** What this app and the runtime are built from: the app's version and commit, the runtime's system properties
+     *  ro.wegc.build.* (its build: commit, Digitalis, the AOSP revision of ART) and the AOSP build id (Build.ID). */
+    private String versions() {
+        String version;
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            version = getString(R.string.unknown);
+        }
+        String digitalis = prop("digitalis"), bt = prop("binary_translation");
+        return getString(R.string.about_versions, version, getString(R.string.build_commit), prop("runtime"),
+                bt.equals(getString(R.string.unknown)) ? digitalis : digitalis + " (binary_translation " + bt + ")",
+                Build.ID + " (art " + prop("art") + ")");
+    }
+
+    /** A runtime system property ro.wegc.build.NAME (android.os.SystemProperties, hidden), else «unknown». */
+    private String prop(String name) {
+        try {
+            String v = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                    .invoke(null, "ro.wegc.build." + name);
+            if (v != null && !v.isEmpty()) return v;
+        } catch (ReflectiveOperationException e) {
+            // not this runtime
+        }
+        return getString(R.string.unknown);
     }
 
     /** The switch that keeps the Android services ready (off unless the user wants it). */
