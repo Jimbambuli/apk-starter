@@ -110,6 +110,15 @@ final class Dnd {
         end(consumed);
     }
 
+    /** IWindowSession.cancelDragAndDrop (View.cancelDragAndDrop): as DragDropController, another token is an error; the
+     *  drag ends with ACTION_DRAG_ENDED false (DragState.cancelDragLocked), the desktop's drag with its source. */
+    static void cancel(IBinder token) {
+        if (local == null || local.token != token) throw new IllegalStateException("cancelDragAndDrop() does not match prepareDrag()");
+        A3.log("DND our drag cancelled by the app");
+        Win.nCancelDrag();
+        end(false);
+    }
+
     /** Our own drag's source: finished (a target took it) or cancelled. */
     static void sourceEnded(boolean taken) {
         if (local == null) return;

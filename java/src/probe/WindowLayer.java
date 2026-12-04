@@ -243,6 +243,7 @@ final class WindowLayer {
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
                 case "reportDropResult": Dnd.result((IWindow) a[0], (Boolean) a[1]); return null;
                 case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (android.content.ClipData) a[10]);
+                case "cancelDragAndDrop": Dnd.cancel((IBinder) a[0]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
             return A3.unknown("session", m);
