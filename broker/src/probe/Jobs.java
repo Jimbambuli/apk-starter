@@ -49,8 +49,11 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
     final Map<String, Job> jobs = new HashMap<>();   // uid|namespace|id
 
     Jobs() { super(Broker.ENF); Broker.PENDING.add(this::pending); }
-    synchronized boolean pending() { return jobs.values().stream().anyMatch(j -> Broker.pm.byUid.containsKey(j.uid)); }
-    synchronized boolean persisted() { return jobs.values().stream().anyMatch(j -> j.info.isPersisted() && Broker.pm.byUid.containsKey(j.uid)); }
+    /** The broker stays (and starts with the session) for the jobs of installed apps; the system image's apps' (the
+     *  PermissionController's housekeeping once it ran) run while it runs anyway: only what is needed stays in memory. */
+    private static boolean holds(Job j) { Pm.Pkg k = Broker.pm.byUid.get(j.uid); return k != null && !k.priv; }
+    synchronized boolean pending() { return jobs.values().stream().anyMatch(Jobs::holds); }
+    synchronized boolean persisted() { return jobs.values().stream().anyMatch(j -> j.info.isPersisted() && holds(j)); }
     /** Schedule: as JobStore, times on the wall clock; those without setPersisted too (read again only in the same boot). */
     synchronized void save(List<byte[]> out) {
         long d = System.currentTimeMillis() - SystemClock.elapsedRealtime();
