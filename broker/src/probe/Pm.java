@@ -42,6 +42,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean started;     // some process of it ran once (PackageUserState: not stopped); also the system image's apps begin stopped (config_stopSystemPackagesByDefault)
         boolean priv;        // privileged app of the system image (priv-app): FLAG_SYSTEM, PRIVATE_FLAG_PRIVILEGED
         String installer;    // installer of record (InstallSource), null: preinstalled / the shell
+        int category = ApplicationInfo.CATEGORY_UNDEFINED;   // its installer's setApplicationCategoryHint (PackageSetting.categoryOverride)
+        int manifestCategory;                                // android:appCategory, what an undefined hint leaves
         long firstInstall, lastUpdate;
         com.android.server.pm.PackageProperty props;   // its manifest <property> tags (properties(), on first use)
         boolean neverForLocation;                      // likewise
@@ -166,6 +168,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     case "started": k.started = true; break;
                     case "kept": k.kept = p[1]; break;
                     case "installer": k.installer = p[1]; break;
+                    case "category": k.category = Integer.parseInt(p[1]); break;
                     case "time": k.firstInstall = Long.parseLong(p[1].split(",")[0]); k.lastUpdate = Long.parseLong(p[1].split(",")[1]); break;
                     default: k.runtime.put(p[0], p[1].equals("granted"));
                 }
@@ -213,6 +216,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         ApplicationInfo ai = k.p.applicationInfo;
         // PackageParser leaves the default process name out, PackageInfoUtils gives it (Instrumentation.startActivitySync compares)
         if (ai.processName == null) ai.processName = k.name;
+        k.manifestCategory = ai.category;
+        if (k.category != ApplicationInfo.CATEGORY_UNDEFINED) ai.category = k.category;   // PackageInfoUtils: the override wins
         for (PackageParser.Activity c : k.p.activities) if (c.info.processName == null) c.info.processName = ai.processName;
         for (PackageParser.Activity c : k.p.receivers) if (c.info.processName == null) c.info.processName = ai.processName;
         for (PackageParser.Service c : k.p.services) if (c.info.processName == null) c.info.processName = ai.processName;
@@ -240,7 +245,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
 
     /** packages.conf as it is now (atomic rewrite), so the next broker start sees the same packages. */
     synchronized void saveConf() throws java.io.IOException {
-        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
+        StringBuilder sb = new StringBuilder("# PACKAGE UID [PERMISSION=granted|denied] [abi=ABI] [priv] [started] [installer=PACKAGE] [category=N] [time=FIRST,LAST] [kept=VERSION:SIGNER,...] (broker)\n");
         List<Pkg> all = new ArrayList<>(byName.values()); all.addAll(kept.values());
         all.removeIf(k -> k.apex != null);   // part of the system image
         for (Pkg k : all) {
@@ -251,9 +256,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (k.started) sb.append(" started");
             if (k.kept != null && !k.notLoaded) sb.append(" kept=").append(k.kept);
             if (k.installer != null) sb.append(" installer=").append(k.installer);
+            if (k.category != ApplicationInfo.CATEGORY_UNDEFINED) sb.append(" category=").append(k.category);
             if (k.firstInstall != 0) sb.append(" time=").append(k.firstInstall).append(',').append(k.lastUpdate);
             sb.append('\n');
         }
+        if (dynamic().values().removeIf(i -> !byName.containsKey(i.packageName))) saveDynamic();
         java.nio.file.Path f = Paths.get(reg, "packages.conf"), t = Paths.get(reg, "packages.conf.tmp");
         Files.write(t, sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
@@ -569,7 +576,78 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (Pkg k : byName.values())
             for (PackageParser.Permission own : k.p.permissions)
                 if (own.info.name.equals(name)) return installed(PackageParser.generatePermissionInfo(own, flags));
-        return null;
+        i = dynamic().get(name);
+        return i == null ? null : installed(new PermissionInfo(i));
+    }
+
+    /** Dynamic permissions (PermissionService.addPermission, Permission.TYPE_DYNAMIC): added at run time by the app that
+     *  declares their <permission-tree>, kept in dynamic-permissions.conf beside packages.conf; they go with the tree's
+     *  package (saveConf drops those whose package is gone, as the policy's trimPermissions on its removal). */
+    private Map<String, PermissionInfo> dynamic;
+    private static final int MAX_PERMISSION_TREE_FOOTPRINT = 32768;
+    private synchronized Map<String, PermissionInfo> dynamic() {
+        if (dynamic != null) return dynamic;
+        dynamic = new LinkedHashMap<>();
+        android.os.Parcel in = android.os.Parcel.obtain();
+        try {
+            byte[] b = Files.readAllBytes(Paths.get(reg, "dynamic-permissions.conf"));
+            in.unmarshall(b, 0, b.length); in.setDataPosition(0);
+            for (int n = in.readInt(); n > 0; n--) { PermissionInfo i = PermissionInfo.CREATOR.createFromParcel(in); dynamic.put(i.name, i); }
+        } catch (java.io.IOException | RuntimeException e) { /* none yet */ }
+        finally { in.recycle(); }
+        return dynamic;
+    }
+    private void saveDynamic() throws java.io.IOException {
+        android.os.Parcel out = android.os.Parcel.obtain();
+        try {
+            out.writeInt(dynamic.size());
+            for (PermissionInfo i : dynamic.values()) i.writeToParcel(out, 0);
+            java.nio.file.Path f = Paths.get(reg, "dynamic-permissions.conf"), t = Paths.get(reg, "dynamic-permissions.conf.tmp");
+            Files.write(t, out.marshall());
+            Files.move(t, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } finally { out.recycle(); }
+    }
+    /** getAndEnforcePermissionTree: the tree whose name the permission's begins with (and a dot) must be the caller's */
+    private Pkg permissionTree(String name, int uid) {
+        find: for (Pkg k : byName.values())
+            if (k.p != null) for (PackageParser.Permission t : k.p.permissions)
+                if (t.tree && name.length() > t.info.name.length() && name.startsWith(t.info.name) && name.charAt(t.info.name.length()) == '.') {
+                    if (UserHandle.getAppId(k.uid) == UserHandle.getAppId(uid)) return k;
+                    break find;
+                }
+        throw new SecurityException("Calling UID " + uid + " is not allowed to add to or remove from the permission tree");
+    }
+    private static boolean isStatic(Pkg k, String name) {
+        for (PackageParser.Permission p : k.p.permissions) if (!p.tree && p.info.name.equals(name)) return true;
+        return false;
+    }
+    /** PermissionService.addPermission: true if it is new */
+    synchronized boolean addPermission(PermissionInfo info) throws java.io.IOException {
+        Objects.requireNonNull(info.name, "permissionName cannot be null");
+        int uid = android.os.Binder.getCallingUid();
+        if (info.labelRes == 0 && info.nonLocalizedLabel == null) throw new SecurityException("Label must be specified in permission");
+        Pkg tree = permissionTree(info.name, uid);
+        if (UserHandle.getAppId(tree.uid) != android.os.Process.SYSTEM_UID) {   // enforcePermissionTreeSize: all of the tree's app
+            int size = info.calculateFootprint();
+            for (PackageParser.Permission p : tree.p.permissions) if (!p.tree) size += p.info.calculateFootprint();
+            for (PermissionInfo p : dynamic().values()) if (tree.name.equals(p.packageName)) size += p.calculateFootprint();
+            if (size > MAX_PERMISSION_TREE_FOOTPRINT) throw new SecurityException("Permission tree size cap exceeded");
+        }
+        if (platformInfo.containsKey(info.name) || byName.values().stream().anyMatch(k -> k.p != null && isStatic(k, info.name)))
+            throw new SecurityException("Not allowed to modify non-dynamic permission " + info.name);
+        PermissionInfo i = new PermissionInfo(info);
+        i.packageName = tree.name;
+        i.protectionLevel = PermissionInfo.fixProtectionLevel(i.protectionLevel);
+        boolean added = dynamic().put(i.name, i) == null;
+        saveDynamic();
+        return added;
+    }
+    /** PermissionService.removePermission */
+    synchronized void removePermission(String name) throws java.io.IOException {
+        permissionTree(name, android.os.Binder.getCallingUid());
+        if (platformInfo.containsKey(name) || byName.values().stream().anyMatch(k -> k.p != null && isStatic(k, name)))
+            throw new SecurityException("Not allowed to modify non-dynamic permission " + name);
+        if (dynamic().remove(name) != null) saveDynamic();
     }
     /** PermissionService.generatePermissionInfo: every registered permission is installed. */
     static PermissionInfo installed(PermissionInfo i) { if (i != null) i.flags |= PermissionInfo.FLAG_INSTALLED; return i; }
@@ -581,6 +659,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         for (Pkg k : byName.values())
             for (PackageParser.Permission own : k.p.permissions)
                 if (Objects.equals(own.info.group, group)) l.add(installed(PackageParser.generatePermissionInfo(own, flags)));
+        for (PermissionInfo i : dynamic().values()) if (Objects.equals(i.group, group)) l.add(installed(new PermissionInfo(i)));
         return l;
     }
     /** PermissionService.getAllPermissionGroups: the platform's and the installed apps' groups. */
@@ -650,6 +729,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Pkg k = byName.get(cn.getPackageName());
         if (k != null) for (PackageParser.Service x : k.p.services)
             if (x.className.equals(cn.getClassName())) return PackageParser.generateServiceInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
+        if (k == null && "android".equals(cn.getPackageName()))   // the platform package's services (framework-res: system jobs, Jobs)
+            for (com.android.internal.pm.pkg.component.ParsedService x : platformPkg.getServices())
+                if (x.getClassName().equals(cn.getClassName())) {
+                    android.content.pm.ServiceInfo si = new android.content.pm.ServiceInfo();
+                    si.packageName = "android"; si.name = x.getClassName(); si.permission = x.getPermission(); si.exported = x.isExported();
+                    si.applicationInfo = getApplicationInfo("android", flags, userId);
+                    return si;
+                }
         return null;
     }
     public android.content.pm.ProviderInfo getProviderInfo(ComponentName cn, long flags, int userId) {
@@ -699,6 +786,135 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public boolean isInstantApp(String pkg, int userId) { return false; }
     /** As PMS for packages without a recorded installer (preinstalled / installed by the shell): null; unknown package:
      *  IllegalArgumentException. */
+    /** ComputerEngine.getPackageGids: PermissionService.getGidsForUid of an installed package (SystemConfig's global gids
+     *  and those of each permission it holds, etc/permissions); null for an unknown one */
+    public int[] getPackageGids(String pkg, long flags, int userId) {
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) return null;
+        com.android.server.SystemConfig sc = com.android.server.SystemConfig.getInstance();
+        android.util.IntArray gids = android.util.IntArray.wrap(sc.getGlobalGids().clone());
+        int uid = UserHandle.getUid(userId, k.uid);
+        for (Map.Entry<String, com.android.server.SystemConfig.PermissionEntry> e : sc.getPermissions().entrySet()) {
+            int[] g = e.getValue().gids;
+            if (g == null || g.length == 0 || Am.checkComponentPermission(e.getKey(), -1, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) continue;
+            for (int x : g) gids.add(e.getValue().perUser ? UserHandle.getUid(userId, x) : x);
+        }
+        return gids.toArray();
+    }
+    /** ResolveIntentHelper.getLaunchIntentSenderForPackage: the caller's own package; the package's info activity, else its
+     *  launcher activity (no component if none: sending fails), as an immutable activity PendingIntent of the caller */
+    public android.content.IntentSender getLaunchIntentSenderForPackage(String pkg, String callingPkg, String featureId, int userId) throws android.os.RemoteException {
+        Objects.requireNonNull(pkg);
+        int uid = android.os.Binder.getCallingUid();
+        if (!UserHandle.isSameApp(uid, getPackageUid(callingPkg, 0, userId)))
+            throw new SecurityException("getLaunchIntentSenderForPackage() from calling uid: " + uid + " does not own package: " + callingPkg);
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_INFO).setPackage(pkg);
+        List<ResolveInfo> l = query(i, null, 0, userId);
+        if (l.isEmpty()) { i.removeCategory(Intent.CATEGORY_INFO); i.addCategory(Intent.CATEGORY_LAUNCHER); l = query(i, null, 0, userId); }
+        Intent out = new Intent(i).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!l.isEmpty()) { out.setPackage(null); out.setClassName(l.get(0).activityInfo.packageName, l.get(0).activityInfo.name); }
+        return new android.content.IntentSender(((android.app.IActivityManager) Broker.SERVICES.get("activity")).getIntentSenderWithFeature(
+                android.app.ActivityManager.INTENT_SENDER_ACTIVITY, callingPkg, featureId, null, null, 1, new Intent[] {out}, null,
+                android.app.PendingIntent.FLAG_IMMUTABLE, null, userId));
+    }
+    /** ComputerEngine: no package is renamed here (no original-package), so every name stays */
+    public String[] canonicalToCurrentPackageNames(String[] names) { return names.clone(); }
+    public String[] currentToCanonicalPackageNames(String[] names) { return names.clone(); }
+    /** PackageManagerService with HIDE_EPHEMERAL_APIS (true in AOSP): no instant app cookies */
+    public byte[] getInstantAppCookie(String pkg, int userId) { return null; }
+    public boolean setInstantAppCookie(String pkg, byte[] cookie, int userId) { return true; }
+    /** PreferredActivityHelper.getPreferredActivities: every entry, or a package's "always" choices */
+    public int getPreferredActivities(List<android.content.IntentFilter> filters, List<ComponentName> activities, String pkg) {
+        int n = 0;
+        synchronized (preferred) {
+            for (Preferred.P p : preferred.list) {
+                if (pkg != null && !(p.activity.getPackageName().equals(pkg) && p.always)) continue;
+                if (filters != null) filters.add(new android.content.IntentFilter(p.filter));
+                if (activities != null) activities.add(p.activity);
+                n++;
+            }
+        }
+        return n;
+    }
+    /** PackageArchiver.isAppArchivable: not for system apps; else the installer of record must handle unarchival
+     *  (ACTION_UNARCHIVE_PACKAGE receiver) and the app have a launcher activity */
+    public boolean isAppArchivable(String pkg, UserHandle user) {
+        Objects.requireNonNull(pkg); Objects.requireNonNull(user);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException("Package " + pkg + " not found."));
+        if ((k.p.applicationInfo.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) return false;
+        if (k.installer == null || !byName.containsKey(k.installer)) return false;
+        if (android.os.Binder.getCallingUid() != android.os.Process.SHELL_UID
+                && queryReceivers(new Intent(Intent.ACTION_UNARCHIVE_PACKAGE).setPackage(k.installer), null, 0, user.getIdentifier()).isEmpty()) return false;
+        return !query(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg), null, 0, user.getIdentifier()).isEmpty();
+    }
+    /** PMS.setApplicationCategoryHint: the caller's own package must be the target's installer of record; the hint
+     *  overrides the manifest's category (CATEGORY_UNDEFINED: no override) and is kept */
+    public void setApplicationCategoryHint(String pkg, int hint, String callerPkg) {
+        int uid = android.os.Binder.getCallingUid();
+        if (getPackageUid(callerPkg, 0, UserHandle.getUserId(uid)) != uid) throw new SecurityException("Package " + callerPkg + " does not belong to " + uid);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) throw new IllegalArgumentException("Unknown target package " + pkg);
+        if (!Objects.equals(callerPkg, k.installer)) throw new IllegalArgumentException("Calling package " + callerPkg + " is not installer for " + pkg);
+        synchronized (this) {
+            if (k.category == hint) return;
+            k.category = hint;
+            k.p.applicationInfo.category = hint != ApplicationInfo.CATEGORY_UNDEFINED ? hint : k.manifestCategory;
+            try { saveConf(); } catch (java.io.IOException e) { D.log("broker: packages.conf not written: " + e); }
+        }
+    }
+    /** PMS.setInstallerPackageName: the caller must share its certificate with the new installer and with the old one;
+     *  without an old one it needs INSTALL_PACKAGES (targetSdk above Q: SecurityException, else nothing happens,
+     *  THROW_EXCEPTION_ON_REQUIRE_INSTALL_PACKAGES_TO_ADD_INSTALLER_PACKAGE) */
+    public void setInstallerPackageName(String target, String installer) {
+        int uid = android.os.Binder.getCallingUid();
+        Pkg k = byName.get(target);
+        if (k == null || k.p == null) throw new IllegalArgumentException("Unknown target package: " + target);
+        Pkg inst = installer == null ? null : byName.get(installer);
+        if (installer != null && (inst == null || inst.p == null)) throw new IllegalArgumentException("Unknown installer package: " + installer);
+        int app = UserHandle.getAppId(uid);
+        Pkg caller = forUid(uid);
+        // the system and the shell (com.android.shell) carry the platform certificate
+        SigningDetails mine = app == android.os.Process.SYSTEM_UID || app == android.os.Process.SHELL_UID ? platformSigner : caller == null ? null : signing(caller);
+        if (mine == null) throw new SecurityException("Unknown calling UID: " + uid);
+        if (inst != null && compareSigning(mine, signing(inst)) != PackageManager.SIGNATURE_MATCH)
+            throw new SecurityException("Caller does not have same cert as new installer package " + installer);
+        Pkg old = k.installer == null ? null : byName.get(k.installer);
+        if (old != null && old.p != null) {
+            if (compareSigning(mine, signing(old)) != PackageManager.SIGNATURE_MATCH)
+                throw new SecurityException("Caller does not have same cert as old installer package " + k.installer);
+        } else if (Am.checkComponentPermission(android.Manifest.permission.INSTALL_PACKAGES, android.os.Binder.getCallingPid(), uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) {
+            if (caller != null && caller.p.applicationInfo.targetSdkVersion > android.os.Build.VERSION_CODES.Q)
+                throw new SecurityException("Neither user " + uid + " nor current process has " + android.Manifest.permission.INSTALL_PACKAGES);
+            return;
+        }
+        synchronized (this) {
+            k.installer = installer;
+            try { saveConf(); } catch (java.io.IOException e) { D.log("broker: packages.conf not written: " + e); }
+        }
+    }
+    /** PMS.getArchivedPackageInternal for a package that is installed (none is archived here): what reinstalling it needs
+     *  to keep its data, and its launcher activities; null for an unknown one */
+    public android.content.pm.ArchivedPackageParcel getArchivedPackage(String pkg, int userId) {
+        Objects.requireNonNull(pkg);
+        ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), userId, true, true, "getArchivedPackage", null);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) return null;
+        ApplicationInfo ai = k.p.applicationInfo;
+        android.content.pm.ArchivedPackageParcel a = new android.content.pm.ArchivedPackageParcel();
+        a.packageName = pkg;
+        a.signingDetails = signing(k);
+        a.versionCodeMajor = k.p.mVersionCodeMajor;
+        a.versionCode = k.p.mVersionCode;
+        a.targetSdkVersion = ai.targetSdkVersion;
+        a.defaultToDeviceProtectedStorage = String.valueOf((ai.privateFlags & ApplicationInfo.PRIVATE_FLAG_DEFAULT_TO_DEVICE_PROTECTED_STORAGE) != 0);
+        a.requestLegacyExternalStorage = String.valueOf((ai.privateFlags & ApplicationInfo.PRIVATE_FLAG_REQUEST_LEGACY_EXTERNAL_STORAGE) != 0);
+        a.userDataFragile = String.valueOf((ai.privateFlags & ApplicationInfo.PRIVATE_FLAG_HAS_FRAGILE_USER_DATA) != 0);
+        android.content.Context c;
+        try { c = D.systemContext(); } catch (Throwable e) { throw new IllegalStateException(e); }
+        a.archivedActivities = com.android.server.pm.WegcArchive.activities(c, pkg, android.os.UserHandle.of(userId));
+        return a;
+    }
     public String getInstallerPackageName(String pkg) {
         Pkg k = byName.get(pkg);
         if (k == null) throw new IllegalArgumentException("Unknown package: " + pkg);

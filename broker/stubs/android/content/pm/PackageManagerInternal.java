@@ -6,4 +6,7 @@ public abstract class PackageManagerInternal {
     public abstract boolean isSameApp(String packageName, long flags, int callingUid, int userId);
     public abstract boolean filterAppAccess(String packageName, int callingUid, int userId, boolean filterUninstalled);
     public abstract boolean hasSignatureCapability(int serverUid, int clientUid, int capability);
+    public abstract java.util.List<ApplicationInfo> getInstalledApplications(long flags, int userId, int callingUid);
+    public abstract boolean isInstantApp(String packageName, int userId);
+    public abstract int checkUidSignaturesForAllUsers(int uid1, int uid2);
 }

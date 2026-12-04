@@ -47,6 +47,16 @@ final class Usage extends android.app.usage.IUsageStatsManager.Stub {
     @Override public ParceledListSlice queryEventStats(int bucket, long begin, long end, String pkg) { return ParceledListSlice.emptyList(); }
     @Override public android.app.usage.UsageEvents queryEvents(long begin, long end, String pkg) { return null; }   // UsageStatsManager: empty events
     @Override public android.app.usage.UsageEvents queryEventsForPackage(long begin, long end, String pkg) { return null; }
+    /** UsageStatsService.queryEventsWithFilter: as queryEvents (no events are kept) after its checks */
+    public android.app.usage.UsageEvents queryEventsWithFilter(android.app.usage.UsageEventsQuery q, String pkg) {
+        java.util.Objects.requireNonNull(q); java.util.Objects.requireNonNull(pkg);
+        if (!access(pkg)) return null;
+        int user = q.getUserId() == android.os.UserHandle.USER_NULL ? android.os.UserHandle.getCallingUserId() : q.getUserId();
+        if (user != android.os.UserHandle.getCallingUserId() && Am.checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL,
+                android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("No permission to query usage stats for user " + user);
+        return null;
+    }
     @Override public boolean isAppStandbyEnabled() { return false; }
     @Override public boolean isAppInactive(String pkg, int user, String caller) { return false; }
     @Override public void reportChooserSelection(String pkg, int user, String type, String[] annotations, String action) {}

@@ -29,7 +29,7 @@ import java.util.Map;
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
-            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4;   // its OPS
+            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4, FRAME_RATE = FIRST_CALL_TRANSACTION + 5;   // its OPS
     static final class W { IBinder client, ops, token; String title; int uid, pid, type, flags; boolean visible, focusable = true; final android.graphics.Rect frame = new android.graphics.Rect(); }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
@@ -56,8 +56,33 @@ final class Windows extends Binder {
             w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder(); w.focusable = d.readInt() != 0;
             w.token = d.readStrongBinder(); w.type = d.readInt(); w.flags = d.readInt(); w.frame.set(d.readInt(), d.readInt(), d.readInt(), d.readInt());
             if (!w.visible) Life.changed();
+            float hz = rate(w.uid);
+            if (hz > 0) frameRate(w.ops, hz);   // its first window: the uid's override (the vsyncs it gets from SurfaceFlinger)
         }
         return true;
+    }
+
+    /** SurfaceFlinger's frame rate overrides from the game service, per uid (GameManagerService's natives,
+     *  broker/jni/servers_jni.c): [game mode, game default]. A game mode's rate wins (LayerHistory: gameModeFrameRateOverride
+     *  first); 0 removes one. The processes of the uid get it through their window layer (vsync and display there). */
+    private static final Map<Integer, float[]> RATES = new java.util.HashMap<>();
+    static void frameRateOverride(int uid, int kind, float hz) {
+        synchronized (ALL) {
+            float[] r = RATES.computeIfAbsent(uid, k -> new float[2]);
+            r[kind] = hz;
+            if (r[0] == 0 && r[1] == 0) RATES.remove(uid);
+            java.util.Set<IBinder> sent = new java.util.HashSet<>();
+            for (W w : ALL.values()) if (w.uid == uid && w.ops != null && sent.add(w.ops)) frameRate(w.ops, rate(uid));
+        }
+    }
+    private static float rate(int uid) {
+        float[] r = RATES.get(uid);
+        return r == null ? 0 : r[0] > 0 ? r[0] : r[1];
+    }
+    private static void frameRate(IBinder ops, float hz) {
+        if (ops == null) return;
+        Parcel p = Parcel.obtain(ops);   // a parcel for that binder (else BAD_VALUE)
+        try { p.writeFloat(hz); ops.transact(FRAME_RATE, p, null, FLAG_ONEWAY); } catch (android.os.RemoteException e) { } finally { p.recycle(); }
     }
 
     private static void drop(int uid, Parcel r) {

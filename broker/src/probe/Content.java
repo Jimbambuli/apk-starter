@@ -68,6 +68,9 @@ final class Content extends android.content.IContentService.Stub {
         }
     }
 
+    /** ContentService.onDbCorruption: a client's SQLite database was corrupt; logged (Slog.e, Slog.wtf there) */
+    public void onDbCorruption(String tag, String message, String stacktrace) { D.log("broker: " + tag + ": " + message + " at " + stacktrace); }
+
     // Sync (SyncManager) without accounts and sync adapters: nothing syncs, the master switch has its default (on)
     static void readSync() { need(android.Manifest.permission.READ_SYNC_SETTINGS); }
     static void need(String p) {
