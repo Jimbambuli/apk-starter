@@ -313,20 +313,6 @@ final class Audio extends android.media.IAudioService.Stub {
         try { return android.media.AudioSystem.getDevicesForRoleAndCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, l) == android.media.AudioSystem.SUCCESS ? l : new ArrayList<>(); }
         finally { Binder.restoreCallingIdentity(id); }
     }
-    /** AudioService.getDevicesForAttributes: the devices the audio policy routes attributes to (AudioSystem), MODIFY_AUDIO_ROUTING or
-     *  QUERY_AUDIO_STATE; the Unprotected one for AudioManager.getAudioDevicesForAttributes. Our devices have no addresses to anonymize. */
-    public List<android.media.AudioDeviceAttributes> getDevicesForAttributes(android.media.AudioAttributes a) {
-        int uid = Binder.getCallingUid();
-        if (!granted(android.Manifest.permission.MODIFY_AUDIO_ROUTING, uid) && !granted(android.Manifest.permission.QUERY_AUDIO_STATE, uid))
-            throw new SecurityException("Missing MODIFY_AUDIO_ROUTING or QUERY_AUDIO_STATE permissions");
-        return getDevicesForAttributesUnprotected(a);
-    }
-    public List<android.media.AudioDeviceAttributes> getDevicesForAttributesUnprotected(android.media.AudioAttributes a) {
-        java.util.Objects.requireNonNull(a);
-        long id = Binder.clearCallingIdentity();
-        try { return android.media.AudioSystem.getDevicesForAttributes(a, false); }
-        finally { Binder.restoreCallingIdentity(id); }
-    }
     void presetChanged(int preset) {   // AudioDeviceBroker.onCapturePresetDevicesRoleChanged -> dispatchDevicesRoleForCapturePreset
         List<android.media.AudioDeviceAttributes> l = new ArrayList<>();
         android.media.AudioSystem.getDevicesForRoleAndCapturePreset(preset, android.media.AudioSystem.DEVICE_ROLE_PREFERRED, l);
