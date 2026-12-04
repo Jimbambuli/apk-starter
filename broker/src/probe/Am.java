@@ -264,6 +264,8 @@ final class Am {
 
     static final class Ams extends android.app.IActivityManager.Stub {
         Ams() { super(Broker.ENF); }
+        /** ATMS.getConfiguration: the global configuration (the desktop's locales and display, config()) */
+        public Configuration getConfiguration() { return config(); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
