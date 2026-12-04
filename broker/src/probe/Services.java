@@ -922,8 +922,38 @@ final class Services {
         @Override public boolean isDeviceIdleMode() { return false; }
         @Override public boolean isLightDeviceIdleMode() { return false; }
         /** LowPowerStandbyController on a device without it (config_lowPowerStandbySupported false, AOSP's default):
-         *  never enabled, so every package is exempt and every reason allowed */
-        public boolean isLowPowerStandbySupported() { return false; }
+         *  never enabled, so every package is exempt and every reason allowed; its setters check the caller, log and change
+         *  nothing (policy null, no active standby ports) */
+        public boolean isLowPowerStandbySupported() { lowPowerStandby("isLowPowerStandbySupported"); return false; }
+        /** PMS: DEVICE_POWER, else MANAGE_LOW_POWER_STANDBY (enforceCallingOrSelfPermission with the method's name) */
+        static void lowPowerStandby(String method) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (Am.checkComponentPermission(android.Manifest.permission.DEVICE_POWER, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED
+                    || Am.checkComponentPermission(android.Manifest.permission.MANAGE_LOW_POWER_STANDBY, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED) return;
+            throw new SecurityException(method + ": Neither user " + uid + " nor current process has " + android.Manifest.permission.MANAGE_LOW_POWER_STANDBY + ".");
+        }
+        private static final String NOT_SUPPORTED = "Low Power Standby is not supported on this device";
+        public void setLowPowerStandbyEnabled(boolean enabled) { lowPowerStandby("setLowPowerStandbyEnabled"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        public void setLowPowerStandbyActiveDuringMaintenance(boolean active) { lowPowerStandby("setLowPowerStandbyActiveDuringMaintenance"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        /** forceActive: active only if supported (LowPowerStandbyController.updateActiveLocked), so never here */
+        public void forceLowPowerStandbyActive(boolean active) { lowPowerStandby("forceLowPowerStandbyActive"); }
+        public void setLowPowerStandbyPolicy(android.os.IPowerManager.LowPowerStandbyPolicy policy) { lowPowerStandby("setLowPowerStandbyPolicy"); android.util.Slog.w("LowPowerStandbyController", NOT_SUPPORTED); }
+        public android.os.IPowerManager.LowPowerStandbyPolicy getLowPowerStandbyPolicy() { lowPowerStandby("getLowPowerStandbyPolicy"); return null; }
+        /** SET_LOW_POWER_STANDBY_PORTS, the ports checked (validatePorts); their locks only matter while it is enabled */
+        public void acquireLowPowerStandbyPorts(IBinder token, java.util.List<android.os.IPowerManager.LowPowerStandbyPortDescription> ports) {
+            standbyPorts("acquireLowPowerStandbyPorts");
+            for (android.os.IPowerManager.LowPowerStandbyPortDescription d : ports)
+                if (d.portNumber < 0 || d.portNumber > 0xFFFF) throw new IllegalArgumentException("port out of range:" + d.portNumber);
+        }
+        public void releaseLowPowerStandbyPorts(IBinder token) { standbyPorts("releaseLowPowerStandbyPorts"); }
+        public java.util.List<android.os.IPowerManager.LowPowerStandbyPortDescription> getActiveLowPowerStandbyPorts() {
+            lowPowerStandby("getActiveLowPowerStandbyPorts");
+            return new java.util.ArrayList<>();
+        }
+        static void standbyPorts(String method) {
+            if (Am.checkComponentPermission(android.Manifest.permission.SET_LOW_POWER_STANDBY_PORTS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException(method + ": Neither user " + Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.SET_LOW_POWER_STANDBY_PORTS + ".");
+        }
         public boolean isLowPowerStandbyEnabled() { return false; }
         public boolean isExemptFromLowPowerStandby() { return true; }
         public boolean isReasonAllowedInLowPowerStandby(int reason) { return true; }
