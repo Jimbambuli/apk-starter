@@ -65,6 +65,9 @@ for N in $PARTS; do case $N in
       chk works 'usb names: 1002 /dev/bus/usb/001/002'
       chk works 'sensor privacy: false false'
       chk works 'profiles: 0'
+      chk works 'hardware properties: SecurityException'   # no device owner, no DEVICE_POWER
+      chk works 'slices: 0'
+      chk works 'security state: [0-9]+\.[0-9]+\.[0-9]+ true'   # the running kernel's version
       chk works 'predictor: false false none'   # AOSP's config_enableMotionPrediction
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: written, empty valid false rest 42'

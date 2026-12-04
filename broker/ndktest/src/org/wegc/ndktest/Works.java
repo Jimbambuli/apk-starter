@@ -139,6 +139,16 @@ final class Works {
             android.hardware.SensorPrivacyManager m = a.getSystemService(android.hardware.SensorPrivacyManager.class);
             return m.supportsSensorToggle(android.hardware.SensorPrivacyManager.Sensors.MICROPHONE) + " " + m.supportsSensorToggle(android.hardware.SensorPrivacyManager.Sensors.CAMERA);
         });
+        check("hardware properties", () -> {
+            android.os.HardwarePropertiesManager m = a.getSystemService(android.os.HardwarePropertiesManager.class);
+            try { return "allowed " + m.getDeviceTemperatures(android.os.HardwarePropertiesManager.DEVICE_TEMPERATURE_CPU, android.os.HardwarePropertiesManager.TEMPERATURE_CURRENT).length; }
+            catch (SecurityException e) { return "SecurityException"; }
+        });
+        check("security state", () -> {
+            String k = a.getSystemService(android.os.SecurityStateManager.class).getGlobalSecurityState().getString(android.os.SecurityStateManager.KEY_KERNEL_VERSION);
+            return k + " " + System.getProperty("os.version").startsWith(k);
+        });
+        check("slices", () -> a.getSystemService(android.app.slice.SliceManager.class).getPinnedSlices().size());
         check("profiles", () -> a.getSystemService(android.content.pm.CrossProfileApps.class).getTargetUserProfiles().size());
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
