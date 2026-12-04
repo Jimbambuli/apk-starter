@@ -231,15 +231,6 @@ final class Services {
             java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(path);
             if (!m.matches()) D.log("broker: fixupAppDir: Path " + path + " is not a valid application-specific directory");
         }
-        /** StorageManagerService.mountProxyFileDescriptorBridge (StorageManager.openProxyFileDescriptor): vold mounts an
-         *  appfuse file system (/dev/fuse) and AppFuseBridge serves it. That mount is not built here (it needs /dev/fuse and
-         *  a mount in a user namespace of its own), so the bridge is never made: null, as AOSP answers when a new bridge fails;
-         *  the app gets IOException "Failed to mount proxy bridge". openProxyFileDescriptor without a bridge: null, as there. */
-        public com.android.internal.os.AppFuseMount mountProxyFileDescriptorBridge() {
-            if (SEEN_FUSE.compareAndSet(false, true)) D.log("broker: mountProxyFileDescriptorBridge: no FUSE, no proxy bridge");
-            return null;
-        }
-        private static final java.util.concurrent.atomic.AtomicBoolean SEEN_FUSE = new java.util.concurrent.atomic.AtomicBoolean();
         public android.os.ParcelFileDescriptor openProxyFileDescriptor(int mountId, int fileId, int mode) { return null; }
         /** No storage checkpoints (vold, A/B updates). */
         public boolean supportsCheckpoint() { return false; }
