@@ -57,6 +57,19 @@ public interface ITelephony extends android.os.IInterface {
     PhoneAccountHandle getPhoneAccountHandleForSubscriptionId(int sub) throws android.os.RemoteException;
     int getCardIdForDefaultEuicc(int sub, String pkg) throws android.os.RemoteException;
     String getSimLocaleForSubscriber(int sub) throws android.os.RemoteException;
+    String getCurrentPackageName() throws android.os.RemoteException;
+    int getSubscriptionSpecificCarrierId(int sub) throws android.os.RemoteException;
+    String getSubscriptionSpecificCarrierName(int sub) throws android.os.RemoteException;
+    int getCarrierIdFromMccMnc(int slot, String mccmnc, boolean subscription) throws android.os.RemoteException;
+    String getMmsUserAgent(int sub) throws android.os.RemoteException;
+    String getMmsUAProfUrl(int sub) throws android.os.RemoteException;
+    String getDeviceSoftwareVersionForSlot(int slot, String pkg, String feature) throws android.os.RemoteException;
+    void requestCellInfoUpdate(int sub, android.telephony.ICellInfoCallback cb, String pkg, String feature) throws android.os.RemoteException;
+    void enqueueSmsPickResult(String pkg, String tag, com.android.internal.telephony.IIntegerConsumer result) throws android.os.RemoteException;
+    boolean isPremiumCapabilityAvailableForPurchase(int capability, int sub) throws android.os.RemoteException;
+    boolean isRadioInterfaceCapabilitySupported(String capability) throws android.os.RemoteException;
+    java.util.List<android.telephony.UiccCardInfo> getUiccCardsInfo(String pkg) throws android.os.RemoteException;
+    java.util.List<String> getEquivalentHomePlmns(int sub, String pkg, String feature) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements ITelephony {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }

@@ -96,11 +96,6 @@ android.media.player.cts.MediaPlayerTest#testPlayAudioFromDataURI
 android.media.player.cts.MediaPlayerTest#testPlayMidi
 android.media.player.cts.MediaPlayerTest#testSeekModes
 
-[AudioManager.setRingerMode: IAudioService.setRingerModeExternal is not implemented in the broker (the ringer is always normal); the gapless tests call it (UnsupportedOperationException from the broker, seen since the effects work)]
-android.media.player.cts.MediaPlayerTest#testGapless1
-android.media.player.cts.MediaPlayerTest#testGapless2
-android.media.player.cts.MediaPlayerTest#testGapless3
-
 [MediaPlayer: OnMediaTimeDiscontinuityListener (MediaPlayerTest.java:1549); not investigated (F2f5 rest)]
 android.media.player.cts.MediaPlayerTest#testMediaTimeDiscontinuity
 

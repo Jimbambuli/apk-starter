@@ -45,13 +45,30 @@ public final class D {
             own.put("ro.build.version.sdk", sdk);
             for (String p : new String[] {"ro.build.version.release", "ro.build.version.release_or_codename"}) own.put(p, AppConfig.release(Integer.parseInt(sdk)));
         }
+        java.util.Map<String, String> bp = new java.util.HashMap<>();
         try {
             for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {
                 int e = l.indexOf('=');
+                if (!l.startsWith("#") && e > 0) bp.put(l.substring(0, e), l.substring(e + 1));
                 if (!l.startsWith("#") && e > 0 && !own.containsKey(l.substring(0, e))) set.invoke(null, l.substring(0, e), l.substring(e + 1));
             }
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        if (!bp.containsKey("ro.vendor.api_level")) set.invoke(null, "ro.vendor.api_level", String.valueOf(vendorApiLevel(bp)));
         for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
+    }
+
+    /** init's property_initialize_ro_vendor_api_level: the board's level if both are set, else from the product's first
+     *  API level (or the build's SDK), as AVendorSupport_getVendorApiLevelOf (from V on 202404 + 100 per SDK level). */
+    static int vendorApiLevel(java.util.Map<String, String> bp) {
+        int vendor = Integer.MAX_VALUE, first = intProp(bp, "ro.board.first_api_level", -1);
+        if (first >= 0) vendor = intProp(bp, "ro.board.api_level", first);
+        int product = intProp(bp, "ro.product.first_api_level", -1);
+        if (product < 0) product = intProp(bp, "ro.build.version.sdk", -1);
+        int v = product < 35 ? product : 202404 + (product - 35) * 100;
+        return Math.min(v, vendor);
+    }
+    private static int intProp(java.util.Map<String, String> bp, String k, int d) {
+        try { return bp.containsKey(k) ? Integer.parseInt(bp.get(k).trim()) : d; } catch (NumberFormatException e) { return d; }
     }
 
     static void setServiceManager(Object sm) throws ReflectiveOperationException {
