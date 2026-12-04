@@ -8,11 +8,13 @@
 #          --sdk N                       the Android version it sees (SDK level), this time
 #          --size WxH                    the size of its windows (remembered)
 #          --debug | --debug-full        record this start (see: apk-starter debug)
+#          --allow-old-target            install it even when built for an old Android version (else asked at a terminal)
 #          ARGS                          an intent, as the arguments of Android's `am start`
-#        apk-starter --install FILE... | --list | --remove PACKAGE [--purge] | --remove-all [--purge]   (--purge: the app data too)
+#        apk-starter [--allow-old-target] --install FILE... | --list | --remove PACKAGE [--purge] | --remove-all [--purge]   (--purge: the app data too)
 #        apk-starter --setup-aurora | --setup-microg | --version | --help
-#        Exit status: 0 ok, 1 error, 2 wrong usage, 3 APK not readable, 7 native code only for other processors
-#        apk-starter install FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
+#        Exit status: 0 ok, 1 error, 2 wrong usage, 3 APK not readable, 7 native code only for other processors,
+#          8 built for an old Android version, not confirmed
+#        apk-starter install [--allow-old-target] FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
 #        (the broker ends by itself when nothing is left to do, probe.Life)
 #        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
@@ -32,7 +34,7 @@ W=${WEGC_HOME:-$D/wegc}
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own) WEGC_WV=$(readlink -f $T/webview)
 export WEGC_RUN=$W/run WEGC_REG=$W/reg
-STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9
+STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9 ALLOW_OLD=
 mkdir -p $W/reg $W/run
 
 running() { ! flock -n $W/broker.lock true; }
@@ -201,12 +203,22 @@ install_files() {
   done
   [ ${#parts[@]} -gt 0 ] || wrong "no APK given"
   for p in "${parts[@]}"; do sizes+=($(stat -L -c %s "$p")); done
-  out=$(cat "${parts[@]}" | start_cmd $mode "${sizes[@]}" "${args[@]}") || rc=$?
-  echo "$out"
+  out=$(cat "${parts[@]}" | start_cmd $mode ${ALLOW_OLD:+--bypass-low-target-sdk-block} "${sizes[@]}" "${args[@]}") || rc=$?
   p=$(sed -n 's/^Failure \[\(.*\)\]$/\1/p' <<< "$out")
+  # built for an old Android version (its target SDK below the minimum): installed only when the user says so, here at
+  # the terminal or beforehand with --allow-old-target (as `pm install --bypass-low-target-sdk-block`)
+  if [[ $p == INSTALL_FAILED_DEPRECATED_SDK_VERSION* ]] && [ -z "$ALLOW_OLD" ] && [ -t 0 ] && [ -t 2 ]; then
+    read -r -p "apk-starter: the app was built for an old Android version (target SDK ${p##*found }): it may be unsafe or not work properly. Install it anyway? [y/N] " a || a=
+    if [[ $a == [yY]* ]]; then
+      rc=0; out=$(cat "${parts[@]}" | start_cmd $mode --bypass-low-target-sdk-block "${sizes[@]}" "${args[@]}") || rc=$?
+      p=$(sed -n 's/^Failure \[\(.*\)\]$/\1/p' <<< "$out")
+    fi
+  fi
+  echo "$out"
   case $p in
     "") return $rc;;
     INSTALL_FAILED_NO_MATCHING_ABIS*) failed 7 "the app has native code only for other processors";;
+    INSTALL_FAILED_DEPRECATED_SDK_VERSION*) failed 8 "the app was built for an old Android version (target SDK ${p##*found }): it may be unsafe or not work properly; to install it anyway: --allow-old-target";;
     INSTALL_PARSE_FAILED*|INSTALL_FAILED_INVALID_APK*|INSTALL_FAILED_MISSING_SPLIT*) failed 3 "$p";;
     *) failed 1 "$p";;
   esac
@@ -230,6 +242,7 @@ options() {
     --size) [[ $2 =~ ^[1-9][0-9]{1,3}x[1-9][0-9]{1,3}$ ]] || wrong "--size needs WxH"; SIZE=$2; shift;;
     --debug) DEBUG=debug;;
     --debug-full) DEBUG=full;;
+    --allow-old-target) ALLOW_OLD=1;;
     --purge) purge=1;;
     --install|--remove) { [ -z "$mode" ] && [ $# -gt 1 ]; } || wrong "$1 needs one argument"; mode=$1 arg=$2; shift;;
     --list|--remove-all|--setup-aurora|--setup-microg|--version) [ -z "$mode" ] || wrong "$mode and $1"; mode=$1;;
@@ -241,6 +254,7 @@ options() {
   if [ -n "$has_uri" ] && [ $# = 0 ] && [[ $uri != *:* ]]; then set -- "$uri"; uri=; fi
   if [ -n "$mode" ] && { [ -n "$has_uri$SDK$SIZE$DEBUG" ] || { [ $# -gt 0 ] && [ $mode != --install ]; }; }; then wrong "$mode takes no other arguments"; fi
   [ -z "$purge" ] || [[ $mode == --remove* ]] || wrong "--purge only works with --remove or --remove-all"
+  [ -z "$ALLOW_OLD" ] || [ -z "$mode" ] || [ $mode = --install ] || wrong "--allow-old-target only works with a file or --install"
   [ -z "$purge" ] || keep=()
   case $mode in
     --version) echo "apk-starter $VERSION ($(version | sha256sum | cut -c1-12))";;
@@ -278,7 +292,7 @@ case $1 in
     if own_instance "$2"; then kill -9 -1; fi;;
   boot) WEGC_BOOT=1 start_broker; started;;
   ""|start) TELL=1; export WEGC_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
-  install) shift; start_broker; install_files install "$@";;
+  install) shift; [ "$1" != --allow-old-target ] || { ALLOW_OLD=1; shift; }; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;
   clear) start_broker; cmd clear "$2";;

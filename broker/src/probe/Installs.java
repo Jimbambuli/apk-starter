@@ -34,8 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * staged in /data/app/vmdlID.tmp (the registry), written through FileBridge (the client's openWrite stream), checked
  * at commit as validateApkInstallLocked does (one base, same package and version in every part, no split twice,
  * required splits present, certificates of every part as the base's, an update signed as the installed package, no
- * version downgrade), then installed as /data/app/PACKAGE (base.apk, split_NAME.apk). Results go to the session's
- * IntentSender with the extras of PackageInstallerSession.sendOnPackageInstalled; package broadcasts as
+ * version downgrade, a target SDK not below the minimum unless the session may bypass that), then installed as
+ * /data/app/PACKAGE (base.apk, split_NAME.apk). Results go to the session's IntentSender with the extras of PackageInstallerSession.sendOnPackageInstalled; package broadcasts as
  * BroadcastHelper (PACKAGE_ADDED/REPLACED, PACKAGE_REMOVED/FULLY_REMOVED). An installer holding INSTALL_PACKAGES (a
  * privileged app on the privapp allowlist, the shell) needs no user action; others get STATUS_PENDING_USER_ACTION
  * with ACTION_CONFIRM_INSTALL for the starter app, which asks. Uninstall with DELETE_PACKAGES
@@ -238,6 +238,12 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
                     throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK, "Split " + a.getSplitName() + " was defined multiple times");
             }
             if (base == null) throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK, "Full install must include a base package");
+            // InstallPackageHelper.preparePackageLI: no app below the minimum target SDK, unless the session may bypass it
+            if ((params.installFlags & PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK) == 0 && base.getTargetSdkVersion() < MIN_INSTALLABLE_TARGET_SDK) {
+                D.log("broker: app " + pkgName + " targets deprecated sdk version");
+                throw new PackageManagerException(PackageManager.INSTALL_FAILED_DEPRECATED_SDK_VERSION, "App package must target at least SDK version "
+                        + MIN_INSTALLABLE_TARGET_SDK + ", but found " + base.getTargetSdkVersion());
+            }
             for (ApkLite a : splits.values()) {
                 if (a.getLongVersionCode() != base.getLongVersionCode()) throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK,
                         "Inconsistent version " + a.getLongVersionCode() + " in " + fileOf.get(a).getName() + "; expected " + base.getLongVersionCode());
@@ -358,6 +364,12 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         int uid = Binder.getCallingUid();
         String installer = callerPackage(uid, installerPackageName);
         if (UserHandle.getAppId(uid) == Process.SHELL_UID) params.installFlags |= PackageManager.INSTALL_FROM_ADB;
+        // createSessionInternal: only the system, root and the shell keep the bypass of the low target SDK block (not every
+        // app on a debuggable build); besides them the starter app, the system's installer, after the user confirmed it
+        if ((params.installFlags & PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK) != 0 && !mayBypassLowTargetSdk(uid)) {
+            params.installFlags &= ~PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK;
+            D.log("broker: " + installer + " uid " + uid + " may not bypass the low target SDK block: dropped");
+        }
         if (params.mode != PackageInstaller.SessionParams.MODE_FULL_INSTALL)   // MODE_INHERIT_EXISTING (add splits): not built
             throw new IllegalArgumentException("Invalid install mode: " + params.mode);
         if (params.isMultiPackage || params.isStaged) throw new IllegalArgumentException("multi-package and staged sessions are not supported");
@@ -369,6 +381,26 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         synchronized (callbacks) { for (IPackageInstallerCallback c : callbacks) try { c.onSessionCreated(id); } catch (android.os.RemoteException e) {} }
         return id;
     }
+    /** PackageManagerService.MIN_INSTALLABLE_TARGET_SDK, by the aconfig flag min_target_sdk_24 (the framework's generated
+     *  flag code: not on the broker's compile class path, as in Pm) */
+    static final int MIN_INSTALLABLE_TARGET_SDK = minTargetSdk24() ? android.os.Build.VERSION_CODES.N : android.os.Build.VERSION_CODES.M;
+    static boolean minTargetSdk24() {
+        // framework.jar has its copy of the flag package renamed (jarjar) to hidden_from_bootclasspath
+        for (String c : new String[] {"com.android.internal.hidden_from_bootclasspath.android.content.pm.Flags", "android.content.pm.Flags"}) {
+            try { return (Boolean) Class.forName(c).getMethod("minTargetSdk24").invoke(null); }
+            catch (ReflectiveOperationException | RuntimeException e) { /* next */ }
+        }
+        return false;
+    }
+
+    /** isSystemOrRootOrShell, or the starter app (privileged, on the privapp allowlist) */
+    boolean mayBypassLowTargetSdk(int uid) {
+        int app = UserHandle.getAppId(uid);
+        if (app == Process.SYSTEM_UID || app == Process.ROOT_UID || app == Process.SHELL_UID) return true;
+        Pm.Pkg k = pm.forUid(uid);
+        return k != null && k.priv && k.name.equals(AppConfig.STARTER);
+    }
+
     Session session(int id) {
         Session s = sessions.get(id);
         if (s == null) throw new SecurityException("Caller has no access to session " + id);

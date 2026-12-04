@@ -65,7 +65,7 @@ public class Main extends Activity {
             case "kill": v.postDelayed(() -> Process.killProcess(Process.myPid()), 500); break;
             case "clear": log("clear " + getSystemService(ActivityManager.class).clearApplicationUserData()); break;
             case "denied": denied(); break;
-            case "install": install(); break;
+            case "install": install(i); break;
             case "write": write(i.getStringExtra("paths").split(":")); break;
             case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
             default: break;
@@ -84,7 +84,7 @@ public class Main extends Activity {
         log("write done");
     }
     /** As an app store without INSTALL_PACKAGES. */
-    void install() {
+    void install(Intent cmd) {
         android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
             @Override public void onReceive(android.content.Context c, Intent i) {
                 int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -99);
@@ -97,9 +97,13 @@ public class Main extends Activity {
         registerReceiver(r, new android.content.IntentFilter("org.wegc.st.SESSION"), RECEIVER_EXPORTED);
         try {
             android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
-            int id = pi.createSession(new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL));
+            android.content.pm.PackageInstaller.SessionParams p = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            // an app that gives itself the bypass of the low target SDK block (PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK)
+            if (cmd.getBooleanExtra("bypass", false)) { java.lang.reflect.Field f = p.getClass().getField("installFlags"); f.setInt(p, f.getInt(p) | 0x01000000); }
+            int id = pi.createSession(p);
             try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
-                try (java.io.InputStream in = new java.io.FileInputStream(new java.io.File(getExternalFilesDir(null), "mod.apk")); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
+                String apk = cmd.getStringExtra("apk");
+                try (java.io.InputStream in = new java.io.FileInputStream(new java.io.File(getExternalFilesDir(null), apk != null ? apk : "mod.apk")); java.io.OutputStream o = s.openWrite("base", 0, -1)) { in.transferTo(o); s.fsync(o); }
                 s.commit(android.app.PendingIntent.getBroadcast(this, id, new Intent("org.wegc.st.SESSION").setPackage(getPackageName()),
                         android.app.PendingIntent.FLAG_MUTABLE).getIntentSender());
             }
