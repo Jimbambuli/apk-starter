@@ -4,7 +4,8 @@
 # include a provider of a second app (org.wegc.prov: query/call forwarded by the broker with the caller's uid and pid) and
 # the apps' own pid namespaces (pids from the broker, the caller's as it sees itself; only its app's processes visible), broadcasts
 # (registered, PendingIntent, ordered to a manifest receiver of org.wegc.prov with result) and a started+bound service;
-# signatures as apps see them (signed test APKs) and no signature spoofing for org.wegc.hello, which asks for it (not microG).
+# signatures as apps see them (signed test APKs) and no signature spoofing for org.wegc.hello, which asks for it (not microG),
+# not even with a decision that grants it.
 # usage: smoke.sh TREE OUTDIR [LOOPS]   exit 0 if the checks pass; logs OUTDIR/{broker,am,app}.log, OUTDIR/summary.txt
 T=$1; O=$2; L=${3:-1000}
 export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
@@ -15,7 +16,7 @@ mkdir -p $WEGC_RUN $WEGC_REG/org.wegc.hello $WEGC_REG/org.wegc.prov
 [ -d $WEGC_RUN/apps ] && weg $WEGC_RUN/apps $WEGC_RUN/sock > /dev/null
 cp $WEGC_B/hello.apk $WEGC_REG/org.wegc.hello/base.apk; cp $WEGC_B/prov.apk $WEGC_REG/org.wegc.prov/base.apk
 # registry: package, uid, the user's runtime-permission decisions (normal permissions follow the protection level)
-echo "org.wegc.hello 10123 android.permission.CAMERA=granted android.permission.RECORD_AUDIO=denied
+echo "org.wegc.hello 10123 android.permission.CAMERA=granted android.permission.RECORD_AUDIO=denied android.permission.FAKE_PACKAGE_SIGNATURE=granted
 org.wegc.prov 10124" > $WEGC_REG/packages.conf
 B=$WEGC_B
 bash $B/box.sh broker 2> $O/broker.log &
