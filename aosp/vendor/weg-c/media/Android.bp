@@ -379,6 +379,9 @@ cc_library_host_static {
         "base/media/jni/android_media_MediaProfiles.cpp",
         "base/media/jni/android_media_Streams.cpp",
         "AudioRecord.cpp",
+        "AudioTrack.cpp",
+        "av/media/libaudioclient/ToneGenerator.cpp",
+        "base/core/jni/android_media_ToneGenerator.cpp",
         "Jni.cpp",
         "NoDrm.cpp",
         "RecorderCamera.cpp",
@@ -517,4 +520,39 @@ cc_library_host_static {
         "av/media/libstagefright/renderfright/threaded/*.cpp",
     ],
     include_dirs: ["frameworks/av/media/libstagefright/renderfright"],
+}
+
+// AudioEffect, Visualizer, Source-/StreamDefaultEffect: AOSP's libaudioeffect_jni from its unchanged sources, on an AudioEffect
+// that answers as audioserver without effect libraries (AudioEffect.cpp); AudioEffect.Descriptor's helpers of libandroid_runtime
+cc_library_host_shared {
+    name: "libwegc_audioeffect_jni",
+    stem: "libaudioeffect_jni",
+    defaults: ["wegc_media_defaults"],
+    srcs: [
+        "base/media/jni/audioeffect/*.cpp",
+        "base/core/jni/android_media_AudioEffectDescriptor.cpp",
+        "av/media/libaudiofoundation/AudioDeviceTypeAddr.cpp",
+        "audio_utils/fixedfft.cpp", // Visualizer's FFT (the host libaudioutils has not got it)
+        "AudioEffect.cpp",
+        "AudioEffectJni.cpp",
+    ],
+    static_libs: [
+        "android.media.audio.common.types-V4-cpp",
+        "framework-permission-aidl-cpp",
+        "libaudioutils",
+        "libwegc_media_core", // the AIDL conversions of AudioDeviceTypeAddr
+    ],
+    shared_libs: [
+        "libandroid_runtime",
+        "liblog",
+        "libnativehelper",
+    ],
+    cflags: ["-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION"],
+    version_script: "exports_jni.lds",
+    ldflags: [
+        "-Wl,-Bsymbolic",
+        "-Wl,--error-limit=0",
+    ],
+    compile_multilib: "64",
+    stl: "libc++_static",
 }

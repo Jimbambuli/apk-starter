@@ -201,6 +201,12 @@ int wegc_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
     return ports_index_of ? ports_index_of(out, id, index) : 0;
 }
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
+/* ToneGenerator: AOSP's (libaudioclient, android_media_ToneGenerator) on an AudioTrack of the process, in libwegc_stagefright */
+#define SETUP_TONE "(IILjava/lang/String;)V"
+static void tg_setup(JNIEnv *e, jobject t, jint stream, jint volume, jstring pkg) {
+    if (!load_media(e)) return;
+    (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, (*e)->FindClass(e, "android/media/ToneGenerator"), "native_setup", SETUP_TONE), stream, volume, pkg);
+}
 #define SETUP_MUXER "(Ljava/io/FileDescriptor;I)J"
 static jlong mx_setup(JNIEnv *e, jclass c, jobject fd, jint format) {
     return load_media(e) ? (*e)->CallStaticLongMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeSetup", SETUP_MUXER), fd, format) : 0;
@@ -245,6 +251,7 @@ static void ph_setup(JNIEnv *e, jobject t, jobject weak) {
 }
 static const JNINativeMethod port_handler_methods[] = { {"native_setup", "(Ljava/lang/Object;)V", ph_setup}, {"native_finalize", "()V", nop} };
 static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init}, {"native_setup", SETUP_RECORDER, mr_setup} };
+static const JNINativeMethod tone_methods[] = { {"native_setup", SETUP_TONE, tg_setup}, {"native_finalize", "()V", nop} };
 static const JNINativeMethod codec_methods[] = { {"native_init", "()V", media_init} };
 static const JNINativeMethod player_methods[] = { {"native_init", "()V", player_init} };
 static const JNINativeMethod muxer_methods[] = { {"nativeSetup", SETUP_MUXER, mx_setup} };
@@ -334,6 +341,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/AudioPortEventHandler", port_handler_methods, 2);
     reg(e, "android/media/MediaRecorder", recorder_methods, sizeof recorder_methods / sizeof *recorder_methods);
     reg(e, "android/media/MediaPlayer", player_methods, 1);
+    reg(e, "android/media/ToneGenerator", tone_methods, 2);
     reg(e, "android/media/MediaCodecList", codec_methods, 1);
     reg(e, "android/media/MediaCodec", codec_methods, 1);
     reg(e, "android/media/EncoderCapabilities", codec_methods, 1);
