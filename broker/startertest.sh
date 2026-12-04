@@ -23,6 +23,14 @@ chk "no such file: 3" '[ $(rc $CLI $O/none.apk) = 3 ]'
 echo text > $O/bad.apk
 chk "not an APK: 3" '[ $(rc $CLI $O/bad.apk) = 3 ] && [ $(rc $CLI --install $O/bad.apk) = 3 ]'
 chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.apk) = 7 ] && ! $CLI list | grep -q org.wegc.starm'
+# built for an old Android version (target SDK 22): only when the user says so, asked at a terminal (a pty: python3 pty)
+ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
+chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "app org.wegc.stold targets deprecated sdk version" $BL && ! $CLI list | grep -q org.wegc.stold'
+chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q org.wegc.stold'
+chk "... yes: installed and started" 'ask y; grep -q "installed org.wegc.stold uid .* by com.android.shell" $BL && swait $APPS/org.wegc.stold.log 0 "ST create" 20'
+$CLI uninstall org.wegc.stold > /dev/null 2>&1
+chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q org.wegc.stold'
+$CLI uninstall org.wegc.stold > /dev/null 2>&1
 chk "a file is installed and started" '[ $(rc $CLI $B/st.apk) = 0 ] && grep -q "installed $P uid .* by com.android.shell" $BL && swait $L 0 "ST create sdk 36 release 16 marker false" 20'
 U1=$(grep -oE "installed $P uid [0-9]+" $BL | tail -1)
 swait $L 0 'TIME first_frame' 20
@@ -108,6 +116,9 @@ SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 org.wegc.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm org.wegc.mod Mod 1.0 from org.wegc.st" 5 && $CLI --list | grep -q "^org.wegc.mod"'
 n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "... no" 'swait $L $n "ST session 3 " 20'
+for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && cp $B/st_old.apk $WEGC_HOME/run/$d/Android/data/org.wegc.st/files/; done
+n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
+chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "org.wegc.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q org.wegc.stold'
 n=$(new $L); chk "a web link of an app: the desktop's browser" '$CLI $P -- --es cmd web > /dev/null; for i in $(seq 50); do grep -q "OpenURI https://example.org/web" $O/portal.log && break; sleep 0.1; done; grep -q "OpenURI https://example.org/web" $O/portal.log'
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
 chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ]'
