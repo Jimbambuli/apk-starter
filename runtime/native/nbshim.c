@@ -77,6 +77,24 @@ static void add_dir(const char *path)
 	pthread_mutex_unlock(&mu);
 }
 
+/* A bare file name (System.loadLibrary of the boot class path: Runtime passes System.mapLibraryName's name, and Android's
+ * linker resolves it in the namespace of the caller's APEX): the first file of that name in the bionic search path, as the
+ * bionic linker's own lookup of a name. */
+static const char *resolve(const char *path, char *buf, size_t n)
+{
+	const char *r = path;
+	if (!path || strchr(path, '/')) return r;
+	pthread_mutex_lock(&mu);
+	for (const char *p = ldpath; *p && r == path; ) {
+		const char *e = strchrnul(p, ':');
+		snprintf(buf, n, "%.*s/%s", (int)(e - p), p, path);
+		if (e > p && !access(buf, R_OK)) r = buf;
+		p = *e ? e + 1 : e;
+	}
+	pthread_mutex_unlock(&mu);
+	return r;
+}
+
 static void *own_load(const char *path, int flag)
 {
 	add_dir(path);
@@ -124,6 +142,7 @@ static void *dir_ns(const char *path)
 }
 static void *load(const char *path, int flag)
 {
+	char b[4096]; path = resolve(path, b, sizeof b);
 	if (machine(path) == EM_X86_64) return own_load(path, flag);
 	void *ns = guest ? dir_ns(path) : NULL;
 	void *h = !guest ? NULL : ns ? G(LOADEXT, void *(*)(const char *, int, void *))(path, flag, ns)
@@ -150,6 +169,7 @@ static void *tramp_jni(void *h, const char *name, const char *shorty, uint32_t l
 }
 static bool is_supported(const char *path)
 {
+	char b[4096]; path = resolve(path, b, sizeof b);
 	int m = machine(path);
 	if (m == EM_X86_64) return true;
 	if (m != EM_AARCH64) return false;
