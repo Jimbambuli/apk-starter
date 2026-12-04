@@ -39,6 +39,7 @@
     <string name="bar_back">带返回按钮</string>
     <string name="bar_system">系统提供</string>
     <string name="bar_nav">系统提供 + 导航栏</string>
+    <string name="bar_next_start">下次启动 APK Starter 时生效。</string>
     <string name="android_version">Android 版本</string>
     <string name="sdk_standard">默认</string>
     <string name="input">输入</string>

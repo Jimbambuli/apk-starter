@@ -65,6 +65,7 @@ public class MainActivity extends AppCompatActivity {
     final Handler ui = new Handler(Looper.getMainLooper());
     AppSettingsStore settings;
     private Boolean background;         // the services are kept ready; null: not here, or not known yet
+    private String bar;                 // this app's own window bar (back, system, nav); null: not here, or not known yet
     private SlidingPaneLayout panes;
     private DetailPane detail;
     private final Adapter adapter = new Adapter();
@@ -240,10 +241,12 @@ public class MainActivity extends AppCompatActivity {
     void reload() {
         work.execute(() -> {
             List<Apps.App> apps = Apps.load(this);
+            AppSettings own = settings.get(getPackageName());
             Boolean kept = settings.background(getPackageName());
             ui.post(() -> {
                 if (isDestroyed()) return;
                 background = kept;
+                bar = own == null ? null : own.bar() == null ? "back" : own.bar();   // none chosen: the runtime's default, with Back
                 all = apps;
                 loaded = true;
                 show();
@@ -293,6 +296,7 @@ public class MainActivity extends AppCompatActivity {
         int[] ids = {R.id.sort_name, R.id.sort_started, R.id.sort_installed, R.id.sort_size};
         m.getMenu().findItem(ids[sort]).setChecked(true);
         m.getMenu().findItem(R.id.background).setVisible(background != null);
+        m.getMenu().findItem(R.id.window_bar).setTitle(getString(R.string.window_bar) + "…").setVisible(bar != null);
         m.setOnMenuItemClickListener(this::onMenu);
         m.show();
     }
@@ -310,6 +314,8 @@ public class MainActivity extends AppCompatActivity {
             confirmSetup(R.string.setup_microg_q, R.string.setup_microg_text, "microG", true);
         } else if (id == R.id.background) {
             background();
+        } else if (id == R.id.window_bar) {
+            windowBar();
         } else if (id == R.id.about) {
             new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.about_text)
                     .setPositiveButton(android.R.string.ok, null).show();
@@ -333,6 +339,31 @@ public class MainActivity extends AppCompatActivity {
         f.setPadding(p, p / 3, p, 0);
         f.addView(s, new FrameLayout.LayoutParams(-1, -2));
         new MaterialAlertDialogBuilder(this).setTitle(R.string.app_name).setMessage(R.string.background_hint).setView(f)
+                .setPositiveButton(R.string.close, null).show();
+    }
+
+    /** This app's own window bar, the same setting as an app's in its details (taken over at the next start). */
+    private void windowBar() {
+        android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        int[] labels = {R.string.bar_back, R.string.bar_system, R.string.bar_nav};
+        for (int i = 0; i < labels.length; i++) {
+            com.google.android.material.radiobutton.MaterialRadioButton b = new com.google.android.material.radiobutton.MaterialRadioButton(this);
+            b.setId(View.generateViewId());
+            b.setText(labels[i]);
+            g.addView(b);
+            String v = AppSettings.BARS[i];
+            if (v.equals(bar)) g.check(b.getId());
+            b.setOnCheckedChangeListener((x, on) -> {
+                if (!on) return;
+                bar = v;
+                work.execute(() -> settings.put(getPackageName(), "bar", v));
+            });
+        }
+        FrameLayout f = new FrameLayout(this);
+        int p = Math.round(24 * getResources().getDisplayMetrics().density);
+        f.setPadding(p, p / 3, p, 0);
+        f.addView(g, new FrameLayout.LayoutParams(-1, -2));
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.window_bar).setMessage(R.string.bar_next_start).setView(f)
                 .setPositiveButton(R.string.close, null).show();
     }
 

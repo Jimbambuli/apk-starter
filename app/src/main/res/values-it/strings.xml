@@ -39,6 +39,7 @@
     <string name="bar_back">Con pulsante Indietro</string>
     <string name="bar_system">Dal sistema</string>
     <string name="bar_nav">Dal sistema + barra di navigazione</string>
+    <string name="bar_next_start">Si applica al prossimo avvio di APK Starter.</string>
     <string name="android_version">Versione Android</string>
     <string name="sdk_standard">Predefinito</string>
     <string name="input">Input</string>
