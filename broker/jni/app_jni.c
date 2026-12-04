@@ -120,6 +120,24 @@ static jboolean nProtectFd(JNIEnv* env, jclass c, jint fd) { (void)env; (void)c;
 static jboolean nProtect(JNIEnv* env, jclass c, jobject fd) { (void)env; (void)c; (void)fd; return JNI_TRUE; }
 static void nAllowNetworking(JNIEnv* env, jclass c, jboolean allow) { (void)env; (void)c; (void)allow; }
 
+// UsbDevice.getDeviceId(String)/getDeviceName(int) (android_hardware_UsbDevice.cpp): libusbhost's conversion between a
+// device's usbfs name and its id, bus * 1000 + device (usb_device_get_unique_id_from_name, usb_device_get_name_from_unique_id)
+static jint nUsbDeviceId(JNIEnv* env, jclass c, jstring name) {
+    (void)c;
+    const char* n = (*env)->GetStringUTFChars(env, name, NULL);
+    if (n == NULL) return 0;
+    int32_t bus = 0, dev = 0;
+    sscanf(n, "/dev/bus/usb/%d/%d", &bus, &dev);
+    (*env)->ReleaseStringUTFChars(env, name, n);
+    return bus * 1000 + dev;
+}
+static jstring nUsbDeviceName(JNIEnv* env, jclass c, jint id) {
+    (void)c;
+    char n[sizeof "/dev/bus/usb/%03d/%03d"];   // libusbhost: strlen(USB_FS_ID_FORMAT) - 1 characters at most
+    snprintf(n, sizeof n - 2, "/dev/bus/usb/%03d/%03d", (int32_t)id / 1000, (int32_t)id % 1000);
+    return (*env)->NewStringUTF(env, n);
+}
+
 // StorageManager.setQuotaProjectId (frameworks/base/core/jni/android_os_storage_StorageManager.cpp, without the sdcardfs
 // case): the file's project id for quota tracking of shared storage (MediaProvider). Where the filesystem or the
 // sandbox does not allow it, false as there (StorageManager throws IOException, MediaProvider logs it).
@@ -191,6 +209,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, "com/android/internal/net/NetworkUtilsInternal", "protectFromVpn", "(I)Z", nProtectFd);
     reg(env, "com/android/internal/net/NetworkUtilsInternal", "protectFromVpn", "(Ljava/io/FileDescriptor;)Z", nProtect);
     reg(env, "com/android/internal/net/NetworkUtilsInternal", "setAllowNetworkingForProcess", "(Z)V", nAllowNetworking);
+    reg(env, "android/hardware/usb/UsbDevice", "native_get_device_id", "(Ljava/lang/String;)I", nUsbDeviceId);
+    reg(env, "android/hardware/usb/UsbDevice", "native_get_device_name", "(I)Ljava/lang/String;", nUsbDeviceName);
     reg(env, "android/app/ActivityThread", "nPurgePendingResources", "()V", Java_android_app_ActivityThread_nPurgePendingResources);
     reg(env, "android/app/ActivityThread", "nInitZygoteChildHeapProfiling", "()V", Java_android_app_ActivityThread_nInitZygoteChildHeapProfiling);
     reg(env, "android/app/Activity", "getDlWarning", "()Ljava/lang/String;", Java_android_app_Activity_getDlWarning);

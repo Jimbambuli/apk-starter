@@ -38,8 +38,13 @@ public final class WegcAccounts {
         @Override public boolean filterAppAccess(String pkg, int callingUid, int userId, boolean filterUninstalled) { return h.filterAppAccess(pkg, callingUid, userId); }
     }
 
-    public static IBinder start(Context c, Host h) {
+    /** PackageManagerInternal of this process (Pmi), for the other services of services.jar too (probe.SystemServices) */
+    public static synchronized void packageManagerInternal(Host h) {
         if (LocalServices.getService(PackageManagerInternal.class) == null) LocalServices.addService(PackageManagerInternal.class, new Pmi(h));
+    }
+
+    public static IBinder start(Context c, Host h) {
+        packageManagerInternal(h);
         // the user's system directories, which UserDataPreparer makes on a device (the databases live there)
         android.os.Environment.getDataSystemDeDirectory(0).mkdirs();
         android.os.Environment.getDataSystemCeDirectory(0).mkdirs();

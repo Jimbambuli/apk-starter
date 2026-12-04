@@ -63,7 +63,6 @@ missing android.hardware.camera2.DngCreator: nativeClassInit nativeDestroy nativ
 missing android.hardware.camera2.impl.CameraExtensionJpegProcessor: compressJpegFromYUV420pNative
 
 [USB connections and MTP: no device is opened here (no permission is granted; the Flatpak has no device nodes), so nothing reaches them]
-missing android.hardware.usb.UsbDevice: native_get_device_id native_get_device_name
 missing android.hardware.usb.UsbDeviceConnection: native_bulk_request native_claim_interface native_close native_control_request native_get_desc native_get_fd native_get_serial native_open native_release_interface native_request_wait native_reset_device native_set_configuration native_set_interface
 missing android.hardware.usb.UsbRequest: native_cancel native_close native_dequeue_array native_dequeue_direct native_init native_queue native_queue_array native_queue_direct
 missing android.mtp.MtpDatabase: native_finalize native_setup
