@@ -27,7 +27,7 @@ final class WifiHost {
             NM_DEVICE_STATE_ACTIVATED = 100;
 
     volatile Dbus bus;        // while apps use Wi-Fi (probe.Wifi)
-    volatile String device;   // null: none
+    volatile String device, iface;   // null: none; its interface
     Events events;
 
     void start(Events e) {
@@ -55,10 +55,16 @@ final class WifiHost {
         Dbus bus = this.bus;
         if (bus == null) return;
         try {
+            // the primary client mode (ActiveModeWarden): the connected Wi-Fi device, else the first
             for (Object d : (List<?>) bus.call(NM, NMP, NM, "GetDevices", "")[0])
-                if (num(bus.get(NM, (String) d, DEV, "DeviceType")) == 2) { found = (String) d; break; }   // NM_DEVICE_TYPE_WIFI
+                if (num(bus.get(NM, (String) d, DEV, "DeviceType")) == 2   // NM_DEVICE_TYPE_WIFI
+                        && (found == null || num(bus.get(NM, (String) d, DEV, "State")) == NM_DEVICE_STATE_ACTIVATED && num(bus.get(NM, found, DEV, "State")) != NM_DEVICE_STATE_ACTIVATED))
+                    found = (String) d;
         } catch (Dbus.Error e) { }
         boolean changed = !java.util.Objects.equals(found, device);
+        String i = null;
+        try { if (found != null) i = (String) bus.get(NM, found, DEV, "Interface"); } catch (Dbus.Error e) { }
+        iface = i;
         device = found;
         if (changed) { D.log("broker: wifi: device " + found); events.changed(); }
     }
@@ -109,7 +115,12 @@ final class WifiHost {
     }
 
     /** The connection as ClientModeImpl's WifiInfo, before the redactions for a caller. */
-    WifiInfo connectionInfo() {
+    WifiInfo connectionInfo() { return connectionInfo(iface); }
+    /** That of the Wi-Fi device of an interface (each Wi-Fi network has its own, as a second client mode on a device). */
+    WifiInfo connectionInfo(String ifc) {
+        String device = this.device;
+        if (ifc != null && !ifc.equals(iface) && bus != null)
+            try { device = (String) bus.call(NM, NMP, NM, "GetDeviceByIpIface", "s", ifc)[0]; } catch (Dbus.Error e) { }
         WifiInfo info = new WifiInfo();
         Map<String, Object> dev = all(device, DEV), w = all(device, WIFI);
         if (w.get("HwAddress") != null) info.setMacAddress(((String) w.get("HwAddress")).toLowerCase(Locale.ROOT));
@@ -128,7 +139,7 @@ final class WifiHost {
         info.setCurrentSecurityType(securityType(ap));
         if (state >= NM_DEVICE_STATE_IP_CONFIG) {
             info.setNetworkId(0);   // the one network known here is the active connection
-            HostNetwork.State s = Connectivity.service().host();
+            HostNetwork.State s = ifc == null ? null : Connectivity.service().state(ifc);
             if (s != null && "wifi".equals(s.transport)) {
                 info.setMeteredHint(s.metered);
                 for (String[] a : s.addrs) if (a[0].indexOf(':') < 0)

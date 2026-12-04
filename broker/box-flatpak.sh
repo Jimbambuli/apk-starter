@@ -62,7 +62,7 @@ case $role in
     # what every app reads, under one path (ro: the idmaps, the boot image)
     mkdir -p $R/ro/resource-cache; [ -L $R/broker/resource-cache ] || [ ! -d $R/broker/resource-cache ] || find $R/broker/resource-cache -xdev -depth -delete
     ln -sfn $R/ro/resource-cache $R/broker/resource-cache
-    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $R/broker/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA
+    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $R/broker/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA WEGC_NET=$R/net   # WEGC_NET: the networks for its netd client (libwegc_netd)
     ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $STORE /storage/emulated/0; link_xdg   # the desktop's folders (box.sh)
     args=(broker /data/app $R/sock); export LD_PRELOAD=$B/libwegcprio.so   # thread priority of its own threads (jni/prio.c)
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
@@ -109,6 +109,8 @@ case $role in
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)
       [ -n "$WEGC_APP_PULSE" ] && fs+=(--sandbox-expose-path=$WEGC_APP_PULSE); unset WEGC_PULSE   # not share-sound: the server's own socket knows no permissions
       [ "$WEGC_APP_NET" = 1 ] || [ "$WEGC_JDWP" = "$pkg" ] || fs+=(--no-network)
+      # the host's networks for the netd client (libwegc_netd: a socket or process on one network), as the broker lists them
+      [ "$WEGC_APP_NET" = 1 ] && mkdir -p $R/net && fs+=(--sandbox-expose-path-ro=$R/net "--env=WEGC_NET=$R/net")
       spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock "${fs[@]}"
     fi
     mkdir -p /run/wegc /storage/emulated; ln -sfn $DX/$KEY $BI; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
