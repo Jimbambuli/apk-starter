@@ -18,6 +18,9 @@ run() {   # run NAME ABI ("": the kernel's)
     cp -aL $T/broker $t/ ; rm $t/broker/libwegc_app.so; cp $T/broker/test/libwegc_app.so $t/broker/
     export WEGC_TEST_LANDLOCK_ABI=$2
   fi
+  # an accent color of the desktop (a fake Settings portal): the broker writes Dynamic Color's overlays and idmaps to /data/resource-cache
+  printf '%s\n' "org.freedesktop.appearance accent-color (ddd) 1.0 0.5 0.0" > $O/look-$1.ctl
+  WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/look-$1.ctl python3 -I $T/broker/portalfake.py $O/none-$1" \
   WEGC_EXTRA="$T/broker/prov.apk org.wegc.prov 10124" bash $T/broker/gui.sh $t $o $T/broker/isotest.apk org.wegc.isotest 10170 "" "waitlog:ISO done" wait:1 > $o.txt 2>&1
   grep -a '^ISO ' $o/app.log > $o-iso.txt
   local bad= l n may=$MAY abi=$2; [ $1 = kernel ] && cat $o/isolated-* | grep -q 'without Landlock' && abi=0
@@ -25,8 +28,9 @@ run() {   # run NAME ABI ("": the kernel's)
   for l in $(sed -n 's/^ISO try \(.*\)=OPEN$/\1/p' $o-iso.txt); do n=; for e in $may; do [[ $l =~ ^$e$ ]] && n=1; done; [ -n "$n" ] || bad="$bad $l"; done
   chk "$1: no way out but the known ones${bad:+, open:$bad}" "[ -z '$bad' ] && grep -q 'ISO done' $o-iso.txt && ! grep -q FAILED $o-iso.txt"
   chk "$1: what it needs works" "grep -q 'need-apk-read=true' $o-iso.txt && grep -q 'need-memfd=true need-pair=true need-kill-own=true' $o-iso.txt && grep -q 'need-codecs=true' $o-iso.txt"
+  chk "$1: the idmaps of /data/resource-cache are readable, as for every app on a device (the accent color's: 3 overlays, 3 idmaps)" "grep -qE 'need-rescache-read=([1-9][0-9]*) of \\1 ' $o-iso.txt && grep -q 'need-rescache-read=6 ' $o-iso.txt"
   chk "$1: the app's file is as it was" "grep -q 'ISO secret 6 dir .secret.' $o-iso.txt"
-  chk "$1: its descriptors" "grep -q 'ISO try fds' $o-iso.txt && ! sed -n 's/^ISO try fds //p' $o-iso.txt | tr ' ' '\n' | grep -vE '^$|^.deleted.$|->.*(\.99[0-9]{3}\.log|/iso/99[0-9]{3}\.sock|\.jar|(/data/app|/view/org.wegc.isotest/app)/org.wegc.isotest/base.apk|framework-res.apk)$' | grep -q ."
+  chk "$1: its descriptors" "grep -q 'ISO try fds' $o-iso.txt && ! sed -n 's/^ISO try fds //p' $o-iso.txt | tr ' ' '\n' | grep -vE '^$|^.deleted.$|->.*(\.99[0-9]{3}\.log|/iso/99[0-9]{3}\.sock|\.jar|(/data/app|/view/org.wegc.isotest/app)/org.wegc.isotest/base.apk|framework-res.apk|/data/resource-cache/[^/]*@idmap)$' | grep -q ."
   chk "$1: own uids, answers as itself" "grep -qE 'ISO .Iso:a answered from uid 99[0-9]{3} ' $o-iso.txt && grep -qE 'ISO .Iso:b answered from uid 99[0-9]{3} ' $o-iso.txt && [ \$(grep -oE 'answered from uid 99[0-9]{3}' $o-iso.txt | sort -u | wc -l) = 3 ]"
   chk "$1: two instances (bindIsolatedService)" "grep -q 'instances two processes' $o-iso.txt"
   chk "$1: useAppZygote preloaded" "grep -qE 'ISO .IsoZ answered .* preload org.wegc.isotest uid 99' $o-iso.txt"

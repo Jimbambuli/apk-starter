@@ -286,7 +286,8 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait,
     char apk[300], lib[300];
     snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
     (*env)->ReleaseStringUTFChars(env, codePkg, cp);
-    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
+    // /data/resource-cache: the idmaps and fabricated overlays every app's resources load (on a device readable for all apps)
+    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", "/data/resource-cache", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
                         getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
     if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], NULL) != 0) die("landlock");
     return 0;
