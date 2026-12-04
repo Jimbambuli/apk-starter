@@ -38,6 +38,7 @@ if [ "$3" != in ]; then
   ok 'SYS multinet process none peer 192.0.2.10$' "unbound process: the default network again"
   ok 'SYS multinet request wifi true peer 198.51.100.20$' "requestNetwork Wi-Fi without INTERNET beside the default network"
   ok 'SYS multinet nsd all \[wegc-far@101\] resolved \[/198.51.100.1\]:7000 ethernet \[\] wifi \[wegc-far@101\]' "NsdManager: a device in the Wi-Fi network, found on all networks and on that one"
+  ok 'SYS multinet testnet denied .*MANAGE_TEST_NETWORKS' "TestNetworkManager: refused to an app (SecurityException)"
   grep FAIL $O/summary.txt
   exit $r
 fi
