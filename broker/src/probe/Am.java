@@ -1483,6 +1483,8 @@ final class Am {
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source, Start[] started, String activation) {
         long t0 = System.nanoTime();
+        // SystemUI's MediaProjectionPermissionActivity: the desktop's screen cast dialog (ScreenCapture)
+        if (ScreenCapture.consent(uid, callingPackage, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
         if (ri == null) return ActivityManager.START_INTENT_NOT_RESOLVED;
@@ -1752,16 +1754,19 @@ final class Am {
         /** ActivityRecord.sendResult of a finishing activity started for a result: ActivityResultItem to the activity
          *  that asked (ActivityThread pauses, delivers onActivityResult, resumes it), if it still exists. */
         static void sendResult(Start s, int code, Intent data) {
-            if (s.resultTo == null) return;
-            Start to = TOKENS.get(s.resultTo);
+            if (s.resultTo != null) sendResult(s.resultTo, s.resultWho, s.requestCode, s.uid, s.ai.name, code, data);
+        }
+        /** the result of from (uid) to the activity resultTo */
+        static void sendResult(IBinder resultTo, String resultWho, int requestCode, int uid, String from, int code, Intent data) {
+            Start to = TOKENS.get(resultTo);
             IApplicationThread t = to == null ? null : PROCS.get(to.proc);
             if (t == null) return;
             ClientTransaction ct = new ClientTransaction(t);
             java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
-            UriGrants.grantFromIntent(s.uid, data, to.uid, to.pkg.name);   // ActivityRecord.sendResult: the result's Uri grants
-            r.add(new android.app.ResultInfo(s.resultWho, s.requestCode, code, data));
-            ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(s.resultTo, r));
-            try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + s.ai.name + " to " + to.ai.name + " (request " + s.requestCode + ")"); }
+            UriGrants.grantFromIntent(uid, data, to.uid, to.pkg.name);   // ActivityRecord.sendResult: the result's Uri grants
+            r.add(new android.app.ResultInfo(resultWho, requestCode, code, data));
+            ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(resultTo, r));
+            try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + from + " to " + to.ai.name + " (request " + requestCode + ")"); }
             catch (RemoteException e) { D.log("broker: result not delivered: " + e); }
         }
         public boolean finishActivity(IBinder token, int code, Intent data, int finishTask) {

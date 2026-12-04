@@ -133,6 +133,9 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-camera   # Camera2 preview/JPEG/MediaRecorder from a private PipeWire test camera, CAMERA denied
   if bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-cast     # MediaProjection: consent through a real xdg-desktop-portal, the ScreenCast stream in a virtual display
+  if bash $TREE/broker/cast.sh $TREE $O > $O.txt 2>&1; then echo "cast     ok $(( $(date +%s)-T0 )) s ($O)"
+  else echo "cast     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-texture  # TextureView/SurfaceTexture with every producer and consumer, encoder input, leaks
   if bash $TREE/broker/texture.sh $TREE $O > $O.txt 2>&1; then echo "texture  ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "texture  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
