@@ -27,6 +27,7 @@ extern int register_android_media_MediaMetadataRetriever(JNIEnv* env);
 extern int register_android_media_MediaMuxer(JNIEnv* env);
 extern int register_android_media_MediaProfiles(JNIEnv* env);
 extern int register_android_media_MediaRecorder(JNIEnv* env);
+extern int register_android_media_ToneGenerator(JNIEnv* env);
 
 namespace android {
 
@@ -128,5 +129,6 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     android::wegcRecorderCamera(env);
     register_android_media_MediaMetadataRetriever(env);
     register_android_media_MediaHTTPConnection(env);
+    register_android_media_ToneGenerator(env);   // of libandroid_runtime on a device, on AudioTrack.cpp here
     return JNI_VERSION_1_6;
 }
