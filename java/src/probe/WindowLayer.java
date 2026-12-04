@@ -205,6 +205,30 @@ final class WindowLayer {
         outRotation = (4 - (o[4] & 3)) & 3;
     }
 
+    /** The frame rate override of this uid (the broker's, from the game service), 0: none. Applies when it divides the
+     *  display's rate (RefreshRateSelector::getFrameRateDivisor, DisplayManagerService.getDisplayInfoForFrameRateOverride):
+     *  the vsyncs of the process are every nth, Display.getRefreshRate is the override. */
+    static float rateOverride;
+    static int divisor = 1;
+    static void frameRateOverride(float hz) {
+        rateOverride = hz;
+        applyDivisor();
+    }
+    private static void applyDivisor() {
+        int n = 1;
+        if (rateOverride > 0) {
+            float p = outHz / rateOverride;
+            if (Math.abs(p - Math.round(p)) <= 0.0009f && Math.round(p) > 1) n = Math.round(p);
+        }
+        if (n == divisor) return;
+        divisor = n;
+        A3.log("WIN frame rate override " + rateOverride + " Hz on " + outHz + " Hz: every " + n + ". vsync");
+        Win.nFrameRateDivisor(n);
+        for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)   // DisplayManagerService.sendDisplayEventFrameRateOverrideLocked
+            try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_REFRESH_RATE_CHANGED); }
+            catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
+    }
+
     static final java.util.List<android.hardware.display.IDisplayManagerCallback> displayCallbacks = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** wl_output changed (the desktop turned or resized it): DisplayManagerService.handleLogicalDisplayChangedLocked. */
     static void outputChanged() {
@@ -215,6 +239,7 @@ final class WindowLayer {
         for (android.hardware.display.IDisplayManagerCallback c : displayCallbacks)
             try { c.onDisplayEvent(0, android.hardware.display.DisplayManagerGlobal.EVENT_DISPLAY_BASIC_CHANGED); }
             catch (android.os.RemoteException e) { displayCallbacks.remove(c); }
+        if (hz != outHz) applyDivisor();
         if (r != outRotation) for (android.view.IRotationWatcher rw : A3.rotationWatchers)
             try { rw.onRotationChanged(outRotation); } catch (android.os.RemoteException e) { A3.rotationWatchers.remove(rw); }
     }
