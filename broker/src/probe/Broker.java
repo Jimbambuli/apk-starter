@@ -540,11 +540,7 @@ final class Broker {
         LAZY.put("platform_compat", Services.Compat::new);
         LAZY.put("wegc.thread_priority", Priority::new);   // raising a thread priority of an app (jni/wegcprio.c)
         LAZY.put("media.camera", Camera.Service::new);
-        LAZY.put("media_projection", () -> SystemServices.start(() -> {   // MediaProjectionManagerService takes WM's part when it is made
-            if (com.android.server.LocalServices.getService(com.android.server.wm.WindowManagerInternal.class) == null)
-                com.android.server.LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, new com.android.server.wm.WegcContentRecording());
-            return new com.android.server.media.projection.MediaProjectionManagerService(context);
-        }, "media_projection"));
+        LAZY.put("media_projection", () -> ScreenCapture.service(context));   // its consent is the desktop's ScreenCast dialog
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
         LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
@@ -607,6 +603,7 @@ final class Broker {
         Autostart.start();
         Pm.collectGarbage();
         Life.changed();
-        while (true) Thread.sleep(Long.MAX_VALUE);
+        android.os.Looper.loop();   // the main thread's looper, as SystemServer.run ends (services post to it: MediaProjectionManagerService's callbacks)
+        throw new IllegalStateException("main looper ended");
     }
 }
