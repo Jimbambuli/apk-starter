@@ -267,6 +267,9 @@ final class Broker {
             return l;
         }
         public boolean addAllowlistedRestrictedPermission(String pkg, String p, int flags, int userId) { return getAllowlistedRestrictedPermissions(pkg, flags, userId).contains(p); }
+        /** The role controller takes the SMS app's restricted permissions off the system allowlist when another app becomes
+         *  the default (Permissions.revokeAsUser): the installer's allowlist above still has them, nothing changes. */
+        public boolean removeAllowlistedRestrictedPermission(String pkg, String p, int flags, int userId) { return false; }
         public boolean shouldShowRequestPermissionRationale(String pkg, String p, int deviceId, int userId) { return rt.shouldShowRationale(pkg, p, userId); }
         public void addOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.addListener(l); }
         public void removeOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.removeListener(l); }
