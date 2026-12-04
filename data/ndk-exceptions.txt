@@ -3,12 +3,6 @@
 # Found, but stand-ins that only answer "no" (native/wvndk.c; not gaps, so not below):
 # AMediaDrm and AMediaCrypto (no DRM; aosp/vendor/weg-c/media/NoDrm.cpp), AStorageManager's OBB mounts (no vold).
 
-[libaaudio is our own on the desktop's sound server]
-missing aaudio: AAudioStreamBuilder_setPartialDataCallback AAudioStream_flushFromFrame AAudioStream_getPlaybackParameters AAudioStream_setPlaybackParameters
-
-[not in the Vulkan loader of the desktop]
-missing vulkan: vkGetImageSubresourceLayout2EXT
-
 [bionic's resolver internals (BIND's res_*, dn_*, p_*, b64_* on its own res_state): glibc keeps them in libresolv with its own res_state, not for bionic code; no app of the corpus (154 apps) uses them. The ns_* parser is there (native/bionic_c.c)]
 missing c: __b64_ntop __b64_pton __dn_comp __dn_count_labels __dn_skipname __fp_nquery __fp_query __hostalias __loc_aton __loc_ntoa __p_cdname __p_cdnname __p_class __p_class_syms __p_fqname __p_fqnname __p_option __p_query __p_rcode __p_secstodate __p_time __p_type __p_type_syms __putlong __putshort __res_close __res_dnok __res_hnok __res_hostalias __res_isourserver __res_mailok __res_nameinquery __res_nmkquery __res_nquery __res_nquerydomain __res_nsearch __res_nsend __res_ownok __res_queriesmatch __res_querydomain __res_send __res_send_setqhook __res_send_setrhook __sym_ntop __sym_ntos __sym_ston _getlong _getshort _resolv_delete_cache_for_net _resolv_flush_cache_for_net _resolv_set_nameservers_for_net
 

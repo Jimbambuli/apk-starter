@@ -35,6 +35,10 @@ if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   if [ -z "$WEGC_PULSE" ]; then p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native; [ -S "$p" ] && export WEGC_PULSE=$p; fi
   case $role in am-in|zygote-in|bootimage-in|dexopt-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
 fi
+# Vulkan with the texture formats of Android's levels (CTS VulkanFeaturesTest: ETC2 for vulkan.level 0, ASTC LDR for 1):
+# Mesa's own emulation where the GPU has none (driconf vk_require_etc2/_astc; other drivers ignore them), for the broker's
+# features (HostHardware) and the apps alike
+export vk_require_etc2=${vk_require_etc2:-true} vk_require_astc=${vk_require_astc:-true}
 # ART at one path in every role and installation (a boot image, and the code compiled against it, hold the boot class path's
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
 A=/apex/com.android.art S=$WEGC_S B=$WEGC_B R=$WEGC_RUN

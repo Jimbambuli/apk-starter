@@ -79,6 +79,8 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
   # the app header in the desktop's style (W2b): icons of its icon theme (librsvg), its font's file (fontconfig), opened on use
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_look.so $R/broker/jni/look.c -ldl
+  # system features from the desktop's Vulkan devices and Wayland seats (HostHardware), opened at the broker's start
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -I$X/external/vulkan-headers/include -o $OUT/libwegc_hosthw.so $R/broker/jni/hosthw.c -ldl
   # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
   # codec layer of app processes (FFmpeg, VA-API) under AOSP's media stack (libwegc_stagefright); picture of MediaPlayer to
@@ -93,8 +95,8 @@ build() {
   cc -O2 -Wall -rdynamic $(pkg-config --cflags libavcodec libavutil libva) -o $OUT/wegc-vaenc $R/broker/jni/vaenc_main.c $(pkg-config --libs libavcodec libavutil libva) -ldl
   # AAudio (NDK libaaudio) on the same streams; aaudio_test: test tool of sys.sh
   local AI=$X/frameworks/av/media/libaaudio/include
-  cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
-    -l:libpulse.so.0 -ldl -lpthread
+  cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -I$X/external/sonic -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
+    $X/external/sonic/sonic.c -l:libpulse.so.0 -ldl -lpthread -lm
   cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/broker/jni/aaudio_test.c -ldl -lm
   # OpenSL ES (libOpenSLES.so for native code of apps; SDL takes the PulseAudio socket); sles_test: test tool of sys.sh
   local SB=$BUILD/opensles-$ARCH
