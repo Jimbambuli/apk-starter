@@ -295,7 +295,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             k.installer = installer; k.firstInstall = old != null ? old.firstInstall : now; k.lastUpdate = now;
             k.abi = params.abiOverride;
             if (was != null) k.runtime = was.runtime;
-            if (old != null) { k.priv = old.priv; k.started = old.started; }
+            if (old != null) { k.priv = old.priv; k.started = old.started; k.category = old.category; }
             try {
                 pm.scan(k, true);
                 if (k.noAbi) throw new PackageManagerException(PackageManager.INSTALL_FAILED_NO_MATCHING_ABIS,
