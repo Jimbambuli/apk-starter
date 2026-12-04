@@ -36,6 +36,7 @@ public final class Win {
     static native void nSubPos(int id, int parentId, int x, int y);
     static native void nSubPosNext(int id, int x, int y);   // the position with the parent's next commit
     static native void nSubBelow(int id, int siblingId, int parentId);
+    static native void nSubAbove(int id, int siblingId, int parentId);
     static native void nCursor(int shape);      // the pointer over our windows: cursor-shape-v1's shape, 0: none
     static native void nNoInput(int id);        // empty input region: pointer input goes to the surface below
     static native void nInsets(int id, int left, int top, int right, int bottom, int scale120);   // the part of its surface outside its frame (px)

@@ -45,6 +45,9 @@ public final class D {
             own.put("ro.build.version.sdk", sdk);
             for (String p : new String[] {"ro.build.version.release", "ro.build.version.release_or_codename"}) own.put(p, AppConfig.release(Integer.parseInt(sdk)));
         }
+        // what the tree is built from (bau: data/build.prop, "KEY=VALUE ..." through apk-starter)
+        String built = System.getenv("WEGC_BUILD_PROPS");
+        if (built != null) for (String kv : built.trim().split("\\s+")) { int e = kv.indexOf('='); if (kv.startsWith("ro.wegc.build.") && e > 0) own.put(kv.substring(0, e), kv.substring(e + 1)); }
         java.util.Map<String, String> bp = new java.util.HashMap<>();
         try {
             for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {

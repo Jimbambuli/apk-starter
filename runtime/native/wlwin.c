@@ -1183,6 +1183,14 @@ static void nSubBelow(JNIEnv *env, jclass c, jint id, jint siblingId, jint paren
     wl_surface_commit(p->s);
     wl_display_flush(dpy);
 }
+// our header and navigation bar over an activity window placed after them (WMShell's caption lies over all windows of the task)
+static void nSubAbove(JNIEnv *env, jclass c, jint id, jint siblingId, jint parentId) {
+    (void)env; (void)c; struct win *w = find_win(id), *s = find_win(siblingId), *p = find_win(parentId);
+    if (!w || !w->sub || !s || !s->sub || !p) return;
+    wl_subsurface_place_above(w->sub, s->s);
+    wl_surface_commit(p->s);
+    wl_display_flush(dpy);
+}
 // a surface that takes no pointer input (not-touchable window: toast); applied with its next commit
 static void nCursor(JNIEnv *env, jclass c, jint shape) {
     (void)env; (void)c;
@@ -1576,6 +1584,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nToplevel", "(ILjava/lang/String;Ljava/lang/String;II)I", (void *)nToplevel},
         {"nExport", "(I)Ljava/lang/String;", (void *)nExport},
         {"nSubBelow", "(III)V", (void *)nSubBelow},
+        {"nSubAbove", "(III)V", (void *)nSubAbove},
         {"nNoInput", "(I)V", (void *)nNoInput},
         {"nInsets", "(IIIIII)V", (void *)nInsets},
         {"nFrame", "(I[I)V", (void *)nFrame},

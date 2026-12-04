@@ -41,7 +41,7 @@ final class Autostart {
         ((Jobs) Broker.SERVICES.get("jobscheduler")).packages(p);
         for (String n : p) {
             Pm.Pkg k = Broker.pm.byName.get(n);
-            if (k != null && k.started && k.granted.contains(android.Manifest.permission.RECEIVE_BOOT_COMPLETED)
+            if (k != null && !k.priv && k.started && k.granted.contains(android.Manifest.permission.RECEIVE_BOOT_COMPLETED)   // not for the system image's apps (Jobs.holds)
                     && !Broker.pm.queryReceivers(new Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(n), null, 0, 0).isEmpty()) return true;
         }
         return false;

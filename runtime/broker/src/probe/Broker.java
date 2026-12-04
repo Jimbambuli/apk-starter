@@ -267,6 +267,9 @@ final class Broker {
             return l;
         }
         public boolean addAllowlistedRestrictedPermission(String pkg, String p, int flags, int userId) { return getAllowlistedRestrictedPermissions(pkg, flags, userId).contains(p); }
+        /** The role controller takes the SMS app's restricted permissions off the system allowlist when another app becomes
+         *  the default (Permissions.revokeAsUser): the installer's allowlist above still has them, nothing changes. */
+        public boolean removeAllowlistedRestrictedPermission(String pkg, String p, int flags, int userId) { return false; }
         public boolean shouldShowRequestPermissionRationale(String pkg, String p, int deviceId, int userId) { return rt.shouldShowRationale(pkg, p, userId); }
         public void addOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.addListener(l); }
         public void removeOnPermissionsChangeListener(android.permission.IOnPermissionsChangeListener l) { rt.removeListener(l); }
@@ -628,7 +631,12 @@ final class Broker {
         for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
         LAZY.put("telecom", Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
-        LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+        LAZY.put("location", () -> {   // LocalServices for ServiceWatcher; published before the wait for the providers' apps
+            IBinder b = SystemServices.binder(() -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+            SERVICES.put("location", b);
+            WegcLocation.awaitAppProviders();
+            return b;
+        });
         // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
         LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), PMI));
         LAZY.put("launcherapps", Launcher::new);

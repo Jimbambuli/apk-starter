@@ -138,7 +138,7 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                block(0xff339966, "glass", () -> start(Glass.class)), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0)), text());
+                row(block(0xff339966, "glass", () -> start(Glass.class)), block(0xffcc9900, "coords", () -> start(Coords.class))), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0)), text());
         root.setOnTouchListener((v, e) -> pen(e)); root.setOnHoverListener((v, e) -> pen(e));   // a stylus beside the blocks (W15)
         setContentView(root);
     }

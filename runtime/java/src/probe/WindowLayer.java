@@ -90,6 +90,7 @@ final class WindowLayer {
         final int id; IBinder token; Wnd root;
         Task host;                // an activity over another in its Android task: the task whose toplevel its windows are layers of; null: its own
         Task top() { return host != null ? host : this; }
+        boolean through;          // in the host's toplevel: translucent or floating (theme or setTranslucent), the one below shows
         int topId() { Task t = top(); return t.root != null ? t.root.id : t.keptId; }   // the toplevel, 0: none yet
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
@@ -348,7 +349,7 @@ final class WindowLayer {
             }
             k.root = w; w.task = k; w.role = TOPLEVEL;
             if (k.host == null && kept == null) k.host = hostOf(k);
-            if (k.host != null) { w.role = LAYER; if (kept != null) kept.keptId = 0; follow(k); }
+            if (k.host != null) { w.role = LAYER; k.through = translucentOrFloating(k); if (kept != null) kept.keptId = 0; follow(k); }
             if (k.token != null) top = k;   // a new activity task is on top
             for (Wnd l : k.stack) l.parent = w;   // layers added before the activity window
         }
@@ -563,11 +564,28 @@ final class WindowLayer {
     static InsetsState insets(Task t, Wnd w) {
         InsetsState s = new InsetsState();
         s.setDisplayFrame(new Rect(0, 0, t.pw(), t.ph()));
-        // the header lies over the activity window only; a dialog's frame does not meet it (InsetsState.calculateInsets
-        // intersects each source with the window frame), so only the toplevel gets the caption
-        if (t.top().ownCaption && w.role == TOPLEVEL) Caption.insets(t.top(), s);
-        if (t.top().ownNav && w.role == TOPLEVEL) NavBar.insets(t.top(), s);
+        // the header lies over the task's activity windows that fill it: the toplevel's and those of opaque activities over it
+        // (layers in it); a dialog's or a floating or translucent activity's frame does not meet it (InsetsState.calculateInsets
+        // intersects each source with the window frame), so they keep their place without the caption
+        if (t.top().ownCaption && underBars(w)) Caption.insets(t.top(), s);
+        if (t.top().ownNav && underBars(w)) NavBar.insets(t.top(), s);
         return s;
+    }
+    /** IWindowManager.getWindowInsets for WindowManager.getCurrentWindowMetrics: the insets of the activity's task, as WMS's
+     *  InsetsPolicy.getInsetsForWindowMetrics gives an activity token the sources of its task (our header, navigation bar). */
+    static void metricsInsets(IBinder token, InsetsState out) {
+        Task t = token != null ? taskByToken.get(token) : null;
+        if (t == null || out == null) return;
+        InsetsState s = new InsetsState();
+        s.setDisplayFrame(new Rect(0, 0, t.pw(), t.ph()));
+        if (t.top().ownCaption) Caption.insets(t.top(), s);
+        if (t.top().ownNav) NavBar.insets(t.top(), s);
+        out.set(s, true);
+    }
+    /** An activity window that fills the task: under its header and navigation bar (WMShell: the caption is an insets source
+     *  of the task, its surface over all of the task's windows). */
+    static boolean underBars(Wnd w) {
+        return w.role == TOPLEVEL || (w == w.task.root && w.task.host != null && !w.task.through);
     }
 
     /** The task's override configuration, as WMS gives a freeform task: bounds, screen size in dp, density. */
@@ -676,6 +694,11 @@ final class WindowLayer {
                     Win.nSubBelow(w.id, n.dimId != 0 ? n.dimId : n.id, top);
                     if (w.dimId != 0) Win.nSubBelow(w.dimId, w.id, top);
                     break;
+                }
+                if (underBars(w)) {   // an opaque activity over the toplevel's: the header and navigation bar stay over it
+                    Task h = t.top();
+                    if (h.caption != null && h.caption.created) Win.nSubAbove(h.caption.id, w.id, top);
+                    if (h.nav != null && h.nav.created) Win.nSubAbove(h.nav.id, w.id, top);
                 }
                 if ((w.attrs.flags & LayoutParams.FLAG_NOT_TOUCHABLE) != 0) Win.nNoInput(w.id);   // touches pass through (toast)
                 A3.log("WIN " + w.name() + " as wl_subsurface at " + x + "," + y + (in.left > 0 ? " insets " + in.left : "") + (modal ? ", modal layer " + w.dimId : ""));
@@ -788,6 +811,7 @@ final class WindowLayer {
             if (w.task.token != null) taskByToken.remove(w.task.token);
             if (top == w.task) top = w.task.host;
             rehost(w.task);
+            if (w.task.host != null) topIcon(w.task.host);   // a guest went: the icon of the one below it again
         }
         if (w.created && !(keep && w.role == TOPLEVEL)) Win.nDestroy(w.id);
         if (focused == w) focused = null;
@@ -988,6 +1012,7 @@ final class WindowLayer {
         Task t = taskByToken.get(activity);
         if (t == null) return;
         A3.log("WIN task " + t.id + (through ? " translucent" : " opaque") + " (setTranslucent)" + (t.host != null ? " in the toplevel " + t.topId() + " of the activity below" : ""));
+        if (t.host != null) t.through = through;
         if (!through || t.host != null || t.root == null || !t.root.created || t.root.role != TOPLEVEL || !guests(t).isEmpty()) return;
         Task b;
         try { b = taskByToken.get(below(t.token)); }
@@ -1005,7 +1030,7 @@ final class WindowLayer {
         if (t.caption != null) { t.caption.remove(); t.caption = null; }
         if (t.nav != null) { t.nav.remove(); t.nav = null; }
         t.ownCaption = t.ownNav = false;
-        t.host = b.top();
+        t.host = b.top(); t.through = true;
         t.root.role = LAYER;
         if (top == t) top = t.host;
         A3.log("WIN " + t.root.id + " now a layer in the toplevel " + t.topId() + " of the activity below");
@@ -1018,8 +1043,13 @@ final class WindowLayer {
     /** Activity.setTaskDescription through the broker (BrokerWindows ICON): the icon of the activity's toplevel again. */
     static void taskDescription(IBinder activity) {
         Task t = taskByToken.get(activity);
-        if (t != null && t.root != null && t.root.created && t.root.role == TOPLEVEL) icon(t.root);
+        if (t != null) topIcon(t.top());
         if (t != null && t.caption != null) t.caption.colors();
+    }
+
+    /** The icon of the toplevel of task h again (its activity or a guest over it named one). */
+    static void topIcon(Task h) {
+        if (h.root != null && h.root.created && h.root.role == TOPLEVEL) icon(h.root);
     }
 
     private static Field taskDescription;
@@ -1036,6 +1066,7 @@ final class WindowLayer {
      * The toplevel's icon (xdg-toplevel-icon), as Android shows a task: the icon of the activity's TaskDescription
      * (Activity.setTaskDescription), else the activity's icon (PackageManager.getActivityIcon: the activity's, else the
      * application's), drawn square at the size the desktop prefers (none named: 256 px, as the desktop entries).
+     * An activity over it in its Android task (a guest in this toplevel) with such an icon gives it (the topmost one).
      * Without the protocol the desktop finds the icon by the app_id or not at all (A7).
      */
     static void icon(Wnd w) {
@@ -1047,6 +1078,13 @@ final class WindowLayer {
         try {
             if (taskDescription == null) { taskDescription = android.app.Activity.class.getDeclaredField("mTaskDescription"); taskDescription.setAccessible(true); }
             android.app.ActivityManager.TaskDescription td = (android.app.ActivityManager.TaskDescription) taskDescription.get(a);
+            // as Task.setTaskDescriptionFromActivityAboveRoot: the icon of the topmost activity in the task that names one
+            ArrayList<Task> gs = guests(w.task);
+            for (int i = gs.size() - 1; i >= 0; i--) {
+                android.app.Activity g = gs.get(i).token == null ? null : android.app.ActivityThread.currentActivityThread().getActivity(gs.get(i).token);
+                android.app.ActivityManager.TaskDescription gt = g == null ? null : (android.app.ActivityManager.TaskDescription) taskDescription.get(g);
+                if (gt != null && (gt.getInMemoryIcon() != null || gt.getIconResource() != 0)) { a = g; td = gt; break; }
+            }
             android.graphics.drawable.Drawable d = null;
             String from = "activity";
             if (td != null && td.getInMemoryIcon() != null) { d = new android.graphics.drawable.BitmapDrawable(a.getResources(), td.getInMemoryIcon()); from = "task description"; }
