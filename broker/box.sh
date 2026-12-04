@@ -145,7 +145,10 @@ if [ -n "$WEGC_BIO" ]; then
     NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share
          --setenv BIONIC_LD_LIBRARY_PATH /system/lib64:/data/app-lib/$WV/x86_64:/system/apex/com.android.tethering/lib64 --setenv LINKER_DIE_AT_RUNTIME 1 --setenv WEGC_BIONIC 1)
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
+    GLD=$WEGC_N/lib:   # java.library.path: libwvndk (probe.D) also without a desktop (a process started headless)
   fi
+  # the broker's sandbox has them too, else its zygotes' --ro-bind-try finds nothing without a desktop (no gui binds)
+  [ "$role" = broker ] && [ -n "$WEGC_N" ] && NB+=(--ro-bind-try $WEGC_N $WEGC_N)
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
