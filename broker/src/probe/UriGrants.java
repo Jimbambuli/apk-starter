@@ -67,17 +67,30 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
     }
 
     /** Whether uid may use uri of provider pi itself (owner, provider permission, or a grant): may it pass it on. */
-    static boolean hasAccess(ProviderInfo pi, Uri uri, int uid, int mode) { return holds(pi, uid, mode) || check(uri, uid, mode) == PackageManager.PERMISSION_GRANTED; }
-    /** checkHoldingPermissions: the owner, or the provider's read/write permission (not a grant). */
-    static boolean holds(ProviderInfo pi, int uid, int mode) {
+    static boolean hasAccess(ProviderInfo pi, Uri uri, int uid, int mode) { return holds(pi, uri, uid, mode) || check(uri, uid, mode) == PackageManager.PERMISSION_GRANTED; }
+    /** UriGrantsManagerService.checkHoldingPermissionsInternalUnlocked: the owner, or the provider's read/write permission, or
+     *  the permission of a <path-permission> that matches uri (not a grant). A path permission the uid does not hold takes
+     *  away the provider's default access (without a provider permission). */
+    static boolean holds(ProviderInfo pi, Uri uri, int uid, int mode) {
         if (pi.applicationInfo.uid == uid) return true;
-        boolean ok = true;
-        if ((mode & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
-            ok = Am.checkComponentPermission(pi.readPermission, -1, uid, 0, pi.applicationInfo.uid, pi.exported) == PackageManager.PERMISSION_GRANTED;
-        if (ok && (mode & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0)
-            ok = Am.checkComponentPermission(pi.writePermission, -1, uid, 0, pi.applicationInfo.uid, pi.exported) == PackageManager.PERMISSION_GRANTED;
-        return ok;
+        if (!pi.exported) return false;
+        boolean readMet = (mode & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0, writeMet = (mode & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == 0;
+        boolean defaultRead = pi.readPermission == null, defaultWrite = pi.writePermission == null;
+        if (!readMet && pi.readPermission != null && granted(pi.readPermission, uid)) readMet = true;
+        if (!writeMet && pi.writePermission != null && granted(pi.writePermission, uid)) writeMet = true;
+        android.content.pm.PathPermission[] pps = pi.pathPermissions;
+        if (pps != null) {
+            String path = uri.getPath();
+            for (int i = pps.length - 1; i >= 0 && (!readMet || !writeMet); i--) {
+                android.content.pm.PathPermission pp = pps[i];
+                if (!pp.match(path)) continue;
+                if (!readMet && pp.getReadPermission() != null) { if (granted(pp.getReadPermission(), uid)) readMet = true; else defaultRead = false; }
+                if (!writeMet && pp.getWritePermission() != null) { if (granted(pp.getWritePermission(), uid)) writeMet = true; else defaultWrite = false; }
+            }
+        }
+        return (readMet || defaultRead) && (writeMet || defaultWrite);
     }
+    private static boolean granted(String p, int uid) { return Am.checkComponentPermission(p, -1, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED; }
 
     /** As UriGrantsManagerService.checkGrantUriPermissionFromIntent + grantUriPermissionUncheckedFromIntent: the data
      *  Uri and ClipData Uris of intent, from fromUid to the target package. Content Uris only; refused grants are logged. */
@@ -115,7 +128,7 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
         mode &= RW;
         ProviderInfo pi = Am.pm.resolveContentProvider(uri.getAuthority(), 0, 0);
         if (pi == null) { D.log("broker: revokeUriPermission: no provider for " + uri); return; }
-        boolean owner = holds(pi, callingUid, mode);
+        boolean owner = holds(pi, uri, callingUid, mode);
         List<String> base = uri.getPathSegments();
         synchronized (GRANTS) {
             boolean changed = false;

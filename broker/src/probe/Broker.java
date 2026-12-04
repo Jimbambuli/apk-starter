@@ -133,6 +133,8 @@ final class Broker {
         }
         public android.os.Service checkService2(String n) { return getService2(n); }
         public void addService(String n, IBinder b, boolean iso, int prio) {
+            java.util.Map<String, IBinder> published = SystemServices.PUBLISHED.get();   // a system service the broker starts (in-process)
+            if (published != null) { published.put(n, b); return; }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); return s.toArray(new String[0]); }
@@ -159,6 +161,30 @@ final class Broker {
                     || !k.p.requestedPermissions.contains(p))
                 return android.content.Context.PERMISSION_REQUEST_STATE_UNREQUESTABLE;
             return android.content.Context.PERMISSION_REQUEST_STATE_REQUESTABLE;
+        }
+        /** PermissionManagerService.AttributionSourceRegistry: the attribution sources an app registered for itself (ContextImpl
+         *  for a context with a next source), each with the chain before it that was registered too; isolated uids are not resolved */
+        private final WeakHashMap<IBinder, android.content.AttributionSource> attributions = new WeakHashMap<>();
+        public IBinder registerAttributionSource(android.content.AttributionSourceState state) {
+            IBinder token = new Binder();
+            android.content.AttributionSource source = new android.content.AttributionSource(state).withToken(token);
+            int callingUid = Binder.getCallingUid(), sourceUid = source.getUid();
+            if (sourceUid != callingUid && checkUidPermission(callingUid, android.Manifest.permission.UPDATE_APP_OPS_STATS, android.content.Context.DEVICE_ID_DEFAULT)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Cannot register attribution source for uid:" + sourceUid + " from uid:" + callingUid);
+            Pm.Pkg k = source.getPackageName() == null ? null : pm.byName.get(source.getPackageName());
+            if (k == null || k.uid != sourceUid) throw new SecurityException("Cannot register attribution source for package:" + source.getPackageName() + " from uid:" + callingUid);
+            android.content.AttributionSource next = source.getNext();
+            if (next != null && next.getNext() != null && !isRegistered(next)) throw new SecurityException("Cannot register forged attribution source:" + source);
+            synchronized (attributions) { attributions.put(token, source.withDefaultToken()); }
+            return token;
+        }
+        public boolean isRegisteredAttributionSource(android.content.AttributionSourceState state) { return isRegistered(new android.content.AttributionSource(state)); }
+        private boolean isRegistered(android.content.AttributionSource source) {
+            synchronized (attributions) {
+                android.content.AttributionSource cached = attributions.get(source.getToken());
+                return cached != null && cached.equalsExceptToken(source);
+            }
         }
         public int checkUidPermission(int uid, String p, int deviceId) {
             who("permissionmgr.checkUidPermission");
@@ -412,6 +438,7 @@ final class Broker {
         }
         /** one user without profiles: a user's profile group is itself */
         public int[] getProfileIds(int u, boolean enabledOnly) { return u == 0 ? new int[] {0} : new int[0]; }
+        public int[] getProfileIdsExcludingHidden(int u, boolean enabledOnly) { return getProfileIds(u, enabledOnly); }   // no hidden profiles
         public java.util.List<android.content.pm.UserInfo> getProfiles(int u, boolean enabledOnly) {
             java.util.List<android.content.pm.UserInfo> l = new java.util.ArrayList<>();
             if (u == 0) l.add(getUserInfo(0));
@@ -423,6 +450,12 @@ final class Broker {
     /** The shell's socket where its client sees it (box.sh am: its /data), so that a client can wait for it (D.await). */
     static final String SHELL = System.getenv("WEGC_RUN") + "/shell/broker.sock";
     static android.content.Context context;   // the system's
+    /** what services of services.jar ask of PackageManagerInternal (WegcAccounts.Pmi) */
+    static final com.android.server.accounts.WegcAccounts.Host PMI = new com.android.server.accounts.WegcAccounts.Host() {
+        public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
+        public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
+        public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
+    };
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
     static void stopUid(int uid) { Rpc.stop(sockDir + "/" + uid + ".sock"); }
@@ -501,6 +534,16 @@ final class Broker {
         LAZY.put("media.camera", Camera.Service::new);
         LAZY.put("usagestats", Usage::new);
         LAZY.put("storagestats", StorageStatsService::new);
+        LAZY.put("locale", () -> SystemServices.start(() -> new com.android.server.locales.LocaleManagerService(context), "locale"));   // apps' own languages
+        LAZY.put("grammatical_inflection", () -> SystemServices.start(() -> new com.android.server.grammaticalinflection.GrammaticalInflectionService(context), "grammatical_inflection"));
+        LAZY.put("dropbox", () -> SystemServices.start(() -> new com.android.server.DropBoxManagerService(context), "dropbox"));   // in /data/system/dropbox
+        LAZY.put("file_integrity", () -> SystemServices.start(() -> new com.android.server.security.FileIntegrityService(context), "file_integrity"));   // no fs-verity setup (installd)
+        LAZY.put("crossprofileapps", () -> SystemServices.start(() -> new com.android.server.pm.CrossProfileAppsService(context), "crossprofileapps"));   // one user, no profiles
+        LAZY.put("sensor_privacy", SensorPrivacy::new);
+        LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
+        LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
+        LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
+        LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
         LAZY.put("media_session", MediaSessions::new);
         LAZY.put("sensorservice", Sensors::service);
         LAZY.put("vibrator_manager", Vibrations.Manager::new);
@@ -517,11 +560,7 @@ final class Broker {
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
-        LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), new com.android.server.accounts.WegcAccounts.Host() {
-            public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
-            public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
-            public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
-        }));
+        LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), PMI));
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)

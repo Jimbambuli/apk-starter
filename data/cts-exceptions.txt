@@ -179,19 +179,10 @@ android.hardware.camera2.cts.CameraManagerTest#testCameraManagerListenerCallback
 [ACameraMetadata_fromCameraCharacteristics of the second camera: SIGSEGV in CameraMetadata::find (ACameraMetadata::filterUnsupportedFeatures); not investigated further (F2f5 rest)]
 android.hardware.camera2.cts.CameraManagerTest#testCameraCharacteristicsNdkFromSdk
 
-[ContextTest: broadcasts that require an app op of the receiver (appOp of sendBroadcast) are not delivered/filtered as the test expects; an app starting an instrumentation itself (only the shell starts them here); not investigated further (CTS groundwork round)]
+[ContextTest: broadcasts that require an app op of the receiver (appOp of sendBroadcast) are not delivered/filtered as the test expects; not investigated further (CTS groundwork round)]
 android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndAllowedAppOp
 android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndDefaultAppOp
 android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp_NotGranted
-android.content.cts.ContextTest#testStartInstrumentation
-
-[ContextTest: checkContentUriPermissionFull of a provider's own read permission (CtsContentUriTestApp): denied; not investigated]
-android.content.cts.ContextTest#testCheckContentUriPermissionFull_withGrantsAndGeneralAccess
-
-[ContextTest: not built: the AttributionSource registry, the system-only binding flags BIND_ALLOW_FREEZE and BIND_SIMULATE_ALLOW_FREEZE]
-android.content.cts.ContextTest#testCreateAttributionContextFromParams
-android.content.cts.ContextTest#testBindAllowFreezeProhibited
-android.content.cts.ContextTest#testBindSimulateAllowFreezeProhibited
 
 [thread priority: a niceness below what the desktop allows a process (RLIMIT_NICE 0; Android: 40) comes from rtkit or the Realtime portal, never below their MinNiceLevel (rtkit: -15); without them or on their refusal the nearest allowed niceness, reported as success (exception, broker/jni/prio.c): THREAD_PRIORITY_AUDIO (-16) and -20 are not reached]
 android.os.cts.ProcessTest#testMiscMethods
