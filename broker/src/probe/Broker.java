@@ -612,7 +612,7 @@ final class Broker {
         LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
         for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry"}) LAZY.put(n, () -> Telephony.service(n));
         for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
-        LAZY.put("telecom", Telephony.Telecom::new);
+        LAZY.put("telecom", Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
         // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
