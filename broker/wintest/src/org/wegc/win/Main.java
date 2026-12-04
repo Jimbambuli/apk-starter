@@ -22,6 +22,7 @@ public class Main extends Activity {
         View v = new View(this);
         v.setBackgroundColor(color);
         v.setDefaultFocusHighlightEnabled(false);
+        v.setContentDescription(name);   // the accessibility nodes find it by its name (Nodes)
         v.setOnClickListener(x -> { log("click " + name); r.run(); });
         return v;
     }
