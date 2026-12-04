@@ -782,6 +782,33 @@ final class Services {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public boolean hasDeviceOwner() { return false; }
+        /**
+         * `dumpsys device_policy` (DevicePolicyManagerService.dump, the parts that tools parse, e.g. bedstead's
+         * AdbDevicePolicyParser27): the immutable state, no owners (Owners prints nothing then), no admin services and the
+         * policy data of user 0 without admins. The constants, statistics, policy engine and caches are not here. DUMP.
+         */
+        @Override protected void dump(java.io.FileDescriptor fd, java.io.PrintWriter pw, String[] args) {
+            Windows.enforceDump();
+            android.content.pm.PackageManager pm = Broker.context.getPackageManager();
+            pw.println("Current Device Policy Manager state:");
+            pw.println("  Immutable state:");
+            pw.println("    mHasFeature=" + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_DEVICE_ADMIN));
+            pw.println("    mIsWatch=" + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH));
+            pw.println("    mIsAutomotive=" + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE));
+            pw.println("    mHasTelephonyFeature=" + pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY));
+            pw.println("    mSafetyChecker=null");
+            pw.println("  ");   // after the owners, the admin services and before the data of the user (blank lines are indented)
+            pw.println("  ");
+            pw.println("  ");
+            pw.println("  Enabled Device Admins (User 0, provisioningState: " + android.app.admin.DevicePolicyManager.STATE_USER_UNMANAGED + "):");
+            pw.println("  ");
+            pw.println("    mPasswordOwner=-1");
+            pw.println("    mPasswordTokenHandle=0");
+            pw.println("    mAppsSuspended=false");
+            pw.println("    mUserSetupComplete=" + (android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.USER_SETUP_COMPLETE, 0) != 0));
+            pw.println("    mAffiliationIds=[]");
+            pw.println("  ");
+        }
         /** DPMS.startManagedQuickContact: there is no managed profile (getManagedUserId < 0), so nothing starts */
         public void startManagedQuickContact(String lookupKey, long contactId, boolean ignored, long directoryId, android.content.Intent original) { }
         public android.content.ComponentName getDeviceOwnerComponent(boolean callingUserOnly) { return null; }   // DevicePolicyManager.isDeviceOwnerApp: none
