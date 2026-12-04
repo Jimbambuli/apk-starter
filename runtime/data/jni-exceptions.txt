@@ -10,6 +10,7 @@ missing sun.misc.Version: getJdkSpecialVersion getJdkVersionInfo getJvmSpecialVe
 missing sun.nio.ch.Net: remoteInetAddress remotePort
 
 [declared in Java, AOSP has no such native]
+missing android.graphics.Paint: nGetRunCharacterAdvance
 missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
 [DRM: no scheme is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
@@ -18,7 +19,6 @@ missing android.media.MediaDescrambler: native_descramble native_init native_rel
 missing android.media.MediaDrm: closeSessionNative decryptNative encryptNative getConnectedHdcpLevel getKeyRequestNative getLogMessages getMaxHdcpLevel getMaxSessionCount getMetricsNative getOfflineLicenseKeySetIds getOfflineLicenseState getOpenSessionCount getPropertyByteArray getPropertyString getProvisionRequestNative getSecureStop getSecureStopIds getSecureStops getSecurityLevel openSessionNative provideKeyResponse provideProvisionResponseNative queryKeyStatus releaseSecureStops removeAllSecureStops removeKeys removeOfflineLicense removeSecureStop requiresSecureDecoder restoreKeys setCipherAlgorithmNative setMacAlgorithmNative setPlaybackId setPropertyByteArray setPropertyString signNative signRSANative verifyNative
 
 [sound effects and tones: AOSP has them in AudioFlinger and the media player service, which the desktop's sound server and our player stand in for]
-missing android.media.AudioPortEventHandler: native_finalize native_setup
 missing android.media.AudioTrack: native_get_audio_description_mix_level_db native_get_dual_mono_mode native_setPresentation native_set_audio_description_mix_level_db native_set_dual_mono_mode
 missing android.media.FaceDetector: fft_destroy fft_detect fft_get_face fft_initialize nativeClassInit
 missing android.media.JetPlayer: native_clearQueue native_closeJetFile native_finalize native_loadJetFromFile native_loadJetFromFileD native_pauseJet native_playJet native_queueJetSegment native_queueJetSegmentMuteArray native_release native_setMuteArray native_setMuteFlag native_setMuteFlags native_setup native_triggerClip
@@ -50,7 +50,6 @@ missing android.graphics.pdf.PdfEditor: nativeClose nativeGetPageCount nativeGet
 
 [graphics statistics of the system: not built]
 missing android.graphics.GraphicsStatsService: nAddToDump nCreateDump nFinishDump nFinishDumpInMemory nGetAshmemSize nSaveBuffer nativeDestructor nativeInit
-missing android.graphics.Paint: nGetRunCharacterAdvance
 
 [RenderScript: AOSP's librs_jni registers these neither (Java declarations without an implementation)]
 missing android.renderscript.RenderScript: rsnAllocationData2D rsnContextBindSampler rsnContextSetSurfaceTexture
