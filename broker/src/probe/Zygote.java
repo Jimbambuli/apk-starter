@@ -328,6 +328,7 @@ final class Zygote {
         s.zygote = z;
         try {
             z.cmd.execute(() -> {
+                Roles.awaitUserStart(s.pkg.name);   // as apps start after RoleService.onUserStarting
                 try { forkNow(z, s, logName); }
                 catch (Exception e) { D.log("broker: process " + s.proc + " seq " + s.seq + " not started: " + e); Am.processDied(s, -1); }
                 finally {
