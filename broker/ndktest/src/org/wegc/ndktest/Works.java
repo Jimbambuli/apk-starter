@@ -306,6 +306,15 @@ final class Works {
             p.release();
             return n + " released";
         });
+        // ConnectivityManager's default network activity (NetworkActivityTracker without idle timers)
+        check("network activity", () -> {
+            android.net.ConnectivityManager c = a.getSystemService(android.net.ConnectivityManager.class);
+            android.net.ConnectivityManager.OnNetworkActiveListener l = () -> { };
+            c.addDefaultNetworkActiveListener(l);
+            boolean active = c.isDefaultNetworkActive();
+            c.removeDefaultNetworkActiveListener(l);
+            return active + " removed";
+        });
         check("etc1", () -> {
             ByteBuffer in = ByteBuffer.allocateDirect(4 * 4 * 3).order(ByteOrder.nativeOrder());
             for (int i = 0; i < 48; i++) in.put(i, (byte) (i % 3 == 0 ? 200 : 8));
