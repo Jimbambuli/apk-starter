@@ -14,9 +14,11 @@ import java.util.Map;
  * - KDE (kde backend, org.kde.kdeglobals.*): the colors KWin's Breeze decoration paints its title bar in (the color
  *   scheme's Colors:Header, active and [Inactive]; without them [WM] active/inactiveBackground/Foreground), the title font
  *   ([WM] activeFont, else [General] font; Plasma's default Noto Sans 10), the icon theme ([Icons] Theme, default breeze);
- *   the height is KWin's (Breeze: computed from that font in the app, Caption), the buttons KWin's default order.
+ *   the height is KWin's (Breeze: computed from that font in the app, Caption), the buttons in the order GTK has from
+ *   KDE (button-layout, see below; else KWin's default).
  * - GNOME (gtk/gnome backend, org.gnome.desktop.interface): libadwaita's header bar (its colors light and dark, 47 px,
- *   the title bold in font-name), the icon theme (icon-theme, default Adwaita), button-layout (9d).
+ *   the title bold in font-name), the icon theme (icon-theme, default Adwaita), button-layout (9d): as GTK 4 on Wayland
+ *   reads it in a GNOME session, from the Settings portal (gdksettings-wayland.c: org.gnome.desktop.wm.preferences).
  * Icons by the Freedesktop icon theme specification (16 px, symbolic first as GTK's header bar asks for them, then the
  * plain name; Inherits, hicolor last) in the desktop's data dirs (in a Flatpak also the host's, /run/host), drawn by
  * librsvg (libwegc_look) and handed to the app as pixels (tinted there with the header's text color, as GTK colors
@@ -66,7 +68,11 @@ final class HeaderLook {
             String font = str(wm.get("activeFont"), str(general.get("font"), "Noto Sans,10"));
             family = font.split(",")[0]; pt = DesktopLook.kdePoints(font) > 0 ? DesktopLook.kdePoints(font) : 10f; bold = false;
             theme = str(icons.get("Theme"), "breeze");
-            b.putString("wegc_look_buttons", ":minimize,maximize,close");   // KWin's default (kwinrc is not in the portal)
+            // the order as GTK's programs (Firefox) take it under KDE: kde-gtk-config writes KWin's order (kwinrc, not in the
+            // portal) as GTK's gtk-decoration-layout and GSettings' button-layout; the latter the Settings portal gives out
+            // (kde-portals.conf: Settings=kde;gtk). Not given: KWin's default
+            String layout = DesktopLook.buttonLayout();
+            b.putString("wegc_look_buttons", layout != null ? layout : ":minimize,maximize,close");
         } else if (!gnome.isEmpty()) {   // GNOME, and any desktop whose Settings portal is GTK's (Xfce, Cinnamon, ...): as GTK 4's windows look there
             // as GNOME's own programs: libadwaita's header bar (W2c; 0.9.5 had GTK 3's), measured on a libadwaita 1.10 window
             // (AdwHeaderBar) under mutter: flat, no line below it (AdwToolbarView's default), light #fafafb with the text
