@@ -549,6 +549,13 @@ class Caption {
         if (radius > 0 && lp != null && lp.format != PixelFormat.TRANSLUCENT) {
             lp.format = PixelFormat.TRANSLUCENT;
             android.view.WindowManagerGlobal.getInstance().updateViewLayout(decor, lp);
+            // its renderer was made opaque with the window (ViewRootImpl.enableHardwareAcceleration: format OPAQUE), so it
+            // would not clear what the round outline leaves out: translucent as ViewRootImpl.changeCanvasOpacity makes it
+            // for an activity that becomes translucent; then one full frame, which the buffers' damage history carries into
+            // every buffer of the queue (they keep their content: drawn opaque, the corners were square)
+            android.view.ThreadedRenderer renderer = decor.getThreadedRenderer();
+            if (renderer != null) renderer.setOpaque(false);
+            decor.invalidate();
             A3.log("WIN " + task.topId() + " window with alpha for the round corners (" + Math.round(radius) + " px)");
         }
         decor.setOutlineProvider(new android.view.ViewOutlineProvider() {

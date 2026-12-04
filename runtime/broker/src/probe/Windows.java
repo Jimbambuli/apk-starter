@@ -16,6 +16,7 @@ import java.util.Map;
  * manager of its own windows (java/src/probe/WindowLayer) and reports them (java/src/probe/BrokerWindows: the IWindow,
  * its title, visible). Apps never reach this service by name (their "window" is their window layer, probe.Local).
  *   dumpsys window [windows]             the windows (as WindowManagerService's "WINDOW MANAGER WINDOWS", short)
+ *   dumpsys window [-a] --proto          the window hierarchy as WindowManagerService.dumpDebug (WindowsProto)
  *   cmd window dump-visible-window-views a zip, one entry per visible window: its views encoded by the app
  *                                         (as WindowManagerShellCommand; BrokerWindows.VIEWS)
  * Both need DUMP (signature|privileged|development: the shell holds it), here the shell and system uids.
@@ -29,7 +30,7 @@ final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
             TRANSLUCENT = FIRST_CALL_TRANSACTION + 4;   // its OPS
-    static final class W { IBinder client, ops; String title; int uid, pid; boolean visible, focusable = true; }
+    static final class W { IBinder client, ops, token; String title; int uid, pid, type, flags; boolean visible, focusable = true; final android.graphics.Rect frame = new android.graphics.Rect(); }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
@@ -53,6 +54,7 @@ final class Windows extends Binder {
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
             w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder(); w.focusable = d.readInt() != 0;
+            w.token = d.readStrongBinder(); w.type = d.readInt(); w.flags = d.readInt(); w.frame.set(d.readInt(), d.readInt(), d.readInt(), d.readInt());
             if (!w.visible) Life.changed();
         }
         return true;
@@ -150,6 +152,7 @@ final class Windows extends Binder {
 
     @Override protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
         enforceDump();
+        if (java.util.Arrays.asList(args).contains("--proto")) { WindowsProto.dump(fd); return; }
         pw.println("WINDOW MANAGER WINDOWS (dumpsys window windows)");
         int i = 0;
         for (W w : windows()) {

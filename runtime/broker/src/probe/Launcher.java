@@ -116,6 +116,22 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
     public Bundle getSuspendedPackageLauncherExtras(String pkg, UserHandle u) { return null; }   // nothing is suspended here
     public boolean shouldHideFromSuggestions(String pkg, UserHandle u) { return false; }
     public List<UserHandle> getUserProfiles() { return List.of(UserHandle.of(0)); }
+    /** UserManagerService.getLauncherUserInfo for the one user (the full system user, serial 0; no private profile, so
+     *  its configuration bundle is empty); another user is not of the caller's profile group: null, as there. */
+    public android.content.pm.LauncherUserInfo getLauncherUserInfo(UserHandle u) {
+        if (!user(u)) return null;
+        return new android.content.pm.LauncherUserInfo.Builder(android.os.UserManager.USER_TYPE_FULL_SYSTEM, 0, new Bundle()).build();
+    }
+    /** As LauncherAppsService: the caller's uid modes of the two archive app ops (the icon overlay of archived apps, the
+     *  confirmation before an unarchival), set with the system's identity. */
+    public void setArchiveCompatibilityOptions(boolean iconOverlay, boolean unarchivalConfirmation) {
+        int uid = Binder.getCallingUid();
+        long id = Binder.clearCallingIdentity();
+        try {
+            Broker.appOps.setUidMode(android.app.AppOpsManager.OP_ARCHIVE_ICON_OVERLAY, uid, iconOverlay ? android.app.AppOpsManager.MODE_ALLOWED : android.app.AppOpsManager.MODE_IGNORED);
+            Broker.appOps.setUidMode(android.app.AppOpsManager.OP_UNARCHIVAL_CONFIRMATION, uid, unarchivalConfirmation ? android.app.AppOpsManager.MODE_ALLOWED : android.app.AppOpsManager.MODE_IGNORED);
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
 
     // shortcuts: ShortcutService.hasShortcutHostPermission is the default launcher's only (see above)
     public boolean hasShortcutHostPermission(String callingPkg) { caller(callingPkg); return false; }

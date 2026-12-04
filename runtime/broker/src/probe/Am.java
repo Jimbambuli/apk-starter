@@ -54,6 +54,7 @@ final class Am {
         String affinity;      // of its task
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         volatile boolean paused;   // activityPaused was the last word (not before its first resume)
+        volatile boolean stopped;  // activityStopped since its last resume (ActivityRecord.State STOPPED)
         IBinder token;        // its activity token, once launched
         Intent taskIntent;    // the intent that started its task
         boolean resumedBefore;
@@ -263,6 +264,8 @@ final class Am {
 
     static final class Ams extends android.app.IActivityManager.Stub {
         Ams() { super(Broker.ENF); }
+        /** ATMS.getConfiguration: the global configuration (the desktop's locales and display, config()) */
+        public Configuration getConfiguration() { return config(); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -923,6 +926,19 @@ final class Am {
         l.sort((a, b) -> a.resumedAt != b.resumedAt ? Long.compare(b.resumedAt, a.resumedAt) : Long.compare(b.seq, a.seq));
         return l;
     }
+    /** ActivityRecord: of ACTIVITY_TYPE_HOME when started with a home intent (isHomeIntent), else of the standard type */
+    /** ATMS.enforceTaskPermission: MANAGE_ACTIVITY_TASKS */
+    static void enforceTasks(String what) {
+        if (checkComponentPermission(android.Manifest.permission.MANAGE_ACTIVITY_TASKS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Permission Denial: " + what + "() from pid=" + Binder.getCallingPid()
+                    + ", uid=" + Binder.getCallingUid() + " requires " + android.Manifest.permission.MANAGE_ACTIVITY_TASKS);
+    }
+    static boolean isHome(Start s) {
+        Intent i = s.intent;
+        return i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)
+                && i.getCategories().size() == 1 && i.getData() == null && i.getType() == null;
+    }
     /** the task's token (Task.mRemoteToken), the same while it lives */
     static final Map<Start, android.window.WindowContainerToken> TASK_TOKENS = new java.util.WeakHashMap<>();
     static Start task(int id) { for (Start s : tasks()) if (s.seq == id) return s; return null; }
@@ -1179,18 +1195,28 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
-        /** ATMS.removeRootTasksWithActivityTypes (MANAGE_ACTIVITY_TASKS): every activity here is of the standard type
-         *  (no home, recents or assistant tasks), so asking for that type (or undefined) finishes all of them. */
+        /** ATMS.clearLaunchParamsForPackages (MANAGE_ACTIVITY_TASKS): LaunchParamsPersister.removeRecordForPackage, here the
+         *  size the desktop gave a window of the package last (AppConfig.sized) */
+        public void clearLaunchParamsForPackages(java.util.List<String> pkgs) {
+            enforceTasks("clearLaunchParamsForPackages");
+            for (String p : pkgs) AppConfig.put(p, "size", null);
+        }
+        public android.window.IWindowOrganizerController getWindowOrganizerController() { return WindowOrganizers.CONTROLLER; }
+        /** ATMS.removeRootTasksWithActivityTypes (MANAGE_ACTIVITY_TASKS): the activities here are of the standard type or
+         *  home (isHome; no recents or assistant tasks); undefined counts as standard. */
         public void removeRootTasksWithActivityTypes(int[] types) {
-            if (checkComponentPermission(android.Manifest.permission.MANAGE_ACTIVITY_TASKS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException("Permission Denial: removeRootTasksWithActivityTypes() from pid=" + Binder.getCallingPid()
-                        + ", uid=" + Binder.getCallingUid() + " requires " + android.Manifest.permission.MANAGE_ACTIVITY_TASKS);
-            boolean standard = false;
-            for (int t : types) if (t == android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD || t == android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED) standard = true;
-            if (!standard) return;
+            enforceTasks("removeRootTasksWithActivityTypes");
+            boolean standard = false, home = false;
+            for (int t : types) {
+                if (t == android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD || t == android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED) standard = true;
+                if (t == android.app.WindowConfiguration.ACTIVITY_TYPE_HOME) home = true;
+            }
+            if (!standard && !home) return;
             long id = Binder.clearCallingIdentity();
-            try { for (IBinder token : new ArrayList<>(TOKENS.keySet())) ACC.finishActivity(token, android.app.Activity.RESULT_CANCELED, null, 0); }
+            try {
+                for (Map.Entry<IBinder, Start> e : new ArrayList<>(TOKENS.entrySet()))
+                    if (isHome(e.getValue()) ? home : standard) ACC.finishActivity(e.getKey(), android.app.Activity.RESULT_CANCELED, null, 0);
+            }
             finally { Binder.restoreCallingIdentity(id); }
         }
         /** StrictMode of system apps (initVmDefaults) reports background activity starts it is told about; ATMS has no
@@ -1680,7 +1706,7 @@ final class Am {
                     + " from uid " + Binder.getCallingUid() + " pid " + Binder.getCallingPid());
         }
         public void activityIdle(IBinder token, Configuration c, boolean stop) { report("activityIdle", token); BroadcastQueue.bootCompleted(); }
-        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = false; UsageLog.event(s, true); if (AppConfig.recorded) Recording.resumed(s); if (HostHardware.nfc) Nfc.activity(); } }
+        public void activityResumed(IBinder token, boolean splash) { report("activityResumed", token); Start s = TOKENS.get(token); if (s != null) { s.resumedAt = SystemClock.uptimeMillis(); s.paused = s.stopped = false; UsageLog.event(s, true); if (AppConfig.recorded) Recording.resumed(s); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityTopResumedStateLost(IBinder token) { report("activityTopResumedStateLost", token); }
         public void activityPaused(IBinder token) { report("activityPaused", token); Start s = TOKENS.get(token); if (s != null) { UsageLog.event(s, false); s.resumedAt = 0; s.paused = true; LAST_ACTIVE.put(s.uid, SystemClock.elapsedRealtime()); if (HostHardware.nfc) Nfc.activity(); } }
         public void activityDestroyed(IBinder token) { report("activityDestroyed", token); }
@@ -1688,7 +1714,7 @@ final class Am {
          *  only the window manager's count of relaunches in flight, which has no counterpart here) */
         public void activityLocalRelaunch(IBinder token) { report("activityLocalRelaunch", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
-        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); }
+        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); Start s = TOKENS.get(token); if (s != null) s.stopped = true; }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }
         // one task per started activity, all on display 0 (window placement: step 3 / the desktop)
