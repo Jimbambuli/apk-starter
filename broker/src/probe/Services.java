@@ -90,6 +90,14 @@ final class Services {
      *  sandbox's view (box.sh storage_view: an app sees its own directories, MediaProvider and ExternalStorageProvider all
      *  of it, with the desktop's folders). No other volumes. */
     static final class Storage extends android.os.storage.IStorageManager.Stub {
+        /** StorageManagerService.mountProxyFileDescriptorBridge: AppFuse is a FUSE mount of vold; the broker's sandbox has no
+         *  /dev/fuse and may not mount, so the bridge cannot be made: null, as AOSP when a new bridge fails (the caller's
+         *  StorageManager.openProxyFileDescriptor throws IOException "Failed to mount proxy bridge"). RevocableFileDescriptor
+         *  (BlobStoreSession.openWrite) needs it. */
+        public com.android.internal.os.AppFuseMount mountProxyFileDescriptorBridge() {
+            D.log("broker: storage: no AppFuse bridge (no FUSE in the sandbox) for uid " + android.os.Binder.getCallingUid());
+            return null;
+        }
         /** StorageManagerService's H_VOLUME_BROADCAST when the volume is mounted: ACTION_MEDIA_MOUNTED to the holders of
          *  WRITE_MEDIA_STORAGE (MediaProvider's MediaService scans the volume: files the desktop put into its folders).
          *  The volume is there from the start here; the broadcast goes when MediaProvider is first used, once per
