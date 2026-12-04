@@ -60,6 +60,9 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         int app = android.os.UserHandle.getAppId(Binder.getCallingUid());
         if (app != android.os.Process.SHELL_UID && app != android.os.Process.ROOT_UID) throw new SecurityException("Only the shell registers a UiAutomation");
         Instrument.A11y a = new Instrument.A11y(client, info);
+        // mUiAutomationServiceOwnerDeathRecipient: the shell's connection (`am instrument`) ends, killed or not, and its
+        // UiAutomation goes with it, even when the test's process lives on or is ended later
+        try { owner.linkToDeath(() -> gone(a), 0); } catch (RemoteException e) { D.log("broker: UiAutomation owner already gone"); return; }
         synchronized (this) {
             if (ui != null) throw new IllegalStateException("UiAutomationService " + ui.client + "already registered!");
             ui = a;
