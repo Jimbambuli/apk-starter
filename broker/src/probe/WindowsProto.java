@@ -31,9 +31,9 @@ import java.util.List;
 
 /**
  * "dumpsys window --proto": the window hierarchy as WindowManagerService.dumpDebug writes it (WindowManagerServiceDumpProto),
- * what CTS reads with WindowManagerState. Built from what the broker knows: the activities (Am, one task per started activity
- * as getTaskForActivity answers) and the windows the apps' window layers report (Windows). Display 0 holds one
- * TaskDisplayArea with the tasks, each with its activity and that activity's windows (attrs.token: the activity token; a
+ * what CTS reads with WindowManagerState. Built from what the broker knows: the tasks (Tasks, each with its activities) and
+ * the windows the apps' window layers report (Windows). Display 0 holds one
+ * TaskDisplayArea with the tasks, each with its activities and their windows (attrs.token: the activity token; a
  * sub-window's token is its parent's IWindow, as WindowState.mAttrs.token); windows of no activity are WindowTokens in a
  * leaf area above it. Children are written bottom first, as WindowContainer.dumpDebug does.
  * The focused window: the desktop's keyboard focus names the app (WlFocus), its focusable window registered last; without
@@ -44,8 +44,8 @@ final class WindowsProto {
     private WindowsProto() {}
 
     static void dump(FileDescriptor fd) {
-        List<Am.Start> tasks = Am.tasks();   // the most recently active first
-        Collections.reverse(tasks);           // bottom first
+        List<Tasks.Task> tasks = Tasks.ordered();   // the front one first
+        Collections.reverse(tasks);                  // bottom first
         List<Windows.W> ws = Windows.windows();
         Windows.W focus = null;
         for (Windows.W w : ws) {
@@ -53,7 +53,7 @@ final class WindowsProto {
             if (focus == null || focus.uid != WlFocus.focusedUid || w.uid == WlFocus.focusedUid) focus = w;
         }
         Am.Start top = null, focusedApp = null;
-        for (Am.Start s : tasks) {
+        for (Tasks.Task k : tasks) for (Am.Start s : acts(k)) {
             if (!s.paused && s.resumedAt > 0 && (top == null || s.resumedAt >= top.resumedAt)) top = s;
             if (focus != null && s.token != null && s.token == activityToken(focus, ws)) focusedApp = s;
         }
@@ -77,7 +77,7 @@ final class WindowsProto {
         p.flush();
     }
 
-    private static void display(ProtoOutputStream p, List<Am.Start> tasks, List<Windows.W> ws, Am.Start top, Am.Start focusedApp) {
+    private static void display(ProtoOutputStream p, List<Tasks.Task> tasks, List<Windows.W> ws, Am.Start top, Am.Start focusedApp) {
         long dc = p.start(WindowContainerChildProto.DISPLAY_CONTENT);
         Configuration global = Am.config();
         p.write(DisplayContentProto.ID, android.view.Display.DEFAULT_DISPLAY);
@@ -91,7 +91,7 @@ final class WindowsProto {
             p.end(di);
         }
         if (focusedApp != null) p.write(DisplayContentProto.FOCUSED_APP, shortName(focusedApp));
-        p.write(DisplayContentProto.FOCUSED_ROOT_TASK_ID, focusedApp != null ? (int) focusedApp.seq : -1);
+        p.write(DisplayContentProto.FOCUSED_ROOT_TASK_ID, focusedApp != null ? focusedApp.task.id : -1);
         if (top != null) identifier(p, DisplayContentProto.RESUMED_ACTIVITY, top.token, UserHandle.getUserId(top.uid), shortName(top));
         p.write(DisplayContentProto.DISPLAY_READY, true);
 
@@ -107,7 +107,7 @@ final class WindowsProto {
         config(p, global, global);
         identifier(p, WindowContainerProto.IDENTIFIER, tasks, 0, "DefaultTaskDisplayArea");
         p.write(WindowContainerProto.VISIBLE, true);
-        for (Am.Start s : tasks) task(p, s, ws, global);
+        for (Tasks.Task k : tasks) task(p, k, ws, global);
         p.end(twc);
         p.write(DisplayAreaProto.NAME, "DefaultTaskDisplayArea");
         p.write(DisplayAreaProto.IS_TASK_DISPLAY_AREA, true);
@@ -150,16 +150,28 @@ final class WindowsProto {
         p.end(dc);
     }
 
-    /** Task.dumpDebug of the task of one activity, and ActivityRecord.dumpDebug in it */
-    private static void task(ProtoOutputStream p, Am.Start s, List<Windows.W> ws, Configuration global) {
-        int id = (int) s.seq, user = UserHandle.getUserId(s.uid);
+    /** the task's activities with a record (launched), bottom first */
+    static List<Am.Start> acts(Tasks.Task k) {
+        List<Am.Start> l = new java.util.ArrayList<>();
+        synchronized (Tasks.LOCK) { for (Am.Start s : k.acts) if (Tasks.live(s) && s.token != null) l.add(s); }
+        return l;
+    }
+    private static boolean resumed(Am.Start s) { return !s.paused && s.resumedAt > 0; }
+
+    /** Task.dumpDebug, and ActivityRecord.dumpDebug of each of its activities (bottom first) */
+    private static void task(ProtoOutputStream p, Tasks.Task k, List<Windows.W> ws, Configuration global) {
+        List<Am.Start> l = acts(k);
+        if (l.isEmpty()) return;
+        Am.Start top = l.get(l.size() - 1);
+        int id = k.id, user = k.userId;
         Configuration full = new Configuration(global);
-        full.updateFrom(Am.taskConfig(s.size != null ? s.size : AppConfig.size(s.pkg.name)));
-        full.windowConfiguration.setActivityType(Am.isHome(s) ? WindowConfiguration.ACTIVITY_TYPE_HOME : WindowConfiguration.ACTIVITY_TYPE_STANDARD);
+        full.updateFrom(Am.taskConfig(top.size != null ? top.size : AppConfig.size(top.pkg.name)));
+        full.windowConfiguration.setActivityType(Am.isHome(l.get(0)) ? WindowConfiguration.ACTIVITY_TYPE_HOME : WindowConfiguration.ACTIVITY_TYPE_STANDARD);
         Rect bounds = full.windowConfiguration.getBounds();
-        boolean visible = ws.stream().anyMatch(w -> w.visible && w.token == s.token);
-        String name = shortName(s);
-        boolean resumed = !s.paused && s.resumedAt > 0;
+        boolean visible = false;
+        for (Am.Start s : l) if (visible(s, ws)) visible = true;
+        Am.Start res = null;
+        for (Am.Start s : l) if (resumed(s)) res = s;
 
         long c = p.start(WindowContainerProto.CHILDREN);
         long t = p.start(WindowContainerChildProto.TASK);
@@ -169,19 +181,33 @@ final class WindowsProto {
         bounds.dumpDebug(p, TaskProto.BOUNDS);
         bounds.dumpDebug(p, TaskProto.LAST_NON_FULLSCREEN_BOUNDS);
         p.write(TaskProto.SURFACE_WIDTH, bounds.width()); p.write(TaskProto.SURFACE_HEIGHT, bounds.height());
-        if (resumed) identifier(p, TaskProto.RESUMED_ACTIVITY, s.token, user, name);
-        Intent base = s.taskIntent != null ? s.taskIntent : s.intent;
-        ComponentName real = new ComponentName(s.ai.packageName, s.ai.name);
-        p.write(TaskProto.REAL_ACTIVITY, real.flattenToShortString());
-        if (base != null && base.getComponent() != null) p.write(TaskProto.ORIG_ACTIVITY, base.getComponent().flattenToShortString());
-        p.write(TaskProto.RESIZE_MODE, s.ai.resizeMode);
-        if (s.affinity != null) p.write(TaskProto.AFFINITY, s.affinity);
+        if (res != null) identifier(p, TaskProto.RESUMED_ACTIVITY, res.token, user, shortName(res));
+        if (k.realActivity != null) p.write(TaskProto.REAL_ACTIVITY, k.realActivity.flattenToShortString());
+        if (k.origActivity != null) p.write(TaskProto.ORIG_ACTIVITY, k.origActivity.flattenToShortString());
+        p.write(TaskProto.RESIZE_MODE, l.get(0).ai.resizeMode);
+        if (k.affinity != null) p.write(TaskProto.AFFINITY, k.affinity);
         long tf = p.start(TaskProto.TASK_FRAGMENT);
         long wc = p.start(TaskFragmentProto.WINDOW_CONTAINER);
         config(p, full, full);
-        identifier(p, WindowContainerProto.IDENTIFIER, s, user, "Task=" + id);
+        // Task.writeIdentifierToProto: the component of its base intent
+        identifier(p, WindowContainerProto.IDENTIFIER, k, user, k.intent != null && k.intent.getComponent() != null ? k.intent.getComponent().flattenToShortString() : "Task");
         p.write(WindowContainerProto.VISIBLE, visible);
-        // the activity
+        for (Am.Start s : l) activity(p, s, s == l.get(0), ws, id, full, global);
+        p.end(wc);
+        p.write(TaskFragmentProto.DISPLAY_ID, android.view.Display.DEFAULT_DISPLAY);
+        p.write(TaskFragmentProto.ACTIVITY_TYPE, full.windowConfiguration.getActivityType());
+        p.write(TaskFragmentProto.MIN_WIDTH, -1); p.write(TaskFragmentProto.MIN_HEIGHT, -1);
+        p.end(tf);
+        p.end(t);
+        p.end(c);
+    }
+    private static boolean visible(Am.Start s, List<Windows.W> ws) { return !s.hidden && ws.stream().anyMatch(w -> w.visible && w.token == s.token); }
+
+    /** ActivityRecord.dumpDebug */
+    private static void activity(ProtoOutputStream p, Am.Start s, boolean root, List<Windows.W> ws, int id, Configuration full, Configuration global) {
+        int user = UserHandle.getUserId(s.uid);
+        String name = shortName(s);
+        boolean visible = visible(s, ws);
         long ac = p.start(WindowContainerProto.CHILDREN);
         long a = p.start(WindowContainerChildProto.ACTIVITY);
         p.write(ActivityRecordProto.NAME, name);
@@ -200,19 +226,12 @@ final class WindowsProto {
         p.write(ActivityRecordProto.CLIENT_VISIBLE, visible);
         p.write(ActivityRecordProto.VISIBLE, visible);
         p.write(ActivityRecordProto.FILLS_PARENT, s.occludes == null || s.occludes);
-        p.write(ActivityRecordProto.STATE, resumed ? "RESUMED" : s.stopped ? "STOPPED" : s.paused ? "PAUSED" : "INITIALIZING");
-        p.write(ActivityRecordProto.FRONT_OF_TASK, true);
-        if (s.pid > 0) p.write(ActivityRecordProto.PROC_ID, s.pid);
+        p.write(ActivityRecordProto.STATE, resumed(s) ? "RESUMED" : s.stopped ? "STOPPED" : s.paused ? "PAUSED" : "INITIALIZING");
+        p.write(ActivityRecordProto.FRONT_OF_TASK, root);   // mFrontOfTask: the root of its task
+        if (s.pid > 0 || Am.pid(s) > 0) p.write(ActivityRecordProto.PROC_ID, Am.pid(s));
         p.write(ActivityRecordProto.TRANSLUCENT, s.occludes != null && !s.occludes);
         p.end(a);
         p.end(ac);
-        p.end(wc);
-        p.write(TaskFragmentProto.DISPLAY_ID, android.view.Display.DEFAULT_DISPLAY);
-        p.write(TaskFragmentProto.ACTIVITY_TYPE, full.windowConfiguration.getActivityType());
-        p.write(TaskFragmentProto.MIN_WIDTH, -1); p.write(TaskFragmentProto.MIN_HEIGHT, -1);
-        p.end(tf);
-        p.end(t);
-        p.end(c);
     }
 
     /** WindowState.dumpDebug, its sub-windows (attrs.token: this window's IWindow) as its children */

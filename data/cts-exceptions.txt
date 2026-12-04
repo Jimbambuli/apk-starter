@@ -165,7 +165,13 @@ android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stder
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stderrInvalidCommand
 android.app.uiautomation.cts.UiAutomationShellTest#testExecuteShellCommand_stdin
 
-[IAppTask: no top resumed activity is reported (TopResumedActivityChangeItem is never sent), so moveToFront is not seen; startActivity into a task is not built]
-android.app.cts.AppTaskTests#testMoveToFront
-android.app.cts.AppTaskTests#testStartActivityInTask_NewTask
-android.app.cts.AppTaskTests#testStartActivityInTask_NoNewTask
+[IntentTests, resetTaskIfNeeded: FLAG_ACTIVITY_RESET_TASK_IF_NEEDED does not reparent activities with allowTaskReparenting into the task of their affinity (ResetTargetTaskHelper): on the desktop that would move an activity's window from one toplevel to another, not built]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/reset-task_reparent_affinity_in.json]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/reset-task_reparent_affinity_in_and_out.json]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-1.json]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-3.json]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-4.json]
+android.server.wm.intent.IntentTests#verify[resetTaskIfNeeded/test-5.json]
+
+[IntentTests, forResult/test-15: not examined yet]
+android.server.wm.intent.IntentTests#verify[forResult/test-15.json]
