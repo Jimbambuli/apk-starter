@@ -35,6 +35,7 @@
 #define _Null_unspecified
 #include "aaudio/AAudio.h"
 #include "audio_stream.h"
+#include "audio_params.h"   /* playback speed and pitch (sonic), as AudioTrack's */
 
 
 /* AAudioUtilities.h: AAUDIO_CHANNEL_INDEX_MASK_n = AAUDIO_CHANNEL_BIT_INDEX | ((1 << n) - 1) */
@@ -85,6 +86,7 @@ struct AAudioStreamBuilderStruct {
 	aaudio_performance_mode_t performance_mode;
 	int32_t frames_per_data_callback;
 	AAudioStream_dataCallback data_callback;
+	AAudioStream_partialDataCallback partial_data_callback; /* before data_callback when both are set (AudioStream) */
 	void *data_callback_user_data;
 	AAudioStream_errorCallback error_callback;
 	void *error_callback_user_data;
@@ -121,7 +123,9 @@ struct AAudioStreamStruct {
 
 	int32_t frames_per_data_callback;
 	AAudioStream_dataCallback data_callback;
+	AAudioStream_partialDataCallback partial_data_callback; /* before data_callback when both are set (AudioStream) */
 	void *data_callback_user_data;
+	Speed speed; /* AAudioStream_setPlaybackParameters (AudioTrack::setPlaybackRate) */
 	AAudioStream_errorCallback error_callback;
 	void *error_callback_user_data;
 	void *callback_buffer;
@@ -385,6 +389,14 @@ void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *builder, AAudioStr
 	builder->data_callback_user_data = userData;
 }
 
+/* AAudioAudio.cpp: the flag new_data_callback is on in this release */
+aaudio_result_t AAudioStreamBuilder_setPartialDataCallback(AAudioStreamBuilder *builder, AAudioStream_partialDataCallback callback, void *userData)
+{
+	builder->partial_data_callback = callback;
+	builder->data_callback_user_data = userData;
+	return AAUDIO_OK;
+}
+
 void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *builder, AAudioStream_errorCallback callback, void *userData)
 {
 	builder->error_callback = callback;
@@ -607,7 +619,7 @@ static bool is_active(AAudioStream *stream)
 
 static bool is_data_callback_active(AAudioStream *stream)
 {
-	return stream->data_callback && is_active(stream);
+	return (stream->data_callback || stream->partial_data_callback) && is_active(stream);
 }
 
 static bool collides_with_callback(AAudioStream *stream)
@@ -667,6 +679,8 @@ static int64_t pcm_delay(AAudioStream *stream)
 	if (stream->direction != AAUDIO_DIRECTION_OUTPUT)
 		return 0;
 	int64_t d = stream->pcm->written - st_position(stream->pcm);
+	if (stream->speed.s)
+		d = (int64_t)(d * stream->speed.speed); /* in the app's frames */
 	return d < 0 ? 0 : d;
 }
 
@@ -675,7 +689,7 @@ static aaudio_result_t pcm_transfer(AAudioStream *stream, void *buffer, int32_t 
 {
 	bool output = stream->direction == AAUDIO_DIRECTION_OUTPUT;
 	size_t bytes = (size_t)num_frames * stream->bytes_per_frame;
-	long n = output ? st_write(stream->pcm, buffer, bytes, blocking) : st_read(stream->pcm, buffer, bytes, blocking);
+	long n = output ? speed_write(stream->pcm, &stream->speed, buffer, bytes, blocking) : st_read(stream->pcm, buffer, bytes, blocking);
 	if (n < (long)bytes && blocking && !stream->pcm->nul && !PA_STREAM_IS_GOOD(pa_stream_get_state(stream->pcm->s)))
 		return AAUDIO_ERROR_DISCONNECTED;
 	int32_t done = n / stream->bytes_per_frame;
@@ -688,43 +702,60 @@ static aaudio_result_t pcm_transfer(AAudioStream *stream, void *buffer, int32_t 
 
 static aaudio_result_t system_stop_internal(AAudioStream *stream);static aaudio_result_t system_stop_internal(AAudioStream *stream);
 
-static aaudio_data_callback_result_t call_data_callback(AAudioStream *stream, void *data, int32_t num_frames)
+/* the frames the app processed (all of them with a data callback that continues), or -1 to stop (AudioStream's
+ * dataCallbackInternal and partialDataCallbackInternal) */
+static int32_t call_data_callback(AAudioStream *stream, void *data, int32_t num_frames)
 {
-	aaudio_data_callback_result_t result = AAUDIO_CALLBACK_RESULT_STOP;
+	int32_t done = -1;
 	pid_t expected = 0;
 	if (atomic_compare_exchange_strong(&stream->data_callback_thread, &expected, gettid())) {
-		result = stream->data_callback(stream, stream->data_callback_user_data, data, num_frames);
+		if (stream->partial_data_callback)
+			done = stream->partial_data_callback(stream, stream->data_callback_user_data, data, num_frames);
+		else
+			done = stream->data_callback(stream, stream->data_callback_user_data, data, num_frames) == AAUDIO_CALLBACK_RESULT_CONTINUE ? num_frames : -1;
 		atomic_store(&stream->data_callback_thread, 0);
 	}
-	return result;
+	return done > num_frames ? -1 : done;
 }
 
 /* the callback thread of AudioTrack/AudioRecord together with AudioStreamLegacy::onMoreData(): the data callback
- * fills one chunk, the blocking write waits for room (the server keeps at most the buffer queued) */
+ * fills one chunk, the blocking write waits for room (the server keeps at most the buffer queued). A partial data
+ * callback may take fewer frames: output writes those, input offers the rest again first; none taken waits a burst. */
 static void *callback_thread(void *arg)
 {
 	AAudioStream *stream = arg;
 	bool output = stream->direction == AAUDIO_DIRECTION_OUTPUT;
 	int32_t num_frames = stream->frames_per_data_callback > 0 ? stream->frames_per_data_callback : stream->frames_per_burst;
+	int32_t kept = 0; /* input: frames at the start of the buffer that the app has not taken yet */
+	uint8_t *buffer = stream->callback_buffer;
 	while (atomic_load(&stream->callback_enabled)) {
-		if (!output) {
-			aaudio_result_t result = pcm_transfer(stream, stream->callback_buffer, num_frames, true);
+		if (!output && kept < num_frames) {
+			aaudio_result_t result = pcm_transfer(stream, buffer + (size_t)kept * stream->bytes_per_frame, num_frames - kept, true);
 			if (result < 0) {
 				force_disconnect(stream, true);
 				break;
 			}
-			if (result < num_frames)
+			kept += result;
+			if (kept < num_frames)
 				continue;
 		}
-		aaudio_data_callback_result_t result = call_data_callback(stream, stream->callback_buffer, num_frames);
-		if (result != AAUDIO_CALLBACK_RESULT_CONTINUE) {
+		int32_t done = call_data_callback(stream, buffer, num_frames);
+		if (done < 0) {
 			system_stop_internal(stream);
 			atomic_store(&stream->callback_enabled, false);
 			break;
 		}
-		if (output && pcm_transfer(stream, stream->callback_buffer, num_frames, true) < 0) {
+		if (output && done > 0 && pcm_transfer(stream, buffer, done, true) < 0) {
 			force_disconnect(stream, true);
 			break;
+		}
+		if (!output) {
+			kept = num_frames - done;
+			memmove(buffer, buffer + (size_t)done * stream->bytes_per_frame, (size_t)kept * stream->bytes_per_frame);
+		}
+		if (done == 0) {
+			struct timespec burst = {0, (int64_t)stream->frames_per_burst * AAUDIO_NANOS_PER_SECOND / stream->sample_rate};
+			nanosleep(&burst, NULL);
 		}
 	}
 	return NULL;
@@ -752,7 +783,7 @@ static aaudio_result_t request_start_l(AAudioStream *stream)
 	aaudio_stream_state_t original_state = get_state(stream);
 	set_state(stream, AAUDIO_STREAM_STATE_STARTING);
 	st_cork(stream->pcm, 0); /* data written before the start plays now */
-	if (stream->data_callback) {
+	if (stream->data_callback || stream->partial_data_callback) {
 		atomic_store(&stream->callback_enabled, true);
 		if (pthread_create(&stream->thread, NULL, callback_thread, stream) != 0) {
 			atomic_store(&stream->callback_enabled, false);
@@ -787,6 +818,7 @@ static aaudio_result_t request_flush_l(AAudioStream *stream)
 	set_state(stream, AAUDIO_STREAM_STATE_FLUSHING);
 	int64_t w = stream->pcm->written;
 	st_flush(stream->pcm);
+	speed_flush(&stream->speed);
 	stream->pcm->written = w; /* frames_written keeps counting; the flushed ones count as read */
 	atomic_store(&stream->frames_read, atomic_load(&stream->frames_written));
 	set_state(stream, AAUDIO_STREAM_STATE_FLUSHED);
@@ -800,6 +832,7 @@ static aaudio_result_t request_stop_l(AAudioStream *stream)
 	set_state(stream, AAUDIO_STREAM_STATE_STOPPING);
 	stop_callback_thread_l(stream);
 	if (stream->direction == AAUDIO_DIRECTION_OUTPUT) {
+		speed_drain(stream->pcm, &stream->speed);
 		st_drain(stream->pcm); /* the frames already written are still played */
 		atomic_store(&stream->frames_read, atomic_load(&stream->frames_written));
 	} else {
@@ -808,6 +841,7 @@ static aaudio_result_t request_stop_l(AAudioStream *stream)
 	st_cork(stream->pcm, 1);
 	int64_t w = stream->pcm->written;
 	st_flush(stream->pcm);
+	speed_flush(&stream->speed);
 	stream->pcm->written = w;
 	set_state(stream, AAUDIO_STREAM_STATE_STOPPED);
 	return AAUDIO_OK;
@@ -927,6 +961,8 @@ aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *builder, AAu
 		stream->pcm->session = stream->session_id;
 	stream->frames_per_data_callback = builder->frames_per_data_callback;
 	stream->data_callback = builder->data_callback;
+	stream->partial_data_callback = builder->partial_data_callback;
+	stream->speed = SPEED_DEFAULT;
 	stream->data_callback_user_data = builder->data_callback_user_data;
 	stream->error_callback = builder->error_callback;
 	stream->error_callback_user_data = builder->error_callback_user_data;
@@ -935,7 +971,7 @@ aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *builder, AAu
 		result = AAUDIO_ERROR_INTERNAL; /* AudioRecord fails with PERMISSION_DENIED, which AAudio reports as internal error */
 	else
 		result = open_pcm(stream, builder->buffer_capacity);
-	if (result == AAUDIO_OK && stream->data_callback) {
+	if (result == AAUDIO_OK && (stream->data_callback || stream->partial_data_callback)) {
 		int32_t frames = stream->frames_per_data_callback > 0 ? stream->frames_per_data_callback : stream->frames_per_burst;
 		stream->callback_buffer = calloc(frames, stream->bytes_per_frame);
 		if (!stream->callback_buffer)
@@ -975,6 +1011,7 @@ aaudio_result_t AAudioStream_close(AAudioStream *stream)
 	release_l(stream);
 	stop_callback_thread_l(stream);
 	st_close(stream->pcm);
+	speed_flush(&stream->speed);
 	stream->pcm = NULL;
 	set_state(stream, AAUDIO_STREAM_STATE_CLOSED);
 	pthread_mutex_unlock(&stream->lock);
@@ -1383,4 +1420,53 @@ int32_t AAudioStream_getOffloadPadding(AAudioStream *stream)
 aaudio_result_t AAudioStream_setOffloadEndOfStream(AAudioStream *stream)
 {
 	return AAUDIO_ERROR_UNIMPLEMENTED;
+}
+
+/* ---- Android 16: the flag mmap_pcm_offload_support is on in this release (AAudioAudio.cpp, AudioStream.cpp) ---- */
+aaudio_result_t AAudioStream_flushFromFrame(AAudioStream *stream, AAudio_FlushFromAccuracy accuracy, int64_t *inOutPosition)
+{
+	/* only POWER_SAVING_OFFLOADED output, which can't be opened here */
+	if (stream->direction != AAUDIO_DIRECTION_OUTPUT || stream->performance_mode != AAUDIO_PERFORMANCE_MODE_POWER_SAVING_OFFLOADED
+	    || (accuracy != AAUDIO_FLUSH_FROM_ACCURACY_UNDEFINED && accuracy != AAUDIO_FLUSH_FROM_FRAME_ACCURATE))
+		return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+	return *inOutPosition < 0 ? AAUDIO_ERROR_OUT_OF_RANGE : AAUDIO_ERROR_UNIMPLEMENTED;
+}
+
+/* AudioStreamTrack: AudioTrack's playback rate (AAudioConvert_*PlaybackParameters, isAudioPlaybackRateValid); the
+ * modes have the same numbers as PlaybackParams' */
+aaudio_result_t AAudioStream_setPlaybackParameters(AAudioStream *stream, const AAudioPlaybackParameters *parameters)
+{
+	if (stream->direction != AAUDIO_DIRECTION_OUTPUT)
+		return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+	if (parameters->fallbackMode < AAUDIO_FALLBACK_MODE_DEFAULT || parameters->fallbackMode > AAUDIO_FALLBACK_MODE_FAIL
+	    || parameters->stretchMode < AAUDIO_STRETCH_MODE_DEFAULT || parameters->stretchMode > AAUDIO_STRETCH_MODE_VOICE)
+		return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+	float speed = parameters->speed, pitch = parameters->pitch;
+	bool valid = parameters->fallbackMode == AAUDIO_FALLBACK_MODE_FAIL ? speed >= 0.1f && speed <= 6.0f : speed >= 0.01f && speed <= 20.0f;
+	if (!valid || pitch < 0.25f || pitch > 4.0f)
+		return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+	pthread_mutex_lock(&stream->lock);
+	aaudio_result_t result = AAUDIO_ERROR_INVALID_STATE;
+	if (stream->pcm) {
+		stream->speed.speed = speed; stream->speed.pitch = pitch;
+		stream->speed.fallback = parameters->fallbackMode; stream->speed.stretch = parameters->stretchMode;
+		result = AAUDIO_OK;
+	}
+	pthread_mutex_unlock(&stream->lock);
+	return result;
+}
+
+aaudio_result_t AAudioStream_getPlaybackParameters(AAudioStream *stream, AAudioPlaybackParameters *parameters)
+{
+	if (stream->direction != AAUDIO_DIRECTION_OUTPUT)
+		return AAUDIO_ERROR_ILLEGAL_ARGUMENT;
+	pthread_mutex_lock(&stream->lock);
+	aaudio_result_t result = AAUDIO_ERROR_INVALID_STATE;
+	if (stream->pcm) {
+		parameters->fallbackMode = stream->speed.fallback; parameters->stretchMode = stream->speed.stretch;
+		parameters->pitch = stream->speed.pitch; parameters->speed = stream->speed.speed;
+		result = AAUDIO_OK;
+	}
+	pthread_mutex_unlock(&stream->lock);
+	return result;
 }

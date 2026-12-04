@@ -315,6 +315,33 @@ final class Works {
             c.removeDefaultNetworkActiveListener(l);
             return active + " removed";
         });
+        // network stats without the usage access: the device summary is refused, the own history is empty (no counters)
+        check("netstats", () -> {
+            android.app.usage.NetworkStatsManager m = a.getSystemService(android.app.usage.NetworkStatsManager.class);
+            String device;
+            try { m.querySummaryForDevice(android.net.ConnectivityManager.TYPE_WIFI, null, 0, System.currentTimeMillis()); device = "allowed"; }
+            catch (SecurityException e) { device = "SecurityException"; }
+            android.app.usage.NetworkStats own = m.queryDetailsForUid(android.net.ConnectivityManager.TYPE_WIFI, null, 0, System.currentTimeMillis(), android.os.Process.myUid());
+            int n = 0;
+            for (android.app.usage.NetworkStats.Bucket b = new android.app.usage.NetworkStats.Bucket(); own.hasNextBucket(); n++) own.getNextBucket(b);
+            own.close();
+            android.app.usage.NetworkStatsManager.UsageCallback cb = new android.app.usage.NetworkStatsManager.UsageCallback() {
+                @Override public void onThresholdReached(int type, String subscriberId) { }
+            };
+            m.registerUsageCallback(android.net.ConnectivityManager.TYPE_WIFI, null, 1, cb);
+            m.unregisterUsageCallback(cb);
+            return device + ", own " + n + " buckets, usage callback removed";
+        });
+        // connection owner (only for the network stack and a VPN app) and diagnostics callbacks (only for a network's owner)
+        check("net owner", () -> {
+            android.net.ConnectivityManager c = a.getSystemService(android.net.ConnectivityManager.class);
+            int owner = c.getConnectionOwnerUid(android.system.OsConstants.IPPROTO_TCP, new java.net.InetSocketAddress("127.0.0.1", 1), new java.net.InetSocketAddress("127.0.0.1", 2));
+            android.net.ConnectivityDiagnosticsManager d = a.getSystemService(android.net.ConnectivityDiagnosticsManager.class);
+            android.net.ConnectivityDiagnosticsManager.ConnectivityDiagnosticsCallback cb = new android.net.ConnectivityDiagnosticsManager.ConnectivityDiagnosticsCallback() { };
+            d.registerConnectivityDiagnosticsCallback(new android.net.NetworkRequest.Builder().build(), Runnable::run, cb);
+            d.unregisterConnectivityDiagnosticsCallback(cb);
+            return owner + ", diagnostics removed";
+        });
         // HttpEngine (Cronet of the Tethering APEX): one request to a server of this process, which the cleartext policy refuses
         check("http engine", () -> {
             try (java.net.ServerSocket s = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {

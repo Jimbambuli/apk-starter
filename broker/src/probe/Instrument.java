@@ -309,6 +309,13 @@ final class Instrument {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
         }
         public void syncInputTransactions(boolean anim) {}
+        /** The display's rotation is the desktop's (the compositor's output transform), which a Wayland client does not
+         *  set: not frozen, as UiAutomationConnection when the window manager does not answer (false). */
+        public boolean setRotation(int rotation) { trusted(); return false; }
+        /** SurfaceFlinger's animation frame statistics count the frames of window animations; windows here are animated by
+         *  the desktop's compositor, not by this system, so there are none (frame count 0). */
+        public void clearWindowAnimationFrameStats() { trusted(); }
+        public android.view.WindowAnimationFrameStats getWindowAnimationFrameStats() { trusted(); return new android.view.WindowAnimationFrameStats(); }
         /** The display's picture is the desktop's, which a Wayland client does not read (the Screenshot portal asks the
          *  user): no capture, as UiAutomationConnection when captureDisplay cannot (UiAutomation.takeScreenshot: null). */
         public boolean takeScreenshot(android.graphics.Rect crop, android.window.ScreenCaptureInternal.ScreenCaptureListener l, int displayId) {

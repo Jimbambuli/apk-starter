@@ -68,6 +68,9 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
+    /** WifiServiceImpl.stopLocalOnlyHotspot: stops the hotspots the calling process started; startLocalOnlyHotspot is not
+     *  there, so it has none. */
+    public void stopLocalOnlyHotspot() {}
 
     // ---- permissions
     static boolean granted(String p, int uid) { return Am.checkComponentPermission(p, -1, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED; }
