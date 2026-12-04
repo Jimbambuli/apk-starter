@@ -264,7 +264,8 @@ final class Services {
 
     /** AppOpsService: only checkPackage (as AOSP: MODE_ALLOWED if the package belongs to the uid, else MODE_ERRORED; a
      *  DocumentsProvider checks its caller with it). Operations themselves are not built. */
-    /** OverlayManagerService without runtime resource overlays: none installed (DocumentsUI's ThemeOverlayManager asks). */
+    /** OverlayManagerService without runtime resource overlays: none installed (DocumentsUI's ThemeOverlayManager asks). Only
+     *  the system and privileged apps find it (Sm.SYSTEM_API). */
     static final class Overlays extends android.content.om.IOverlayManager.Stub {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }

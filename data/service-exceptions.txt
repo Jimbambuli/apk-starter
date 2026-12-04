@@ -19,3 +19,6 @@ no-service: credential ipsec performance_hint tethering
 
 [optional parts this device has not, the managers answer as on AOSP devices without them (F2g2): autofill off (AutofillManager without service, no FEATURE_AUTOFILL), DisabledWallpaperManager (the desktop owns the wallpaper; config_enableWallpaperService false, frameworks-base-0011)]
 no-service: autofill wallpaper
+
+[found only by the system and privileged apps (overlay_service is only a system_api_service, system/sepolicy): an app's OverlayManager commits its own overlays]
+no-service: overlay

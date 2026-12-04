@@ -121,11 +121,24 @@ final class Broker {
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
         }
-        public IBinder getService(String n) { who("servicemanager.getService"); return service(n); }
+        /** Services whose SELinux type is only a system_api_service (system/sepolicy service.te, service_contexts): servicemanager
+         *  lets the system's domains and privileged/platform apps find them (priv_app.te, platform_app.te: system_api_service
+         *  find), not untrusted_app. Of these the broker serves overlay (an app's OverlayManager then works on its own
+         *  self-targeting overlays, OverlayManager.commit with no service). */
+        static final Set<String> SYSTEM_API = Set.of("overlay");
+        /** servicemanager's Access::canFind for the calling uid */
+        static boolean canFind(String n) {
+            if (!SYSTEM_API.contains(n)) return true;
+            int uid = Binder.getCallingUid();
+            if (UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return true;
+            Pm.Pkg k = pm.forUid(uid);
+            return k != null && k.priv;
+        }
+        public IBinder getService(String n) { who("servicemanager.getService"); return canFind(n) ? service(n) : null; }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
             who("servicemanager.getService2");
-            IBinder b = service(n);
+            IBinder b = canFind(n) ? service(n) : null;
             if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
             android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
             w.service = b; // null = not found, as servicemanager answers
@@ -137,7 +150,7 @@ final class Broker {
             if (published != null) { published.put(n, b); return; }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
-        public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); return s.toArray(new String[0]); }
+        public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
         public boolean isDeclared(String n) { return false; }
     }
 

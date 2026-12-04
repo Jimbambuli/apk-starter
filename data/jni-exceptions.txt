@@ -104,7 +104,6 @@ missing android.webkit.WebViewLibraryLoader: nativeCreateRelroFile nativeLoadWit
 missing com.android.internal.content.F2fsUtils: nativeReleaseCompressedBlocks
 missing com.android.internal.content.NativeLibraryHelper: hasRenderscriptBitcode nativeCheckAlignment nativeClose nativeCopyNativeBinaries nativeFindSupportedAbi nativeOpenApk nativeOpenApkFd nativeSumNativeBinaries
 missing com.android.internal.content.om.OverlayConfig: createIdmap
-missing com.android.internal.content.om.OverlayManagerImpl: createFrroFile createIdmapFile getFabricatedOverlayInfo
 missing com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner: applyNativeFunction
 missing com.android.internal.dev.perfetto.sdk.PerfettoTrace: native_activate_trigger native_get_process_track_uuid native_get_thread_track_uuid native_register native_start_session native_stop_session
 missing com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category: native_delete native_init native_is_enabled native_register native_unregister
