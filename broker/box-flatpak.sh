@@ -138,6 +138,6 @@ if [ -n "$WEGC_BIO" ]; then
   [ "$role" = zygote ] && [ -n "$WEGC_N" ] && export XDG_DATA_DIRS=$WEGC_BIO/share:${XDG_DATA_DIRS:-/usr/share} \
     BIONIC_LD_LIBRARY_PATH=/system/lib64:/data/app-lib/$WV/x86_64 LINKER_DIE_AT_RUNTIME=1 WEGC_BIONIC=1
 fi
-export ART_APEX_DATA=$BI ANDROID_DATA=/data LD_LIBRARY_PATH=$GLD$BLD$A/lib64:$B ANDROID_I18N_ROOT=$A/com.android.i18n \
+export ART_APEX_DATA=$BI ANDROID_ROOT=/system ANDROID_DATA=/data LD_LIBRARY_PATH=$GLD$BLD$A/lib64:$B ANDROID_I18N_ROOT=$A/com.android.i18n \
   ANDROID_TZDATA_ROOT=$A/com.android.tzdata ANDROID_ART_ROOT=$A
 vm; exec "${VM[@]}"

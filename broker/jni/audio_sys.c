@@ -202,6 +202,11 @@ int wegc_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
     return ports_index_of ? ports_index_of(out, id, index) : 0;
 }
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
+/* DngCreator: AOSP's natives (of libandroid_runtime on a device) in libwegc_dng, whose JNI_OnLoad registers them; the
+ * class initializer's nativeClassInit loads it */
+static void dng_init(JNIEnv *e, jclass c) {
+    if (load(e, "wegc_dng")) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeClassInit", "()V"));
+}
 /* ToneGenerator: AOSP's (libaudioclient, android_media_ToneGenerator) on an AudioTrack of the process, in libwegc_stagefright */
 #define SETUP_TONE "(IILjava/lang/String;)V"
 static void tg_setup(JNIEnv *e, jobject t, jint stream, jint volume, jstring pkg) {
@@ -259,6 +264,7 @@ static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_in
 static const JNINativeMethod tone_methods[] = { {"native_setup", SETUP_TONE, tg_setup}, {"native_finalize", "()V", nop} };
 static const JNINativeMethod codec_methods[] = { {"native_init", "()V", media_init} };
 static const JNINativeMethod player_methods[] = { {"native_init", "()V", player_init} };
+static const JNINativeMethod dng_methods[] = { {"nativeClassInit", "()V", dng_init} };
 static const JNINativeMethod muxer_methods[] = { {"nativeSetup", SETUP_MUXER, mx_setup} };
 static const JNINativeMethod track_methods[] = {
     {"native_setup", SETUP_TRACK, at_setup}, {"native_is_direct_output_supported", "(IIIIIII)Z", at_direct},
@@ -366,5 +372,6 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/MediaDrm", drm_methods, sizeof drm_methods / sizeof *drm_methods);
     reg(e, "android/media/MediaCrypto", crypto_methods, sizeof crypto_methods / sizeof *crypto_methods);
     reg(e, "android/media/MediaDescrambler", descrambler_methods, 2);
+    reg(e, "android/hardware/camera2/DngCreator", dng_methods, 1);
     return JNI_VERSION_1_6;
 }

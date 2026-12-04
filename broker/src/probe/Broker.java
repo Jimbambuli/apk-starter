@@ -246,16 +246,33 @@ final class Broker {
     /**
      * PermissionChecker ("permission_checker", PermissionManagerService.PermissionCheckerService): every attribution of
      * the chain, but the data source itself, must hold the permission (checkComponentPermission: root/system uids have all). No app ops service: every
-     * op is in its default mode (allowed), so a held runtime permission is GRANTED, never SOFT_DENIED.
+     * op is in its default mode (allowed), so a held runtime permission is GRANTED, never SOFT_DENIED. An app op permission (MEDIA_ROUTING_CONTROL,
+     * MANAGE_EXTERNAL_STORAGE ...) as checkAppOpPermission: the mode of its op decides, the permission only in MODE_DEFAULT.
      */
     static final class PermChecker extends android.permission.IPermissionChecker.Stub {
         public int checkPermission(String p, android.content.AttributionSourceState s, String msg, boolean forDataDelivery,
                 boolean startDataDelivery, boolean fromDatasource, int attributedOp) {
             who("permission_checker.checkPermission");
             Objects.requireNonNull(p); Objects.requireNonNull(s);
+            android.content.pm.PermissionInfo i = pm.permissionInfo(p, 0);
+            if (i != null && i.isAppOp()) return checkAppOpPermission(p, new android.content.AttributionSource(s), fromDatasource);
             for (android.content.AttributionSource a = new android.content.AttributionSource(s), first = a; a != null; a = a.getNext())
                 if (!(fromDatasource && a == first) && Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                     return PERMISSION_HARD_DENIED;
+            return PERMISSION_GRANTED;
+        }
+        /** PermissionCheckerService.checkAppOpPermission: each attribution of the chain, but the data source itself, by the mode of the
+         *  permission's op (of an app; other uids: allowed), in MODE_DEFAULT by the permission */
+        private static int checkAppOpPermission(String p, android.content.AttributionSource first, boolean fromDatasource) {
+            int op = android.app.AppOpsManager.permissionToOpCode(p);
+            if (op < 0) return PERMISSION_HARD_DENIED;
+            for (android.content.AttributionSource a = first; a != null; a = a.getNext()) {
+                if (fromDatasource && a == first) continue;
+                int m = UserHandle.isApp(a.getUid()) ? appOps.checkOperation(op, a.getUid(), a.getPackageName()) : android.app.AppOpsManager.MODE_ALLOWED;
+                if (m == android.app.AppOpsManager.MODE_IGNORED || m == android.app.AppOpsManager.MODE_ERRORED) return PERMISSION_HARD_DENIED;
+                if (m == android.app.AppOpsManager.MODE_DEFAULT && Am.checkComponentPermission(p, -1, a.getUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    return PERMISSION_HARD_DENIED;
+            }
             return PERMISSION_GRANTED;
         }
         /** PermissionCheckerService.checkOp: the app ops of those a source acts for (of itself, if it acts for none). */
@@ -555,7 +572,7 @@ final class Broker {
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
         LAZY.put("media_router", () -> SystemServices.binder(() -> {   // routes of the device and of MediaRoute2ProviderServices
-            com.android.server.media.MediaRouterService r = new com.android.server.media.MediaRouterService(context);
+            com.android.server.media.MediaRouterService r = new com.android.server.media.MediaRouterService(SystemServices.onMain(context));
             try { r.systemRunning(); } catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
             return r;
         }));

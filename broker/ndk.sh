@@ -82,6 +82,7 @@ for N in $PARTS; do case $N in
       chk works 'media router: 1 true Phone, router2 1 true 2 Phone'   # the device's route, TYPE_BUILTIN_SPEAKER, AOSP's name
       chk works 'cas: false unsupported'
       chk works 'media parser: android.media.mediaparser.Mp4Parser released'
+      chk works 'dng: AssertionError Height and width of image buffer did not'   # AOSP's check of both sizes, read from the metadata
       chk works 'etc1: 4x4 true true'
       chk works 'visibility: [12]'
       chk works 'gl: texture 255,128,0 6408 EGL_BAD_MATCH no sync .* 0x0'

@@ -59,6 +59,13 @@ final class MediaSessions extends ISessionManager.Stub {
             this.uid = uid; this.pid = pid; this.pkg = pkg; this.tag = tag; this.cb = cb; this.info = info;
         }
         boolean playing() { return state != null && state.isActive(); }
+        /** MediaSessionRecord.adjustVolume: local on its stream; remote to the app unless fixed (and no muting). */
+        void adjustVolume(String p, int pid, int uid, String op, int dir, int flags) throws RemoteException {
+            if (!remote) { adjust(op, stream(), dir, flags); return; }
+            if (remoteControl == android.media.VolumeProvider.VOLUME_CONTROL_FIXED || dir == AudioManager.ADJUST_TOGGLE_MUTE
+                    || dir == AudioManager.ADJUST_MUTE || dir == AudioManager.ADJUST_UNMUTE) return;
+            cb.onAdjustVolume(p, pid, uid, dir);
+        }
         interface Ev { void to(ISessionControllerCallback c) throws RemoteException; }
         void notify(Ev e) {
             for (Object[] c : callbacks) try { e.to((ISessionControllerCallback) c[1]); } catch (RemoteException x) { callbacks.remove(c); }
@@ -172,14 +179,33 @@ final class MediaSessions extends ISessionManager.Stub {
         for (Rec r : all) if (r.controller == t.getBinder().asBinder()) return r.mediaButton(pkg, Binder.getCallingPid(), Binder.getCallingUid(), true, e);
         return false;
     }
-    /** The desktop owns the volume keys; an app's own one adjusts the stream (AudioService). */
-    public void dispatchVolumeKeyEvent(String pkg, String op, boolean asSystem, KeyEvent e, int stream, boolean musicOnly) {
-        if (e.getAction() != KeyEvent.ACTION_DOWN) return;
-        int dir = e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE;
-        dispatchAdjustVolume(pkg, op, stream, dir, AudioManager.FLAG_SHOW_UI);
+    /** The desktop owns the volume keys; an app's own one (MediaSessionService.dispatchVolumeKeyEventLocked): down adjusts,
+     *  up adjusts by 0, mute toggles on its first down. */
+    public void dispatchVolumeKeyEvent(String pkg, String op, boolean asSystem, KeyEvent e, int stream, boolean musicOnly) throws RemoteException {
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
+        int dir = e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : 0;
+        if (!down && !up) return;
+        int flags = AudioManager.FLAG_FROM_KEY;
+        if (!musicOnly) flags |= up ? AudioManager.FLAG_PLAY_SOUND | AudioManager.FLAG_VIBRATE : AudioManager.FLAG_SHOW_UI | AudioManager.FLAG_VIBRATE;
+        if (dir != 0) dispatchAdjustVolume(pkg, op, stream, up ? 0 : dir, flags);
+        else if (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_MUTE && down && e.getRepeatCount() == 0) dispatchAdjustVolume(pkg, op, stream, AudioManager.ADJUST_TOGGLE_MUTE, flags);
     }
-    public void dispatchAdjustVolume(String pkg, String op, int stream, int dir, int flags) {
-        adjust(op, stream == AudioManager.USE_DEFAULT_STREAM_TYPE ? AudioManager.STREAM_MUSIC : stream, dir, flags);
+    /** MediaSessionService.dispatchAdjustVolumeLocked: the default volume session takes it, unless it is another app's while
+     *  the caller plays; else the stream (no stream is active for AudioSystem here, so none is preferred). */
+    public void dispatchAdjustVolume(String pkg, String op, int stream, int dir, int flags) throws RemoteException {
+        int uid = Binder.getCallingUid();
+        Rec s = defaultVolumeSession();
+        if (s != null && s.uid != uid && ((Audio) Broker.service("audio")).playing(uid)) s = null;
+        if (s != null) s.adjustVolume(pkg, Binder.getCallingPid(), uid, op, dir, flags);
+        else adjust(op, stream == AudioManager.USE_DEFAULT_STREAM_TYPE ? AudioManager.STREAM_MUSIC : stream, dir, flags);
+    }
+    /** MediaSessionStack.getDefaultVolumeSession: the first active session that plays and handles volume keys
+     *  (MediaSessionRecord.canHandleVolumeKey: local, or remote without fixed volume). */
+    Rec defaultVolumeSession() {
+        synchronized (all) {
+            for (Rec r : all) if (r.active && r.playing() && (!r.remote || r.remoteControl != android.media.VolumeProvider.VOLUME_CONTROL_FIXED)) return r;
+        }
+        return null;
     }
     static void adjust(String op, int stream, int dir, int flags) {
         try { ((Audio) Broker.service("audio")).adjustStreamVolume(stream, dir, flags, op); }
@@ -256,7 +282,7 @@ final class MediaSessions extends ISessionManager.Stub {
         public long getFlags() { return r.flags; }
         public MediaController.PlaybackInfo getVolumeAttributes() { return r.volume(); }
         public void adjustVolume(String p, String op, int dir, int flags) throws RemoteException {
-            if (r.remote) r.cb.onAdjustVolume(p, pid(), uid(), dir); else adjust(op, r.stream(), dir, flags);
+            r.adjustVolume(p, pid(), uid(), op, dir, flags);
         }
         public void setVolumeTo(String p, String op, int v, int flags) throws RemoteException {
             if (r.remote) r.cb.onSetVolumeTo(p, pid(), uid(), v);
