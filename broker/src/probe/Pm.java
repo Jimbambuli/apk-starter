@@ -452,8 +452,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         switch (level & PermissionInfo.PROTECTION_MASK_BASE) {
             case PermissionInfo.PROTECTION_NORMAL: return true;
             case PermissionInfo.PROTECTION_DANGEROUS:
-                // no decision in the registry: FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs)
-                if (perm.equals(FAKE_PACKAGE_SIGNATURE) && !runtime.containsKey(perm)) return isMicrogSigned(k);
+                // FAKE_PACKAGE_SIGNATURE only for microG itself (what the starter's microG setup installs), unless revoked
+                if (perm.equals(FAKE_PACKAGE_SIGNATURE)) return isMicrogSigned(k) && !Boolean.FALSE.equals(runtime.get(perm));
                 // a permission split from others (PackageParser added it): granted as those (AppIdPermissionPolicy.inheritImplicitPermissionStates)
                 if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
                 // DefaultPermissionGrantPolicy: the system packages of the "media" and "downloads" providers, system fixed
@@ -510,11 +510,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /**
      * lineageos4microg mayFakeSignature with LineageOS' restriction: a package holding FAKE_PACKAGE_SIGNATURE, targeting
      * API 23+, with the "fake-signature" meta-data, is seen with that signature (signatures and signingInfo), and only
-     * Google's certificate may be faked. Nothing else is spoofed.
+     * microG itself (isMicrogSigned) may fake, and only Google's certificate. Nothing else is spoofed.
      */
     static PackageInfo mayFakeSignature(Pkg k, PackageInfo pi) {
         Bundle md = k.p.mAppMetaData;
-        if (pi == null || md == null || !k.granted.contains(FAKE_PACKAGE_SIGNATURE)
+        if (pi == null || md == null || !k.granted.contains(FAKE_PACKAGE_SIGNATURE) || !isMicrogSigned(k)
                 || k.p.applicationInfo.targetSdkVersion <= Build.VERSION_CODES.LOLLIPOP_MR1) return pi;
         String fake = md.getString("fake-signature");
         if (TextUtils.isEmpty(fake)) return pi;
