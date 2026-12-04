@@ -34,17 +34,15 @@ final class Setup {
     static final String AURORA_API = "https://f-droid.org/api/v1/packages/" + AURORA;
     static final String AURORA_APK = "https://f-droid.org/repo/%s_%d.apk";
 
-    static final String GMS = "com.google.android.gms", GSF = "com.google.android.gsf", VENDING = "com.android.vending";
-    /** Order of installation: GsfProxy and Companion before GmsCore, as in microg.py. */
-    static final List<String> MICROG = List.of(GSF, VENDING, GMS);
+    static final String GMS = "com.google.android.gms", VENDING = "com.android.vending";
+    /** Order of installation: Companion before GmsCore, as in microg.py. No GsfProxy: optional for microG (only the
+     *  legacy C2DM push) and its last version (targetSdk 23) cannot be installed on Android 16. */
+    static final List<String> MICROG = List.of(VENDING, GMS);
     static final String MICROG_INDEX = "https://microg.org/fdroid/repo/index-v1.json";
     static final String MICROG_APK = "https://microg.org/fdroid/repo/";
-    // GmsCore and Companion: signed by the NOGAPPS Project (checked 3.11. and 22.11.2026); GsfProxy 8 has only a v1
-    // signature, its file checksum is pinned instead
+    // GmsCore and Companion: signed by the NOGAPPS Project (checked 3.11. and 22.11.2026)
     static final String MICROG_SIGNER = "9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165";
-    static final Map<String, String> PINNED_SHA256 =
-            Map.of(GSF, "86891b174301f06a1c84187b545a0a2a57044c6b768f3e84e865908743349692");
-    static final Map<String, Long> MAX_SIZE = Map.of(GMS, 200L << 20, GSF, 1L << 20, VENDING, 32L << 20, AURORA, 100L << 20);
+    static final Map<String, Long> MAX_SIZE = Map.of(GMS, 200L << 20, VENDING, 32L << 20, AURORA, 100L << 20);
     private static final Pattern APK_NAME = Pattern.compile("[A-Za-z0-9._-]+\\.apk");
     private static final int TIMEOUT_MS = 60_000;
 
@@ -65,8 +63,8 @@ final class Setup {
         return apk;
     }
 
-    /** One microG package from the microG repository into dir, checked: SHA-256 (from the index, pinned for GsfProxy),
-     *  signer (GmsCore, Companion), package and version. */
+    /** One microG package from the microG repository into dir, checked: SHA-256 (from the index), signer, package and
+     *  version. */
     static File microg(Context c, String pkg, byte[] index, File dir) throws IOException {
         String name, hash;
         long code;
@@ -91,10 +89,10 @@ final class Setup {
         }
         File apk = new File(dir, pkg + ".apk");
         String digest = download(MICROG_APK + name, apk, MAX_SIZE.get(pkg));
-        if (!digest.equals(hash) || !digest.equals(PINNED_SHA256.getOrDefault(pkg, hash))) {
+        if (!digest.equals(hash)) {
             throw new IOException("the downloaded " + pkg + " does not match its checksum; it was not installed");
         }
-        check(c, apk, pkg, code, PINNED_SHA256.containsKey(pkg) ? null : MICROG_SIGNER);
+        check(c, apk, pkg, code, MICROG_SIGNER);
         return apk;
     }
 
@@ -112,14 +110,13 @@ final class Setup {
         throw last;
     }
 
-    /** Package, version and (if signer is given) the only signing certificate, as Android reads them from the APK. */
+    /** Package, version and the only signing certificate, as Android reads them from the APK. */
     private static void check(Context c, File apk, String pkg, long code, String signer) throws IOException {
         PackageInfo p = c.getPackageManager().getPackageArchiveInfo(apk.getPath(),
                 PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES));
         if (p == null || !pkg.equals(p.packageName) || p.getLongVersionCode() != code) {
             throw new IOException("the downloaded file is not " + pkg + " " + code);
         }
-        if (signer == null) return;
         Signature[] signers = p.signingInfo == null || p.signingInfo.hasMultipleSigners() ? null
                 : p.signingInfo.getApkContentsSigners();
         String found = signers != null && signers.length == 1 ? sha256(signers[0].toByteArray()) : "none";
