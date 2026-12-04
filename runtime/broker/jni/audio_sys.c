@@ -201,6 +201,19 @@ int wegc_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
     if (!ports_index_of && !load(e, "wegc_audio")) { (*e)->ExceptionClear(e); return 0; }
     return ports_index_of ? ports_index_of(out, id, index) : 0;
 }
+static wegc_effects_active_fn fx_active;
+static wegc_effects_process_fn fx_process;
+void wegc_audiosys_effects(wegc_effects_active_fn active, wegc_effects_process_fn process) {
+    __atomic_store_n(&fx_process, process, __ATOMIC_RELEASE); __atomic_store_n(&fx_active, active, __ATOMIC_RELEASE);
+}
+int wegc_audiosys_effects_active(int session, int record) {
+    wegc_effects_active_fn f = __atomic_load_n(&fx_active, __ATOMIC_ACQUIRE);
+    return f ? f(session, record) : 0;
+}
+void wegc_audiosys_effects_process(int session, int record, void *data, uint32_t frames, int enc, int rate, int channels) {
+    wegc_effects_process_fn f = __atomic_load_n(&fx_process, __ATOMIC_ACQUIRE);
+    if (f) f(session, record, data, frames, enc, rate, channels);
+}
 static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
 /* DngCreator: AOSP's natives (of libandroid_runtime on a device) in libwegc_dng, whose JNI_OnLoad registers them; the
  * class initializer's nativeClassInit loads it */
