@@ -10,6 +10,7 @@ missing sun.misc.Version: getJdkSpecialVersion getJdkVersionInfo getJvmSpecialVe
 missing sun.nio.ch.Net: remoteInetAddress remotePort
 
 [declared in Java, AOSP has no such native]
+missing android.graphics.Paint: nGetRunCharacterAdvance
 missing android.view.SurfaceControl: nativeAddJankDataListener nativeSetCanOccludePresentation
 
 [DRM: no scheme is supported, so there is never an object to call this on (DrmManagerClient: broker/jni/drm_jni.c answers as a device without DRM plug-ins)]
@@ -49,7 +50,6 @@ missing android.graphics.pdf.PdfEditor: nativeClose nativeGetPageCount nativeGet
 
 [graphics statistics of the system: not built]
 missing android.graphics.GraphicsStatsService: nAddToDump nCreateDump nFinishDump nFinishDumpInMemory nGetAshmemSize nSaveBuffer nativeDestructor nativeInit
-missing android.graphics.Paint: nGetRunCharacterAdvance
 
 [RenderScript: AOSP's librs_jni registers these neither (Java declarations without an implementation)]
 missing android.renderscript.RenderScript: rsnAllocationData2D rsnContextBindSampler rsnContextSetSurfaceTexture
