@@ -14,8 +14,10 @@ import java.util.ArrayList;
  * to the window under the pointer (ViewRootImpl makes ENTERED/EXITED for its views from these), ACTION_DRAG_EXITED to the
  * window it leaves, ACTION_DROP with the ClipData to the one it is dropped on; that window's reportDropResult ends the drag
  * (ACTION_DRAG_ENDED to all started windows) and tells the source (wl_data_offer.finish).
- * From another client: text only, as a ClipData item (no URIs, so no grants: no IDragAndDropPermissions); valid targets are
- * the process' visible windows (a global drag).
+ * From another client: text as a ClipData item; files (text/uri-list) as content URIs the broker gives for what the
+ * desktop offered (its proxy reads the offer along, BrokerWindows.drop), with an IDragAndDropPermissions that grants read
+ * access on take (Activity.requestDragAndDropPermissions), as DragState does for a global drag with
+ * DRAG_FLAG_GLOBAL_URI_READ; valid targets are the process' visible windows (a global drag).
  * From the app (View.startDragAndDrop -> IWindowSession.performDrag): a Wayland drag of our own from the window's surface
  * (the press that holds the implicit grab), as InputDispatcher transfers the touch: the window's gesture ends with
  * ACTION_CANCEL. Without DRAG_FLAG_GLOBAL the only valid target is the source window and the desktop is offered only a type
@@ -57,7 +59,8 @@ final class Dnd {
         if (type == 0 && local != null && desc != null) type = 1;   // our own drag back over us
         if (type == 0) {
             if (mime == null) { A3.log("DND enter without text: not offered to the app"); return; }
-            desc = local != null ? local.desc : new ClipDescription("", new String[] {ClipDescription.MIMETYPE_TEXT_PLAIN});
+            desc = local != null ? local.desc : new ClipDescription("", new String[] {
+                    mime.equals(ClipDescription.MIMETYPE_TEXT_URILIST) ? ClipDescription.MIMETYPE_TEXT_URILIST : ClipDescription.MIMETYPE_TEXT_PLAIN});
             started.clear(); target = null;
             for (WindowLayer.Wnd w : WindowLayer.byId.values())
                 if (w.visible && w.client != null && valid(w) && !started.contains(w)) { started.add(w); send(w, DragEvent.ACTION_DRAG_STARTED, 0, 0, null, false); }
@@ -80,15 +83,21 @@ final class Dnd {
         if (type == 0 || type == 1) send(w, DragEvent.ACTION_DRAG_LOCATION, p[0], p[1], null, false);
         if (type == 3) {
             ClipData data;
+            com.android.internal.view.IDragAndDropPermissions perms = null;
             if (local != null) data = local.data;
             else {
                 String text = Win.nDragText();
                 if (text == null) { A3.log("DND drop on " + w.name() + ": no text"); Win.nDragFinish(false); end(false); return; }
-                data = ClipData.newPlainText("", text);
+                if (desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST)) {   // files: what the broker read along
+                    Object[] f = BrokerWindows.drop();
+                    if (f[0] == null) { A3.log("DND drop on " + w.name() + ": no file the broker gives"); Win.nDragFinish(false); end(false); return; }
+                    data = (ClipData) f[0]; perms = (com.android.internal.view.IDragAndDropPermissions) f[1];
+                } else data = ClipData.newPlainText("", text);
             }
-            A3.log("DND drop on " + w.name() + " at " + Math.round(p[0]) + "," + Math.round(p[1]) + (local != null ? " (our own drag)" : ""));
+            A3.log("DND drop on " + w.name() + " at " + Math.round(p[0]) + "," + Math.round(p[1]) + (local != null ? " (our own drag)" : "")
+                    + (perms != null ? ", " + data.getItemCount() + " file(s) " + data.getItemAt(0).getUri() : ""));
             dropped = w;
-            send(w, DragEvent.ACTION_DROP, p[0], p[1], data, false);
+            send(w, DragEvent.ACTION_DROP, p[0], p[1], data, false, perms);
         }
     }
 
@@ -114,9 +123,11 @@ final class Dnd {
         started.clear(); target = null; desc = null; local = null;
     }
 
-    static void send(WindowLayer.Wnd w, int action, float x, float y, ClipData data, boolean result) {
-        DragEvent e = DragEvent.obtain(action, x, y, 0, 0, android.view.Display.DEFAULT_DISPLAY, 0, null,
-                action == DragEvent.ACTION_DRAG_ENDED ? null : desc, data, null, null, result);
+    static void send(WindowLayer.Wnd w, int action, float x, float y, ClipData data, boolean result) { send(w, action, x, y, data, result, null); }
+    static void send(WindowLayer.Wnd w, int action, float x, float y, ClipData data, boolean result, com.android.internal.view.IDragAndDropPermissions perms) {
+        int flags = perms != null ? View.DRAG_FLAG_GLOBAL | View.DRAG_FLAG_GLOBAL_URI_READ : 0;
+        DragEvent e = DragEvent.obtain(action, x, y, 0, 0, android.view.Display.DEFAULT_DISPLAY, flags, null,
+                action == DragEvent.ACTION_DRAG_ENDED ? null : desc, data, null, perms, result);
         try { w.client.dispatchDragEvent(e); } catch (android.os.RemoteException ex) { /* its window is gone */ }
     }
 }

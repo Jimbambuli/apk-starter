@@ -408,10 +408,12 @@ static const char *sel_mime;              // best text MIME type of sel_offer
 static struct wl_data_source *own_src;    // our source while we own the selection
 static char *own_text;
 static const char *TEXT_MIMES[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"};
+static struct wl_data_offer *uri_offer;   // the newest offer with text/uri-list (files): a drag of it brings files (W10)
 
 static void off_offer(void *d, struct wl_data_offer *o, const char *mime) {
     (void)d;
     if (!strcmp(mime, "application/x-wegc-drag") && !wl_data_offer_get_user_data(o)) wl_data_offer_set_user_data(o, (void *)"application/x-wegc-drag");
+    if (!strcmp(mime, "text/uri-list")) uri_offer = o;
     for (int32_t i = 0; i < 5; i++) {
         if (strcmp(mime, TEXT_MIMES[i])) continue;
         const char *cur = wl_data_offer_get_user_data(o);
@@ -436,12 +438,13 @@ static void call_drag(int32_t type) {
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midDrag, (jint)type, (jint)dnd_id, (jfloat)wl_fixed_to_double(dnd_x), (jfloat)wl_fixed_to_double(dnd_y), m); jcheck();
     if (m) (*cur_env)->DeleteLocalRef(cur_env, m);
 }
-static void dnd_drop_offer(void) { if (dnd_offer) wl_data_offer_destroy(dnd_offer); dnd_offer = NULL; dnd_mime = NULL; dnd_id = -1; }
+static void dnd_drop_offer(void) { if (dnd_offer) wl_data_offer_destroy(dnd_offer); if (uri_offer == dnd_offer) uri_offer = NULL; dnd_offer = NULL; dnd_mime = NULL; dnd_id = -1; }
 static void dd_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o) {
     (void)d; (void)dev;
     if (dnd_offer && dnd_offer != o) wl_data_offer_destroy(dnd_offer);
     dnd_offer = o; dnd_mime = o ? wl_data_offer_get_user_data(o) : NULL; dnd_id = surf_id(sf); dnd_x = x; dnd_y = y;
-    if (o) {   // we take text, as a copy (version 3: without an action the desktop cancels the drop)
+    if (o && o == uri_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-wegc-drag"))) dnd_mime = "text/uri-list";   // files before their text
+    if (o) {   // we take files or text, as a copy (version 3: without an action the desktop cancels the drop)
         wl_data_offer_accept(o, s, dnd_mime);
         wl_data_offer_set_actions(o, dnd_mime ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : 0, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
     }
@@ -516,6 +519,7 @@ static void nDragFinish(JNIEnv *env, jclass c, jboolean taken) {
 static void dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *o) {
     (void)d; (void)dev;
     if (sel_offer) wl_data_offer_destroy(sel_offer);
+    if (uri_offer == sel_offer) uri_offer = NULL;
     sel_offer = o;
     sel_mime = o ? wl_data_offer_get_user_data(o) : NULL;
     fprintf(stderr, "wlwin: selection offer %s, text mime %s, own source %s\n", o ? "yes" : "none", sel_mime ? sel_mime : "-", own_src ? "yes" : "no");

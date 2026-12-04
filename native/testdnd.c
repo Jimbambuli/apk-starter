@@ -1,6 +1,7 @@
 // Test drag source for W10 (drag and drop from the desktop): a second Wayland client, as a file manager or text editor
 // would be. A 100x100 toplevel (app_id testdnd, brown); a left button press on it starts a drag (wl_data_device.start_drag)
-// that offers TEXT as text/plain;charset=utf-8 and text/plain, copy. Logs what the target does with it.
+// that offers TEXT as text/plain;charset=utf-8 and text/plain, copy; TEXT file://PATH: a file, as a file manager offers it,
+// also as text/uri-list (the URI and CRLF). Logs what the target does with it.
 // usage: testdnd TEXT   (log to stderr)
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -29,8 +30,15 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &
 static void s_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; LOG("target accepts %s", m ? m : "nothing"); }
 static void s_send(void *d, struct wl_data_source *s, const char *mime, int32_t fd) {
     (void)d; (void)s;
-    size_t n = strlen(text), off = 0;
-    while (off < n) { ssize_t w = write(fd, text + off, n - off); if (w <= 0) break; off += (size_t)w; }
+    char buf[4096];
+    const char *t = text;
+    if (!strcmp(mime, "text/uri-list")) {   // one URI per line; spaces in TEXT part them
+        size_t k = 0;
+        for (const char *c = text; *c && k + 3 < sizeof buf; c++) if (*c == ' ') { buf[k++] = '\r'; buf[k++] = '\n'; } else buf[k++] = *c;
+        buf[k++] = '\r'; buf[k++] = '\n'; buf[k] = 0; t = buf;
+    }
+    size_t n = strlen(t), off = 0;
+    while (off < n) { ssize_t w = write(fd, t + off, n - off); if (w <= 0) break; off += (size_t)w; }
     close(fd);
     LOG("sent %zu bytes as %s", off, mime);
 }
@@ -48,6 +56,7 @@ static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t,
     if (b != 0x110 || !st || !dd) return;   // BTN_LEFT pressed: the drag starts (its implicit grab)
     struct wl_data_source *src = wl_data_device_manager_create_data_source(ddm);
     wl_data_source_add_listener(src, &src_l, NULL);
+    if (!strncmp(text, "file://", 7)) wl_data_source_offer(src, "text/uri-list");
     wl_data_source_offer(src, "text/plain;charset=utf-8");
     wl_data_source_offer(src, "text/plain");
     wl_data_source_set_actions(src, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
@@ -98,6 +107,8 @@ static const struct xdg_toplevel_listener tl_l = {tl_configure, tl_close, NULL, 
 
 int main(int argc, char **argv) {
     text = argc > 1 ? argv[1] : "testdnd";
+    static char all[4096];   // several arguments: one text, parted by spaces
+    for (int32_t i = 2; i < argc && strlen(text) + strlen(argv[i]) + 2 < sizeof all; i++) { if (text != all) { snprintf(all, sizeof all, "%s", text); text = all; } strcat(all, " "); strcat(all, argv[i]); }
     struct wl_display *dpy = wl_display_connect(NULL);
     if (!dpy) { LOG("no display"); return 1; }
     wl_registry_add_listener(wl_display_get_registry(dpy), &reg_l, NULL);

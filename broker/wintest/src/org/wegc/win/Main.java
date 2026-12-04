@@ -62,6 +62,11 @@ public class Main extends Activity {
         });
         return v;
     }
+    String read(android.net.Uri u) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) { return new String(in.readAllBytes()).trim(); }
+        catch (Exception x) { return x.getClass().getSimpleName(); }
+    }
+
     /** Drag and drop (W10): what reaches the window, the dropped text. */
     boolean drag(View v, android.view.DragEvent e) {
         String n = getClass().getSimpleName();
@@ -69,7 +74,15 @@ public class Main extends Activity {
             case android.view.DragEvent.ACTION_DRAG_STARTED: log("drag started " + n + " " + e.getClipDescription().getMimeType(0)); return true;
             case android.view.DragEvent.ACTION_DRAG_ENTERED: log("drag entered " + n); return true;
             case android.view.DragEvent.ACTION_DRAG_EXITED: log("drag exited " + n); return true;
-            case android.view.DragEvent.ACTION_DROP: log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true;
+            case android.view.DragEvent.ACTION_DROP: {
+                android.net.Uri u = e.getClipData().getItemAt(0).getUri();
+                if (u == null) { log("drop " + n + " text " + e.getClipData().getItemAt(0).getText()); return true; }
+                // a file (15b): not readable before the permissions are taken, then readable (as the CTS drag targets do)
+                log("drop " + n + " file " + e.getClipDescription().getMimeType(0) + " before take " + read(u));
+                android.view.DragAndDropPermissions p = requestDragAndDropPermissions(e);
+                log("drop " + n + " file permissions " + (p != null) + " read " + read(u));
+                return true;
+            }
             case android.view.DragEvent.ACTION_DRAG_ENDED: log("drag ended " + n + " result " + e.getResult()); return true;
         }
         return true;
