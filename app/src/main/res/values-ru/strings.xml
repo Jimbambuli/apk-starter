@@ -15,6 +15,7 @@
     <string name="background_hint">Приложения запускаются быстрее; постоянно требуется немного больше памяти.</string>
     <string name="about">О приложении APK Starter</string>
     <string name="about_text">Запускайте приложения Android на рабочем столе Linux.\nGPL-3.0-or-later. Эта программа поставляется без каких-либо гарантий.</string>
+    <string name="about_versions">Версии\nПриложение запуска: %1$s (%2$s)\nСреда выполнения: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Получайте приложения через Aurora Store или откройте файл APK, они запускаются как обычные программы.</string>
     <string name="empty_drop">Или перетащите файл APK в это окно, или откройте его через APK Starter в файловом менеджере.</string>
     <string name="no_match">Нет подходящих приложений.</string>

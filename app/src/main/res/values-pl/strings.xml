@@ -15,6 +15,7 @@
     <string name="background_hint">Aplikacje uruchamiają się szybciej; stale potrzeba nieco więcej pamięci.</string>
     <string name="about">O programie APK Starter</string>
     <string name="about_text">Uruchamiaj aplikacje Androida na pulpicie Linuksa.\nGPL-3.0-or-later. Ten program jest dostarczany bez jakiejkolwiek gwarancji.</string>
+    <string name="about_versions">Wersje\nAplikacja startowa: %1$s (%2$s)\nŚrodowisko uruchomieniowe: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Pobierz aplikacje przez Aurora Store lub otwórz plik APK, uruchamiają się jak zwykłe programy.</string>
     <string name="empty_drop">Albo upuść plik APK w tym oknie, albo otwórz go w APK Starter z poziomu menedżera plików.</string>
     <string name="no_match">Brak pasujących aplikacji.</string>

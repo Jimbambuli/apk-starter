@@ -15,6 +15,7 @@
     <string name="background_hint">Apps start faster; needs somewhat more memory all the time.</string>
     <string name="about">About APK Starter</string>
     <string name="about_text">Run Android apps on the Linux desktop.\nGPL-3.0-or-later. This program comes with absolutely no warranty.</string>
+    <string name="about_versions">Versions\nStarter app: %1$s (%2$s)\nRuntime: %3$s\nDigitalis: %4$s\nART: %5$s</string>
     <string name="empty">Get apps with Aurora Store or open an APK file – they start like normal programs.</string>
     <string name="empty_drop">Or drop an APK file into this window, or open it with APK Starter in the file manager.</string>
     <string name="no_match">No app matches.</string>
