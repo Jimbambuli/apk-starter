@@ -363,20 +363,24 @@ final class WindowLayer {
     /** The task of this process whose toplevel the activity's windows are layers of: that of the activity below it in its Android
      *  task (the broker knows it), if its theme is translucent or floating (ActivityRecord: occludesParent of the manifest's theme). */
     static Task hostOf(Task t) {
-        if (t.token == null || !Apps.isActivity(t.token)) return null;
-        android.app.Activity a = android.app.ActivityThread.currentActivityThread().getActivity(t.token);
-        if (a == null) return null;
-        android.content.res.Resources.Theme th = a.getResources().newTheme();
-        try { th.applyStyle(a.getPackageManager().getActivityInfo(a.getComponentName(), 0).getThemeResource(), true); }
-        catch (android.content.pm.PackageManager.NameNotFoundException e) { return null; }
-        android.content.res.TypedArray ta = th.obtainStyledAttributes(com.android.internal.R.styleable.Window);
-        boolean through = android.content.pm.ActivityInfo.isTranslucentOrFloating(ta);
-        ta.recycle();
-        if (!through) return null;
+        if (!translucentOrFloating(t)) return null;
         try {
             Task b = taskByToken.get(below(t.token));
             return b != null && b.topId() != 0 ? b.top() : null;
         } catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN task below: " + e); return null; }   // stand-in services (no broker)
+    }
+    /** The activity's manifest theme is translucent or floating (ActivityRecord: it does not occlude its parent). */
+    static boolean translucentOrFloating(Task t) {
+        if (t.token == null || !Apps.isActivity(t.token)) return false;
+        android.app.Activity a = android.app.ActivityThread.currentActivityThread().getActivity(t.token);
+        if (a == null) return false;
+        android.content.res.Resources.Theme th = a.getResources().newTheme();
+        try { th.applyStyle(a.getPackageManager().getActivityInfo(a.getComponentName(), 0).getThemeResource(), true); }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return false; }
+        android.content.res.TypedArray ta = th.obtainStyledAttributes(com.android.internal.R.styleable.Window);
+        boolean through = android.content.pm.ActivityInfo.isTranslucentOrFloating(ta);
+        ta.recycle();
+        return through;
     }
     static IBinder below(IBinder token) throws android.os.RemoteException {
         IBinder acc = android.app.ActivityTaskManager.getService().getActivityClientController().asBinder();
@@ -820,7 +824,15 @@ final class WindowLayer {
         try {
             IBinder acc = android.app.ActivityTaskManager.getService().getActivityClientController().asBinder();
             String parent = taskWindowCall(acc, TASK_WINDOW_PARENT, token, null);
-            if (parent != null && Win.nSetForeignParent(w.id, parent)) A3.log("WIN " + w.id + " child of the task's window of another process");
+            if (parent != null && Win.nSetForeignParent(w.id, parent)) {
+                A3.log("WIN " + w.id + " child of the task's window of another process");
+                // WMShell draws one header per task: a floating or translucent activity over its caller (e.g. a request
+                // dialog) shows inside the task under the caller's header, as it would as a layer in the same process
+                if (translucentOrFloating(w.task) && (w.task.ownCaption || w.task.ownNav)) {
+                    w.task.ownCaption = w.task.ownNav = false;
+                    A3.log("WIN " + w.id + " floating in another process's task: its header and bar are the caller's");
+                }
+            }
             String h = Win.nExport(w.id);
             if (h != null) taskWindowCall(acc, TASK_WINDOW_SET, token, h);
         } catch (android.os.RemoteException | RuntimeException e) { A3.log("WIN " + w.id + " task link: " + e); }   // stand-in services (no broker)
