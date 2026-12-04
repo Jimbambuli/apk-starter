@@ -199,13 +199,18 @@ final class Am {
         c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
-        c.setLocales(desktopLocales());
+        android.os.LocaleList set = systemLocales;
+        c.setLocales(set != null ? set : desktopLocales());
         c.setGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);   // the system's (ATMS: mergedFinalSystemGrammaticalGender): none set
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         return c;
     }
 
+    /** The system locales set through updatePersistentConfiguration (LocaleManager.setSystemLocales, the Settings' language
+     *  list); null: the desktop's. Kept while the broker runs (Android keeps them in persist.sys.locale): the desktop's
+     *  languages are the user's setting here, a test or a settings app changes them for this session only. */
+    static volatile android.os.LocaleList systemLocales;
     /**
      * The desktop's languages as the system locale list (Android: persist.sys.locale / the Settings' language list): the
      * POSIX locale of messages (LC_ALL, LC_MESSAGES, LANG; de_CH.UTF-8 -> de-CH), preceded by GNU LANGUAGE's list
@@ -269,6 +274,22 @@ final class Am {
         Ams() { super(Broker.ENF); }
         /** ATMS.getConfiguration: the global configuration (the desktop's locales and display, config()) */
         public Configuration getConfiguration() { return config(); }
+        /** AMS.updatePersistentConfiguration(WithAttribution): CHANGE_CONFIGURATION and WRITE_SETTINGS; ATMS.updateConfigurationLocked
+         *  with persistent: of what is persistent the locales (the system's languages, systemLocales), the change then to every
+         *  process as any global one (configurationChanged). Font scale and the rest follow the desktop (DesktopLook). */
+        public void updatePersistentConfiguration(Configuration values) { updatePersistentConfigurationWithAttribution(values, null, null); }
+        public void updatePersistentConfigurationWithAttribution(Configuration values, String callingPackage, String tag) {
+            for (String perm : new String[] {android.Manifest.permission.CHANGE_CONFIGURATION, android.Manifest.permission.WRITE_SETTINGS})
+                if (checkComponentPermission(perm, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                    throw new SecurityException("Permission Denial: updatePersistentConfiguration() from pid=" + Binder.getCallingPid()
+                            + ", uid=" + Binder.getCallingUid() + " requires " + perm);
+            if (values == null) throw new NullPointerException("Configuration must not be null");
+            android.os.LocaleList l = values.getLocales();
+            if (l.isEmpty() || l.equals(config().getLocales())) return;
+            systemLocales = l;
+            D.log("broker: system locales " + l.toLanguageTags() + " (updatePersistentConfiguration)");
+            configurationChanged();
+        }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
