@@ -96,6 +96,9 @@ final class BrokerWindows {
             if (!removed) {
                 p.writeString(String.valueOf(w.attrs.getTitle())); p.writeInt(w.visible ? 1 : 0); p.writeStrongBinder(OPS);
                 p.writeInt((w.attrs.flags & android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0 ? 1 : 0);   // can be the focused one (accessibility: the active window)
+                // for "dumpsys window --proto" (WindowState: its token, type and flags, the frame it was laid out last)
+                p.writeStrongBinder(w.attrs.token); p.writeInt(w.attrs.type); p.writeInt(w.attrs.flags);
+                p.writeInt(w.frame.left); p.writeInt(w.frame.top); p.writeInt(w.frame.right); p.writeInt(w.frame.bottom);
             }
             broker.transact(removed ? REMOVE : ADD, p, null, IBinder.FLAG_ONEWAY);
         } catch (android.os.RemoteException e) { A3.log("WIN broker: " + e); }
