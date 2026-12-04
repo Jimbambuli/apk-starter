@@ -416,6 +416,10 @@ class Caption {
         root.addView(start, new android.widget.FrameLayout.LayoutParams(-2, -1, android.view.Gravity.START));
         root.addView(end, new android.widget.FrameLayout.LayoutParams(-2, -1, android.view.Gravity.END));
         root.setOnTouchListener((v, e) -> drag(e));
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+            for (java.util.Map.Entry<String, android.widget.ImageButton> e : deskButtons.entrySet())
+                if (e.getValue() == now) A3.log("WIN " + task.topId() + " header: focus " + e.getKey());
+        });
         deskMaximized();
         A3.log("WIN " + task.topId() + " header in the desktop's style (" + WindowLayer.stringSetting("wegc_look") + "): " + height(task) + " px high, buttons "
                 + b + " px" + (back ? ", Back" : "") + shown + ", title " + deskPx + " px" + (WindowLayer.setting("wegc_look_bold", 0) == 1 ? " bold" : "")
@@ -434,6 +438,7 @@ class Caption {
         lp.leftMargin = lp.rightMargin = spacing / 2;
         b.setContentDescription(description);
         b.setOnClickListener(click);
+        b.setFocusable(false);   // the pointer's, as KWin's buttons (else Back took the keyboard focus with the window: a focus box)
         into.addView(b, lp);
         deskButtons.put(icon, b);
     }
