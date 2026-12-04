@@ -104,4 +104,8 @@
     <string name="an_app">Aplikace</string>
     <string name="open">Otevřít</string>
     <string name="done">Hotovo</string>
+    <string name="old_target_q">Přesto nainstalovat %1$s?</string>
+    <string name="old_target_text">Tato aplikace byla vytvořena pro starou verzi Androidu. Může být nebezpečná nebo nemusí fungovat správně.</string>
+    <string name="install_anyway">Přesto nainstalovat</string>
+    <string name="only_32bit">%1$s je 32bitová aplikace. APK Starter spouští pouze 64bitové aplikace.</string>
 </resources>

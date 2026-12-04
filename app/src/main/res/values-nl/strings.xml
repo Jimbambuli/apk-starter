@@ -104,4 +104,8 @@
     <string name="an_app">Een app</string>
     <string name="open">Openen</string>
     <string name="done">Klaar</string>
+    <string name="old_target_q">%1$s toch installeren?</string>
+    <string name="old_target_text">Deze app is gemaakt voor een oude Android-versie. Hij kan onveilig zijn of niet goed werken.</string>
+    <string name="install_anyway">Toch installeren</string>
+    <string name="only_32bit">%1$s is een 32-bits app. APK Starter voert alleen 64-bits apps uit.</string>
 </resources>

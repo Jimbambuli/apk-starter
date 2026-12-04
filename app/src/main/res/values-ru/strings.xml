@@ -104,4 +104,8 @@
     <string name="an_app">Приложение</string>
     <string name="open">Открыть</string>
     <string name="done">Готово</string>
+    <string name="old_target_q">Всё равно установить %1$s?</string>
+    <string name="old_target_text">Это приложение создано для старой версии Android. Оно может быть небезопасным или работать неправильно.</string>
+    <string name="install_anyway">Всё равно установить</string>
+    <string name="only_32bit">%1$s — 32-битное приложение. APK Starter запускает только 64-битные приложения.</string>
 </resources>
