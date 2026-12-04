@@ -3,6 +3,9 @@ import com.android.wifi.x.com.android.modules.utils.ParceledListSlice;
 public interface IWifiManager extends android.os.IInterface {
     boolean isFeatureSupported(int feature) throws android.os.RemoteException;
     ParceledListSlice getConfiguredNetworks(String packageName, String featureId, boolean callerNetworksOnly) throws android.os.RemoteException;
+    ParceledListSlice getPrivilegedConfiguredNetworks(String packageName, String featureId, android.os.Bundle extras) throws android.os.RemoteException;
+    boolean enableNetwork(int netId, boolean disableOthers, String packageName) throws android.os.RemoteException;
+    void connect(WifiConfiguration config, int netId, IActionListener listener, String packageName, android.os.Bundle extras) throws android.os.RemoteException;
     boolean startScan(String packageName, String featureId) throws android.os.RemoteException;
     ParceledListSlice getScanResults(String callingPackage, String callingFeatureId) throws android.os.RemoteException;
     boolean disconnect(String packageName) throws android.os.RemoteException;

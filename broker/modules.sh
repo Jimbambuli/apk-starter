@@ -50,7 +50,7 @@ D=$D; B=$B; export WEGC_RUN=$D/run WEGC_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=
 unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
 kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
-python3 -I $B/nmfake.py $D/nm.ctl > $D/nmfake.log 2>&1 & NM=\$!
+python3 -I $B/nmfake.py $D/nm.ctl host > $D/nmfake.log 2>&1 & NM=\$!
 for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
 L=$D/run/apps/$P.log L2=$D/run/apps/${P}2.log

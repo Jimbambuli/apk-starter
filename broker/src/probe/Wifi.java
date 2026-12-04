@@ -29,7 +29,8 @@ import java.util.*;
  * getConnectionInfo, setWifiEnabled), ScanRequestProxy (throttling, results cache, SCAN_RESULTS_AVAILABLE_ACTION, callbacks)
  * and WifiPermissionsUtil.enforceCanAccessScanResults (location switch, location permission and op, WIFI_SCAN op).
  * Without a Wi-Fi device (HostHardware.wifi): no FEATURE_WIFI, so apps get no WifiManager, as on a device without Wi-Fi;
- * with one that NetworkManager does not show: Wi-Fi switched off. Saved networks, suggestions, hotspot, P2P, locks' power saving: none.
+ * with one that NetworkManager does not show: Wi-Fi switched off. Saved networks: NetworkManager's saved Wi-Fi connections.
+ * Suggestions, hotspot, P2P, locks' power saving: none.
  */
 final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.Events, Broker.Receives, Broker.Died {
     static final int WINDOW_MS = 120 * 1000, MAX_SCANS = 4;   // ScanRequestProxy: foreground apps
@@ -174,12 +175,34 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
 
     // ---- state and connection
     public int getWifiEnabledState() { enforceAccess(); return host.enabled() ? WifiManager.WIFI_STATE_ENABLED : WifiManager.WIFI_STATE_DISABLED; }
-    /** Refused for apps targeting Q or later, as AOSP; else the radio switch of NetworkManager (polkit decides). */
+    /** WifiServiceImpl.isPrivileged: the network settings, setup wizard, network stack or provisioning permission (the shell). */
+    static boolean privileged(int uid) {
+        return granted(Manifest.permission.NETWORK_SETTINGS, uid) || granted(Manifest.permission.NETWORK_SETUP_WIZARD, uid)
+                || granted(Manifest.permission.NETWORK_STACK, uid) || granted(Manifest.permission.NETWORK_MANAGED_PROVISIONING, uid);
+    }
+    /** isTargetSdkLessThanQOrPrivileged (no device owner, no system apps here). */
+    static boolean belowQOrPrivileged(int uid) { return targetSdk(uid) < Build.VERSION_CODES.Q || privileged(uid); }
+    /** Refused for apps targeting Q or later that are not privileged, as AOSP; else the radio switch of NetworkManager
+     *  (polkit decides). The shell switches it with `svc wifi enable|disable` (cmd wifi set-wifi-enabled). */
     public boolean setWifiEnabled(String pkg, boolean on) {
-        enforceChange();
-        if (targetSdk(Binder.getCallingUid()) >= Build.VERSION_CODES.Q) return false;
-        if (host.device != null) host.setEnabled(on);
+        enforce(Manifest.permission.CHANGE_WIFI_STATE);
+        int uid = Binder.getCallingUid();
+        checkPackage(uid, pkg);
+        if (!belowQOrPrivileged(uid)) return false;
+        use(uid);
+        long id = Binder.clearCallingIdentity();
+        try { if (HostHardware.wifi) host.setEnabled(on); } finally { Binder.restoreCallingIdentity(id); }
         return true;
+    }
+    /** WifiShellCommand: set-wifi-enabled enabled|disabled (the shell's `svc wifi`). */
+    @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+            android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+        ShellCmd.shellOnly();
+        int rc = 0;
+        java.io.PrintWriter e = new java.io.PrintWriter(new java.io.FileOutputStream(err), true);
+        if (a.length == 2 && a[0].equals("set-wifi-enabled") && (a[1].equals("enabled") || a[1].equals("disabled"))) setWifiEnabled("com.android.shell", a[1].equals("enabled"));
+        else { e.println("Unknown command: " + String.join(" ", a) + " (here: set-wifi-enabled enabled|disabled)"); rc = -1; }
+        if (rr != null) rr.send(rc, null);
     }
     /** ActiveModeWarden.setWifiStateForApiCalls: the sticky WIFI_STATE_CHANGED_ACTION, listeners. */
     @Override public void changed() {
@@ -247,8 +270,61 @@ final class Wifi extends android.net.wifi.IWifiManager.Stub implements WifiHost.
         while (l < t.length && rssi >= t[l]) l++;
         return l;
     }
-    // ---- what an app without saved networks, hotspot and power-save control sees
-    public ParceledListSlice getConfiguredNetworks(String pkg, String tag, boolean own) { enforceAccess(); return new ParceledListSlice<>(new ArrayList<>()); }
+    // ---- saved networks: NetworkManager's saved Wi-Fi connections (WifiHost.saved), as WifiServiceImpl gives them
+    public ParceledListSlice getConfiguredNetworks(String pkg, String tag, boolean callerNetworksOnly) {
+        enforceAccess();
+        int uid = Binder.getCallingUid();
+        List<android.net.wifi.WifiConfiguration> none = new ArrayList<>();
+        if (UserHandle.getAppId(uid) != android.os.Process.SHELL_UID && uid != android.os.Process.ROOT_UID) {
+            checkPackage(uid, pkg);
+            if (!callerNetworksOnly && noScanAccess(uid, pkg) != null) return new ParceledListSlice<>(none);
+        }
+        if (callerNetworksOnly && !privileged(uid)) throw new SecurityException("Not a DO, PO, carrier or privileged app");
+        if (!belowQOrPrivileged(uid) || callerNetworksOnly) return new ParceledListSlice<>(none);   // an app saves none here
+        return new ParceledListSlice<>(host.saved());
+    }
+    /** With READ_WIFI_CREDENTIAL; the secrets stay with NetworkManager (GetSecrets is not asked): none in the list. */
+    public ParceledListSlice getPrivilegedConfiguredNetworks(String pkg, String tag, Bundle extras) {
+        enforce(Manifest.permission.READ_WIFI_CREDENTIAL);
+        enforceAccess();
+        int uid = Binder.getCallingUid();
+        checkPackage(uid, pkg);
+        if (targetSdk(uid) < Build.VERSION_CODES.TIRAMISU ? noScanAccess(uid, pkg) != null : !granted(Manifest.permission.NEARBY_WIFI_DEVICES, uid)) return null;
+        return new ParceledListSlice<>(host.saved());
+    }
+    android.net.wifi.WifiConfiguration savedNetwork(int netId) {
+        for (android.net.wifi.WifiConfiguration c : host.saved()) if (c.networkId == netId) return c;
+        return null;
+    }
+    public boolean enableNetwork(int netId, boolean disableOthers, String pkg) {
+        enforceChange();
+        if (pkg == null) throw new IllegalArgumentException("packageName must not be null");
+        int uid = Binder.getCallingUid();
+        checkPackage(uid, pkg);
+        if (!belowQOrPrivileged(uid)) return false;
+        long id = Binder.clearCallingIdentity();
+        try { return savedNetwork(netId) != null && (!disableOthers || host.activate(netId) == null); }   // nothing blocks a saved network here
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** For privileged callers: a saved network (by netId, or by the SSID of config), NetworkManager activates it. A network
+     *  not saved yet is not added (that would write a connection of the desktop): the listener's onFailure. */
+    public void connect(android.net.wifi.WifiConfiguration config, int netId, android.net.wifi.IActionListener l, String pkg, Bundle extras) {
+        int uid = Binder.getCallingUid();
+        if (!privileged(uid)) throw new SecurityException("WifiService: Permission denied");
+        if (pkg == null) throw new IllegalArgumentException("packageName must not be null");
+        use(uid);
+        long id = Binder.clearCallingIdentity();
+        String why;
+        try {
+            android.net.wifi.WifiConfiguration c = null;
+            if (config == null) c = savedNetwork(netId);
+            else for (android.net.wifi.WifiConfiguration s : host.saved()) if (s.SSID.equals(config.SSID)) c = s;
+            why = c == null ? "not a saved network" : host.activate(c.networkId);
+        } finally { Binder.restoreCallingIdentity(id); }
+        D.log("broker: wifi: connect " + (config != null ? config.SSID : netId) + (why == null ? "" : ": " + why));
+        if (l != null) try { if (why == null) l.onSuccess(); else l.onFailure(0 /* WifiManager.ACTION_LISTENER_FAILURE_INTERNAL_ERROR */); }
+        catch (RemoteException e) { }   // the caller is gone
+    }
     public boolean disconnect(String pkg) { enforceChange(); return false; }
     public boolean reconnect(String pkg) { enforceChange(); return false; }
     public boolean reassociate(String pkg) { enforceChange(); return false; }

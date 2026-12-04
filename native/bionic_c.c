@@ -4,6 +4,8 @@
  * 128, so glibc's sigemptyset() would write over what follows an app's. The "bionic_" names are what the app's linker looks for first.
  * Calls with a mask go to the C library with its own type (ART's libsigchain stands before it there, as on Android). */
 #define _GNU_SOURCE
+#include <arpa/nameser.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
 #include <locale.h>
@@ -229,6 +231,37 @@ int bionic_at_quick_exit(void (*f)(void))
 /* <resolv.h> makes res_init __res_init in glibc */
 int __res_init(void);
 int bionic_res_init(void) { return __res_init(); }
+
+/* the DNS message parser of <arpa/nameser.h> (BIND's ns_*, NDK since API 22): glibc has it in libresolv, with the same
+ * ns_msg and ns_rr. libresolv is opened on its own (RTLD_LOCAL), so its other names (BIND's res_* on glibc's res_state,
+ * which bionic's is not) stay out of the apps' libc. */
+#undef ns_msg_getflag
+static void *resolv_sym(const char *name)
+{
+	static void *lib;
+	if (!lib) lib = dlopen("libresolv.so.2", RTLD_NOW | RTLD_LOCAL);
+	void *f = lib ? dlsym(lib, name) : NULL;
+	if (!f) { fprintf(stderr, "libwegc_c: %s not in libresolv: %s\n", name, dlerror()); abort(); }
+	return f;
+}
+#define RESOLV(ret, name, params, args) \
+	ret bionic_##name params { static __typeof__(name) *f; if (!f) f = resolv_sym(#name); return f args; }
+RESOLV(int, ns_format_ttl, (unsigned long t, char *d, size_t n), (t, d, n))
+RESOLV(unsigned int, ns_get16, (const unsigned char *p), (p))
+RESOLV(unsigned long, ns_get32, (const unsigned char *p), (p))
+RESOLV(int, ns_initparse, (const unsigned char *m, int n, ns_msg *h), (m, n, h))
+RESOLV(int, ns_makecanon, (const char *s, char *d, size_t n), (s, d, n))
+RESOLV(int, ns_msg_getflag, (ns_msg h, int flag), (h, flag))
+RESOLV(int, ns_name_ntol, (const unsigned char *s, unsigned char *d, size_t n), (s, d, n))
+RESOLV(void, ns_name_rollback, (const unsigned char *s, const unsigned char **dn, const unsigned char **last), (s, dn, last))
+RESOLV(int, ns_parserr, (ns_msg *h, ns_sect s, int i, ns_rr *rr), (h, s, i, rr))
+RESOLV(void, ns_put16, (unsigned int v, unsigned char *p), (v, p))
+RESOLV(void, ns_put32, (unsigned long v, unsigned char *p), (v, p))
+RESOLV(int, ns_samename, (const char *a, const char *b), (a, b))
+RESOLV(int, ns_skiprr, (const unsigned char *p, const unsigned char *e, ns_sect s, int n), (p, e, s, n))
+RESOLV(int, ns_sprintrr, (const ns_msg *h, const ns_rr *rr, const char *o, const char *z, char *b, size_t n), (h, rr, o, z, b, n))
+RESOLV(int, ns_sprintrrf, (const unsigned char *m, size_t ml, const char *name, ns_class c, ns_type t, unsigned long ttl,
+	const unsigned char *rd, size_t rl, const char *o, const char *z, char *b, size_t n), (m, ml, name, c, t, ttl, rd, rl, o, z, b, n))
 
 int bionic_tcgetwinsize(int fd, struct winsize *w) { return ioctl(fd, TIOCGWINSZ, w); }
 int bionic_tcsetwinsize(int fd, const struct winsize *w) { return ioctl(fd, TIOCSWINSZ, w); }
