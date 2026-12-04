@@ -61,3 +61,5 @@ CtsUiAutomationTestCases android.app.uiautomation.cts/androidx.test.runner.Andro
 CtsDisplayTestCases android.display.cts/androidx.test.runner.AndroidJUnitRunner android.display.cts.VirtualDisplayConfigTest
 # CtsBlobStoreTestCases: BlobStoreManagerTest does not run here: every blob write goes through a RevocableFileDescriptor (AppFuse, a FUSE mount of vold), which the sandbox cannot mount (IOException "Failed to mount proxy bridge"); its helper CtsBlobStoreTestHelperDiffSig2 is not built
 CtsBlobStoreTestCases com.android.cts.blob/androidx.test.runner.AndroidJUnitRunner com.android.cts.blob.BlobStoreManagerBoundsTest com.android.cts.blob.LimitExceededExceptionTest
+push /data/local/tmp/cts/gamemanager/test/apps CtsLegacyGameTestApp CtsNotGameTestApp CtsGameTestApp CtsGameTestAppWithBatteryMode CtsGameTestAppWithPerformanceMode CtsGameTestAppWithTiramisuTarget
+CtsGameManagerTestCases android.gamemanager.cts/androidx.test.runner.AndroidJUnitRunner android.gamemanager.cts.GameManagerTest android.gamemanager.cts.GameManagerLegacyTest

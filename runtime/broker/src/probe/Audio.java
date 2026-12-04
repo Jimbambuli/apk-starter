@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * AudioSystem.DEFAULT_STREAM_VOLUME) kept per stream and reported back, not applied to the samples; audio focus as a
  * stack like MediaFocusControl (a new holder makes the previous one lose focus: LOSS, LOSS_TRANSIENT or
  * LOSS_TRANSIENT_CAN_DUCK; abandoning gives it back with GAIN); players and their playback configurations (PlaybackActivityMonitor;
- * recorder ids only, recording configurations are not built); the audio mode of its owner. Ringer normal, no sound effects (navigation-repeat and
+ * recorder ids only, recording configurations are not built); the audio mode of its owner. Ringer mode (below), no sound effects (navigation-repeat and
  * home sounds off as without the config_*SoundEffect overlays).
  */
 final class Audio extends android.media.IAudioService.Stub {
@@ -165,8 +165,63 @@ final class Audio extends android.media.IAudioService.Stub {
     public boolean isStreamMute(int s) { return false; }
     public boolean isMasterMute() { return false; }
     public boolean isStreamAffectedByMute(int s) { return true; }
-    public int getRingerModeExternal() { return AudioManager.RINGER_MODE_NORMAL; }
-    public int getRingerModeInternal() { return AudioManager.RINGER_MODE_NORMAL; }
+    /**
+     * Ringer mode as AudioService.setRingerMode with fixed volume off and no RingerModeDelegate (here DND does not follow the
+     * ringer, see Services.Notifications): the external mode the apps set and the internal one follow each other, VIBRATE
+     * is SILENT without a vibrator, the internal mode is kept in Settings.Global.MODE_RINGER; each change is told as
+     * AOSP's sticky RINGER_MODE_CHANGED_ACTION / INTERNAL_RINGER_MODE_CHANGED_ACTION. Not here: the muting of the ring and
+     * notification streams in SILENT (isStreamMute) and the HardeningEnforcer (its volume methods are not blocked).
+     */
+    private int ringerExternal = -1, ringerInternal = -1;
+    private synchronized void ringerLoad() {
+        if (ringerInternal >= 0) return;
+        String v = Am.settings.table(0, "global").getProperty(android.provider.Settings.Global.MODE_RINGER);
+        int m = AudioManager.RINGER_MODE_NORMAL;
+        try { if (v != null && isValidRingerMode(Integer.parseInt(v))) m = Integer.parseInt(v); } catch (NumberFormatException e) { }
+        ringerInternal = ringerExternal = m;
+    }
+    public synchronized int getRingerModeExternal() { ringerLoad(); return ringerExternal; }
+    public synchronized int getRingerModeInternal() { ringerLoad(); return ringerInternal; }
+    /** AudioService.setRingerModeExternal: a caller targeting N or later needs DND access to go into or out of SILENT. */
+    public void setRingerModeExternal(int mode, String caller) {
+        int ext = getRingerModeExternal();
+        boolean zen = ext == AudioManager.RINGER_MODE_SILENT ? mode != AudioManager.RINGER_MODE_SILENT : mode == AudioManager.RINGER_MODE_SILENT;   // wouldToggleZenMode
+        Pm.Pkg k = caller == null ? null : Broker.pm.byName.get(caller);
+        boolean nPlus = k == null || k.p.applicationInfo.targetSdkVersion >= android.os.Build.VERSION_CODES.N;   // isAndroidNPlus
+        if (nPlus && zen && !((Services.Notifications) Broker.SERVICES.get("notification")).policyAccess.contains(caller))
+            throw new SecurityException("Not allowed to change Do Not Disturb state");
+        setRingerMode(mode, caller, true);
+    }
+    public void setRingerModeInternal(int mode, String caller) {
+        if (!granted(android.Manifest.permission.STATUS_BAR_SERVICE, Binder.getCallingUid()))   // enforceVolumeController
+            throw new SecurityException("Only SystemUI can setRingerModeInternal");
+        setRingerMode(mode, caller, false);
+    }
+    private void setRingerMode(int mode, String caller, boolean external) {
+        if (caller == null || caller.length() == 0) throw new IllegalArgumentException("Bad caller: " + caller);
+        if (!isValidRingerMode(mode)) throw new IllegalArgumentException("Bad ringer mode " + mode);
+        if (mode == AudioManager.RINGER_MODE_VIBRATE && Vibrations.Manager.device() < 0) mode = AudioManager.RINGER_MODE_SILENT;
+        boolean ext, in;
+        synchronized (this) {
+            ringerLoad();
+            ext = ringerExternal != mode; in = ringerInternal != mode;
+            ringerExternal = ringerInternal = mode;
+        }
+        long id = Binder.clearCallingIdentity();
+        try {
+            if (in) {
+                Am.settings.put("global", 0, android.provider.Settings.Global.MODE_RINGER, String.valueOf(mode));
+                ringerChanged(AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION, mode);
+            }
+            if (ext) ringerChanged(AudioManager.RINGER_MODE_CHANGED_ACTION, mode);
+        } finally { Binder.restoreCallingIdentity(id); }
+        D.log("broker: audio ringer mode " + (external ? "external" : "internal") + " " + mode + ", caller " + caller);
+    }
+    /** AudioService.broadcastRingerMode */
+    private static void ringerChanged(String action, int mode) {
+        BroadcastQueue.system(new android.content.Intent(action).putExtra(AudioManager.EXTRA_RINGER_MODE, mode)
+                .addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT | android.content.Intent.FLAG_RECEIVER_REPLACE_PENDING), true, 0);
+    }
     /** Audio mode as AudioService.setMode: MODIFY_AUDIO_SETTINGS, IN_CALL/CALL_REDIRECT/COMMUNICATION_REDIRECT only with
      *  MODIFY_PHONE_STATE (else ignored), the last requester of a mode other than NORMAL owns it until it sets NORMAL or
      *  dies. Routing stays the desktop's. */
