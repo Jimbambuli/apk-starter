@@ -57,6 +57,9 @@ final class Am {
         volatile boolean stopped;  // activityStopped since its last resume (ActivityRecord.State STOPPED)
         IBinder token;        // its activity token, once launched
         Intent taskIntent;    // the intent that started its task
+        Tasks.Task task;      // its task (Tasks)
+        volatile boolean finishing;   // finishIfPossible asked (Tasks.finish), it is going
+        volatile boolean hidden;      // covered in its task: paused and stopped by the broker (Tasks.settle)
         boolean resumedBefore;
         long resumedAt;       // activityResumed (uptime ms), 0 while paused: "dumpsys activity top" takes the newest
         volatile boolean died; // its process ended (processDied): the record is gone, as ActivityRecord after appDied
@@ -196,13 +199,18 @@ final class Am {
         c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
-        c.setLocales(desktopLocales());
+        android.os.LocaleList set = systemLocales;
+        c.setLocales(set != null ? set : desktopLocales());
         c.setGrammaticalGender(Configuration.GRAMMATICAL_GENDER_NOT_SPECIFIED);   // the system's (ATMS: mergedFinalSystemGrammaticalGender): none set
         android.graphics.Rect b = new android.graphics.Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
         return c;
     }
 
+    /** The system locales set through updatePersistentConfiguration (LocaleManager.setSystemLocales, the Settings' language
+     *  list); null: the desktop's. Kept while the broker runs (Android keeps them in persist.sys.locale): the desktop's
+     *  languages are the user's setting here, a test or a settings app changes them for this session only. */
+    static volatile android.os.LocaleList systemLocales;
     /**
      * The desktop's languages as the system locale list (Android: persist.sys.locale / the Settings' language list): the
      * POSIX locale of messages (LC_ALL, LC_MESSAGES, LANG; de_CH.UTF-8 -> de-CH), preceded by GNU LANGUAGE's list
@@ -266,6 +274,22 @@ final class Am {
         Ams() { super(Broker.ENF); }
         /** ATMS.getConfiguration: the global configuration (the desktop's locales and display, config()) */
         public Configuration getConfiguration() { return config(); }
+        /** AMS.updatePersistentConfiguration(WithAttribution): CHANGE_CONFIGURATION and WRITE_SETTINGS; ATMS.updateConfigurationLocked
+         *  with persistent: of what is persistent the locales (the system's languages, systemLocales), the change then to every
+         *  process as any global one (configurationChanged). Font scale and the rest follow the desktop (DesktopLook). */
+        public void updatePersistentConfiguration(Configuration values) { updatePersistentConfigurationWithAttribution(values, null, null); }
+        public void updatePersistentConfigurationWithAttribution(Configuration values, String callingPackage, String tag) {
+            for (String perm : new String[] {android.Manifest.permission.CHANGE_CONFIGURATION, android.Manifest.permission.WRITE_SETTINGS})
+                if (checkComponentPermission(perm, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                    throw new SecurityException("Permission Denial: updatePersistentConfiguration() from pid=" + Binder.getCallingPid()
+                            + ", uid=" + Binder.getCallingUid() + " requires " + perm);
+            if (values == null) throw new NullPointerException("Configuration must not be null");
+            android.os.LocaleList l = values.getLocales();
+            if (l.isEmpty() || l.equals(config().getLocales())) return;
+            systemLocales = l;
+            D.log("broker: system locales " + l.toLanguageTags() + " (updatePersistentConfiguration)");
+            configurationChanged();
+        }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -923,11 +947,10 @@ final class Am {
         }
     }
 
-    /** The tasks: one per started activity (getTaskForActivity: its sequence is the task id), the most recently active first. */
+    /** The tasks (Tasks), each by its top activity, the front one first. */
     static java.util.List<Start> tasks() {
         java.util.List<Start> l = new java.util.ArrayList<>();
-        for (Start s : TOKENS.values()) if (!s.died && s.ai != null) l.add(s);
-        l.sort((a, b) -> a.resumedAt != b.resumedAt ? Long.compare(b.resumedAt, a.resumedAt) : Long.compare(b.seq, a.seq));
+        for (Tasks.Task t : Tasks.ordered()) { Start s = Tasks.top(t); if (s != null && s.token != null) l.add(s); }
         return l;
     }
     /** ActivityRecord: of ACTIVITY_TYPE_HOME when started with a home intent (isHomeIntent), else of the standard type */
@@ -945,15 +968,19 @@ final class Am {
     }
     /** the task's token (Task.mRemoteToken), the same while it lives */
     static final Map<Start, android.window.WindowContainerToken> TASK_TOKENS = new java.util.WeakHashMap<>();
-    static Start task(int id) { for (Start s : tasks()) if (s.seq == id) return s; return null; }
-    /** Task.fillTaskInfo for a task of one activity on display 0 */
+    static Start task(int id) { for (Start s : tasks()) if (s.task.id == id) return s; return null; }
+    /** Task.fillTaskInfo for the task with this top activity, on display 0 */
     static <T extends android.app.TaskInfo> T taskInfo(Start s, T t, boolean stripExtras) {
-        ComponentName c = new ComponentName(s.ai.packageName, s.ai.name);
-        Intent base = s.taskIntent != null ? s.taskIntent : s.intent;
-        t.taskId = (int) s.seq; t.userId = android.os.UserHandle.getUserId(s.uid); t.effectiveUid = s.uid;
+        Tasks.Task k = s.task;
+        Start root = Tasks.root(k);
+        Intent base = k.intent != null ? k.intent : s.intent;
+        t.taskId = k.id; t.userId = k.userId; t.effectiveUid = k.effectiveUid;
         t.baseIntent = base == null ? new Intent() : stripExtras ? base.cloneFilter() : new Intent(base);
-        t.baseActivity = t.topActivity = t.realActivity = c; t.topActivityInfo = s.ai;
-        t.numActivities = 1; t.isRunning = true; t.isVisible = t.isVisibleRequested = !s.paused; t.isFocused = !s.paused;
+        t.baseActivity = root != null ? new ComponentName(root.ai.packageName, root.ai.name) : null;
+        t.topActivity = new ComponentName(s.ai.packageName, s.ai.name); t.realActivity = k.realActivity; t.origActivity = k.origActivity;
+        t.topActivityInfo = s.ai;
+        int n = 0; synchronized (Tasks.LOCK) { for (Start x : k.acts) if (Tasks.live(x)) n++; }
+        t.numActivities = n; t.isRunning = true; t.isVisible = t.isVisibleRequested = !s.paused; t.isFocused = !s.paused;
         t.displayId = android.view.Display.DEFAULT_DISPLAY; t.lastActiveTime = s.resumedAt;
         t.taskDescription = new ActivityManager.TaskDescription();
         synchronized (TASK_TOKENS) { t.token = TASK_TOKENS.computeIfAbsent(s, x -> new android.window.WindowContainerToken(new android.window.IWindowContainerToken.Stub() {})); }
@@ -987,7 +1014,7 @@ final class Am {
             checkCaller();
             Start s = found();
             long id = Binder.clearCallingIdentity();
-            try { ACC.finishActivity(s.token, android.app.Activity.RESULT_CANCELED, null, 0); }
+            try { Tasks.clearTask(s.task); }
             finally { Binder.restoreCallingIdentity(id); }
         }
         /** startActivityFromRecents: the task's window to the front (no background start limits here) */
@@ -995,7 +1022,16 @@ final class Am {
             checkCaller();
             Atm.ownPackage(callingPackage);
             Start s = found();
-            Windows.raise(pid(s), s.token, null);
+            toFront(s, null);
+        }
+        /** ATMS.startActivityInTask (AppTaskImpl.startActivity): a start into this task, from the caller's process */
+        public int startActivity(IBinder whoThread, String callingPackage, String featureId, Intent intent, String resolvedType, Bundle options) {
+            checkCaller();
+            Atm.ownPackage(callingPackage);
+            Start s = found();
+            long id = Binder.clearCallingIdentity();
+            try { return startActivityAs(callingUid, Binder.getCallingPid(), callingPackage, intent, resolvedType, null, null, -1, null, null, null, s.task); }
+            finally { Binder.restoreCallingIdentity(id); }
         }
         /** Task: the flag on the base intent; there is no recents screen that reads it */
         public void setExcludeFromRecents(boolean exclude) {
@@ -1005,6 +1041,13 @@ final class Am {
             if (base == null) return;
             if (exclude) base.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS); else base.removeFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         }
+    }
+
+    /** Task.moveTaskToFront: the task in front, its top activity resumed if it was covered, its window raised */
+    static void toFront(Start top, String activation) {
+        Tasks.toFront(top.task);
+        Tasks.settle(top.task);
+        Windows.raise(pid(top), top.token, activation);
     }
 
     /** Starts the process proc of pkg (caller holds PROCS): ProcessList.startProcessLocked without an activity. */
@@ -1141,12 +1184,12 @@ final class Am {
     /** Process name of a component (android:process, default the package name, as ProcessList). */
     static String procName(ActivityInfo ai) { return ai.processName != null ? ai.processName : ai.packageName; }
 
-    /** The size a new activity starts with: a translucent or floating one over an activity of its process in its task is shown
-     *  in that one's toplevel (probe.WindowLayer.hostOf), so it gets that task's bounds, as an activity in an existing task
-     *  does (maximized too); any other one those of a new task (AppConfig). */
+    /** The size a new activity starts with: one over an activity of its process in its task is shown in that one's toplevel
+     *  (probe.WindowLayer.hostOf), so it gets that task's bounds, as an activity in an existing task does (maximized too); any
+     *  other one those of a new task (AppConfig). */
     static int[] hostSize(Start s) {
         Start b = s.below;
-        if (b != null && b.thread == s.thread && !occludes(s)) {
+        if (b != null && b.thread == s.thread) {
             while (b != null && b.size == null && b.thread == s.thread) b = b.below;   // the one below may itself be in another's toplevel
             if (b != null && b.size != null && b.thread == s.thread) return b.size;
         }
@@ -1191,6 +1234,7 @@ final class Am {
                 new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
         t.addTransactionItem(new ResumeActivityItem(token, true, false));
         thread.scheduleTransaction(t);
+        Tasks.settle(s.task);   // what it covers in its task stops
     }
 
     static final class Atm extends android.app.IActivityTaskManager.Stub {
@@ -1232,7 +1276,7 @@ final class Am {
             ownPackage(pkg);
             int uid = Binder.getCallingUid();
             java.util.List<android.os.IBinder> l = new java.util.ArrayList<>();
-            for (Start s : tasks()) if (s.uid == uid && s.ai != null && s.ai.packageName.equals(pkg)) l.add(new AppTask((int) s.seq, uid));
+            for (Start s : tasks()) if (s.uid == uid && s.ai != null && s.ai.packageName.equals(pkg)) l.add(new AppTask(s.task.id, uid));
             return l;
         }
         /** ATMS.getTasks (RunningTasks): without GET_TASKS (privileged) a caller sees only its own tasks; the most recent first */
@@ -1356,6 +1400,8 @@ final class Am {
             if (checkComponentPermission(android.Manifest.permission.REORDER_TASKS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Permission Denial: moveTaskToFront() from pid=" + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid()
                         + " requires android.permission.REORDER_TASKS");
+            Start s = task(taskId);
+            if (s != null) toFront(s, null);
         }
         /** ATMS.startActivityAsCaller (the choosers): as the one who started the calling activity. */
         public int startActivityAsCaller(IApplicationThread caller, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho,
@@ -1425,89 +1471,54 @@ final class Am {
     /** The activity itself, also if an alias of it was started (ActivityRecord.mActivityComponent). */
     static String activity(ActivityInfo a) { return a.targetActivity != null ? a.targetActivity : a.name; }
     static boolean same(ActivityInfo a, ActivityInfo b) { return a.packageName.equals(b.packageName) && activity(a).equals(activity(b)); }
-    /**
-     * ActivityStarter: the activity that is there already and takes this start. Here every activity is a window of its own, so
-     * of the task rules these are left: singleTask and singleInstance (the one there is gets the intent), singleTop (if it
-     * would be started over itself, or is the app's newest), and a launcher's start of a task that exists (its newest
-     * activity comes to the front, no intent). CLEAR_TOP and CLEAR_TASK: clear(), before. Not: affinities.
-     */
-    /**
-     * ActivityStarter, the flags that finish activities of the target task (W11). NEW_TASK with CLEAR_TASK: every activity of
-     * the task of the activity's affinity finishes (Task.performClearTaskForReuse), the new one is the root of a new task.
-     * CLEAR_TOP: in the target task (the source's, with NEW_TASK the one of the affinity) the activities over the newest
-     * instance of the activity finish (Task.performClearTop); that one gets the intent unless it is standard without
-     * SINGLE_TOP, then it finishes too and a new one starts over the one below it (ActivityRecord.finishIfPossible, then a
-     * normal start). how[0]: 0 nothing cleared, 1 deliver the intent to the returned one, 2 start the new one over the
-     * returned one (null: a new task).
-     */
-    static Start clear(ActivityInfo ai, Intent full, Start src, int[] how) {
-        int f = full.getFlags();
-        Pm.Pkg p = pm.byName.get(ai.packageName);
-        if (p == null) return null;
-        java.util.function.Predicate<Start> task = x -> !x.died && x.uid == p.uid && ai.taskAffinity != null && ai.taskAffinity.equals(x.affinity);
-        if ((f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 && (f & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0) {
-            java.util.List<Start> l = new ArrayList<>();
-            for (Start x : TOKENS.values()) if (task.test(x)) l.add(x);
-            if (l.isEmpty()) return null;
-            for (Start x : l) finishFor(x, "CLEAR_TASK");
-            how[0] = 2;
-            return null;
-        }
-        if ((f & Intent.FLAG_ACTIVITY_CLEAR_TOP) == 0) return null;
-        Start x = src != null && (f & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 ? src : newest(task);
-        java.util.List<Start> over = new ArrayList<>();
-        for (; x != null && !same(x.ai, ai); x = x.below) over.add(x);
-        if (x == null) return null;   // not in the task: a normal start
-        for (Start o : over) finishFor(o, "CLEAR_TOP");
-        if (ai.launchMode == ActivityInfo.LAUNCH_MULTIPLE && (f & Intent.FLAG_ACTIVITY_SINGLE_TOP) == 0) {
-            Start under = x.below;
-            finishFor(x, "CLEAR_TOP, standard");
-            how[0] = 2;
-            return under;
-        }
-        how[0] = 1;
-        return x;
-    }
-    static void finishFor(Start x, String why) {
-        D.log("broker: " + why + ": " + x.ai.name + " finishes");
-        if (x.token != null) ACC.finishActivity(x.token, android.app.Activity.RESULT_CANCELED, null, 0);
-    }
-    static Start reuse(ActivityInfo ai, Intent full, Start src, boolean forResult, boolean[] deliver) {
-        int f = full.getFlags();
-        if (forResult) return null;
-        deliver[0] = true;
-        if (ai.launchMode == ActivityInfo.LAUNCH_SINGLE_TASK || ai.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE
-                || ai.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK) return newest(x -> same(x.ai, ai));
-        if ((f & Intent.FLAG_ACTIVITY_MULTIPLE_TASK) != 0) return null;
-        if (ai.launchMode == ActivityInfo.LAUNCH_SINGLE_TOP || (f & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0) {
-            Start top = src != null && (f & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 ? src : newest(x -> x.ai.packageName.equals(ai.packageName));
-            if (top != null && top.ai != null && same(top.ai, ai)) return top;
-        }
-        deliver[0] = false;
-        if ((f & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 || (f & Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0) return null;
-        return newest(x -> x.ai.packageName.equals(ai.packageName) && x.taskIntent != null && x.taskIntent.filterEquals(full));
+    /** An activity is gone: it leaves its task, the one now on top is uncovered (Tasks.settle). */
+    static void gone(Start s) {
+        Tasks.Task t = s.task;
+        Tasks.remove(s);
+        Tasks.settle(t);
     }
 
-    /** The activity a new one lies on (a translucent one shows it): in the task of its source, or, for a task of its own, in the
-     *  one of its affinity if there is one (ActivityStarter.computeTargetTask, RootWindowContainer.findTask). */
-    static Start below(Start s, Start src) {
-        int f = s.intent.getFlags(), m = s.ai.launchMode;
-        boolean own = (f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 || m == ActivityInfo.LAUNCH_SINGLE_TASK || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE
-                || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
-        if (src != null && !own) return src;
-        if (m == ActivityInfo.LAUNCH_SINGLE_INSTANCE || m == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK || s.ai.taskAffinity == null
-                || (f & (Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)) != 0) return null;
-        return newest(x -> x.uid == s.uid && s.ai.taskAffinity.equals(x.affinity));
+    /** ActivityStarter.deliverNewIntent: NewIntentItem (resumed if it is), its task's window to the front */
+    static void deliver(Start there, Intent full, String callingPackage, int uid, String activation) {
+        UriGrants.grantFromIntent(uid, full, there.uid, there.pkg.name);
+        withProcess(there.pkg, there.proc, t -> {
+            if (full != null) {
+                ClientTransaction ct = new ClientTransaction(t);
+                java.util.List<com.android.internal.content.ReferrerIntent> l = new ArrayList<>();
+                l.add(new com.android.internal.content.ReferrerIntent(full, callingPackage));
+                ct.addTransactionItem(new android.app.servertransaction.NewIntentItem(there.token, l, !there.hidden));
+                t.scheduleTransaction(ct);
+            }
+            Windows.raise(pid(there), there.token, activation);
+        });
     }
-    /** An activity is gone: what was over it is over the one below. */
-    static void gone(Start s) {
-        for (Start x : TOKENS.values()) if (x.below == s) x.below = s.below;
-        for (Start x : PENDING.values()) if (x.below == s) x.below = s.below;
+    /** ActivityStarter.sendNewTaskResultRequestIfNeeded and the other cancelled results: RESULT_CANCELED to the caller now */
+    static void cancelResult(IBinder resultTo, String resultWho, int requestCode) {
+        Start to = resultTo == null ? null : TOKENS.get(resultTo);
+        IApplicationThread t = to == null ? null : PROCS.get(to.proc);
+        if (t == null) return;
+        ClientTransaction ct = new ClientTransaction(t);
+        java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
+        r.add(new android.app.ResultInfo(resultWho, requestCode, android.app.Activity.RESULT_CANCELED, null));
+        ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(resultTo, r));
+        try { t.scheduleTransaction(ct); D.log("broker: result cancelled to " + to.ai.name + " (request " + requestCode + ")"); }
+        catch (RemoteException e) { D.log("broker: result not delivered: " + e); }
     }
 
     /** started (if not null): [0] the activity record (a new one, or the one that was there), [1] non-null if it starts a new process */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source, Start[] started, String activation) {
+        return startActivityAs(uid, pid, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode, source, started, activation, null);
+    }
+    /**
+     * ActivityStarter.startActivityInner (inTask: IAppTask.startActivity). The launch flags from the launch mode and the
+     * document mode (setInitialState, computeLaunchingTaskFlags), the task to reuse (resolveReusableTask: findTask, for
+     * singleInstance findActivity) or the target task (computeTargetTask), then in it what the flags ask (recycleTask,
+     * complyActivityFlags: CLEAR_TASK, CLEAR_TOP, singleTask/singleInstance, REORDER_TO_FRONT, the task's own root),
+     * deliverToCurrentTopIfNeeded (singleTop), and else the new activity on top of the target task or in a new task.
+     */
+    static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
+            IBinder source, Start[] started, String activation, Tasks.Task inTask) {
         long t0 = System.nanoTime();
         // SystemUI's MediaProjectionPermissionActivity: the desktop's screen cast dialog (ScreenCapture)
         if (ScreenCapture.consent(uid, callingPackage, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
@@ -1528,43 +1539,133 @@ final class Am {
         }
         Intent full = new Intent(intent).setComponent(new ComponentName(ai.packageName, ai.name));
         Start src = source == null ? null : TOKENS.get(source);
-        boolean[] deliver = new boolean[1];
-        int[] how = new int[1];
-        Start cleared = clear(ai, full, src, how), there;
-        if (how[0] == 1) { there = cleared; deliver[0] = true; }
-        else if (how[0] == 2) { there = null; src = cleared; }   // a new one over that (null: the root of a new task)
-        else there = reuse(ai, full, src, resultTo != null, deliver);
-        if (there != null) {
-            UriGrants.grantFromIntent(uid, intent, there.uid, there.pkg.name);
-            if (started != null) started[0] = there;
-            withProcess(there.pkg, there.proc, t -> {
-                if (deliver[0]) {
-                    ClientTransaction ct = new ClientTransaction(t);
-                    java.util.List<com.android.internal.content.ReferrerIntent> l = new ArrayList<>();
-                    l.add(new com.android.internal.content.ReferrerIntent(full, callingPackage));
-                    ct.addTransactionItem(new android.app.servertransaction.NewIntentItem(there.token, l, true));
-                    t.scheduleTransaction(ct);
-                }
-                Windows.raise(pid(there), there.token, activation);
-            });
-            D.log("broker: startActivity " + intent + " from uid " + uid + " -> " + there.ai.name + " is there, " + (deliver[0] ? "new intent" : "to the front"));
-            return deliver[0] ? ActivityManager.START_DELIVERED_TO_TOP : ActivityManager.START_TASK_TO_FRONT;
-        }
+        if (src != null && !Tasks.live(src)) src = null;
         Start s = new Start();
         s.seq = SEQ.getAndIncrement(); s.t0 = t0; s.pkg = pm.byName.get(ai.packageName); s.ai = ai; s.uid = s.pkg.uid;
-        s.intent = full;
-        s.taskIntent = src != null && src.taskIntent != null && (full.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 ? src.taskIntent : full;
         s.callingPackage = callingPackage; s.callingUid = uid; s.proc = procName(ai);
         s.resultTo = resultTo; s.resultWho = resultWho; s.requestCode = requestCode;
-        // into the task of the calling activity (no FLAG_ACTIVITY_NEW_TASK), in another process: on the desktop its
-        // toplevel is a child of the caller's (WindowLayer: xdg-foreign), as Android shows it over the caller in that task
-        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0 && s.resultTo == null) {   // ActivityStarter: the source's result goes to its caller from here
+        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0 && s.resultTo == null) {   // the source's result goes to its caller from here
             s.resultTo = src.resultTo; s.resultWho = src.resultWho; s.requestCode = src.requestCode;
             src.resultTo = null;
         }
-        if (src != null && (intent.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 && !src.proc.equals(s.proc)) s.taskParent = src.token;
-        s.below = how[0] == 2 ? cleared : below(s, src);
-        s.affinity = s.below != null ? s.below.affinity : ai.taskAffinity;
+        int mode = ai.launchMode, userId = android.os.UserHandle.getUserId(s.uid);
+        boolean singleInstance = mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE, singleTask = mode == ActivityInfo.LAUNCH_SINGLE_TASK,
+                perTask = mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
+        // setInitialState
+        int f = full.getFlags();
+        if ((f & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0 && (singleInstance || singleTask)) f &= ~(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        else if (ai.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING || ai.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS) f |= Intent.FLAG_ACTIVITY_NEW_DOCUMENT;
+        else if (ai.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_NEVER && (!perTask || (f & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0))
+            f &= ~(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        if (perTask) f |= Intent.FLAG_ACTIVITY_NEW_TASK;
+        if (s.resultTo != null && (f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) {   // sendNewTaskResultRequestIfNeeded
+            cancelResult(s.resultTo, s.resultWho, s.requestCode);
+            s.resultTo = null;
+        }
+        if ((f & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0 && s.resultTo == null) f |= Intent.FLAG_ACTIVITY_NEW_TASK;
+        if ((f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 && ai.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS) f |= Intent.FLAG_ACTIVITY_MULTIPLE_TASK;
+        // computeLaunchingTaskFlags
+        boolean adding = false;
+        if (inTask != null && src == null) {
+            if (Tasks.root(inTask) == null) {
+                int of = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK | Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS;
+                f = (f & ~of) | (inTask.intent.getFlags() & of);
+                adding = true;
+            } else adding = (f & Intent.FLAG_ACTIVITY_NEW_TASK) == 0;
+        } else {
+            inTask = null;
+            if (src == null) f |= Intent.FLAG_ACTIVITY_NEW_TASK;
+            else if (src.ai.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE || singleInstance || singleTask) f |= Intent.FLAG_ACTIVITY_NEW_TASK;
+        }
+        full.setFlags(f);
+        s.intent = full;
+        // resolveReusableTask
+        Tasks.Task reused = null;
+        boolean existing = ((f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0 && (f & Intent.FLAG_ACTIVITY_MULTIPLE_TASK) == 0) || singleInstance || singleTask;
+        if (existing && inTask == null && s.resultTo == null) {
+            if (singleInstance) { Start a = Tasks.findActivity(ai, userId); reused = a == null ? null : a.task; }
+            else reused = Tasks.findTask(ai, full, userId);
+            if (reused != null && perTask && !Tasks.component(Tasks.root(reused)).equals(Tasks.component(s))) reused = null;
+        }
+        // computeTargetTask
+        Tasks.Task target = reused;
+        if (target == null) {
+            if (s.resultTo == null && inTask == null && !adding && (f & Intent.FLAG_ACTIVITY_NEW_TASK) != 0) target = null;
+            else if (src != null) target = src.task;
+            else if (inTask != null) target = inTask;
+        }
+        Start targetTop = target == null ? null : Tasks.top(target);
+        if (targetTop != null && singleInstance && src != null && target == src.task) {   // into its source's task (for a result)
+            Start a = Tasks.findActivity(ai, userId);
+            if (a != null && a.task != target) Tasks.finish(java.util.List.of(a), "redundant singleInstance");
+        }
+        if (targetTop != null) {
+            // recycleTask
+            boolean movedToFront = !Tasks.isFront(target);
+            Tasks.toFront(target);
+            Start movedToTop = null;
+            // complyActivityFlags
+            Start reusedTop = reused != null ? Tasks.top(reused) : null;
+            boolean resetTask = reusedTop != null && (f & Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) != 0;
+            Start delivered = null;
+            if ((f & (Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)) == (Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)) {
+                Tasks.clearTask(target);
+                target.intent = null;   // setIntent(mStartActivity) once it is added
+                adding = true;
+            } else if ((f & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 || Tasks.intoExisting(f) || singleInstance || singleTask || perTask) {
+                int[] n = new int[1];
+                Start x = Tasks.clearTop(target, ai, f, n);
+                if (x != null && !x.finishing) {
+                    if (n[0] > 0) movedToTop = x;
+                    if (Tasks.isRoot(x)) Tasks.setIntent(target, s);
+                    delivered = x;
+                } else adding = true;
+            } else if (!adding && (f & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0) {
+                Start x = Tasks.inHistory(target, ai);
+                if (x != null) {
+                    if (Tasks.moveToTop(x)) movedToTop = x;
+                    delivered = x;
+                } else adding = true;
+            } else if (Tasks.component(s).equals(target.realActivity)) {
+                if (target == inTask) { /* nothing */ }
+                else if (((f & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0 || mode == ActivityInfo.LAUNCH_SINGLE_TOP)
+                        && Tasks.component(targetTop).equals(Tasks.component(s)) && s.resultTo == null) {
+                    if (Tasks.isRoot(targetTop)) Tasks.setIntent(target, s);
+                    delivered = targetTop;
+                } else if (!target.sameIntentFilter(s)) adding = true;
+                else if (reusedTop == null) adding = true;
+            } else if (!resetTask) adding = true;
+            if (!adding) {
+                Start top = movedToTop != null ? movedToTop : Tasks.top(target);
+                if (delivered != null) deliver(delivered, full, callingPackage, uid, activation);
+                else if (top != null) deliver(top, null, callingPackage, uid, activation);
+                Tasks.settle(target);
+                if (started != null) started[0] = top;
+                D.log("broker: startActivity " + intent + " from uid " + uid + " -> task " + target.id + (delivered != null ? ", new intent to " + delivered.ai.name : ", to the front"));
+                return movedToFront ? ActivityManager.START_TASK_TO_FRONT : ActivityManager.START_DELIVERED_TO_TOP;
+            }
+        } else adding = true;
+        // deliverToCurrentTopIfNeeded
+        java.util.List<Tasks.Task> order = Tasks.ordered();
+        Start front = order.isEmpty() ? null : Tasks.top(order.get(0));
+        if (front != null && front.token != null && Tasks.component(front).equals(Tasks.component(s)) && front.uid == s.uid
+                && ((f & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0 || mode == ActivityInfo.LAUNCH_SINGLE_TOP)) {
+            if (s.resultTo != null) cancelResult(s.resultTo, s.resultWho, s.requestCode);
+            deliver(front, full, callingPackage, uid, activation);
+            if (started != null) started[0] = front;
+            D.log("broker: startActivity " + intent + " from uid " + uid + " -> " + front.ai.name + " is on top, new intent");
+            return ActivityManager.START_DELIVERED_TO_TOP;
+        }
+        boolean newTask = target == null;
+        if (target == null) target = Tasks.create(s);
+        else if (target.intent == null) Tasks.setIntent(target, s);
+        Start under = Tasks.top(target);
+        Tasks.add(target, s);
+        Tasks.toFront(target);
+        s.taskIntent = target.intent;
+        // in the task of an activity of another process: on the desktop its toplevel is a child of that one's (WindowLayer:
+        // xdg-foreign), as Android shows it over that one in its task
+        if (under != null && under.token != null && !under.proc.equals(s.proc)) s.taskParent = under.token;
         UriGrants.grantFromIntent(uid, intent, s.uid, s.pkg.name);   // ActivityStarter: the intent's Uri grants to the target
         if (started != null) started[0] = s;
         String where;
@@ -1579,7 +1680,7 @@ final class Am {
             }
         }
         if (s != null) { Start st = s; withProcess(st.pkg, st.proc, t -> launch(t, st)); }
-        D.log("broker: startActivity " + intent + " from uid " + uid + " pid " + pid + " -> " + where + " (" + D.ms(t0) + " ms)");
+        D.log("broker: startActivity " + intent + " from uid " + uid + " pid " + pid + " -> " + where + ", task " + target.id + (newTask ? " (new)" : "") + " (" + D.ms(t0) + " ms)");
         return ActivityManager.START_SUCCESS;
     }
 
@@ -1723,14 +1824,15 @@ final class Am {
         public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); Start s = TOKENS.get(token); if (s != null) s.stopped = true; }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }
-        // one task per started activity, all on display 0 (window placement: step 3 / the desktop)
-        public boolean isTopOfTask(IBinder token) { return true; }
+        /** ActivityRecord.isTopOfTask: the top activity of its task (Tasks) */
+        public boolean isTopOfTask(IBinder token) { Start s = TOKENS.get(token); return s != null && s.task != null && Tasks.top(s.task) == s; }
         /** ActivityClientController.moveActivityTaskToBack (Activity.moveTaskToBack): every activity here is its task's root
          *  (getTaskForActivity), so nonRoot does not matter; the task goes to the back as the desktop does it: its window is
          *  minimized (Windows.minimize; the window layer stops its activities when the desktop confirms, W1). */
         public boolean moveActivityTaskToBack(IBinder token, boolean nonRoot) {
             Start s = TOKENS.get(token);
             if (s == null || s.uid != Binder.getCallingUid() || s.died) return false;
+            if (!nonRoot && !Tasks.isRoot(s)) return false;   // ActivityClientController: only the root moves its task unless nonRoot
             report("moveActivityTaskToBack", token);
             Windows.minimize(pid(s), token);
             return true;
@@ -1746,7 +1848,7 @@ final class Am {
             if (s != null && s.orientation != null) return s.orientation;
             return s != null && s.ai != null ? s.ai.screenOrientation : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
         }
-        public int getTaskForActivity(IBinder token, boolean onlyRoot) { Start s = TOKENS.get(token); return s == null ? -1 : (int) s.seq; }
+        public int getTaskForActivity(IBinder token, boolean onlyRoot) { Start s = TOKENS.get(token); return s == null || s.task == null || (onlyRoot && !Tasks.isRoot(s)) ? -1 : s.task.id; }
         public String getCallingPackage(IBinder token) { Start s = TOKENS.get(token); return s == null ? null : s.callingPackage; }
         /** activity transitions: none on the desktop (its window manager animates) */
         public void overrideActivityTransition(IBinder token, boolean open, int enter, int exit, int background) {}

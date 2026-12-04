@@ -49,8 +49,8 @@ import java.util.function.Consumer;
  *   other application windows with an activity token (Dialog, TYPE_APPLICATION)          -> wl_subsurface in the task
  *     (also when added before the activity's own window, e.g. a Dialog shown in onCreate),
  *       with a dim/modal layer below when the window is touch-modal (FLAG_DIM_BEHIND: dimAmount black)
- *   activity with a translucent or floating theme over an activity of this process in its task       -> the same, in that one's
- *       toplevel (Task.host): the activity below shows through
+ *   activity over an activity of this process in its Android task (one window per task)               -> the same, in that one's
+ *       toplevel (Task.host): an opaque one covers it, a translucent or floating one shows it through
  *   sub-windows (TYPE_APPLICATION_PANEL/SUB_PANEL/ATTACHED_DIALOG: PopupWindow, menus) -> xdg_popup on the parent
  * Frames: android.view.WindowLayout (the code WMS uses), task bounds = toplevel size in device pixels.
  * Scale: device pixels = logical (Wayland) pixels * fractional scale; density = 160 * scale (1 dp = 1 logical px).
@@ -88,7 +88,7 @@ final class WindowLayer {
     /** One toplevel = one task: its windows share its coordinate space (0,0 = top left of the toplevel). */
     static final class Task {
         final int id; IBinder token; Wnd root;
-        Task host;                // a translucent activity: the task whose toplevel its windows are layers of; null: its own
+        Task host;                // an activity over another in its Android task: the task whose toplevel its windows are layers of; null: its own
         Task top() { return host != null ? host : this; }
         int topId() { Task t = top(); return t.root != null ? t.root.id : t.keptId; }   // the toplevel, 0: none yet
         int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
@@ -363,9 +363,10 @@ final class WindowLayer {
     }
 
     /** The task of this process whose toplevel the activity's windows are layers of: that of the activity below it in its Android
-     *  task (the broker knows it), if its theme is translucent or floating (ActivityRecord: occludesParent of the manifest's theme). */
+     *  task (the broker knows it, probe.Tasks), so that a task is one window as on Android; an opaque one covers that one, a
+     *  translucent or floating one (ActivityRecord: occludesParent of the manifest's theme) shows it. */
     static Task hostOf(Task t) {
-        if (!translucentOrFloating(t)) return null;
+        if (t.token == null || !Apps.isActivity(t.token)) return null;
         try {
             Task b = taskByToken.get(below(t.token));
             return b != null && b.topId() != 0 ? b.top() : null;
