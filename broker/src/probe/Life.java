@@ -8,7 +8,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * How long processes live. An app's process without work (Android's cached process, which may be killed at any time) ends
  * after IDLE_MS: no activity, no visible window, no started service, nothing it hosts is used by a process that has work (services bound,
- * providers), no receiver running. The broker ends BROKER_MS after the last app process, unless something may still come
+ * providers), no receiver running. A process that only ran for a binding of the system (the PermissionController for the
+ * default roles, its jobs; receivers aside) ends as soon as that is gone: only what is needed stays in memory. The broker ends BROKER_MS after the last app process, unless something may still come
  * (Broker.PENDING). Whatever may change an answer calls changed(). What stands when it ends otherwise, the next broker
  * takes over (Schedule).
  */
@@ -34,10 +35,14 @@ final class Life {
     /** The processes with work: those with something of their own to do, and what they use of others. */
     static Set<Am.Start> busy() {
         Set<Am.Start> b = new HashSet<>(), all = new HashSet<>(Am.ATTACHED.values());
-        for (Am.Start s : all) if (Am.hasActivity(s) || Windows.shown(s.pid) || ActiveServices.works(s) || BroadcastQueue.receiving(s) || Instrument.runs(s)) b.add(s);
+        for (Am.Start s : all) {
+            if (Am.hasActivity(s) || Windows.shown(s.pid) || ActiveServices.started(s) || Instrument.runs(s)) { s.user = true; b.add(s); }
+            else if (ActiveServices.boundBySystem(s)) { s.system = true; b.add(s); }
+            else if (BroadcastQueue.receiving(s)) b.add(s);   // the system's broadcasts (BOOT_COMPLETED) make it no app the user started
+        }
         for (int n = -1; n != b.size(); ) {
             n = b.size();
-            for (Am.Start s : all) if (!b.contains(s) && (ActiveServices.used(s, b) || Am.providerUsed(s, b))) b.add(s);
+            for (Am.Start s : all) if (!b.contains(s) && (ActiveServices.used(s, b) || Am.providerUsed(s, b))) { s.user = true; b.add(s); }
         }
         return b;
     }
@@ -69,7 +74,7 @@ final class Life {
         for (Am.Start s : Am.ATTACHED.values()) {
             if (busy.contains(s) || s.codePkg != null) { s.idleSince = 0; continue; }   // isolated: ended with their service
             if (s.idleSince == 0) s.idleSince = now;
-            long left = leaving ? 0 : s.idleSince + IDLE_MS - now;
+            long left = leaving || s.system && !s.user ? 0 : s.idleSince + IDLE_MS - now;   // only ran for the system: at once
             if (left <= 0) Am.endIdle(s); else wait = Math.min(wait, left);
         }
         if (!empty()) emptySince = 0;
