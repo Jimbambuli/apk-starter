@@ -6,8 +6,9 @@ import os, re, sys, time
 from gi.repository import Gio, GLib
 
 out = sys.argv[1]
-SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'wegc.thread_priority'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/wegcprio.c)
-LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl', 'libwegcprio', 'libwegc_audiosys'}   # our own libraries in the broker (libwegcprio: preloaded;
+SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'wegc.thread_priority', 'network_management'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/wegcprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
+LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libprobe_d_rt', 'libwegc_gl', 'libwegcprio', 'libwegc_audiosys', 'libwegc_hosthw'}   # our own libraries in the broker (libwegcprio: preloaded;
+# libwegc_hosthw: the Vulkan and seat features at the start (HostHardware, as a device's permission files)
 # libwegc_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)
 NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc_camsvc')
 THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',

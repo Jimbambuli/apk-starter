@@ -229,14 +229,14 @@ if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at r
     color:3366cc=0 "clickcolor:99cc00=>WINT translucent" wait:2 color:3366cc=0 shot:glass "clickcolor:00ccff=>WINT click glass dialog" wait:1 "clickcolor:ff8800=>WINT click in dialog" \
     "clickcolor:006633=>WINT opaque" "clickcolor:663366=>WINT click end glass" wait:1 "clickcolor:aa0000=>WINT click dialog" > $O/gui-$S.txt 2>&1
   chk "setTranslucent(true) of an opaque activity: true, again false (no change)" "grep -q 'WINT translucent true again false' $L"
-  chk "... its window becomes a layer in the toplevel of the one below" "grep -qE 'WIN [0-9]+ now a layer in the toplevel [0-9]+ of the activity below' $L"
+  chk "... its window, a layer in the toplevel of the one below in its task from its start (as Android: one task, one window), lets it show" "grep -qE 'WIN [0-9]+\\(layer type=1 org.wegc.win/org.wegc.win.Glass\\) as wl_subsurface' $L && grep -qE 'WIN task [0-9]+ translucent \\(setTranslucent\\) in the toplevel [0-9]+ of the activity below' $L"
   chk "... which shows through (more of the one below's ground on the screen than before)" "awk '/^color 3366cc/ { p[++n] = \$3 } END { exit !(n == 2 && p[2] > p[1] + 3) }' $D"
   chk "... a dialog of it takes the click" "[ \$(grep -c 'WINT click in dialog' $L) = 3 ]"
   chk "window infos (WindowInfosListener): the dialog's frame without its shadow (surface insets)" "awk '/WINT dialog frame/ { f = \$NF } /WINT info / && f && \$NF == f { m = 1 } END { exit !m }' $L"
   chk "setTranslucent(false) again: true" "grep -q 'WINT opaque true' $L"
   chk "a popup that is not focusable and watches outside touches: a click in it stays, a mouse click next to it gives ACTION_OUTSIDE (dismissed)" "grep -q 'WINT click in watch' $L && grep -q 'WINT watch dismissed' $L"
-  chk "an activity of a process that ran already (no pid of its own start): SINGLE_TOP brings its window to the front" "grep -q 'WINT new intent Glass' $L && grep -q 'broker: startActivity .*Glass.* is there, new intent' $G/broker.log && grep -qE 'WIN [0-9]+ to the front' $L"
-  chk "... setTaskDescription gives its window the icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
+  chk "an activity of a process that ran already (no pid of its own start): SINGLE_TOP brings its window to the front" "grep -q 'WINT new intent Glass' $L && grep -q 'broker: startActivity .*Glass.* is on top, new intent' $G/broker.log && grep -qE 'WIN [0-9]+ to the front' $L"
+  chk "... setTaskDescription gives its task's window (the toplevel it is in) the icon" "grep -qE 'WIN [0-9]+ icon [0-9]+x[0-9]+ from the task description' $L"
   if grep -qE 'configure [0-9]+x[0-9]+ states=[0-9]*[13579] ' $L; then
     chk "translucent over a maximized window: no relaunch (it starts in that task's bounds)" "grep -q 'WINT create Over' $L && ! grep -qE 'WIN [0-9]+ relaunch org.wegc.win.Over' $L && grep -q 'WINT click end over' $L"
   else echo "info $S maximized: not checked (the desktop did not maximize the window)" >> $O/summary.txt; fi

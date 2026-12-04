@@ -44,6 +44,7 @@ final class Am {
         Zygote.Z zygote;       // the app's zygote it is forked from (null: not asked yet)
         IBinder thread;        // the application thread of its process (an activity's too)
         long idleSince;        // without work since (Life), 0: has work
+        boolean system, user;  // had work only for a binding of the system / of its own, for apps or for a provider (Life)
         volatile boolean killed;   // not wanted any more (Zygote.kill)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         Boolean occludes;      // ActivityRecord.mOccludesParent (occludes): null until asked, then the manifest's theme, then setTranslucent
@@ -440,6 +441,15 @@ final class Am {
                 android.app.IUiAutomationConnection ui, int user, String abi) { return Instrument.start(c, args != null ? args : new android.os.Bundle(), w, ui); }
         public void finishInstrumentation(IApplicationThread t, int code, android.os.Bundle results) { Instrument.finish(t, code, results); }
         public void addInstrumentationResults(IApplicationThread t, android.os.Bundle results) {}
+        /** ActivityManagerService.killUid: for holders of KILL_UID (the role controller ends the old holder of a role whose
+         *  permissions it revoked, Role.killAppAsUser): the processes of the uid end; the package is not stopped. */
+        public void killUid(int appId, int userId, String reason) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission("android.permission.KILL_UID", pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: killUid() from pid=" + pid + ", uid=" + uid + " requires android.permission.KILL_UID");
+            long id = Binder.clearCallingIdentity();
+            try { Pm.Pkg k = pm.byUid.get(appId); if (k != null) forceStop(k.name, "killUid from uid " + uid + ": " + reason); } finally { Binder.restoreCallingIdentity(id); }
+        }
         /** ActivityManagerService.forceStopPackage: for holders of FORCE_STOP_PACKAGES. */
         public void forceStopPackage(String pkg, int userId) {
             int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
@@ -560,6 +570,7 @@ final class Am {
             synchronized (PROCS) {
                 if (!PROCS.containsKey(proc) && !STARTING.containsKey(proc)) {
                     Start s = newProcess(pm.byName.get(pi.packageName), proc);
+                    s.user = true;   // for its content (the media provider for a volume too): the idle time of an app (Life)
                     D.log("broker: provider " + auth + " -> process " + proc + " seq " + s.seq);
                 }
             }
