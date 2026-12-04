@@ -35,6 +35,11 @@ public final class WegcAccounts {
         Pmi(Host h) { this.h = h; }
         @Override public boolean hasSignatureCapability(int a, int b, int capability) { return h.hasSignatureCapability(a, b, capability); }
         @Override public int getPackageUid(String pkg, long flags, int userId) { return h.getPackageUid(pkg, flags, userId); }
+        /** PackageManagerService.isSameApp (no SDK sandbox here) */
+        @Override public boolean isSameApp(String pkg, int callingUid, int userId) { return isSameApp(pkg, 0, callingUid, userId); }
+        @Override public boolean isSameApp(String pkg, long flags, int callingUid, int userId) {
+            return pkg != null && android.os.UserHandle.isSameApp(h.getPackageUid(pkg, flags, userId), callingUid);
+        }
         @Override public boolean filterAppAccess(String pkg, int callingUid, int userId, boolean filterUninstalled) { return h.filterAppAccess(pkg, callingUid, userId); }
     }
 

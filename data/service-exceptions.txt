@@ -14,8 +14,8 @@ no-manager: adservices_manager advanced_protection ambient_context app_function 
 no-service: adservices_manager advanced_protection ambient_context app_function app_hibernation app_prediction app_search attestation_verification authentication_policy blob_store bugreport content_capture content_suggestions contextual_search country_detector dataloader_manager device_lock dnsresolver dynamic_system font game healthconnect incremental intrusion_detection legacy_permission music_recognition netd network_score network_watchlist oem_lock on_device_intelligence ondevicepersonalization_system_service people persistent_data_block protolog_configuration reboot_readiness recovery rollback sdk_sandbox search_ui selection_toolbar sensitive_content_protection_service smartspace supervision system_config system_update theme time_detector time_zone_detector translation transparency vcn_management virtualdevice voiceinteraction wallpaper_effects_generation
 
 [not there yet: candidates for the next services (F2g)]
-no-manager: credential ipsec media_router vpn_management
-no-service: credential ipsec media_projection media_router performance_hint tethering vpn_management
+no-manager: credential ipsec vpn_management
+no-service: credential ipsec media_projection performance_hint tethering vpn_management
 
 [optional parts this device has not, the managers answer as on AOSP devices without them (F2g2): autofill off (AutofillManager without service, no FEATURE_AUTOFILL), DisabledWallpaperManager (the desktop owns the wallpaper; config_enableWallpaperService false, frameworks-base-0011)]
 no-service: autofill wallpaper

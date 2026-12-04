@@ -544,6 +544,11 @@ final class Broker {
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
+        LAZY.put("media_router", () -> SystemServices.binder(() -> {   // routes of the device and of MediaRoute2ProviderServices
+            com.android.server.media.MediaRouterService r = new com.android.server.media.MediaRouterService(context);
+            try { r.systemRunning(); } catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
+            return r;
+        }));
         LAZY.put("media_session", MediaSessions::new);
         LAZY.put("sensorservice", Sensors::service);
         LAZY.put("vibrator_manager", Vibrations.Manager::new);

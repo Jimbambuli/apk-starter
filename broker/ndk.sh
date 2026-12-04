@@ -72,6 +72,7 @@ for N in $PARTS; do case $N in
       chk works 'cursor: refused 100000'
       chk works 'surface parcel: written, empty valid false rest 42'
       chk works 'drm: false \[\] unsupported false unsupported'
+      chk works 'media router: 1 true Phone, router2 1 true 2 Phone'   # the device's route, TYPE_BUILTIN_SPEAKER, AOSP's name
       chk works 'cas: false unsupported'
       chk works 'media parser: android.media.mediaparser.Mp4Parser released'
       chk works 'etc1: 4x4 true true'

@@ -293,6 +293,25 @@ final class Am {
             return userId == android.os.UserHandle.USER_CURRENT || userId == android.os.UserHandle.USER_CURRENT_OR_SELF ? 0 : userId;
         }
         public int getCurrentUserId() { return 0; }   // one user
+        /** UserController.registerUserSwitchObserver (INTERACT_ACROSS_USERS_FULL): with one user there is never a switch to tell
+         *  the observers of, so none is kept */
+        public void registerUserSwitchObserver(android.app.IUserSwitchObserver o, String name) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: registerUserSwitchObserver() from pid=" + pid + ", uid=" + uid + " requires "
+                        + android.Manifest.permission.INTERACT_ACROSS_USERS_FULL);
+        }
+        public void unregisterUserSwitchObserver(android.app.IUserSwitchObserver o) { }
+        /** AMS.getPackageProcessState (PACKAGE_USAGE_STATS): the lowest state of the package's processes; every running process
+         *  is TOP here (UidObservers), PROCESS_STATE_NONEXISTENT without one */
+        public int getPackageProcessState(String pkg, String callingPackage) {
+            int pid = Binder.getCallingPid(), uid = Binder.getCallingUid();
+            if (checkComponentPermission(android.Manifest.permission.PACKAGE_USAGE_STATS, pid, uid, 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Permission Denial: getPackageProcessState() from pid=" + pid + ", uid=" + uid + " requires "
+                        + android.Manifest.permission.PACKAGE_USAGE_STATS);
+            for (Start s : ATTACHED.values()) if (s.pkg != null && s.pkg.name.equals(pkg)) return android.app.ActivityManager.PROCESS_STATE_TOP;
+            return android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
+        }
         /** UserController.setStopUserOnSwitch: kept; with one user there is never a switch it would act on */
         volatile int stopUserOnSwitch = android.app.ActivityManager.STOP_USER_ON_SWITCH_DEFAULT;
         public void setStopUserOnSwitch(int value) {
