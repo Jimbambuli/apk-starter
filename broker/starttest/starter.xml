@@ -14,6 +14,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- as the starter app: the home screen (role HOME) -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- as the starter app: APK files the desktop opens with it -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

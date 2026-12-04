@@ -15,10 +15,12 @@ import java.nio.file.Paths;
 import java.util.*;
 
 /**
- * RoleManager ("role", RoleService of the permission module). Of the roles only SMS has a counterpart here: the default SMS
- * app, if the desktop's modem has messaging. Who holds it is the user's choice in the unchanged PermissionController
+ * RoleManager ("role", RoleService of the permission module). Of the roles SMS and HOME have a counterpart here: the default
+ * SMS app, if the desktop's modem has messaging; the home screen (the starter app: Home, `am start -c HOME`, Pm.home), whose
+ * default holder the PermissionController grants as RoleService has it do (grantDefaultRoles, maybeGrantDefaultRoles:
+ * HomeRoleBehavior's fallback, the home activity of highest priority). Who holds it is the user's choice in the unchanged PermissionController
  * (RequestRoleActivity); its RoleControllerService checks the app, grants permissions and app ops and says so through the
- * *FromController calls. No role is granted by default; no other is available or held (adding a holder fails, callback
+ * *FromController calls. No other role is available or held (adding a holder fails, callback
  * without a result). The holders are kept in /data/system/roles; the test-only state is kept as RoleUserState keeps it.
  */
 final class Roles extends android.app.role.IRoleManager.Stub {
@@ -28,14 +30,54 @@ final class Roles extends android.app.role.IRoleManager.Stub {
     final Set<String> visibleForTest = new HashSet<>(), fallbackDisabled = new HashSet<>();
     final List<IOnRoleHoldersChangedListener> listeners = new ArrayList<>();
     boolean bypassQualification;
-    static final String SMS = "android.app.role.SMS";
+    static final String SMS = "android.app.role.SMS", HOME = android.app.role.RoleManager.ROLE_HOME;
     private static final Path FILE = Paths.get("/data/system/roles");   // "ROLE PACKAGE"
     private static final Intent CONTROLLER = new Intent("android.app.role.RoleControllerService").setPackage("com.android.permissioncontroller");
 
     Roles() {
         if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING, 0)) names.add(SMS);
+        names.add(HOME);
         try { if (Files.exists(FILE)) for (String l : Files.readAllLines(FILE)) { String[] f = l.split(" "); if (names.contains(f[0])) holders.computeIfAbsent(f[0], x -> new LinkedHashSet<>()).add(f[1]); } }
         catch (IOException e) { D.log("broker: " + FILE + ": " + e); }
+    }
+    // --- RoleService.maybeGrantDefaultRolesInternal: at the user's start (the broker's) and when a package is added, changed
+    // or removed, the PermissionController grants the default roles again if the packages' state changed since it last did
+    // (computePackageStateHash; RoleUserState keeps it). grantDefaultRoles is in the module's IRoleController, not in the
+    // stubs we build against.
+    private static final Path HASH = Paths.get("/data/system/roles.hash");
+    private static final java.util.concurrent.ExecutorService GRANTS = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.concurrent.atomic.AtomicInteger GRANTING = new java.util.concurrent.atomic.AtomicInteger();
+    static { Broker.PENDING.add(() -> GRANTING.get() > 0); }
+    static void maybeGrantDefaultRoles() {
+        GRANTING.incrementAndGet();
+        GRANTS.execute(() -> {
+            try {
+                String h = packagesHash();
+                if (Files.exists(HASH) && h.equals(new String(Files.readAllBytes(HASH)))) return;
+                D.log("broker: granting default roles");
+                java.util.concurrent.CompletableFuture<android.os.Bundle> done = new java.util.concurrent.CompletableFuture<>();
+                RemoteCallback cb = new RemoteCallback(done::complete);
+                ((Roles) Broker.service("role")).controller(HOME, cb, (c, r) -> {
+                    try { c.getClass().getMethod("grantDefaultRoles", RemoteCallback.class).invoke(c, r); }
+                    catch (ReflectiveOperationException e) { D.log("broker: role controller: " + e); r.sendResult(null); }
+                });
+                if (done.get(60, java.util.concurrent.TimeUnit.SECONDS) == null) { D.log("broker: granting default roles failed"); return; }
+                Files.createDirectories(HASH.getParent()); Files.write(HASH, h.getBytes());
+            } catch (Exception e) { D.log("broker: granting default roles: " + e); }
+            finally { GRANTING.decrementAndGet(); Life.changed(); }
+        });
+    }
+    /** PlatformHelper.computePackageStateHash: each package's code, enabled state and component states. */
+    private static String packagesHash() throws java.security.NoSuchAlgorithmException {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        Pm pm = Broker.pm;
+        for (Pm.Pkg k : new TreeMap<>(pm.byName).values()) {
+            if (k.p == null) continue;
+            md.update((k.name + " " + k.p.baseCodePath + " " + k.lastUpdate + " " + pm.getApplicationEnabledSetting(k.name, 0) + "\n").getBytes());
+            pm.enabledStates.entrySet().stream().filter(e -> e.getKey().getPackageName().equals(k.name))
+                    .map(e -> e.getKey().getClassName() + " " + e.getValue() + "\n").sorted().forEach(l -> md.update(l.getBytes()));
+        }
+        return new java.math.BigInteger(1, md.digest()).toString(16);
     }
     private void save() {
         StringBuilder s = new StringBuilder();
@@ -63,12 +105,47 @@ final class Roles extends android.app.role.IRoleManager.Stub {
             c[0] = new android.app.IServiceConnection.Stub() {
                 public void connected(ComponentName n, IBinder b, android.app.IBinderSession session, boolean dead) {
                     if (b == null) return;
-                    try { q.on(IRoleController.Stub.asInterface(b), new RemoteCallback(r -> { ActiveServices.unbind(c[0]); if (cb != null) cb.sendResult(r); })); }
+                    // RoleControllerManager: KEY_RESULT, KEY_EXCEPTION of the controller to RoleManager's result (null: failed)
+                    try { q.on(IRoleController.Stub.asInterface(b), new RemoteCallback(r -> {
+                        ActiveServices.unbind(c[0]);
+                        Object x = r == null ? null : r.getSerializable("android.app.role.RoleControllerManager.key.EXCEPTION");
+                        if (x instanceof Throwable) D.log("broker: role controller: " + android.util.Log.getStackTraceString((Throwable) x));
+                        if (cb != null) cb.sendResult(r != null && r.getBoolean("android.app.role.RoleControllerManager.key.RESULT") ? android.os.Bundle.EMPTY : null);
+                    })); }
                     catch (RemoteException e) { D.log("broker: role controller: " + e); fail(cb); }
                 }
             };
             if (ActiveServices.bind(CONTROLLER, null, c[0], android.content.Context.BIND_AUTO_CREATE, null, "android", android.os.Process.SYSTEM_UID, android.os.Process.myPid()) <= 0) fail(cb);
         } finally { Binder.restoreCallingIdentity(id); }
+    }
+
+    /** RoleShellCommand (`cmd role`): the role holders, as there; --user 0 only. */
+    @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+            android.os.ShellCallback sc, android.os.ResultReceiver rr) {
+        new ShellCmd() {
+            int user() { String o = getNextOption(); return o != null && o.equals("--user") ? Integer.parseInt(getNextArgRequired()) : 0; }
+            int flags() { String f = getNextArg(); return f == null ? 0 : Integer.parseInt(f); }
+            /** CallbackFuture.waitForResult */
+            int await(java.util.function.Consumer<RemoteCallback> call) throws Exception {
+                java.util.concurrent.CompletableFuture<android.os.Bundle> done = new java.util.concurrent.CompletableFuture<>();
+                call.accept(new RemoteCallback(done::complete));
+                if (done.get(5, java.util.concurrent.TimeUnit.SECONDS) != null) return 0;
+                getErrPrintWriter().println("Error: see logcat"); return -1;
+            }
+            @Override public int onCommand(String cmd) {
+                if (cmd == null) return handleDefaultCommands(cmd);
+                try {
+                    switch (cmd) {
+                        case "get-role-holders": { int u = user(); getOutPrintWriter().println(String.join(";", getRoleHoldersAsUser(getNextArgRequired(), u))); return 0; }
+                        case "add-role-holder": { int u = user(); String r = getNextArgRequired(), p = getNextArgRequired(); int f = flags(); return await(cb -> addRoleHolderAsUser(r, p, f, u, cb)); }
+                        case "remove-role-holder": { int u = user(); String r = getNextArgRequired(), p = getNextArgRequired(); int f = flags(); return await(cb -> removeRoleHolderAsUser(r, p, f, u, cb)); }
+                        case "clear-role-holders": { int u = user(); String r = getNextArgRequired(); int f = flags(); return await(cb -> clearRoleHoldersAsUser(r, f, u, cb)); }
+                        case "set-bypassing-role-qualification": setBypassingRoleQualification(Boolean.parseBoolean(getNextArgRequired())); return 0;
+                        default: return unknown(cmd, "get-role-holders add-role-holder remove-role-holder clear-role-holders set-bypassing-role-qualification");
+                    }
+                } catch (RuntimeException e) { throw e; } catch (Exception e) { getErrPrintWriter().println("Error: " + e); return -1; }
+            }
+        }.run(this, in, out, err, a, sc, rr);
     }
 
     @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {

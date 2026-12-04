@@ -39,6 +39,7 @@ public class Starter extends Activity {
 
     void run(Intent i) {
         if (i.getStringExtra("setup") != null) log("setup " + i.getStringExtra("setup"));
+        if (i.hasCategory(Intent.CATEGORY_HOME)) log("home");   // as the home screen (HOME role)
         // an APK the desktop opens with the starter (double click): content:// with read access, as the starter app gets it
         if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) new Thread(() -> {
             try (java.io.InputStream in = getContentResolver().openInputStream(i.getData())) { log("view " + i.getType() + " " + i.getData().getScheme() + " bytes " + in.readAllBytes().length); }
