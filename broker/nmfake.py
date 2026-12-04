@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
 """Fake NetworkManager for the broker's system smoke test (sys.sh): its own bus (dbus-daemon, printed as "bus ADDRESS"),
 the NetworkManager objects ConnectivityService reads (manager, active connection, device, IP4Config, IP6Config) and
-PropertiesChanged on the manager when the state named in the control file changes: ethernet | wifi-metered | none.
+PropertiesChanged on the manager when the state named in the control file changes: ethernet | wifi-metered | both
+(ethernet the primary connection, wifi-metered active beside it) | none.
 usage: nmfake.py CONTROLFILE"""
 import os, subprocess, sys
 from gi.repository import Gio, GLib
@@ -26,15 +27,18 @@ STATES = {
                          gw='198.51.100.1', dns='198.51.100.53', metered=1, n=2),
 }
 cur = ['ethernet']
+ACTIVE = {'ethernet': ['ethernet'], 'wifi-metered': ['wifi-metered'], 'both': ['ethernet', 'wifi-metered']}
 
 def st():
-    return STATES.get(cur[0])
+    a = ACTIVE.get(cur[0])
+    return STATES[a[0]] if a else None
 
 def mgr_props():
     s = st()
     return {'State': GLib.Variant('u', 70 if s else 20), 'Connectivity': GLib.Variant('u', 4 if s else 1),
             'Metered': GLib.Variant('u', s['metered'] if s else 0), 'PrimaryConnection': GLib.Variant('o', s['ac'] if s else '/'),
-            'PrimaryConnectionType': GLib.Variant('s', s['type'] if s else '')}
+            'PrimaryConnectionType': GLib.Variant('s', s['type'] if s else ''),
+            'ActiveConnections': GLib.Variant('ao', [STATES[k]['ac'] for k in ACTIVE.get(cur[0], [])])}
 
 def props(path, iface):
     if path == P:
@@ -45,7 +49,8 @@ def props(path, iface):
             return {'Type': GLib.Variant('s', s['type']), 'Devices': GLib.Variant('ao', [P + '/Devices/%d' % n]),
                     'Ip4Config': GLib.Variant('o', P + '/IP4Config/%d' % n), 'Ip6Config': GLib.Variant('o', P + '/IP6Config/%d' % n)}
         if path == P + '/Devices/%d' % n:
-            return {'Interface': GLib.Variant('s', s['iface']), 'IpInterface': GLib.Variant('s', s['iface']), 'Mtu': GLib.Variant('u', 1500)}
+            return {'Interface': GLib.Variant('s', s['iface']), 'IpInterface': GLib.Variant('s', s['iface']), 'Mtu': GLib.Variant('u', 1500),
+                    'Metered': GLib.Variant('u', s['metered'])}
         if path == P + '/IP4Config/%d' % n:
             return {'AddressData': GLib.Variant('aa{sv}', [{'address': GLib.Variant('s', s['addr']), 'prefix': GLib.Variant('u', 24)}]),
                     'Gateway': GLib.Variant('s', s['gw']),
