@@ -321,9 +321,9 @@ final class Instrument {
         public void executeShellCommand(String c, android.os.ParcelFileDescriptor sink, android.os.ParcelFileDescriptor source) {
             executeShellCommandWithStderr(c, sink, source, null);
         }
-        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops, device_config on the device). */
+        /** The shell's scripts that only call `cmd SERVICE` (am, pm, settings, wm, appops, device_config, telecom on the device). */
         private static final Map<String, String> SCRIPTS = Map.of("am", "activity", "pm", "package", "settings", "settings", "wm", "window", "appops", "appops", "input", "input",
-                "device_config", "device_config");
+                "device_config", "device_config", "telecom", "telecom");
         /**
          * UiAutomationConnection.executeShellCommandWithStderr: the shell runs the command (split at white space, as
          * Runtime.exec) in the background, its output goes into the pipes, which close at its end. Here the shell's
