@@ -227,9 +227,11 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
     }
 
     /** The networks for the netd client in the app processes (libwegc_netd, as netd knows them from ConnectivityService):
-     *  WEGC_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole. */
+     *  WEGC_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole; first "default netId" if
+     *  there is a default network (netd's network for a query without one). */
     static void publish(Snap n) {
         StringBuilder b = new StringBuilder();
+        if (n.def != null) b.append("default ").append(n.def.net.getNetId()).append('\n');
         for (Net x : n.all) {
             int i;
             try { i = android.system.Os.if_nametoindex(x.lp.getInterfaceName()); } catch (Throwable e) { i = 0; }
@@ -418,6 +420,14 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         if (Am.checkComponentPermission(android.Manifest.permission.NETWORK_STACK, -1, Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             RuntimePermissions.enforce(android.Manifest.permission.NETWORK_SETTINGS, "setRequireVpnForUids");
         if (ranges.length > 0) throw new UnsupportedOperationException("setRequireVpnForUids: rejecting traffic of uids outside a VPN needs netd's firewall (BPF), which is not there");
+    }
+
+    /** ConnectivityService.getSupportedKeepalives (NETWORK_SETTINGS or QUERY_ALL_PACKAGES): the keepalive slots of the network
+     *  hardware per transport (config_networkSupportedKeepaliveCount). No interface here offloads keepalives: none. */
+    public int[] getSupportedKeepalives() {
+        if (Am.checkComponentPermission(android.Manifest.permission.QUERY_ALL_PACKAGES, -1, Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            RuntimePermissions.enforce(android.Manifest.permission.NETWORK_SETTINGS, "getSupportedKeepalives");
+        return new int[NetworkCapabilities.MAX_TRANSPORT + 1];
     }
 
     /** ConnectivityService.registerNetworkAgent for a test network (TRANSPORT_TEST needs MANAGE_TEST_NETWORKS; any other
