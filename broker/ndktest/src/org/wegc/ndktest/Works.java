@@ -332,6 +332,16 @@ final class Works {
             m.unregisterUsageCallback(cb);
             return device + ", own " + n + " buckets, usage callback removed";
         });
+        // connection owner (only for the network stack and a VPN app) and diagnostics callbacks (only for a network's owner)
+        check("net owner", () -> {
+            android.net.ConnectivityManager c = a.getSystemService(android.net.ConnectivityManager.class);
+            int owner = c.getConnectionOwnerUid(android.system.OsConstants.IPPROTO_TCP, new java.net.InetSocketAddress("127.0.0.1", 1), new java.net.InetSocketAddress("127.0.0.1", 2));
+            android.net.ConnectivityDiagnosticsManager d = a.getSystemService(android.net.ConnectivityDiagnosticsManager.class);
+            android.net.ConnectivityDiagnosticsManager.ConnectivityDiagnosticsCallback cb = new android.net.ConnectivityDiagnosticsManager.ConnectivityDiagnosticsCallback() { };
+            d.registerConnectivityDiagnosticsCallback(new android.net.NetworkRequest.Builder().build(), Runnable::run, cb);
+            d.unregisterConnectivityDiagnosticsCallback(cb);
+            return owner + ", diagnostics removed";
+        });
         // HttpEngine (Cronet of the Tethering APEX): one request to a server of this process, which the cleartext policy refuses
         check("http engine", () -> {
             try (java.net.ServerSocket s = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {

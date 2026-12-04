@@ -78,6 +78,7 @@ for N in $PARTS; do case $N in
       chk works 'pending tag: p:org\.wegc\.TAG'
       chk works 'network activity: true removed'   # no idle timers: always active
       chk works 'netstats: SecurityException, own 0 buckets, usage callback removed'   # no usage access; no counters per uid
+      chk works 'net owner: -1, diagnostics removed'
       chk works 'http engine: failed .*net::ERR_CLEARTEXT_NOT_PERMITTED.*'   # Cronet asks NetworkSecurityPolicy: no cleartext at target SDK 36
       chk works 'serial: SecurityException'   # target SDK 36, no READ_PRIVILEGED_PHONE_STATE
       chk works 'features: true true false'
