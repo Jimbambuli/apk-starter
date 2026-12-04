@@ -253,6 +253,8 @@ public final class D {
         if (a.length > 3 && a[3].equals("headless")) launch.putExtra("org.wegc.headless", true); // test app: no views without a desktop
         String url = System.getenv("WEGC_AM_URL");   // as `am start --es url ...` (WebView test app)
         if (url != null) launch.putExtra("url", url);
+        String steps = System.getenv("WEGC_AM_STEPS");   // test apps: which of their steps
+        if (steps != null) launch.putExtra("org.wegc.steps", steps);
         android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
         log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})

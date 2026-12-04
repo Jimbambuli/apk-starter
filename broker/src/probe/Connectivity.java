@@ -110,7 +110,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             D.log("broker: net: no users");
             host.stop();
             started = false;
-            synchronized (this) { cur = new Snap(); }
+            synchronized (this) { cur = new Snap(); publish(cur); }
             BroadcastQueue.unsticky(ConnectivityManager.CONNECTIVITY_ACTION);
         }
     }
@@ -178,7 +178,29 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             if (s.dflt && n.def == null) n.def = x;
         }
         if (n.def != null) { n.net = n.def.net; n.caps = n.def.caps; n.lp = n.def.lp; n.host = n.def.host; }
+        publish(n);
         return n;
+    }
+
+    /** The networks for the netd client in the app processes (libwegc_netd, as netd knows them from ConnectivityService):
+     *  WEGC_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole. */
+    static void publish(Snap n) {
+        StringBuilder b = new StringBuilder();
+        for (Net x : n.all) {
+            int i;
+            try { i = android.system.Os.if_nametoindex(x.host.iface); } catch (Throwable e) { i = 0; }
+            if (i < 0) i = 0;   // 0: not an interface of this namespace (a test's fake NetworkManager): no binding, the host's resolver
+            b.append(x.net.getNetId()).append(' ').append(i);
+            for (InetAddress d : x.lp.getDnsServers()) b.append(' ').append(d.getHostAddress());
+            b.append('\n');
+        }
+        java.io.File dir = new java.io.File(System.getenv("WEGC_RUN"), "net"), t = new java.io.File(dir, "networks.new");
+        try {
+            dir.mkdirs();
+            java.nio.file.Files.write(t.toPath(), b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.move(t.toPath(), new java.io.File(dir, "networks").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.io.IOException e) { D.log("broker: net: networks for apps: " + e); }
     }
 
     /** The capabilities for a caller (createWithLocationInfoSanitizedIfNecessaryWhenParceled): its view of the Wi-Fi info. */

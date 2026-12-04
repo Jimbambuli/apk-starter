@@ -73,3 +73,19 @@ int getsockopt(int fd, int level, int opt, void *v, socklen_t *n) {
     }
     return r;
 }
+
+/* the network of the process (bindProcessToNetwork; libwegc_netd's setNetworkForProcess tells its interface): as netd's client
+ * marks every new socket of the process, a new IPv4/IPv6 socket is bound to that interface (SO_BINDTOIFINDEX) */
+#ifndef SO_BINDTOIFINDEX
+#define SO_BINDTOIFINDEX 62
+#endif
+static volatile int32_t net_ifindex;
+void wegc_net_process(int32_t ifindex) { net_ifindex = ifindex; }
+int socket(int domain, int type, int protocol) {
+    static int (*f)(int, int, int);
+    if (f == NULL) f = (int (*)(int, int, int))dlsym(RTLD_NEXT, "socket");
+    int fd = f(domain, type, protocol);
+    int32_t i = net_ifindex;
+    if (fd >= 0 && i > 0 && (domain == AF_INET || domain == AF_INET6)) setsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &i, sizeof i);
+    return fd;
+}
