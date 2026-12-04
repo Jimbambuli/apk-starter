@@ -209,6 +209,15 @@ final class Broker {
             who("permissionmgr.getPermissionGroupInfo");
             return pm.permissionGroupInfo(name, flags);
         }
+        /** PermissionService.isPermissionRevokedByPolicy: not granted and fixed by policy (POLICY_FIXED); never set here,
+         *  no device policy */
+        public boolean isPermissionRevokedByPolicy(String pkg, String p, String dev, int userId) {
+            if (userId != android.os.UserHandle.getCallingUserId() && Am.checkComponentPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL,
+                    android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), 0, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("isPermissionRevokedByPolicy: Neither user " + android.os.Binder.getCallingUid() + " nor current process has android.permission.INTERACT_ACROSS_USERS_FULL.");
+            if (pm.byName.get(pkg) == null || checkPermission(pkg, p, dev, userId) == android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+            return (rt.getFlags(pkg, p, userId) & android.content.pm.PackageManager.FLAG_PERMISSION_POLICY_FIXED) != 0;
+        }
         public int checkPermission(String pkg, String p, String dev, int userId) {
             who("permissionmgr.checkPermission");
             Pm.Pkg k = pm.byName.get(pkg);
