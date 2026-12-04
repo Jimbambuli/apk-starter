@@ -90,6 +90,9 @@ final class Instrument {
         Instrument i = s.instrument;
         synchronized (i) { if (i.done) return; i.done = true; }
         if (i.ui != null) Delegate.finished(s.pkg.uid);   // AMS.finishInstrumentationLocked: onInstrumentationFinished
+        // ... and the shell's UiAutomationConnection is shut down: a UiAutomation the test left connected (it crashed or
+        // never called disconnect) is unregistered, so the next test can register its own
+        if (i.ui != null) try { i.ui.shutdown(); } catch (RemoteException | RuntimeException e) { }
         try { i.watcher.instrumentationFinished(i.name, code, results); } catch (RemoteException e) { }
     }
 
@@ -295,7 +298,12 @@ final class Instrument {
         private static android.view.accessibility.IAccessibilityManager accessibility() throws RemoteException {
             return android.view.accessibility.IAccessibilityManager.Stub.asInterface(D.brokerSm.getService(android.content.Context.ACCESSIBILITY_SERVICE));
         }
-        public void shutdown() {}
+        /** UiAutomationConnection.shutdown (AMS, the instrumentation finished): disconnect if still connected. */
+        public void shutdown() throws RemoteException {
+            boolean connected;
+            synchronized (this) { connected = owner != -1; }
+            if (connected) disconnect();
+        }
         public boolean injectInputEvent(android.view.InputEvent e, boolean sync, boolean anim) {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
         }
