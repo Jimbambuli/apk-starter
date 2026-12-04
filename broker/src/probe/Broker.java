@@ -628,7 +628,12 @@ final class Broker {
         for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
         LAZY.put("telecom", Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
-        LAZY.put("location", () -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+        LAZY.put("location", () -> {   // LocalServices for ServiceWatcher; published before the wait for the providers' apps
+            IBinder b = SystemServices.binder(() -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+            SERVICES.put("location", b);
+            WegcLocation.awaitAppProviders();
+            return b;
+        });
         // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
         LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), PMI));
         LAZY.put("launcherapps", Launcher::new);

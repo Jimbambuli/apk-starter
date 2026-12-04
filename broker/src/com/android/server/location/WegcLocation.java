@@ -19,6 +19,9 @@ import com.android.server.LocalServices;
 import com.android.server.location.injector.*;
 import com.android.server.location.provider.AbstractLocationProvider;
 import com.android.server.location.provider.LocationProviderManager;
+import com.android.server.location.provider.proxy.ProxyLocationProvider;
+import com.android.server.servicewatcher.CurrentUserServiceSupplier;
+import com.android.server.servicewatcher.ServiceWatcher;
 import com.android.server.location.settings.LocationSettings;
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -29,7 +32,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * AOSP's LocationManagerService (services.jar: permissions, coarse locations, intervals, last location, the location
  * setting ...) with the desktop's position as its source: what the SystemInjector asks system_server's services for comes
- * from the broker's, and the network and the fused provider are the desktop's (probe.DesktopLocation). There is no GNSS
+ * from the broker's, and the network and the fused provider are an app's (microG, appProvider) or else the desktop's
+ * (probe.DesktopLocation). There is no GNSS
  * hardware, so there is no "gps" provider (onSystemThirdPartyAppsCanStart without GnssNative). In this package for the
  * service's package-private constructor and provider list.
  */
@@ -49,6 +53,7 @@ public final class WegcLocation {
 
     static Host host;
     static final Map<String, DesktopProvider> providers = new ConcurrentHashMap<>();
+    static final java.util.List<AbstractLocationProvider> apps = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** The service's binder. */
     public static IBinder start(Context c, Host h) {
@@ -58,13 +63,53 @@ public final class WegcLocation {
         BrokerInjector injector = new BrokerInjector(c);
         LocationManagerService s = new LocationManagerService(c, injector);
         injector.settings.onSystemReady();
-        if (h.available()) for (String name : new String[] {LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER}) {
-            DesktopProvider p = new DesktopProvider(c, name);
-            providers.put(name, p);
+        String[][] kinds = {{LocationManager.NETWORK_PROVIDER, android.location.provider.LocationProviderBase.ACTION_NETWORK_PROVIDER},
+                {LocationManager.FUSED_PROVIDER, android.location.provider.LocationProviderBase.ACTION_FUSED_PROVIDER}};
+        for (String[] kind : kinds) {
+            String name = kind[0];
+            AbstractLocationProvider p = appProvider(c, name, kind[1]);
+            if (p != null) apps.add(p);
+            if (p == null && h.available()) providers.put(name, (DesktopProvider) (p = new DesktopProvider(c, name)));
+            if (p == null) continue;
+            h.log("broker: location: " + name + " provider " + (p instanceof DesktopProvider ? "of the desktop" : "of an app"));
             s.addLocationProviderManager(new LocationProviderManager(c, injector, name, (com.android.server.location.provider.PassiveLocationProviderManager)
                     s.getLocationProviderManager(LocationManager.PASSIVE_PROVIDER)), p);
         }
         return s;
+    }
+
+    /**
+     * A device binds the apps' providers at boot, before any app asks; here the service starts on first use, so the caller
+     * that started it waits until they are initialized (at most 10 s for the app's process), not to find them disabled.
+     * After the service is published: the provider's app asks for it while it starts.
+     */
+    public static void awaitAppProviders() {
+        for (AbstractLocationProvider p : apps)
+            for (int i = 0; i < 100 && p.getState().identity == null; i++) android.os.SystemClock.sleep(100);
+    }
+
+    /**
+     * As onSystemThirdPartyAppsCanStart: the provider service of an app (com.android.location.service.v3.NetworkLocationProvider,
+     * ...FusedLocationProvider) bound by AOSP's ProxyLocationProvider, the highest serviceVersion first; null if there is
+     * none, and the desktop's position is the source. AOSP takes system apps only (MATCH_SYSTEM_ONLY; on LineageOS for
+     * microG, microG Services as a privileged app); no app here is one, so the service's package must hold
+     * INSTALL_LOCATION_PROVIDER instead, which Pm gives microG with microG's own certificate and nothing else.
+     */
+    static AbstractLocationProvider appProvider(Context c, String name, String action) {
+        CurrentUserServiceSupplier supplier = CurrentUserServiceSupplier.createUnsafeForTestsOnly(c, action, null, null,
+                android.Manifest.permission.INSTALL_LOCATION_PROVIDER);
+        if (supplier.getServiceInfo() == null) return null;
+        try {   // its constructor takes the config's choice of package; the watcher is the one above
+            java.lang.reflect.Constructor<ProxyLocationProvider> k = ProxyLocationProvider.class.getDeclaredConstructor(Context.class,
+                    String.class, String.class, int.class, int.class);
+            k.setAccessible(true);
+            ProxyLocationProvider p = k.newInstance(c, name, action, com.android.internal.R.bool.config_enableNetworkLocationOverlay,
+                    com.android.internal.R.string.config_networkLocationProviderPackageName);
+            java.lang.reflect.Field w = ProxyLocationProvider.class.getDeclaredField("mServiceWatcher");
+            w.setAccessible(true);
+            w.set(p, ServiceWatcher.create(c, name, supplier, p));
+            return p;
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
     }
 
     /** A position of the desktop: every provider with an active request reports it (the fused one builds on the network one's). */

@@ -13,6 +13,7 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.location.Location;
 import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Test app (public SDK only): what an app that uses Google Play Services gets from microG, the way the client libraries
  *  ask: the signature of com.google.android.gms (GoogleApiAvailability), the "com.google" account authenticator, a
- *  registration for push (the REGISTER intent of GCM/FCM clients) and Play licensing. Every result is a "GT ..." line on
+ *  registration for push (the REGISTER intent of GCM/FCM clients), Play licensing and a network location. Every result is a "GT ..." line on
  *  stderr; without a Google account only up to the honest answer (an error or a sign-in screen). */
 public class Main extends Activity {
     static final String GMS = "com.google.android.gms", VENDING = "com.android.vending";
@@ -105,6 +106,16 @@ public class Main extends Activity {
 
         LocationManager lm = getSystemService(LocationManager.class);
         log("location providers " + lm.getAllProviders() + " network " + lm.hasProvider(LocationManager.NETWORK_PROVIDER));
+        // a network location, as an app asks the system for one (from microG's provider when microG is installed); LMS
+        // ends the request after 30 s with null if the provider has none (no network to the location service)
+        if (lm.hasProvider(LocationManager.NETWORK_PROVIDER)) {
+            CountDownLatch fix = new CountDownLatch(1);
+            Location[] at = new Location[1];
+            log("network enabled " + lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+            lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, Runnable::run, l -> { at[0] = l; fix.countDown(); });
+            log("network location " + (!fix.await(60, TimeUnit.SECONDS) ? "no answer in 60 s"
+                    : at[0] == null ? "null" : "fix accuracy " + at[0].getAccuracy() + " m"));
+        }
     }
 
     static String describe(Bundle e) {
