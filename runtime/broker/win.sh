@@ -3,7 +3,7 @@
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
 # touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
-# WIN_CAPTURE=0, WIN_ICON=0, WIN_LOOK=0 (look with the accent color, W5b).
+# WIN_CAPTURE=0, WIN_ICON=0, WIN_DESK=0 (desk: W2b, "with Back" in the desktop's style), WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -100,6 +100,28 @@ if [ "$WIN_BUTTONS" != 0 ]; then   # 9d: the window buttons in the desktop's ord
     bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" "fake:at,-30,20,btn,272,1,sleep,40,btn,272,0=>header: maximize" > $O/gui-$S.txt 2>&1
   chk "the desktop's button-layout: close and minimize left of the drag area, maximize right, in that order" "grep -q 'header buttons from the desktop (close,minimize:maximize): left close left minimize right maximize' $L"
   chk "... the rightmost button is maximize then" "grep -q 'header: maximize' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (HeaderLook): KDE's title bar colors and font, GNOME's Adwaita, icons of the icon theme
+  S=desk-kde; G=$O/gui-$S; L=$G/app.log
+  printf '%s\n' "org.kde.kdeglobals.Colors:Header BackgroundNormal s 222,224,226" "org.kde.kdeglobals.Colors:Header ForegroundNormal s 35,38,41" \
+    "org.kde.kdeglobals.Colors:Header][Inactive BackgroundNormal s 239,240,241" "org.kde.kdeglobals.Colors:Header][Inactive ForegroundNormal s 112,125,138" \
+    "org.kde.kdeglobals.WM activeFont s Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" "org.kde.kdeglobals.Icons Theme s breeze" > $O/desk-kde.ctl
+  WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-kde.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
+    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:kde "fake:at,12,12,btn,272,1,sleep,40,btn,272,0=>WINT back Main" > $O/gui-$S.txt 2>&1
+  chk "KDE: the title bar's colors of the color scheme (Colors:Header, [Inactive]), the title font, Breeze's icons (librsvg)" "grep -q 'header look kde bg #ffdee0e2 fg #ff232629, inactive #ffeff0f1 #ff707d8a, font Noto Sans 10.0 ' $G/broker.log && grep -q 'go-previous /.*breeze.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
+  chk "KDE: our header in that style, KWin's Breeze height from the font, Back, KWin's button order" "grep -qE 'header in the desktop.s style \(kde\): (2[4-9]|3[0-4]) px high, buttons [0-9]+ px, Back right minimize right maximize right close' $L && grep -q 'header with Back' $L && grep -qE 'WINT insets Main caption (2[4-9]|3[0-4])\b' $L"
+  chk "KDE: active colors" "grep -q 'header colors desktop kde, focused background #ffdee0e2 foreground #ff232629' $L"
+  chk "KDE: a click on Back is KEYCODE_BACK at the activity" "grep -q 'header: back' $L && grep -q 'WINT back Main' $L"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+  S=desk-gnome; G=$O/gui-$S; L=$G/app.log
+  printf '%s\n' "org.freedesktop.appearance color-scheme u 1" "org.gnome.desktop.interface font-name s Adwaita Sans 11" "org.gnome.desktop.interface icon-theme s Adwaita" \
+    "org.gnome.desktop.wm.preferences button-layout s appmenu:minimize,close" > $O/desk-gnome.ctl
+  WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-gnome.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
+    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:gnome "fake:at,-24,23,btn,272,1,sleep,40,btn,272,0=>header: close" > $O/gui-$S.txt 2>&1
+  chk "GNOME: Adwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff2d2d2d fg #ffeeeeec, inactive #ff353535 #ff919190, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
+  chk "GNOME: 47 px, Back, button-layout (minimize, close right)" "grep -qE 'header in the desktop.s style \(gnome\): 47 px high, buttons 24 px, Back right minimize right close, title 14.6' $L && grep -qE 'WINT insets Main caption 47\b' $L"
+  chk "GNOME: the rightmost button closes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 if [ "$WIN_BACK" != 0 ]; then   # Back without a button (W3): mouse side button, Escape no view takes, Meta+Escape, Meta+Left; horizontal wheel

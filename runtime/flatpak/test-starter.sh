@@ -22,6 +22,8 @@ drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O \$APPS/\$p.log
 waitlog() { for i in \$(seq \$(( \${3:-60} * 10 ))); do grep -qaE "\$2" "\$1" 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2 in \$1"; return 1; }
 s=\$(date +%s%N); \$CLI > $O/cli-start.txt 2>&1
 waitlog \$APPS/\$ST.log 'TIME first_frame' 120; echo "starter_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" > $O/times.txt; sleep 4
+# the starter's own window bar (W2b), in its main menu (the menu button below our header): its own config
+drive \$ST shot:0-start tapxy:452,80 wait:2 "click:Fensterleiste…" wait:2 dump "click:Vom System" wait:2 "click:Schliessen" wait:1 > $O/drive0.txt 2>&1; \$CLI shell config get \$ST > $O/config-st.txt 2>&1
 drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documentsui shot:2-dateiwahl "click:Root-Verzeichnis anzeigen" wait:2 \
   "click:Interner Speicher" wait:4 "dclick:Download" wait:4 shot:3-download "dclick:${APK##*/}" > $O/drive1.txt 2>&1
 waitlog \$B "installed $PKG uid" 60
@@ -53,6 +55,7 @@ nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 B=$WEGC_HOME/broker.log; R=$O/summary.txt; : > $R; ok=0
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1; fi; }
 chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/io.github.jimbambuli.apkstarter.log"
+chk "the starter's own window bar in its menu (W2b): default with back button, chosen: its own config" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive0.txt && grep -q 'PASS click:Vom System' $O/drive0.txt && grep -qx 'bar=system' $O/config-st.txt"
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
 chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive2b.txt"

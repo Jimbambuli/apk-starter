@@ -72,6 +72,8 @@ build() {
     -o $OUT/libsoundpool.so $R/broker/jni/soundpool.c -l:libpulse.so.0 $(pkg-config --libs libavformat libavcodec libswresample libavutil) -lpthread
   # keyboard focus as the broker sees it: Wayland proxy per app process, reading the compositor's wl_keyboard events along
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_wlfocus.so $R/broker/jni/wlfocus.c -lpthread
+  # the app header in the desktop's style (W2b): icons of its icon theme (librsvg), its font's file (fontconfig), opened on use
+  cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_look.so $R/broker/jni/look.c -ldl
   # the sound server's socket as apps get it (RECORD_AUDIO, no administration): PulseAudio protocol proxy in the broker
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_pulse.so $R/broker/jni/pulseguard.c -lpthread
   # codec layer of app processes (FFmpeg, VA-API) under AOSP's media stack (libwegc_stagefright); picture of MediaPlayer to

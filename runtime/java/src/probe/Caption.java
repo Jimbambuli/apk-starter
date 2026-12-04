@@ -39,6 +39,7 @@ class Caption {
 
     /** The header's height in pixels of the task. */
     static int height(WindowLayer.Task t) {
+        if (desk()) return Math.round(deskMetrics()[0] * t.scale120 / 120f);   // the desktop's title bar (W2b)
         Resources r = Resources.getSystem();
         int dp = r.getDimensionPixelSize(com.android.internal.policy.SystemBarUtils.getDesktopViewAppHeaderHeightId());
         return Math.round(dp * t.density() / (float) r.getDisplayMetrics().densityDpi);
@@ -90,17 +91,21 @@ class Caption {
         if (host != null) return;
         Configuration c = new Configuration(WindowLayer.procConfig());
         Context ctx = context(app, c);
-        view = View.inflate(ctx, id("layout", "desktop_mode_app_header"), null);
-        android.widget.TextView name = view.findViewById(id("id", "application_name"));
-        android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
         CharSequence label = app.getApplicationInfo().loadLabel(app.getPackageManager());
-        if (name != null) name.setText(label);
-        if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
-        descriptions(label);
-        buttons();
-        tall();
-        if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
-        order(WindowLayer.stringSetting("wegc_button_layout"));
+        if (desk()) {
+            view = deskHeader(ctx, label);
+        } else {
+            view = View.inflate(ctx, id("layout", "desktop_mode_app_header"), null);
+            android.widget.TextView name = view.findViewById(id("id", "application_name"));
+            android.widget.ImageView icon = view.findViewById(id("id", "application_icon"));
+            if (name != null) name.setText(label);
+            if (icon != null) icon.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
+            descriptions(label);
+            buttons();
+            tall();
+            if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
+            order(WindowLayer.stringSetting("wegc_button_layout"));
+        }
         base = app;
         colors();
         SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
@@ -192,6 +197,7 @@ class Caption {
     }
     /** AppHeaderViewHolder.updateMaximizeButtonContentDescription: "Restore" on a maximized window, else "Maximize". */
     void maximizeDescription() {
+        if (deskTitle != null) { deskMaximized(); return; }
         View m = view == null ? null : view.findViewById(id("id", "maximize_window"));
         if (m != null && a11yMaximize != null) m.setContentDescription((task.states & 1) != 0 ? a11yRestore : a11yMaximize);
     }
@@ -210,6 +216,7 @@ class Caption {
      */
     void colors() {
         if (view == null || base == null) return;
+        if (deskTitle != null) { deskColors(); return; }
         android.app.ActivityManager.TaskDescription td = WindowLayer.taskDescriptionOf(task);
         int tdBg = td != null ? td.getBackgroundColor() : 0;
         boolean dark = tdBg != android.graphics.Color.TRANSPARENT ? android.graphics.Color.valueOf(tdBg).luminance() < 0.5f
@@ -295,6 +302,181 @@ class Caption {
         }
         for (View b : buttons.values()) if (b != null) root.addView(b);   // gone, but there for the view model's ids
         A3.log("WIN " + task.topId() + " header buttons from the desktop (" + layout + "):" + shown);
+    }
+
+    // ---- W2b: the header in the desktop's style, as 0.9.5's GTK header bar under ATL took it (HeaderLook in the broker:
+    // colors, title font, icons of the desktop's icon theme, button order). WMShell's header stays where the desktop gives none.
+
+    private static Boolean desk;
+    /** The broker gave the desktop's style and every icon of it. */
+    static boolean desk() {
+        if (desk == null) {
+            boolean ok = WindowLayer.stringSetting("wegc_look") != null;
+            for (String n : new String[] {"go-previous", "window-minimize", "window-maximize", "window-restore", "window-close"}) ok &= deskIcon(n) != null;
+            desk = ok;
+        }
+        return desk;
+    }
+    private static final java.util.Map<String, android.graphics.Bitmap> ICONS = new java.util.HashMap<>();
+    /** An icon as the broker drew it ("SIZE:" + base64 of SIZE x SIZE ARGB), null: none. */
+    static android.graphics.Bitmap deskIcon(String name) {
+        return ICONS.computeIfAbsent(name, n -> {
+            String v = WindowLayer.stringSetting("wegc_icon_" + n);
+            if (v == null || v.indexOf(':') < 0) return null;
+            int size = Integer.parseInt(v.substring(0, v.indexOf(':')));
+            int[] px = new int[size * size];
+            java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(v.substring(v.indexOf(':') + 1))).asIntBuffer().get(px);
+            return android.graphics.Bitmap.createBitmap(px, size, size, android.graphics.Bitmap.Config.ARGB_8888);
+        });
+    }
+    private static android.graphics.Typeface deskFont;
+    private static float deskPx;   // the title's size in logical px (points at 96 dpi, as GTK and Qt on Wayland)
+    static android.graphics.Typeface deskFont() {
+        if (deskFont == null) {
+            String f = WindowLayer.stringSetting("wegc_look_font");
+            android.graphics.Typeface t = android.graphics.Typeface.DEFAULT;
+            try { if (f != null) t = android.graphics.Typeface.createFromFile(f); } catch (RuntimeException e) { A3.log("header: font " + f + ": " + e); }
+            deskFont = android.graphics.Typeface.create(t, WindowLayer.setting("wegc_look_bold", 0) == 1 ? 700 : 400, false);
+            deskPx = WindowLayer.setting("wegc_look_pt10", 100) / 10f * 96f / 72f;
+        }
+        return deskFont;
+    }
+    private static float[] deskMetrics;
+    /**
+     * Height, button size and spacing in logical px. GNOME: GTK 4's Adwaita header bar (the broker's height, buttons 24 px,
+     * 6 px apart). KDE: KWin's title bar with the Breeze decoration as Breeze's Decoration::bordersFor() and KDecoration's
+     * settings compute it (also 0.9.5's ATL, system_theme.c kwin_title_bar): the grid unit is the ink height of "M" in the
+     * title font (made even), the small spacing a quarter of it (at least 2), a button two grid units (breezerc's default
+     * size), the bar max(font height, button) + 4 small spacings, the buttons 2 small spacings apart.
+     */
+    static float[] deskMetrics() {
+        if (deskMetrics == null) {
+            android.graphics.Paint p = new android.graphics.Paint();
+            p.setTypeface(deskFont()); p.setTextSize(deskPx);
+            int fixed = WindowLayer.setting("wegc_look_h", 0);
+            if (fixed > 0) deskMetrics = new float[] {fixed, 24, 6};
+            else {
+                android.graphics.Path path = new android.graphics.Path();
+                p.getTextPath("M", 0, 1, 0, 0, path);
+                android.graphics.RectF r = new android.graphics.RectF();
+                path.computeBounds(r, true);
+                int grid = (int) Math.ceil(r.height());
+                if (grid % 2 != 0) grid++;
+                int small = Math.max(2, grid / 4);
+                android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+                int font = Math.round(-fm.ascent) + Math.round(fm.descent), button = grid * 2;
+                deskMetrics = new float[] {Math.max(font, button) + 4 * small, button, 2 * small};
+            }
+        }
+        return deskMetrics;
+    }
+
+    private android.widget.TextView deskTitle;
+    private final java.util.Map<String, android.widget.ImageButton> deskButtons = new java.util.LinkedHashMap<>();
+    private String a11yName;
+    /** A title bar as the desktop's: Back at the start, the title in the middle, the window buttons where the desktop puts them. */
+    private View deskHeader(Context ctx, CharSequence label) {
+        float s = task.scale120 / 120f;
+        float[] m = deskMetrics();
+        int b = Math.round(m[1] * s), sp = Math.round(m[2] * s);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(ctx);
+        android.widget.LinearLayout start = new android.widget.LinearLayout(ctx), end = new android.widget.LinearLayout(ctx);
+        for (android.widget.LinearLayout l : new android.widget.LinearLayout[] {start, end}) { l.setGravity(android.view.Gravity.CENTER_VERTICAL); l.setPadding(sp / 2, 0, sp / 2, 0); }
+        a11yName = label.toString();
+        boolean back = WindowLayer.setting("wegc_bar", 0) == 1;
+        if (back) deskButton(ctx, start, "go-previous", Math.round(WindowLayer.setting("wegc_look_back", Math.round(m[1])) * s), sp, res.getString(id("string", "back_button_text")),
+                v -> { A3.log("WIN " + task.topId() + " header: back"); WindowLayer.headerBack(task); });
+        String layout = WindowLayer.stringSetting("wegc_look_buttons");
+        String[] sides = (layout != null ? layout : ":minimize,maximize,close").split(":", -1);
+        StringBuilder shown = new StringBuilder();
+        for (int i = 0; i < Math.min(2, sides.length); i++)
+            for (String n : sides[i].split(",")) {
+                android.widget.LinearLayout into = i == 0 ? start : end;
+                switch (n.trim()) {
+                    case "minimize": deskButton(ctx, into, "window-minimize", b, sp, res.getString(id("string", "minimize_button_text"), label),
+                            v -> { A3.log("WIN " + task.topId() + " header: minimize"); task.minimizeAsked = true; Win.nMinimize(task.topId()); }); break;
+                    case "maximize": deskButton(ctx, into, "window-maximize", b, sp, null, v -> maximize()); break;
+                    case "close": deskButton(ctx, into, "window-close", b, sp, res.getString(id("string", "close_button_text"), label),
+                            v -> { A3.log("WIN " + task.topId() + " header: close"); WindowLayer.close(task.topId()); }); break;
+                    default: continue;
+                }
+                shown.append(i == 0 ? " left " : " right ").append(n.trim());
+            }
+        deskTitle = new android.widget.TextView(ctx);
+        deskTitle.setText(label);
+        deskTitle.setSingleLine(true);
+        deskTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        deskTitle.setTypeface(deskFont());
+        deskTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, deskPx * s);
+        deskTitle.setGravity(android.view.Gravity.CENTER);
+        int side = Math.max(start.getChildCount(), end.getChildCount()) * (b + sp) + sp;   // the title stays clear of the buttons
+        android.widget.FrameLayout.LayoutParams tl = new android.widget.FrameLayout.LayoutParams(-1, -1);
+        tl.leftMargin = tl.rightMargin = side;
+        root.addView(deskTitle, tl);
+        root.addView(start, new android.widget.FrameLayout.LayoutParams(-2, -1, android.view.Gravity.START));
+        root.addView(end, new android.widget.FrameLayout.LayoutParams(-2, -1, android.view.Gravity.END));
+        root.setOnTouchListener((v, e) -> drag(e));
+        deskMaximized();
+        A3.log("WIN " + task.topId() + " header in the desktop's style (" + WindowLayer.stringSetting("wegc_look") + "): " + height(task) + " px high, buttons "
+                + b + " px" + (back ? ", Back" : "") + shown + ", title " + deskPx + " px" + (WindowLayer.setting("wegc_look_bold", 0) == 1 ? " bold" : "")
+                + " " + WindowLayer.stringSetting("wegc_look_font"));
+        if (back) A3.log("WIN " + task.topId() + " header with Back (A3)");
+        return root;
+    }
+
+    private void deskButton(Context ctx, android.widget.LinearLayout into, String icon, int size, int spacing, String description, View.OnClickListener click) {
+        android.widget.ImageButton b = new android.widget.ImageButton(ctx);
+        b.setImageDrawable(new android.graphics.drawable.BitmapDrawable(ctx.getResources(), deskIcon(icon)));
+        b.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        int pad = Math.max(0, (size - Math.round(16 * task.scale120 / 120f)) / 2);   // a 16 px icon, as GTK and KWin draw them
+        b.setPadding(pad, pad, pad, pad);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(size, size);
+        lp.leftMargin = lp.rightMargin = spacing / 2;
+        b.setContentDescription(description);
+        b.setOnClickListener(click);
+        into.addView(b, lp);
+        deskButtons.put(icon, b);
+    }
+
+    /** The maximize button shows "restore" on a maximized window (GTK's window-restore, KWin's restore button). */
+    private void deskMaximized() {
+        android.widget.ImageButton m = deskButtons.get("window-maximize");
+        if (m == null) return;
+        boolean max = (task.states & 1) != 0;
+        m.setImageDrawable(new android.graphics.drawable.BitmapDrawable(m.getResources(), deskIcon(max ? "window-restore" : "window-maximize")));
+        m.setContentDescription(res.getString(id("string", max ? "restore_button_text" : "maximize_button_text"), a11yName));
+        if (shownColors != null) { shownColors = null; deskColors(); }   // the new drawable's tint
+    }
+
+    /** Active and inactive colors of the desktop's title bar; icons tinted with its text color (GTK: symbolic icons). */
+    private void deskColors() {
+        boolean focused = (task.states & 8) != 0;
+        int bg = WindowLayer.setting(focused ? "wegc_look_bg" : "wegc_look_bg2", 0), fg = WindowLayer.setting(focused ? "wegc_look_fg" : "wegc_look_fg2", 0);
+        int bgb = focused ? WindowLayer.setting("wegc_look_bgb", bg) : bg, line = WindowLayer.setting("wegc_look_line", 0);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] {bg, bgb});
+        if (line == 0) view.setBackground(g);
+        else {   // GTK's header bar: a 1 px line below
+            android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {
+                    new android.graphics.drawable.ColorDrawable(line), g});
+            l.setLayerInset(1, 0, 0, 0, Math.max(1, Math.round(task.scale120 / 120f)));
+            view.setBackground(l);
+        }
+        deskTitle.setTextColor(fg);
+        boolean round = "gnome".equals(WindowLayer.stringSetting("wegc_look"));
+        int frame = WindowLayer.setting("wegc_look_frame", 0), fill = WindowLayer.setting("wegc_look_button", 0);
+        for (java.util.Map.Entry<String, android.widget.ImageButton> e : deskButtons.entrySet()) {
+            android.widget.ImageButton b = e.getValue();
+            b.setImageTintList(android.content.res.ColorStateList.valueOf(fg));
+            int r = b.getLayoutParams().height / (round ? 2 : 6);   // Adwaita's round title buttons; a flat back button as 0.9.5's under KWin
+            if (frame != 0 && e.getKey().equals("go-previous")) {   // 0.9.5 under GNOME: Back is a framed GTK button
+                android.graphics.drawable.GradientDrawable f = new android.graphics.drawable.GradientDrawable();
+                f.setColor(fill); f.setStroke(Math.max(1, Math.round(task.scale120 / 120f)), frame); f.setCornerRadius(5 * task.scale120 / 120f);
+                b.setBackground(f);
+            } else b.setBackground(background(fg | 0xff000000, r, 0, 0, 0, 0));
+        }
+        String key = String.format("desktop %s, %s background #%08x foreground #%08x", WindowLayer.stringSetting("wegc_look"), focused ? "focused" : "unfocused", bg, fg);
+        if (!key.equals(shownColors)) { shownColors = key; A3.log("WIN " + task.topId() + " header colors " + key); }
     }
 
     private void on(String name, View.OnClickListener l) { View v = view.findViewById(id("id", name)); if (v != null) v.setOnClickListener(l); }
