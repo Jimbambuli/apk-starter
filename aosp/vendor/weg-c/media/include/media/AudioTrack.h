@@ -36,6 +36,14 @@ public:
 
     protected:
         virtual size_t onMoreData([[maybe_unused]] const AudioTrack::Buffer& buffer) { return 0; }
+        virtual void onUnderrun() {}
+        virtual void onLoopEnd([[maybe_unused]] int32_t loopsRemaining) {}
+        virtual void onMarker([[maybe_unused]] uint32_t markerPosition) {}
+        virtual void onNewPos([[maybe_unused]] uint32_t newPos) {}
+        virtual void onBufferEnd() {}
+        virtual void onNewIAudioTrack() {}
+        virtual void onStreamEnd() {}
+        virtual size_t onCanWriteMoreData([[maybe_unused]] const AudioTrack::Buffer& buffer) { return 0; }
         virtual ~IAudioTrackCallback() = default;
     };
     enum transfer_type { TRANSFER_DEFAULT, TRANSFER_CALLBACK };
