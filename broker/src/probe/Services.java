@@ -987,6 +987,37 @@ final class Services {
         }
         public void scheduleUpdate() {}
     }
+    /**
+     * DeviceIdentifiersPolicyService ("device_identifiers", Build.getSerial): ro.serialno for a caller that may read device
+     * identifiers (TelephonyPermissions.checkCallingOrSelfReadDeviceIdentifiers with LegacyPermissionManagerService's
+     * checkDeviceIdentifierAccess: system or root, READ_PRIVILEGED_PHONE_STATE, the app op READ_DEVICE_IDENTIFIERS; no
+     * device owner and no carrier privileges here). Otherwise "unknown" for an app before Q with READ_PHONE_STATE, else
+     * the SecurityException.
+     */
+    static final class DeviceIdentifiers extends android.os.IDeviceIdentifiersPolicyService.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        public String getSerial() { return serial(null); }
+        public String getSerialForPackage(String pkg, String featureId) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pkg == null ? null : Broker.pm.byName.get(pkg);
+            if (k == null || k.p == null || android.os.UserHandle.getUid(android.os.UserHandle.getUserId(uid), k.p.applicationInfo.uid) != uid)
+                throw new IllegalArgumentException("Invalid callingPackage or callingPackage does not belong to caller's uid:" + uid);
+            return serial(k);
+        }
+        static String serial(Pm.Pkg k) {
+            int uid = Binder.getCallingUid(), pid = Binder.getCallingPid(), app = android.os.UserHandle.getAppId(uid);
+            boolean ok = app == android.os.Process.SYSTEM_UID || app == android.os.Process.ROOT_UID
+                    || Am.checkComponentPermission(android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED
+                    || k != null && Broker.appOps.checkOperation(android.app.AppOpsManager.OP_READ_DEVICE_IDENTIFIERS, uid, k.name) == android.app.AppOpsManager.MODE_ALLOWED;
+            if (ok) return android.os.SystemProperties.get("ro.serialno", android.os.Build.UNKNOWN);
+            if (k != null && k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.Q
+                    && Am.checkComponentPermission(android.Manifest.permission.READ_PHONE_STATE, pid, uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED)
+                return android.os.Build.UNKNOWN;
+            throw new SecurityException("getSerial: The uid " + uid + " does not meet the requirements to access device identifiers.");
+        }
+    }
     /** BatteryStatsService ("batterystats"): present, as BatteryManager needs it; no statistics are kept. */
     static final class BatteryStats extends com.android.internal.app.IBatteryStats.Stub {
         BatteryStats() { super(Broker.ENF); }
