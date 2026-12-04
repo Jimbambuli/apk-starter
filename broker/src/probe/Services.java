@@ -993,6 +993,13 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** BatteryStatsImpl.isCharging (no permission): mCharging starts true and goes false on battery; on power it goes false
+         *  only when the level falls, which needs the level history this service does not keep */
+        public boolean isCharging() {
+            return BatteryProperties.changed().getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        }
+        /** BatteryStatsImpl.computeChargeTimeRemaining: -1 on battery, and on power without charge steps measured (none here) */
+        public long computeChargeTimeRemaining() { return -1; }
     }
 
     /**

@@ -157,6 +157,11 @@ final class Works {
                 @Override public void onRotationChanged(int r) {}
             }, 0);
         });
+        // charging (BatteryManager)
+        check("battery", () -> {
+            android.os.BatteryManager b = a.getSystemService(android.os.BatteryManager.class);
+            return b.isCharging() + " " + b.computeChargeTimeRemaining();
+        });
         check("predictor", () -> {
             android.view.MotionPredictor m = new android.view.MotionPredictor(a);
             boolean stylus = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_STYLUS), mouse = m.isPredictionAvailable(1, android.view.InputDevice.SOURCE_MOUSE);
