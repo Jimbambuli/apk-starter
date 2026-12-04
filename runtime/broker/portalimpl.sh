@@ -1,6 +1,6 @@
 #!/bin/bash
 # portalimpl.sh DIR [documents]: in a test's private session (gui.sh WEGC_GUI_HELPER) a real xdg-desktop-portal on that
-# session bus, with the fake backend portalimpl.py (FileChooser, AppChooser) chosen by portals.conf of the test's
+# session bus, with the fake backend portalimpl.py (FileChooser, AppChooser, Email, ScreenCast) chosen by portals.conf of the test's
 # XDG_CONFIG_HOME; never the machine's system bus. "documents": the permission store and the document portal too (FUSE
 # at $XDG_RUNTIME_DIR/doc of the test, unmounted at the end), as a Flatpak app needs them. Ends them on TERM. Logs in DIR.
 D=$(mkdir -p $1 && readlink -f $1); B=$(dirname $(readlink -f $0)); DOCS=$2
@@ -10,7 +10,7 @@ mkdir -p $D/portals $XDG_CONFIG_HOME/xdg-desktop-portal
 # machine (no /usr/share/applications, no Flatpak exports in XDG_DATA_DIRS); the machine's MIME database (file types) and
 # GSettings schemas (XDP needs them) stay
 mkdir -p $D/share; ln -sfn /usr/share/mime $D/share/mime; ln -sfn /usr/share/glib-2.0 $D/share/glib-2.0; export XDG_DATA_DIRS=$D/share
-printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.wegc\nInterfaces=org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.AppChooser;org.freedesktop.impl.portal.Email;\nUseIn=wegc\n' > $D/portals/wegc.portal
+printf '[portal]\nDBusName=org.freedesktop.impl.portal.desktop.wegc\nInterfaces=org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.AppChooser;org.freedesktop.impl.portal.Email;org.freedesktop.impl.portal.ScreenCast;\nUseIn=wegc\n' > $D/portals/wegc.portal
 printf '[preferred]\ndefault=wegc\n' > $XDG_CONFIG_HOME/xdg-desktop-portal/wegc-portals.conf
 P=()
 # WEGC_IMPL_OPENED=FILE: the test desktop's default program for links, mail and files (OpenURI starts it): it writes its

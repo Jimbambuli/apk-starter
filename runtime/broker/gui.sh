@@ -15,6 +15,7 @@
 #   env WEGC_HWUI_RENDERER=skiagl: GPU path. WEGC_WEBVIEW=1: WebView provider installed. WEGC_SYSAPPS=1: AOSP system apps. WEGC_GUI_DRIVE: command run with OUTDIR APPLOG after the actions. exit 0 if the app showed its first frame and every action passed.
 #   env WEGC_EXTRA: another installed app (below). WEGC_USER_DIRS: a user-dirs.dirs for the test's HOME (the desktop's folders).
 #   env WEGC_GUI_HELPER: command run beside the broker on the session bus (a fake desktop service; output helper.log).
+#   env WEGC_GUI_HELPER_READY: a bus name the helper owns when it is ready: the app starts then (at most 15 s later).
 #   env WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   OUTDIR: broker.log, am.log, app.log, shot-*.png, drive.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$3; PKG=$4; UID_=$5; PERMS=$6; shift 6
@@ -82,6 +83,7 @@ NP=\$!
 ${WEGC_BOX:-bash $WEGC_B/box.sh} broker 2> $O/broker.log &
 BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+[ -n "$WEGC_GUI_HELPER_READY" ] && for i in \$(seq 150); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner $WEGC_GUI_HELPER_READY 2>/dev/null | grep -q true && break; sleep 0.1; done
 ${WEGC_BOX:-bash $WEGC_B/box.sh} am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 sleep 1; [ $GK = kwin ] && spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1   # screenshot and fake input: KWin's

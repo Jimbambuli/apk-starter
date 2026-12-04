@@ -21,6 +21,7 @@ final class Local {
                     if (SEEN.add(name + "." + m.getName())) D.log("local " + name + "." + m.getName());
                     if (m.getName().equals("getDisplayInfo")) return displayInfo();
                     if (m.getName().equals("getDisplayIds")) return new int[] {0};
+                    if (m.getName().equals("getWifiDisplayStatus")) return new android.hardware.display.WifiDisplayStatus();   // no Wi-Fi display (as A3)
                     Class<?> r = m.getReturnType();
                     return r == boolean.class ? (Object) false : r == int.class ? (Object) 0 : r == long.class ? (Object) 0L
                             : r == float.class ? (Object) 0f : null;

@@ -83,5 +83,22 @@ final class SystemServices {
         /** AMS only logs the foreground service API use (statsd) */
         @Override public void logFgsApiBegin(int apiType, int uid, int pid) { }
         @Override public void logFgsApiEnd(int apiType, int uid, int pid) { }
+        /** ProcessList's process observers, as far as foreground services go (Am.setServiceForeground) */
+        static final android.os.RemoteCallbackList<android.app.IProcessObserver> OBSERVERS = new android.os.RemoteCallbackList<>();
+        @Override public void registerProcessObserver(android.app.IProcessObserver o) { OBSERVERS.register(o); }
+        @Override public void unregisterProcessObserver(android.app.IProcessObserver o) { OBSERVERS.unregister(o); }
+        /** ActiveServices.updateServiceForegroundLocked: the foreground service types of a process changed */
+        static synchronized void foregroundServicesChanged(int pid, int uid, int types) {
+            for (int i = OBSERVERS.beginBroadcast() - 1; i >= 0; i--)
+                try { OBSERVERS.getBroadcastItem(i).onForegroundServicesChanged(pid, uid, types); } catch (android.os.RemoteException e) { }
+            OBSERVERS.finishBroadcast();
+        }
+        @Override public boolean hasRunningForegroundService(int uid, int foregroundServiceType) {
+            synchronized (ActiveServices.LOCK) {
+                return ActiveServices.SERVICES.values().stream().anyMatch(r -> r.foreground && r.pkg.uid == uid && (r.fgsType & foregroundServiceType) != 0);
+            }
+        }
+        /** AMS keeps a projecting app's process from being frozen; no freezer here */
+        @Override public void notifyMediaProjectionEvent(int uid, android.os.IBinder projectionToken, int event) { }
     }
 }

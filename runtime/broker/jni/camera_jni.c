@@ -24,6 +24,7 @@ struct cap {
     struct { struct SwsContext *x; int key[6]; } sws[4]; int sws_next;   /* one per kind of target */
 };
 static void cap_close(JNIEnv *e, struct cam *c);
+void screencast_register(JNIEnv *e);   /* screencast.c */
 static struct cap *cap_of(struct cam *c) {
     if (!c->app) { c->app = calloc(1, sizeof(struct cap)); c->app_close = cap_close; }
     return c->app;
@@ -415,5 +416,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     jclass cam = (*e)->FindClass(e, "probe/Camera");
     if (!cam || (*e)->RegisterNatives(e, cam, cap_methods, sizeof cap_methods / sizeof cap_methods[0])) return JNI_ERR;
+    screencast_register(e);
     return JNI_VERSION_1_6;
 }

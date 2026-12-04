@@ -1,9 +1,11 @@
 /*
  * netd's client side for AOSP's net.c (android/multinetwork.h) and NetworkUtils: the host's networks as the broker
- * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]". Where netd marks a
- * socket with a network (fwmark), it is bound to that network's interface here (SO_BINDTOIFINDEX; the kernel allows it
- * without CAP_NET_RAW on a socket not yet bound to one). A process's network (bindProcessToNetwork) binds its new sockets
- * (libwegcuid's socket(), wegc_net_process); a resolver's network is kept. A query on a network with DNS servers goes to
+ * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]", first "default
+ * netId" for the default network. Where netd marks a
+ * socket with a network (fwmark), it is bound to that network's interface (SO_BINDTOIFINDEX; the kernel allows it without
+ * CAP_NET_RAW on a socket not yet bound to one): in an app process by libwegcuid when it connects or sends, not to an address
+ * of this machine (wegc_net_socket); a process's network (bindProcessToNetwork) the same for its sockets (wegc_net_process);
+ * a resolver's network is kept. A query on a network with DNS servers goes to
  * them, from a socket bound to its interface, on a thread each, the answer through a socket pair as from netd: the caller
  * polls the descriptor and reads it with resNetworkResult. Without a network or without servers of its own (the kernel's
  * view knows them only for the default network) it goes to the host's resolver (glibc's res_send). Socket tags (traffic
@@ -60,10 +62,14 @@ static int32_t net_get(unsigned netId, struct net *n)
 	return r;
 }
 
-/* a socket to an interface: already there (a socket of a process on a network, libwegcuid) is no change; binding it
- * anew needs CAP_NET_RAW */
+/* a socket of a network: in an app process libwegcuid binds it to the interface when it connects or sends, except to an
+ * address of this machine (loopback stays reachable as on Android); elsewhere it is bound now: already there is no change,
+ * binding it anew needs CAP_NET_RAW */
 static int32_t bind_if(int fd, int32_t ifindex)
 {
+	int32_t (*f)(int, int32_t) = (int32_t (*)(int, int32_t))dlsym(RTLD_DEFAULT, "wegc_net_socket");
+	if (f != NULL && f(fd, ifindex) == 0) return 0;
+	if (ifindex <= 0) return 0;
 	int32_t cur = 0;
 	socklen_t l = sizeof cur;
 	if (getsockopt(fd, SOL_SOCKET, SO_BINDTOIFINDEX, &cur, &l) == 0 && cur == ifindex) return 0;
@@ -74,7 +80,7 @@ int setNetworkForSocket(unsigned netId, int fd)
 	struct net n = {0};
 	int32_t r = netId == NETID_UNSET ? 0 : net_get(netId, &n);
 	if (r != 0) return r;
-	if (n.ifindex > 0 && bind_if(fd, n.ifindex) != 0) return -errno;
+	if (bind_if(fd, n.ifindex) != 0) return -errno;
 	return 0;
 }
 #ifdef WEGC_NETD_OF_PROCESS
@@ -103,7 +109,21 @@ int setNetworkForProcess(unsigned netId)
 }
 unsigned getNetworkForProcess(void) { return proc_net; }
 int setNetworkForResolv(unsigned netId) { dns_net = netId; return 0; }
-int getNetworkForDns(unsigned *netId) { *netId = dns_net ? dns_net : proc_net; return 0; }
+/* netd's network for a query without one: the resolver's, else the process's, else the default network (the broker's
+ * line "default netId"; NETID_UNSET without one) */
+int getNetworkForDns(unsigned *netId)
+{
+	const char *d = getenv("WEGC_NET");
+	char path[4096], line[64];
+	*netId = dns_net ? dns_net : proc_net;
+	if (*netId != NETID_UNSET || d == NULL) return 0;
+	snprintf(path, sizeof path, "%s/networks", d);
+	FILE *f = fopen(path, "re");
+	if (f == NULL) return 0;
+	if (fgets(line, sizeof line, f) != NULL && strncmp(line, "default ", 8) == 0) *netId = (unsigned)strtoul(line + 8, NULL, 10);
+	fclose(f);
+	return 0;
+}
 #endif
 
 /* a query to the network's servers from sockets bound to its interface (UDP, as netd's resolver first does); the answer's
@@ -112,7 +132,7 @@ static int32_t net_send(const struct net *n, const uint8_t *msg, size_t len, uin
 {
 	int32_t r = -ETIMEDOUT;
 	for (int32_t i = 0; i < n->ndns && r < 0; i++) {
-		/* the kernel's socket(), not libwegcuid's, which would bind it to the process's network */
+		/* this network's, whatever the process's network is */
 		int fd = (int)syscall(SYS_socket, n->dns[i].ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 		if (fd < 0) { r = -errno; continue; }
 		socklen_t al = n->dns[i].ss_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
@@ -140,13 +160,27 @@ static int32_t net_of_query(unsigned netId, struct net *n)
 	return r != 0 ? r : n->ndns > 0 && n->ifindex > 0;
 }
 
-struct query { int fd; int32_t on; struct net n; size_t len; uint8_t msg[]; };
+static int32_t name_end(const uint8_t *a, int32_t len, int32_t off);
+/* netd's check of a query (DnsProxyListener parseQuery, on ns_initparse): a header, a question, every record its counts
+ * name inside the message */
+static int32_t query_ok(const uint8_t *m, int32_t len)
+{
+	if (len < 12 || (m[4] << 8 | m[5]) == 0) return 0;
+	int32_t off = 12;
+	for (int32_t s = 0; s < 4; s++)
+		for (int32_t i = 0, c = m[4 + 2 * s] << 8 | m[5 + 2 * s]; i < c; i++) {
+			if ((off = name_end(m, len, off)) < 0 || (off += s == 0 ? 4 : 10) > len) return 0;
+			if (s > 0 && (off += m[off - 2] << 8 | m[off - 1]) > len) return 0;
+		}
+	return 1;
+}
+struct query { int fd; int32_t on, err; struct net n; size_t len; uint8_t msg[]; };
 static void *send_query(void *a)
 {
 	struct query *q = a;
 	uint8_t answer[8192];
-	int32_t n = q->on ? net_send(&q->n, q->msg, q->len, answer, sizeof answer) : res_send(q->msg, (int)q->len, answer, sizeof answer);
-	int32_t head[2] = {n < 0 ? -1 : answer[3] & 0xf, n < 0 ? (q->on ? n : -ETIMEDOUT) : n};
+	int32_t n = q->err ? q->err : q->on ? net_send(&q->n, q->msg, q->len, answer, sizeof answer) : res_send(q->msg, (int)q->len, answer, sizeof answer);
+	int32_t head[2] = {n < 0 ? -1 : answer[3] & 0xf, n < 0 ? (q->on || q->err ? n : -ETIMEDOUT) : n};
 	struct iovec io[2] = {{head, sizeof head}, {answer, n > 0 ? (size_t)n : 0}};
 	struct msghdr m = {.msg_iov = io, .msg_iovlen = 2};
 	sendmsg(q->fd, &m, MSG_NOSIGNAL);
@@ -156,13 +190,16 @@ static void *send_query(void *a)
 }
 int resNetworkSend(unsigned netId, const uint8_t *msg, size_t len, uint32_t flags)
 {
-	(void)flags;
 	int sv[2];
 	pthread_t t;
+	char cmd[64];
+	/* netd's client sends "resnsend NETID FLAGS BASE64\0" as one command of at most 4096 bytes */
+	if ((size_t)snprintf(cmd, sizeof cmd, "resnsend %u %u ", netId, flags) + (len + 2) / 3 * 4 + 1 > 4096) return -EMSGSIZE;
 	struct query *q = malloc(sizeof *q + len);
 	if (!q) return -ENOMEM;
 	q->on = net_of_query(netId, &q->n);
 	if (q->on < 0) { int32_t r = q->on; free(q); return r; }
+	q->err = query_ok(msg, (int32_t)len) ? 0 : -EINVAL;   /* netd answers an invalid one with EINVAL */
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) { free(q); return -errno; }
 	q->fd = sv[1]; q->len = len;
 	memcpy(q->msg, msg, len);
@@ -229,7 +266,7 @@ int resNetworkQuery(unsigned netId, const char *dname, int ns_class, int ns_type
 {
 	uint8_t msg[NS_PACKETSZ];
 	int n = res_mkquery(ns_o_query, dname, ns_class, ns_type, NULL, 0, NULL, msg, sizeof msg);
-	return n < 0 ? -EINVAL : resNetworkSend(netId, msg, (size_t)n, flags);
+	return n < 0 ? -EMSGSIZE : resNetworkSend(netId, msg, (size_t)n, flags);   /* netd: a name its query cannot hold (label > 63, name > 255) */
 }
 int resNetworkResult(int fd, int *rcode, uint8_t *answer, size_t anslen)
 {
