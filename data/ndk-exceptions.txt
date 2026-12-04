@@ -3,9 +3,6 @@
 # Found, but stand-ins that only answer "no" (native/wvndk.c; not gaps, so not below):
 # AMediaDrm and AMediaCrypto (no DRM; aosp/vendor/weg-c/media/NoDrm.cpp), AStorageManager's OBB mounts (no vold).
 
-[libaaudio is our own on the desktop's sound server]
-missing aaudio: AAudioStreamBuilder_setPartialDataCallback AAudioStream_flushFromFrame AAudioStream_getPlaybackParameters AAudioStream_setPlaybackParameters
-
 [not in the Vulkan loader of the desktop]
 missing vulkan: vkGetImageSubresourceLayout2EXT
 
