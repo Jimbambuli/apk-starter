@@ -148,6 +148,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) {}
         public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) { if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED); }
         public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) {}
+        /** No satellite modem: the listener is checked and kept by nobody (the state never changes). */
+        public void addSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg, String feature) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            allowed(pkg, "addSatelliteStateChangeListener", PRIVILEGED, READ, BASIC);
+        }
+        public void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) {}
     };
 
     final class Registry extends ITelephonyRegistry.Stub {
@@ -231,6 +237,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) {}
         public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) { if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED); }
         public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) {}
+        /** No satellite modem: the listener is checked and kept by nobody (the state never changes). */
+        public void addSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg, String feature) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            allowed(pkg, "addSatelliteStateChangeListener", PRIVILEGED, READ, BASIC);
+        }
+        public void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) {}
     }
     /** App process: the system properties TelephonyManager reads (TelephonyProperties), from the first look at "phone" or "isub" on. */
     static final class Props extends Binder {
@@ -338,6 +350,54 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public PhoneAccountHandle getPhoneAccountHandleForSubscriptionId(int sub) { return null; }
         public int getCardIdForDefaultEuicc(int sub, String pkg) { return TelephonyManager.UNINITIALIZED_CARD_ID; }
         public String getSimLocaleForSubscriber(int sub) { return null; }
+        /** The caller's first package (TelephonyManager without a context asks for it). */
+        public String getCurrentPackageName() { String[] p = Broker.pm.getPackagesForUid(Binder.getCallingUid()); return p == null || p.length == 0 ? null : p[0]; }
+        /** No carrier list (carrier_list.pb) here: every carrier is unknown, so no specific id or name either. */
+        public int getSubscriptionSpecificCarrierId(int sub) { return TelephonyManager.UNKNOWN_CARRIER_ID; }
+        public String getSubscriptionSpecificCarrierName(int sub) { return null; }
+        public int getCarrierIdFromMccMnc(int slot, String mccmnc, boolean subscription) { return TelephonyManager.UNKNOWN_CARRIER_ID; }
+        /** The carrier config's value, else the platform's (config_mms_user_agent[_profile_url]). */
+        private String mms(String key, String res) {
+            String v = CarrierConfigManager.getDefaultConfig().getString(key);
+            return v != null && !v.isEmpty() ? v : android.content.res.Resources.getSystem().getString(android.content.res.Resources.getSystem().getIdentifier(res, "string", "android"));
+        }
+        public String getMmsUserAgent(int sub) { return mms(CarrierConfigManager.KEY_MMS_USER_AGENT_STRING, "config_mms_user_agent"); }
+        public String getMmsUAProfUrl(int sub) { return mms(CarrierConfigManager.KEY_MMS_UA_PROF_URL_STRING, "config_mms_user_agent_profile_url"); }
+        /** Phone.getDeviceSvn: ModemManager gives no software version number (as getDeviceSvnUsingSubId). */
+        public String getDeviceSoftwareVersionForSlot(int slot, String pkg, String feature) {
+            try { if (!slot(slot) || !allowed(pkg, "getDeviceSoftwareVersionForSlot", PRIVILEGED, READ)) return null; } catch (SecurityException e) { return null; }
+            return null;
+        }
+        /** No cells from ModemManager (getAllCellInfo): the update is an empty list. */
+        public void requestCellInfoUpdate(int sub, ICellInfoCallback cb, String pkg, String feature) throws RemoteException {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) throw new SecurityException("Not allowed to access cell info");
+            cb.onCellInfo(new ArrayList<>());
+        }
+        /** PickSmsSubscriptionActivity with the one subscription there is (or none). */
+        public void enqueueSmsPickResult(String pkg, String tag, com.android.internal.telephony.IIntegerConsumer result) throws RemoteException {
+            if (pkg == null) pkg = getCurrentPackageName();
+            if (!allowed(pkg, "Sending message", SEND)) throw new SecurityException("Requires SEND_SMS permission to perform this operation");
+            result.accept(st().subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+        }
+        /** No premium capabilities without the carrier's slicing config. */
+        public boolean isPremiumCapabilityAvailableForPurchase(int capability, int sub) {
+            if (!granted(BASIC) && !granted(PRIVILEGED)) throw denied("isPremiumCapabilityAvailableForPurchase", BASIC);
+            return false;
+        }
+        /** The radio HAL capabilities are not known from ModemManager: none. */
+        public boolean isRadioInterfaceCapabilitySupported(String capability) { return false; }
+        /** Read privileged only (no carrier privileges here); the card details (EID, ports) are not from ModemManager. */
+        public List<UiccCardInfo> getUiccCardsInfo(String pkg) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!granted(PRIVILEGED)) throw new SecurityException("Caller does not have permission.");
+            return new ArrayList<>();
+        }
+        /** The SIM's EHPLMN list is not read from ModemManager: none. */
+        public List<String> getEquivalentHomePlmns(int sub, String pkg, String feature) {
+            if (!allowed(pkg, "getEquivalentHomePlmns", PRIVILEGED, READ)) throw new SecurityException("Requires READ_PHONE_STATE permission.");
+            return new ArrayList<>();
+        }
     }
 
     // ---- PhoneSubInfoController
@@ -348,6 +408,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String getSubscriberIdForSubscriber(int sub, String pkg, String feature) { return identifiers("getSubscriberIdForSubscriber") ? st().imsi() : null; }
         public String getIccSerialNumberForSubscriber(int sub, String pkg, String feature) { return identifiers("getIccSerialNumberForSubscriber") ? st().iccId() : null; }
         public String getImeiForSubscriber(int sub, String pkg, String feature) { return identifiers("getImeiForSubscriber") ? st().imei() : null; }
+        public String getDeviceIdForPhone(int phone, String pkg, String feature) { return identifiers("getDeviceIdForPhone") && phone == Modem.SLOT ? st().imei() : null; }
         public String getLine1NumberForSubscriber(int sub, String pkg, String feature) { return number(pkg, "getLine1NumberForSubscriber") ? line1() : null; }
         public String getMsisdnForSubscriber(int sub, String pkg, String feature) { return number(pkg, "getMsisdnForSubscriber") ? line1() : null; }
         private String line1() { String l = st().line1(); return l.isEmpty() ? null : l; }
