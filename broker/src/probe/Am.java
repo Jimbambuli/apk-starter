@@ -44,6 +44,7 @@ final class Am {
         Zygote.Z zygote;       // the app's zygote it is forked from (null: not asked yet)
         IBinder thread;        // the application thread of its process (an activity's too)
         long idleSince;        // without work since (Life), 0: has work
+        boolean system, user;  // had work only for a binding of the system / of its own, for apps or for a provider (Life)
         volatile boolean killed;   // not wanted any more (Zygote.kill)
         Integer orientation;   // setRequestedOrientation; null: the manifest's (ActivityInfo.screenOrientation)
         Boolean occludes;      // ActivityRecord.mOccludesParent (occludes): null until asked, then the manifest's theme, then setTranslucent
@@ -560,6 +561,7 @@ final class Am {
             synchronized (PROCS) {
                 if (!PROCS.containsKey(proc) && !STARTING.containsKey(proc)) {
                     Start s = newProcess(pm.byName.get(pi.packageName), proc);
+                    s.user = true;   // for its content (the media provider for a volume too): the idle time of an app (Life)
                     D.log("broker: provider " + auth + " -> process " + proc + " seq " + s.seq);
                 }
             }
