@@ -16,4 +16,10 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
         Broker.who("statusbar.requestTileServiceListeningState");
         D.log("broker: tile listening request " + cn.flattenToShortString() + " (no quick settings on the desktop)");
     }
+
+    /** StatusBarManagerService's LocalServices side, as with no status bar registered (mBar null): MediaRouter2's
+     *  showSystemOutputSwitcher reaches it and nothing is shown. */
+    static final class Internal implements com.android.server.statusbar.StatusBarManagerInternal {
+        @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
+    }
 }
