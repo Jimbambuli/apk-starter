@@ -21,6 +21,12 @@ time.sleep(2)
 bad = []
 made = set(re.findall(r'broker: service (\S+) created', run))
 print('services', sorted(made))
+# accessibility: every app's AccessibilityManager asks for it (addClient); from then on the broker watches the desktop's
+# AT-SPI bus for an assistive technology (W13; as GTK and Qt do), over the session bus: libwegc_dbus with GIO, their threads
+ATSPI = 'accessibility' in made
+if ATSPI:
+    SERVICES.add('accessibility'); LIBS.add('libwegc_dbus'); NOLIBS = tuple(l for l in NOLIBS if l not in ('libgio', 'libwegc_dbus'))
+    THREADS |= {'dbus', 'dbus-signals', 'gdbus', 'gmain', 'pool-spawner'}
 bad += ['service ' + s for s in sorted(made - SERVICES)]
 libs = {os.path.basename(l.split()[-1]) for l in open('/proc/%d/maps' % vm) if '.so' in l}
 own = {l.split('.so')[0] for l in libs if l.startswith(('libwegc', 'libprobe'))}
@@ -49,7 +55,7 @@ for name, kind in (('session', Gio.BusType.SESSION), ('system', Gio.BusType.SYST
             if call('GetConnectionUnixProcessID', GLib.Variant('(s)', (b,)), '(u)')[0] in {vm, *kids}: n += 1
         except GLib.Error: pass
     print(name, 'bus connections', n)
-    if n: bad.append('%d %s bus connection(s)' % (n, name))
+    if n > (1 if ATSPI and name == 'session' else 0): bad.append('%d %s bus connection(s)' % (n, name))
 socks = sorted(os.listdir(out + '/run/b/sock'))
 print('sockets', socks)
 bad += ['socket ' + s for s in socks if s not in ('shell.sock', '10140.sock')]
