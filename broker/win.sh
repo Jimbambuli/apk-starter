@@ -4,6 +4,7 @@
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
 # touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_DESK=0 (desk: W2b, "with Back" in the desktop's style), WIN_LOOK=0 (look with the accent color, W5b).
+# env WIN_ICONS: a directory with Breeze's icon theme for desk-kde where the machine has none (the user's own themes, gui.sh WEGC_USER_ICONS).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
 # usage: win.sh TREE OUTDIR    exit 0 if the checks pass (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt
@@ -108,7 +109,7 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
     "org.kde.kdeglobals.Colors:Header][Inactive BackgroundNormal s 239,240,241" "org.kde.kdeglobals.Colors:Header][Inactive ForegroundNormal s 112,125,138" \
     "org.kde.kdeglobals.WM activeFont s Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" "org.kde.kdeglobals.Icons Theme s breeze" \
     "org.gnome.desktop.wm.preferences button-layout s icon,close:minimize,maximize" > $O/desk-kde.ctl   # KWin's buttons as GTK has them (kde-gtk-config, the portal's gtk backend)
-  WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-kde.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
+  WEGC_USER_ICONS=$WIN_ICONS WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-kde.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
     bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:kde "fake:at,12,12,btn,272,1,sleep,40,btn,272,0=>WINT back Main" \
     "fake:at,99.5%,300,sleep,100,btn,272,1,sleep,100,at,115%,300,sleep,200,btn,272,0,sleep,300" > $O/gui-$S.txt 2>&1
   chk "KDE: the title bar's colors of the color scheme (Colors:Header, [Inactive]), the title font, Breeze's icons (librsvg)" "grep -q 'header look kde bg #ffdee0e2 fg #ff232629, inactive #ffeff0f1 #ff232629, font Noto Sans 10.0 ' $G/broker.log && grep -q 'go-previous /.*breeze.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
