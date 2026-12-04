@@ -108,10 +108,14 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
     "org.kde.kdeglobals.Colors:Header][Inactive BackgroundNormal s 239,240,241" "org.kde.kdeglobals.Colors:Header][Inactive ForegroundNormal s 112,125,138" \
     "org.kde.kdeglobals.WM activeFont s Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1" "org.kde.kdeglobals.Icons Theme s breeze" > $O/desk-kde.ctl
   WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-kde.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
-    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:kde "fake:at,12,12,btn,272,1,sleep,40,btn,272,0=>WINT back Main" > $O/gui-$S.txt 2>&1
-  chk "KDE: the title bar's colors of the color scheme (Colors:Header, [Inactive]), the title font, Breeze's icons (librsvg)" "grep -q 'header look kde bg #ffdee0e2 fg #ff232629, inactive #ffeff0f1 #ff707d8a, font Noto Sans 10.0 ' $G/broker.log && grep -q 'go-previous /.*breeze.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
+    bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:kde "fake:at,12,12,btn,272,1,sleep,40,btn,272,0=>WINT back Main" \
+    "fake:at,99.5%,300,sleep,100,btn,272,1,sleep,100,at,115%,300,sleep,200,btn,272,0,sleep,300" > $O/gui-$S.txt 2>&1
+  chk "KDE: the title bar's colors of the color scheme (Colors:Header, [Inactive]), the title font, Breeze's icons (librsvg)" "grep -q 'header look kde bg #ffdee0e2 fg #ff232629, inactive #ffeff0f1 #ff232629, font Noto Sans 10.0 ' $G/broker.log && grep -q 'go-previous /.*breeze.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
   chk "KDE: our header in that style, KWin's Breeze height from the font, Back, KWin's button order" "grep -qE 'header in the desktop.s style \(kde\): (2[4-9]|3[0-4]) px high, buttons [0-9]+ px, Back right minimize right maximize right close' $L && grep -q 'header with Back' $L && grep -qE 'WINT insets Main caption (2[4-9]|3[0-4])\b' $L"
   chk "KDE: active colors" "grep -q 'header colors desktop kde, focused background #ffdee0e2 foreground #ff232629' $L"
+  chk "KDE: Breeze's window: corners 6 px, its shadow and outline, a band of 8 px to resize from (W2c)" "grep -q 'frame of the desktop.s style: radius 6, band 8, shadows \\[12, 43, 0, 201, ' $L && grep -q 'window with alpha for the round corners (6 px)' $L"
+  w0=$(grep -oE 'WIN [0-9]+ configure [1-9][0-9]*x' $L | head -1 | grep -oE '[0-9]+x$'); w1=$(grep -oE 'WIN [0-9]+ configure [1-9][0-9]*x' $L | tail -1 | grep -oE '[0-9]+x$')
+  chk "KDE: a drag on the band at the right edge resizes it (KWin: inside the window, 4 px) ($w0 -> $w1)" "[ -n '$w0' ] && [ \${w1%x} -gt \${w0%x} ]"
   chk "KDE: no header button takes the keyboard focus (as KWin's buttons: no focus box on Back)" "! grep -q 'header: focus' $L"
   chk "KDE: a click on Back is KEYCODE_BACK at the activity" "grep -q 'header: back' $L && grep -q 'WINT back Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
@@ -120,8 +124,9 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
     "org.gnome.desktop.wm.preferences button-layout s appmenu:minimize,close" > $O/desk-gnome.ctl
   WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-gnome.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
     bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:gnome "fake:at,-24,23,btn,272,1,sleep,40,btn,272,0=>header: close" > $O/gui-$S.txt 2>&1
-  chk "GNOME: Adwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff2b2b2b fg #ffeeeeec, inactive #ff353535 #ff919190, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
-  chk "GNOME: 47 px, Back, button-layout (minimize, close right)" "grep -qE 'header in the desktop.s style \(gnome\): 47 px high, buttons 24 px, Back right minimize right close, title 14.6' $L && grep -qE 'WINT insets Main caption 47\b' $L"
+  chk "GNOME: libadwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff222226 fg #ffffffff, inactive #ff222226 #80ffffff, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
+  chk "GNOME: 47 px, Back, button-layout (minimize, close right)" "grep -qE 'header in the desktop.s style \(gnome\): 47 px high, buttons 34 px, Back right minimize right close, title 14.6' $L && grep -qE 'WINT insets Main caption 47\b' $L"
+  chk "GNOME: libadwaita's window: corners 15 px, its shadows, a band of 12 px to resize from (W2c)" "grep -q 'frame of the desktop.s style: radius 15, band 12, shadows \\[0, 14, 5, 38, ' $L && grep -q 'window with alpha for the round corners (15 px)' $L"
   chk "GNOME: no header button takes the keyboard focus" "! grep -q 'header: focus' $L"
   chk "GNOME: the rightmost button closes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"

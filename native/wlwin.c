@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,6 +67,16 @@ static int32_t ep = -1, wfd = -1;   // wfd: the vsync thread read events for thi
 static struct wp_presentation *pres; static uint32_t pres_clock = UINT32_MAX;
 
 struct buf { struct wl_buffer *b; uint8_t *px; int32_t w, h, size; uint8_t busy, dead; };
+// W2c: the shadow and round corners of a toplevel that draws its own header, as the desktop's own windows have them (GTK's
+// client-side decorations, KWin's Breeze): a subsurface below the toplevel, larger by the shadow, drawn here. The window
+// geometry stays the window; the shadow takes no input but a band around the window, where a press resizes it (as GTK).
+struct frame {
+    struct wl_surface *s; struct wl_subsurface *sub; struct wp_viewport *vp; struct buf b;
+    int32_t r, band, m;              // corner radius, resize band, margin of the surface around the window (logical px)
+    int32_t sh[2][12];               // shadows focused / unfocused: 3 x (y offset, blur, spread, alpha 0..255), as CSS box-shadow
+    uint32_t line[2];                // a 1 px outline around the window focused / unfocused (ARGB, 0: none; KWin's Breeze)
+    int32_t lw, lh, states, scale;   // drawn for (states: 0 none, -1 hidden)
+};
 enum { ROLE_TOPLEVEL = 1, ROLE_POPUP = 2, ROLE_SUB = 3, ROLE_ICON = 4 };
 struct win {
     int32_t id; uint8_t role, mapped, configured;
@@ -79,6 +90,7 @@ struct win {
     int32_t geo_w, geo_h;             // window geometry set
     wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
     struct out *out;   // the output a toplevel entered last (wl_surface.enter, W9)
+    struct frame *fr;  // W2c: own shadow and resize band (a toplevel with its own header)
     struct win *next;
 };
 static struct win *wins, *ptr_win, *kb_win;   // kb_win: the toplevel that had the keyboard focus last (W9)
@@ -196,23 +208,70 @@ static void cursor(struct wl_pointer *p, uint32_t shape) {   // wp_cursor_shape_
     if (csman && !csdev) csdev = wp_cursor_shape_manager_v1_get_pointer(csman, p);
     if (csdev) wp_cursor_shape_device_v1_set_shape(csdev, enter_serial, shape);
 }
+static struct win *frame_ptr;   // the pointer is on this toplevel's resize band (W2c), not on a window of the app
+static uint32_t frame_edge(struct win *w, wl_fixed_t fx, wl_fixed_t fy);
+static uint32_t edge_cursor(uint32_t e);
+static void frame_update(struct win *w);
+// KWin gives no input to a subsurface outside the toplevel's own surface (measured, W2c): there the band lies inside the
+// window's left, right and bottom edges (KWIN_BAND px; the top is the header's surface, moved from)
+#define KWIN_BAND 4
+static uint8_t in_edge;   // the pointer is on that inner band of ptr_win
+static uint32_t inner_edge(struct win *w, wl_fixed_t fx, wl_fixed_t fy) {
+    if (!kwin || !w || !w->fr || !w->tl || w->fr->states == -1) return 0;
+    double x = wl_fixed_to_double(fx), y = wl_fixed_to_double(fy);
+    int32_t lw = w->fr->lw, lh = w->fr->lh, c = KWIN_BAND + w->fr->r;
+    uint32_t e = 0;
+    if (y >= lh - KWIN_BAND) e |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    if (x < KWIN_BAND) e |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT; else if (x >= lw - KWIN_BAND) e |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    if (e == XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) { if (x < c) e |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT; else if (x >= lw - c) e |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT; }
+    else if (e && y >= lh - c) e |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    return e;
+}
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
     (void)d; px_ = x; py_ = y;
-    ptr_win = s ? wl_surface_get_user_data(s) : NULL;
+    struct win *o = s ? wl_surface_get_user_data(s) : NULL;
+    frame_ptr = o && o->fr && o->fr->s == s ? o : NULL;
+    if (frame_ptr) { ptr_win = NULL; enter_serial = serial; cursor(p, edge_cursor(frame_edge(o, x, y))); return; }
+    ptr_win = o;
+    in_edge = inner_edge(o, x, y) != 0;
+    if (in_edge) { enter_serial = serial; cursor(p, edge_cursor(inner_edge(o, x, y))); return; }
     enter_serial = serial; cursor(p, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     call_pointer(0, x, y, 0);
 }
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
-    (void)d; (void)p; (void)serial; (void)s; call_pointer(1, px_, py_, 0); ptr_win = NULL;
+    (void)d; (void)p; (void)serial; (void)s;
+    if (frame_ptr) { frame_ptr = NULL; return; }
+    if (in_edge) { in_edge = 0; ptr_win = NULL; return; }   // (the app had its leave on the band already)
+    call_pointer(1, px_, py_, 0); ptr_win = NULL;
 }
 static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
-    (void)d; (void)p; (void)t; px_ = x; py_ = y; call_pointer(2, x, y, 0);
+    (void)d; (void)t; px_ = x; py_ = y;
+    if (frame_ptr) { cursor(p, edge_cursor(frame_edge(frame_ptr, x, y))); return; }
+    uint32_t e = inner_edge(ptr_win, x, y);
+    if (e) {
+        if (!in_edge) { in_edge = 1; call_pointer(1, x, y, 0); }   // out of the app's view, onto the band
+        cursor(p, edge_cursor(e)); return;
+    }
+    if (in_edge) { in_edge = 0; cursor(p, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT); call_pointer(0, x, y, 0); }
+    call_pointer(2, x, y, 0);
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t b, uint32_t st) {
-    (void)d; (void)p; (void)t; last_serial = serial; call_pointer(st ? 3 : 4, px_, py_, (int32_t)b);
+    (void)d; (void)p; (void)t; last_serial = serial;
+    if (frame_ptr) {   // a press on the band: the desktop resizes the window from that edge (GTK: gtk_window_begin_resize_drag)
+        uint32_t e = frame_edge(frame_ptr, px_, py_);
+        if (st && b == 0x110 && e && seat) { xdg_toplevel_resize(frame_ptr->tl, seat, serial, e); wl_display_flush(dpy); }
+        return;
+    }
+    if (in_edge) {
+        uint32_t e = inner_edge(ptr_win, px_, py_);
+        if (st && b == 0x110 && e && seat) { xdg_toplevel_resize(ptr_win->tl, seat, serial, e); wl_display_flush(dpy); }
+        return;
+    }
+    call_pointer(st ? 3 : 4, px_, py_, (int32_t)b);
 }
 static void p_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)d; (void)p; (void)t;
+    if (frame_ptr || in_edge) return;
     if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) call_pointer(5, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
     else if (axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) call_pointer(6, px_, py_, (int32_t)(wl_fixed_to_double(v) * 100));
 }
@@ -837,7 +896,9 @@ static void tl_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, 
         else if (*s == XDG_TOPLEVEL_STATE_RESIZING) x->cfg_states |= 4;
         else if (*s == XDG_TOPLEVEL_STATE_ACTIVATED) x->cfg_states |= 8;
         else if (*s == XDG_TOPLEVEL_STATE_SUSPENDED) x->cfg_states |= 16;
+        else if (*s >= XDG_TOPLEVEL_STATE_TILED_LEFT && *s <= XDG_TOPLEVEL_STATE_TILED_BOTTOM) x->cfg_states |= 32;
     }
+    frame_update(x);   // focused or not, maximized (W2c)
 }
 static void tl_close(void *d, struct xdg_toplevel *t) {
     (void)t; (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midClose, (jint)((struct win *)d)->id); jcheck();
@@ -1181,6 +1242,133 @@ static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
     x->geo_w = lw; x->geo_h = lh;
 }
 
+// ---- W2c: shadow, round corners and resize band of a toplevel with its own header (struct frame)
+// the signed distance of (x, y) to a rectangle with round corners (half sizes hw, hh, radius r) around (0, 0): < 0 inside
+static double sd_round(double x, double y, double hw, double hh, double r) {
+    double qx = fabs(x) - hw + r, qy = fabs(y) - hh + r;
+    double ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0, in = qx > qy ? qx : qy;
+    return sqrt(ox * ox + oy * oy) + (in < 0 ? in : 0) - r;
+}
+static uint32_t frame_edge(struct win *w, wl_fixed_t fx, wl_fixed_t fy) {
+    struct frame *f = w->fr;
+    double x = wl_fixed_to_double(fx) - f->m, y = wl_fixed_to_double(fy) - f->m;
+    int32_t c = f->band + f->r;   // the corners' part of the edges
+    uint32_t e = 0;
+    if (y < 0) e |= XDG_TOPLEVEL_RESIZE_EDGE_TOP; else if (y >= f->lh) e |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    if (x < 0) e |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT; else if (x >= f->lw) e |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    if (e == XDG_TOPLEVEL_RESIZE_EDGE_TOP || e == XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM) {
+        if (x < c) e |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT; else if (x >= f->lw - c) e |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    } else if (e == XDG_TOPLEVEL_RESIZE_EDGE_LEFT || e == XDG_TOPLEVEL_RESIZE_EDGE_RIGHT) {
+        if (y < c) e |= XDG_TOPLEVEL_RESIZE_EDGE_TOP; else if (y >= f->lh - c) e |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    }
+    return e;
+}
+static uint32_t edge_cursor(uint32_t e) {
+    switch (e) {
+        case XDG_TOPLEVEL_RESIZE_EDGE_TOP: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+        case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+    }
+    return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+}
+// draws the shadow for the window's size and state: CSS box-shadows (a blur as a Gaussian of sigma blur / 2, as GTK and
+// browsers draw it) of the window's shape with round corners, outside that shape only; none maximized, fullscreen or tiled
+static void frame_update(struct win *w) {
+    struct frame *f = w->fr;
+    if (!f || w->geo_w <= 0 || w->geo_h <= 0) return;
+    int32_t lw = w->geo_w, lh = w->geo_h, sc = (out_scale120() + 119) / 120, st = w->cfg_states & (1 | 2 | 32) ? -1 : (w->cfg_states & 8) ? 8 : 0;
+    if (sc < 1) sc = 1;
+    if (f->lw == lw && f->lh == lh && f->states == st && f->scale == sc) return;
+    f->lw = lw; f->lh = lh; f->states = st; f->scale = sc;
+    struct wl_region *in = wl_compositor_create_region(comp);
+    if (st == -1) {   // no shadow, no band: the desktop's edges of the screen
+        wl_surface_attach(f->s, NULL, 0, 0);
+        wl_surface_set_input_region(f->s, in); wl_region_destroy(in);
+        wl_surface_commit(f->s);
+        buf_free(&f->b);
+        return;
+    }
+    int32_t m = f->m, bw = (lw + 2 * m) * sc, bh = (lh + 2 * m) * sc;
+    struct buf old = f->b;
+    if (!buf_alloc(&f->b, bw, bh)) { f->b = old; wl_region_destroy(in); return; }
+    const int32_t *sh = f->sh[st ? 0 : 1];
+    double hw = lw / 2.0, hh = lh / 2.0;
+    for (int32_t py = 0; py < bh; py++) {
+        uint32_t *row = (uint32_t *)(f->b.px + (size_t)py * bw * 4);
+        double y = (py + 0.5) / sc - m - hh;
+        for (int32_t px = 0; px < bw; px++) {
+            double x = (px + 0.5) / sc - m - hw;
+            double dw = sd_round(x, y, hw, hh, f->r);
+            double cover = dw >= 0.5 ? 1 : dw <= -0.5 ? 0 : dw + 0.5;   // outside the window's shape (anti-aliased)
+            double keep = 1;   // 1 - alpha of the shadows over each other
+            for (int32_t i = 0; i < 3 && cover > 0; i++) {
+                const int32_t *l = sh + 4 * i;
+                if (!l[3]) continue;
+                double d = sd_round(x, y - l[0], hw + l[2], hh + l[2], f->r + l[2] > 0 ? f->r + l[2] : 0), a;
+                if (l[1] > 0) a = 0.5 * erfc(d / (l[1] / 2.0 * M_SQRT2));
+                else a = d >= 0.5 ? 0 : d <= -0.5 ? 1 : 0.5 - d;
+                keep *= 1 - a * l[3] / 255.0;
+            }
+            double sa = (1 - keep) * cover;   // black, premultiplied
+            uint32_t ln = f->line[st ? 0 : 1];
+            double lc = ln ? cover * (dw >= 1.5 ? 0 : dw <= 0.5 ? 1 : 1.5 - dw) * (ln >> 24) / 255.0 : 0;   // the outline over it
+            double o = sa * (1 - lc) + lc;
+            row[px] = (uint32_t)(o * 255 + 0.5) << 24 | (uint32_t)(((ln >> 16) & 255) * lc + 0.5) << 16
+                      | (uint32_t)(((ln >> 8) & 255) * lc + 0.5) << 8 | (uint32_t)((ln & 255) * lc + 0.5);
+        }
+    }
+    wl_surface_attach(f->s, f->b.b, 0, 0);
+    wl_surface_damage_buffer(f->s, 0, 0, bw, bh);
+    if (f->vp) wp_viewport_set_destination(f->vp, lw + 2 * m, lh + 2 * m); else wl_surface_set_buffer_scale(f->s, sc);
+    if (f->band > 0) {   // the band around the window, not the window
+        int32_t b = f->band < m ? f->band : m;
+        wl_region_add(in, m - b, m - b, lw + 2 * b, lh + 2 * b);
+        wl_region_subtract(in, m, m, lw, lh);
+    }
+    wl_surface_set_input_region(f->s, in); wl_region_destroy(in);
+    wl_surface_commit(f->s);
+    buf_free(&old);   // (the desktop has its contents: shm, damaged and committed)
+    wl_display_flush(dpy);
+}
+// the frame of a toplevel (Caption, W2c): SPEC = radius, band, then 12 values each focused and unfocused (3 shadows: y offset,
+// blur, spread, alpha 0..255), logical px, then the outline focused and unfocused (ARGB, 0: none); null: none
+static void nFrame(JNIEnv *env, jclass c, jint id, jintArray spec) {
+    (void)c; struct win *w = find_win(id);
+    if (!w || !w->tl) return;
+    if (w->fr) {
+        if (frame_ptr == w) frame_ptr = NULL;
+        if (w->fr->vp) wp_viewport_destroy(w->fr->vp);
+        wl_subsurface_destroy(w->fr->sub); wl_surface_destroy(w->fr->s); buf_free(&w->fr->b);
+        free(w->fr); w->fr = NULL;
+    }
+    if (!spec || (*env)->GetArrayLength(env, spec) != 28 || !subcomp) { wl_display_flush(dpy); return; }
+    struct frame *f = calloc(1, sizeof *f);
+    jint v[28]; (*env)->GetIntArrayRegion(env, spec, 0, 28, v);
+    f->line[0] = (uint32_t)v[26]; f->line[1] = (uint32_t)v[27];
+    f->r = v[0]; f->band = v[1]; f->m = v[1] > 2 ? v[1] : 2;
+    for (int32_t i = 0; i < 24; i++) f->sh[i / 12][i % 12] = v[2 + i];
+    for (int32_t i = 0; i < 6; i++) {   // the margin: as far as a shadow reaches (3 sigma of the blur)
+        const int32_t *l = f->sh[i / 3] + 4 * (i % 3);
+        int32_t reach = (l[3] ? l[1] * 3 / 2 + l[2] + (l[0] < 0 ? -l[0] : l[0]) : 0);
+        if (reach > f->m) f->m = reach;
+    }
+    f->s = wl_compositor_create_surface(comp);
+    wl_proxy_set_user_data((struct wl_proxy *)f->s, w);   // (pointer events: frame_ptr)
+    if (vpman) f->vp = wp_viewporter_get_viewport(vpman, f->s);
+    f->sub = wl_subcompositor_get_subsurface(subcomp, f->s, w->s);
+    wl_subsurface_set_position(f->sub, -f->m, -f->m);   // with the toplevel's next commit
+    wl_subsurface_place_below(f->sub, w->s);
+    wl_subsurface_set_desync(f->sub);
+    w->fr = f;
+    frame_update(w);
+    wl_display_flush(dpy);
+}
+
 static void nDestroy(JNIEnv *env, jclass c, jint id) {
     (void)env; (void)c;
     struct win *w = find_win(id), **pp = &wins;
@@ -1188,8 +1376,9 @@ static void nDestroy(JNIEnv *env, jclass c, jint id) {
     while (*pp != w) pp = &(*pp)->next;
     *pp = w->next;
     vsync_forget(w->s);
-    if (ptr_win == w) ptr_win = NULL;
+    if (ptr_win == w) { ptr_win = NULL; in_edge = 0; }
     if (kb_win == w) kb_win = NULL;
+    if (w->fr) nFrame(env, c, id, NULL);
     if (lock && lock_win == w->id) { zwp_locked_pointer_v1_destroy(lock); lock = NULL; lock_win = 0; }
     if (w->vp) wp_viewport_destroy(w->vp);
     if (w->fs) wp_fractional_scale_v1_destroy(w->fs);
@@ -1220,6 +1409,7 @@ void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh) {
     if (!w) return;
     set_geometry(w, lw, lh);
     if (w->role != ROLE_TOPLEVEL) input_frame(w, lw, lh);
+    frame_update(w);
     w->mapped = 1;
 }
 const wegc_insets *wlcomp_crop(struct wl_surface *s) {
@@ -1377,6 +1567,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
         {"nSubBelow", "(III)V", (void *)nSubBelow},
         {"nNoInput", "(I)V", (void *)nNoInput},
         {"nInsets", "(IIIIII)V", (void *)nInsets},
+        {"nFrame", "(I[I)V", (void *)nFrame},
         {"nCursor", "(I)V", (void *)nCursor},
         {"nSetForeignParent", "(ILjava/lang/String;)Z", (void *)nSetForeignParent},
         {"nActivate", "(ILjava/lang/String;)V", (void *)nActivate},
