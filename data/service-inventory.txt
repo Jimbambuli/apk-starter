@@ -962,11 +962,10 @@ android.net.IIpSecService none called 6 missing 6
   deleteTransform <- IpSecTransform.close
   getTransformState <- IpSecTransform.close
   releaseSecurityParameterIndex <- IpSecManager$SecurityParameterIndex.close
-android.permission.IPermissionManager broker called 14 missing 6
+android.permission.IPermissionManager broker called 14 missing 5
   addPermission <- ApplicationPackageManager.addPermission, ApplicationPackageManager.addPermissionAsync
   isAutoRevokeExempted <- ApplicationPackageManager.isAutoRevokeWhitelisted
   isPermissionRevokedByPolicy <- ApplicationPackageManager.isPermissionRevokedByPolicy
-  removeAllowlistedRestrictedPermission <- ApplicationPackageManager.removeWhitelistedRestrictedPermission
   removePermission <- ApplicationPackageManager.removePermission
   setAutoRevokeExempted <- ApplicationPackageManager.setAutoRevokeWhitelisted
 android.print.IPrintManager none called 6 missing 6

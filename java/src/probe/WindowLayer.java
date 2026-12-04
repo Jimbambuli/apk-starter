@@ -811,6 +811,7 @@ final class WindowLayer {
             if (w.task.token != null) taskByToken.remove(w.task.token);
             if (top == w.task) top = w.task.host;
             rehost(w.task);
+            if (w.task.host != null) topIcon(w.task.host);   // a guest went: the icon of the one below it again
         }
         if (w.created && !(keep && w.role == TOPLEVEL)) Win.nDestroy(w.id);
         if (focused == w) focused = null;
@@ -1042,8 +1043,13 @@ final class WindowLayer {
     /** Activity.setTaskDescription through the broker (BrokerWindows ICON): the icon of the activity's toplevel again. */
     static void taskDescription(IBinder activity) {
         Task t = taskByToken.get(activity);
-        if (t != null && t.root != null && t.root.created && t.root.role == TOPLEVEL) icon(t.root);
+        if (t != null) topIcon(t.top());
         if (t != null && t.caption != null) t.caption.colors();
+    }
+
+    /** The icon of the toplevel of task h again (its activity or a guest over it named one). */
+    static void topIcon(Task h) {
+        if (h.root != null && h.root.created && h.root.role == TOPLEVEL) icon(h.root);
     }
 
     private static Field taskDescription;
@@ -1060,6 +1066,7 @@ final class WindowLayer {
      * The toplevel's icon (xdg-toplevel-icon), as Android shows a task: the icon of the activity's TaskDescription
      * (Activity.setTaskDescription), else the activity's icon (PackageManager.getActivityIcon: the activity's, else the
      * application's), drawn square at the size the desktop prefers (none named: 256 px, as the desktop entries).
+     * An activity over it in its Android task (a guest in this toplevel) with such an icon gives it (the topmost one).
      * Without the protocol the desktop finds the icon by the app_id or not at all (A7).
      */
     static void icon(Wnd w) {
@@ -1071,6 +1078,13 @@ final class WindowLayer {
         try {
             if (taskDescription == null) { taskDescription = android.app.Activity.class.getDeclaredField("mTaskDescription"); taskDescription.setAccessible(true); }
             android.app.ActivityManager.TaskDescription td = (android.app.ActivityManager.TaskDescription) taskDescription.get(a);
+            // as Task.setTaskDescriptionFromActivityAboveRoot: the icon of the topmost activity in the task that names one
+            ArrayList<Task> gs = guests(w.task);
+            for (int i = gs.size() - 1; i >= 0; i--) {
+                android.app.Activity g = gs.get(i).token == null ? null : android.app.ActivityThread.currentActivityThread().getActivity(gs.get(i).token);
+                android.app.ActivityManager.TaskDescription gt = g == null ? null : (android.app.ActivityManager.TaskDescription) taskDescription.get(g);
+                if (gt != null && (gt.getInMemoryIcon() != null || gt.getIconResource() != 0)) { a = g; td = gt; break; }
+            }
             android.graphics.drawable.Drawable d = null;
             String from = "activity";
             if (td != null && td.getInMemoryIcon() != null) { d = new android.graphics.drawable.BitmapDrawable(a.getResources(), td.getInMemoryIcon()); from = "task description"; }

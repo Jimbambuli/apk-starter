@@ -32,7 +32,7 @@ final class Roles extends android.app.role.IRoleManager.Stub {
     boolean bypassQualification;
     static final String SMS = "android.app.role.SMS", HOME = android.app.role.RoleManager.ROLE_HOME;
     private static final Path FILE = Paths.get("/data/system/roles");   // "ROLE PACKAGE"
-    private static final Intent CONTROLLER = new Intent("android.app.role.RoleControllerService").setPackage("com.android.permissioncontroller");
+    private static final Intent CONTROLLER = new Intent("android.app.role.RoleControllerService").setPackage(Roles.CONTROLLER_PKG);
 
     Roles() {
         if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING, 0)) names.add(SMS);
@@ -48,7 +48,17 @@ final class Roles extends android.app.role.IRoleManager.Stub {
     private static final java.util.concurrent.ExecutorService GRANTS = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.atomic.AtomicInteger GRANTING = new java.util.concurrent.atomic.AtomicInteger();
     static { Broker.PENDING.add(() -> GRANTING.get() > 0); }
+    /** RoleService.onUserStarting grants them synchronously (maybeGrantDefaultRolesSync, up to 30 s) before apps run: here
+     *  the first grant ends this; until then app processes but the controller's wait for it (awaitUserStart). */
+    private static final java.util.concurrent.CountDownLatch USER_STARTED = new java.util.concurrent.CountDownLatch(1);
+    static final String CONTROLLER_PKG = "com.android.permissioncontroller";
+    static void awaitUserStart(String pkg) {
+        if (USER_STARTED.getCount() == 0 || pkg.equals(CONTROLLER_PKG)) return;
+        try { if (!USER_STARTED.await(30, java.util.concurrent.TimeUnit.SECONDS)) D.log("broker: " + pkg + " starts before the default roles are granted (30 s)"); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
     static void maybeGrantDefaultRoles() {
+        if (!Broker.pm.byName.containsKey(CONTROLLER_PKG)) { USER_STARTED.countDown(); return; }   // no role controller to ask (a test's packages)
         GRANTING.incrementAndGet();
         GRANTS.execute(() -> {
             try {
@@ -64,7 +74,7 @@ final class Roles extends android.app.role.IRoleManager.Stub {
                 if (done.get(60, java.util.concurrent.TimeUnit.SECONDS) == null) { D.log("broker: granting default roles failed"); return; }
                 Files.createDirectories(HASH.getParent()); Files.write(HASH, h.getBytes());
             } catch (Exception e) { D.log("broker: granting default roles: " + e); }
-            finally { GRANTING.decrementAndGet(); Life.changed(); }
+            finally { GRANTING.decrementAndGet(); USER_STARTED.countDown(); Life.changed(); }
         });
     }
     /** PlatformHelper.computePackageStateHash: each package's code, enabled state and component states. */
