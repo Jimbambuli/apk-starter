@@ -572,6 +572,7 @@ final class Broker {
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
         LAZY.put("servicediscovery", Nsd::start);
         LAZY.put("pac_proxy", PacProxy::new);
+        LAZY.put("network_management", NetworkManagement::new);   // StrictMode's cleartext policy, kept as before netd
         LAZY.put("vpn_management", Vpns::new);   // VpnService.prepare: no VPN for apps (a user without a VPN)
         LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
