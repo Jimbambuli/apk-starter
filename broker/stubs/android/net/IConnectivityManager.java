@@ -22,6 +22,7 @@ public interface IConnectivityManager extends android.os.IInterface {
     void releaseNetworkRequest(NetworkRequest networkRequest) throws android.os.RemoteException;
     android.os.IBinder startOrGetTestNetworkService() throws android.os.RemoteException;
     void setRequireVpnForUids(boolean requireVpn, UidRange[] ranges) throws android.os.RemoteException;
+    int[] getSupportedKeepalives() throws android.os.RemoteException;
     android.net.connectivity.android.net.NetworkAndAgentRegistryParcelable registerNetworkAgent(INetworkAgent na, NetworkInfo ni, LinkProperties lp,
             NetworkCapabilities nc, NetworkScore score, android.net.connectivity.android.net.LocalNetworkConfig localNetworkConfig, NetworkAgentConfig config, int factorySerialNumber) throws android.os.RemoteException;
     boolean isDefaultNetworkActive() throws android.os.RemoteException;

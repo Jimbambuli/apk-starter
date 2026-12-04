@@ -1,6 +1,7 @@
 /*
  * netd's client side for AOSP's net.c (android/multinetwork.h) and NetworkUtils: the host's networks as the broker
- * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]". Where netd marks a
+ * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]", first "default
+ * netId" for the default network. Where netd marks a
  * socket with a network (fwmark), it is bound to that network's interface here (SO_BINDTOIFINDEX; the kernel allows it
  * without CAP_NET_RAW on a socket not yet bound to one). A process's network (bindProcessToNetwork) binds its new sockets
  * (libwegcuid's socket(), wegc_net_process); a resolver's network is kept. A query on a network with DNS servers goes to
@@ -103,7 +104,21 @@ int setNetworkForProcess(unsigned netId)
 }
 unsigned getNetworkForProcess(void) { return proc_net; }
 int setNetworkForResolv(unsigned netId) { dns_net = netId; return 0; }
-int getNetworkForDns(unsigned *netId) { *netId = dns_net ? dns_net : proc_net; return 0; }
+/* netd's network for a query without one: the resolver's, else the process's, else the default network (the broker's
+ * line "default netId"; NETID_UNSET without one) */
+int getNetworkForDns(unsigned *netId)
+{
+	const char *d = getenv("WEGC_NET");
+	char path[4096], line[64];
+	*netId = dns_net ? dns_net : proc_net;
+	if (*netId != NETID_UNSET || d == NULL) return 0;
+	snprintf(path, sizeof path, "%s/networks", d);
+	FILE *f = fopen(path, "re");
+	if (f == NULL) return 0;
+	if (fgets(line, sizeof line, f) != NULL && strncmp(line, "default ", 8) == 0) *netId = (unsigned)strtoul(line + 8, NULL, 10);
+	fclose(f);
+	return 0;
+}
 #endif
 
 /* a query to the network's servers from sockets bound to its interface (UDP, as netd's resolver first does); the answer's

@@ -35,27 +35,10 @@ android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewEdgeCove
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewRotated
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testVideoSurfaceViewTranslate
 
-[DnsResolverTest, MultinetworkApiTest in the CTS setup's Wi-Fi (pasta): raw queries on the network time out (ETIMEDOUT), DnsResolver.query without a network finds no DNS network (getNetworkForDns: NETID_UNSET, netd gives the default one), private DNS settings are not followed; open (N1)]
-android.net.cts.DnsResolverTest#testContinuousQueries
-android.net.cts.DnsResolverTest#testContinuousQueriesInline
+[DnsResolverTest, MultinetworkApiTest: private DNS (DNS over TLS in strict mode, Settings private_dns_mode) is not followed: queries go to the network's servers in the clear, so the setting never shows as applied (CtsNetUtils.awaitPrivateDnsSetting)]
 android.net.cts.DnsResolverTest#testPrivateDnsBypass
-android.net.cts.DnsResolverTest#testQueryCancelForInetAddress
-android.net.cts.DnsResolverTest#testQueryForInetAddress
-android.net.cts.DnsResolverTest#testQueryForInetAddressInline
-android.net.cts.DnsResolverTest#testQueryForInetAddressIpv4
-android.net.cts.DnsResolverTest#testQueryForInetAddressIpv4Inline
-android.net.cts.DnsResolverTest#testQueryForInetAddressIpv6
-android.net.cts.DnsResolverTest#testQueryForInetAddressIpv6Inline
-android.net.cts.DnsResolverTest#testRawQuery
-android.net.cts.DnsResolverTest#testRawQueryBlob
-android.net.cts.DnsResolverTest#testRawQueryBlobInline
-android.net.cts.DnsResolverTest#testRawQueryInline
-android.net.cts.DnsResolverTest#testRawQueryNXDomain
-android.net.cts.DnsResolverTest#testRawQueryNXDomainInline
 android.net.cts.DnsResolverTest#testRawQueryNXDomainInlineWithPrivateDns
 android.net.cts.DnsResolverTest#testRawQueryNXDomainWithPrivateDns
-android.net.cts.DnsResolverTest#testRawQueryRoot
-android.net.cts.DnsResolverTest#testRawQueryRootInline
 android.net.cts.MultinetworkApiTest#testResNApi
 android.net.cts.MultinetworkApiTest#testResNApiNXDomainPrivateDns
 
