@@ -120,7 +120,7 @@ if [ "$WIN_DESK" != 0 ]; then   # W2b: "with Back" in the desktop's style (Heade
     "org.gnome.desktop.wm.preferences button-layout s appmenu:minimize,close" > $O/desk-gnome.ctl
   WEGC_GUI_HELPER="env WEGC_FAKE_LOOK=$O/desk-gnome.ctl python3 -I $T/broker/portalfake.py $O/none" WEGC_APP_CONFIG="bar back" WEGC_HWUI_RENDERER=skiagl \
     bash $T/broker/gui.sh $T $G $T/broker/win.apk org.wegc.win 10182 "" "waitlog:WINT resume Main" wait:1 shot:gnome "fake:at,-24,23,btn,272,1,sleep,40,btn,272,0=>header: close" > $O/gui-$S.txt 2>&1
-  chk "GNOME: Adwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff2d2d2d fg #ffeeeeec, inactive #ff353535 #ff919190, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
+  chk "GNOME: Adwaita's header bar (dark: color-scheme 1), the title bold in font-name, Adwaita's icons" "grep -q 'header look gnome bg #ff2b2b2b fg #ffeeeeec, inactive #ff353535 #ff919190, font Adwaita Sans 11.0 bold' $G/broker.log && grep -q 'go-previous /.*Adwaita.*svg window-minimize /.*svg window-maximize /.*svg window-restore /.*svg window-close /.*svg' $G/broker.log"
   chk "GNOME: 47 px, Back, button-layout (minimize, close right)" "grep -qE 'header in the desktop.s style \(gnome\): 47 px high, buttons 24 px, Back right minimize right close, title 14.6' $L && grep -qE 'WINT insets Main caption 47\b' $L"
   chk "GNOME: no header button takes the keyboard focus" "! grep -q 'header: focus' $L"
   chk "GNOME: the rightmost button closes" "grep -q 'header: close' $L && grep -qE 'WINT (destroy|stop) Main' $L"
