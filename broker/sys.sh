@@ -51,8 +51,13 @@ if [ "$SYS_NM" != host ]; then
 fi
 ${WEGC_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-${WEGC_BOX:-bash $B/box.sh} am $P 1 headless 2> $O/am.log
 AL=$WEGC_RUN/apps/$P.log
+# a device plugged in and out while the app has an AudioDeviceCallback: a USB headset (as the server describes one)
+( for i in \$(seq 600); do grep -q 'SYS audio devcb registered' \$AL 2>/dev/null && break; sleep 0.1; done
+  m=\$(pactl load-module module-null-sink sink_name=plug rate=44100 channels=2 sink_properties="device.bus=usb device.form_factor=headset alsa.card=3 alsa.device=0 device.description=Plug")
+  for i in \$(seq 100); do grep -q 'SYS audio devcb added' \$AL 2>/dev/null && [ \$(grep -c 'SYS audio devcb added' \$AL) -ge 2 ] && break; sleep 0.1; done
+  pactl unload-module \$m ) > $O/plug.log 2>&1 &
+${WEGC_BOX:-bash $B/box.sh} am $P 1 headless 2> $O/am.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
 # AAudio (libaaudio of the broker component, as native code of an app would dlopen it): 550 Hz callback, 770 Hz write
 PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio.txt 2>&1
@@ -93,6 +98,9 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log \
   && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _wegctest._tcp' $O/app.log \
   && grep -q 'SYS nsd discovery stopped _wegctest._tcp' $O/app.log && grep -q 'SYS nsd unregistered wegc-systest' $O/app.log \
+  && grep -q "SYS audio devices out \\[2 sink '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\] in \\[15 source '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\]$" $O/app.log \
+  && grep -q "SYS audio devcb added \\[22 sink 'Plug' addr 'card=3;device=0' ch \\[2\\] rates \\[44100\\]" $O/app.log \
+  && grep -q "SYS audio devcb removed \\[22 sink 'Plug'" $O/app.log && grep -q 'SYS audio devcb plug true unplug true' $O/app.log \
   && grep -q 'SYS audio track wrote 72000' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \

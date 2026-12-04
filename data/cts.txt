@@ -13,7 +13,7 @@ CtsMediaExtractorTestCases android.media.extractor.cts/androidx.test.runner.Andr
 CtsMediaMuxerTestCases android.media.muxer.cts/androidx.test.runner.AndroidJUnitRunner android.media.muxer.cts.MediaMuxerTest android.media.muxer.cts.NativeMuxerTest
 CtsMediaRecorderTestCases android.media.recorder.cts/androidx.test.runner.AndroidJUnitRunner android.media.recorder.cts.MediaRecorderTest android.media.recorder.cts.MediaRecorderRandomTest
 CtsMediaPlayerTestCases android.media.player.cts/androidx.test.runner.AndroidJUnitRunner android.media.player.cts.MediaPlayerTest:1500
-CtsMediaAudioTestCases android.media.audio.cts/androidx.test.runner.AndroidJUnitRunner android.media.audio.cts.VolumeShaperTest:1200 android.media.audio.cts.SpatializerTest
+CtsMediaAudioTestCases android.media.audio.cts/androidx.test.runner.AndroidJUnitRunner android.media.audio.cts.VolumeShaperTest:1200 android.media.audio.cts.SpatializerTest android.media.audio.cts.EnumDevicesTest android.media.audio.cts.AudioDeviceInfoTest
 CtsCameraTestCases android.camera.cts/androidx.test.runner.AndroidJUnitRunner android.hardware.camera2.cts.NativeCameraManagerTest android.hardware.camera2.cts.NativeCameraDeviceTest android.hardware.camera2.cts.NativeImageReaderTest android.hardware.camera2.cts.NativeStillCaptureTest android.hardware.camera2.cts.CameraManagerTest
 CtsMidiTestCases android.midi.cts/androidx.test.runner.AndroidJUnitRunner android.midi.cts.MidiEchoTest android.midi.cts.MidiProAudioTest
 CtsNativeMidiTestCases android.nativemidi.cts/androidx.test.runner.AndroidJUnitRunner android.nativemidi.cts.NativeMidiEchoTest

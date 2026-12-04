@@ -34,6 +34,8 @@ static jint as_new_id(JNIEnv *e, jclass c) { (void)e; (void)c; static int n = 1;
 static jint as_out_rate(JNIEnv *e, jclass c) { (void)e; (void)c; return 48000; }
 static jint as_out_frames(JNIEnv *e, jclass c) { (void)e; (void)c; return 960; }
 static jint as_out_latency(JNIEnv *e, jclass c) { (void)e; (void)c; return 40; }
+static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
+static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen);
 static const JNINativeMethod system_methods[] = {
     {"native_getMaxChannelCount", "()I", as_max_channels},
     {"native_getMaxSampleRate", "()I", as_max_rate},
@@ -84,11 +86,11 @@ static const JNINativeMethod system_methods[] = {
     {"setLowRamDevice", "(ZJ)I", as_ok},
     {"checkAudioFlinger", "()I", as_ok},
     {"setAudioFlingerBinder", "(Landroid/os/IBinder;)V", as_void},
-    {"listAudioPorts", "(Ljava/util/ArrayList;[I)I", as_ok},
+    {"listAudioPorts", "(Ljava/util/ArrayList;[I)I", ports_list},
     {"getSupportedDeviceTypes", "(ILandroid/util/IntArray;)I", as_ok},
     {"createAudioPatch", "([Landroid/media/AudioPatch;[Landroid/media/AudioPortConfig;[Landroid/media/AudioPortConfig;)I", as_ok},
     {"releaseAudioPatch", "(Landroid/media/AudioPatch;)I", as_ok},
-    {"listAudioPatches", "(Ljava/util/ArrayList;[I)I", as_ok},
+    {"listAudioPatches", "(Ljava/util/ArrayList;[I)I", patches_list},
     {"setAudioPortConfig", "(Landroid/media/AudioPortConfig;)I", as_ok},
     {"startAudioSource", "(Landroid/media/AudioPortConfig;Landroid/media/AudioAttributes;)I", as_ok},
     {"stopAudioSource", "(I)I", as_ok},
@@ -207,6 +209,19 @@ static jint min_buff(JNIEnv *e, jclass c, jint rate, jint channels, jint format)
     return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_min_buff_size", "(III)I"), rate, channels, format) : -1;
 }
 static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }   /* the finalizer of one whose constructor threw */
+/* audio ports (AudioManager.getDevices, AudioDeviceCallback): the sound server's devices, in libwegc_audio (audio_ports.h) */
+#define LIST_SIG "(Ljava/util/ArrayList;[I)I"
+static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
+    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPorts", LIST_SIG), list, gen) : -1;
+}
+static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
+    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPatches", LIST_SIG), list, gen) : -1;
+}
+static void ph_setup(JNIEnv *e, jobject t, jobject weak) {
+    if (load(e, "wegc_audio"))
+        (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, t), "native_setup", "(Ljava/lang/Object;)V"), weak);
+}
+static const JNINativeMethod port_handler_methods[] = { {"native_setup", "(Ljava/lang/Object;)V", ph_setup}, {"native_finalize", "()V", nop} };
 static const JNINativeMethod recorder_methods[] = { {"native_init", "()V", mr_init}, {"native_setup", SETUP_RECORDER, mr_setup} };
 static const JNINativeMethod codec_methods[] = { {"native_init", "()V", media_init} };
 static const JNINativeMethod player_methods[] = { {"native_init", "()V", player_init} };
@@ -294,6 +309,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
+    reg(e, "android/media/AudioPortEventHandler", port_handler_methods, 2);
     reg(e, "android/media/MediaRecorder", recorder_methods, sizeof recorder_methods / sizeof *recorder_methods);
     reg(e, "android/media/MediaPlayer", player_methods, 1);
     reg(e, "android/media/MediaCodecList", codec_methods, 1);

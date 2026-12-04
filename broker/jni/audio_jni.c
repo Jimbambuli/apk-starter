@@ -4,6 +4,7 @@
  * pipewire-pulse; Flatpak: --socket=pulseaudio). PipeWire takes AudioFlinger's place (mixing, resampling, devices,
  * per-stream volume). Loaded when the app first uses either (audio_sys.c), and registered by JNI_OnLoad then.
  * Not built: offload/direct/HW A/V sync, marker and periodic position callbacks, routing callbacks, effects.
+ * The audio ports and their events (audio_ports.h) on the same connection.
  */
 #include <jni.h>
 #include <errno.h>
@@ -20,6 +21,7 @@ static JavaVM *jvm;
 #include "audio_sys.h"
 #include "audio_stream.h"
 #include "audio_params.h"
+#include "audio_ports.h"
 
 static int channels_of(int mask, int index_mask) {
     return __builtin_popcount(index_mask ? index_mask : mask);
@@ -312,5 +314,9 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
+    if (ap_init(e)) {
+        reg(e, "android/media/AudioSystem", ap_system_methods, sizeof ap_system_methods / sizeof *ap_system_methods);
+        reg(e, "android/media/AudioPortEventHandler", ap_handler_methods, sizeof ap_handler_methods / sizeof *ap_handler_methods);
+    }
     return JNI_VERSION_1_6;
 }
