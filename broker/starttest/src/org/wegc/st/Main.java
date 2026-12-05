@@ -104,6 +104,8 @@ public class Main extends Activity {
             android.content.pm.PackageInstaller.SessionParams p = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             // an app that gives itself the bypass of the low target SDK block (PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK)
             if (cmd.getBooleanExtra("bypass", false)) { java.lang.reflect.Field f = p.getClass().getField("installFlags"); f.setInt(p, f.getInt(p) | 0x01000000); }
+            // an update of an app it installed, without asking the user (Android 12+)
+            if (cmd.getBooleanExtra("silent", false)) p.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             int id = pi.createSession(p);
             try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
                 String apk = cmd.getStringExtra("apk");
