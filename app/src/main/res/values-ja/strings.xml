@@ -111,4 +111,6 @@
     <string name="only_32bit">%1$s は 32 ビットアプリです。APK Starter は 64 ビットアプリのみ実行します。</string>
     <string name="install_other_apps">不明なアプリのインストール</string>
     <string name="external_source_switch_title">この提供元のアプリを許可</string>
+    <string name="untrusted_external_source_warning">"セキュリティ上の理由から、お使いのタブレットでは現在、この提供元からの不明なアプリをインストールすることはできません。これは [設定] で変更できます。"</string>
+    <string name="external_sources_settings">"設定"</string>
 </resources>

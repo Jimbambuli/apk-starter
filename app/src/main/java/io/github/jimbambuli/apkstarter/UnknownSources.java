@@ -16,6 +16,20 @@ final class UnknownSources {
         return c.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(OP, uid, pkg) == AppOpsManager.MODE_ALLOWED;
     }
 
+    /** InstallRepository.handleUnknownSources: the op noted for the source app; not decided yet: errored, as the
+     *  system's installer sets it. */
+    static boolean noteAllowed(Context c, String pkg) {
+        int uid;
+        try {
+            uid = c.getPackageManager().getPackageUid(pkg, 0);
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return false;
+        }
+        int mode = c.getSystemService(AppOpsManager.class).noteOpNoThrow(OP, uid, pkg, null, "Started package installation activity");
+        if (mode == AppOpsManager.MODE_DEFAULT) set(c, uid, pkg, false);
+        return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
     /** InstallAppsState.isPotentialAppSource: the app asks for REQUEST_INSTALL_PACKAGES or the user decided already. */
     static boolean potentialSource(Context c, PackageInfo p) {
         return requests(p) || c.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(OP, p.applicationInfo.uid,
