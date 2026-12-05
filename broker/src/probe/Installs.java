@@ -49,6 +49,9 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     static final Random RNG = new java.security.SecureRandom();
     /** installs and uninstalls one after the other (PackageManagerService mInstallLock) */
     static final Object INSTALL_LOCK = new Object();
+    /** SilentUpdatePolicy: the last update without user action of "installer/package" (uptime) */
+    static final Map<String, Long> SILENT_UPDATES = new ConcurrentHashMap<>();
+    static final long SILENT_UPDATE_THROTTLE_MS = 30_000;
     static final java.util.concurrent.ExecutorService WORK =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(() -> {
                 android.os.Looper.prepare();   // framework code on this thread (icons for desktop entries) creates Handlers
@@ -177,8 +180,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
                 sealed = committed = true; receiver = statusReceiver;
             }
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
-            // computeUserActionRequirement: an installer with INSTALL_PACKAGES installs without asking the user
-            if (!holds(android.Manifest.permission.INSTALL_PACKAGES, uid, pid) && !permissionsAccepted) {
+            if (!permissionsAccepted && userActionRequired(uid, pid)) {
                 Intent confirm = new Intent(PackageInstaller.ACTION_CONFIRM_INSTALL).setPackage(AppConfig.STARTER).putExtra(PackageInstaller.EXTRA_SESSION_ID, id);
                 confirm.setIdentifier(String.valueOf(id));   // one task for each (filterEquals)
                 Intent fillIn = new Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
@@ -189,6 +191,35 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
                 return;
             }
             WORK.execute(this::install);
+        }
+
+        /** computeUserActionRequirement and checkUserActionRequirement: an installer with INSTALL_PACKAGES installs
+         *  without asking the user; so does one that asked for no user action (USER_ACTION_NOT_REQUIRED) and holds
+         *  UPDATE_PACKAGES_WITHOUT_USER_ACTION, for an update of an app it installed (installer of record) or of itself,
+         *  when the new version targets API 34 or higher (SILENT_INSTALL_ALLOWED) and not twice within 30 s
+         *  (SilentUpdatePolicy). Everyone else: the user is asked (the PackageInstaller app checks the unknown source). */
+        boolean userActionRequired(int uid, int pid) {
+            if (holds(android.Manifest.permission.INSTALL_PACKAGES, uid, pid)) return false;
+            if (params.requireUserAction != PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                    || !holds(android.Manifest.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION, uid, pid)) return true;
+            ApkLite base = null;
+            File[] files = dir.listFiles();
+            for (File f : files == null ? new File[0] : files) {
+                ParseResult<ApkLite> r = ApkLiteParseUtils.parseApkLite(ParseTypeImpl.forDefaultParsing().reset(), f, 0);
+                if (!r.isError() && r.getResult().getSplitName() == null) { base = r.getResult(); break; }
+            }
+            if (base == null) return true;   // the install fails later with its reason
+            Pm.Pkg k = pm.byName.get(base.getPackageName());
+            boolean update = k != null && k.p != null;
+            if (!update || !(installer.equals(k.installer) || k.uid == installerUid)
+                    || base.getTargetSdkVersion() < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true;
+            String key = installer + "/" + base.getPackageName();
+            long now = android.os.SystemClock.uptimeMillis();
+            Long last = SILENT_UPDATES.get(key);
+            if (last != null && now - last <= SILENT_UPDATE_THROTTLE_MS) return true;
+            SILENT_UPDATES.put(key, now);
+            D.log("broker: session " + id + " of " + installer + ": update of " + base.getPackageName() + " without user action");
+            return false;
         }
 
         void install() {

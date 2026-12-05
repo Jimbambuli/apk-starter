@@ -125,6 +125,11 @@ SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 org.wegc.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm org.wegc.mod Mod 1.0 from org.wegc.st" 5 && $CLI --list | grep -q "^org.wegc.mod"'
 n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "... no" 'swait $L $n "ST session 3 " 20'
+# an update of an app it installed, asked without user action (USER_ACTION_NOT_REQUIRED, UPDATE_PACKAGES_WITHOUT_USER_ACTION)
+SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 org.wegc.mod" 20 && ! since $L $n | grep -q "ST session -1 " && ! since $SL $SN | grep -q "ST confirm"'
+n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
+chk "... again within 30 s: the user is asked (here: no)" 'swait $L $n "ST session 3 " 20 && since $L $n | grep -q "ST session -1 "'
 for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && cp $B/st_old.apk $WEGC_HOME/run/$d/Android/data/org.wegc.st/files/; done
 n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
 chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "org.wegc.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q org.wegc.stold'
