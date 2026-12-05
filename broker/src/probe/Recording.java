@@ -22,7 +22,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * «Debug» of an app (AppConfig "debug"): from its first process to its last one a recording in RUN/debug: a snapshot 1.5 s
+ * «Debug» of an app (AppConfig "debug"): from its first process to its last one a recording in WEGC_LOG/debug: a snapshot 1.5 s
  * after each resumed activity (its own dump as dumpsys activity top, its views as cmd window dump-visible-window-views,
  * which hold no text) with the log lines since the one before; at the end one zip of it. Layout of apk-starter-debug, whose
  * rules for personal data (sanitize.py) apply; "full" keeps everything (name ends in -FULL). The newest 5 of an app, at most
@@ -40,11 +40,11 @@ final class Recording {
 
     Recording(Pm.Pkg k, boolean full) {
         pkg = k; this.full = full;
-        log = new File(System.getenv("WEGC_RUN") + "/apps/" + k.name + ".log");
+        log = new File(System.getenv("WEGC_LOG"), k.name + ".log");
         logPos = log.length();
         dir = new File(root(), k.name + "-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date()) + (full ? "-FULL" : ""));
     }
-    static File root() { return new File(System.getenv("WEGC_RUN") + "/debug"); }
+    static File root() { return new File(System.getenv("WEGC_LOG") + "/debug"); }
 
     /** A process of the package starts. */
     static synchronized void started(Pm.Pkg k) {

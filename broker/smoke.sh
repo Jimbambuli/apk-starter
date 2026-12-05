@@ -13,7 +13,7 @@ export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(rea
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)   # native libraries of apps
 export WEGC_RUN=$O/run WEGC_REG=$O/reg HOME=$O/run LANG=C.UTF-8
 mkdir -p $WEGC_RUN $WEGC_REG/org.wegc.hello $WEGC_REG/org.wegc.prov
-[ -d $WEGC_RUN/apps ] && weg $WEGC_RUN/apps $WEGC_RUN/sock > /dev/null
+[ -d ${WEGC_RUN%/*}/apps ] && weg ${WEGC_RUN%/*}/apps $WEGC_RUN/sock > /dev/null
 cp $WEGC_B/hello.apk $WEGC_REG/org.wegc.hello/base.apk; cp $WEGC_B/prov.apk $WEGC_REG/org.wegc.prov/base.apk
 # registry: package, uid, the user's runtime-permission decisions (normal permissions follow the protection level)
 echo "org.wegc.hello 10123 android.permission.CAMERA=granted android.permission.RECORD_AUDIO=denied android.permission.FAKE_PACKAGE_SIGNATURE=granted
@@ -23,7 +23,7 @@ bash $B/box.sh broker 2> $O/broker.log &
 BP=$!
 for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
 [ -S $WEGC_RUN/sock/shell.sock ] && bash $B/box.sh am org.wegc.hello $L headless 2> $O/am.log
-AL=$WEGC_RUN/apps/org.wegc.hello.log
+AL=${WEGC_RUN%/*}/log/org.wegc.hello.log
 for i in $(seq 300); do grep -q 'HELLO onResume wall' $AL 2>/dev/null && break; sleep 0.1; done
 for i in $(seq 100); do grep -q 'HELLO service connected' $AL 2>/dev/null && break; sleep 0.1; done   # bound service of org.wegc.prov
 sleep 1   # let the app report back (activityResumed/activityIdle), the remaining broadcasts arrive

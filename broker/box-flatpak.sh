@@ -57,13 +57,13 @@ storage_in() {
 WV=com.android.webview
 case $role in
   # the broker: the registry rw (PackageInstaller), desktop entries into WEGC_DESKTOP_DATA if the launcher names it
-  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $R/broker $R/sock $R/shell $R/apps $R/media/0 /storage/emulated   # shared storage: media/0 (Services.Storage.INTERNAL)
+  broker) CP=/system/framework/services.jar:; GCP=; mkdir -p $WEGC_SYS $R/sock $R/shell $WEGC_APPS $WEGC_LOG $STORE /storage/emulated
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor
     # what every app reads, under one path (ro: the idmaps, the boot image)
-    mkdir -p $R/ro/resource-cache; [ -L $R/broker/resource-cache ] || [ ! -d $R/broker/resource-cache ] || find $R/broker/resource-cache -xdev -depth -delete
-    ln -sfn $R/ro/resource-cache $R/broker/resource-cache
-    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $R/broker/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA WEGC_NET=$R/net   # WEGC_NET: the networks for its netd client (libwegc_netd)
-    ln -sfn $WEGC_REG $R/broker/app; ln -sfn $R/broker /data; ln -sfn $STORE /storage/emulated/0; link_xdg   # the desktop's folders (box.sh)
+    mkdir -p $R/ro/resource-cache; [ -L $WEGC_SYS/resource-cache ] || [ ! -d $WEGC_SYS/resource-cache ] || find $WEGC_SYS/resource-cache -xdev -depth -delete
+    ln -sfn $R/ro/resource-cache $WEGC_SYS/resource-cache
+    mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $BI $WEGC_SYS/dalvik-cache; export WEGC_DEXOPT=$DX WEGC_DEXKEY=$KEY WEGC_ISA=$ISA WEGC_NET=$R/net   # WEGC_NET: the networks for its netd client (libwegc_netd)
+    ln -sfn $WEGC_REG $WEGC_SYS/app; ln -sfn $WEGC_SYS /data; ln -sfn $STORE /storage/emulated/0; link_xdg   # the desktop's folders (box.sh)
     args=(broker /data/app $R/sock); export LD_PRELOAD=$B/libwegcprio.so   # thread priority of its own threads (jni/prio.c)
     # system bus: Flatpak's proxy at the default path (--system-talk-name); camera: a PipeWire socket the launcher names
     [ -n "$WEGC_SYSTEM_BUS" ] && export DBUS_SYSTEM_BUS_ADDRESS=$WEGC_SYSTEM_BUS
@@ -74,9 +74,9 @@ case $role in
     if [ -z "$IN" ]; then ARGV=("$@"); mkdir -p $R/shell; storage_view full; spawn - - --no-network --sandbox-expose-path=$R/shell "${SV[@]}" ${IMG:+--sandbox-expose-path-ro=$DX/$KEY}; fi   # the shared storage, as the shell has it on Android
     mkdir -p /run/wegc; ln -sfn $DX/$KEY $BI; ln -sfn $R/shell /data; ln -sfn /data/broker.sock /run/wegc/broker.sock; storage_in full
     export WEGC_UID=2000 LD_PRELOAD=$B/libwegcuid.so; args=(am "$@");;
-  zygote) pkg=$1 uid=$2; d=$R/apps/$pkg v=$R/view/$1
+  zygote) pkg=$1 uid=$2; d=$WEGC_APPS/$pkg v=$R/view/$1
     if [ -z "$IN" ]; then ARGV=("$@")
-      mkdir -p $d/root/user/0 $d/root/user_de/0 $d/ce $d/de $R/broker/app-lib
+      mkdir -p $d/root/user/0 $d/root/user_de/0 $d/ce $d/de $WEGC_SYS/app-lib
       ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
       storage_view ${WEGC_STORAGE:-own} $pkg; fs=(--sandbox-expose-path=$d "${SV[@]}" --sandbox-expose-path-ro=$R/ro);
       [ -n "$IMG" ] && [ $DX != $R/ro/dexopt ] && fs+=(--sandbox-expose-path-ro=$DX/$KEY)   # tests
@@ -90,7 +90,7 @@ case $role in
       if [ -n "$WEGC_ALL_APKS" ]; then list=$(find . -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
       else list="$pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module com.android.providers.downloads io.github.jimbambuli.apkstarter.desktop"; fi
       for s in $(printf '%s\n' $list | sort -u); do
-        [ -d $s ] && dirs+=($s); [ -d $R/broker/app-lib/$s ] && dirs+=($R/broker/app-lib/$s); done
+        [ -d $s ] && dirs+=($s); [ -d $WEGC_SYS/app-lib/$s ] && dirs+=($WEGC_SYS/app-lib/$s); done
       stamp=$(find "${dirs[@]}" -printf '%i %s %T@ '); old=
       [ -f $v/stamp ] && IFS= read -r old < $v/stamp || true
       if [ "$stamp" != "$old" ]; then   # first start, or a package changed

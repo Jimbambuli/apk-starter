@@ -8,7 +8,7 @@ mkdir -p $RUN/xdg $RUN/home/.config $O/hooks; chmod 700 $RUN/xdg; rm -f $O/*.log
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 . $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=de_CH.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks
-mkdir -p $WEGC_HOME/run/media/0/Download; cp $APK $WEGC_HOME/run/media/0/Download/   # the shared storage in the Flatpak
+mkdir -p $WEGC_HOME/storage/Download; cp $APK $WEGC_HOME/storage/Download/   # the shared storage in the Flatpak
 PKG=${FP_PKG:-com.marktka.calculatorYou}
 mkdir -p $O/else; cp $T/broker/mod.apk $O/else/   # outside every directory the Flatpak gets
 cat > $RUN/inner.sh <<IN
@@ -17,11 +17,11 @@ KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2
 export WAYLAND_DISPLAY=wegc
 python3 -I $T/broker/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 & NP=\$!
 CLI="env FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh"
-APPS=$WEGC_HOME/run/apps ST=io.github.jimbambuli.apkstarter B=$WEGC_HOME/broker.log
-drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O \$APPS/\$p.log $O/hooks $T/own/bin/fakein \$p "\$@"; }
+APPS=$WEGC_HOME/apps APPSLOG=$WEGC_HOME/log ST=io.github.jimbambuli.apkstarter B=$WEGC_HOME/log/broker.log
+drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O \$APPSLOG/\$p.log $O/hooks $T/own/bin/fakein \$p "\$@"; }
 waitlog() { for i in \$(seq \$(( \${3:-60} * 10 ))); do grep -qaE "\$2" "\$1" 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2 in \$1"; return 1; }
 s=\$(date +%s%N); \$CLI > $O/cli-start.txt 2>&1
-waitlog \$APPS/\$ST.log 'TIME first_frame' 120; echo "starter_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" > $O/times.txt; sleep 4
+waitlog \$APPSLOG/\$ST.log 'TIME first_frame' 120; echo "starter_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" > $O/times.txt; sleep 4
 # the starter's own window bar (W2b), in its main menu (the menu button below our header): its own config
 drive \$ST shot:0-start tapxy:452,80 wait:2 "click:Fensterleiste…" wait:2 dump "click:Vom System" wait:2 "click:Schliessen" wait:1 > $O/drive0.txt 2>&1; \$CLI shell config get \$ST > $O/config-st.txt 2>&1
 drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documentsui shot:2-dateiwahl "click:Root-Verzeichnis anzeigen" wait:2 \
@@ -33,7 +33,7 @@ drive \$ST "click:com.forz.calculator.App" wait:2 shot:4b-details "scrollto:Vom 
 drive \$ST "scrollto:Mit Zurück-Knopf" "click:Mit Zurück-Knopf" wait:2 > $O/drive2c.txt 2>&1; \$CLI shell config get $PKG > $O/config.txt 2>&1
 \$CLI list > $O/list.txt 2>&1
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
-waitlog \$APPS/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
+waitlog \$APPSLOG/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
 spectacle -b -n -f -o $O/shot-5-gestartet.png > /dev/null 2>&1
 # close the app's window (Alt+F4, the desktop's way): the starter's questions below are answered in its window
 $T/own/bin/fakein key 56 1 key 62 1 sleep 50 key 62 0 key 56 0; sleep 3
@@ -46,15 +46,15 @@ FP_FORWARD=1 \$CLI --uri @@u file://$O/else/mod.apk @@ \$ST > $O/dclick.txt 2>&1
 drive \$ST shot:6-doppelklick "see:Mod installieren?" "see:Version 1.0" "click:Installieren" > $O/drive3.txt 2>&1
 waitlog \$B "installed org.wegc.mod uid" 60
 drive \$ST wait:3 shot:7-installiert "see:Mod installiert" "click:Öffnen" > $O/drive4.txt 2>&1
-waitlog \$APPS/org.wegc.mod.log "TIME first_frame" 60
+waitlog \$APPSLOG/org.wegc.mod.log "TIME first_frame" 60
 \$CLI list > $O/list2.txt 2>&1
 \$CLI stop > $O/cli-stop.txt 2>&1; kill \$KP \$NP \$DP1 \$DP2; wait
 findmnt -rn $XDG_RUNTIME_DIR/doc > /dev/null && fusermount3 -u $XDG_RUNTIME_DIR/doc
 IN
 nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
-B=$WEGC_HOME/broker.log; R=$O/summary.txt; : > $R; ok=0
+B=$WEGC_HOME/log/broker.log; R=$O/summary.txt; : > $R; ok=0
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1; fi; }
-chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/io.github.jimbambuli.apkstarter.log"
+chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/log/io.github.jimbambuli.apkstarter.log"
 chk "the starter's own window bar in its menu (W2b): default with back button, chosen: its own config" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive0.txt && grep -q 'PASS click:Vom System' $O/drive0.txt && grep -qx 'bar=system' $O/config-st.txt"
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
@@ -62,10 +62,10 @@ chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)"
 chk "window bar chosen in its details (A3: from the system, then with back button)" "grep -qx 'bar=system' $O/config-a.txt && grep -q 'PASS click:Mit Zurück-Knopf' $O/drive2c.txt && grep -qx 'bar=back' $O/config.txt"
 chk "listed by a second instance" "grep -q '^$PKG ' $O/list.txt"
 chk "ended by a second instance" "grep -q '^stopped' $O/cli-stop.txt"
-chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/run/apps/$PKG.log"
+chk "started by a second instance" "grep -q 'TIME first_frame' $WEGC_HOME/log/$PKG.log"
 X=$FLATPAK_USER_DIR/exports/share/applications/io.github.Jimbambuli.ApkStarter.desktop
 chk "APK entry: --uri with the document portal" "grep -q -- '--command=apk-starter --file-forwarding io.github.Jimbambuli.ApkStarter --uri @@u %u @@ io.github.jimbambuli.apkstarter$' $X"
 chk "double click: the starter gets the APK (VIEW, content://)" "grep -q 'act=android.intent.action.VIEW dat=content://io.github.jimbambuli.apkstarter.desktop.documents/.* typ=application/vnd.android.package-archive' $O/dclick.txt && grep -qx 'Complete' $O/dclick.txt"
 chk "... it asks first (name, version), installs it after Install" "grep -q 'PASS see:Mod installieren?' $O/drive3.txt && grep -q 'PASS see:Version 1.0' $O/drive3.txt && grep -q 'installed org.wegc.mod uid .* by io.github.jimbambuli.apkstarter' $B && grep -q '^org.wegc.mod ' $O/list2.txt"
-chk "... then Open starts the app" "grep -q 'PASS click:Öffnen' $O/drive4.txt && grep -q 'TIME first_frame' $WEGC_HOME/run/apps/org.wegc.mod.log"
+chk "... then Open starts the app" "grep -q 'PASS click:Öffnen' $O/drive4.txt && grep -q 'TIME first_frame' $WEGC_HOME/log/org.wegc.mod.log"
 cat $R $O/times.txt; [ $ok = 0 ]

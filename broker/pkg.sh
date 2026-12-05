@@ -3,7 +3,7 @@
 # desktop entries land in OUTDIR/run/home/.local/share; private D-Bus; the test notification service), in which SCRIPT
 # (bash, sourced) runs with
 #   CLI        the tree's apk-starter (it starts the broker; WEGC_HOME=OUTDIR/run/wegc)
-#   O          OUTDIR;  APPS: the broker's app logs (APPS/PACKAGE.log);  DATA: the session's XDG_DATA_HOME
+#   O          OUTDIR;  APPS: the apps' data (APPS/PACKAGE/), APPSLOG: their logs (APPSLOG/PACKAGE.log);  DATA: the session's XDG_DATA_HOME
 #   drive PACKAGE ACTION...   appdrive.py on that app's windows (OUTDIR/drive-PACKAGE.txt; returns 1 on a FAIL)
 #   waitlog FILE REGEX [S]    wait until REGEX is in FILE (default 60 s)
 #   desktop_exec PACKAGE      run the Exec line of the app's desktop entry, as the desktop's menu does
@@ -25,8 +25,8 @@ KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2
 export WAYLAND_DISPLAY=wegc
 python3 -I $T/broker/notifyd.py $O/notify.log > $O/notifyd.log 2>&1 &
 NP=\$!
-T=$T CLI=$T/broker/apk-starter O=$O APPS=$RUN/wegc/run/apps DATA=$XDG_DATA_HOME
-drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O $RUN/wegc/run/apps/\$p.log $O/hooks $(readlink -f $T/own)/bin/fakein \$p "\$@" > $O/drive-\$p.txt 2>&1; local r=\$?; cat $O/drive-\$p.txt; [ \$r = 0 ] && ! grep -q '^FAIL' $O/drive-\$p.txt; }
+T=$T CLI=$T/broker/apk-starter O=$O APPS=$RUN/wegc/apps APPSLOG=$RUN/wegc/log DATA=$XDG_DATA_HOME
+drive() { local p=\$1; shift; python3 -I $T/broker/appdrive.py $O $RUN/wegc/log/\$p.log $O/hooks $(readlink -f $T/own)/bin/fakein \$p "\$@" > $O/drive-\$p.txt 2>&1; local r=\$?; cat $O/drive-\$p.txt; [ \$r = 0 ] && ! grep -q '^FAIL' $O/drive-\$p.txt; }
 waitlog() { for i in \$(seq \$(( \${3:-60} * 10 ))); do grep -qaE "\$2" "\$1" 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2 in \$1"; return 1; }
 desktop_exec() { local e=$XDG_DATA_HOME/applications/io.github.Jimbambuli.ApkStarter.\$1.desktop; [ -f \$e ] || { echo "no desktop entry \$e"; return 1; }
   eval "\$(sed -n 's/^Exec=//p' \$e)"; }

@@ -29,13 +29,13 @@ export WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 RUN=$O/run; export WEGC_RUN=$RUN/b WEGC_REG=$RUN/reg WEGC_OUT=$O/hooks
 if [ "$WEGC_KEEP" = 1 ]; then CLEAR="$RUN/xdg $RUN/reg $WEGC_RUN/sock $WEGC_OUT"; else CLEAR="$RUN $WEGC_OUT"; fi
 for d in $CLEAR; do [ -d $d ] && weg $d > /dev/null; done
-[ "$WEGC_KEEP" = 1 ] && rm -f $WEGC_RUN/apps/*.log   # the logs of this run only (the apps' data stays)
+[ "$WEGC_KEEP" = 1 ] && rm -f ${WEGC_RUN%/*}/log/*.log   # the logs of this run only (the apps' data stays)
 mkdir -p $WEGC_RUN $WEGC_REG/$PKG $WEGC_OUT $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg
 [ -n "$WEGC_USER_DIRS" ] && cp $WEGC_USER_DIRS $RUN/home/.config/user-dirs.dirs   # the desktop's folders of a test (box.sh link_xdg)
 [ -n "$WEGC_USER_ICONS" ] && mkdir -p $RUN/home/.local/share && cp -r $WEGC_USER_ICONS $RUN/home/.local/share/icons
 rm -f $O/shot-*.png $O/drive.txt $O/*.log
 cp $APK $WEGC_REG/$PKG/base.apk
-[ -n "$WEGC_APP_CONFIG" ] && mkdir -p $WEGC_RUN/broker/system && echo "$PKG $WEGC_APP_CONFIG" > $WEGC_RUN/broker/system/app-config   # a setting of the app (AppConfig "KEY VALUE")
+[ -n "$WEGC_APP_CONFIG" ] && mkdir -p ${WEGC_RUN%/*}/broker/system && echo "$PKG $WEGC_APP_CONFIG" > ${WEGC_RUN%/*}/broker/system/app-config   # a setting of the app (AppConfig "KEY VALUE")
 echo "$PKG $UID_ $PERMS" > $WEGC_REG/packages.conf
 # WEGC_WEBVIEW=1: the WebView provider installed too (system package com.android.webview)
 if [ "$WEGC_WEBVIEW" = 1 ]; then
@@ -92,12 +92,12 @@ for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: se
 ${WEGC_BOX:-bash $WEGC_B/box.sh} am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $WEGC_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 sleep 1; [ $GK = kwin ] && spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1   # screenshot and fake input: KWin's
-[ $GK = kwin ] && [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O $WEGC_RUN/apps/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
-[ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O $WEGC_RUN/apps/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
+[ $GK = kwin ] && [ -f $WEGC_OUT/ready ] && python3 -I $WEGC_B/appdrive.py $O ${WEGC_RUN%/*}/log/$PKG.log $WEGC_OUT $WEGC_N/bin/fakein $PKG $ACTIONS > $O/drive.txt 2>&1
+[ -f $WEGC_OUT/ready ] && [ -n "$WEGC_GUI_DRIVE" ] && $WEGC_GUI_DRIVE $O ${WEGC_RUN%/*}/log/$PKG.log > $O/drive-extra.txt 2>&1   # caller's own steps (input.sh)
 touch $WEGC_OUT/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null; kill \$KP \$NP \$HP; wait
 IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
-cp $WEGC_RUN/apps/$PKG.log $O/app.log 2>/dev/null; for f in $WEGC_RUN/apps/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done
+cp ${WEGC_RUN%/*}/log/$PKG.log $O/app.log 2>/dev/null; for f in ${WEGC_RUN%/*}/log/$PKG.*.log; do [ -f $f ] && cp $f $O/isolated-${f##*/$PKG.}; done
 grep -E 'TIME first_frame|EGL window|first frame|FATAL|SIGSEGV|Exception' $O/app.log | head -12 | cut -c1-220; cat $O/drive.txt 2>/dev/null
 grep -q 'TIME first_frame' $O/app.log && { [ $GK != kwin ] || [ -s $O/shot-start.png ]; } && ! grep -q '^FAIL' $O/drive.txt 2>/dev/null

@@ -68,7 +68,7 @@ final class DesktopOpen {
     static void logs(Intent i) throws Exception {
         String pkg = i.getData().getSchemeSpecificPart();
         if (Broker.pm.byName.get(pkg) == null) return;
-        File f = new File(System.getenv("WEGC_RUN") + "/apps/" + pkg + ".log");
+        File f = new File(System.getenv("WEGC_LOG"), pkg + ".log");
         try (ParcelFileDescriptor p = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) {
             request(ITF, "OpenDirectory", "sha{sv}", new Object[] {"", p.getFd()}, new HashMap<>(), "log folder");
         }
@@ -120,8 +120,8 @@ final class DesktopOpen {
             String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(p.getType(src, u));
             if (ext != null) name += "." + ext;
         }
-        // at its path on the host: the portal finds the file by it (/data is RUN/broker)
-        File base = new File(System.getenv("WEGC_RUN") + "/broker/desktop-open");
+        // at its path on the host: the portal finds the file by it (/data is WEGC_SYS)
+        File base = new File(System.getenv("WEGC_SYS") + "/desktop-open");
         base.mkdirs();
         File[] old = base.listFiles();
         if (old != null) for (File d : old) if (System.currentTimeMillis() - d.lastModified() > 86400000L) { File[] l = d.listFiles(); if (l != null) for (File x : l) x.delete(); d.delete(); }

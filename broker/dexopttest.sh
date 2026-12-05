@@ -1,13 +1,13 @@
 # Smoke test "dexopt" (sourced by pkg.sh; dexopt.sh). Results in $O/summary.txt.
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 ok=0
-DX=$WEGC_DEXOPT P=org.wegc.split PD=$WEGC_HOME/reg/$P BL=$WEGC_HOME/broker.log L=$APPS/$P.log OAT=$WEGC_HOME/reg/$P/oat
+DX=$WEGC_DEXOPT P=org.wegc.split PD=$WEGC_HOME/reg/$P BL=$WEGC_HOME/log/broker.log L=$APPSLOG/$P.log OAT=$WEGC_HOME/reg/$P/oat
 end() { $CLI stop > /dev/null 2>&1; cp $BL $O/broker-$1.log; }
 # the broker's own mappings (its apps' are theirs: SPLIT maps)
 maps() { local p=$(grep -o 'broker pid [0-9]*' $BL | grep -o '[0-9]*'); cat /proc/$p/maps > $O/maps-$1.txt; }
 procs() { pgrep -fc "dex2oat64.*$1" || true; }
-run() { for f in $APPS/$P*.log; do [ -f $f ] && : > $f; done; $CLI start $P > $O/start-$1.txt 2>&1; waitlog $L 'SPLIT maps app' 60
-  for i in $(seq 100); do cat $APPS/$P.*.log 2>/dev/null | grep -qa 'SPLIT maps iso' && break; sleep 0.1; done; cat $APPS/$P*.log > $O/app-$1.log; }
+run() { for f in $APPSLOG/$P*.log; do [ -f $f ] && : > $f; done; $CLI start $P > $O/start-$1.txt 2>&1; waitlog $L 'SPLIT maps app' 60
+  for i in $(seq 100); do cat $APPSLOG/$P.*.log 2>/dev/null | grep -qa 'SPLIT maps iso' && break; sleep 0.1; done; cat $APPSLOG/$P*.log > $O/app-$1.log; }
 
 # 1 first start: the app runs without waiting for the image; a broker killed while it is made
 mkdir -p $PD; cp $T/broker/split.apk $PD/base.apk; cp $T/broker/split_de.apk $PD/split_config.de.apk
@@ -60,7 +60,7 @@ echo "NNP $(grep -E '^(NoNewPrivs|CapEff|Uid)' /proc/self/status | tr '\t\n' '  
 echo end; exit 1
 X
 mv $TREE2/art/bin/dex2oat64 $TREE2/art/bin/dex2oat64.real; mv $TREE2/art/bin/dex2oat64.new $TREE2/art/bin/dex2oat64; chmod +x $TREE2/art/bin/dex2oat64
-: > $WEGC_HOME/run/dexopt.log; weg $OAT > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: $P base speed not compiled" 30; sleep 1; cp $WEGC_HOME/run/dexopt.log $O/sandbox.txt
+: > $WEGC_HOME/log/dexopt.log; weg $OAT > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: $P base speed not compiled" 30; sleep 1; cp $WEGC_HOME/log/dexopt.log $O/sandbox.txt
 cp $BL $O/broker-7.log; run 7; end 7
 mv $TREE2/art/bin/dex2oat64.real $TREE2/art/bin/dex2oat64
 # 8 uninstall

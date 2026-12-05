@@ -15,7 +15,7 @@ mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_RUN=$O/run WEGC_REG=$O/reg WEGC_OUT=$O/hooks WEGC_HWUI_RENDERER=skiagl LANG=C.UTF-8
-B=$WEGC_B P=org.wegc.mediatest M=$WEGC_RUN/storage/Android/media/org.wegc.mediatest   # its own media directory (scoped storage)
+B=$WEGC_B P=org.wegc.mediatest M=${WEGC_RUN%/*}/storage/Android/media/org.wegc.mediatest   # its own media directory (scoped storage)
 mkdir -p $WEGC_REG/$P $WEGC_OUT $M $O/xdg $O/home/.config $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
 cp $B/mediatest.apk $WEGC_REG/$P/base.apk
 echo "$P 10140" > $WEGC_REG/packages.conf
@@ -54,7 +54,7 @@ export WAYLAND_DISPLAY=wegc
 bash $B/box.sh broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 bash $B/box.sh am $P 1 2> $O/am.log
-AL=$WEGC_RUN/apps/$P.log
+AL=${WEGC_RUN%/*}/log/$P.log
 for i in \$(seq 1200); do grep -q 'MEDIA avplayer shown' \$AL 2>/dev/null && break; grep -q 'MEDIA done' \$AL 2>/dev/null && break; sleep 0.1; done
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
 for i in \$(seq 3000); do grep -q 'MEDIA done' \$AL 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
@@ -63,7 +63,7 @@ kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
 kill \$KP \$REC \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout ${MEDIA_TIMEOUT:-240} dbus-run-session --config-file=$T/data/bus.conf -- bash $O/inner.sh
-cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
+cp ${WEGC_RUN%/*}/log/$P.log $O/app.log 2>/dev/null
 # remuxed / encoded files
 probe() { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read_frames -of csv=p=0 $1 2>&1 | tr '\n' ' '; }
 { echo "REF avc $REF_AVC vp9 $REF_VP9"

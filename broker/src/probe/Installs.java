@@ -582,7 +582,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     }
 
     /** Where the package's data is (box.sh zygote), its shared storage directories (AOSP: Android/data, media, obb). */
-    static File data(String pkg) { return new File(System.getenv("WEGC_RUN") + "/apps/" + pkg); }
+    static File data(String pkg) { return new File(System.getenv("WEGC_APPS"), pkg); }
     static List<File> external(String pkg) {
         List<File> l = new ArrayList<>();
         for (String d : new String[] {"data", "media", "obb"}) l.add(new File("/storage/emulated/0/Android/" + d + "/" + pkg));

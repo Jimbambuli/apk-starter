@@ -12,26 +12,26 @@ $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install.txt 2>&1
 $CLI list > $O/list.txt 2>&1
 cp $E $O/entry.desktop 2>/dev/null; cp $I $O/icon.png 2>/dev/null
 desktop_exec org.wegc.split > $O/start.txt 2>&1
-waitlog $APPS/org.wegc.split.log 'TIME first_frame' 90 > /dev/null
-waitlog $APPS/org.wegc.split.log 'SPLIT label' 10 > /dev/null
+waitlog $APPSLOG/org.wegc.split.log 'TIME first_frame' 90 > /dev/null
+waitlog $APPSLOG/org.wegc.split.log 'SPLIT label' 10 > /dev/null
 spectacle -b -n -f -o $O/shot-split.png > /dev/null 2>&1
 $CLI shell dumpsys activity top > $O/top.txt 2>&1
 $CLI shell cmd window dump-visible-window-views > $O/views.zip 2> $O/views.err
 $CLI shell input tap 10 12 > $O/input.txt 2>&1; $CLI shell input keyevent A >> $O/input.txt 2>&1
-waitlog $APPS/org.wegc.split.log 'INPUT device .*KEYCODE_A' 10 > /dev/null; cp $APPS/org.wegc.split.log $O/app-shell.log 2>/dev/null
-cp $APPS/org.wegc.split.log $O/app.log 2>/dev/null
+waitlog $APPSLOG/org.wegc.split.log 'INPUT device .*KEYCODE_A' 10 > /dev/null; cp $APPSLOG/org.wegc.split.log $O/app-shell.log 2>/dev/null
+cp $APPSLOG/org.wegc.split.log $O/app.log 2>/dev/null
 $CLI install $T/broker/web.apk > $O/web.txt 2>&1; $CLI start org.wegc.web >> $O/web.txt 2>&1
-waitlog $APPS/org.wegc.web.log 'WEB TARGET link' 30 > /dev/null
+waitlog $APPSLOG/org.wegc.web.log 'WEB TARGET link' 30 > /dev/null
 $CLI shell cmd window dump-visible-window-views > $O/views-web.zip 2> $O/views-web.err
 $CLI install $T/broker/split_m.apk $T/broker/split_de.apk > $O/install-missing.txt 2>&1; $CLI list > $O/list-missing.txt 2>&1
 $CLI uninstall org.wegc.split > $O/uninstall.txt 2>&1
 $CLI list > $O/list-after.txt 2>&1
-$CLI install $T/broker/split_o.apk $T/broker/split_de.apk > $O/install-old.txt 2>&1; : > $APPS/org.wegc.split.log; $CLI start org.wegc.split > $O/start-old.txt 2>&1
-waitlog $APPS/org.wegc.split.log 'SPLIT libs app' 30 > /dev/null; cp $APPS/org.wegc.split.log $O/app-old.log; $CLI uninstall org.wegc.split > /dev/null 2>&1
+$CLI install $T/broker/split_o.apk $T/broker/split_de.apk > $O/install-old.txt 2>&1; : > $APPSLOG/org.wegc.split.log; $CLI start org.wegc.split > $O/start-old.txt 2>&1
+waitlog $APPSLOG/org.wegc.split.log 'SPLIT libs app' 30 > /dev/null; cp $APPSLOG/org.wegc.split.log $O/app-old.log; $CLI uninstall org.wegc.split > /dev/null 2>&1
 {
 J=/system/framework
 chk "uses-library: required, optional, a library's dependencies; not the one nobody has" "grep -q 'SPLIT libs app lib lib lib lib' $O/app.log"
-chk "... in an isolated process" "cat $APPS/org.wegc.split.*.log $O/app.log | grep -q 'SPLIT libs iso lib lib lib lib'"
+chk "... in an isolated process" "cat $APPSLOG/org.wegc.split.*.log $O/app.log | grep -q 'SPLIT libs iso lib lib lib lib'"
 chk "... ApplicationInfo, PackageManager" "grep -qF 'SPLIT files [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] queried null [$J/android.test.base.jar, $J/android.test.mock.jar, $J/android.test.runner.jar, $J/org.apache.http.legacy.jar] system true used by [android.test.base, android.test.mock, android.test.runner, org.apache.http.legacy]' $O/app.log"
 chk "a required library is missing: refused, the installed one stays" "grep -q 'Failure \\[INSTALL_FAILED_MISSING_SHARED_LIBRARY.*org.wegc.none' $O/install-missing.txt && grep -q '^org.wegc.split 1.0 (1) uid 1' $O/list-missing.txt"
 chk "an app for Android 8 has org.apache.http.legacy and android.test.base" "grep -q 'SPLIT libs app lib none none lib' $O/app-old.log"
@@ -44,7 +44,7 @@ chk "started by the entry: first frame" "grep -q 'TIME first_frame' $O/app.log"
 chk "label from the language split, desktop language de-CH" "grep -q 'SPLIT label Teilungstest locale \[de_CH.*splits \[config.de\]' $O/app.log"
 chk "shell: dumpsys activity top (the app's own dump, view hierarchy)" "grep -q '^  ACTIVITY org.wegc.split/' $O/top.txt && grep -q 'View Hierarchy:' $O/top.txt"
 chk "shell: cmd window dump-visible-window-views (encoded views of its window)" "unzip -l $O/views.zip | grep -q ' org.wegc.split/' && unzip -p $O/views.zip | grep -qa DecorView"
-chk "... read on their own thread (a WebView throws on another)" "unzip -p $O/views-web.zip | grep -qa webview:contentHeight && ! grep -q 'WebView method was called on thread' $APPS/org.wegc.web.log"
+chk "... read on their own thread (a WebView throws on another)" "unzip -p $O/views-web.zip | grep -qa webview:contentHeight && ! grep -q 'WebView method was called on thread' $APPSLOG/org.wegc.web.log"
 chk "shell: input tap/keyevent reach the app's window" "grep -q 'INPUT device 0 -> 1(toplevel.*ACTION_DOWN.*x\\[0\\]=10.0, y\\[0\\]=12.0' $O/app-shell.log && grep -q 'INPUT device .*KEYCODE_A' $O/app-shell.log"
 chk "uninstalled" "grep -qx Success $O/uninstall.txt && ! grep -q '^org.wegc.split ' $O/list-after.txt"
 chk "entry, icon and data removed" "[ ! -e $E ] && [ ! -e $I ] && [ ! -e $APPS/org.wegc.split ]"

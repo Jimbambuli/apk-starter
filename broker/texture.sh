@@ -12,7 +12,7 @@ mkdir -p $O; O=$(readlink -f $O)
 export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
 export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
 export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl} LANG=C.UTF-8
-SH=$O/run/b/storage; [ -n "$WEGC_BOX" ] && SH=$O/run/b/media/0   # shared storage (in the Flatpak: media/0)
+SH=$O/run/storage   # shared storage (layout.sh)
 P=org.wegc.textest RUN=$O/run M=$SH/Android/media/org.wegc.textest FILES=$SH/Android/data/org.wegc.textest/files
 mkdir -p $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/reg/$P $M $FILES $O/hooks; chmod 700 $RUN/xdg
 cp $WEGC_B/textest.apk $RUN/reg/$P/base.apk
@@ -44,16 +44,16 @@ export WAYLAND_DISPLAY=wegc WEGC_PIPEWIRE=$RUN/xdg/pipewire-0 WEGC_PULSE=$RUN/xd
 ${WEGC_BOX:-bash $WEGC_B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $RUN/b/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 ${WEGC_BOX:-bash $WEGC_B/box.sh} am $P 1 2> $O/am.log
-for i in \$(seq 900); do grep -q 'TEX shot\|TEX FAIL canvas\|TEX done' $RUN/b/apps/$P.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 900); do grep -q 'TEX shot\|TEX FAIL canvas\|TEX done' $RUN/log/$P.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
-for i in \$(seq 1800); do grep -q 'TEX done' $RUN/b/apps/$P.log 2>/dev/null && break; grep -q 'process $P pid .* ended' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 1800); do grep -q 'TEX done' $RUN/log/$P.log 2>/dev/null && break; grep -q 'process $P pid .* ended' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 touch $O/hooks/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
 kill \$KP \$GP \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 A=$O/app.log S=$O/summary.txt ok=1; : > $S
-cp $RUN/b/apps/$P.log $A 2>/dev/null; cp $FILES/gl.mp4 $O/ 2>/dev/null
+cp $RUN/log/$P.log $A 2>/dev/null; cp $FILES/gl.mp4 $O/ 2>/dev/null
 grep -a '^TEX ' $A >> $S
 # PipeWire lets a Flatpak's own connection only look; with the camera portal: flatpak/camera.sh
 CAM="camera2 camera1"; [ -n "$WEGC_BOX" ] && CAM= && sed -i 's/^TEX FAIL camera/TEX not checked: camera/' $S
