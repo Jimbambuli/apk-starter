@@ -142,12 +142,12 @@ has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && re
 bash $B/apk-starter install $B/mod.apk
 WEGC_AM_URL=alarm,job WEGC_RUN=$D/w/run WEGC_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
 for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E; sleep 5; cp \$L $D/app1.log
-V=\$(grep -o 'broker pid [0-9]*' $D/w/broker.log | grep -o '[0-9]*'); cp $D/w/broker.log $D/broker1.log
+V=\$(grep -o 'broker pid [0-9]*' $D/w/log/broker.log | grep -o '[0-9]*'); cp $D/w/log/broker.log $D/broker1.log
 kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
 find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null | sed 's/^/left /'
 python3 -I -c "
 import struct; f='$D/w/broker/system/schedule'; b=bytearray(open(f,'rb').read()); n,=struct.unpack_from('<q',b,80); print('framework',n); struct.pack_into('<q',b,80,n+1); open(f,'wb').write(b)"
-bash $B/apk-starter boot; sleep 1; cp $D/w/broker.log $D/broker2.log
+bash $B/apk-starter boot; sleep 1; cp $D/w/log/broker.log $D/broker2.log
 has 20 'manifest $P android.intent.action.BOOT_COMPLETED' \$L; has 45 'job ran 7' \$L
 for i in \$(seq 600); do flock -n $D/w/broker.lock true && break; sleep 0.1; done
 [ -f \$E ] && echo "entry left" || echo "entry gone"
@@ -172,9 +172,9 @@ unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER WEGC_AUTOSTART
 E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop S=io.github.jimbambuli.apkstarter
 CLI="bash $B/apk-starter"
 runs() { ! flock -n $D/w/broker.lock true; }
-pid() { grep -o 'broker pid [0-9]*' $D/w/broker.log; }
+pid() { grep -o 'broker pid [0-9]*' $D/w/log/broker.log; }
 \$CLI install $B/mod.apk
-for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/broker.log && break; runs || break; sleep 0.1; done; sleep 12
+for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/log/broker.log && break; runs || break; sleep 0.1; done; sleep 12
 echo "off: runs \$(runs && echo yes || echo no) entry \$(ls \$E 2>/dev/null | wc -l)"
 \$CLI shell config put \$S background 2; echo "wrong value rc \$?"
 \$CLI shell config put org.wegc.mod background 1; echo "another package rc \$?"
