@@ -22,9 +22,11 @@ chk "switched off: revoked at the broker" "swait $B $c 'revoked android.permissi
 chk "another app and back: off" "back shot:3-off > $O/d5.txt && off $O/d5.txt"
 c=$(n $B); drive $ST "click:Kamera" wait:2 > $O/d6.txt
 chk "on again" "swait $B $c 'granted android.permission.CAMERA to $P uid' 10"
+$CLI --install $T/broker/work.apk > $O/install2.txt 2>&1   # an app with a permission of its own: the grants are restored, a decision stays
+chk "another app with its own permission installed: still on" "back shot:4-work > $O/d6b.txt && on $O/d6b.txt"
 $CLI stop > /dev/null 2>&1; sleep 1
 c=$(n $SL); $CLI > /dev/null 2>&1; for i in $(seq 100); do [ $(n $SL) -gt $c ] && grep -q first_frame $SL && break; sleep 0.2; done; sleep 3
-drive $ST "click:Start test" wait:3 "scrollto:Kamera" dump shot:4-restart > $O/d7.txt
+drive $ST "click:Start test" wait:3 "scrollto:Kamera" dump shot:5-restart > $O/d7.txt
 chk "the broker started again: on" "on $O/d7.txt"
 c=$(n $L); $CLI $P > /dev/null 2>&1
 chk "... and the app has it" "swait $L $c 'camera true' 20"
