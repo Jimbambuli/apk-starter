@@ -9,6 +9,7 @@
 #     alone (an own prefix; WEGC_MUTTER_ARGS). Without KWin no screenshot and no ACTIONs (fake input and screenshot are KWin's).
 #   env WEGC_COMPOSITOR=tablet: the stylus test compositor WEGC_TABLET_COMP (broker/tablet/comp.c); the drive writes its stylus
 #     lines into OUTDIR/run/tablet.in.
+#   env WEGC_XKB=ch,us: KWin's keyboard layouts (the first is active).
 #   env WEGC_HZ=120000: the refresh rate of the desktop's output, in mHz (a custom mode).
 #   env WEGC_OUTPUT2="1920x1080@50000 2": KWin with a second output right of the first: its mode (a custom one) and scale.
 #   env WEGC_KEEP=1: keep the broker's and the apps' data of an earlier run in OUTDIR (a restart: persisted state).
@@ -58,6 +59,8 @@ if [ "$WEGC_SYSAPPS" = 1 ]; then
 fi
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+# WEGC_XKB=ch,us: the desktop's keyboard layouts (KWin's kxkbrc; Meta+Alt+K switches to the next)
+[ -n "$WEGC_XKB" ] && mkdir -p $XDG_CONFIG_HOME && printf '[Layout]\nLayoutList=%s\nUse=true\n' "$WEGC_XKB" > $XDG_CONFIG_HOME/kxkbrc
 GK=${WEGC_COMPOSITOR:-kwin}   # the guest compositor
 ACTIONS=$(printf '%q ' "$@")   # quoted into inner.sh
 cat > $RUN/inner.sh <<IN
