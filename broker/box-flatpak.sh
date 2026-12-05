@@ -114,6 +114,9 @@ case $role in
       spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock "${fs[@]}"
     fi
     mkdir -p /run/wegc /storage/emulated; ln -sfn $DX/$KEY $BI; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/wegc/broker.sock
+    # /data and the app's data directories are symlinks here, bind mounts natively and on Android: canonical paths under
+    # them as there (StorageManager.getUuidForPath: under /data, else no volume). After store_map, which set WEGC_PATHS anew
+    export WEGC_PATHS="$WEGC_PATHS:/data=$d/root:/data/user/0/$pkg=$d/ce:/data/user_de/0/$pkg=$d/de"
     storage_in ${WEGC_STORAGE:-own}; unset PIPEWIRE_REMOTE; cd /   # the working directory / as on Android
     # sound: the app's own socket (probe.Pulse; OpenSL ES and SDL of apps: no PipeWire socket here)
     [ -n "$WEGC_APP_PULSE" ] && export PULSE_SERVER=unix:$WEGC_APP_PULSE/native SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
