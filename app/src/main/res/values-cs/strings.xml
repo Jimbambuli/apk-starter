@@ -96,6 +96,7 @@
     <string name="delete_data_text">Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou smazány. Nejprve aplikaci zavřete.</string>
     <string name="delete_data_ok">Smazat data</string>
     <string name="delete_data_failed">Data aplikace %1$s nelze smazat</string>
+    <string name="permission_failed">Oprávnění %1$s nelze změnit</string>
     <string name="preparing">Příprava…</string>
     <string name="install_q">Nainstalovat %1$s?</string>
     <string name="update_q">Aktualizovat %1$s?</string>

@@ -96,6 +96,7 @@
     <string name="delete_data_text">The app stays installed. Its settings, accounts and files are deleted. Close the app first.</string>
     <string name="delete_data_ok">Delete Data</string>
     <string name="delete_data_failed">Cannot delete the data of %1$s</string>
+    <string name="permission_failed">Cannot change the permission %1$s</string>
     <string name="preparing">Preparing…</string>
     <string name="install_q">Install %1$s?</string>
     <string name="update_q">Update %1$s?</string>

@@ -96,6 +96,7 @@
     <string name="delete_data_text">L’app resta installata. Le sue impostazioni, gli account e i file vengono eliminati. Chiudi prima l’app.</string>
     <string name="delete_data_ok">Elimina dati</string>
     <string name="delete_data_failed">Impossibile eliminare i dati di %1$s</string>
+    <string name="permission_failed">Impossibile modificare l’autorizzazione %1$s</string>
     <string name="preparing">Preparazione…</string>
     <string name="install_q">Installare %1$s?</string>
     <string name="update_q">Aggiornare %1$s?</string>

@@ -96,6 +96,7 @@
     <string name="delete_data_text">Aplikacja pozostanie zainstalowana. Jej ustawienia, konta i pliki zostaną usunięte. Najpierw zamknij aplikację.</string>
     <string name="delete_data_ok">Usuń dane</string>
     <string name="delete_data_failed">Nie można usunąć danych aplikacji %1$s</string>
+    <string name="permission_failed">Nie można zmienić uprawnienia %1$s</string>
     <string name="preparing">Przygotowywanie…</string>
     <string name="install_q">Zainstalować %1$s?</string>
     <string name="update_q">Zaktualizować %1$s?</string>

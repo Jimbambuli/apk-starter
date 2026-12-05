@@ -125,13 +125,20 @@ final class Apps {
     }
 
     /** The runtime («dangerous») permissions the app asks for, by permission group as Android's settings show them
-     *  (Location, Camera …): group label -> granted if any permission of the group is. Blocks; not on the UI thread. */
+     *  (Location, Camera …): group label -> granted if any permission of the group is. Read now from the system, not from
+     *  the list's PackageInfo (that is as when the list was loaded). Blocks; not on the UI thread. */
     record Group(List<String> permissions, boolean granted) {
     }
 
-    static Map<String, Group> permissions(Context c, PackageInfo p) {
+    static Map<String, Group> permissions(Context c, String pkg) {
         PackageManager pm = c.getPackageManager();
         Map<String, Group> out = new LinkedHashMap<>();
+        PackageInfo p;
+        try {
+            p = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+        } catch (PackageManager.NameNotFoundException e) {
+            return out;
+        }
         if (p.requestedPermissions == null) return out;
         for (int i = 0; i < p.requestedPermissions.length; i++) {
             String name = p.requestedPermissions[i];
@@ -151,16 +158,20 @@ final class Apps {
         return out;
     }
 
-    /** PackageManager.grant/revokeRuntimePermission (hidden; GRANT/REVOKE_RUNTIME_PERMISSIONS, as the system's settings). */
-    static void grant(Context c, String pkg, List<String> permissions, boolean on) {
+    /** PackageManager.grant/revokeRuntimePermission (hidden; GRANT/REVOKE_RUNTIME_PERMISSIONS, as the system's settings)
+     *  for every permission of the group. Returns false if one of them could not be changed. */
+    static boolean grant(Context c, String pkg, List<String> permissions, boolean on) {
+        boolean all = true;
         for (String p : permissions) {
             try {
                 PackageManager.class.getMethod(on ? "grantRuntimePermission" : "revokeRuntimePermission", String.class,
                         String.class, android.os.UserHandle.class).invoke(c.getPackageManager(), pkg, p, Process.myUserHandle());
-            } catch (ReflectiveOperationException e) {
+            } catch (ReflectiveOperationException | RuntimeException e) {
                 android.util.Log.e("Apps", p, e);
+                all = false;
             }
         }
+        return all;
     }
 
     private static String groupLabel(PackageManager pm, PermissionInfo pi) {

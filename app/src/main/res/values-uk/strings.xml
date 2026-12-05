@@ -96,6 +96,7 @@
     <string name="delete_data_text">Застосунок залишиться встановленим. Його налаштування, облікові записи й файли буде видалено. Спершу закрийте застосунок.</string>
     <string name="delete_data_ok">Очистити дані</string>
     <string name="delete_data_failed">Не вдалося очистити дані %1$s</string>
+    <string name="permission_failed">Не вдалося змінити дозвіл «%1$s»</string>
     <string name="preparing">Підготовка…</string>
     <string name="install_q">Встановити %1$s?</string>
     <string name="update_q">Оновити %1$s?</string>

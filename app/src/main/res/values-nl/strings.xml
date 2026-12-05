@@ -96,6 +96,7 @@
     <string name="delete_data_text">De app blijft geïnstalleerd. De instellingen, accounts en bestanden worden gewist. Sluit eerst de app.</string>
     <string name="delete_data_ok">Gegevens wissen</string>
     <string name="delete_data_failed">Kan de gegevens van %1$s niet wissen</string>
+    <string name="permission_failed">Kan de rechten voor %1$s niet wijzigen</string>
     <string name="preparing">Voorbereiden…</string>
     <string name="install_q">%1$s installeren?</string>
     <string name="update_q">%1$s bijwerken?</string>

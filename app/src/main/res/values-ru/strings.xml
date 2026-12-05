@@ -96,6 +96,7 @@
     <string name="delete_data_text">Приложение останется установленным. Его настройки, учётные записи и файлы будут удалены. Сначала закройте приложение.</string>
     <string name="delete_data_ok">Очистить данные</string>
     <string name="delete_data_failed">Не удалось очистить данные %1$s</string>
+    <string name="permission_failed">Не удалось изменить разрешение «%1$s»</string>
     <string name="preparing">Подготовка…</string>
     <string name="install_q">Установить %1$s?</string>
     <string name="update_q">Обновить %1$s?</string>
