@@ -340,6 +340,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             pm.publish(k);
             Broker.rt.load();   // runtime decisions kept over an update (runtime-permissions.txt)
             pm.saveConf();
+            Zygote.viewUpdate(pkgName);   // before PACKAGE_ADDED: launchers read its label and icon then
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode
                     + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + " by " + installer + (old != null ? " (update)" : ""));
             Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid);
@@ -558,6 +559,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         delete(new File("/data/app-lib/" + name));
         Signers.forget(name);
         delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
+        Zygote.viewUpdate(name);
         if (!keep) deleteData(k);
         DesktopEntries.removed(name);
         Bundle b = new Bundle(); b.putInt(Intent.EXTRA_UID, k.uid); b.putBoolean(Intent.EXTRA_DATA_REMOVED, !keep); b.putBoolean(Intent.EXTRA_REMOVED_FOR_ALL_USERS, true);
