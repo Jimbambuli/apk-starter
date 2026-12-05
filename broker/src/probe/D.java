@@ -56,6 +56,9 @@ public final class D {
                 if (!l.startsWith("#") && e > 0 && !own.containsKey(l.substring(0, e))) set.invoke(null, l.substring(0, e), l.substring(e + 1));
             }
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        // the product's first API level (PRODUCT_SHIPPING_API_LEVEL, Build.VERSION.DEVICE_INITIAL_SDK_INT): this release,
+        // the one the product ships with (the build's SDK, not an app's WEGC_SDK)
+        if (!bp.containsKey("ro.product.first_api_level") && bp.containsKey("ro.build.version.sdk")) set.invoke(null, "ro.product.first_api_level", bp.get("ro.build.version.sdk"));
         if (!bp.containsKey("ro.vendor.api_level")) set.invoke(null, "ro.vendor.api_level", String.valueOf(vendorApiLevel(bp)));
         for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
         deviceProperties(set, Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class));
