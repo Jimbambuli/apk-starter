@@ -16,6 +16,7 @@ public class Main extends Activity {
         Constraints c = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
         OneTimeWorkRequest r = new OneTimeWorkRequest.Builder(Hi.class).setConstraints(c).setInitialDelay(2, TimeUnit.SECONDS).build();
         WorkManager.getInstance(this).enqueue(r);
+        WorkManager.getInstance(this).enqueue(new OneTimeWorkRequest.Builder(Fg.class).build());
         System.err.println("WORK enqueued " + r.getId());
     }
 

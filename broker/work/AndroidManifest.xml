@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- merged by hand: core -->
     <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
@@ -30,7 +32,8 @@
             android:enabled="@bool/enable_system_job_service_default" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:directBootAware="false"
-            android:enabled="@bool/enable_system_foreground_service_default" android:exported="false" />
+            android:enabled="@bool/enable_system_foreground_service_default" android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <receiver android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver" android:directBootAware="false"
             android:enabled="true" android:exported="false" />
         <receiver android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver" android:directBootAware="false"

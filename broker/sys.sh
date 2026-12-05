@@ -19,7 +19,7 @@ export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8
 B=$WEGC_B P=org.wegc.systest
 mkdir -p $WEGC_RUN $WEGC_REG/$P $WEGC_REG/org.wegc.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
 cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/base.apk
-printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131" > $WEGC_REG/packages.conf
+printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131 android.permission.POST_NOTIFICATIONS=granted" > $WEGC_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
 mkdir -p $WEGC_RUN/broker/system; echo "uid 10130 android:record_audio 0" > $WEGC_RUN/broker/system/appops-modes.txt
 # before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not
@@ -68,7 +68,7 @@ PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio
 PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > $O/sles.txt 2>&1
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
 ${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
-for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
+for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && grep -qE 'WORK foreground|FATAL' $WEGC_RUN/apps/org.wegc.work.log && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in both wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
@@ -126,4 +126,4 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS links allowed true {systest.example.org=0} org.wegc.systest other not found' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
-  && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log
+  && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log && grep -q 'WORK notify ok' $O/work.log && grep -q 'WORK foreground ok' $O/work.log
