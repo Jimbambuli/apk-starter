@@ -11,12 +11,16 @@
 #include <input/KeyCharacterMap.h>
 #include <jni.h>
 
+#include <mutex>
+#include <set>
+
 using namespace android;
 
 namespace {
 JavaVM* gVm;
 jclass gInput, gInputDevice;
 jmethodID gDevices, gKey, gMotion, gKcm, gCtor, gAddRange;
+std::unique_ptr<InputReader> gReader;
 
 JNIEnv* env() {
     JNIEnv* e = nullptr;
@@ -55,17 +59,46 @@ jobject inputDevice(JNIEnv* e, const InputDeviceInfo& d) {
     return o;
 }
 
+// The desktop's own keyboards and pointers (keyboard without gamepad buttons, mouse, touchpad, touch screen, stylus):
+// the compositor has them and gives their input to the app's window with the desktop's layout (wl_keyboard keymap).
+// When the user may read every /dev/input node (group input), the reader would pass each key a second time, with
+// Generic.kcm. Game controllers, joysticks, vibrators and switches stay with the reader.
+bool desktopDevice(const InputDeviceInfo& d) {
+    const uint32_t s = d.getSources();
+    if (s & (AINPUT_SOURCE_CLASS_POINTER | AINPUT_SOURCE_CLASS_NAVIGATION | AINPUT_SOURCE_CLASS_POSITION)) return true;
+    return (s & AINPUT_SOURCE_KEYBOARD) == AINPUT_SOURCE_KEYBOARD && (s & AINPUT_SOURCE_GAMEPAD) != AINPUT_SOURCE_GAMEPAD;
+}
+
 class Bridge : public InputReaderPolicyInterface, public InputListenerInterface {
+    std::mutex mLock;
+    std::set<DeviceId> mDesktop;   // InputReaderConfiguration::disabledDevices (InputManagerService.disableInputDevice)
+    bool desktop(DeviceId id) { std::scoped_lock l(mLock); return mDesktop.count(id) != 0; }
+
 public:
-    // ---- InputReaderPolicyInterface (NativeInputManager): defaults of InputReaderConfiguration, no displays here
-    void getReaderConfiguration(InputReaderConfiguration*) override {}
+    // ---- InputReaderPolicyInterface (NativeInputManager): defaults of InputReaderConfiguration, no displays here;
+    // the desktop's keyboards and pointers disabled (EventHub closes them) and not listed
+    void getReaderConfiguration(InputReaderConfiguration* c) override { std::scoped_lock l(mLock); c->disabledDevices = mDesktop; }
     void notifyInputDevicesChanged(const std::vector<InputDeviceInfo>& devices) override {
+        std::set<DeviceId> skip;
+        for (const auto& d : devices) if (desktopDevice(d)) skip.insert(d.getId());
+        bool changed;
+        {
+            std::scoped_lock l(mLock);
+            for (const auto& d : devices)
+                if (skip.count(d.getId()) && !mDesktop.count(d.getId()))
+                    LOG(INFO) << "desktop's device, not read: id=" << d.getId() << " " << d.getDisplayName();
+            changed = skip != mDesktop;
+            mDesktop = skip;
+        }
+        if (changed && gReader) gReader->requestRefreshConfiguration(InputReaderConfiguration::Change::ENABLED_STATE);
         JNIEnv* e = env();
-        jobjectArray a = e->NewObjectArray(devices.size(), gInputDevice, nullptr);
-        for (size_t i = 0; i < devices.size(); i++) {
+        jobjectArray a = e->NewObjectArray(devices.size() - skip.size(), gInputDevice, nullptr);
+        for (size_t i = 0, n = 0; i < devices.size(); i++) {
+            if (skip.count(devices[i].getId())) continue;
             jobject o = inputDevice(e, devices[i]);
             check(e);
-            if (o) { e->SetObjectArrayElement(a, i, o); e->DeleteLocalRef(o); }
+            if (o) { e->SetObjectArrayElement(a, n, o); e->DeleteLocalRef(o); }
+            n++;
         }
         e->CallStaticVoidMethod(gInput, gDevices, a);
         check(e);
@@ -85,6 +118,7 @@ public:
     // ---- InputListenerInterface (InputDispatcher::notifyKey/notifyMotion up to the KeyEvent/MotionEvent)
     void notifyInputDevicesChanged(const NotifyInputDevicesChangedArgs&) override {}
     void notifyKey(const NotifyKeyArgs& a) override {
+        if (desktop(a.deviceId)) return;   // read before the device was disabled
         int32_t flags = a.flags, meta = a.metaState;
         if ((a.policyFlags & POLICY_FLAG_VIRTUAL) || (flags & AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY)) flags |= AKEY_EVENT_FLAG_VIRTUAL_HARD_KEY;
         if (a.policyFlags & POLICY_FLAG_FUNCTION) meta |= AMETA_FUNCTION_ON;
@@ -94,6 +128,7 @@ public:
         check(e);
     }
     void notifyMotion(const NotifyMotionArgs& a) override {
+        if (desktop(a.deviceId)) return;
         JNIEnv* e = env();
         const jsize n = a.pointerProperties.size();
         std::vector<jint> ids(n), tools(n);
@@ -127,7 +162,6 @@ public:
 };
 
 sp<Bridge> gBridge;
-std::unique_ptr<InputReader> gReader;
 
 void start(JNIEnv* e, jclass) {
     gBridge = sp<Bridge>::make();

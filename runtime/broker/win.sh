@@ -2,7 +2,7 @@
 # Smoke test "win": windows of an app on the desktop (org.wegc.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
 # start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), keys (the desktop's layout, WIN_KEYS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_DESK=0 (desk: W2b, "with Back" in the desktop's style), WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_ICONS: a directory with Breeze's icon theme for desk-kde where the machine has none (the user's own themes, gui.sh WEGC_USER_ICONS).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh WEGC_COMPOSITOR, WEGC_COMPOSITOR_ENV): first frame.
@@ -316,6 +316,25 @@ if [ "$WIN_A11Y" != 0 ]; then   # accessibility (W13): a test's UiAutomation (`a
   chk "the active window: Main's, not our header's (getRootInActiveWindow); its nodes by id down to the blocks" "grep -qE 'root=org.wegc.win children [1-9]' $R && grep -q 'child=android.widget' $R && grep -q 'walk=.*dialog' $R && ! grep -q 'walk=.*Minimize' $R"
   chk "a node by its text, its click action reaches the view" "grep -q 'found=1' $R && grep -q 'click=true' $R && grep -q 'WINT click dialog' $L"
   chk "the header's buttons described with the app's name (AppHeaderViewHolder.populateA11yStrings)" "grep -q 'header=.*Minimize Window test' $R && grep -q 'header=.*Close Window test' $R && grep -qE 'header=.*(Maximize|Restore) Window test' $R && ! grep -q 'header=.*%1' $R"
+  chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
+fi
+if [ "$WIN_KEYS" != 0 ]; then   # the desktop's keyboard layout (Swiss German, then US after Meta+Alt+K) in a text field: one character per key
+  S=keys; G=$O/gui-$S; L=$G/app.log
+  k() { for c in "$@"; do printf 'key,%s,1,sleep,20,key,%s,0,sleep,40,' $c $c; done; }
+  m() { printf 'key,%s,1,sleep,20,' $1; k $2; printf 'key,%s,0,sleep,40,' $1; }   # modifier held around one key
+  # ch: Shift+A, the keys of y and z (evdev Z, Y), space, ä (apostrophe key), AltGr+2 = @, dead ^ then e = ê
+  CH="$(m 42 30)$(k 44 21 57 40)$(m 100 3)$(k 13 18)sleep,200"
+  SW="key,125,1,sleep,20,key,56,1,sleep,20,key,37,1,sleep,20,key,37,0,sleep,20,key,56,0,sleep,20,key,125,0,sleep,300"
+  # the desktop's keyboards and pointers: the broker's reader leaves them alone (the user may read them: group input)
+  IN=""; for e in /dev/input/event*; do [ -r $e ] && IN=/dev/input && break; done
+  WEGC_INPUT=$IN WEGC_XKB=ch,us WEGC_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/hello.apk org.wegc.hello 10123 "" \
+    "click:Type here" "fake:$CH" wait:1 "fake:$SW=>wlwin: xkb layout 1" "fake:$(k 44 21)sleep,200" wait:1 > $O/gui-$S.txt 2>&1
+  chk "the desktop's layout: Swiss German keymap" "grep -q 'xkb keymap .* layout 0 \"German (Switzerland)\"' $L"
+  chk "one character per key in the layout (y z, space, ä, AltGr @, dead key ê, capital)" "grep -q 'HELLO text \"Ayz ä@ê\"' $L"
+  chk "layout switched on the desktop: the next key in US" "grep -q 'wlwin: xkb layout 1 ' $L && grep -q 'HELLO text \"Ayz ä@êzy\"' $L"
+  chk "nothing else typed" "[ \"\$(grep -o 'HELLO text .*' $L | tail -1)\" = 'HELLO text \"Ayz ä@êzy\"' ]"
+  if [ -n "$IN" ]; then chk "the desktop's keyboards are not the broker's" "grep -q \"desktop's device, not read\" $G/broker.log && ! grep -q 'input: no focused app.*KeyEvent.*source=0x101' $G/broker.log"
+  else echo "info $S the broker's reader: no readable /dev/input here, not checked" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
 SPI=${WIN_ATSPI_LAUNCHER:-}   # (env: a launcher outside the system's paths, with at-spi2-registryd next to it)
