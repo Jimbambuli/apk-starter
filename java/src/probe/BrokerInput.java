@@ -125,19 +125,28 @@ final class BrokerInput {
 
     /** registerInputDevicesChangedListener: the broker's (id, generation) pairs, the local devices in front. */
     static void register(IInputDevicesChangedListener app, java.util.function.Supplier<InputDevice[]> local) throws android.os.RemoteException {
+        appListener = app; appLocal = local;
         if (im() == null) return;
         im().registerInputDevicesChangedListener(new IInputDevicesChangedListener.Stub() {
-            @Override public void onInputDevicesChanged(int[] pairs) throws android.os.RemoteException {
-                java.util.List<InputDevice> l = new java.util.ArrayList<>();
-                for (InputDevice d : local.get()) if (d != null) l.add(d);
-                java.util.List<Integer> a = new java.util.ArrayList<>();
-                java.util.Set<Integer> seen = new java.util.HashSet<>();
-                for (InputDevice d : l) { a.add(d.getId()); a.add(d.getGeneration()); seen.add(d.getId()); }
-                for (int i = 0; i < pairs.length; i += 2) if (seen.add(pairs[i])) { a.add(pairs[i]); a.add(pairs[i + 1]); }
-                int[] r = new int[a.size()];
-                for (int i = 0; i < r.length; i++) r[i] = a.get(i);
-                app.onInputDevicesChanged(r);
-            }
+            @Override public void onInputDevicesChanged(int[] pairs) throws android.os.RemoteException { changed(pairs); }
         });
+    }
+    static IInputDevicesChangedListener appListener;
+    static java.util.function.Supplier<InputDevice[]> appLocal;
+    static int[] brokerPairs = new int[0];
+    static synchronized void changed(int[] pairs) throws android.os.RemoteException {
+        brokerPairs = pairs;
+        java.util.List<Integer> a = new java.util.ArrayList<>();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        for (InputDevice d : appLocal.get()) if (d != null) { a.add(d.getId()); a.add(d.getGeneration()); seen.add(d.getId()); }
+        for (int i = 0; i < pairs.length; i += 2) if (seen.add(pairs[i])) { a.add(pairs[i]); a.add(pairs[i + 1]); }
+        int[] r = new int[a.size()];
+        for (int i = 0; i < r.length; i++) r[i] = a.get(i);
+        appListener.onInputDevicesChanged(r);
+    }
+    /** A local device changed (the desktop's keyboard layout): the app's InputManagerGlobal sees its new generation. */
+    static void localChanged() {
+        if (appListener == null) return;
+        try { changed(brokerPairs); } catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
     }
 }
