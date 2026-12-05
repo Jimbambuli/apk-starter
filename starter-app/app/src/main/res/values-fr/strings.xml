@@ -109,4 +109,6 @@
     <string name="old_target_text">Cette application a été conçue pour une ancienne version d\'Android. Elle peut être dangereuse ou ne pas fonctionner correctement.</string>
     <string name="install_anyway">Installer quand même</string>
     <string name="only_32bit">%1$s est une application 32 bits. APK Starter n\'exécute que des applications 64 bits.</string>
+    <string name="install_other_apps">Installation d\'applis inconnues</string>
+    <string name="external_source_switch_title">Autoriser depuis cette source</string>
 </resources>

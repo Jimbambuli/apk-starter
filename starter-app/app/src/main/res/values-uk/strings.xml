@@ -109,4 +109,6 @@
     <string name="old_target_text">Цей застосунок створено для старої версії Android. Він може бути небезпечним або працювати неправильно.</string>
     <string name="install_anyway">Усе одно встановити</string>
     <string name="only_32bit">%1$s — 32-бітний застосунок. APK Starter запускає лише 64-бітні застосунки.</string>
+    <string name="install_other_apps">Встановлювати невідомі додатки</string>
+    <string name="external_source_switch_title">Дозволити з цього джерела</string>
 </resources>
