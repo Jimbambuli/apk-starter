@@ -482,7 +482,28 @@ final class WindowLayer {
         if (t == null || t.length() == 0) t = w.attrs.getTitle();
         return t == null ? "" : t.toString();
     }
-    static String appId(Wnd w) { return w.attrs.packageName != null ? w.attrs.packageName : "android"; }
+    /**
+     * The xdg_toplevel app_id: the package. In a Flatpak FLATPAK.PACKAGE (the name of the app's menu entry, DesktopEntries),
+     * the starter's own windows (and its .desktop's) and the system's the Flatpak's ID: KWin takes a sandboxed client's app_id only when it
+     * starts with the Flatpak's ID, else that ID (XdgToplevelWindow::handleAppIdChanged), and all windows were one app.
+     */
+    static String appId(Wnd w) {
+        String p = w.attrs.packageName;
+        if (FLATPAK == null) return p != null ? p : "android";
+        return p == null || p.equals(STARTER) || p.equals(STARTER + ".desktop") ? FLATPAK : FLATPAK + "." + p;
+    }
+    static final String STARTER = "io.github.jimbambuli.apkstarter";   // and its .desktop (the desktop's dialogs, DesktopOpen)
+    static final String FLATPAK = flatpakId();
+    static String flatpakId() {   // [Application] name= of /.flatpak-info (the apps run with a clean environment: no FLATPAK_ID)
+        try {
+            boolean app = false;
+            for (String l : java.nio.file.Files.readAllLines(java.nio.file.Paths.get("/.flatpak-info"))) {
+                if (l.startsWith("[")) app = l.equals("[Application]");
+                else if (app && l.startsWith("name=")) return l.substring(5).trim();
+            }
+        } catch (java.io.IOException e) { }
+        return null;
+    }
 
     static int relayout(IWindow c, LayoutParams attrs, int rw, int rh, int vis, WindowRelayoutResult out, SurfaceControl outSc) {
         Wnd w = byClient.get(c.asBinder());

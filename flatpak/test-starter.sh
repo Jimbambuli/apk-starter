@@ -35,6 +35,7 @@ drive \$ST "scrollto:Mit Zurück-Knopf" "click:Mit Zurück-Knopf" wait:2 > $O/dr
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
 waitlog \$APPSLOG/$PKG.log 'TIME first_frame' 90; echo "second_instance_start_to_first_frame_ms=\$(( (\$(date +%s%N)-s)/1000000 ))" >> $O/times.txt; sleep 2
 spectacle -b -n -f -o $O/shot-5-gestartet.png > /dev/null 2>&1
+drive $PKG classes > $O/classes.txt 2>&1   # the starter and the app: two entries in the task bar
 # close the app's window (Alt+F4, the desktop's way): the starter's questions below are answered in its window
 $T/own/bin/fakein key 56 1 key 62 1 sleep 50 key 62 0 key 56 0; sleep 3
 # a double click on an APK outside the Flatpak's directories: the entry's Exec (--uri %u, the file through the document
@@ -57,6 +58,8 @@ chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1
 chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $WEGC_HOME/log/io.github.jimbambuli.apkstarter.log"
 chk "the starter's own window bar in its menu (W2b): default with back button, chosen: its own config" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive0.txt && grep -q 'PASS click:Vom System' $O/drive0.txt && grep -qx 'bar=system' $O/config-st.txt"
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
+FID=io.github.Jimbambuli.ApkStarter
+chk "own task bar entries: the starter's window as the Flatpak, the app's as Flatpak.package (app_id, its menu entry)" "grep -qE '(CLASSES |; )$FID $FID( ;|\$)' $O/classes.txt && grep -qE '(CLASSES |; )$FID.$PKG $FID.$PKG( ;|\$)' $O/classes.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
 chk "its label and icon in the list, from its APK (an app installed while the starter runs)" "grep -q 'TextView:Taschenrechner' $O/drive2.txt && ! grep -q 'Failed to open APK ./data/app/$PKG/' $WEGC_HOME/log/io.github.jimbambuli.apkstarter.log"
 chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive2b.txt"
