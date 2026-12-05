@@ -21,6 +21,9 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.REVOKE_RUNTIME_PERMISSIONS"
         tools:ignore="ProtectedPermissions" />
+    <!-- an app's "install unknown apps" (app op REQUEST_INSTALL_PACKAGES): as the system's settings set it -->
+    <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -81,6 +84,17 @@
             <intent-filter android:priority="1">
                 <action android:name="android.intent.action.DELETE" />
                 <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </activity>
+        <!-- the system's settings page Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES for one app (package: Uri) -->
+        <activity
+            android:name=".UnknownSourcesActivity"
+            android:exported="true"
+            android:label="@string/install_other_apps">
+            <intent-filter>
+                <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="package" />
             </intent-filter>
