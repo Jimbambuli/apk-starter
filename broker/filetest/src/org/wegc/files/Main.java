@@ -46,6 +46,7 @@ public class Main extends Activity {
                 else if (c.startsWith("probe:")) probe(Uri.parse(c.substring(6)));
                 else if (c.equals("ro")) readOnly();
                 else if (c.equals("ext")) ext();
+                else if (c.equals("space")) space();
                 else if (c.equals("pick")) choose(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain"), 1);
                 else if (c.equals("create")) choose(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE, "created.txt"), 2);
                 else if (c.equals("tree")) choose(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 3);
@@ -63,6 +64,15 @@ public class Main extends Activity {
             } catch (Throwable e) { log(c + " error " + e); }
         }
         log("done " + getPackageName());
+    }
+
+    /** Free space as an app store asks before a download: the volume of a directory in its cache, its allocatable bytes;
+     *  StatFs of the data dir for comparison. */
+    void space() throws Exception {
+        android.os.storage.StorageManager sm = getSystemService(android.os.storage.StorageManager.class);
+        java.io.File d = new java.io.File(getCacheDir(), "Downloads"); d.mkdirs();
+        java.util.UUID u = sm.getUuidForPath(d);
+        log("space uuid " + u + " allocatable " + sm.getAllocatableBytes(u) + " statfs " + new android.os.StatFs(getDataDir().getPath()).getAvailableBytes());
     }
 
     static Uri lastImage, lastDownload;

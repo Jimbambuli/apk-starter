@@ -81,9 +81,16 @@ WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/pick $B/f
 mkdir -p $O/pick-logs; cp $O/pick/*.log $O/pick/run/log/*.log $O/pick-logs/ 2>/dev/null; cp $O/pick/app.log $O/pick-app.log 2>/dev/null
 WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=reopen bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" "waitlog:FILES reopen" > $O/reopen.txt 2>&1
 fi
+if part space; then
+WEGC_AM_URL=space bash $B/gui.sh $T $O/space $B/files.apk org.wegc.files 10180 "" "waitlog:FILES (space|space:.*error)" > $O/space.txt 2>&1
+fi
 chk() { if grep -qE -- "$2" $3; then echo "ok   $1: $(grep -m1 -oE -- "$2" $3 | cut -c1-160)"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 {
 L=$O/deny/app.log G=$O/grant/app.log
+# the internal volume (UUID_DEFAULT) for the app's cache; StatFs within 64 MB of df of the data dir, allocatable that less
+# the low reserve (StorageManager.getStorageLowBytes: at most 500 MB)
+chk "free space: the volume of the app's cache dir, allocatable and StatFs as df of the data dir" true <(sed -n 's/.*FILES space //p' $O/space/app.log |
+  awk -v df=$(df -B1 --output=avail $O | tail -1) '$2 == "41217664-9172-527a-b3d5-edabb50a7d69" && $6-df < 67108864 && df-$6 < 67108864 && $4 <= $6 && $4 > $6-536870912 { print "true" }')
 chk "insert a pending picture" 'FILES own image insert content://media/external_primary/images/media/[0-9]+' $L
 chk "publish it" 'FILES own image publish 1' $L
 chk "read back: name, size, folder, owner, decoded width" 'FILES own image row org.wegc.files.png [1-9][0-9]* DCIM/WegcFiles/ owner org.wegc.files width 1' $L
