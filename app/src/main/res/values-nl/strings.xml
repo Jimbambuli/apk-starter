@@ -112,4 +112,6 @@
     <string name="only_32bit">%1$s is een 32-bits app. APK Starter voert alleen 64-bits apps uit.</string>
     <string name="install_other_apps">Onbekende apps installeren</string>
     <string name="external_source_switch_title">Toestaan van deze bron</string>
+    <string name="untrusted_external_source_warning">"Uit veiligheidsoverwegingen heeft je tablet momenteel geen toestemming om onbekende apps van deze bron te installeren. Je kunt dit wijzigen via Instellingen."</string>
+    <string name="external_sources_settings">"Instellingen"</string>
 </resources>
