@@ -5,8 +5,8 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P); G=$F/../broker; PKG=org.wegc.camtest
 run() {   # run NAME ANSWER "PERMS" MODE
   local D=$O/$1 X=$O/$1/pw; [ -d $D ] && weg $D > /dev/null
-  mkdir -p $X/home/.config/wireplumber/wireplumber.conf.d $X/home/.config/pipewire/pipewire.conf.d $X/xdg $D/g/run/b/media/0/Android/data/$PKG/files; chmod 700 $X/xdg
-  echo "$4" > $D/g/run/b/media/0/Android/data/$PKG/files/mode
+  mkdir -p $X/home/.config/wireplumber/wireplumber.conf.d $X/home/.config/pipewire/pipewire.conf.d $X/xdg $D/g/run/storage/Android/data/$PKG/files; chmod 700 $X/xdg
+  echo "$4" > $D/g/run/storage/Android/data/$PKG/files/mode
   echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $X/home/.config/wireplumber/wireplumber.conf.d/90-wegc.conf
   echo 'context.spa-libs = { videotestsrc = videotestsrc/libspa-videotestsrc }

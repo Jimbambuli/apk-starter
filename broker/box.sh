@@ -1,7 +1,7 @@
 #!/bin/bash
 # One sandbox (bwrap) running host ART + unchanged framework.jar with broker.dex. Started by smoke.sh (broker, am) and
 # by the broker itself (zygote: one per app, all processes of the app are forked from it).
-#   box.sh broker            registry (rw: installs) at /data/app, shared storage $WEGC_RUN/storage at /storage/emulated/0, writes sockets into $WEGC_RUN/sock, app logs/data in $WEGC_RUN/apps
+#   box.sh broker            registry (rw: installs) at /data/app, shared storage WEGC_STORE at /storage/emulated/0, sockets into WEGC_RUN/sock, app data in WEGC_APPS, logs in WEGC_LOG (layout.sh)
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
 #   box.sh zygote PACKAGE UID   the sandbox of an app, for all its processes, and in it the app's zygote (probe.Zygote, ART -Xzygote):
 #                            own user namespace (uid/gid UID, no capabilities), own ipc and pid namespaces, own net namespace
@@ -23,12 +23,12 @@
 #   WEGC_BIO (bionic_translation), WEGC_DGT (Digitalis) and WEGC_N: app native libraries (bionic, x86_64 or arm64) through
 #   ART's native bridge (native/nbshim.c); Digitalis at its fixed paths /system/lib64, /system/bin, /system/etc/ld.config.arm64.txt
 # Inside a Flatpak (/.flatpak-info) the same roles run without bwrap: box-flatpak.sh (sourced below) puts each app into a
-#   portal sub-sandbox; the tree is at /app/wegc, run data in the app's data dir by default
+#   portal sub-sandbox; the tree is at /app/wegc, the data in the app's data dir by default
 set -e; [ -n "$WEGC_BOX_TRACE" ] && set -x   # WEGC_BOX_TRACE=1: every role traced into its log (debugging)
 role=$1; shift; IN= FP= ARGS=("$@") FDS=()
 if [ -f /.flatpak-info ]; then FP=1 W=/app/wegc
   export WEGC_A=${WEGC_A:-$W/art} WEGC_S=${WEGC_S:-$W/system} WEGC_B=${WEGC_B:-$W/broker} WEGC_J=${WEGC_J:-$W/java}
-  export WEGC_N=${WEGC_N:-$W/own} WEGC_RUN=${WEGC_RUN:-$XDG_DATA_HOME/wegc/run} WEGC_REG=${WEGC_REG:-$XDG_DATA_HOME/wegc/reg}
+  export WEGC_N=${WEGC_N:-$W/own} WEGC_HOME=${WEGC_HOME:-$XDG_DATA_HOME/wegc}
   [ -d $W/bionic ] && export WEGC_BIO=${WEGC_BIO:-$W/bionic}; [ -d $W/digitalis ] && export WEGC_DGT=${WEGC_DGT:-$W/digitalis}
   [ -n "$WEGC_WL" ] && export WAYLAND_DISPLAY=$WEGC_WL   # an app's proxies; Flatpak takes the variable from a sandbox without its Wayland socket
   # the sound socket of --socket=pulseaudio (the user's Flatpak permission)
@@ -41,6 +41,7 @@ fi
 export vk_require_etc2=${vk_require_etc2:-true} vk_require_astc=${vk_require_astc:-true}
 # ART at one path in every role and installation (a boot image, and the code compiled against it, hold the boot class path's
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
+. $WEGC_B/layout.sh; wegc_layout ${WEGC_RUN:+${WEGC_RUN%/*}} $WEGC_RUN; [ -n "$WEGC_RUN" ] || wegc_layout $WEGC_HOME   # the data directory (layout.sh)
 A=/apex/com.android.art S=$WEGC_S B=$WEGC_B R=$WEGC_RUN
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (probe.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
@@ -50,8 +51,8 @@ BCP=$(printf %s: $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastl
 FW=/system/framework/framework.jar:/system/framework/ext.jar$XCP; CP=
 ex=(); gui=(); GCP=; GLD=; DEV=(--dev /dev); PD=()
 WV=com.android.webview   # the WebView provider (system package, visible to every app)
-# The shared storage (Android's /storage/emulated/0, StorageManager "mount"): STORE, a directory of the run data (natively
-# $R/storage, in a Flatpak $R/media/0). In it the desktop's folders as 0.9.5 had them (user-dirs.dirs): Download read and
+# The shared storage (Android's /storage/emulated/0, StorageManager "mount"): STORE, the data directory's storage/
+# (WEGC_STORE, layout.sh). In it the desktop's folders as 0.9.5 had them (user-dirs.dirs): Download read and
 # written, Pictures, Music, Movies read only, as symlinks the broker makes. A sandbox shows STORE and those folders at their
 # own paths (bwrap natively, the portal in a Flatpak: neither can show a folder elsewhere there) and /storage/emulated/0
 # as a symlink to STORE; WEGC_PATHS (jni/wegcpath.c, LD_PRELOAD) makes the symlinks look like the mount points they are on
@@ -60,7 +61,7 @@ WV=com.android.webview   # the WebView provider (system package, visible to ever
 # (WEGC_STORAGE=full from the broker: MediaProvider, ExternalStorageProvider) all of it; any other app only its own
 # Android/data, Android/media and Android/obb directory (the rest through MediaStore and the file picker), in a skeleton
 # it cannot write to.
-STORE=$R/storage; [ -n "$FP" ] && STORE=$R/media/0
+STORE=$WEGC_STORE
 store_map() {   # the desktop folders STORE has (symlinks the broker made): SM_RW, SM_RO, WEGC_PATHS
   local a t; SM_RW=() SM_RO=(); WEGC_PATHS="/storage/emulated/0=$STORE"
   for a in Download Pictures Music Movies; do
@@ -197,16 +198,16 @@ fi
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
-  broker) CP=/system/framework/services.jar:; mkdir -p $R/broker/data/app $R/broker/resource-cache $R/sock $R/shell $R/apps $R/storage $DX
+  broker) CP=/system/framework/services.jar:; mkdir -p $WEGC_SYS/data/app $WEGC_SYS/resource-cache $R/sock $R/shell $WEGC_APPS $WEGC_LOG $STORE $DX
     # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
-    ex+=(--bind $R $R --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --setenv WEGC_NET $R/net --bind $WEGC_REG $WEGC_REG --bind $R/broker /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
+    ex+=(--bind $R $R --bind $WEGC_SYS $WEGC_SYS --bind $WEGC_APPS $WEGC_APPS --bind $WEGC_LOG $WEGC_LOG --bind $STORE $STORE --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --setenv WEGC_NET $R/net --bind $WEGC_REG $WEGC_REG --bind $WEGC_SYS /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
     # the shared storage with the desktop's folders (above); the apps' sandboxes are made in here: the folders too
     link_xdg; ex+=(--setenv WEGC_PATHS "$WEGC_PATHS"); for x in "${SM_RW[@]}"; do ex+=(--bind "$x" "$x"); done; for x in "${SM_RO[@]}"; do ex+=(--ro-bind "$x" "$x"); done
     # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
     # the desktop's autostart directory (probe.Autostart), likewise
     [ -d "$WEGC_AUTOSTART" ] && ex+=(--bind $WEGC_AUTOSTART $WEGC_AUTOSTART)
-    ln -sfn $BI $R/broker/dalvik-cache   # services.jar's code
+    ln -sfn $BI $WEGC_SYS/dalvik-cache   # services.jar's code
     ex+=(--ro-bind $S/apex/com.android.tethering /apex/com.android.tethering)   # the apps of the APEX (probe.Pm: NsdService's resources)
     args=(broker /data/app $R/sock)
     ex+=(--setenv LD_PRELOAD $B/libwegcprio.so)   # thread priority of its own threads (jni/prio.c)
@@ -242,17 +243,17 @@ case $role in
     ex+=(--unshare-user --uid 2000 --gid 2000 --unshare-ipc --bind $R/shell /data --symlink /data/broker.sock /run/wegc/broker.sock
         "${SV[@]}")   # the socket may come later (D.await); the shared storage, as the shell has it on Android
     args=(am "$@");;
-  zygote) pkg=$1 uid=$2; d=$R/apps/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de; storage_view ${WEGC_STORAGE:-own} $pkg
+  zygote) pkg=$1 uid=$2; d=$WEGC_APPS/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de; storage_view ${WEGC_STORAGE:-own} $pkg
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $WEGC_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/wegc/broker.sock
         "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
     # apps that see every package (the broker sets WEGC_ALL_APKS for QUERY_ALL_PACKAGES): all installed APKs read-only
     [ -n "$WEGC_ALL_APKS" ] && ex+=(--ro-bind $WEGC_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
-    [ -d $R/broker/app-lib/$pkg ] && ex+=(--ro-bind $R/broker/app-lib/$pkg /data/app-lib/$pkg)
+    [ -d $WEGC_SYS/app-lib/$pkg ] && ex+=(--ro-bind $WEGC_SYS/app-lib/$pkg /data/app-lib/$pkg)
     # idmaps of the static resource overlays (Pm.staticOverlays) and the fabricated ones (DesktopAccent: written after an app
     # may have started, so the directory is always there), as /data/resource-cache on Android
-    [ -d $R/broker/resource-cache ] && ex+=(--ro-bind $R/broker/resource-cache /data/resource-cache)
+    [ -d $WEGC_SYS/resource-cache ] && ex+=(--ro-bind $WEGC_SYS/resource-cache /data/resource-cache)
     # the AOSP system apps' APKs (file picker, storage provider, permission dialogs) are readable by every app, as
     # system APKs on Android (DocumentsUI loads a provider's label and icon from its APK)
     for s in com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module com.android.providers.downloads io.github.jimbambuli.apkstarter.desktop; do
@@ -261,7 +262,7 @@ case $role in
     # the WebView provider's APK and libraries are readable by every app, as system APKs on Android
     if [ -d $WEGC_REG/$WV ] && [ $pkg != $WV ]; then
       ex+=(--ro-bind $WEGC_REG/$WV /data/app/$WV)
-      [ -d $R/broker/app-lib/$WV ] && ex+=(--ro-bind $R/broker/app-lib/$WV /data/app-lib/$WV)
+      [ -d $WEGC_SYS/app-lib/$WV ] && ex+=(--ro-bind $WEGC_SYS/app-lib/$WV /data/app-lib/$WV)
       # Chromium's GPU thread in the app process needs EGL/GLES (Mesa) also in software draw mode
       [ "$WEGC_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind /dev/dri /dev/dri --ro-bind ${WEGC_REALSYS:-/sys} /sys)
     fi

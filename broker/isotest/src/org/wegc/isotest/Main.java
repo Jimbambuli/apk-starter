@@ -25,7 +25,7 @@ public class Main extends Activity {
             secret = new File(getFilesDir(), "secret");
             try (FileOutputStream o = new FileOutputStream(secret)) { o.write("secret".getBytes()); }
             log("app pid " + Process.myPid() + " uid " + Process.myUid() + " other apk " + new File("/data/app/org.wegc.prov/base.apk").exists()
-                + " host " + new File(System.getenv("WEGC_REG") + "/org.wegc.prov/base.apk").exists() + "," + new File(System.getenv("WEGC_RUN") + "/apps/org.wegc.prov").exists()
+                + " host " + new File(System.getenv("WEGC_REG") + "/org.wegc.prov/base.apk").exists() + "," + new File(System.getenv("WEGC_APPS") + "/org.wegc.prov").exists()
                 + "," + new File(System.getenv("WEGC_RUN") + "/sock").exists() + " packages " + java.util.Arrays.toString(new File("/data/app").list()));
         } catch (java.io.IOException e) { log("FAILED " + e); }
         // two instances of one isolated service (bindIsolatedService), then one with useAppZygote
@@ -43,7 +43,7 @@ public class Main extends Activity {
                 Bundle d = new Bundle();
                 d.putInt("app", Process.myPid()); d.putInt("uid", Process.myUid()); d.putInt("zygote", android.system.Os.getppid()); d.putInt("sibling", sibling);
                 d.putString("file", secret.getPath()); d.putString("apk", getPackageCodePath());
-                d.putString("run", System.getenv("WEGC_RUN")); d.putString("reg", System.getenv("WEGC_REG")); d.putString("home", "" + System.getenv("HOME"));
+                d.putString("run", System.getenv("WEGC_RUN")); d.putString("apps", System.getenv("WEGC_APPS")); d.putString("reg", System.getenv("WEGC_REG")); d.putString("home", "" + System.getenv("HOME"));
                 d.putString("xdg", "" + System.getenv("XDG_RUNTIME_DIR")); d.putString("wayland", "" + System.getenv("WAYLAND_DISPLAY"));
                 m.setData(d);
                 m.replyTo = new Messenger(new Handler(getMainLooper()) {

@@ -53,7 +53,7 @@ for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAY
 python3 -I $B/nmfake.py $D/nm.ctl host > $D/nmfake.log 2>&1 & NM=\$!
 for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
-L=$D/run/apps/$P.log L2=$D/run/apps/${P}2.log
+L=$D/log/$P.log L2=$D/log/${P}2.log
 start() { bash $B/box.sh broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
   for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { WEGC_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
@@ -76,7 +76,7 @@ sleep 36
 kill $BP; wait $BP
 start broker2; am none; has 10 'cmd none' $L; sleep 3
 IN
-  local L=$O/events/run/apps/$P.log L2=$O/events/run/apps/${P}2.log BL=$O/events/broker.log
+  local L=$O/events/log/$P.log L2=$O/events/log/${P}2.log BL=$O/events/broker.log
   chk "unimplemented service manager calls are answered" "[ \$(grep -c 'MOD sm .*UnsupportedOperationException' $L) -ge 4 ]"
   chk "no such service: null" "grep -q 'MOD sm none null' $L"
   chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
@@ -105,7 +105,7 @@ pgrep -af "$D/" | grep -v "inner.sh\|nmfake\|nm.ctl\|dbus\|pgrep\|kwin" | sed 's
 find $D/run/sock $D/run/zyg $D/run/pulse $D/xdg -mindepth 1 2>/dev/null | grep -v '/xdg/wegc\(.lock\)\?$\|/dbus\|/bus$\|/xdg/[^/]*kwin\|ICE' | sed 's/^/left file /'
 grep -F "$D/" /proc/self/mountinfo | sed 's/^/left mount /'
 IN
-  local BL=$O/end/broker.log L=$O/end/run/apps/$P.log
+  local BL=$O/end/broker.log L=$O/end/log/$P.log
   chk "a process without work ends" "[ \$(grep -c 'process org.wegc.mod pid .* ended' $BL) = 2 ]"
   chk "what only such a process is bound to ends" "grep -q 'process org.wegc.mod2 pid .* ended' $BL"
   chk "the zygotes end" "[ \$(grep -c 'zygote of .* ended (exit 0)' $BL) -ge 3 ]"
@@ -137,7 +137,7 @@ export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HO
 unset DISPLAY PULSE_SERVER WEGC_AUTOSTART
 kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc
-L=$D/w/run/apps/$P.log E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop
+L=$D/w/log/$P.log E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
 bash $B/apk-starter install $B/mod.apk
 WEGC_AM_URL=alarm,job WEGC_RUN=$D/w/run WEGC_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
@@ -146,7 +146,7 @@ V=\$(grep -o 'broker pid [0-9]*' $D/w/broker.log | grep -o '[0-9]*'); cp $D/w/br
 kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
 find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null | sed 's/^/left /'
 python3 -I -c "
-import struct; f='$D/w/run/broker/system/schedule'; b=bytearray(open(f,'rb').read()); n,=struct.unpack_from('<q',b,80); print('framework',n); struct.pack_into('<q',b,80,n+1); open(f,'wb').write(b)"
+import struct; f='$D/w/broker/system/schedule'; b=bytearray(open(f,'rb').read()); n,=struct.unpack_from('<q',b,80); print('framework',n); struct.pack_into('<q',b,80,n+1); open(f,'wb').write(b)"
 bash $B/apk-starter boot; sleep 1; cp $D/w/broker.log $D/broker2.log
 has 20 'manifest $P android.intent.action.BOOT_COMPLETED' \$L; has 45 'job ran 7' \$L
 for i in \$(seq 600); do flock -n $D/w/broker.lock true && break; sleep 0.1; done
@@ -154,7 +154,7 @@ for i in \$(seq 600); do flock -n $D/w/broker.lock true && break; sleep 0.1; don
 bash $B/apk-starter stop; kill \$KP; wait
 IN
   timeout 240 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
-  local L=$D/w/run/apps/$P.log
+  local L=$D/w/log/$P.log
   chk "autostart entry with the own configuration directory" "grep -q 'Exec=.*apk-starter.* boot' $D/out.txt && grep -q 'autostart entry $D/home/c/autostart' $D/broker1.log"
   chk "stop ends a broker that hangs" "grep -qE 'stop rc 0 after [5-9] s' $D/out.txt && grep -q 'does not answer, killed' $D/out.txt && ! grep -q '^left' $D/out.txt"
   chk "no BOOT_COMPLETED for a package installed since" "grep -q 'job set 1' $D/app1.log && ! grep -q 'android.intent.action.*BOOT_COMPLETED' $D/app1.log"
@@ -205,7 +205,7 @@ prio() {
 start broker
 am prio$PRIO_N; has 150 'MOD prio done' $L
 IN
-  local L=$O/prio/run/apps/$P.log BL=$O/prio/broker.log
+  local L=$O/prio/log/$P.log BL=$O/prio/broker.log
   chk "thread priority: lowering is the kernel's" "grep -q 'MOD prio lower 19' $L"
   chk "... raising succeeds (rtkit, else the nearest allowed niceness)" "grep -q 'MOD prio raise ok' $L"
   chk "... the broker asked for that thread" "grep -q 'broker: thread priority of uid 10140 pid [0-9]* tid [0-9]* to 0: -\?[0-9]* ' $BL"
@@ -222,7 +222,7 @@ start broker
 am pass; has 60 'MOD pass after (linked|linkToDeath)' $L2
 sleep 2
 IN
-  local L=$O/pass/run/apps/$P.log L2=$O/pass/run/apps/${P}2.log
+  local L=$O/pass/log/$P.log L2=$O/pass/log/${P}2.log
   chk "a binder handed on, its process ends right after: the receiver hears binderDied" "grep -q 'MOD pass during linked' $L2 && grep -q 'MOD pass during binderDied' $L2"
   chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "grep -q 'MOD pass own binderDied true' $L && grep -q 'MOD pass after alive false' $L2 && grep -q 'MOD pass after linkToDeath DeadObjectException' $L2"
 }
@@ -233,7 +233,7 @@ shell() {
 start broker
 am shell; has 60 'MOD shell forceStopPackage' $L
 IN
-  local L=$O/shell/run/apps/$P.log
+  local L=$O/shell/log/$P.log
   chk "an app asking for the shell's permissions: SecurityException" "grep -q 'MOD shell startDelegateShellPermissionIdentity SecurityException' $L"
   chk "an app force-stopping another: SecurityException" "grep -q 'MOD shell forceStopPackage SecurityException' $L"
   chk "an app injecting a key into its own window: SecurityException" "grep -q 'MOD shell injectInputEvent SecurityException' $L"
@@ -246,7 +246,7 @@ launcher() {
 start broker
 am launcher; has 60 'MOD launcher shortcuts' $L
 IN
-  local L=$O/launcher/run/apps/$P.log
+  local L=$O/launcher/log/$P.log
   chk "launcher apps: its own launcher activity, package enabled, no shortcut host" "grep -q 'MOD launcher own 1 org.wegc.mod.Main enabled true host false' $L"
   chk "... shortcuts without the host permission: SecurityException" "grep -q 'MOD launcher shortcuts SecurityException' $L"
 }
@@ -257,7 +257,7 @@ account() {
 start broker
 am account; has 60 'MOD account password' $L
 IN
-  local L=$O/account/run/apps/$P.log
+  local L=$O/account/log/$P.log
   chk "accounts: none of a type nobody authenticates, no authenticator of its own" "grep -q 'MOD account types 0 accounts 0' $L"
   chk "... the password of another app's account type: SecurityException" "grep -q 'MOD account password SecurityException' $L"
 }
@@ -268,7 +268,7 @@ usage() {
 start broker
 am usage; has 60 'MOD usage limit' $L
 IN
-  local L=$O/usage/run/apps/$P.log
+  local L=$O/usage/log/$P.log
   chk "usage observers: an app registering one: SecurityException" "grep -q 'MOD usage observer SecurityException' $L"
   chk "... and a usage limit: SecurityException" "grep -q 'MOD usage limit SecurityException' $L"
 }

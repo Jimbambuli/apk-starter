@@ -35,7 +35,7 @@ IN
 nice -n 10 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh > $O/inner.txt 2>&1
 R=$O/summary.txt; : > $R; ok=0
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1" >> $R; ok=1; fi; }
-L=$WEGC_HOME/run/apps/org.wegc.st.log ID=io.github.Jimbambuli.ApkStarter.org.wegc.st.desktop
+L=$WEGC_HOME/log/org.wegc.st.log ID=io.github.Jimbambuli.ApkStarter.org.wegc.st.desktop
 chk "--version" "grep -q '^apk-starter 0.9.9' $O/version.txt"
 chk "a file: installed and started" "grep -qx 'rc 0' $O/open.txt && grep -q 'ST create' $L"
 chk "the portal asked: name, icon" "grep -q \"^PrepareInstall Start test bytes b'.x89PNG'\" $O/portal.log"

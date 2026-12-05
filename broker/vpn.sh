@@ -20,7 +20,7 @@ if [ "$3" != in ]; then
   echo "$P 10130" > $WEGC_REG/packages.conf
   unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
   nice -n 19 timeout 120 unshare -rn dbus-run-session -- bash $0 $T $O in
-  cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null
+  cp ${WEGC_RUN%/*}/log/$P.log $O/app.log 2>/dev/null
   { grep -E '^D broker: net|UNIMPLEMENTED|Exception' $O/broker.log | grep -v Aconfig | head -30; grep -E 'SYS |FATAL|Exception|Caused by' $O/app.log | head -40
     cat $O/net.txt; } | cut -c1-300 > $O/summary.txt
   ok() { grep -q "$1" $O/app.log || { echo "FAIL $2" >> $O/summary.txt; r=1; }; }
@@ -46,6 +46,6 @@ ip route add default dev tun0 table 51820; ip rule add not fwmark 0xca6c table 5
 bash $B/box.sh broker 2> $O/broker.log & BP=$!
 for i in $(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
 bash $B/box.sh am $P 1 headless 2> $O/am.log
-for i in $(seq 300); do grep -q 'SYS done' $WEGC_RUN/apps/$P.log 2>/dev/null && break; sleep 0.1; done
+for i in $(seq 300); do grep -q 'SYS done' ${WEGC_RUN%/*}/log/$P.log 2>/dev/null && break; sleep 0.1; done
 kill $BP 2>/dev/null; wait $BP 2>/dev/null
 kill $RP $TH 2>/dev/null; wait 2>/dev/null

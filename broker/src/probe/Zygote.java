@@ -199,14 +199,21 @@ final class Zygote {
      *  anyway (box-flatpak.sh: each path the portal exposes costs a descriptor of the call, about 10 fit). */
     private static String wlDir(int uid) {
         Pm.Pkg k = FP ? Broker.pm.forUid(uid) : null;
-        return FP ? System.getenv("WEGC_RUN") + "/apps/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
+        return FP ? System.getenv("WEGC_APPS") + "/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
+    }
+    /** An app's log (broker/layout.sh: WEGC_LOG), kept under 4 MB as logcat keeps its buffers: when a process starts,
+     *  a larger one becomes NAME.log.1 and that one NAME.log.2. */
+    static File log(String name) {
+        File f = new File(System.getenv("WEGC_LOG"), name + ".log");
+        if (f.length() > 4L << 20) { new File(f + ".1").renameTo(new File(f + ".2")); f.renameTo(new File(f + ".1")); }
+        return f;
     }
     private static void start(Z z, Pm.Pkg pkg) throws java.io.IOException {
-        String run = System.getenv("WEGC_RUN"), d = dir(pkg.uid);
+        String d = dir(pkg.uid);
         new File(d + "/iso").mkdirs();
         int l = nListen(d + "/cmd.sock");
         ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "zygote", pkg.name, String.valueOf(pkg.uid));
-        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(run + "/apps/" + pkg.name + ".log")));
+        pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log(pkg.name)));
         // the app's processes reach the compositor through the broker's proxies (WlFocus), here a directory of them
         if (System.getenv("XDG_RUNTIME_DIR") != null && System.getenv("WAYLAND_DISPLAY") != null) {
             new File(wlDir(pkg.uid)).mkdirs();
@@ -355,7 +362,7 @@ final class Zygote {
             if (n != null) wd = (FP ? wlDir(z.uid) : "wegc-wl-" + z.uid) + "/" + n;
         }
         Integer pid = null;
-        try (android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(new File(System.getenv("WEGC_RUN") + "/apps/" + logName + ".log"),
+        try (android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(log(logName),
                 android.os.ParcelFileDescriptor.MODE_WRITE_ONLY | android.os.ParcelFileDescriptor.MODE_CREATE | android.os.ParcelFileDescriptor.MODE_APPEND)) {
             synchronized (z) {
                 if (s.killed) throw new java.io.IOException("not wanted any more");

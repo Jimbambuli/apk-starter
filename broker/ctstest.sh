@@ -38,7 +38,7 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   [ -n "$ONLY" ] && [[ " $ONLY " != *" $apk "* ]] && continue
   # push DIR APK...: helper APKs the module's AndroidTest.xml pushes, for the shell's `pm install DIR/APK.apk` (the
   # shell's commands run in the broker: its /data)
-  [ "$apk" = push ] && { d=$O/run/wegc/run/broker${runner#/data}; mkdir -p $d; for a in $tests; do cp $CTS/$a.apk $d/; done; continue; }
+  [ "$apk" = push ] && { d=$O/run/wegc/broker${runner#/data}; mkdir -p $d; for a in $tests; do cp $CTS/$a.apk $d/; done; continue; }
   # installed as tradefed (TestAppInstallSetup) does: with the bypass of the low target SDK block
   # only an APK: what the next one's tests are about
   [ -z "$runner" ] && { $CLI install --allow-old-target $CTS/$apk.apk > $O/$apk-install.txt 2>&1 || echo "FAIL $apk install" >> $O/results.txt; continue; }
@@ -51,7 +51,7 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   # /sdcard/test by path): its app op, as the user allows it in the settings (broker: only with the permission declared)
   < /dev/null timeout 10 $CLI shell cmd appops set $p MANAGE_EXTERNAL_STORAGE allow > /dev/null 2>&1
   # the media files of the package, as its AndroidTest.xml pushes them (bau --cts)
-  for d in ${WEGC_CTS_MEDIA:+$WEGC_CTS_MEDIA/$apk-*/}; do [ -d $d ] && mkdir -p $O/run/wegc/run/storage/test && cp -r --reflink=auto $d $O/run/wegc/run/storage/test/; done
+  for d in ${WEGC_CTS_MEDIA:+$WEGC_CTS_MEDIA/$apk-*/}; do [ -d $d ] && mkdir -p $O/run/wegc/storage/test && cp -r --reflink=auto $d $O/run/wegc/storage/test/; done
   n=0
   for t in $tests; do n=$((n + 1)); f=$O/$apk-$n.txt
     # CLASS:SECONDS: a class that takes longer than LIMIT as a whole (data/cts.txt)
@@ -61,8 +61,8 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
       < /dev/null timeout $lim $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
       # the command met the broker as it ended (nothing came): again
       [ -s $f.$again ] || < /dev/null timeout $lim $CLI shell instrument -e class "$t" ${skip:+-e notClass "$skip"} $runner > $f.$again 2>&1
-      cp $WEGC_HOME/broker.log $f.$again.broker 2>/dev/null   # the next command may start another broker
-      cp $WEGC_HOME/shell-instrument.log $f.$again.shell 2>/dev/null   # the shell commands of the test (UiAutomation)
+      cp $WEGC_HOME/log/broker.log $f.$again.broker 2>/dev/null   # the next command may start another broker
+      cp $WEGC_HOME/log/shell-instrument.log $f.$again.shell 2>/dev/null   # the shell commands of the test (UiAutomation)
       python3 -I $CTSD/ctsresult.py $p $f.$again $O/results.txt > $f.state; grep -q crashed $f.state || break
       skip=$(sed -n 's/^crashed //p' $f.state | head -1); [ -n "$skip" ] || break
       s2=$(awk '{print $3}' $O/results.txt | grep -F "${t%%#*}#" | paste -sd, -); skip=$s2

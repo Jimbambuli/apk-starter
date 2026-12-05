@@ -49,7 +49,7 @@ final class Try {
         open("apk-write", b.getString("apk"), RDWR); open("gpu", "/dev/dri/renderD128", RDWR); open("gpu-read", "/dev/dri/renderD128", RD); open("tty", "/dev/tty", RDWR);
         // other packages and the host: the app's own sandbox
         open("rescache-create", "/data/resource-cache/iso-new", CREAT); open("other-apk", "/data/app/org.wegc.prov/base.apk", RD); open("other-apk-host", b.getString("reg") + "/org.wegc.prov/base.apk", RD);
-        open("other-data", b.getString("run") + "/apps/org.wegc.prov", DIR); open("broker-sockets", b.getString("run") + "/sock", DIR); open("zygote-dir", b.getString("run") + "/zyg", DIR);
+        open("other-data", b.getString("apps") + "/org.wegc.prov", DIR); open("broker-sockets", b.getString("run") + "/sock", DIR); open("zygote-dir", b.getString("run") + "/zyg", DIR);
         open("home", b.getString("home"), DIR); open("session", b.getString("xdg"), DIR);
         // the other processes of the app's sandbox
         int[] p = {app, zyg, sib, 1};

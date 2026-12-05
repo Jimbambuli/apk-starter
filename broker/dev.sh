@@ -30,7 +30,7 @@ unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
 kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
 python3 -I $G/devfake.py $D/sysbus $2 < $D/ctl > $D/fake.log 2>&1 & FP=\$!
-exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/run/apps/org.wegc.dev.log L2=$D/run/apps/org.wegc.dev2.log
+exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/log/org.wegc.dev.log L2=$D/log/org.wegc.dev2.log
 for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=unix:path=$D/sysbus
 [ -z "$WEGC_BOX" ] && mkdir -p $D/autostart && export WEGC_AUTOSTART=$D/autostart WEGC_CLI=apk-starter
@@ -67,7 +67,7 @@ kill $BP; wait $BP; : > $BL; broker; mark $L; am "" biocan; more 15 'bio can = 7
 c enrolled 0; sleep 32; mark $L; am "" biocan,bioprompt; more 8 'bio can = 11' $L && more 8 'bio error 11' $L && echo "not enrolled"
 c reader 0; mark $L; am "" biocan; more 8 'bio can = 1$' $L && echo "reader gone"
 IN
-  local L=$O/bio/run/apps/org.wegc.dev.log L2=$O/bio/run/apps/org.wegc.dev2.log F=$O/bio/fake.log U=$O/bio/out.txt
+  local L=$O/bio/log/org.wegc.dev.log L2=$O/bio/log/org.wegc.dev2.log F=$O/bio/fake.log U=$O/bio/out.txt
   chk $L 'bio feature true manager true fingerprint true' "feature and managers"
   for x in 'strong = 0' 'weak = 0' 'credential = 11' 'both = 0' 'invalid = SecurityException'; do chk $L "bio can $x" "canAuthenticate $x"; done
   chk $L 'bio label = Use fingerprint' "strings"
@@ -121,7 +121,7 @@ mark $L; am "" nfcfg,nfcenable; more 8 'done nfcenable' $L; sleep 0.5; c tag '{"
 mark $L; c power 0; more 5 'nfc state 1' $L; c power 1; more 5 'nfc state 3' $L; sleep 0.5; c nfcstate; sleep 0.5; echo "on $(grep '^state' $F | tail -1)"
 am "" kill; am 2 kill; sleep 2; c nfcstate; sleep 0.5; echo "left $(grep '^state' $F | tail -1) $(grep -c 'nfc: no users' $BL)"
 IN
-  local L=$O/nfc/run/apps/org.wegc.dev.log L2=$O/nfc/run/apps/org.wegc.dev2.log F=$O/nfc/fake.log U=$O/nfc/out.txt
+  local L=$O/nfc/log/org.wegc.dev.log L2=$O/nfc/log/org.wegc.dev2.log F=$O/nfc/fake.log U=$O/nfc/out.txt
   chk $U 'nobody state polling False 0' "no app: nothing is loaded, no polling"
   chk $L 'nfc feature true adapter true' "feature and adapter"; chk $L 'nfc enabled = true' "enabled"; chk $L 'nfc secure = false false' "no secure NFC"
   chk $L 'manifest org.wegc.dev NDEF_DISCOVERED wegcdev://eins.x=1 null messages 1' "NDEF by the manifest"
@@ -157,7 +157,7 @@ mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' 
 am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received org.wegc.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
 c modem State 2; c modem UnlockRequired 2; sleep 0.5; mark $L; am "" telstate; more 8 'tel sim =' $L; [ -d $D/autostart ] && has 12 Exec $D/autostart/io.github.Jimbambuli.ApkStarter.desktop
 IN
-  local L=$O/tel/run/apps/org.wegc.dev.log L2=$O/tel/run/apps/org.wegc.dev2.log F=$O/tel/fake.log U=$O/tel/out.txt
+  local L=$O/tel/log/org.wegc.dev.log L2=$O/tel/log/org.wegc.dev2.log F=$O/tel/fake.log U=$O/tel/out.txt
   chk $L 'tel received org.wegc.dev pid .* parts 1 from \+41790000009 at 1796036400000 length 6 sub 1 smsc \+41794999000 text vorher' "SMS starts an app without a process"
   chk $L 'tel features true true true true false' "features"
   for x in 'sim = 5' 'icc = true' 'phonetype = 1' 'simop = 22801/Testnetz SIM/ch' 'netop = 22801/Testnetz, Schweiz/ch' 'roaming = false' 'datatype = 13' 'voicetype = 13' 'data = 0' 'service = 0 22801' 'line1 = \+41790000001' 'imei = SecurityException' \
@@ -182,7 +182,7 @@ telrole() {
 am "" telrole,telinbox,telwrite,telthreads; has 30 'done telthreads' $L; am 2 telgrab,telrole,telinbox; has 10 'done telinbox' $L2
 mark $L; am "" telsend; more 15 'answer eins' $L; mark $L; am "" telinbox; more 8 'tel inbox' $L
 IN
-  local L=$O/telrole/run/apps/org.wegc.dev.log L2=$O/telrole/run/apps/org.wegc.dev2.log
+  local L=$O/telrole/log/org.wegc.dev.log L2=$O/telrole/log/org.wegc.dev2.log
   chk $L 'tel role = true true org.wegc.dev' "the SMS role is there (a modem for SMS), no system SMS app: the app that qualifies holds it from the start (SmsRoleBehavior's fallback)"; chk $L 'tel inbox = $' "the SMS database"; chk $L 'tel write = content://sms/1' "... the default SMS app writes"; chk $L 'tel threads = 1' "conversations"
   chk $L2 'tel inbox = SecurityException' "without READ_SMS"; chk $L2 'tel grab = (InvocationTarget|NoSuchMethod)' "an app cannot take the role"; chk $L2 'tel role = true false org.wegc.dev' "... the holder stays"
   chk $L 'answer eins result -1' "sent"; chk $L 'tel inbox = 1 \+41790000002 geschrieben org.wegc.dev; $' "... not stored for the default SMS app (it stores what it sends itself)"
@@ -214,7 +214,7 @@ telnosim() {
   run telnosim mmnosim "$TEL" "" <<'IN'
 am "" telstate,telsend; has 20 'done telsend' $L; has 8 'answer eins' $L
 IN
-  local L=$O/telnosim/run/apps/org.wegc.dev.log
+  local L=$O/telnosim/log/org.wegc.dev.log
   for x in 'features true true true true false' 'sim = 1' 'icc = false' 'simop = //' 'netop = //' 'line1 = null' 'subs = $' 'default = -1 -1 -1' 'answer eins result 32'; do chk $L "tel $x" "no SIM: $x"; done
   chk $L 'tel emergency = -1:112 -1:911 -1:000' "... emergency numbers"
   no $L 'FATAL|FAILED' "no failure"; no $O/telnosim/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
@@ -224,7 +224,7 @@ telnone() {
   run telnone mmnone "$TEL" "" <<'IN'
 am "" telstate,telsend,telwatch; has 20 'done telwatch' $L; sleep 1
 IN
-  local L=$O/telnone/run/apps/org.wegc.dev.log
+  local L=$O/telnone/log/org.wegc.dev.log
   chk $L 'tel features false false false false false' "no modem: no features"; chk $L 'tel sim = 0' "... SIM unknown"
   no $O/telnone/broker.log 'phone: first user' "... nothing connected"; no $L 'FATAL|FAILED' "no failure"
 }
@@ -233,7 +233,7 @@ none() {
   run none "" "" "" <<'IN'
 am "" biocaps,nfcstate,bioprompt,biocredential; has 20 'done biocredential' $L; sleep 1
 IN
-  local L=$O/none/run/apps/org.wegc.dev.log
+  local L=$O/none/log/org.wegc.dev.log
   chk $L 'bio feature false manager true fingerprint false' "no fprintd: no feature"
   chk $L 'nfc feature false adapter false' "no neard: no NFC"
   for x in 'strong = 12' 'credential = 11' 'both = 11'; do chk $L "bio can $x" "... canAuthenticate $x"; done

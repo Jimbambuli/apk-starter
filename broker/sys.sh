@@ -21,7 +21,7 @@ mkdir -p $WEGC_RUN $WEGC_REG/$P $WEGC_REG/org.wegc.work $O/xdg $O/cfg/wireplumbe
 cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/base.apk
 printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131" > $WEGC_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
-mkdir -p $WEGC_RUN/broker/system; echo "uid 10130 android:record_audio 0" > $WEGC_RUN/broker/system/appops-modes.txt
+mkdir -p ${WEGC_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > ${WEGC_RUN%/*}/broker/system/appops-modes.txt
 # before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not
 # inner.sh's; with the caller's XDG_RUNTIME_DIR the document portal would unmount the session's and mount its own there
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
@@ -54,7 +54,7 @@ if [ "$SYS_NM" != host ]; then
 fi
 ${WEGC_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-AL=$WEGC_RUN/apps/$P.log
+AL=${WEGC_RUN%/*}/log/$P.log
 # a device plugged in and out while the app has an AudioDeviceCallback: a USB headset (as the server describes one)
 ( for i in \$(seq 600); do grep -q 'SYS audio devcb registered' \$AL 2>/dev/null && break; sleep 0.1; done
   m=\$(pactl load-module module-null-sink sink_name=plug rate=44100 channels=2 sink_properties="device.bus=usb device.form_factor=headset alsa.card=3 alsa.device=0 device.description=Plug")
@@ -68,14 +68,14 @@ PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio
 PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > $O/sles.txt 2>&1
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
 ${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
-for i in \$(seq 300); do grep -q 'WORK doWork' $WEGC_RUN/apps/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
+for i in \$(seq 300); do grep -q 'WORK doWork' ${WEGC_RUN%/*}/log/org.wegc.work.log 2>/dev/null && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in both wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
 kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
-cp $WEGC_RUN/apps/$P.log $O/app.log 2>/dev/null; cp $WEGC_RUN/apps/org.wegc.work.log $O/work.log 2>/dev/null
+cp ${WEGC_RUN%/*}/log/$P.log $O/app.log 2>/dev/null; cp ${WEGC_RUN%/*}/log/org.wegc.work.log $O/work.log 2>/dev/null
 python3 -I -c "
 import numpy as np, sys
 a = np.fromfile('$O/out.raw', dtype='<i2').astype(float)

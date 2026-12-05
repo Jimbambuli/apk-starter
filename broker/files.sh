@@ -15,7 +15,7 @@ run() {   # NAME PERMS-OF-FILES2
   printf 'XDG_%s_DIR="%s"\n' DOWNLOAD $X/Downloads PICTURES $X/Pictures MUSIC $X/Music VIDEOS $X/Videos > $X/user-dirs.dirs
   WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk org.wegc.files2 10181 $2" WEGC_AM_URL="own,ro,ext,next:org.wegc.files2,probe:@URI" \
     bash $B/gui.sh $T $O/$1 $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:25 > $O/$1.txt 2>&1
-  cat $O/$1/run/b/apps/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
+  cat $O/$1/run/log/org.wegc.files2.log >> $O/$1/app.log 2>/dev/null
 }
 part() { [ -z "$FILES_ONLY" ] || [ "$FILES_ONLY" = $1 ]; }   # FILES_ONLY=media|dl|web|other|pick: only that part (tests of the test)
 if part media; then
@@ -32,7 +32,7 @@ python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory $X/srv > $O/http.log
 for i in $(seq 50); do PORT=$(grep -om1 'port [0-9]*' $O/http.log | cut -d' ' -f2); [ -n "$PORT" ] && break; sleep 0.1; done
 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk org.wegc.files2 10181" WEGC_AM_URL="dl:http://127.0.0.1:$PORT/dl.txt,next:org.wegc.files2,dlprobe:@DL" \
   bash $B/gui.sh $T $O/dl $B/files.apk org.wegc.files 10180 "" "waitlog:FILES done org.wegc.files$" wait:10 > $O/dl.txt 2>&1
-cat $O/dl/run/b/apps/org.wegc.files2.log >> $O/dl/app.log 2>/dev/null; mkdir -p $O/dl-logs; cp $O/dl/*.log $O/dl/run/b/apps/*.log $O/dl-logs/ 2>/dev/null
+cat $O/dl/run/log/org.wegc.files2.log >> $O/dl/app.log 2>/dev/null; mkdir -p $O/dl-logs; cp $O/dl/*.log $O/dl/run/log/*.log $O/dl-logs/ 2>/dev/null
 WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/dl $B/files.apk org.wegc.files 10180 "" wait:6 app:com.android.documentsui \
   "click:Show roots" wait:2 "click:Downloads" wait:3 dump shot:downloads "dclick:wegc-dl.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/dlpick.txt 2>&1
 kill $HP
@@ -68,7 +68,7 @@ WEGC_GUI_HELPER=$H WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_EXTRA="$B/files2.apk or
   "${GO[@]}" dump "click:Save" wait:5 app:org.wegc.files "waitlog:FILES create" \
   "${GO[@]}" "click:Use this folder" wait:2 dump "click:Allow" wait:5 app:org.wegc.files "waitlog:FILES tree" \
   "${GO[@]}" "dclick:other.txt" wait:5 app:org.wegc.files "waitlog:FILES get" wait:6 > $O/other.txt 2>&1
-cat $O/other/run/b/apps/org.wegc.files2.log >> $O/other/app.log 2>/dev/null
+cat $O/other/run/log/org.wegc.files2.log >> $O/other/app.log 2>/dev/null
 unset WEGC_IMPL_CHOOSE WEGC_FAKE_CHOOSE
 fi
 if part pick; then
@@ -78,7 +78,7 @@ X=$O/pick-desktop; [ -d $X ] && weg $X > /dev/null; mkdir -p $X/Downloads; echo 
 printf 'XDG_DOWNLOAD_DIR="%s"\n' $X/Downloads > $X/user-dirs.dirs
 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=pick bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" wait:6 app:com.android.documentsui \
   "click:Show roots" wait:2 "click:Internal storage" wait:3 "dclick:Download" wait:3 dump shot:picker "dclick:note.txt" wait:5 app:org.wegc.files "waitlog:FILES pick" > $O/pick.txt 2>&1
-mkdir -p $O/pick-logs; cp $O/pick/*.log $O/pick/run/b/apps/*.log $O/pick-logs/ 2>/dev/null; cp $O/pick/app.log $O/pick-app.log 2>/dev/null
+mkdir -p $O/pick-logs; cp $O/pick/*.log $O/pick/run/log/*.log $O/pick-logs/ 2>/dev/null; cp $O/pick/app.log $O/pick-app.log 2>/dev/null
 WEGC_KEEP=1 WEGC_USER_DIRS=$X/user-dirs.dirs WEGC_AM_URL=reopen bash $B/gui.sh $T $O/pick $B/files.apk org.wegc.files 10180 "" "waitlog:FILES reopen" > $O/reopen.txt 2>&1
 fi
 chk() { if grep -qE -- "$2" $3; then echo "ok   $1: $(grep -m1 -oE -- "$2" $3 | cut -c1-160)"; else echo "FAIL $1   ($2)"; ok=1; fi; }

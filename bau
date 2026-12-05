@@ -184,7 +184,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
       "click:Ask permissions=>PT request" wait:4 app:com.android.permissioncontroller "click:While using the app" wait:2 \
       "click:Don’t allow" wait:2 "click:Allow" app:org.wegc.permtest "waitlog:PT result 7 CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" \
       "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch org.wegc.permtest.Main" > $O.txt 2>&1 \
-      && grep -q "child of the task's window of another process" $O/run/b/apps/com.android.permissioncontroller.log \
+      && grep -q "child of the task's window of another process" $O/run/log/com.android.permissioncontroller.log \
       && env $P WEGC_KEEP=1 bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk org.wegc.permtest 10210 "" \
       "waitlog:PT check CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" >> $O.txt 2>&1
   then echo "perm     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "perm     FAILED ($O.txt)"; cat $O.txt; exit 1; fi

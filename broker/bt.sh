@@ -27,7 +27,7 @@ unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
 kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
 for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
 python3 -I $G/btfake.py $D/sysbus < $D/ctl > $D/fake.log 2>&1 & FP=\$!
-exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/run/apps/org.wegc.bt.log L2=$D/run/apps/org.wegc.bt2.log L3=$D/run/apps/org.wegc.bt3.log
+exec 7> $D/ctl; F=$D/fake.log BL=$D/broker.log L=$D/log/org.wegc.bt.log L2=$D/log/org.wegc.bt2.log L3=$D/log/org.wegc.bt3.log
 for i in \$(seq 50); do grep -q '^bus ' \$F && break; sleep 0.1; done
 export WEGC_SYSTEM_BUS=unix:path=$D/sysbus
 broker() { ${WEGC_BOX:-bash $B/box.sh} broker 2> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
@@ -58,7 +58,7 @@ c link $LE false; has 5 'server state C0.* 0' \$L
 c link $CL true; has 8 'recv CONNECTION_STATE_CHANGED a2dp .* 0 2' \$L; am "" state; sleep 2; c link $CL false; has 8 'recv CONNECTION_STATE_CHANGED a2dp .* 2 0' \$L
 c $AD Alias "'Neu'"; has 5 'recv LOCAL_NAME' \$L; c $AD Discoverable true; has 5 'recv SCAN_MODE' \$L
 IN
-  local L=$O/main/run/apps/org.wegc.bt.log F=$O/main/fake.log U=$O/main/out.txt
+  local L=$O/main/log/org.wegc.bt.log F=$O/main/fake.log U=$O/main/out.txt
   chk $L 'BT features true true adapter true' "features, adapter"
   chk $L 'BT state 12 enabled true' "state on"
   chk $L 'BT permission BLUETOOTH_SCAN granted true neverForLocation true' "neverForLocation in PackageInfo"
@@ -127,7 +127,7 @@ am "" state,perm; has 20 'done perm' \$L; st none
 am 2 recv,scan,disc,3000,scanstop,state; has 20 'done state' \$L2
 am 3 state,recv,scan,disc,4000,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,scanstop,scan,200,legacy; has 20 'recv FOUND' \$L3; has 15 'done legacy' \$L3
 IN
-  local D=$O/rights; local L=$D/run/apps/org.wegc.bt.log
+  local D=$O/rights; local L=$D/log/org.wegc.bt.log
   for x in getName bonded startDiscovery isDiscovering scan gatt bond server; do chk $L "BT try $x = SecurityException" "without permission: $x"; done
   chk $L 'BT try listen = (IOException|SecurityException)' "without permission: listen"
   chk $L 'BT try socket = SecurityException' "without permission: socket"
@@ -136,11 +136,11 @@ IN
   chk $L 'BT try socket 3 = ErrnoException .*EAFNOSUPPORT' "... (RFCOMM)"
   chk $L 'BT state 12' "the state needs none"
   chk $D/out.txt 'none state discovery 0 notify 0 adverts 0 profiles 0' "nothing reached BlueZ"
-  L=$D/run/apps/org.wegc.bt2.log
+  L=$D/log/org.wegc.bt2.log
   chk $L 'BT startDiscovery false' "API 31+ without neverForLocation: no discovery without the location"
   no $L 'BT (scan C0|recv FOUND)' "... and no scan results"
   chk $L 'BT permission BLUETOOTH_SCAN granted true neverForLocation false' "not neverForLocation"
-  L=$D/run/apps/org.wegc.bt3.log
+  L=$D/log/org.wegc.bt3.log
   chk $L 'BT permission BLUETOOTH_CONNECT granted true' "targetSdk 30: BLUETOOTH gives BLUETOOTH_CONNECT"
   chk $L 'BT startDiscovery true' "targetSdk 30 with location: discovery"
   chk $L 'BT scan C0:00:00:00:00:01' "... scan results"
@@ -158,7 +158,7 @@ am 2 kill; has 8 'process org.wegc.bt2 pid .* ended' \$BL; sleep 1; st gone; has
 am "" adv,server,scanpi,srv; has 10 'srv listening' \$L; has 10 'server added' \$L; st all; has 8 'pending scan' \$L; am "" kill; sleep 2; st killed
 am "" pistop,kill; sleep 2; st end
 IN
-  local D=$O/two; local L=$D/run/apps/org.wegc.bt.log L2=$D/run/apps/org.wegc.bt2.log U=$O/two/out.txt
+  local D=$O/two; local L=$D/log/org.wegc.bt.log L2=$D/log/org.wegc.bt2.log U=$O/two/out.txt
   chk $U 'both state discovery 1 notify 1 .*01' "two apps share discovery, link and subscription"
   chk $L 'BT notify 00002a37' "the first gets notifications"
   chk $L2 'BT notify 00002a37' "the second gets notifications"
@@ -184,7 +184,7 @@ kill \$BP; wait \$BP; kill \$FP; wait \$FP; BL=$O/fail/broker2.log; exec 7>&-
 dbus-daemon --session --nofork --address=unix:path=$O/fail/empty & EP=\$!; sleep 0.5; export WEGC_SYSTEM_BUS=unix:path=$O/fail/empty; broker
 L0=\$(wc -l < \$L); am "" state; has 15 'adapter false' \$L; tail -n +\$L0 \$L | grep 'BT features' | sed 's/^/none /'; kill \$EP
 IN
-  local D=$O/fail; local L=$D/run/apps/org.wegc.bt.log U=$O/fail/out.txt
+  local D=$O/fail; local L=$D/log/org.wegc.bt.log U=$O/fail/out.txt
   chk $L 'BT kept state 22 0' "BlueZ ends: GATT disconnected"
   chk $L 'BT recv STATE_CHANGED 13 10' "... STATE_OFF"
   chk $L 'BT state 10 enabled false' "... the adapter is off"

@@ -3,7 +3,7 @@
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi >> $O/summary.txt; }
 rm -f $O/summary.txt
-P=org.wegc.st S=io.github.jimbambuli.apkstarter B=$T/broker BL=$WEGC_HOME/broker.log L=$APPS/org.wegc.st.log SL=$APPS/io.github.jimbambuli.apkstarter.log
+P=org.wegc.st S=io.github.jimbambuli.apkstarter B=$T/broker BL=$WEGC_HOME/log/broker.log L=$APPSLOG/org.wegc.st.log SL=$APPSLOG/io.github.jimbambuli.apkstarter.log
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.desktop
 python3 -I $B/portalfake.py $O/no > $O/portal.log 2>&1 & PP=$!
 rc() { "$@" > $O/last.txt 2>&1 < /dev/null; echo $?; }
@@ -27,7 +27,7 @@ chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.
 ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
 chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "app org.wegc.stold targets deprecated sdk version" $BL && ! $CLI list | grep -q org.wegc.stold'
 chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q org.wegc.stold'
-chk "... yes: installed and started" 'ask y; grep -q "installed org.wegc.stold uid .* by com.android.shell" $BL && swait $APPS/org.wegc.stold.log 0 "ST create" 20'
+chk "... yes: installed and started" 'ask y; grep -q "installed org.wegc.stold uid .* by com.android.shell" $BL && swait $APPSLOG/org.wegc.stold.log 0 "ST create" 20'
 $CLI uninstall org.wegc.stold > /dev/null 2>&1
 chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q org.wegc.stold'
 $CLI uninstall org.wegc.stold > /dev/null 2>&1
@@ -84,13 +84,13 @@ starter --es cmd menu --es on 1; chk "menu entry made" 'swait $SL $SN "ST menu t
 $CLI $P -- --es cmd kill > /dev/null; sleep 2; $CLI $P > /dev/null; sleep 3
 SN=$(new $SL); $CLI $P -- --es cmd exit > /dev/null
 chk "APP_ENDED: exit code" 'swait $SL $SN "ST ended org.wegc.st code 3 signal -1 logs true" 15'
-starter --es cmd logs; chk "open_logs: its folder on the desktop" 'for i in $(seq 50); do grep -q "OpenDirectory .*/apps/org.wegc.st.log same=True" $O/portal.log && break; sleep 0.1; done; grep -q "OpenDirectory .*/apps/org.wegc.st.log same=True" $O/portal.log'
+starter --es cmd logs; chk "open_logs: its folder on the desktop" 'for i in $(seq 50); do grep -q "OpenDirectory .*/log/org.wegc.st.log same=True" $O/portal.log && break; sleep 0.1; done; grep -q "OpenDirectory .*/log/org.wegc.st.log same=True" $O/portal.log'
 $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd kill > /dev/null
 chk "APP_ENDED: signal" 'swait $SL $SN "ST ended org.wegc.st code 137 signal 9" 15'
 $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd crash > /dev/null
 chk "APP_ENDED: exception" 'swait $SL $SN "ST ended org.wegc.st code 10 signal -1" 15'
-for i in $(seq 100); do ls $WEGC_HOME/run/debug/*.zip > /dev/null 2>&1 && break; sleep 0.1; done
-for Z in $(ls $WEGC_HOME/run/debug/$P-*.zip 2> /dev/null); do unzip -l $Z | grep -q Main/activity && break; done
+for i in $(seq 100); do ls $WEGC_HOME/log/debug/*.zip > /dev/null 2>&1 && break; sleep 0.1; done
+for Z in $(ls $WEGC_HOME/log/debug/$P-*.zip 2> /dev/null); do unzip -l $Z | grep -q Main/activity && break; done
 chk "debug: a recording of the start" '[ -n "$Z" ] && unzip -l $Z | grep -q manifest.json && unzip -l $Z | grep -qE "0[0-9]-Main/(activity.txt|views.zip)" && unzip -p $Z "*/log*.txt" | grep -q "ST intent" && unzip -p $Z "*Main/activity.txt" | grep -q "View Hierarchy"'
 chk "debug: personal data removed" '! unzip -p $Z "*/log*.txt" "*/activity.txt" | grep -qF "$HOME/" && unzip -p $Z "*/CONTENTS.txt" | grep -q Removed'
 chk "debug: listed" '$CLI debug $P | grep -q "$(basename "$Z")"'
@@ -119,13 +119,13 @@ chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
 # (the APK in its own directory of the shared storage: scoped storage shows it no file of others by path)
-for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && mkdir -p $WEGC_HOME/run/$d/Android/data/org.wegc.st/files && cp $B/mod.apk $WEGC_HOME/run/$d/Android/data/org.wegc.st/files/; done
+D=$WEGC_HOME/storage/Android/data/org.wegc.st/files; mkdir -p $D && cp $B/mod.apk $D/
 $CLI $S > /dev/null 2>&1; sleep 1
 SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 org.wegc.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm org.wegc.mod Mod 1.0 from org.wegc.st" 5 && $CLI --list | grep -q "^org.wegc.mod"'
 n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "... no" 'swait $L $n "ST session 3 " 20'
-for d in storage media/0; do [ -d $WEGC_HOME/run/$d ] && cp $B/st_old.apk $WEGC_HOME/run/$d/Android/data/org.wegc.st/files/; done
+cp $B/st_old.apk $D/
 n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
 chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "org.wegc.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q org.wegc.stold'
 n=$(new $L); chk "a web link of an app: the desktop's browser" '$CLI $P -- --es cmd web > /dev/null; for i in $(seq 50); do grep -q "OpenURI https://example.org/web" $O/portal.log && break; sleep 0.1; done; grep -q "OpenURI https://example.org/web" $O/portal.log'
@@ -136,7 +136,7 @@ cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
 chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^org.wegc.mod"'
 # --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -c HOME` opens it
 SN=$(new $SL)
-chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $WEGC_HOME/run/broker/system/roles'
+chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $WEGC_HOME/broker/system/roles'
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

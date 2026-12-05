@@ -237,7 +237,7 @@ final class Dexopt {
         List<String> c = new ArrayList<>(List.of("/bin/bash", System.getenv("WEGC_B") + "/box.sh"));
         c.addAll(a); c.add(now || w ? "now" : "idle"); c.add(String.valueOf(now || w ? CPUS : Math.min(CPUS, 4))); c.addAll(more);
         ProcessBuilder b = new ProcessBuilder(c);
-        b.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getenv("WEGC_RUN"), "dexopt.log")));
+        b.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getenv("WEGC_LOG"), "dexopt.log")));
         Process p = b.start();
         OutputStream ctl = p.getOutputStream();
         try {

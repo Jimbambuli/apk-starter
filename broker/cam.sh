@@ -24,9 +24,9 @@ run() {   # run NAME PERMISSION CAPS [MODE] [RECORD_AUDIO]: one broker + app run
   mkdir -p $D $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/b $RUN/reg/$PKG $D/hooks; chmod 700 $RUN/xdg
   cp $WEGC_B/camtest.apk $RUN/reg/$PKG/base.apk
   echo "$PKG 10140 android.permission.CAMERA=$2 android.permission.RECORD_AUDIO=${5:-granted}" > $RUN/reg/packages.conf
-  [ -n "$4" ] && mkdir -p $RUN/b/storage/Android/data/$PKG/files && echo "$4" > $RUN/b/storage/Android/data/$PKG/files/mode
+  [ -n "$4" ] && mkdir -p $RUN/storage/Android/data/$PKG/files && echo "$4" > $RUN/storage/Android/data/$PKG/files/mode
   # the idle time of background uids (ActivityManagerConstants) short
-  mkdir -p $RUN/b/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time='${SETTLE:-2000}'</entry></properties>' > $RUN/b/broker/system/users/0/settings_global.xml
+  mkdir -p $RUN/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time='${SETTLE:-2000}'</entry></properties>' > $RUN/broker/system/users/0/settings_global.xml
   echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
   monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $RUN/home/.config/wireplumber/wireplumber.conf.d/90-wegc.conf
   cat > $RUN/inner.sh <<IN
@@ -58,7 +58,7 @@ export WAYLAND_DISPLAY=wegc WEGC_PIPEWIRE=$RUN/xdg/pipewire-0 WEGC_PULSE=$RUN/xd
 bash $WEGC_B/box.sh broker 2> $D/broker.log & BP=\$!
 for i in \$(seq 300); do [ -S $RUN/b/sock/shell.sock ] && grep -q 'broker: serving' $D/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 bash $WEGC_B/box.sh am $PKG 1 2> $D/am.log
-A=$RUN/b/apps/$PKG.log
+A=$RUN/log/$PKG.log
 until_log() { for i in \$(seq \$2); do grep -qE "\$1" \$A 2>/dev/null && return 0; kill -0 \$BP 2>/dev/null || return 1; sleep 0.1; done; return 1; }
 until_log_b() { for i in \$(seq 50); do grep -qE "\$1" $D/broker.log && return 0; sleep 0.1; done; return 1; }
 streams() { echo "STREAMS \$1 \$(pw-cli ls Node 2>/dev/null | grep -c 'Stream/Input/Video')" >> $D/streams.txt; }
@@ -81,17 +81,17 @@ case "$4" in
     for z in \$(pgrep -f "[p]robe.D zygote $PKG"); do for p in \$(pgrep -P \$z); do [[ \$(cat /proc/\$p/comm) = *wegc.camte* ]] && kill -9 \$p; done; done   # (it shows its name, not the command line)
     until_log_b 'process $PKG pid .* ended .exit 137' ; sleep 1; streams after; echo 'CAM done (killed)' >> \$A;;
 esac
-for i in \$(seq 600); do grep -q 'CAM preview\|CAM done' $RUN/b/apps/$PKG.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 600); do grep -q 'CAM preview\|CAM done' $RUN/log/$PKG.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 [ "$4" ] || spectacle -b -n -f -o $D/shot-preview.png > /dev/null 2>&1   # the compositor's picture: the SurfaceView's subsurface
-for i in \$(seq 900); do grep -q 'CAM done' $RUN/b/apps/$PKG.log 2>/dev/null && break; grep -q 'process $PKG pid .* ended' $D/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 900); do grep -q 'CAM done' $RUN/log/$PKG.log 2>/dev/null && break; grep -q 'process $PKG pid .* ended' $D/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 pw-cli ls Node > $D/nodes.txt 2>&1
 touch $D/hooks/quit; sleep 1
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
 kill \$KP \$GP \$GP2 \$GM \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
   nice -n 19 ionice -c3 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
-  cp $RUN/b/apps/$PKG.log $D/app.log 2>/dev/null
-  cp $RUN/b/storage/Android/data/$PKG/files/* $D/ 2>/dev/null
+  cp $RUN/log/$PKG.log $D/app.log 2>/dev/null
+  cp $RUN/storage/Android/data/$PKG/files/* $D/ 2>/dev/null
 }
 Y=video/x-raw,format=YUY2,width=640,height=480,framerate=30/1
 ffmpeg -v error -y -f lavfi -i "color=black:s=640x480:r=30,drawbox=c=white:t=fill:enable='lt(mod(t,1),0.1)'" -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000" -t 40 -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -c:a pcm_s16le $O/av.avi
