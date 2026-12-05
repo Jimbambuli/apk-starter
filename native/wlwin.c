@@ -329,6 +329,7 @@ static jboolean nCapture(JNIEnv *env, jclass c, jint id, jboolean on) {
 // ---- keymap: the compositor's xkb keymap; Java turns nKeymapTable() into an Android KeyCharacterMap ----
 static struct xkb_context *xkbctx;
 static struct xkb_keymap *xkbmap;
+static uint32_t kb_group;   // the desktop's current layout (xkb group, from wl_keyboard.modifiers)
 static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uint32_t sz) {
     (void)d; (void)k;
     if (f == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
@@ -340,7 +341,8 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int32_t fd, uin
             if (km) {
                 if (xkbmap) xkb_keymap_unref(xkbmap);
                 xkbmap = km;
-                fprintf(stderr, "wlwin: xkb keymap %u bytes, layout 0 \"%s\"\n", sz, xkb_keymap_layout_get_name(km, 0));
+                if (kb_group >= xkb_keymap_num_layouts(km)) kb_group = 0;
+                fprintf(stderr, "wlwin: xkb keymap %u bytes, layout %u \"%s\"\n", sz, kb_group, xkb_keymap_layout_get_name(km, kb_group));
                 (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKeymap); jcheck();
             }
         }
@@ -365,7 +367,7 @@ static int32_t ks_char(xkb_keysym_t ks) {
     return u < 0x20 || u == 0x7f || u > 0xffff ? 0 : (int32_t)u;
 }
 // per evdev code 0..255, 7 ints: characters for base, shift, capslock, shift+capslock, ralt (level 3), shift+ralt,
-// then the key's role: 'a'..'z' = level-1 keysym is that letter, -1 = ISO_Level3_Shift (AltGr), 0 = other. Layout 0.
+// then the key's role: 'a'..'z' = level-1 keysym is that letter, -1 = ISO_Level3_Shift (AltGr), 0 = other. The current layout.
 static jintArray nKeymapTable(JNIEnv *env, jclass c) {
     (void)c;
     if (!xkbmap) return NULL;
@@ -376,13 +378,13 @@ static jintArray nKeymapTable(JNIEnv *env, jclass c) {
     static jint t[256 * 7];
     struct xkb_state *st = xkb_state_new(xkbmap);
     for (int32_t s = 0; s < 6; s++) {
-        xkb_state_update_mask(st, dep[s], 0, lck[s], 0, 0, 0);
+        xkb_state_update_mask(st, dep[s], 0, lck[s], 0, 0, kb_group);
         for (int32_t e = 0; e < 256; e++) t[e * 7 + s] = ks_char(xkb_state_key_get_one_sym(st, e + 8));
     }
     xkb_state_unref(st);
     for (int32_t e = 0; e < 256; e++) {
         const xkb_keysym_t *syms;
-        int32_t n = xkb_keymap_key_get_syms_by_level(xkbmap, e + 8, 0, 0, &syms);
+        int32_t n = xkb_keymap_key_get_syms_by_level(xkbmap, e + 8, kb_group, 0, &syms);
         xkb_keysym_t k = n > 0 ? xkb_keysym_to_lower(syms[0]) : 0;
         t[e * 7 + 6] = k >= XKB_KEY_a && k <= XKB_KEY_z ? (int32_t)k : k == XKB_KEY_ISO_Level3_Shift ? -1 : 0;
     }
@@ -406,8 +408,13 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32
     // evdev key code; Java maps it with Generic.kl + the keymap-derived KeyCharacterMap
     (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKey, (jint)key, (jint)st, (jlong)now_ns()); jcheck();
 }
+// the layout switched on the desktop (one keymap, another group): Java makes the key character map anew
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t a, uint32_t b, uint32_t c, uint32_t g) {
-    (void)d; (void)k; (void)s; (void)a; (void)b; (void)c; (void)g;
+    (void)d; (void)k; (void)s; (void)a; (void)b; (void)c;
+    if (!xkbmap || g == kb_group || g >= xkb_keymap_num_layouts(xkbmap)) return;
+    kb_group = g;
+    fprintf(stderr, "wlwin: xkb layout %u \"%s\"\n", g, xkb_keymap_layout_get_name(xkbmap, g));
+    (*cur_env)->CallStaticVoidMethod(cur_env, winClass, midKeymap); jcheck();
 }
 static void k_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t dl) { (void)d; (void)k; (void)r; (void)dl; }
 static const struct wl_keyboard_listener kbd_l = {k_keymap, k_enter, k_leave, k_key, k_mods, k_repeat};
