@@ -14,6 +14,7 @@ frameworks/native frameworks-native-0002-inputreader-wegc-host.diff
 frameworks/native frameworks-native-0003-host-thermal-srcs.diff
 frameworks/native frameworks-native-0004-host-libgui-libui.diff
 frameworks/native frameworks-native-0005-host-libsensor.diff
+frameworks/native frameworks-native-0006-rpc-append-fd-index.diff
 external/skia external-skia-0001-host-ganesh-gl-ahardwarebuffer-rgba.diff
 art art-0001-host-i18n-data-unchanged.diff
 art art-0003-host-native-bridge-registernatives.diff
