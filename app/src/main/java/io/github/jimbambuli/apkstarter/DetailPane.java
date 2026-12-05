@@ -103,7 +103,7 @@ final class DetailPane {
         permBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(permBox);
         a.work.execute(() -> {
-            Map<String, Apps.Group> perms = Apps.permissions(a, p);
+            Map<String, Apps.Group> perms = Apps.permissions(a, app.pkg());
             a.ui.post(() -> permissions(permBox, app.pkg(), perms));
         });
         // an app that may ask to install apps: the system's "install unknown apps" for it (the starter installs anyway)
@@ -208,7 +208,16 @@ final class DetailPane {
             s.setOnClickListener(v -> {
                 if (own) {
                     boolean on = s.isChecked();
-                    a.work.execute(() -> Apps.grant(a, pkg, e.getValue().permissions(), on));
+                    s.setEnabled(false);
+                    a.work.execute(() -> {
+                        boolean done = Apps.grant(a, pkg, e.getValue().permissions(), on);
+                        Map<String, Apps.Group> now = Apps.permissions(a, pkg);   // the state the system keeps now
+                        a.ui.post(() -> {
+                            if (!done) a.message(a.getString(R.string.permission_failed, e.getKey()));
+                            box.removeAllViews();
+                            permissions(box, pkg, now);
+                        });
+                    });
                 } else {
                     s.setChecked(e.getValue().granted());
                     appInfo(pkg);

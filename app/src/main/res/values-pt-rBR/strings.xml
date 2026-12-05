@@ -96,6 +96,7 @@
     <string name="delete_data_text">O aplicativo continua instalado. Suas configurações, contas e arquivos são apagados. Feche o aplicativo antes.</string>
     <string name="delete_data_ok">Apagar dados</string>
     <string name="delete_data_failed">Não foi possível apagar os dados de %1$s</string>
+    <string name="permission_failed">Não foi possível alterar a permissão %1$s</string>
     <string name="preparing">Preparando…</string>
     <string name="install_q">Instalar %1$s?</string>
     <string name="update_q">Atualizar %1$s?</string>

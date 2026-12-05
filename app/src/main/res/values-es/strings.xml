@@ -96,6 +96,7 @@
     <string name="delete_data_text">La aplicación sigue instalada. Se borran sus ajustes, cuentas y archivos. Cierre antes la aplicación.</string>
     <string name="delete_data_ok">Borrar datos</string>
     <string name="delete_data_failed">No se pueden borrar los datos de %1$s</string>
+    <string name="permission_failed">No se puede cambiar el permiso %1$s</string>
     <string name="preparing">Preparando…</string>
     <string name="install_q">¿Instalar %1$s?</string>
     <string name="update_q">¿Actualizar %1$s?</string>

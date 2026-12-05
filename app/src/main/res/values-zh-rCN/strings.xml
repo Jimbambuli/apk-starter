@@ -96,6 +96,7 @@
     <string name="delete_data_text">应用将保持安装。其设置、账户和文件将被删除。请先关闭应用。</string>
     <string name="delete_data_ok">删除数据</string>
     <string name="delete_data_failed">无法删除 %1$s 的数据</string>
+    <string name="permission_failed">无法更改“%1$s”权限</string>
     <string name="preparing">正在准备…</string>
     <string name="install_q">安装 %1$s？</string>
     <string name="update_q">更新 %1$s？</string>
