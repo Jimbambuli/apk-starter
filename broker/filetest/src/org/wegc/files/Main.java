@@ -67,12 +67,13 @@ public class Main extends Activity {
     }
 
     /** Free space as an app store asks before a download: the volume of a directory in its cache, its allocatable bytes;
-     *  StatFs of the data dir for comparison. */
+     *  StatFs of the data dir for comparison; the volume of its directory in the shared storage. */
     void space() throws Exception {
         android.os.storage.StorageManager sm = getSystemService(android.os.storage.StorageManager.class);
         java.io.File d = new java.io.File(getCacheDir(), "Downloads"); d.mkdirs();
         java.util.UUID u = sm.getUuidForPath(d);
-        log("space uuid " + u + " allocatable " + sm.getAllocatableBytes(u) + " statfs " + new android.os.StatFs(getDataDir().getPath()).getAvailableBytes());
+        log("space uuid " + u + " allocatable " + sm.getAllocatableBytes(u) + " statfs " + new android.os.StatFs(getDataDir().getPath()).getAvailableBytes()
+            + " ext " + sm.getUuidForPath(getExternalFilesDir(null)));
     }
 
     static Uri lastImage, lastDownload;
