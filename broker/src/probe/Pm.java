@@ -1232,13 +1232,19 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (!byName.containsKey(pkg)) throw new IllegalArgumentException("Unknown target package: " + pkg);
         return false;
     }
-    /** PMS.canRequestPackageInstalls: needs REQUEST_INSTALL_PACKAGES (from API 26) and the user's "install unknown apps"
-     *  app op, which is in its default mode (not allowed) as long as there is no app ops service to set it. */
+    /** PMS.canRequestPackageInstalls (ComputerEngine, throwIfPermNotDeclared): targetSdk O or later, REQUEST_INSTALL_PACKAGES
+     *  declared, and the user's "install unknown apps" (OP_REQUEST_INSTALL_PACKAGES, AppOpsService's ExternalSourcesPolicy:
+     *  trusted only when allowed; the starter app's page for ACTION_MANAGE_UNKNOWN_APP_SOURCES sets it). */
     public boolean canRequestPackageInstalls(String pkg, int userId) {
         Pkg k = byName.get(pkg);
-        if (k == null || UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
-            throw new SecurityException("Calling uid " + android.os.Binder.getCallingUid() + " does not own package " + pkg);
-        return false;
+        int caller = android.os.Binder.getCallingUid(), app = UserHandle.getAppId(caller);
+        boolean system = app == android.os.Process.SYSTEM_UID || app == android.os.Process.ROOT_UID;
+        if (!system && (k == null || app != k.uid))
+            throw new SecurityException("Caller uid " + caller + " does not own package " + pkg);
+        if (k == null || k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.O) return false;
+        if (!k.p.requestedPermissions.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES))
+            throw new SecurityException("Need to declare " + android.Manifest.permission.REQUEST_INSTALL_PACKAGES + " to call this api");
+        return Broker.appOps.checkOperation(android.app.AppOpsManager.OP_REQUEST_INSTALL_PACKAGES, k.uid, pkg) == android.app.AppOpsManager.MODE_ALLOWED;
     }
     /** PMS.getAppMetadataSource (GET_APP_METADATA): no app metadata (safety labels) is kept, so its source is unknown. */
     public int getAppMetadataSource(String pkg, int userId) {
