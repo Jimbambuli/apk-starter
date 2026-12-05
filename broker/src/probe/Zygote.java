@@ -197,6 +197,39 @@ final class Zygote {
     }
     /** The compositor proxies of an app's processes: in the Flatpak in the app's data directory, which its sandbox has
      *  anyway (box-flatpak.sh: each path the portal exposes costs a descriptor of the call, about 10 fit). */
+    static boolean seesAll(Pm.Pkg pkg) {
+        return pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES) || Instrument.OF_OTHERS.contains(pkg.name);
+    }
+
+    /** Flatpak: the package dirs an app that sees every package reads (WEGC_RUN/view/APP, box-flatpak.sh) are hard links
+     *  made when its zygote starts; a package installed, updated or removed later is linked in or out here, as every app
+     *  reads the current /data/app on Android (the starter app: the label and icon of an app it just installed). */
+    static void viewUpdate(String name) {
+        File[] views = new File(System.getenv("WEGC_RUN"), "view").listFiles();
+        if (!FP || views == null) return;
+        File reg = new File(Broker.pm.reg, name), lib = new File("/data/app-lib/" + name);
+        for (File v : views) {
+            Pm.Pkg viewer = Broker.pm.byName.get(v.getName());
+            if (viewer == null || !seesAll(viewer) || v.getName().equals(name)) continue;
+            File a = new File(v, "app/" + name), l = new File(v, "app-lib/" + name);
+            Installs.delete(a); Installs.delete(l);
+            if (Broker.pm.byName.containsKey(name)) { link(reg, a); link(lib, l); }
+        }
+    }
+
+    /** A copy of the tree FROM at TO made of hard links (cp -al). */
+    private static void link(File from, File to) {
+        if (!from.isDirectory()) return;
+        java.nio.file.Path f = from.toPath(), t = to.toPath();
+        try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.walk(f)) {
+            for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) s::iterator) {
+                java.nio.file.Path q = t.resolve(f.relativize(p));
+                if (java.nio.file.Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) java.nio.file.Files.createDirectories(q);
+                else java.nio.file.Files.createLink(q, p);
+            }
+        } catch (java.io.IOException | RuntimeException e) { D.log("broker: view " + to + " not linked: " + e); }
+    }
+
     private static String wlDir(int uid) {
         Pm.Pkg k = FP ? Broker.pm.forUid(uid) : null;
         return FP ? System.getenv("WEGC_APPS") + "/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
@@ -221,7 +254,7 @@ final class Zygote {
         }
         // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
         // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
-        if (pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES) || Instrument.OF_OTHERS.contains(pkg.name)) pb.environment().put("WEGC_ALL_APKS", "1");
+        if (seesAll(pkg)) pb.environment().put("WEGC_ALL_APKS", "1");
         else pb.environment().remove("WEGC_ALL_APKS");
         // the whole shared storage only for apps that have it on Android without FUSE's checks (WRITE_MEDIA_STORAGE:
         // MediaProvider, ExternalStorageProvider; MANAGE_EXTERNAL_STORAGE: "all files access", its app op allowed (the

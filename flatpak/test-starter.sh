@@ -29,7 +29,7 @@ drive \$ST shot:1-leer "click:APK installieren" wait:6 app:com.android.documents
 waitlog \$B "installed $PKG uid" 60
 drive \$ST wait:3 shot:4-installiert dump > $O/drive2.txt 2>&1
 # its details (a page of its own in the narrow window): the window bar (A3) chosen there is the app's config
-drive \$ST "click:com.forz.calculator.App" wait:2 shot:4b-details "scrollto:Vom System" wait:1 shot:4c-gescrollt dump "click:Vom System" wait:2 > $O/drive2b.txt 2>&1; \$CLI shell config get $PKG > $O/config-a.txt 2>&1
+drive \$ST "click:Taschenrechner" wait:2 shot:4b-details "scrollto:Vom System" wait:1 shot:4c-gescrollt dump "click:Vom System" wait:2 > $O/drive2b.txt 2>&1; \$CLI shell config get $PKG > $O/config-a.txt 2>&1
 drive \$ST "scrollto:Mit Zurück-Knopf" "click:Mit Zurück-Knopf" wait:2 > $O/drive2c.txt 2>&1; \$CLI shell config get $PKG > $O/config.txt 2>&1
 \$CLI list > $O/list.txt 2>&1
 s=\$(date +%s%N); \$CLI start $PKG > $O/cli-start2.txt 2>&1
@@ -58,6 +58,7 @@ chk "starter app up (command line in the Flatpak)" "grep -q 'TIME first_frame' $
 chk "the starter's own window bar in its menu (W2b): default with back button, chosen: its own config" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive0.txt && grep -q 'PASS click:Vom System' $O/drive0.txt && grep -qx 'bar=system' $O/config-st.txt"
 chk "picked in DocumentsUI" "grep -q 'PASS dclick:' $O/drive1.txt"
 chk "installed by the starter" "grep -q 'installed $PKG uid .* by io.github.jimbambuli.apkstarter' $B"
+chk "its label and icon in the list, from its APK (an app installed while the starter runs)" "grep -q 'TextView:Taschenrechner' $O/drive2.txt && ! grep -q 'Failed to open APK ./data/app/$PKG/' $WEGC_HOME/log/io.github.jimbambuli.apkstarter.log"
 chk "window bar: none chosen shows the default, with back button (A3, as 0.9.5)" "grep -q 'RadioButton,checked:Mit Zurück-Knopf' $O/drive2b.txt"
 chk "window bar chosen in its details (A3: from the system, then with back button)" "grep -qx 'bar=system' $O/config-a.txt && grep -q 'PASS click:Mit Zurück-Knopf' $O/drive2c.txt && grep -qx 'bar=back' $O/config.txt"
 chk "listed by a second instance" "grep -q '^$PKG ' $O/list.txt"
