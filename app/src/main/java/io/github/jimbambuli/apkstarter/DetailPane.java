@@ -106,6 +106,10 @@ final class DetailPane {
             Map<String, Apps.Group> perms = Apps.permissions(a, p);
             a.ui.post(() -> permissions(permBox, app.pkg(), perms));
         });
+        // an app that may ask to install apps: the system's "install unknown apps" for it (the starter installs anyway)
+        if (UnknownSources.requests(p) && !app.pkg().equals(a.getPackageName()))
+            toggle(R.string.install_other_apps, UnknownSources.allowed(a, ai.uid, app.pkg()),
+                    on -> UnknownSources.set(a, ai.uid, app.pkg(), on));
 
         // what the system keeps for this app besides Android; nothing of it is shown where it does not exist
         LinearLayout own = new LinearLayout(a);
