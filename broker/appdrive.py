@@ -29,6 +29,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   fake:STEP,...[=>LOGPATTERN]  fakein steps at the window centre: btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS
                            tdown ID X Y, tmove ID X Y (dp from the window's top left), tup ID, tframe, tcancel: touch; rel DX DY: relative motion;
                            at X Y: the pointer there (from the window's top left, X < 0: from its right edge)
+  classes:                 every window's resource class and desktop file name (CLASSES line)
   key:CODE                 one evdev key   stack: main thread stack into APPLOG   shot:NAME   screenshot OUTDIR/shot-NAME.png   wait:SECONDS"""
 import os, re, subprocess, sys, time
 O, LOG, HK, FAKEIN, RC = sys.argv[1:6]   # RC (resource class = package) and LOG change with app:PACKAGE
@@ -43,6 +44,9 @@ def wait_log(pat, since, t=6.0):
     return False
 def kwin_js(js):
     nscript[0] += 1
+    # a package's windows: resource class = app_id, the package (in a Flatpak ID.package, the starter's the ID: WindowLayer.appId)
+    js = ('function ours(w, p) { const f = "io.github.Jimbambuli.ApkStarter"; return w.resourceClass == p || w.resourceClass == f + "." + p'
+          ' || (p.startsWith("io.github.jimbambuli.apkstarter") && w.resourceClass == f); }\n') + js
     p = "%s/kwin-script-%d.js" % (O, nscript[0]); open(p, "w").write(js)
     out = subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting",
                           "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:wegc%d_%d" % (os.getpid(), nscript[0])], capture_output=True, text=True).stdout
@@ -71,7 +75,7 @@ def usage():   # CPU time (ms) of the app processes with a window (thread "vsync
 MON = O + "/kwin-dbus.log"
 def geometry(rc=None):
     tag = "WEGCGEO%d" % (nscript[0] + 1)
-    kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.resourceClass == "%s") '
+    kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (ours(w, "%s")) '
             's += "|" + w.caption + "|" + w.clientGeometry.x + "|" + w.clientGeometry.y + "|" + w.clientGeometry.width + "|" + w.clientGeometry.height; '
             'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % (tag, rc or RC))
     for _ in range(60):
@@ -178,17 +182,17 @@ def main():
             step(a, ok and (not pat or wait_log(pat, since)))
         elif kind == "resize":   # W,H: client area in logical pixels; the frame keeps its decoration around it
             w, h = [int(x) for x in arg.split(",")]
-            kwin_js('const l = workspace.windowList().filter(w => w.resourceClass == "%s"); const w = l[l.length - 1]; '
+            kwin_js('const l = workspace.windowList().filter(w => ours(w, "%s")); const w = l[l.length - 1]; '
                     'if (w) { const f = w.frameGeometry, c = w.clientGeometry; '
                     'w.frameGeometry = {x: f.x, y: f.y, width: %d + f.width - c.width, height: %d + f.height - c.height}; }' % (RC, w, h))
             step(a, not pat or wait_log(pat, since))
         elif kind == "minimize":
-            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
+            kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) { w.minimized = %s; if (!w.minimized) workspace.activeWindow = w; }' % (RC, "true" if arg == "1" else "false"))
             step(a, True)
         elif kind == "dragin":   # RC,X,Y: a drag from the desktop: the other client's window RC to the top left, in front; the
             # left button pressed in its middle (it starts the drag), the pointer in steps to X, Y of the app's window (as at), released
             rc, tx, ty = arg.split(",")
-            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") { w.frameGeometry = {x: 0, y: 0, width: w.frameGeometry.width, height: w.frameGeometry.height}; workspace.activeWindow = w; }' % rc)
+            kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) { w.frameGeometry = {x: 0, y: 0, width: w.frameGeometry.width, height: w.frameGeometry.height}; workspace.activeWindow = w; }' % rc)
             time.sleep(0.5)
             src, geo = geometry(rc), geometry()
             if src and geo:
@@ -201,13 +205,13 @@ def main():
             else: print("dragin: no window %s or app window (%s, %s)" % (rc, src, geo), flush=True)
             step(a, bool(src and geo) and (not pat or wait_log(pat, since, 10.0)))
         elif kind == "maximize":   # 0|1: the desktop maximizes the app's windows (1) or restores them
-            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") w.setMaximize(%s, %s);' % (RC, *(["true" if arg == "1" else "false"] * 2)))
+            kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) w.setMaximize(%s, %s);' % (RC, *(["true" if arg == "1" else "false"] * 2)))
             step(a, True)
         elif kind == "output":   # N: the desktop moves the app's windows to its output N (1, 2: gui.sh WEGC_OUTPUT2)
-            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") workspace.sendClientToScreen(w, workspace.screens.find(s => s.name == "Virtual-%d"));' % (RC, int(arg) - 1))
+            kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) workspace.sendClientToScreen(w, workspace.screens.find(s => s.name == "Virtual-%d"));' % (RC, int(arg) - 1))
             step(a, not pat or wait_log(pat, since))
         elif kind == "close":
-            kwin_js('for (const w of workspace.windowList()) if (w.resourceClass == "%s") w.closeWindow();' % RC)
+            kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) w.closeWindow();' % RC)
             step(a, not pat or wait_log(pat, since))
         elif kind == "quiet":
             secs, cpu, wakes = [float(x) for x in arg.split(",")]
@@ -320,6 +324,16 @@ def main():
                 if any(v[4] == arg for v in dump()[1]): ok = True; break
                 time.sleep(0.3)
             step(a, ok)
+        elif kind == "classes":   # every window of the desktop: resource class and desktop file name (the task bar's entry)
+            tag = "WEGCCLS%d" % (nscript[0] + 1)
+            kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.caption) s += "|" + w.resourceClass + " " + w.desktopFileName; '
+                    'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % tag)
+            got = None
+            for _ in range(60):
+                got = next((l.strip()[len('string "'):-1].split("|")[1:] for l in open(MON, errors="replace") if '"' + tag in l), None)
+                if got is not None: break
+                time.sleep(0.05)
+            print("CLASSES " + " ; ".join(got or []), flush=True); step(a, got is not None)
         elif kind == "dump": print("VIEWS " + " | ".join("%s:%s" % (v[3], v[4]) for v in dump()[1] if v[4]), flush=True)
         elif kind == "wait": time.sleep(float(arg))
         elif kind == "stack": open(HK + "/stack", "w").close(); time.sleep(0.5)   # main thread Java stack into APPLOG

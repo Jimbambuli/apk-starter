@@ -19,7 +19,7 @@ import java.util.Locale;
  * (256x256 PNG drawn from the app's icon, adaptive icons with their mask), removed on uninstall. DATA is
  * WEGC_DESKTOP_DATA (the desktop's XDG_DATA_HOME, bound into the broker's sandbox by box.sh); without it nothing is
  * written. The entry starts the app with the command line (WEGC_CLI, else apk-starter on PATH): "start PACKAGE".
- * StartupWMClass is the package: the window layer's xdg_toplevel app_id, so the desktop groups the windows with it.
+ * StartupWMClass is the window layer's xdg_toplevel app_id (the package, in a Flatpak PREFIX + package), so the desktop groups the windows with it.
  * MimeType: the link schemes its activities take (VIEW + BROWSABLE, exported); the link comes with %u. In a Flatpak
  * (WEGC_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
  * Name follows the desktop's language (Am.desktopLocales): Name from the app's default resources, Name[ll] from the first desktop language's.
@@ -78,7 +78,7 @@ final class DesktopEntries {
             e.append("Exec=").append(quote(PORTAL || cli == null || cli.isEmpty() ? "apk-starter" : cli)).append(links.isEmpty() ? " start " : " --uri %u ").append(quote(k.name)).append('\n');
             if (!links.isEmpty()) e.append("MimeType=").append(links).append('\n');
             if (d != null && !PORTAL) e.append("Icon=").append(PREFIX).append(k.name).append('\n');
-            e.append("Terminal=false\nStartupNotify=true\nCategories=Utility;\nStartupWMClass=").append(k.name).append('\n');
+            e.append("Terminal=false\nStartupNotify=true\nCategories=Utility;\nStartupWMClass=").append(PORTAL ? PREFIX + k.name : k.name).append('\n');
             e.append("X-ApkStarter-Package=").append(k.name).append('\n');
             if (PORTAL) { portal(k.name, name(local, name), png.toByteArray(), e.toString()); return; }
             File ic = icon(data, k.name);
