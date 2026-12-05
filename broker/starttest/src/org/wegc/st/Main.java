@@ -68,9 +68,13 @@ public class Main extends Activity {
             case "install": install(i); break;
             case "write": write(i.getStringExtra("paths").split(":")); break;
             case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
+            // as an app store: may it ask to install apps (PackageManager.canRequestPackageInstalls); the system's page to allow it
+            case "unknown": log("unknown " + getPackageManager().canRequestPackageInstalls()); break;
+            case "sources": startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), 1); break;
             default: break;
         }
     }
+    @Override protected void onActivityResult(int request, int result, Intent data) { log("result " + request + " " + result + " unknown " + getPackageManager().canRequestPackageInstalls()); }
     /** What only the system writes, under every path this process might have it. */
     void write(String[] paths) {
         for (String p : paths) {
