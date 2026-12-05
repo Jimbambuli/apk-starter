@@ -58,6 +58,39 @@ public final class D {
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
         if (!bp.containsKey("ro.vendor.api_level")) set.invoke(null, "ro.vendor.api_level", String.valueOf(vendorApiLevel(bp)));
         for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
+        deviceProperties(set, Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class));
+    }
+
+    /** What a device's vendor and odm partitions and init add to the system partition's build.prop. There is only the system
+     *  partition (Android/mainline/generic of the generic system image): vendor and odm describe the same neutral product,
+     *  never a real device. Then init's property_initialize_ro_product_props (ro.product.* from the partitions, default
+     *  source order) and property_derive_build_fingerprint. */
+    static void deviceProperties(java.lang.reflect.Method set, java.lang.reflect.Method get) throws ReflectiveOperationException {
+        String[] keys = {"brand", "device", "manufacturer", "model", "name"};
+        for (String part : new String[] {"vendor", "odm"})
+            for (String k : keys)
+                if (((String) get.invoke(null, "ro.product." + part + "." + k, "")).isEmpty())
+                    set.invoke(null, "ro.product." + part + "." + k, get.invoke(null, "ro.product.system." + k, ""));
+        for (String k : keys) {
+            if (!((String) get.invoke(null, "ro.product." + k, "")).isEmpty()) continue;
+            for (String part : new String[] {"product", "odm", "vendor", "system_ext", "system"}) {
+                String v = (String) get.invoke(null, "ro.product." + part + "." + k, "");
+                if (!v.isEmpty()) { set.invoke(null, "ro.product." + k, v); break; }
+            }
+        }
+        String device = (String) get.invoke(null, "ro.product.device", "");
+        if (((String) get.invoke(null, "ro.build.product", "")).isEmpty() && !device.isEmpty()) set.invoke(null, "ro.build.product", device);
+        if (((String) get.invoke(null, "ro.build.fingerprint", "")).isEmpty()) {
+            String[][] parts = {{"ro.product.brand", "/"}, {"ro.product.name", "/"}, {"ro.product.device", ":"}, {"ro.build.version.release_or_codename", "/"},
+                    {"ro.build.id", "/"}, {"ro.build.version.incremental", ":"}, {"ro.build.type", "/"}, {"ro.build.tags", ""}};
+            StringBuilder f = new StringBuilder();
+            for (String[] p : parts) f.append(get.invoke(null, p[0], "unknown")).append(p[1]);
+            set.invoke(null, "ro.build.fingerprint", f.toString());
+        }
+        // the vendor's device configuration: the GLES version of the GL stack apps get (Mesa, OpenGL ES 3.2), and the
+        // baseline density (the displays' own densities follow the desktop scale, WindowLayer)
+        if (((String) get.invoke(null, "ro.opengles.version", "")).isEmpty()) set.invoke(null, "ro.opengles.version", String.valueOf(3 << 16 | 2));
+        if (((String) get.invoke(null, "ro.sf.lcd_density", "")).isEmpty()) set.invoke(null, "ro.sf.lcd_density", "160");
     }
 
     /** init's property_initialize_ro_vendor_api_level: the board's level if both are set, else from the product's first
