@@ -227,7 +227,7 @@ final class Am {
         c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
-        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (Services.UiMode.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
         android.os.LocaleList set = systemLocales;

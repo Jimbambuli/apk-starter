@@ -13,7 +13,7 @@ import android.os.RemoteException;
  */
 final class Services {
     /** UiModeManagerService: normal mode type, night mode and contrast of the desktop (DesktopLook), config_lockDayNightMode
-     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), force invert off, car mode by priority (for Telecom's car mode
+     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE; its yes or no then holds), force invert off, car mode by priority (for Telecom's car mode
      *  in-call UI; configurations do not change). No projection. */
     static final class UiMode extends android.app.IUiModeManager.Stub {
         static final android.os.RemoteCallbackList<android.app.IUiModeManagerCallback> CALLBACKS = new android.os.RemoteCallbackList<>();
@@ -70,12 +70,48 @@ final class Services {
                 ((Telecom) Broker.service("telecom")).carMode(on, priority, pkg);
             } finally { Binder.restoreCallingIdentity(t); }
         }
-        public synchronized void setNightMode(int mode) {
+        /** setNightMode with MODIFY_DAY_NIGHT_MODE: yes and no hold for the configuration (updateLocked), auto follows the
+         *  desktop (its own schedule); a custom schedule is kept, the desktop's mode holds for it (no twilight here) */
+        public void setNightMode(int mode) {
             if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_DAY_NIGHT_MODE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) { D.log("broker: uimode: Night mode locked, requires MODIFY_DAY_NIGHT_MODE permission"); return; }
-            night = mode;   // not applied to running configurations (not built)
+            if (mode < android.app.UiModeManager.MODE_NIGHT_AUTO || mode > android.app.UiModeManager.MODE_NIGHT_CUSTOM) throw new IllegalArgumentException("Unknown mode: " + mode);
+            boolean before = night();
+            synchronized (this) { night = mode; }
+            if (night() != before) {
+                long t = Binder.clearCallingIdentity();
+                try { Am.configurationChanged(); } finally { Binder.restoreCallingIdentity(t); }
+            }
         }
         public synchronized int getNightMode(int displayId) { return night >= 0 ? night : DesktopLook.night() ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_NO; }
+        /** whether the configuration is night (Am.config): the mode set, else the desktop's */
+        static boolean night() {
+            UiMode u = (UiMode) Broker.SERVICES.get("uimode");
+            int n;
+            synchronized (u == null ? UiMode.class : u) { n = u == null ? -1 : u.night; }
+            return n == android.app.UiModeManager.MODE_NIGHT_YES || n != android.app.UiModeManager.MODE_NIGHT_NO && DesktopLook.night();
+        }
+        /** UiModeManagerService.Shell: `night [yes|no|auto]` sets and prints the night mode, for the shell (and root) */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback sc, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null) return handleDefaultCommands(cmd);
+                    if (!cmd.equals("night")) return unknown(cmd, "night");
+                    String m = getNextArg();
+                    if (m != null) {
+                        int mode = m.equals("yes") ? android.app.UiModeManager.MODE_NIGHT_YES : m.equals("no") ? android.app.UiModeManager.MODE_NIGHT_NO
+                                : m.equals("auto") ? android.app.UiModeManager.MODE_NIGHT_AUTO : -1;
+                        if (mode < 0) { getErrPrintWriter().println("Error: mode must be 'yes', 'no', 'auto'"); return -1; }
+                        setNightMode(mode);
+                    }
+                    int n = getNightMode(0);
+                    getOutPrintWriter().println("Night mode: " + (n == android.app.UiModeManager.MODE_NIGHT_YES ? "yes" : n == android.app.UiModeManager.MODE_NIGHT_NO ? "no"
+                            : n == android.app.UiModeManager.MODE_NIGHT_AUTO ? "auto" : n == android.app.UiModeManager.MODE_NIGHT_CUSTOM ? "custom_schedule" : "unknown"));
+                    return 0;
+                }
+            }.run(this, in, out, err, a, sc, rr);
+        }
         public void setApplicationNightMode(int mode) { Broker.who("uimode.setApplicationNightMode"); }   // per-app override: not applied yet
         public boolean isUiModeLocked() { return false; }
         public boolean isNightModeLocked() { return true; }
