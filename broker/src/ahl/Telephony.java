@@ -330,6 +330,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED)) l.cb.onCarrierNetworkChange(networkChange);
                 if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
                 if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
+                // no satellite: not in carrier roaming NTN mode, not eligible, no services, no signal
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_MODE_CHANGED)) l.cb.onCarrierRoamingNtnModeChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_ELIGIBLE_STATE_CHANGED)) l.cb.onCarrierRoamingNtnEligibleStateChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_AVAILABLE_SERVICES_CHANGED)) l.cb.onCarrierRoamingNtnAvailableServicesChanged(new int[0]);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_SIGNAL_STRENGTH_CHANGED))
+                    l.cb.onCarrierRoamingNtnSignalStrengthChanged(new android.telephony.satellite.NtnSignalStrength(android.telephony.satellite.NtnSignalStrength.NTN_SIGNAL_STRENGTH_NONE));
             } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
         }
         private volatile int callState = TelephonyManager.CALL_STATE_IDLE;
@@ -1385,6 +1391,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         try {
             byte[][] p = Modem.pdus(sms);
             i.putExtra("pdus", p);
+            i.putExtra("messageId", messageId(SmsMessage.createFromPdu(p[0], SmsConstants.FORMAT_3GPP).getTimestampMillis()));
             D.log("broker: phone: SMS received, " + p.length + " part(s)");
         } catch (Exception e) { D.log("broker: phone: received SMS: " + e); return; }
         SubscriptionManager.putPhoneIdAndSubIdExtra(i, Modem.SLOT, Modem.SUB);
@@ -1394,6 +1401,14 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 new android.content.IIntentReceiver.Stub() {
                     @Override public void performReceive(Intent in, int code, String data, Bundle extras, boolean ordered, boolean sticky, int user) { received(i, null); }
                 });
+    }
+    /** InboundSmsTracker.createMessageId: the first 8 bytes of SHA-1 over the IMEI and the SMS's time, 0 without an IMEI. */
+    private static long messageId(long timestamp) throws Exception {
+        Telephony t;
+        synchronized (Telephony.class) { t = one; }
+        String imei = t == null ? "" : t.modem.state.imei();
+        if (imei.isEmpty()) return 0;
+        return java.nio.ByteBuffer.wrap(java.security.MessageDigest.getInstance("SHA-1").digest((imei + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 8).getLong();
     }
     /** The SIM's carrier configuration, or null without the phone process. */
     static PersistableBundle carrierConfig() {
