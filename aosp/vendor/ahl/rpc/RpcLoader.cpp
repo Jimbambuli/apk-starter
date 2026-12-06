@@ -26,6 +26,7 @@
 #include <errno.h>
 #include <jni.h>
 #include <log/log.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,13 +170,27 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
 
 // The broker's own native code (android.os.ServiceManager.waitForService, libbinder_ndk) reaches its service manager
 // (Broker.Sm, a Java Binder) as defaultServiceManager(), as native code on a device reaches servicemanager.
+bool gServiceManagerInProcess = false;
 void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
+    gServiceManagerInProcess = true;
     setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(ibinderForJavaObject(env, sm))));
 }
 
 // android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it (a
 // source of the device's libandroid_runtime only): the wait on defaultServiceManager()
-jobject serviceManagerWaitForService(JNIEnv* env, jclass, jstring name) {
+// In the broker the service manager is a Java object of the same process: the native wait would pass the service as a
+// binder of an RPC session through an in-process (kernel binder) Parcel, which libbinder refuses ("Sending a socket binder
+// over kernel binder is prohibited"). There the wait asks the Java service manager itself, as often as libbinder's wait
+// asks again (and starts a declared HAL: ServiceManager.checkService -> Broker.Sm).
+jobject serviceManagerWaitForService(JNIEnv* env, jclass clazz, jstring name) {
+    if (gServiceManagerInProcess) {
+        const jmethodID check = env->GetStaticMethodID(clazz, "checkService", "(Ljava/lang/String;)Landroid/os/IBinder;");
+        for (uint32_t i = 0;; i++) {
+            jobject b = env->CallStaticObjectMethod(clazz, check, name);
+            if (env->ExceptionCheck() || b != nullptr) return b;
+            usleep(i < 10 ? 10000 : 100000);   // 10 ms at first, then 100 ms
+        }
+    }
     const char* c = env->GetStringUTFChars(name, nullptr);
     const String16 n(c);
     env->ReleaseStringUTFChars(name, c);

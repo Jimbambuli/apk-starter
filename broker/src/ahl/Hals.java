@@ -67,7 +67,10 @@ final class Hals {
         } catch (android.os.RemoteException e) { Broker.SERVICES.remove(name, b); return true; }
         D.log("hals: " + name + " added by uid " + uid);
         for (IServiceCallback c : CALLBACKS.getOrDefault(name, List.of())) {
-            try { c.onRegistration(name, b); } catch (android.os.RemoteException e) { CALLBACKS.get(name).remove(c); }
+            // servicemanager does not look at the callbacks' results either: none of them stops the add
+            try { c.onRegistration(name, b); } catch (android.os.RemoteException | RuntimeException e) {
+                D.log("hals: callback for " + name + " dropped: " + e); CALLBACKS.get(name).remove(c);
+            }
         }
         return true;
     }
