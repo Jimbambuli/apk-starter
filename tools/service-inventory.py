@@ -191,7 +191,7 @@ def local_answers():
             src = open(R + '/' + f).read()
             names |= set(re.findall(r'(?:getName\(\)\.equals\(|case )"(\w+)"', src))
             prefixes |= set(re.findall(r'getName\(\)\.startsWith\("(\w+)"', src))
-            for f in re.findall(r'FORWARD = java\.util\.Set\.of\(([^)]*)\)', src): names |= set(re.findall(r'"(\w+)"', f))   # forwarded to the broker
+            for f in re.findall(r'FORWARD = java\.util\.Set\.of\(([^)]*)\)', re.sub(r'//[^\n]*', '', src)): names |= set(re.findall(r'"(\w+)"', f))   # forwarded to the broker (comments in the list left out)
     return names, prefixes
 
 
