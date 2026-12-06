@@ -53,6 +53,7 @@ final class Am {
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         Start below;          // activity it is over in its task
         String affinity;      // of its task
+        final java.util.Set<IBinder> captureObservers = new java.util.HashSet<>();   // registerScreenCaptureObserver
         Caller caller;        // who started it, for Activity.getInitialCaller (ActivityCallerState)
         Boolean immersive;    // setImmersive; null: the manifest's (FLAG_IMMERSIVE)
         boolean handoff, handoffFullTask, dockBigOverlays;   // setHandoffEnabled, setShouldDockBigOverlays: only kept
@@ -975,6 +976,11 @@ final class Am {
             throw new SecurityException("Permission Denial: " + what + "() from pid=" + Binder.getCallingPid()
                     + ", uid=" + Binder.getCallingUid() + " requires " + android.Manifest.permission.MANAGE_ACTIVITY_TASKS);
     }
+    /** ActivityManagerInternal.enforceCallingPermission */
+    static void enforce(String permission, String what) {
+        if (checkComponentPermission(permission, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Permission Denial: " + what + " from pid=" + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid() + " requires " + permission);
+    }
     static boolean isHome(Start s) {
         Intent i = s.intent;
         return i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)
@@ -1385,6 +1391,19 @@ final class Am {
         public android.graphics.Point getAppTaskThumbnailSize() {
             android.content.res.Resources r = android.content.res.Resources.getSystem();
             return new android.graphics.Point(r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_width), r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_height));
+        }
+        /** ATMS.registerScreenCaptureObserver (Activity.registerScreenCaptureCallback): kept per activity as ActivityRecord
+         *  does. AOSP tells them when the system UI takes a screenshot (WMS.notifyScreenshotListeners); screenshots here are
+         *  the desktop's, which tells no one, so they are kept and not called. */
+        public void registerScreenCaptureObserver(IBinder token, android.app.IScreenCaptureObserver observer) {
+            enforce(android.Manifest.permission.DETECT_SCREEN_CAPTURE, "registerScreenCaptureObserver");
+            Start s = TOKENS.get(token);
+            if (s != null) synchronized (s.captureObservers) { s.captureObservers.add(observer.asBinder()); }
+        }
+        public void unregisterScreenCaptureObserver(IBinder token, android.app.IScreenCaptureObserver observer) {
+            enforce(android.Manifest.permission.DETECT_SCREEN_CAPTURE, "unregisterScreenCaptureObserver");
+            Start s = TOKENS.get(token);
+            if (s != null) synchronized (s.captureObservers) { s.captureObservers.remove(observer.asBinder()); }
         }
         /** no voice interaction session here */
         public String getVoiceInteractorPackageName(IBinder interactor) { return null; }

@@ -219,6 +219,18 @@ public final class A3 {
                 String s = android.provider.Settings.Global.getString(c.getContentResolver(), android.provider.Settings.Global.USER_DISABLED_HDR_FORMATS);
                 return s == null || s.isEmpty() ? new int[0] : java.util.Arrays.stream(s.split(",")).mapToInt(Integer::parseInt).toArray();
             }
+            // DisplayManagerService: brightness of a display only with CONTROL_DISPLAY_BRIGHTNESS (signature); the desktop's
+            // brightness is not Android's, so a holder gets no brightness (PowerManager.BRIGHTNESS_INVALID_FLOAT) and sets none
+            case "getBrightness": case "getBrightnessByUnit":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS, "Permission required to read the display brightness");
+                return android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
+            case "setBrightness": case "setBrightnessByUnit":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS, "Permission required to set the display brightness");
+                return null;
+            // DisplayDeviceConfig of the one display without HDR brightness data: ratio 1; another display has no config
+            case "getHighestHdrSdrRatio":
+                if ((Integer) args[0] != 0) throw new IllegalArgumentException("Display ID does not have a config: " + args[0]);
+                return 1f;
             case "setUserDisabledHdrTypes": {
                 StringBuilder b = new StringBuilder();
                 for (int t : (int[]) args[0]) b.append(b.length() > 0 ? "," : "").append(t);
@@ -238,6 +250,19 @@ public final class A3 {
                 if ((Integer) args[1] != 0) throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + args[1]);
                 rotationWatchers.add((android.view.IRotationWatcher) args[0]);
                 return WindowLayer.outRotation;
+            // KeyguardManager.exitKeyguardSecurely: with DISABLE_KEYGUARD; no lock screen here, so as KeyguardViewMediator
+            // .verifyUnlock without a secure keyguard: success
+            case "exitKeyguardSecurely": {
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DISABLE_KEYGUARD, "exitKeyguardSecurely");
+                if (args[0] == null) throw new IllegalArgumentException("callback == null");
+                try { ((android.view.IOnKeyguardExitResult) args[0]).onKeyguardExitResult(true); } catch (android.os.RemoteException e) { /* gone */ }
+                return null;
+            }
+            // WindowManager.addScreenRecordingCallback (DETECT_SCREEN_RECORDING): whether a MediaProjection records an activity of
+            // this uid (ScreenRecordingCallbackController); a recording of the desktop is the desktop's and not told to apps, so not
+            case "registerScreenRecordingCallback": case "unregisterScreenRecordingCallback":
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DETECT_SCREEN_RECORDING, method);
+                return method.startsWith("register") ? (Object) false : null;
             case "removeRotationWatcher":
                 rotationWatchers.removeIf(w -> w.asBinder() == ((android.view.IRotationWatcher) args[0]).asBinder()); return null;
             case "getPreferredOptionsPanelGravity": {

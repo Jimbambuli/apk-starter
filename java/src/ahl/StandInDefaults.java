@@ -4,10 +4,8 @@ package ahl;
  * Methods of the app-local stand-ins (A3.StandIn: window, display, input, input_method, clipboard and their sub-interfaces;
  * WindowLayer: session) for which the Java default (0, false, null, empty list, nothing done) is the right answer, with
  * why. Any other method without an answer of its own is UNIMPLEMENTED (A3.unknown). Not here on purpose, because their
- * default would be wrong: window.exitKeyguardSecurely (a callback is due),
- * window.getSupportedDisplayHashAlgorithms (an array),
- * display.getHdrConversionMode, display.getHighestHdrSdrRatio, display.getBrightness, input.getKeyCodeForKeyLocation,
- * input_method stylus handwriting calls with a callback.
+ * default would be wrong: window.getSupportedDisplayHashAlgorithms (an array), display.getHdrConversionMode,
+ * input.getKeyCodeForKeyLocation, input_method stylus handwriting calls with a callback.
  */
 final class StandInDefaults {
     static final java.util.Set<String> OK = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -19,6 +17,12 @@ final class StandInDefaults {
         "session.updateRequestedVisibleTypes", "session.setOnBackInvokedCallbackInfo",
         // touch mode: a desktop with a pointer is not in touch mode; each window keeps its own (ViewRootImpl)
         "window.isInTouchMode", "window.setInTouchMode", "window.setInTouchModeOnAllDisplays",
+        // no cross-window blur: BlurController enables it only with ro.surface_flinger.supports_background_blur (not set:
+        // no SurfaceFlinger), so registering answers false and the state never changes
+        "window.registerCrossWindowBlurEnabledListener", "window.unregisterCrossWindowBlurEnabledListener",
+        // Session.outOfMemory: WMS reclaims leaked surfaces of other windows; each process here owns its windows' surfaces
+        // alone, so nothing is reclaimed (false: ViewRootImpl then ends its process, as there)
+        "session.outOfMemory",
         // input is applied in the process as it comes (no input transactions of SurfaceFlinger to wait for)
         "window.syncInputTransactions",
         // no display areas: a window context keeps its display's configuration

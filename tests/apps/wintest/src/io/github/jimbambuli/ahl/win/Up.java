@@ -18,6 +18,14 @@ public class Up extends Main {
         log("client initial caller uid " + (getInitialCaller().getUid() == android.os.Process.myUid() ? "own" : getInitialCaller().getUid())
                 + " package " + getInitialCaller().getPackage());
         log("client up recreates task " + shouldUpRecreateTask(new Intent(this, Main.class)));
+        // what the window manager and the display tell an app of the device: no cross-window blur, no HDR headroom, no
+        // lock screen to leave, no recording of its windows; a screenshot callback is kept
+        getWindowManager().addCrossWindowBlurEnabledListener(getMainExecutor(), on -> log("client cross-window blur " + on));
+        log("client hdr/sdr ratio " + getDisplay().getHighestHdrSdrRatio());
+        getSystemService(android.app.KeyguardManager.class).exitKeyguardSecurely(ok -> log("client keyguard exit " + ok));
+        registerScreenCaptureCallback(getMainExecutor(), () -> log("client screenshot"));
+        log("client screen capture callback registered");
+        log("client screen recording " + getWindowManager().addScreenRecordingCallback(getMainExecutor(), st -> log("client recording now " + st)));
         later(() -> startActivityForResult(new Intent(this, UpSub.class), 9));
         later(() -> { log("client finishActivity 9"); finishActivity(9); }, 2500);
     }
