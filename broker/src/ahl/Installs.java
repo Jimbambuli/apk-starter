@@ -588,7 +588,9 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
 
     /** BroadcastHelper.sendPackageBroadcast: data package:NAME, from the system, also to stopped/background apps. */
     static void packageBroadcast(String action, String pkg, Bundle extras) {
-        Intent i = new Intent(action, Uri.fromParts("package", pkg, null)).putExtras(extras).addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
+        // BroadcastHelper.sendPackageBroadcast: per user, with EXTRA_USER_HANDLE (ShortcutService ignores one without it)
+        Intent i = new Intent(action, Uri.fromParts("package", pkg, null)).putExtras(extras).putExtra(Intent.EXTRA_USER_HANDLE, 0)
+                .addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
         Am.pm.notifyMonitors(i);
         if (Intent.ACTION_PACKAGE_ADDED.equals(action) || Intent.ACTION_PACKAGE_REMOVED.equals(action) && !extras.getBoolean(Intent.EXTRA_REPLACING))
             Roles.maybeGrantDefaultRoles();   // RoleService's package receiver
