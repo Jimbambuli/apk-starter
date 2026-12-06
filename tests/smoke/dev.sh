@@ -6,9 +6,10 @@
 #   nfc     state, reader mode, foreground dispatch, start by the manifest (a package without NFC too), NDEF, polling only with a window
 #   tel     SIM, network, permissions, SMS sent and received (also without a process), calls to the desktop's dialer; telnosim, telnone
 #   telrole the SMS database (AOSP's TelephonyProvider), the default SMS app
+#   telecom a VoIP app's self-managed calls (ConnectionService, conference, transactional) and the default dialer's InCallService
 #   none    nothing of it on the bus
 # usage: dev.sh TREE OUTDIR [PART...]   env AHL_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telrole telnosim telnone none}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telrole telnosim telnone telecom none}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
 export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis)
@@ -227,6 +228,34 @@ IN
   local L=$O/telnone/log/io.github.jimbambuli.ahl.dev.log
   chk $L 'tel features false false false false false' "no modem: no features"; chk $L 'tel sim = 0' "... SIM unknown"
   no $O/telnone/broker.log 'phone: first user' "... nothing connected"; no $L 'FATAL|FAILED' "no failure"
+}
+
+telecom() {
+  run telecom "" "" "" <<'IN'
+kill $BP; wait $BP; : > $BL; : > $D/pulse; export AHL_PULSE=$D/pulse; broker   # a sound server named: microphone, and with it android.software.telecom
+${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
+am "" tcacct; has 20 'done tcacct' $L
+am "" tcin; has 15 'incall state 4 .*app in' $L; has 8 'cs in extras hallo' $L; has 8 'incall rtt failed' $L
+am "" tcout; has 10 'incall added 4 sip:bert' $L
+am "" tcconf; has 10 'incall added 4 .*conference true children 2' $L
+am "" tcend; has 10 'incall removed 7 .*conference true' $L; sleep 3
+am "" tctx; has 10 'tx disconnect ok' $L; sleep 1
+IN
+  local L=$O/telecom/log/io.github.jimbambuli.ahl.dev.log
+  chk $O/telecom/dialer.txt 'Success' "telecom set-default-dialer"
+  chk $L 'tc feature true' "android.software.telecom with a microphone"
+  chk $L 'tc register = 1 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
+  chk $L 'tc cs incoming' "incoming call: the app's ConnectionService"
+  chk $L 'tc incall added 2 sip:anna@example.org self true' "... in the default dialer's InCallService, ringing"
+  chk $L 'tc cs in answer' "... answered there"; chk $L 'tc incall state 4 .*hold true app in' "... active, capabilities and extras of the connection"
+  chk $L 'tc cs in audio route 8' "... audio: the speaker"; chk $L 'tc incall audio 8' "... the in-call service too"
+  chk $L 'tc cs in extras hallo' "extras from the in-call service"; chk $L 'tc incall rtt failed' "RTT request, the connection refuses"
+  chk $L 'tc incall added 4 sip:bert@example.org' "outgoing call"
+  chk $L 'tc conference = 2 calls' "conference of both calls"; chk $L 'tc incall added 4 .*conference true children 2' "... in the in-call service with its children"
+  chk $L 'tc incall parent true' "... the calls know their conference"
+  chk $L 'tc incall removed 7 .*conference true' "... disconnected"
+  for x in 'tx control' 'tx endpoint Speaker' 'tx active ok' 'tx disconnect ok'; do chk $L "tc $x" "transactional call: $x"; done
+  no $L 'FATAL|FAILED' "no failure"; no $O/telecom/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"
 }
 
 none() {

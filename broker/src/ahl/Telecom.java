@@ -73,8 +73,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
     }
     /** enforcePhoneAccountModificationForPackage with enforceTelecomFeature: without android.software.telecom (or
-     *  connectionservice) the accounts of apps are refused. The device does not declare it yet (Pm): CtsTelecomTestCases
-     *  self-managed and transactional are not green with it (see the L12 report). */
+     *  connectionservice) the accounts of apps are refused. The device declares it with a microphone (Pm). */
     static void modification(String pkg) {
         if (granted(Manifest.permission.MODIFY_PHONE_STATE)) return;
         if (!Broker.pm.hasSystemFeature(PackageManager.FEATURE_TELECOM, 0) && !Broker.pm.hasSystemFeature(PackageManager.FEATURE_CONNECTION_SERVICE, 0))
@@ -295,13 +294,19 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     // ---- calls (CallsManager)
     private static final CallEndpoint SPEAKER = new CallEndpoint("Speaker", CallEndpoint.TYPE_SPEAKER);
     final class Call {
-        final String id; final PhoneAccountHandle h; final int uid; final boolean incoming;
+        final String id; final int uid; final boolean incoming;
+        PhoneAccountHandle h;
         final long created = System.currentTimeMillis();
         long connected;
-        int state = Connection.STATE_NEW, video, caps;   // caps: the connection's, or the CallAttributes' of a transactional call
+        int state = Connection.STATE_NEW, videoState, caps;   // caps: the connection's, or the CallAttributes' of a transactional call
         boolean muted;
         Uri address; CharSequence name; DisconnectCause cause;
         Cs cs; ICallEventCallback cb;   // one of them
+        int props, rttMode; boolean conference, ringback, voip, processing;
+        String parent; List<String> conferenceable = List.of();
+        Bundle extras = new Bundle();
+        android.telecom.StatusHints hints;
+        com.android.internal.telecom.IVideoProvider video;
         Call(String id, PhoneAccountHandle h, int uid, boolean incoming) { this.id = id; this.h = h; this.uid = uid; this.incoming = incoming; }
     }
     /** CallsManager.checkIncomingCallPermitted / isOutgoingCallPermitted for self-managed accounts: at most one ringing call and
@@ -381,100 +386,237 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         if (!Telephony.allowed(pkg, "placeCall", Manifest.permission.CALL_PHONE) || handle == null) return;
         DesktopOpen.dial(handle, uid);
     }
-    /** ConnectionServiceWrapper.createConnection: bind the account's ConnectionService (as Telecom: auto create, foreground),
-     *  give it the adapter, ask for the connection. A failed bind fails the call (it is dropped). */
-    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid) {
+    /** ConnectionServiceWrapper.createConnection (createConference for a conference): the account's ConnectionService, bound
+     *  once for all its calls (ConnectionServiceRepository; as Telecom: auto create, foreground), gets the adapter and is
+     *  asked for the connection. A failed bind fails the call (it is dropped). */
+    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid) { connect(h, incoming, address, extras, uid, null); }
+    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid, List<Uri> participants) {
         Call c = new Call(newId(), h, uid, incoming);
+        c.conference = participants != null;
         int video = extras.getInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, android.telecom.VideoProfile.STATE_AUDIO_ONLY);
         c.address = address;
-        c.video = video;
+        c.videoState = video;
         ConnectionRequest r = new ConnectionRequest.Builder().setAccountHandle(h).setAddress(address).setExtras(extras).setVideoState(video)
-                .setTelecomCallId(c.id).setShouldShowIncomingCallUi(false).build();
-        synchronized (this) { calls.put(c.id, c); }
-        Cs cs = new Cs(c, r);
-        c.cs = cs;
+                .setTelecomCallId(c.id).setShouldShowIncomingCallUi(false)
+                .setParticipants(participants).setIsAdhocConferenceCall(participants != null).build();
+        ComponentName cn = h.getComponentName();
+        Cs cs;
+        boolean bind;
+        synchronized (this) {
+            cs = bindings.get(cn);
+            bind = cs == null;
+            if (bind) bindings.put(cn, cs = new Cs(cn, h, uid));
+            c.cs = cs;
+            calls.put(c.id, c);
+        }
+        cs.create(c, r);
+        if (!bind) return;
         long t = Binder.clearCallingIdentity();
         try {
-            int b = ActiveServices.bind(new Intent(android.telecom.ConnectionService.SERVICE_INTERFACE).setComponent(h.getComponentName()), null, cs,
+            int b = ActiveServices.bind(new Intent(android.telecom.ConnectionService.SERVICE_INTERFACE).setComponent(cn), null, cs,
                     Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE | Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS, null, "android",
                     android.os.Process.SYSTEM_UID, android.os.Process.myPid());
-            if (b != 1) { D.log("broker: telecom: bind of " + h.getComponentName() + " failed (" + b + ")"); state(c, Connection.STATE_DISCONNECTED); }
+            if (b != 1) { D.log("broker: telecom: bind of " + cn + " failed (" + b + ")"); cs.gone(); }
         } finally { Binder.restoreCallingIdentity(t); }
     }
-    /** The bound ConnectionService of one call, and Telecom's adapter for it. */
+    private final Map<ComponentName, Cs> bindings = new HashMap<>();
+    /** A bound ConnectionService and Telecom's adapter for it (ConnectionServiceWrapper): one per service, for all its calls. */
     final class Cs extends android.app.IServiceConnection.Stub {
-        final Call c; final ConnectionRequest r; IConnectionService s; boolean unbound;
-        Cs(Call c, ConnectionRequest r) { this.c = c; this.r = r; }
+        final ComponentName cn; final PhoneAccountHandle h; final int uid;
+        IConnectionService s; boolean unbound;
+        private final List<Runnable> pending = new ArrayList<>();   // creations before the service is connected
+        Cs(ComponentName cn, PhoneAccountHandle h, int uid) { this.cn = cn; this.h = h; this.uid = uid; }
+        /** createConnection or createConference for a new call, once the service is there. */
+        void create(Call c, ConnectionRequest r) {
+            Runnable x = () -> {
+                try {
+                    if (c.conference) s.createConference(null, c.id, r, c.incoming, false, null);
+                    else s.createConnection(null, c.id, r, c.incoming, false, null);
+                } catch (RemoteException e) { gone(); }
+            };
+            synchronized (this) { if (s == null) { pending.add(x); return; } }
+            Scheduling.TIMER.execute(x);
+        }
         public void connected(ComponentName name, IBinder service, android.app.IBinderSession session, boolean dead) {
-            if (service == null || s != null) return;
-            s = IConnectionService.Stub.asInterface(service);
+            if (service == null) return;
+            List<Runnable> l;
+            synchronized (this) {
+                if (s != null) return;
+                s = IConnectionService.Stub.asInterface(service);
+                l = new ArrayList<>(pending);
+                pending.clear();
+            }
             Scheduling.TIMER.execute(() -> {
                 try {
-                    service.linkToDeath(() -> { D.log("broker: telecom: connection service of " + c.id + " died"); state(c, Connection.STATE_DISCONNECTED); unbind(); }, 0);
+                    service.linkToDeath(() -> { D.log("broker: telecom: connection service " + cn.flattenToShortString() + " died"); gone(); }, 0);
                     s.addConnectionServiceAdapter(adapter, null);
-                    s.createConnection(null, c.id, r, c.incoming, false, null);
-                } catch (RemoteException e) { state(c, Connection.STATE_DISCONNECTED); unbind(); }
+                    for (Runnable x : l) x.run();
+                } catch (RemoteException e) { gone(); }
             });
         }
+        /** The calls of this binding (the first one, and the conferences and connections its service added). */
+        private List<Call> mine() {
+            synchronized (Telecom.this) { List<Call> l = new ArrayList<>(); for (Call x : calls.values()) if (x.cs == this) l.add(x); return l; }
+        }
+        private Call get(String id) { synchronized (Telecom.this) { Call x = calls.get(id); return x != null && x.cs == this ? x : null; } }
+        /** The service died or failed: all its calls are disconnected. */
+        void gone() { for (Call x : mine()) state(x, Connection.STATE_DISCONNECTED); unbind(); }
+        /** A call removed: the binding goes with its last call. */
+        void removed(Call x) { state(x, Connection.STATE_DISCONNECTED); if (mine().isEmpty()) unbind(); }
         synchronized void unbind() {
             if (unbound) return;
             unbound = true;
+            synchronized (Telecom.this) { bindings.remove(cn, this); }
             long t = Binder.clearCallingIdentity();
             try { ActiveServices.unbind(this); } finally { Binder.restoreCallingIdentity(t); }
         }
         /** Telecom's CallAudioState / endpoints for a call that is there: the desktop's speaker, not muted. */
-        void audio() throws RemoteException {
-            s.onCallAudioStateChanged(c.id, new CallAudioState(c.muted, CallAudioState.ROUTE_SPEAKER, CallAudioState.ROUTE_SPEAKER), null);
-            s.onCallEndpointChanged(c.id, SPEAKER, null);
-            s.onAvailableCallEndpointsChanged(c.id, List.of(SPEAKER), null);
-            s.onMuteStateChanged(c.id, c.muted, null);
+        void audio(Call x) throws RemoteException {
+            s.onCallAudioStateChanged(x.id, new CallAudioState(x.muted, CallAudioState.ROUTE_SPEAKER, CallAudioState.ROUTE_SPEAKER), null);
+            s.onCallEndpointChanged(x.id, SPEAKER, null);
+            s.onAvailableCallEndpointsChanged(x.id, List.of(SPEAKER), null);
+            s.onMuteStateChanged(x.id, x.muted, null);
+        }
+        /** A conference or connection the service adds itself (ConnectionServiceWrapper.addConferenceCall,
+         *  addExistingConnection): a call of the same app; the connections it names join the conference. */
+        private Call added(String id, PhoneAccountHandle h, int state, int caps, int props, int video, Uri address, String name, boolean conference, List<String> children) {
+            Call x;
+            synchronized (Telecom.this) {
+                if (calls.containsKey(id)) return null;
+                x = new Call(id, h != null ? h : this.h, uid, false);
+                x.cs = this; x.caps = caps; x.props = props; x.videoState = video; x.address = address; x.name = name; x.conference = conference;
+                calls.put(id, x);
+            }
+            List<Call> l = new ArrayList<>();
+            for (String k : children) { Call y = get(k); if (y != null) { y.parent = id; l.add(y); } }   // known when the conference is shown
+            state(x, state == Connection.STATE_NEW || state == Connection.STATE_INITIALIZING ? Connection.STATE_ACTIVE : state);
+            for (Call y : l) inCall.update(y);
+            return x;
         }
         final IConnectionServiceAdapter adapter = new IConnectionServiceAdapter.Stub() {
             @Override public boolean onTransact(int code, Parcel d, Parcel rp, int f) throws RemoteException {
                 try { return super.onTransact(code, d, rp, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
             }
-            private boolean mine(String id) { return c.id.equals(id); }
+            private void set(String id, java.util.function.Consumer<Call> f) { Call x = get(id); if (x != null) { f.accept(x); inCall.update(x); } }
             public void handleCreateConnectionComplete(String id, ConnectionRequest req, ParcelableConnection pc, Session.Info i) throws RemoteException {
-                if (!mine(id)) return;
+                Call x = get(id);
+                if (x == null) return;
                 if (pc.getState() == Connection.STATE_DISCONNECTED) {   // CreateConnectionProcessor: failed
                     D.log("broker: telecom: call " + id + " not created: " + pc.getDisconnectCause());
-                    c.cause = pc.getDisconnectCause();
-                    state(c, Connection.STATE_DISCONNECTED); unbind(); return;
+                    x.cause = pc.getDisconnectCause();
+                    removed(x); return;
                 }
-                c.caps = pc.getConnectionCapabilities();
-                c.video = pc.getVideoState();
-                if (pc.getHandle() != null) c.address = pc.getHandle();
-                c.name = pc.getCallerDisplayName();
-                state(c, pc.getState() == Connection.STATE_NEW || pc.getState() == Connection.STATE_INITIALIZING ? (c.incoming ? Connection.STATE_RINGING : Connection.STATE_DIALING) : pc.getState());
+                x.caps = pc.getConnectionCapabilities();
+                x.props = pc.getConnectionProperties();
+                x.videoState = pc.getVideoState();
+                if (pc.getHandle() != null) x.address = pc.getHandle();
+                x.name = pc.getCallerDisplayName();
+                x.hints = pc.getStatusHints();
+                if (pc.getExtras() != null) x.extras.putAll(pc.getExtras());
+                state(x, pc.getState() == Connection.STATE_NEW || pc.getState() == Connection.STATE_INITIALIZING ? (x.incoming ? Connection.STATE_RINGING : Connection.STATE_DIALING) : pc.getState());
                 s.createConnectionComplete(id, null);
-                audio();
+                audio(x);
             }
-            public void setActive(String id, Session.Info i) { if (mine(id)) state(c, Connection.STATE_ACTIVE); }
-            public void setRinging(String id, Session.Info i) { if (mine(id)) state(c, Connection.STATE_RINGING); }
-            public void setDialing(String id, Session.Info i) { if (mine(id)) state(c, Connection.STATE_DIALING); }
-            public void setOnHold(String id, Session.Info i) { if (mine(id)) state(c, Connection.STATE_HOLDING); }
-            public void setDisconnected(String id, DisconnectCause cause, Session.Info i) { if (mine(id)) { c.cause = cause; state(c, Connection.STATE_DISCONNECTED); } }
-            /** Connection.destroy: the call is gone; with it the binding (one call per binding here). */
-            public void removeCall(String id, Session.Info i) { if (mine(id)) { state(c, Connection.STATE_DISCONNECTED); unbind(); } }
-            public void setRingbackRequested(String id, boolean ringing, Session.Info i) {}
-            public void setConnectionCapabilities(String id, int caps, Session.Info i) { if (mine(id)) { c.caps = caps; inCall.update(c); } }
-            public void setConnectionProperties(String id, int props, Session.Info i) {}
-            public void setVideoState(String id, int v, Session.Info i) { if (mine(id)) { c.video = v; inCall.update(c); } }
-            public void setIsVoipAudioMode(String id, boolean voip, Session.Info i) {}
-            public void setStatusHints(String id, android.telecom.StatusHints h, Session.Info i) {}
-            public void setAddress(String id, Uri a, int p, Session.Info i) { if (mine(id)) { c.address = a; inCall.update(c); } }
-            public void setCallerDisplayName(String id, String n, int p, Session.Info i) { if (mine(id)) { c.name = n; inCall.update(c); } }
-            public void setVideoProvider(String id, com.android.internal.telecom.IVideoProvider p, Session.Info i) {}
-            public void setConferenceableConnections(String id, List<String> ids, Session.Info i) {}
-            public void putExtras(String id, Bundle x, Session.Info i) {}
-            public void removeExtras(String id, List<String> keys, Session.Info i) {}
-            public void onConnectionEvent(String id, String e, Bundle x, Session.Info i) { if (mine(id)) inCall.event(c, e, x); }
+            public void handleCreateConferenceComplete(String id, ConnectionRequest req, android.telecom.ParcelableConference pc, Session.Info i) throws RemoteException {
+                Call x = get(id);
+                if (x == null) return;
+                if (pc.getState() == Connection.STATE_DISCONNECTED) {
+                    D.log("broker: telecom: conference " + id + " not created: " + pc.getDisconnectCause());
+                    x.cause = pc.getDisconnectCause();
+                    removed(x); return;
+                }
+                x.conference = true;
+                x.caps = pc.getConnectionCapabilities();
+                x.props = pc.getConnectionProperties();
+                x.videoState = pc.getVideoState();
+                if (pc.getHandle() != null) x.address = pc.getHandle();
+                x.name = pc.getCallerDisplayName();
+                x.hints = pc.getStatusHints();
+                if (pc.getExtras() != null) x.extras.putAll(pc.getExtras());
+                state(x, pc.getState() == Connection.STATE_NEW || pc.getState() == Connection.STATE_INITIALIZING ? (x.incoming ? Connection.STATE_RINGING : Connection.STATE_DIALING) : pc.getState());
+                s.createConferenceComplete(id, null);
+                audio(x);
+            }
+            public void setActive(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_ACTIVE); }
+            public void setRinging(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_RINGING); }
+            public void setDialing(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_DIALING); }
+            public void setPulling(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_PULLING_CALL); }
+            public void setOnHold(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_HOLDING); }
+            /** Simulated ringing is for emergency callbacks on managed calls; a self-managed call rings as it says. */
+            public void setSimulatedRinging(String id, Session.Info i) { Call x = get(id); if (x != null) state(x, Connection.STATE_RINGING); }
+            public void setDisconnected(String id, DisconnectCause cause, Session.Info i) { Call x = get(id); if (x != null) { x.cause = cause; state(x, Connection.STATE_DISCONNECTED); } }
+            /** Connection.destroy: the call is gone. */
+            public void removeCall(String id, Session.Info i) { Call x = get(id); if (x != null) removed(x); }
+            /** Kept with the call; the ringback tone of a self-managed call is the app's own (no tone player in Telecom here). */
+            public void setRingbackRequested(String id, boolean ringing, Session.Info i) { set(id, x -> x.ringback = ringing); }
+            public void setConnectionCapabilities(String id, int caps, Session.Info i) { set(id, x -> x.caps = caps); }
+            public void setConnectionProperties(String id, int props, Session.Info i) { set(id, x -> x.props = props); }
+            public void setVideoState(String id, int v, Session.Info i) { set(id, x -> x.videoState = v); }
+            /** The VoIP audio mode is the app's (MODE_IN_COMMUNICATION); the desktop's sound server routes it. */
+            public void setIsVoipAudioMode(String id, boolean voip, Session.Info i) { set(id, x -> x.voip = voip); }
+            public void setStatusHints(String id, android.telecom.StatusHints h, Session.Info i) { set(id, x -> x.hints = h); }
+            public void setAddress(String id, Uri a, int p, Session.Info i) { set(id, x -> x.address = a); }
+            public void setCallerDisplayName(String id, String n, int p, Session.Info i) { set(id, x -> x.name = n); }
+            /** The in-call service talks to the connection's video provider directly. */
+            public void setVideoProvider(String id, com.android.internal.telecom.IVideoProvider p, Session.Info i) { set(id, x -> x.video = p); }
+            public void setConferenceableConnections(String id, List<String> ids, Session.Info i) { set(id, x -> x.conferenceable = ids == null ? List.of() : new ArrayList<>(ids)); }
+            public void putExtras(String id, Bundle b, Session.Info i) { if (b != null) set(id, x -> x.extras.putAll(b)); }
+            public void removeExtras(String id, List<String> keys, Session.Info i) { if (keys != null) set(id, x -> { for (String k : keys) x.extras.remove(k); }); }
+            public void onConnectionEvent(String id, String e, Bundle b, Session.Info i) { Call x = get(id); if (x != null) inCall.event(x, e, b); }
             public void setCallDirection(String id, int d, Session.Info i) {}
+            /** The service gave up the call focus: there is no focus manager here, every service keeps its calls. */
             public void onConnectionServiceFocusReleased(Session.Info i) {}
+            public void addConferenceCall(String id, android.telecom.ParcelableConference pc, Session.Info i) {
+                added(id, pc.getPhoneAccount(), pc.getState(), pc.getConnectionCapabilities(), pc.getConnectionProperties(), pc.getVideoState(), pc.getHandle(),
+                        pc.getCallerDisplayName(), true, pc.getConnectionIds());
+            }
+            public void addConferenceCallFromConnection(String id, android.telecom.ParcelableConference pc, Session.Info i) { addConferenceCall(id, pc, i); }
+            public void addExistingConnection(String id, ParcelableConnection pc, Session.Info i) {
+                added(id, pc.getPhoneAccount(), pc.getState(), pc.getConnectionCapabilities(), pc.getConnectionProperties(), pc.getVideoState(), pc.getHandle(),
+                        pc.getCallerDisplayName(), false, List.of());
+            }
+            /** Only for a caller with MODIFY_PHONE_STATE (else ignored, as ConnectionServiceWrapper). */
+            public void setConferenceState(String id, boolean on, Session.Info i) { if (granted(Manifest.permission.MODIFY_PHONE_STATE)) set(id, x -> x.conference = on); }
+            /** The connection joins a conference of this service, or leaves it (null). */
+            public void setIsConferenced(String id, String conference, Session.Info i) {
+                Call k = conference == null ? null : get(conference);
+                set(id, x -> x.parent = k == null ? null : k.id);
+                if (k != null) inCall.update(k);
+            }
+            public void onPhoneAccountChanged(String id, PhoneAccountHandle h, Session.Info i) { if (h != null) set(id, x -> x.h = h); }
+            /** Remote connection services are the SIM call managers' (RemoteConnectionService); there is none. */
+            public void queryRemoteConnectionServices(com.android.internal.telecom.RemoteServiceCallback cb, String pkg, Session.Info i) throws RemoteException {
+                cb.onResult(new ArrayList<>(), new ArrayList<>());
+            }
+            /** Only an external call can be marked as audio processing (ConnectionServiceWrapper); it is shown so to the in-call service. */
+            public void setAudioProcessing(String id, Session.Info i, int useCase) {
+                Call x = get(id);
+                if (x == null || (x.props & Connection.PROPERTY_IS_EXTERNAL_CALL) == 0) throw new IllegalStateException("Call is not external.");
+                x.processing = true;
+                inCall.update(x);
+            }
+            /** One route, the desktop's speaker: the connection hears its audio state again. */
+            public void setAudioRoute(String id, int route, String bluetooth, Session.Info i) throws RemoteException { Call x = get(id); if (x != null) audio(x); }
             /** The one endpoint: asked for it, success; another does not exist. */
             public void requestCallEndpointChange(String id, CallEndpoint e, ResultReceiver rr, Session.Info i) {
                 if (SPEAKER.equals(e)) rr.send(CallEndpoint.ENDPOINT_OPERATION_SUCCESS, null);
                 else rr.send(CallEndpoint.ENDPOINT_OPERATION_FAILED, endpointError());
+            }
+            public void setConferenceMergeFailed(String id, Session.Info i) { Call x = get(id); if (x != null) inCall.event(x, android.telecom.Connection.EVENT_CALL_MERGE_FAILED, null); }
+            public void onPostDialWait(String id, String remaining, Session.Info i) { Call x = get(id); if (x != null) inCall.postDialWait(x, remaining); }
+            /** Telecom plays the digit as a local DTMF tone; the sound of a self-managed call is the app's. */
+            public void onPostDialChar(String id, char c, Session.Info i) {}
+            public void onRttInitiationSuccess(String id, Session.Info i) { set(id, x -> x.props |= Connection.PROPERTY_IS_RTT); }
+            public void onRttInitiationFailure(String id, int reason, Session.Info i) { Call x = get(id); if (x != null) { Telecom.this.adapter.dropRtt(id); inCall.rttFailed(x, reason); } }
+            public void onRttSessionRemotelyTerminated(String id, Session.Info i) { Telecom.this.adapter.dropRtt(id); set(id, x -> x.props &= ~Connection.PROPERTY_IS_RTT); }
+            public void onRemoteRttRequest(String id, Session.Info i) { Call x = get(id); if (x != null) inCall.rttRequest(x); }
+            public void resetConnectionTime(String id, Session.Info i) { set(id, x -> x.connected = System.currentTimeMillis()); }
+            /** Only the SIM call manager may ask for the location (emergency calls); there is none. */
+            public void queryLocation(String id, long timeout, String provider, ResultReceiver rr, Session.Info i) {
+                Bundle b = new Bundle();
+                b.putParcelable(android.telecom.QueryLocationException.QUERY_LOCATION_ERROR,
+                        new android.telecom.QueryLocationException("The operation is not permitted", android.telecom.QueryLocationException.ERROR_NOT_PERMITTED));
+                rr.send(0, b);
             }
         };
     }
@@ -518,7 +660,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         c.caps = a.getCallCapabilities();
         c.address = a.getAddress();
         c.name = a.getDisplayName();
-        c.video = a.getCallType() == CallAttributes.VIDEO_CALL ? android.telecom.VideoProfile.STATE_BIDIRECTIONAL : android.telecom.VideoProfile.STATE_AUDIO_ONLY;
+        c.videoState = a.getCallType() == CallAttributes.VIDEO_CALL ? android.telecom.VideoProfile.STATE_BIDIRECTIONAL : android.telecom.VideoProfile.STATE_AUDIO_ONLY;
         Scheduling.TIMER.execute(() -> {
             try {
                 if (!permitted(h, incoming)) {   // IncomingCallTransaction/OutgoingCallTransaction: CallsManager refuses it
@@ -611,7 +753,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 rr.send(CallException.CODE_ERROR_UNKNOWN, error("Video calling is not supported by the target account", CallException.CODE_ERROR_UNKNOWN));
                 return;
             }
-            c.video = video;
+            c.videoState = video;
             rr.send(TelecomManager.TELECOM_TRANSACTION_SUCCESS, null);
             try { c.cb.onVideoStateChanged(id, video); } catch (RemoteException e) { }
             inCall.update(c);
@@ -619,13 +761,70 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     }
 
     // ---- in-call service (InCallController, InCallAdapter)
-    /** Call.Details of a call (ParcelableCallUtils): self-managed (and transactional), hold if it can, mute, the one route. */
-    private static android.telecom.ParcelableCall parcel(Call c) {
-        boolean hold = c.cb != null ? (c.caps & CallAttributes.SUPPORTS_SET_INACTIVE) != 0 : (c.caps & Connection.CAPABILITY_HOLD) != 0;
-        int caps = android.telecom.Call.Details.CAPABILITY_MUTE | (hold ? android.telecom.Call.Details.CAPABILITY_HOLD | android.telecom.Call.Details.CAPABILITY_SUPPORT_HOLD : 0);
-        int props = android.telecom.Call.Details.PROPERTY_SELF_MANAGED | (c.cb != null ? android.telecom.Call.Details.PROPERTY_IS_TRANSACTIONAL : 0);
+    /** ParcelableCallUtils: a connection's capabilities and properties as the in-call service's Call.Details has them. */
+    static final class ParcelableCallCaps {
+        private static final int[] CAPABILITIES = {
+                Connection.CAPABILITY_HOLD, android.telecom.Call.Details.CAPABILITY_HOLD,
+                Connection.CAPABILITY_SUPPORT_HOLD, android.telecom.Call.Details.CAPABILITY_SUPPORT_HOLD,
+                Connection.CAPABILITY_MERGE_CONFERENCE, android.telecom.Call.Details.CAPABILITY_MERGE_CONFERENCE,
+                Connection.CAPABILITY_SWAP_CONFERENCE, android.telecom.Call.Details.CAPABILITY_SWAP_CONFERENCE,
+                Connection.CAPABILITY_RESPOND_VIA_TEXT, android.telecom.Call.Details.CAPABILITY_RESPOND_VIA_TEXT,
+                Connection.CAPABILITY_MUTE, android.telecom.Call.Details.CAPABILITY_MUTE,
+                Connection.CAPABILITY_MANAGE_CONFERENCE, android.telecom.Call.Details.CAPABILITY_MANAGE_CONFERENCE,
+                Connection.CAPABILITY_SUPPORTS_VT_LOCAL_RX, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_RX,
+                Connection.CAPABILITY_SUPPORTS_VT_LOCAL_TX, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_TX,
+                Connection.CAPABILITY_SUPPORTS_VT_LOCAL_BIDIRECTIONAL, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_LOCAL_BIDIRECTIONAL,
+                Connection.CAPABILITY_SUPPORTS_VT_REMOTE_RX, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_REMOTE_RX,
+                Connection.CAPABILITY_SUPPORTS_VT_REMOTE_TX, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_REMOTE_TX,
+                Connection.CAPABILITY_SUPPORTS_VT_REMOTE_BIDIRECTIONAL, android.telecom.Call.Details.CAPABILITY_SUPPORTS_VT_REMOTE_BIDIRECTIONAL,
+                Connection.CAPABILITY_SEPARATE_FROM_CONFERENCE, android.telecom.Call.Details.CAPABILITY_SEPARATE_FROM_CONFERENCE,
+                Connection.CAPABILITY_DISCONNECT_FROM_CONFERENCE, android.telecom.Call.Details.CAPABILITY_DISCONNECT_FROM_CONFERENCE,
+                Connection.CAPABILITY_CAN_UPGRADE_TO_VIDEO, android.telecom.Call.Details.CAPABILITY_CAN_UPGRADE_TO_VIDEO,
+                Connection.CAPABILITY_CAN_PAUSE_VIDEO, android.telecom.Call.Details.CAPABILITY_CAN_PAUSE_VIDEO,
+                Connection.CAPABILITY_CAN_SEND_RESPONSE_VIA_CONNECTION, android.telecom.Call.Details.CAPABILITY_CAN_SEND_RESPONSE_VIA_CONNECTION,
+                Connection.CAPABILITY_CANNOT_DOWNGRADE_VIDEO_TO_AUDIO, android.telecom.Call.Details.CAPABILITY_CANNOT_DOWNGRADE_VIDEO_TO_AUDIO,
+                Connection.CAPABILITY_CAN_PULL_CALL, android.telecom.Call.Details.CAPABILITY_CAN_PULL_CALL,
+                Connection.CAPABILITY_SUPPORT_DEFLECT, android.telecom.Call.Details.CAPABILITY_SUPPORT_DEFLECT,
+                Connection.CAPABILITY_ADD_PARTICIPANT, android.telecom.Call.Details.CAPABILITY_ADD_PARTICIPANT,
+                Connection.CAPABILITY_TRANSFER, android.telecom.Call.Details.CAPABILITY_TRANSFER,
+                Connection.CAPABILITY_TRANSFER_CONSULTATIVE, android.telecom.Call.Details.CAPABILITY_TRANSFER_CONSULTATIVE,
+                Connection.CAPABILITY_REMOTE_PARTY_SUPPORTS_RTT, android.telecom.Call.Details.CAPABILITY_REMOTE_PARTY_SUPPORTS_RTT};
+        private static final int[] PROPERTIES = {
+                Connection.PROPERTY_HIGH_DEF_AUDIO, android.telecom.Call.Details.PROPERTY_HIGH_DEF_AUDIO,
+                Connection.PROPERTY_WIFI, android.telecom.Call.Details.PROPERTY_WIFI,
+                Connection.PROPERTY_GENERIC_CONFERENCE, android.telecom.Call.Details.PROPERTY_GENERIC_CONFERENCE,
+                Connection.PROPERTY_EMERGENCY_CALLBACK_MODE, android.telecom.Call.Details.PROPERTY_EMERGENCY_CALLBACK_MODE,
+                Connection.PROPERTY_IS_EXTERNAL_CALL, android.telecom.Call.Details.PROPERTY_IS_EXTERNAL_CALL,
+                Connection.PROPERTY_HAS_CDMA_VOICE_PRIVACY, android.telecom.Call.Details.PROPERTY_HAS_CDMA_VOICE_PRIVACY,
+                Connection.PROPERTY_SELF_MANAGED, android.telecom.Call.Details.PROPERTY_SELF_MANAGED,
+                Connection.PROPERTY_ASSISTED_DIALING, android.telecom.Call.Details.PROPERTY_ASSISTED_DIALING,
+                Connection.PROPERTY_IS_RTT, android.telecom.Call.Details.PROPERTY_RTT,
+                Connection.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL, android.telecom.Call.Details.PROPERTY_NETWORK_IDENTIFIED_EMERGENCY_CALL,
+                Connection.PROPERTY_IS_ADHOC_CONFERENCE, android.telecom.Call.Details.PROPERTY_IS_ADHOC_CONFERENCE,
+                Connection.PROPERTY_CROSS_SIM, android.telecom.Call.Details.PROPERTY_CROSS_SIM,
+                Connection.PROPERTY_REMOTELY_HOSTED, android.telecom.Call.Details.PROPERTY_REMOTELY_HOSTED};
+        private static int convert(int[] map, int v) { int r = 0; for (int i = 0; i < map.length; i += 2) if ((v & map[i]) == map[i]) r |= map[i + 1]; return r; }
+        static int capabilities(int v) { return convert(CAPABILITIES, v); }
+        static int properties(int v) { return convert(PROPERTIES, v); }
+    }
+    /** Call.Details of a call (ParcelableCallUtils): self-managed (and transactional); a connection's capabilities and
+     *  properties as Connection.toCallCapabilities/Properties convert them, mute, the one route; conference and children. */
+    private android.telecom.ParcelableCall parcel(Call c) {
+        int caps, props = android.telecom.Call.Details.PROPERTY_SELF_MANAGED;
+        if (c.cb != null) {
+            caps = android.telecom.Call.Details.CAPABILITY_MUTE
+                    | ((c.caps & CallAttributes.SUPPORTS_SET_INACTIVE) != 0 ? android.telecom.Call.Details.CAPABILITY_HOLD | android.telecom.Call.Details.CAPABILITY_SUPPORT_HOLD : 0);
+            props |= android.telecom.Call.Details.PROPERTY_IS_TRANSACTIONAL;
+        } else {
+            caps = ParcelableCallCaps.capabilities(c.caps) | android.telecom.Call.Details.CAPABILITY_MUTE;
+            props |= ParcelableCallCaps.properties(c.props) | (c.conference ? android.telecom.Call.Details.PROPERTY_CONFERENCE : 0);
+        }
+        List<String> children = new ArrayList<>();
+        synchronized (this) { for (Call x : calls.values()) if (c.id.equals(x.parent)) children.add(x.id); }
         int state;
-        switch (c.state) {
+        switch (c.processing ? -1 : c.state) {
+            case -1: state = android.telecom.Call.STATE_AUDIO_PROCESSING; break;
+            case Connection.STATE_PULLING_CALL: state = android.telecom.Call.STATE_PULLING_CALL; break;
             case Connection.STATE_RINGING: state = android.telecom.Call.STATE_RINGING; break;
             case Connection.STATE_DIALING: state = android.telecom.Call.STATE_DIALING; break;
             case Connection.STATE_ACTIVE: state = android.telecom.Call.STATE_ACTIVE; break;
@@ -639,9 +838,11 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 .setConnectTimeMillis(c.connected).setCreationTimeMillis(c.created)
                 .setHandle(c.address).setHandlePresentation(TelecomManager.PRESENTATION_ALLOWED)
                 .setCallerDisplayName(c.name == null ? null : c.name.toString()).setCallerDisplayNamePresentation(TelecomManager.PRESENTATION_ALLOWED)
-                .setAccountHandle(c.h).setVideoState(c.video)
+                .setAccountHandle(c.h).setVideoState(c.videoState)
                 .setCallDirection(c.incoming ? android.telecom.Call.Details.DIRECTION_INCOMING : android.telecom.Call.Details.DIRECTION_OUTGOING)
-                .setChildCallIds(List.of()).setConferenceableCallIds(List.of()).setIntentExtras(new Bundle()).setExtras(new Bundle())
+                .setParentCallId(c.parent).setChildCallIds(children).setConferenceableCallIds(c.conferenceable).setIntentExtras(new Bundle()).setExtras(new Bundle(c.extras))
+                .setStatusHints(c.hints).setVideoCallProvider(c.video).setIsVideoCallProviderChanged(c.video != null)
+                .setRttCall(adapter.rttCall(c)).setIsRttCallChanged(true)
                 .setAssociatedUser(UserHandle.getUserHandleForUid(c.uid)).createParcelableCall();
     }
     /**
@@ -717,12 +918,30 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         synchronized void muted(boolean m) {
             if (s != null) try { s.onMuteStateChanged(m); } catch (RemoteException e) { }
         }
+        /** The in-call UI to the front (its activity is the dialer's), if it shows calls. */
+        synchronized void foreground(boolean pad) {
+            if (s != null && !shown.isEmpty()) try { s.bringToForeground(pad); } catch (RemoteException e) { }
+        }
+        synchronized void postDialWait(Call c, String remaining) {
+            if (s != null && shown.contains(c.id)) try { s.setPostDialWait(c.id, remaining); } catch (RemoteException e) { }
+        }
+        synchronized void rttFailed(Call c, int reason) {
+            if (s != null && shown.contains(c.id)) try { s.onRttInitiationFailure(c.id, reason); } catch (RemoteException e) { }
+        }
+        private int rttRequests;
+        synchronized void rttRequest(Call c) {
+            if (s != null && shown.contains(c.id)) try { s.onRttUpgradeRequest(c.id, ++rttRequests); } catch (RemoteException e) { }
+        }
+        synchronized void handoverFailed(Call c) {
+            if (c != null && s != null && shown.contains(c.id)) try { s.onHandoverFailed(c.id, android.telecom.Call.Callback.HANDOVER_FAILURE_NOT_SUPPORTED); } catch (RemoteException e) { }
+        }
         synchronized void event(Call c, String event, Bundle extras) {
             if (s != null && shown.contains(c.id)) try { s.onConnectionEvent(c.id, event, extras); } catch (RemoteException e) { }
         }
     }
     /** InCallAdapter: the in-call service's requests. A transactional call's app is asked first (CallControlCallback). */
-    private final com.android.internal.telecom.IInCallAdapter adapter = new com.android.internal.telecom.IInCallAdapter.Stub() {
+    private final InCallAdapter adapter = new InCallAdapter();
+    final class InCallAdapter extends com.android.internal.telecom.IInCallAdapter.Stub {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
@@ -732,7 +951,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             if (c == null || c.state != Connection.STATE_RINGING) return;
             if (c.cs != null && c.cs.s != null) { c.cs.s.answerVideo(id, video, null); return; }
             if (c.cb == null) return;
-            if (holdOthers(c) && ask(rr -> c.cb.onAnswer(id, video, rr)) == TelecomManager.TELECOM_TRANSACTION_SUCCESS) { c.video = video; state(c, Connection.STATE_ACTIVE); }
+            if (holdOthers(c) && ask(rr -> c.cb.onAnswer(id, video, rr)) == TelecomManager.TELECOM_TRANSACTION_SUCCESS) { c.videoState = video; state(c, Connection.STATE_ACTIVE); }
             else { c.cause = new DisconnectCause(DisconnectCause.ERROR); state(c, Connection.STATE_DISCONNECTED); }   // the answer failed: the call is gone
         }
         public void rejectCall(String id, boolean withMessage, String message) throws RemoteException { end(call(id), DisconnectCause.REJECTED); }
@@ -774,7 +993,102 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             }
             inCall.muted(m);
         }
-        public void setAudioRoute(int route, String bluetoothAddress) {}   // one route
+        /** One route, the desktop's speaker: every call hears its audio state again (CallAudioRouteController keeps it). */
+        public void setAudioRoute(int route, String bluetoothAddress) {
+            List<Call> l;
+            synchronized (Telecom.this) { l = new ArrayList<>(calls.values()); }
+            for (Call c : l) if (c.cs != null && c.cs.s != null) try { c.cs.audio(c); } catch (RemoteException e) { }
+        }
+        /** The ConnectionService of a call that has one (Call.java: a transactional call ignores these requests). */
+        private IConnectionService cs(String id) { Call c = call(id); return c == null || c.cs == null ? null : c.cs.s; }
+        public void conference(String id, String other) throws RemoteException { IConnectionService s = cs(id); if (s != null && cs(other) == s) s.conference(id, other, null); }
+        public void splitFromConference(String id) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.splitFromConference(id, null); }
+        public void mergeConference(String id) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.mergeConference(id, null); }
+        public void swapConference(String id) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.swapConference(id, null); }
+        public void addConferenceParticipants(String id, List<Uri> who) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.addConferenceParticipants(id, who, null); }
+        /** Only a ringing call can be deflected. */
+        public void deflectCall(String id, Uri to) throws RemoteException { Call c = call(id); IConnectionService s = cs(id); if (s != null && c.state == Connection.STATE_RINGING) s.deflect(id, to, null); }
+        public void postDialContinue(String id, boolean go) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.onPostDialContinue(id, go, null); }
+        /** Only an external call that can be pulled. */
+        public void pullExternalCall(String id) throws RemoteException {
+            Call c = call(id); IConnectionService s = cs(id);
+            if (s != null && (c.props & Connection.PROPERTY_IS_EXTERNAL_CALL) != 0 && (c.caps & Connection.CAPABILITY_CAN_PULL_CALL) != 0) s.pullExternalCall(id, null);
+        }
+        /** Extras from the in-call service go to the connection (Call.putInCallServiceExtras). */
+        public void putExtras(String id, Bundle b) throws RemoteException {
+            Call c = call(id); IConnectionService s = cs(id);
+            if (s == null || b == null) return;
+            c.extras.putAll(b);
+            s.onExtrasChanged(id, new Bundle(c.extras), null);
+        }
+        public void removeExtras(String id, List<String> keys) throws RemoteException {
+            Call c = call(id); IConnectionService s = cs(id);
+            if (s == null || keys == null) return;
+            for (String k : keys) c.extras.remove(k);
+            s.onExtrasChanged(id, new Bundle(c.extras), null);
+        }
+        /** RTT (Call.sendRttRequest, handleRttRequestResponse, stopRtt): text streams between the in-call service and the
+         *  connection over two pipes; a transactional call has none. */
+        private final Map<String, android.os.ParcelFileDescriptor[][]> rtt = new HashMap<>();
+        private synchronized android.os.ParcelFileDescriptor[][] streams(String id) throws RemoteException {
+            android.os.ParcelFileDescriptor[][] p = rtt.get(id);
+            if (p == null) {
+                try { p = new android.os.ParcelFileDescriptor[][] {android.os.ParcelFileDescriptor.createReliablePipe(), android.os.ParcelFileDescriptor.createReliablePipe()}; }
+                catch (java.io.IOException e) { throw new RemoteException(e.toString()); }
+                rtt.put(id, p);
+            }
+            return p;
+        }
+        public void sendRttRequest(String id) throws RemoteException {
+            IConnectionService s = cs(id);
+            if (s == null) return;
+            android.os.ParcelFileDescriptor[][] p = streams(id);
+            s.startRtt(id, p[0][0], p[1][1], null);   // in-call -> connection: read end; connection -> in-call: write end
+        }
+        public void respondToRttRequest(String id, int request, boolean accept) throws RemoteException {
+            IConnectionService s = cs(id);
+            if (s == null) return;
+            if (!accept) { s.respondToRttUpgradeRequest(id, null, null, null); return; }
+            android.os.ParcelFileDescriptor[][] p = streams(id);
+            s.respondToRttUpgradeRequest(id, p[0][0], p[1][1], null);
+        }
+        public void stopRtt(String id) throws RemoteException {
+            IConnectionService s = cs(id);
+            synchronized (this) { rtt.remove(id); }
+            if (s != null) s.stopRtt(id, null);
+            Call c = call(id);
+            if (c != null) { c.props &= ~Connection.PROPERTY_IS_RTT; inCall.update(c); }
+        }
+        /** The RTT mode is the in-call service's own setting of the call (Call.setRttMode). */
+        public void setRttMode(String id, int mode) { Call c = call(id); if (c != null) c.rttMode = mode; }
+        /** Telecom asks for an account only for a managed call without one (STATE_SELECT_PHONE_ACCOUNT); self-managed calls
+         *  have theirs. */
+        public void phoneAccountSelected(String id, PhoneAccountHandle h, boolean setDefault) {}
+        /** Handover between apps (CallsManager.requestHandover) is not built: the in-call service hears that it failed. */
+        public void handoverTo(String id, PhoneAccountHandle to, int video, Bundle extras) throws RemoteException { inCall.handoverFailed(call(id)); }
+        synchronized void dropRtt(String id) { rtt.remove(id); }
+        /** The in-call side of a call's RTT streams (ParcelableRttCall), if there are any. */
+        synchronized android.telecom.ParcelableRttCall rttCall(Call c) {
+            android.os.ParcelFileDescriptor[][] p = rtt.get(c.id);
+            return p == null || (c.props & Connection.PROPERTY_IS_RTT) == 0 ? null : new android.telecom.ParcelableRttCall(c.rttMode, p[0][1], p[1][0]);
+        }
+        public void playDtmfTone(String id, char digit) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.playDtmfTone(id, digit, null); }
+        public void stopDtmfTone(String id) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.stopDtmfTone(id, null); }
+        public void transferCall(String id, Uri to, boolean confirm) throws RemoteException { IConnectionService s = cs(id); if (s != null) s.transfer(id, to, confirm, null); }
+        public void consultativeTransfer(String id, String other) throws RemoteException { IConnectionService s = cs(id); if (s != null && cs(other) == s) s.consultativeTransfer(id, other, null); }
+        /** Background audio processing (call screening) needs CAPTURE_AUDIO_OUTPUT and MODIFY_AUDIO_ROUTING; it applies to
+         *  managed calls, there are none. */
+        public void enterBackgroundAudioProcessing(String id, int useCase) {
+            enforce(Manifest.permission.CAPTURE_AUDIO_OUTPUT, null);
+            enforce(Manifest.permission.MODIFY_AUDIO_ROUTING, null);
+        }
+        public void exitBackgroundAudioProcessing(String id, boolean ring) {
+            enforce(Manifest.permission.CAPTURE_AUDIO_OUTPUT, null);
+            enforce(Manifest.permission.MODIFY_AUDIO_ROUTING, null);
+        }
+        /** No proximity sensor wake lock on a desktop. */
+        public void turnOnProximitySensor() {}
+        public void turnOffProximitySensor(boolean screenOn) {}
         public void requestCallEndpointChange(CallEndpoint e, ResultReceiver rr) {
             if (SPEAKER.equals(e)) rr.send(CallEndpoint.ENDPOINT_OPERATION_SUCCESS, null);
             else rr.send(CallEndpoint.ENDPOINT_OPERATION_FAILED, endpointError());
@@ -785,18 +1099,94 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             if (c.cb != null) c.cb.onEvent(id, event, extras);
             else if (c.cs != null && c.cs.s != null) c.cs.s.sendCallEvent(id, event, extras, null);
         }
-    };
+    }
 
     // ---- the rest as before: no managed calls, no SIM accounts
     public boolean isInCall(String pkg, String feature) { Telephony.allowed(pkg, "isInCall", Telephony.READ); return false; }
     public boolean isInManagedCall(String pkg, String feature) { Telephony.allowed(pkg, "isInManagedCall", Telephony.READ); return false; }
     public boolean isRinging(String pkg) { return false; }
     public int getCallState() { return TelephonyManager.CALL_STATE_IDLE; }
-    public int getCallStateUsingPackage(String pkg, String feature) { return TelephonyManager.CALL_STATE_IDLE; }
+    /** The caller's package, READ_PHONE_STATE from target SDK S on; self-managed calls make no call state. */
+    public int getCallStateUsingPackage(String pkg, String feature) {
+        callingPackage(pkg);
+        if (Telephony.targetSdk() >= android.os.Build.VERSION_CODES.S && !canReadPhoneState(pkg, "getCallState"))
+            throw new SecurityException("getCallState API requires READ_PHONE_STATE for API version 31+");
+        return TelephonyManager.CALL_STATE_IDLE;
+    }
     public boolean endCall(String pkg) { if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw Telephony.denied("endCall", Manifest.permission.ANSWER_PHONE_CALLS); return false; }
-    public void silenceRinger(String pkg) {}
-    public void showInCallScreen(boolean pad, String pkg, String feature) {}
-    public void cancelMissedCallsNotification(String pkg) {}
+    /** TelecomServiceImpl.canReadPhoneState: privileged, the default dialer, or READ_PHONE_STATE with its app op. */
+    private boolean canReadPhoneState(String pkg, String what) {
+        if (granted(Telephony.PRIVILEGED) || pkg != null && pkg.equals(dialer())) return true;
+        return Telephony.allowed(pkg, what, Telephony.READ);
+    }
+    /** enforcePermissionOrPrivilegedDialer: the default dialer, else the permission. */
+    private void dialerOr(String p, String pkg) {
+        if (pkg != null && pkg.equals(dialer())) { callingPackage(pkg); return; }
+        enforce(p, null);
+    }
+    /** Nothing rings here (self-managed calls ring in their apps). */
+    public void silenceRinger(String pkg) { dialerOr(Manifest.permission.MODIFY_PHONE_STATE, pkg); }
+    /** InCallController.bringToForeground: only while there are calls the in-call service shows. */
+    public void showInCallScreen(boolean pad, String pkg, String feature) { if (canReadPhoneState(pkg, "showInCallScreen")) inCall.foreground(pad); }
+    /** MissedCallNotifier: no managed calls, no missed call notification. */
+    public void cancelMissedCallsNotification(String pkg) { dialerOr(Manifest.permission.MODIFY_PHONE_STATE, pkg); }
+    public boolean isInExternalCall(String pkg, String feature) {
+        if (!canReadPhoneState(pkg, "isInExternalCall")) throw new SecurityException("Only the default dialer or caller with READ_PHONE_STATE permission can use this method.");
+        synchronized (this) { for (Call c : calls.values()) if ((c.props & Connection.PROPERTY_IS_EXTERNAL_CALL) != 0) return true; }
+        return false;
+    }
+    public boolean hasManageOngoingCallsPermission(String pkg) {
+        callingPackage(pkg);
+        return granted(Manifest.permission.MANAGE_ONGOING_CALLS);
+    }
+    public void acceptRingingCallWithVideoState(String pkg, int video) {
+        if (!granted(Manifest.permission.ANSWER_PHONE_CALLS) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) throw Telephony.denied("acceptRingingCallWithVideoState", Manifest.permission.ANSWER_PHONE_CALLS);
+        Call r = null;
+        synchronized (this) { for (Call c : calls.values()) if (c.state == Connection.STATE_RINGING) { r = c; break; } }
+        if (r == null) return;
+        Call a = r;
+        try {
+            if (a.cs != null && a.cs.s != null) a.cs.s.answerVideo(a.id, video, null);
+            else if (a.cb != null) a.cb.onAnswer(a.id, video, new ResultReceiver(null));
+        } catch (RemoteException e) { state(a, Connection.STATE_DISCONNECTED); }
+    }
+    /** addNewIncomingConference: as an incoming call, the ConnectionService creates a conference (createConference). */
+    public void addNewIncomingConference(PhoneAccountHandle h, Bundle extras, String pkg) {
+        if (h == null || h.getComponentName() == null) throw new SecurityException("Invalid PhoneAccountHandle");
+        callingPackage(h.getComponentName().getPackageName());
+        user(h);
+        registeredEnabled(h);
+        if (selfManaged(h)) enforce(Manifest.permission.MANAGE_OWN_CALLS, "Self-managed phone accounts must have MANAGE_OWN_CALLS permission.");
+        connect(h, true, null, extras == null ? new Bundle() : extras, Binder.getCallingUid(), List.of());
+    }
+    /** startConference: CALL_PHONE (or a self-managed account of the caller in the extras); an adhoc conference on that
+     *  account's ConnectionService. Without one there is no account to place it on (no SIM). */
+    public void startConference(List<Uri> participants, Bundle extras, String pkg) {
+        callingPackage(pkg);
+        PhoneAccountHandle h = extras == null ? null : extras.getParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, PhoneAccountHandle.class);
+        boolean own = h != null && pkg.equals(h.getComponentName().getPackageName()) && selfManaged(h);
+        if (own) enforce(Manifest.permission.MANAGE_OWN_CALLS, "Self-managed ConnectionServices require MANAGE_OWN_CALLS permission.");
+        else if (!granted(Manifest.permission.CALL_PHONE)) throw new SecurityException("Package " + pkg + " is not allowed to start conference call");
+        if (own && participants != null) connect(h, false, null, extras, Binder.getCallingUid(), new ArrayList<>(participants));
+    }
+    /** acceptHandover: the destination account is the caller's; there is no handover in progress to accept. */
+    public void acceptHandover(Uri from, int video, PhoneAccountHandle to, String pkg) {
+        user(to);
+        registeredEnabled(to);
+        if (selfManaged(to)) enforce(Manifest.permission.MANAGE_OWN_CALLS, "Self-managed phone accounts must have MANAGE_OWN_CALLS permission.");
+        if (!granted(Manifest.permission.ACCEPT_HANDOVER)) throw new SecurityException("App must be granted runtime ACCEPT_HANDOVER permission.");
+    }
+    /** BlockedNumbersActivity.getIntentForStartingActivity: Telecom's settings activity (none installed here). */
+    public Intent createManageBlockedNumbersIntent(String pkg) { return new Intent("android.telecom.action.MANAGE_BLOCKED_NUMBERS").setPackage("com.android.server.telecom"); }
+    /** The ADN of a SIM account: there is none. */
+    public Uri getAdnUriForPhoneAccount(PhoneAccountHandle h, String pkg) { dialerOr(Manifest.permission.MODIFY_PHONE_STATE, pkg); return null; }
+    /** MMI codes go to a SIM account's phone: there is none. */
+    public boolean handlePinMmiForPhoneAccount(PhoneAccountHandle h, String dial, String pkg) { dialerOr(Manifest.permission.MODIFY_PHONE_STATE, pkg); return false; }
+    /** No SIM call manager without a SIM subscription. */
+    public PhoneAccountHandle getSimCallManagerForUser(int user, String pkg) {
+        if (user != UserHandle.getCallingUserId()) enforce(Manifest.permission.INTERACT_ACROSS_USERS_FULL, null);
+        return null;
+    }
     public String getDefaultDialerPackage(String pkg) { return dialer(); }
     public String getDefaultDialerPackageForUser(int user) { return dialer(); }
     /** The override; no system dialer is installed. */
@@ -812,13 +1202,21 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         } finally { Binder.restoreCallingIdentity(t); }
     }
     public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme, String pkg, String feature) { Telephony.allowed(pkg, "getDefaultOutgoingPhoneAccount", Telephony.PRIVILEGED, Telephony.READ); return null; }
-    public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) { return null; }
+    /** The default dialer or READ_PHONE_STATE; nothing selected (no SIM accounts). */
+    public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) {
+        if (!canReadPhoneState(pkg, "getUserSelectedOutgoingPhoneAccount")) throw new SecurityException("Only the default dialer, or caller with READ_PHONE_STATE can call this method");
+        return null;
+    }
     public PhoneAccountHandle getSimCallManager(int sub, String pkg) { return null; }
     public boolean isVoiceMailNumber(PhoneAccountHandle h, String number, String pkg, String feature) { Telephony.allowed(pkg, "isVoiceMailNumber", Telephony.PRIVILEGED, Telephony.READ); return false; }
     public String getVoiceMailNumber(PhoneAccountHandle h, String pkg, String feature) { Telephony.allowed(pkg, "getVoiceMailNumber", Telephony.PRIVILEGED, Telephony.READ); return null; }
     public String getLine1Number(PhoneAccountHandle h, String pkg, String feature) { Telephony.number(pkg, "getLine1Number"); return null; }
-    public boolean isTtySupported(String pkg, String feature) { return false; }
+    /** TtyManager: no TTY on a device that is not voice capable. */
+    public boolean isTtySupported(String pkg, String feature) {
+        if (!canReadPhoneState(pkg, "isTtySupported")) throw new SecurityException("Only default dialer or an app with READ_PRIVILEGED_PHONE_STATE or READ_PHONE_STATE can call this api");
+        return false;
+    }
     public int getCurrentTtyMode(String pkg, String feature) { return TelecomManager.TTY_MODE_OFF; }
     public boolean isInEmergencyCall() { return false; }
-    public boolean handlePinMmi(String dial, String pkg) { return false; }
+    public boolean handlePinMmi(String dial, String pkg) { dialerOr(Manifest.permission.MODIFY_PHONE_STATE, pkg); return false; }
 }
