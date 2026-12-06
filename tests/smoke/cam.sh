@@ -45,9 +45,12 @@ cam() { gst-launch-1.0 -q $SRC ! $3 ! \$CAMSINK >> $D/gst.log 2>&1 & GP=\$!; }
 [ -n "$CAM2" ] && { gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=YUY2,width=320,height=240,framerate=30/1 ! \${CAMSINK//ahl-testcam/ahl-testcam2} >> $D/gst.log 2>&1 & GP2=\$!; }
 for i in \$(seq 100); do [ -S $RUN/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=ahl-testmic > /dev/null; pactl set-default-sink ahl-testmic; pactl set-default-source ahl-testmic.monitor
-if [ "$4" = clip ]; then   # flash and beep once a second, from one clock
+if [ "$4" = clip ]; then   # flash and beep once a second, from one clock: the system's (provide-clock=false). With the audio
+  # sink's clock the picture followed the private PipeWire's sound graph, which falls behind real time when starved; the HAL
+  # stamps frames of a source without driver times with their arrival (as AOSP's external camera HAL), the recorder the
+  # sound by its samples: the picture drifted behind the sound (to -201 ms in 6 s under load)
   gst-launch-1.0 -q filesrc location=$O/av.avi ! avidemux name=d d.video_0 ! queue ! jpegdec ! videoconvert ! $3 ! \$CAMSINK \
-    d.audio_0 ! queue ! audioconvert ! audioresample ! pulsesink device=ahl-testmic buffer-time=40000 latency-time=10000 > $D/gst.log 2>&1 & GP=\$!
+    d.audio_0 ! queue ! audioconvert ! audioresample ! pulsesink device=ahl-testmic buffer-time=40000 latency-time=10000 provide-clock=false > $D/gst.log 2>&1 & GP=\$!
 else
 gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=660 volume=0.5 ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! pulsesink device=ahl-testmic > $D/gst-mic.log 2>&1 & GM=\$!
 fi
