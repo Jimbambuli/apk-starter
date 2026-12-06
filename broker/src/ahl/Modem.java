@@ -53,6 +53,7 @@ final class Modem {
             Dbus b = Dbus.system();
             b.subscribe(MM, null, null, null, (p, i, m, a) -> {
                 if (m.equals("Added") && i.equals(MESSAGING) && Boolean.TRUE.equals(a[1])) { post(() -> { if (!done.contains(a[0])) pending.add((String) a[0]); }); }
+                if (m.equals("PropertiesChanged") && SMS.equals(a[0]) && reports.containsKey(p)) statusReport(p, (Map<?, ?>) a[1]);
                 if (i.equals(VOICE) || i.equals(CALL)) post(() -> observer.call(p, m, a));
                 changed();
             });
@@ -123,18 +124,51 @@ final class Modem {
         } catch (Dbus.Error | RuntimeException e) { return ""; }
     }
 
-    /** Messaging.Create and Sms.Send (ModemManager splits a long text); r: the error, or null. Off the caller's thread. */
-    void send(String number, String text, java.util.function.Consumer<String> r) {
+    /** Modem.GetCellInfo (ModemManager 1.20): the cells the modem sees, serving and neighbouring; empty if it cannot tell. */
+    List<Map<String, Object>> cellInfo() {
+        State s = state;
+        List<Map<String, Object>> r = new ArrayList<>();
+        if (s.path == null) return r;
+        try {
+            Object l = invoke(s.path, MODEM, "GetCellInfo", "")[0];
+            if (l instanceof List) for (Object o : (List<?>) l) if (o instanceof Map) r.add(new HashMap<>((Map<String, Object>) o));
+        } catch (Dbus.Error | RuntimeException e) { D.log("broker: phone: GetCellInfo: " + e.getMessage()); }
+        return r;
+    }
+    /** Messaging.Create and Sms.Send (ModemManager splits a long text); r: the error, or null. Off the caller's thread.
+     *  report (or null): asks the network for a status report and gets its SMS-STATUS-REPORT PDU, on the observers' thread. */
+    void send(String number, String text, java.util.function.Consumer<byte[]> report, java.util.function.Consumer<String> r) {
         CALLS.execute(() -> {
-            String err = null;
+            String err = null, path = null;
             try {
                 Map<String, Object> p = new HashMap<>();
                 p.put("number", number); p.put("text", text);
-                String path = (String) invoke(state.path, MESSAGING, "Create", "a{sv}", p)[0];
+                if (report != null) p.put("delivery-report-request", Boolean.TRUE);
+                path = (String) invoke(state.path, MESSAGING, "Create", "a{sv}", p)[0];
+                if (report != null) reports.put(path, report);
                 invoke(path, SMS, "Send", "");
-            } catch (Dbus.Error e) { err = e.getMessage(); D.log("broker: phone: SMS not sent: " + err); }
+            } catch (Dbus.Error e) {
+                err = e.getMessage(); D.log("broker: phone: SMS not sent: " + err);
+                if (path != null) reports.remove(path);
+            }
             String f = err;
             post(() -> r.accept(f));
+        });
+    }
+    private final Map<String, java.util.function.Consumer<byte[]>> reports = new java.util.concurrent.ConcurrentHashMap<>();   // sent SMS objects
+    /** Sms.DeliveryState (MMSmsDeliveryState: the TP-Status of 3GPP TS 23.040 9.2.3.15, 0x100 unknown) of a sent SMS has
+     *  changed: its status report, as SmsDispatchersController.handleSmsStatusReport gets it from the RIL. A temporary
+     *  error (0x20 to 0x3f) leaves the SMS waiting for the next report. */
+    private void statusReport(String path, Map<?, ?> changed) {
+        Integer st = num(changed.get("DeliveryState"));
+        if (st == null || st > 0xff) return;
+        java.util.function.Consumer<byte[]> c = st < 0x20 || st >= 0x40 ? reports.remove(path) : reports.get(path);
+        if (c == null) return;
+        CALLS.execute(() -> {
+            Map<String, Object> sms = properties(path, SMS);   // its reference, recipient and times
+            if (sms == null) return;
+            try { byte[] pdu = statusReport(sms, st); post(() -> c.accept(pdu)); }
+            catch (Exception e) { D.log("broker: phone: status report: " + e); }
         });
     }
     /** One method of ModemManager, waiting as long as the network takes; the bus stays open while it runs. */
@@ -277,6 +311,48 @@ final class Modem {
             }
             return new android.telephony.SignalStrength(new android.telephony.CellSignalStrengthCdma(), g, w, new android.telephony.CellSignalStrengthTdscdma(), l, n);
         }
+        /** The cells of Modem.GetCellInfo (as the RIL's getCellInfoList), else the serving cell from Modem.Location. */
+        List<android.telephony.CellInfo> cells(List<Map<String, Object>> info, String lacci) {
+            List<android.telephony.CellInfo> l = new ArrayList<>();
+            if (!info.isEmpty() && registered()) { for (Map<String, Object> m : info) { android.telephony.CellInfo c = cell(m); if (c != null) l.add(c); } }
+            else { android.telephony.CellInfo c = cell(lacci); if (c != null) l.add(c); }
+            return l;
+        }
+        /** One cell of GetCellInfo (MMCellType 2 GSM, 3 UMTS, 5 LTE, 6 5G NR; identities in hexadecimal): a neighbour with its
+         *  own measurements, the serving cell with the operator's names and the modem's signal strength. CDMA and
+         *  TD-SCDMA cells are left out. */
+        private android.telephony.CellInfo cell(Map<String, Object> m) {
+            final int U = android.telephony.CellInfo.UNAVAILABLE;
+            Integer type = num(m.get("cell-type"));
+            boolean serving = Boolean.TRUE.equals(m.get("serving"));
+            String op = m.get("operator-id") instanceof String ? (String) m.get("operator-id") : serving ? operatorNumeric() : "";
+            String mcc = op.length() >= 5 ? op.substring(0, 3) : null, mnc = op.length() >= 5 ? op.substring(3) : null, name = serving ? operatorName() : null;
+            int c = serving ? android.telephony.CellInfo.CONNECTION_PRIMARY_SERVING : android.telephony.CellInfo.CONNECTION_NONE;
+            long now = android.os.SystemClock.elapsedRealtimeNanos();
+            android.telephony.SignalStrength s = signalStrength();
+            int rsrp = dbm(m, "rsrp"), rsrq = dbm(m, "rsrq");
+            switch (type == null ? 0 : type) {
+                case 6: {
+                    long nci = m.get("ci") instanceof String ? Long.parseLong((String) m.get("ci"), 16) : android.telephony.CellInfo.UNAVAILABLE_LONG;
+                    return new android.telephony.CellInfoNr(c, serving, now, new android.telephony.CellIdentityNr(hex(m, "physical-ci"), hex(m, "tac"), n(m, "nrarfcn"), new int[0], mcc, mnc, nci, name, name, List.of()),
+                            serving ? (android.telephony.CellSignalStrengthNr) first(s, android.telephony.CellSignalStrengthNr.class) : new android.telephony.CellSignalStrengthNr(U, U, U, rsrp, rsrq, dbm(m, "sinr")));
+                }
+                case 5: return new android.telephony.CellInfoLte(c, serving, now, new android.telephony.CellIdentityLte(hex(m, "ci"), hex(m, "physical-ci"), hex(m, "tac"), n(m, "earfcn"), new int[0], U, mcc, mnc, name, name, List.of(), null),
+                        serving ? (android.telephony.CellSignalStrengthLte) first(s, android.telephony.CellSignalStrengthLte.class) : new android.telephony.CellSignalStrengthLte(U, rsrp, rsrq, U, U, n(m, "timing-advance")),
+                        new android.telephony.CellConfigLte());
+                case 3: return new android.telephony.CellInfoWcdma(c, serving, now, new android.telephony.CellIdentityWcdma(hex(m, "lac"), hex(m, "ci"), n(m, "psc"), n(m, "uarfcn"), mcc, mnc, name, name, List.of(), null),
+                        serving ? (android.telephony.CellSignalStrengthWcdma) first(s, android.telephony.CellSignalStrengthWcdma.class) : new android.telephony.CellSignalStrengthWcdma(U, U, dbm(m, "rscp"), dbm(m, "ecio")));
+                case 2: return new android.telephony.CellInfoGsm(c, serving, now, new android.telephony.CellIdentityGsm(hex(m, "lac"), hex(m, "ci"), n(m, "arfcn"), U, mcc, mnc, name, name, List.of()),
+                        serving ? (android.telephony.CellSignalStrengthGsm) first(s, android.telephony.CellSignalStrengthGsm.class) : new android.telephony.CellSignalStrengthGsm(U, U, n(m, "timing-advance")));
+                default: return null;
+            }
+        }
+        private static int hex(Map<String, Object> m, String k) {
+            try { return m.get(k) instanceof String ? Integer.parseInt((String) m.get(k), 16) : android.telephony.CellInfo.UNAVAILABLE; }
+            catch (NumberFormatException e) { return android.telephony.CellInfo.UNAVAILABLE; }
+        }
+        private static int n(Map<String, Object> m, String k) { Integer i = num(m.get(k)); return i == null ? android.telephony.CellInfo.UNAVAILABLE : i; }
+        private static int dbm(Map<String, Object> m, String k) { return m.get(k) instanceof Number ? (int) Math.round(((Number) m.get(k)).doubleValue()) : android.telephony.CellInfo.UNAVAILABLE; }
         /** The serving cell (CellInfo of ServiceStateTracker/NetworkRegistrationInfo) from Modem.Location's "MCC,MNC,LAC,CI,TAC", or null. */
         android.telephony.CellInfo cell(String lacci) {
             String[] f = lacci.split(",");
@@ -397,14 +473,7 @@ final class Modem {
         byte[] sc = smsc.isEmpty() ? null : android.telephony.PhoneNumberUtils.networkPortionToCalledPartyBCDWithLength(smsc);
         o.write(sc == null ? new byte[1] : sc);
         o.write(0x04 | (header != null ? 0x40 : 0));   // SMS-DELIVER, no more messages
-        if (number.matches("\\+?[0-9*#]+")) {
-            String d = number.startsWith("+") ? number.substring(1) : number;
-            byte[] bcd = android.telephony.PhoneNumberUtils.numberToCalledPartyBCD(d);   // its type first
-            o.write(d.length()); o.write(d.length() < number.length() ? 0x91 : 0x81); o.write(bcd, 1, bcd.length - 1);
-        } else {   // alphanumeric
-            byte[] p = GsmAlphabet.stringToGsm7BitPacked(number, 0, true, 0, 0);
-            o.write(((p[0] & 0xff) * 7 + 3) / 4); o.write(0xd0); o.write(p, 1, p.length - 1);
-        }
+        address(o, number);
         o.write(0); o.write(dcs); o.write(scts);
         if (udl >= 0) o.write(udl);
         else {
@@ -413,6 +482,29 @@ final class Modem {
         }
         o.write(ud);
         return o.toByteArray();
+    }
+    /** SMS-STATUS-REPORT (3GPP TS 23.040 9.2.2.3, the SMSC in front as from the RIL) of a sent SMS with this TP-Status. */
+    static byte[] statusReport(Map<String, Object> sms, int status) throws Exception {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(0);   // no SMSC address
+        o.write(0x06);   // SMS-STATUS-REPORT, no more messages
+        Integer mr = num(sms.get("MessageReference"));
+        o.write(mr == null ? 0 : mr & 0xff);
+        address(o, String.valueOf(sms.getOrDefault("Number", "")));
+        o.write(scts(sms.get("Timestamp"))); o.write(scts(sms.get("DischargeTimestamp")));
+        o.write(status);
+        return o.toByteArray();
+    }
+    /** TP-OA/TP-RA: a phone number in semi-octets, else alphanumeric in GSM 7 bit */
+    private static void address(ByteArrayOutputStream o, String number) throws Exception {
+        if (number.matches("\\+?[0-9*#]+")) {
+            String d = number.startsWith("+") ? number.substring(1) : number;
+            byte[] bcd = android.telephony.PhoneNumberUtils.numberToCalledPartyBCD(d);   // its type first
+            o.write(d.length()); o.write(d.length() < number.length() ? 0x91 : 0x81); o.write(bcd, 1, bcd.length - 1);
+        } else {   // alphanumeric
+            byte[] p = GsmAlphabet.stringToGsm7BitPacked(number, 0, true, 0, 0);
+            o.write(((p[0] & 0xff) * 7 + 3) / 4); o.write(0xd0); o.write(p, 1, p.length - 1);
+        }
     }
     /** TP-SCTS of ModemManager's ISO 8601 time (zone +HH or +HH:MM) */
     private static byte[] scts(Object time) {

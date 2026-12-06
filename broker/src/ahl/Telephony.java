@@ -29,8 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * without privileges may ask, with the permission checks of PhoneInterfaceManager, SubscriptionManagerService and SmsController.
  * The services are there if the desktop has a modem. Connected while a process uses them or an app waits for SMS, and always
  * when the modem makes calls (Modem.Voice: the phone process is persistent then, ahl.Pstn is its TelephonyConnectionService
- * in Telecom, which keeps the call state). Not from ModemManager, and so not here: delivery reports, SMS on the SIM, data
- * SMS to a port.
+ * in Telecom, which keeps the call state). Not from ModemManager, and so not here: SMS on the SIM, data SMS to a port.
  */
 final class Telephony implements Broker.Died, Modem.Observer {
     private static Telephony one;
@@ -67,6 +66,13 @@ final class Telephony implements Broker.Died, Modem.Observer {
     final Modem modem = new Modem(this);
     final Pstn pstn = HostHardware.modem() && HostHardware.modemText.contains("'" + Modem.VOICE + "'") ? new Pstn(modem) : null;
     final Registry registry = new Registry();
+    private final List<EmergencyNumber> testEmergency = new java.util.concurrent.CopyOnWriteArrayList<>();   // emergency-number-test-mode
+    /** EmergencyNumberTracker.getEmergencyNumberList: the SIM's and the default numbers, and the shell's test numbers. */
+    List<EmergencyNumber> emergency(Modem.State s) {
+        List<EmergencyNumber> l = new ArrayList<>(s.emergency());
+        for (EmergencyNumber t : testEmergency) if (l.stream().noneMatch(e -> e.getNumber().equals(t.getNumber()))) l.add(t);
+        return l;
+    }
     final CarrierPrivileges privileges = new CarrierPrivileges();
     final CarrierConfigs carrierConfigs = new CarrierConfigs(privileges);
     private final Set<Integer> users = new HashSet<>();   // uids
@@ -122,7 +128,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     List<CellInfo> cells() {
         Modem.State s = st();
         long t = Binder.clearCallingIdentity();
-        try { CellInfo c = s.cell(modem.lacci()); return c == null ? new ArrayList<>() : new ArrayList<>(List.of(c)); }
+        try { List<Map<String, Object>> i = modem.cellInfo(); return s.cells(i, i.isEmpty() ? modem.lacci() : ""); }
         finally { Binder.restoreCallingIdentity(t); }
     }
     public void changed() {
@@ -235,6 +241,15 @@ final class Telephony implements Broker.Died, Modem.Observer {
     };
 
     final class Registry extends ITelephonyRegistry.Stub {
+        /** notifyEmergencyNumberList: the listeners of EVENT_EMERGENCY_NUMBER_LIST_CHANGED hear the list. */
+        void emergencyChanged() {
+            Modem.State s = modem.state;
+            Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
+            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
+            for (Listener l : listeners.values()) try {
+                if (l.events.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) l.cb.onEmergencyNumberListChanged(m);
+            } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
+        }
         private final Map<IBinder, Listener> listeners = new ConcurrentHashMap<>();
         private final Map<IBinder, Object[]> subs = new ConcurrentHashMap<>(), props = new ConcurrentHashMap<>();   // {pid, callback}
         private String sub, told;
@@ -252,7 +267,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
         private String[] properties() {
             Modem.State s = modem.state;
-            return new String[] {"gsm.operator.alpha", s.operatorName(), "gsm.operator.numeric", s.operatorNumeric(), "gsm.operator.isroaming", String.valueOf(s.roaming()), "gsm.sim.operator.alpha", s.simName(),
+            return new String[] {"gsm.operator.alpha", s.operatorName(), "gsm.operator.numeric", s.operatorNumeric(), "gsm.operator.isroaming", String.valueOf(s.roaming()), "gsm.sim.operator.alpha", simName(s),
                     "gsm.sim.operator.numeric", s.simOperator(), "gsm.sim.operator.iso-country", Modem.State.country(s.simOperator()), "gsm.version.baseband", s.baseband(), "gsm.current.phone-type", String.valueOf(s.phoneType())};
         }
         void died(int pid) {
@@ -271,7 +286,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     try { d.writeInterfaceToken("android.os.IBinder"); d.writeStringArray(properties()); ((IBinder) x[1]).transact(PROPERTIES, d, null, IBinder.FLAG_ONEWAY); } catch (RemoteException e) { /* gone */ } finally { d.recycle(); }
                 }
             }
-            String now = s.subscription() + s.iccId() + s.simName();
+            SubscriptionInfo i = configured(s.info(false, false));
+            String now = s.subscription() + s.iccId() + (i == null ? "" : i.getCarrierName() + " " + i.getServiceCapabilities());
             if (!now.equals(sub)) {
                 sub = now;
                 for (Object[] x : subs.values()) try { ((IOnSubscriptionsChangedListener) x[1]).onSubscriptionsChanged(); } catch (RemoteException e) { /* gone */ }
@@ -319,7 +335,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     l.cb.onDisplayInfoChanged(new android.telephony.TelephonyDisplayInfo(s.networkType(), android.telephony.TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE, s.roaming()));
                 if (e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) {
                     Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
-                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
                     l.cb.onEmergencyNumberListChanged(m);
                 }
                 if (e.contains(TelephonyCallback.EVENT_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGED))
@@ -331,6 +347,21 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED)) l.cb.onCarrierNetworkChange(networkChange);
                 if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
                 if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
+                // TelephonyRegistry's values without reports of a RIL: no barring, no physical channels, no simultaneous calling,
+                // no link capacity estimate (INVALID_LCE_LIST); mobile data as the user set it
+                if (e.contains(TelephonyCallback.EVENT_BARRING_INFO_CHANGED)) l.cb.onBarringInfoChanged(new android.telephony.BarringInfo());
+                if (e.contains(TelephonyCallback.EVENT_PHYSICAL_CHANNEL_CONFIG_CHANGED)) l.cb.onPhysicalChannelConfigChanged(new ArrayList<>());
+                if (e.contains(TelephonyCallback.EVENT_DATA_ENABLED_CHANGED)) l.cb.onDataEnabledChanged(s.data() != TelephonyManager.DATA_DISCONNECTED, TelephonyManager.DATA_ENABLED_REASON_USER);
+                if (e.contains(TelephonyCallback.EVENT_SIMULTANEOUS_CELLULAR_CALLING_SUBSCRIPTIONS_CHANGED)) l.cb.onSimultaneousCallingStateChanged(new int[0]);
+                if (e.contains(TelephonyCallback.EVENT_LINK_CAPACITY_ESTIMATE_CHANGED))
+                    l.cb.onLinkCapacityEstimateChanged(new ArrayList<>(List.of(new android.telephony.LinkCapacityEstimate(android.telephony.LinkCapacityEstimate.LCE_TYPE_COMBINED,
+                            android.telephony.LinkCapacityEstimate.INVALID, android.telephony.LinkCapacityEstimate.INVALID))));
+                // no satellite: not in carrier roaming NTN mode, not eligible, no services, no signal
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_MODE_CHANGED)) l.cb.onCarrierRoamingNtnModeChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_ELIGIBLE_STATE_CHANGED)) l.cb.onCarrierRoamingNtnEligibleStateChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_AVAILABLE_SERVICES_CHANGED)) l.cb.onCarrierRoamingNtnAvailableServicesChanged(new int[0]);
+                if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_SIGNAL_STRENGTH_CHANGED))
+                    l.cb.onCarrierRoamingNtnSignalStrengthChanged(new android.telephony.satellite.NtnSignalStrength(android.telephony.satellite.NtnSignalStrength.NTN_SIGNAL_STRENGTH_NONE));
             } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
         }
         private volatile int callState = TelephonyManager.CALL_STATE_IDLE;
@@ -513,7 +544,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 android.os.ShellCallback cb, android.os.ResultReceiver rr) {
             new ShellCmd() {
                 @Override public int onCommand(String cmd) {
-                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify");
+                    if ("emergency-number-test-mode".equals(cmd)) return emergencyTestMode(this);
+                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify, emergency-number-test-mode");
                     String sub = getNextArg();
                     if (sub == null) { onHelp(); return 0; }
                     int uid = Binder.getCallingUid();
@@ -534,6 +566,37 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 }
             }.exec(this, in, out, err, a, cb, rr);
         }
+        /** TelephonyShellCommand.handleEmergencyNumberTestModeCommand: -a NUMBER[:normal|emergency|unknown], -c, -r NUMBER, -p */
+        private int emergencyTestMode(ShellCmd c) {
+            java.io.PrintWriter err = c.getErrPrintWriter();
+            String opt = c.getNextOption();
+            if (opt == null) { c.getOutPrintWriter().println("Emergency Number Test Mode Commands:\n  emergency-number-test-mode -a <NUMBER>[:<ROUTING>] | -c | -r <NUMBER> | -p"); return 0; }
+            switch (opt) {
+                case "-a": {
+                    String[] p = c.getNextArgRequired().split(":");
+                    if (!EmergencyNumber.validateEmergencyNumberAddress(p[0])) { err.println("An emergency number (only allow '0'-'9', '*', '#' or '+') needs to be specified after -a in the command "); return -1; }
+                    int routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_UNKNOWN;
+                    if (p.length > 1) switch (p[1].toLowerCase(java.util.Locale.ROOT)) {
+                        case "emergency": routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_EMERGENCY; break;
+                        case "normal": routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_NORMAL; break;
+                        case "unknown": break;
+                        default: err.println("\"" + p[1] + "\" is not a valid specification for emergency call routing. Please enter either \"normal\", \"unknown\", or \"emergency\" for call routing. (-a 1234:normal)"); return -1;
+                    }
+                    testEmergency.removeIf(e -> e.getNumber().equals(p[0]));
+                    updateEmergencyNumberListTestMode(1, new EmergencyNumber(p[0], "", "", EmergencyNumber.EMERGENCY_SERVICE_CATEGORY_UNSPECIFIED, new ArrayList<>(), EmergencyNumber.EMERGENCY_NUMBER_SOURCE_TEST, routing));
+                    return 0;
+                }
+                case "-c": updateEmergencyNumberListTestMode(2, null); return 0;
+                case "-r": {
+                    String n = c.getNextArgRequired();
+                    if (!EmergencyNumber.validateEmergencyNumberAddress(n)) { err.println("An emergency number (only allow '0'-'9', '*', '#' or '+') needs to be specified after -r in the command "); return -1; }
+                    for (EmergencyNumber e : new ArrayList<>(testEmergency)) if (e.getNumber().equals(n)) updateEmergencyNumberListTestMode(3, e);
+                    return 0;
+                }
+                case "-p": for (String n : getEmergencyNumberListTestMode()) c.getOutPrintWriter().println(n); return 0;
+                default: c.onHelp(); return 0;
+            }
+        }
         /** getHalVersion: there is no radio HAL (the modem is ModemManager's): HalVersion.UNKNOWN */
         public int getHalVersion(int service) { return -1; }
         public String getImeiForSlot(int slot, String pkg, String feature) { return identifiers("getImeiForSlot") && slot(slot) ? st().imei() : null; }
@@ -546,12 +609,30 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!allowed(pkg, "getEmergencyNumberList", PRIVILEGED, READ)) return new HashMap<>();
             Modem.State s = st();
             Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
-            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
             return m;
         }
         public boolean isEmergencyNumber(String number, boolean exact) {
             String n = PhoneNumberUtils.extractNetworkPortion(number);
-            return st().emergency().stream().anyMatch(e -> e.getNumber().equals(n));
+            return emergency(st()).stream().anyMatch(e -> e.getNumber().equals(n));
+        }
+        /** EmergencyNumberTracker.executeEmergencyNumberTestModeCommand (the shell only): add (1, if not an emergency number
+         *  yet), reset (2), remove (3) a test number; the listeners hear the new list. */
+        public void updateEmergencyNumberListTestMode(int action, EmergencyNumber num) {
+            ShellCmd.shellOnly();
+            switch (action) {
+                case 1: if (!isEmergencyNumber(num.getNumber(), true)) testEmergency.add(num); break;
+                case 2: testEmergency.clear(); break;
+                case 3: testEmergency.remove(num); break;
+                default: return;
+            }
+            registry.emergencyChanged();
+        }
+        public List<String> getEmergencyNumberListTestMode() {
+            ShellCmd.shellOnly();
+            List<String> l = new ArrayList<>();
+            for (EmergencyNumber e : emergency(st())) if (!l.contains(e.getNumber())) l.add(e.getNumber());
+            return l;
         }
         /** SignalStrengthController's last value; no permission. */
         public SignalStrength getSignalStrength(int sub) { return sub == Modem.SUB || sub == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID ? st().signalStrength() : null; }
@@ -997,7 +1078,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         private int sub() { return st().subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID; }
-        private SubscriptionInfo info(String pkg, String what) { return allowed(pkg, what, PRIVILEGED, READ) ? st().info(mayNumber(pkg), granted(PRIVILEGED)) : null; }
+        private SubscriptionInfo info(String pkg, String what) { return allowed(pkg, what, PRIVILEGED, READ) ? configured(st().info(mayNumber(pkg), granted(PRIVILEGED))) : null; }
         private List<SubscriptionInfo> list(String pkg, String what) { SubscriptionInfo i = info(pkg, what); return i == null ? new ArrayList<>() : new ArrayList<>(List.of(i)); }
         public List<SubscriptionInfo> getActiveSubscriptionInfoList(String pkg, String feature, boolean all) { Broker.who("isub.getActiveSubscriptionInfoList"); return list(pkg, "getActiveSubscriptionInfoList"); }
         public List<SubscriptionInfo> getAllSubInfoList(String pkg, String feature) { return list(pkg, "getAllSubInfoList"); }
@@ -1123,6 +1204,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Invalid phoneId -1 for subId " + sub);
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "overrideConfig");
             carrierConfigs.override(overrides);
+            Modem.post(registry::changed);   // the name and the services of the subscription follow the configuration
         }
         public String getDefaultCarrierServicePackageName() {
             if (!granted(PRIVILEGED)) throw denied("getDefaultCarrierServicePackageName", PRIVILEGED);
@@ -1162,19 +1244,40 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             return allowed(pkg, "Sending SMS message", SEND);
         }
-        private void send(String pkg, boolean persist, String to, String text, List<PendingIntent> sent, long messageId, boolean multi) {
+        private void send(String pkg, boolean persist, String to, String text, List<PendingIntent> sent, List<PendingIntent> delivered, long messageId, boolean multi) {
             pkg = name(pkg);
             String store = persist && pkg != null && !pkg.equals(defaultApp()) ? pkg : null;   // else the app itself stores it
+            boolean report = delivered.stream().anyMatch(Objects::nonNull);
             Modem.State s = st();
-            if (s.radioOff()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_RADIO_OFF, messageId, multi, stored(store, to, text, false)));   // after the app's call has returned
-            else if (!s.registered()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_NO_SERVICE, messageId, multi, stored(store, to, text, false)));
-            else modem.send(to, text, e -> answer(sent, e == null ? Activity.RESULT_OK : SmsManager.RESULT_ERROR_GENERIC_FAILURE, messageId, multi, stored(store, to, text, e == null)));
+            if (s.radioOff()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_RADIO_OFF, messageId, multi, stored(store, to, text, false, report)));   // after the app's call has returned
+            else if (!s.registered()) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_NO_SERVICE, messageId, multi, stored(store, to, text, false, report)));
+            else {
+                Uri[] u = new Uri[1];
+                modem.send(to, text, report ? pdu -> delivered(delivered, pdu, u[0]) : null,
+                        e -> answer(sent, e == null ? Activity.RESULT_OK : SmsManager.RESULT_ERROR_GENERIC_FAILURE, messageId, multi, u[0] = stored(store, to, text, e == null, report)));
+            }
+        }
+        /** SmsDispatchersController.handleSmsStatusReport for the 3GPP format: the stored message's status, if final, and
+         *  each part's delivery intent (ModemManager sends the parts as one message, with one report). */
+        private void delivered(List<PendingIntent> delivered, byte[] pdu, Uri stored) {
+            int st = pdu[pdu.length - 1] & 0xff;
+            if (stored != null && (st >= android.provider.Telephony.Sms.STATUS_FAILED || st < android.provider.Telephony.Sms.STATUS_PENDING)) {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put("status", st);
+                try { Broker.context.getContentResolver().update(stored, v, null, null); } catch (RuntimeException e) { D.log("broker: phone: sent SMS status: " + e); }
+            }
+            for (PendingIntent p : delivered) {
+                if (p == null) continue;
+                try { p.send(Broker.context, Activity.RESULT_OK, new Intent().putExtra("pdu", pdu).putExtra("format", SmsConstants.FORMAT_3GPP)); }
+                catch (PendingIntent.CanceledException e) { D.log("broker: phone: the delivery intent was cancelled"); }
+            }
         }
         /** SmsTracker.persistSentMessageIfRequired */
-        private Uri stored(String creator, String to, String text, boolean ok) {
+        private Uri stored(String creator, String to, String text, boolean ok, boolean report) {
             if (creator == null) return null;
             android.content.ContentValues v = new android.content.ContentValues();
             v.put("sub_id", Modem.SUB); v.put("address", to); v.put("body", text); v.put("date", System.currentTimeMillis()); v.put("seen", 1); v.put("read", 1); v.put("creator", creator);
+            if (report) v.put("status", android.provider.Telephony.Sms.STATUS_PENDING);
             try {
                 Uri u = Broker.context.getContentResolver().insert(android.provider.Telephony.Sms.Sent.CONTENT_URI, v);
                 if (u != null && !ok) {
@@ -1186,7 +1289,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             } catch (RuntimeException e) { D.log("broker: phone: sent SMS not stored: " + e); return null; }
         }
         /** IccSmsInterfaceManager.sendStoredText: as the default SMS app wrote it. */
-        private void sendStored(String pkg, Uri u, List<PendingIntent> sent, boolean multi) {
+        private void sendStored(String pkg, Uri u, List<PendingIntent> sent, List<PendingIntent> delivered, boolean multi) {
             if (!"sms".equals(u.getAuthority())) throw new IllegalArgumentException("not an SMS: " + u);
             if (!may(pkg)) return;
             long id = Binder.clearCallingIdentity();
@@ -1196,10 +1299,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
             } catch (RuntimeException e) { D.log("broker: phone: stored SMS: " + e); }
             finally { Binder.restoreCallingIdentity(id); }
             if (m == null || m[0] == null || m[1] == null) Modem.post(() -> answer(sent, SmsManager.RESULT_ERROR_GENERIC_FAILURE, 0, multi, null));
-            else send(pkg, false, m[0], m[1], sent, 0, multi);
+            else send(pkg, false, m[0], m[1], sent, delivered, 0, multi);
         }
-        public void sendStoredText(int sub, String pkg, String tag, Uri u, String sc, PendingIntent sent, PendingIntent delivered) { sendStored(pkg, u, Collections.singletonList(sent), false); }
-        public void sendStoredMultipartText(int sub, String pkg, String tag, Uri u, String sc, List<PendingIntent> sent, List<PendingIntent> delivered) { sendStored(pkg, u, sent == null ? List.of() : sent, true); }
+        public void sendStoredText(int sub, String pkg, String tag, Uri u, String sc, PendingIntent sent, PendingIntent delivered) { sendStored(pkg, u, Collections.singletonList(sent), Collections.singletonList(delivered), false); }
+        public void sendStoredMultipartText(int sub, String pkg, String tag, Uri u, String sc, List<PendingIntent> sent, List<PendingIntent> delivered) {
+            sendStored(pkg, u, sent == null ? List.of() : sent, delivered == null ? List.of() : delivered, true);
+        }
         /** SmsTracker.onSent, onFailed */
         private void answer(List<PendingIntent> sent, int result, long messageId, boolean multi, Uri uri) {
             for (int i = 0; i < sent.size(); i++) {
@@ -1212,16 +1317,17 @@ final class Telephony implements Broker.Died, Modem.Observer {
             }
         }
         public void sendTextForSubscriber(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, long messageId) {
-            if (may(persist, pkg)) send(pkg, persist, to, text, Collections.singletonList(sent), messageId, false);
+            if (may(persist, pkg)) send(pkg, persist, to, text, Collections.singletonList(sent), Collections.singletonList(delivered), messageId, false);
         }
         public void sendTextForSubscriberWithOptions(int sub, String pkg, String tag, String to, String sc, String text, PendingIntent sent, PendingIntent delivered, boolean persist, int priority, boolean more, int validity) {
             sendTextForSubscriber(sub, pkg, tag, to, sc, text, sent, delivered, persist, 0);
         }
         public void sendMultipartTextForSubscriber(int sub, String pkg, String tag, String to, String sc, List<String> parts, List<PendingIntent> sent, List<PendingIntent> delivered, boolean persist, long messageId) {
             if (!may(persist, pkg)) return;
-            List<PendingIntent> l = new ArrayList<>();
+            List<PendingIntent> l = new ArrayList<>(), d = new ArrayList<>();
             for (int i = 0; i < parts.size(); i++) l.add(sent != null && i < sent.size() ? sent.get(i) : null);
-            send(pkg, persist, to, String.join("", parts), l, messageId, true);   // one object for ModemManager: each part gets its answer
+            for (int i = 0; i < parts.size(); i++) d.add(delivered != null && i < delivered.size() ? delivered.get(i) : null);
+            send(pkg, persist, to, String.join("", parts), l, d, messageId, true);   // one object for ModemManager: each part gets its answer
         }
         public void sendMultipartTextForSubscriberWithOptions(int sub, String pkg, String tag, String to, String sc, List<String> parts, List<PendingIntent> sent, List<PendingIntent> delivered, boolean persist, int priority, boolean more, int validity) {
             sendMultipartTextForSubscriber(sub, pkg, tag, to, sc, parts, sent, delivered, persist, 0);
@@ -1241,8 +1347,9 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String getSmscAddressFromIccEfForSubscriber(int sub, String pkg) { return null; }
         public int getSmsCapacityOnIccForSubscriber(int sub) { return 0; }
         public int checkSmsShortCodeDestination(int sub, String pkg, String feature, String to, String country) { return SmsManager.SMS_CATEGORY_NOT_SHORT_CODE; }
-        public String createAppSpecificSmsToken(int sub, String pkg, PendingIntent i) { return null; }
-        public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return null; }
+        /** SmsController: AOSP's AppSmsManager (the caller's package if none is given); an SMS with the token goes to the app's intent instead of the receivers. */
+        public String createAppSpecificSmsToken(int sub, String pkg, PendingIntent i) { return appSms().createAppSpecificSmsToken(name(pkg), i); }
+        public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return appSms().createAppSpecificSmsTokenWithPackageInfo(sub, name(pkg), prefixes, i); }
         public long getWapMessageSize(String url) { return 0; }
         /** IccSmsInterfaceManager.injectSmsPdu: MODIFY_PHONE_STATE; the PDU is not dispatched (no InboundSmsHandler on the
          *  ModemManager path), the caller hears RESULT_SMS_GENERIC_ERROR as from a phone without one. */
@@ -1362,15 +1469,72 @@ final class Telephony implements Broker.Died, Modem.Observer {
         try {
             byte[][] p = Modem.pdus(sms);
             i.putExtra("pdus", p);
+            i.putExtra("messageId", messageId(SmsMessage.createFromPdu(p[0], SmsConstants.FORMAT_3GPP).getTimestampMillis()));
             D.log("broker: phone: SMS received, " + p.length + " part(s)");
         } catch (Exception e) { D.log("broker: phone: received SMS: " + e); return; }
         SubscriptionManager.putPhoneIdAndSubIdExtra(i, Modem.SLOT, Modem.SUB);
-        String app = defaultApp();
-        if (app != null) received(new Intent(i).setAction(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setPackage(app));
-        received(i);
+        // SMS_DELIVER only to the default SMS app's receiver, named as a component (so that it reaches the app also while
+        // it is stopped), without a default SMS app to every receiver; when it is done SMS_RECEIVED (SmsBroadcastReceiver).
+        // An SMS with an app's token goes only to that app (AppSmsManager).
+        Intent deliver = new Intent(i).setAction(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setComponent(smsReceiver(defaultApp()));
+        if (appSms().handleSmsReceivedIntent(deliver)) return;
+        received(deliver,
+                new android.content.IIntentReceiver.Stub() {
+                    @Override public void performReceive(Intent in, int code, String data, Bundle extras, boolean ordered, boolean sticky, int user) { received(i, null); }
+                });
+    }
+    /** InboundSmsTracker.createMessageId: the first 8 bytes of SHA-1 over the IMEI and the SMS's time, 0 without an IMEI. */
+    private static long messageId(long timestamp) throws Exception {
+        Telephony t;
+        synchronized (Telephony.class) { t = one; }
+        String imei = t == null ? "" : t.modem.state.imei();
+        if (imei.isEmpty()) return 0;
+        return java.nio.ByteBuffer.wrap(java.security.MessageDigest.getInstance("SHA-1").digest((imei + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 8).getLong();
+    }
+    private static AppSmsManager appSms;
+    private static synchronized AppSmsManager appSms() { if (appSms == null) appSms = new AppSmsManager(Broker.context); return appSms; }
+    /** UiccProfile.handleCarrierNameOverride: the carrier config's name over the SIM's when it says so
+     *  (KEY_CARRIER_NAME_OVERRIDE_BOOL) or the SIM has none. */
+    String simName(Modem.State s) {
+        PersistableBundle c = carrierConfigs.config(true);
+        String cc = c.getString(CarrierConfigManager.KEY_CARRIER_NAME_STRING), spn = s.simName();
+        boolean override = c.getBoolean(CarrierConfigManager.KEY_CARRIER_NAME_OVERRIDE_BOOL) || spn.isEmpty();
+        return override && cc != null && !cc.isEmpty() ? cc : spn;
+    }
+    /** SubscriptionManagerService.updateSubscriptionByCarrierConfig: the carrier name (as above) and the cellular service
+     *  capabilities of KEY_CELLULAR_SERVICE_CAPABILITIES_INT_ARRAY (all of them if one is not valid). */
+    SubscriptionInfo configured(SubscriptionInfo i) {
+        if (i == null) return null;
+        PersistableBundle c = carrierConfigs.config(true);
+        int[] services = c.getIntArray(CarrierConfigManager.KEY_CELLULAR_SERVICE_CAPABILITIES_INT_ARRAY);
+        int bits = 0;
+        boolean valid = services != null;
+        if (valid) for (int x : services) {
+            if (x < SubscriptionManager.SERVICE_CAPABILITY_VOICE || x > SubscriptionManager.SERVICE_CAPABILITY_MAX) { valid = false; break; }
+            bits |= SubscriptionManager.serviceCapabilityToBitmask(x);
+        }
+        if (!valid) bits = SubscriptionManager.getAllServiceCapabilityBitmasks();
+        String name = simName(modem.state);
+        SubscriptionInfo.Builder b = new SubscriptionInfo.Builder(i).setServiceCapabilities(SubscriptionManager.getServiceCapabilitiesSet(bits));
+        if (!name.isEmpty()) b.setCarrierName(name);
+        return b.build();
+    }
+    /** The SIM's carrier configuration, or null without the phone process. */
+    static PersistableBundle carrierConfig() {
+        Telephony t;
+        synchronized (Telephony.class) { t = one; }
+        return t == null ? null : t.carrierConfigs.config(true);
     }
     static String defaultApp() { return ((Roles) Broker.service("role")).first(Roles.SMS); }
-    private static void received(Intent i) {
-        BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {Manifest.permission.RECEIVE_SMS}, null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0, Integer.MAX_VALUE);
+    /** SmsApplication.getApplicationCollectionInternal: the app's receiver of SMS_DELIVER protected by BROADCAST_SMS, or null. */
+    private static android.content.ComponentName smsReceiver(String app) {
+        if (app == null) return null;
+        Intent d = new Intent(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setPackage(app);
+        for (android.content.pm.ResolveInfo r : Am.pm.queryReceivers(d, null, 0, UserHandle.USER_SYSTEM))
+            if (Manifest.permission.BROADCAST_SMS.equals(r.activityInfo.permission)) return new android.content.ComponentName(app, r.activityInfo.name);
+        return null;
+    }
+    private static void received(Intent i, android.content.IIntentReceiver done) {
+        BroadcastQueue.broadcast(null, i, null, done, 0, null, null, new String[] {Manifest.permission.RECEIVE_SMS}, null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0, Integer.MAX_VALUE);
     }
 }
