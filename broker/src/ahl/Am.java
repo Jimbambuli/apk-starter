@@ -1163,10 +1163,26 @@ final class Am {
     }
 
     /**
+     * A component of a package of android.uid.system in the process "system" (Telecom's TelecomService): it runs in
+     * system_server, here the broker, whose ActivityThread creates and binds it (AMS: the system ProcessRecord).
+     */
+    static boolean inSystemProcess(Pm.Pkg pkg, String proc) {
+        return pkg != null && pkg.uid == android.os.Process.SYSTEM_UID && "system".equals(proc);
+    }
+
+    /**
      * Runs a with the thread of process proc of pkg: at once if it runs, else after its attachApplication (the process is
      * started if needed), as ActiveServices.bringUpServiceLocked / BroadcastQueue do with ProcessRecords.
      */
     static void withProcess(Pm.Pkg pkg, String proc, ProcAction a) {
+        if (inSystemProcess(pkg, proc)) {
+            // its data directories in the broker's /data, as installd makes them for a package (createAppData)
+            try { for (String d : new String[] {pkg.p.applicationInfo.credentialProtectedDataDir, pkg.p.applicationInfo.deviceProtectedDataDir}) java.nio.file.Files.createDirectories(java.nio.file.Paths.get(d)); }
+            catch (java.io.IOException e) { D.log("broker: " + pkg.name + ": " + e); }
+            try { a.run(android.app.ActivityThread.currentActivityThread().getApplicationThread()); }
+            catch (RemoteException e) { throw new IllegalStateException(e); }   // in-process: not thrown
+            return;
+        }
         IApplicationThread t;
         synchronized (PROCS) {
             t = PROCS.get(proc);
@@ -1718,6 +1734,16 @@ final class Am {
         if (checkComponentPermission(ai.permission, pid, uid, 0, ai.applicationInfo.uid, ai.exported) != PackageManager.PERMISSION_GRANTED) {
             D.log("broker: startActivity " + ai.name + " denied for uid " + uid);
             return ActivityManager.START_PERMISSION_DENIED;
+        }
+        // ActivityTaskSupervisor.getActionRestrictionForCallingPackage, its CALL entry (Telecom's UserCallActivity has no
+        // permission of its own): a caller that asks for CALL_PHONE and does not hold it may not start a call
+        if (Intent.ACTION_CALL.equals(intent.getAction())) {
+            Pm.Pkg k = callingPackage != null ? pm.byName.get(callingPackage) : pm.forUid(uid);
+            if (k != null && k.p != null && k.p.requestedPermissions.contains(android.Manifest.permission.CALL_PHONE)
+                    && checkComponentPermission(android.Manifest.permission.CALL_PHONE, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) {
+                D.log("broker: startActivity " + intent + " denied for uid " + uid + ": revoked permission " + android.Manifest.permission.CALL_PHONE);
+                return ActivityManager.START_PERMISSION_DENIED;
+            }
         }
         if (DesktopOpen.target(ai)) {   // the desktop's own programs: no activity here
             UriGrants.grantFromIntent(uid, intent, ai.applicationInfo.uid, ai.packageName);

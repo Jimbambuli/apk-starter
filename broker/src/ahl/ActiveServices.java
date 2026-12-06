@@ -203,8 +203,21 @@ final class ActiveServices {
         }
     }
 
+    /**
+     * Services of packages of the system image that the broker itself implements: their binder instead of a process
+     * (the phone process's TelephonyConnectionService is ahl.Pstn, which drives the modem). Bound only, never started.
+     */
+    static final Map<ComponentName, java.util.function.Supplier<IBinder>> IN_BROKER = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** ActiveServices.bringUpServiceLocked: in the service's process create it, deliver bind requests and start args. */
     static void bringUp(Sr r) {
+        java.util.function.Supplier<IBinder> own = IN_BROKER.get(r.name);
+        if (own != null) {   // created: its binder goes to the connections at once (publishServiceLocked)
+            IBinder binder = own.get();
+            r.created = binder != null;
+            if (binder != null) for (Bind b : r.bindings.values()) if (!b.received && !b.conns.isEmpty()) publish(r, b, binder);
+            return;
+        }
         Am.ProcAction up = t -> {
             synchronized (LOCK) {
                 if (r.app != null && r.app.asBinder() != t.asBinder()) r.created = false;   // process restarted

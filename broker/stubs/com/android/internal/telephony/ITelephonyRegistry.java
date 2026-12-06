@@ -16,4 +16,5 @@ public interface ITelephonyRegistry extends android.os.IInterface {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
     }
+    void notifyCallStateForAllSubs(int state, String incomingNumber) throws android.os.RemoteException;
 }

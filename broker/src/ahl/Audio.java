@@ -242,6 +242,7 @@ final class Audio extends android.media.IAudioService.Stub {
         if (mode == AudioManager.MODE_CALL_SCREENING) return;   // isCallScreeningModeSupported: false
         if ((mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT)
                 && !granted(android.Manifest.permission.MODIFY_PHONE_STATE, uid)) return;
+        int before = getMode();
         synchronized (modes) {
             modes.removeIf(o -> o.cb == cb);
             if (mode != AudioManager.MODE_NORMAL) {
@@ -250,11 +251,48 @@ final class Audio extends android.media.IAudioService.Stub {
             }
         }
         D.log("broker: audio mode " + getMode() + " (asked " + mode + " by uid " + uid + ")");
+        if (getMode() != before) dispatch(modeDispatchers, x -> x.dispatchAudioModeChanged(getMode()));
+    }
+    /** AudioManager.addOnModeChangedListener: told the new mode when it changes (AudioService.sendMsg MSG_DISPATCH_AUDIO_MODE). */
+    final android.os.RemoteCallbackList<android.media.IAudioModeDispatcher> modeDispatchers = new android.os.RemoteCallbackList<>();
+    public void registerModeDispatcher(android.media.IAudioModeDispatcher d) { modeDispatchers.register(d); }
+    public void unregisterModeDispatcher(android.media.IAudioModeDispatcher d) { modeDispatchers.unregister(d); }
+    interface Call<T> { void to(T t) throws RemoteException; }
+    static <T extends android.os.IInterface> void dispatch(android.os.RemoteCallbackList<T> l, Call<T> c) {
+        synchronized (l) {
+            for (int i = l.beginBroadcast() - 1; i >= 0; i--) try { c.to(l.getBroadcastItem(i)); } catch (RemoteException e) {}
+            l.finishBroadcast();
+        }
     }
     public int getMode() { synchronized (modes) { return modes.isEmpty() ? AudioManager.MODE_NORMAL : modes.get(modes.size() - 1).mode; } }
     static boolean granted(String p, int uid) { return Am.checkComponentPermission(p, -1, uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
-    /** setMicrophoneMute is not built: the microphone is never muted here. */
-    public boolean isMicrophoneMuted() { return false; }
+    /** The microphone mute of AudioService.setMicrophoneMute (MODIFY_AUDIO_SETTINGS), told by ACTION_MICROPHONE_MUTE_CHANGED;
+     *  the state of this policy: the desktop's microphone is not muted by it. */
+    private volatile boolean micMuted;
+    public boolean isMicrophoneMuted() { return micMuted; }
+    public void setMicrophoneMute(boolean on, String pkg, int userId, String attributionTag) {
+        if (!granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, Binder.getCallingUid()) || micMuted == on) return;
+        micMuted = on;
+        long id = Binder.clearCallingIdentity();
+        try { BroadcastQueue.system(new android.content.Intent(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED).setFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY), false, 0); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** RecordingActivityMonitor's listeners; recording configurations are not built (recorder ids only): none is active. */
+    final android.os.RemoteCallbackList<android.media.IRecordingConfigDispatcher> recordingCbs = new android.os.RemoteCallbackList<>();
+    public void registerRecordingCallback(android.media.IRecordingConfigDispatcher cb) { recordingCbs.register(cb); }
+    public void unregisterRecordingCallback(android.media.IRecordingConfigDispatcher cb) { recordingCbs.unregister(cb); }
+    public List<android.media.AudioRecordingConfiguration> getActiveRecordingConfigurations() { return new ArrayList<>(); }
+    /** Preferred devices of product strategies: none is set here, so the listeners are never told. */
+    final android.os.RemoteCallbackList<android.media.IStrategyPreferredDevicesDispatcher> strategyDispatchers = new android.os.RemoteCallbackList<>();
+    public void registerStrategyPreferredDevicesDispatcher(android.media.IStrategyPreferredDevicesDispatcher d) { strategyDispatchers.register(d); }
+    public void unregisterStrategyPreferredDevicesDispatcher(android.media.IStrategyPreferredDevicesDispatcher d) { strategyDispatchers.unregister(d); }
+    /** AudioService.shouldNotificationSoundPlay (QUERY_AUDIO_STATE): not when the stream of the attributes is at volume 0 (no
+     *  exclusive focus owner records here: recordings are not tracked). */
+    public boolean shouldNotificationSoundPlay(AudioAttributes aa) {
+        if (!granted(android.Manifest.permission.QUERY_AUDIO_STATE, Binder.getCallingUid())) throw new SecurityException("Requires QUERY_AUDIO_STATE");
+        java.util.Objects.requireNonNull(aa);
+        return getStreamVolume(AudioAttributes.toLegacyStreamType(aa)) != 0;
+    }
     /** AudioManager.adjustVolume: no media session takes it (MediaSessionService.dispatchAdjustVolume), the default stream. */
     public void adjustVolume(int dir, int flags) { adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, flags); }
     public boolean isValidRingerMode(int mode) { return mode >= AudioManager.RINGER_MODE_SILENT && mode <= AudioManager.RINGER_MODE_MAX; }
@@ -281,11 +319,12 @@ final class Audio extends android.media.IAudioService.Stub {
      *  client for the built-in speaker, the last one decides (setSpeakerphoneOn needs MODIFY_AUDIO_SETTINGS);
      *  ACTION_SPEAKERPHONE_STATE_CHANGED to registered receivers when the answer of isSpeakerphoneOn changes. The
      *  desktop's output stays the default sink (no earpiece to switch from: the communication device is the speaker). */
-    static final class RouteClient { IBinder cb; boolean speaker; }
+    static final class RouteClient { IBinder cb; boolean speaker; int port; }   // port: setCommunicationDevice's (0: setSpeakerphoneOn)
     final List<RouteClient> routeClients = new ArrayList<>();
     public void setSpeakerphoneOn(IBinder cb, boolean on, android.content.AttributionSource src) {
         if (src == null || cb == null || !granted(android.Manifest.permission.MODIFY_AUDIO_SETTINGS, Binder.getCallingUid())) return;
         boolean was = isSpeakerphoneOn();
+        int before = getCommunicationDevice();
         synchronized (routeClients) {
             routeClients.removeIf(c -> c.cb == cb);
             RouteClient c = new RouteClient(); c.cb = cb; c.speaker = on;
@@ -294,6 +333,7 @@ final class Audio extends android.media.IAudioService.Stub {
                 routeClients.add(c);
             } catch (RemoteException e) {}
         }
+        communicationChanged(before);
         speakerphoneChanged(was);
     }
     void speakerphoneChanged(boolean was) {
@@ -303,6 +343,73 @@ final class Audio extends android.media.IAudioService.Stub {
         finally { Binder.restoreCallingIdentity(id); }
     }
     public boolean isSpeakerphoneOn() { synchronized (routeClients) { return !routeClients.isEmpty() && routeClients.get(routeClients.size() - 1).speaker; } }
+
+    /** AudioService.setCommunicationDevice: a client's communication device (a valid one of the outputs; port 0 clears its
+     *  request), the last client's is active (AudioDeviceBroker's communication route clients, with the speakerphone's). */
+    public boolean setCommunicationDevice(IBinder cb, int portId, android.content.AttributionSource src) {
+        if (src == null || cb == null) return false;
+        android.media.AudioDeviceInfo dev = null;
+        long id = Binder.clearCallingIdentity();
+        try { if (portId != 0) dev = AudioManager.getDeviceForPortId(portId, AudioManager.GET_DEVICES_OUTPUTS); } finally { Binder.restoreCallingIdentity(id); }
+        if (portId != 0 && dev == null) { D.log("broker: audio: setCommunicationDevice: invalid portID " + portId); return false; }
+        if (dev != null && !communication(dev)) throw new IllegalArgumentException(dev.isSink() ? "invalid device type: " + dev.getType() : "device must have sink role");
+        int before = getCommunicationDevice();
+        boolean was = isSpeakerphoneOn();
+        synchronized (routeClients) {
+            routeClients.removeIf(c -> c.cb == cb);
+            if (dev != null) {
+                RouteClient c = new RouteClient(); c.cb = cb; c.port = portId; c.speaker = dev.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                try {
+                    cb.linkToDeath(() -> { int b = getCommunicationDevice(); boolean w = isSpeakerphoneOn(); synchronized (routeClients) { routeClients.remove(c); } communicationChanged(b); speakerphoneChanged(w); }, 0);
+                    routeClients.add(c);
+                } catch (RemoteException e) { return false; }
+            }
+        }
+        communicationChanged(before);
+        speakerphoneChanged(was);
+        return true;
+    }
+    /** AudioDeviceBroker.getCommunicationDevice: the last client's device, else the earpiece, else the first valid communication device. */
+    public int getCommunicationDevice() {
+        RouteClient last;
+        synchronized (routeClients) { last = routeClients.isEmpty() ? null : routeClients.get(routeClients.size() - 1); }
+        if (last != null && last.port != 0) return last.port;
+        long id = Binder.clearCallingIdentity();
+        try {
+            android.media.AudioDeviceInfo first = null;
+            for (android.media.AudioDeviceInfo d : AudioManager.getDevicesStatic(AudioManager.GET_DEVICES_OUTPUTS)) {
+                if (!communication(d)) continue;
+                if (last != null && last.speaker ? d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return d.getId();
+                if (first == null) first = d;
+            }
+            return first == null ? 0 : first.getId();
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** AudioService.getAvailableCommunicationDeviceIds: the outputs that are valid communication devices. */
+    public int[] getAvailableCommunicationDeviceIds() {
+        long id = Binder.clearCallingIdentity();
+        try { return java.util.Arrays.stream(AudioManager.getDevicesStatic(AudioManager.GET_DEVICES_OUTPUTS)).filter(Audio::communication).mapToInt(android.media.AudioDeviceInfo::getId).toArray(); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** AudioDeviceBroker.VALID_COMMUNICATION_DEVICE_TYPES, of a sink. */
+    private static final int[] COMMUNICATION_TYPES = {android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_HEADSET, android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_HEARING_AID, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER, android.media.AudioDeviceInfo.TYPE_LINE_ANALOG,
+            android.media.AudioDeviceInfo.TYPE_HDMI, android.media.AudioDeviceInfo.TYPE_AUX_LINE, android.media.AudioDeviceInfo.TYPE_BUS};
+    private static boolean communication(android.media.AudioDeviceInfo d) {
+        if (!d.isSink()) return false;
+        for (int t : COMMUNICATION_TYPES) if (t == d.getType()) return true;
+        return false;
+    }
+    /** AudioManager.addOnCommunicationDeviceChangedListener: told the port of the new communication device. */
+    final android.os.RemoteCallbackList<android.media.ICommunicationDeviceDispatcher> communicationDispatchers = new android.os.RemoteCallbackList<>();
+    public void registerCommunicationDeviceDispatcher(android.media.ICommunicationDeviceDispatcher d) { communicationDispatchers.register(d); }
+    public void unregisterCommunicationDeviceDispatcher(android.media.ICommunicationDeviceDispatcher d) { communicationDispatchers.unregister(d); }
+    private void communicationChanged(int before) {
+        int now = getCommunicationDevice();
+        if (now != before) dispatch(communicationDispatchers, x -> x.dispatchCommunicationDeviceChanged(now));
+    }
 
     /** Product strategies of the audio policy engine (AudioSystem: audio_sys.c), MODIFY_AUDIO_ROUTING or MODIFY_AUDIO_SETTINGS_PRIVILEGED. */
     public List<android.media.audiopolicy.AudioProductStrategy> getAudioProductStrategies(boolean filterInternal) {

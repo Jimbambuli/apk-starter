@@ -8,4 +8,7 @@ public interface IStatusBarService extends android.os.IInterface {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
     }
+    void setIcon(String slot, String iconPackage, int iconId, int iconLevel, String contentDescription) throws android.os.RemoteException;
+    void setIconVisibility(String slot, boolean visible) throws android.os.RemoteException;
+    void removeIcon(String slot) throws android.os.RemoteException;
 }

@@ -47,4 +47,18 @@ public interface IAudioService extends android.os.IInterface {
         public Stub(android.os.PermissionEnforcer e) {}
         public android.os.IBinder asBinder() { return this; }
     }
+    void registerModeDispatcher(android.media.IAudioModeDispatcher d) throws android.os.RemoteException;
+    void unregisterModeDispatcher(android.media.IAudioModeDispatcher d) throws android.os.RemoteException;
+    void setMicrophoneMute(boolean on, String callingPackage, int userId, String attributionTag) throws android.os.RemoteException;
+    void registerRecordingCallback(android.media.IRecordingConfigDispatcher rcdb) throws android.os.RemoteException;
+    void unregisterRecordingCallback(android.media.IRecordingConfigDispatcher rcdb) throws android.os.RemoteException;
+    java.util.List<android.media.AudioRecordingConfiguration> getActiveRecordingConfigurations() throws android.os.RemoteException;
+    void registerStrategyPreferredDevicesDispatcher(android.media.IStrategyPreferredDevicesDispatcher d) throws android.os.RemoteException;
+    void unregisterStrategyPreferredDevicesDispatcher(android.media.IStrategyPreferredDevicesDispatcher d) throws android.os.RemoteException;
+    boolean shouldNotificationSoundPlay(android.media.AudioAttributes aa) throws android.os.RemoteException;
+    boolean setCommunicationDevice(android.os.IBinder cb, int portId, android.content.AttributionSource attributionSource) throws android.os.RemoteException;
+    int getCommunicationDevice() throws android.os.RemoteException;
+    int[] getAvailableCommunicationDeviceIds() throws android.os.RemoteException;
+    void registerCommunicationDeviceDispatcher(android.media.ICommunicationDeviceDispatcher d) throws android.os.RemoteException;
+    void unregisterCommunicationDeviceDispatcher(android.media.ICommunicationDeviceDispatcher d) throws android.os.RemoteException;
 }

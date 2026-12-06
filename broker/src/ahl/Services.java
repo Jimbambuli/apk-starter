@@ -59,7 +59,7 @@ final class Services {
             Pm.Pkg k = pkg == null ? null : Am.pm.byName.get(pkg);
             if (k == null || k.uid != Binder.getCallingUid()) throw new SecurityException("Caller claimed bogus packageName: " + pkg + ".");
         }
-        /** notifyCarModeEnabled/Disabled (HANDLE_CAR_MODE_CHANGES), and Telecom's CarModeTracker. */
+        /** notifyCarModeEnabled/Disabled (HANDLE_CAR_MODE_CHANGES): Telecom's CarModeTracker hears them (SystemStateHelper). */
         private static void carMode(boolean on, int priority, String pkg) {
             android.content.Intent i = new android.content.Intent(on ? android.app.UiModeManager.ACTION_ENTER_CAR_MODE_PRIORITIZED : android.app.UiModeManager.ACTION_EXIT_CAR_MODE_PRIORITIZED)
                     .putExtra(android.app.UiModeManager.EXTRA_CALLING_PACKAGE, pkg).putExtra(android.app.UiModeManager.EXTRA_PRIORITY, priority);
@@ -67,7 +67,6 @@ final class Services {
             try {
                 BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {android.Manifest.permission.HANDLE_CAR_MODE_CHANGES}, null, null, false, false,
                         android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0);
-                ((Telecom) Broker.service("telecom")).carMode(on, priority, pkg);
             } finally { Binder.restoreCallingIdentity(t); }
         }
         public synchronized void setNightMode(int mode) {
@@ -81,7 +80,7 @@ final class Services {
         public boolean isNightModeLocked() { return true; }
         /** UiModeManagerService's projection: per type the packages that hold it (automotive: one), each until it releases
          *  it or its binder dies; TOGGLE_AUTOMOTIVE_PROJECTION for the automotive type; listeners per type; the
-         *  automotive one tells Telecom's CarModeTracker. */
+         *  automotive listener of Telecom's SystemStateHelper tells its CarModeTracker. */
         private final java.util.Map<Integer, java.util.Map<String, IBinder>> projections = new java.util.HashMap<>();
         private final java.util.Map<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>> projectionListeners = new java.util.HashMap<>();
         private static void projectionType(int type) {
@@ -152,7 +151,7 @@ final class Services {
             readProjectionState();
             for (android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener> c : projectionListeners.values()) c.unregister(l);
         }
-        /** onProjectionStateChangedLocked; the automotive holder is Telecom's car mode app (CarModeTracker.handleSetAutomotiveProjection). */
+        /** onProjectionStateChangedLocked. */
         private void projectionChanged(int type) {
             java.util.List<java.util.Map.Entry<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>>> ls;
             synchronized (this) { ls = new java.util.ArrayList<>(projectionListeners.entrySet()); }
@@ -166,13 +165,6 @@ final class Services {
                     for (int i = c.beginBroadcast() - 1; i >= 0; i--) try { c.getBroadcastItem(i).onProjectionStateChanged(act, names); } catch (RemoteException x) { }
                     c.finishBroadcast();
                 }
-            }
-            if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE) {
-                java.util.List<String> p;
-                synchronized (this) { p = projecting(type); }
-                long t = Binder.clearCallingIdentity();
-                try { ((Telecom) Broker.service("telecom")).automotiveProjection(p.isEmpty() ? null : p.get(0)); }
-                finally { Binder.restoreCallingIdentity(t); }
             }
         }
         public float getContrast(int userId) { return DesktopLook.contrast(); }
