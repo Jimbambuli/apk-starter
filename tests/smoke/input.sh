@@ -2,8 +2,9 @@
 # Smoke test "input": game controllers through the broker's EventHub/InputReader to the focused app (io.github.jimbambuli.ahl.gamepad).
 # Two uinput pads (uinput.py, visible system-wide, so clearly named and destroyed at the end, at most 60 s):
 #   0 "ahl test gamepad" 045e:028e (Xbox 360: Vendor_045e_Product_028e.kl), 1 "ahl test gamepad generic" 1209:7a77 (Generic.kl).
-# The broker's /dev/input is a private directory with symlinks to just these nodes (box.sh AHL_INPUT, AHL_INPUT_NODES):
-# it never sees the desktop's input devices. Pad 0 is there at the start, pad 1 is plugged in and out while the app runs
+# The broker's /run/ahl/input is a private directory with symlinks to just these nodes (box.sh AHL_INPUT,
+# AHL_INPUT_NODES): it never sees the desktop's input devices; it links them into the reader's /dev/input as game
+# controllers (sysfs). Pad 0 is there at the start, pad 1 is plugged in and out while the app runs
 # (EventHub's inotify on /dev/input). The app runs in gui.sh (private headless KWin, focused window).
 # Then pad 0 to a native app (io.github.jimbambuli.ahl.nattest).
 # usage: input.sh TREE OUTDIR    exit 0 if every expected line is in the app/broker logs (OUTDIR/summary.txt)
@@ -27,6 +28,11 @@ echo 57 > $D/power_supply/pad-battery/capacity; echo Discharging > $D/power_supp
 for l in pad0:white:player{1,2,3,4} pad0:rgb:indicator; do mkdir -p $D/leds/$l; echo 0 > $D/leds/$l/brightness; echo 255 > $D/leds/$l/max_brightness; done
 echo "red green blue" > $D/leds/pad0:rgb:indicator/multi_index; echo "0 0 0" > $D/leds/pad0:rgb:indicator/multi_intensity
 ln -s ../../devices/pad0/input/input0/event0 $O/sys/dev/char/$(( 16#$(stat -c %t $N0) )):$(( 16#$(stat -c %T $N0) ))
+# what the broker sorts the nodes by (ahl.Input: sysfs, the node not opened): pad 0 its name and capabilities as the
+# kernel has them, pads 1 and 2 the kernel's own sysfs (the broker's /run/ahl/sys)
+rd() { echo $(( 16#$(stat -c %t $1) )):$(( 16#$(stat -c %T $1) )); }
+cp -r /sys/dev/char/$(rd $N0)/device/{name,capabilities} $D/input/input0/; ln -s .. $D/input/input0/event0/device
+for n in $N1 $N2; do ln -s /run/ahl/sys/dev/char/$(rd $n) $O/sys/dev/char/$(rd $n); done
 export AHL_INPUT=$O/dev/input AHL_INPUT_NODES="$N0 $N1 $N2" AHL_SYSFS=$O/sys
 # while the app runs (gui.sh, after its first frame): hotplug and events
 cat > $O/drive.sh <<EOF

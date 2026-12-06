@@ -35,26 +35,74 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     Input() { super(Broker.ENF); }
 
-    private static final java.io.File DEV = new java.io.File("/dev/input");   // if the sandbox has it (box.sh: AHL_INPUT)
-    private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(DEV,
-            android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB) {
+    /** The launcher's input nodes (box.sh: AHL_INPUT, the desktop's /dev/input) and the reader's /dev/input, a directory
+     *  of the broker's own: in it only links to the nodes the reader is for, so EventHub never opens the desktop's
+     *  keyboards and pointers (the compositor has them; their keys reach apps over Wayland, with the desktop's layout). */
+    private static final java.io.File SRC = new java.io.File("/run/ahl/input"), DEV = new java.io.File("/dev/input");
+    private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(SRC,
+            android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB
+            | android.os.FileObserver.DELETE | android.os.FileObserver.MOVED_FROM) {
         @Override public void onEvent(int event, String path) { devices(); }
     };
     static Input start() {
-        if (DEV.isDirectory()) { PLUGGED.startWatching(); devices(); }
+        if (SRC.isDirectory() && DEV.isDirectory()) { PLUGGED.startWatching(); devices(); }
         else D.log("broker: input: no /dev/input, no input devices");
         return I;
     }
-    /** Starts the reader (its own thread) with the first device this user may read (game controllers, as the desktop sets
-     *  their nodes' rights when they are plugged in; not its keyboards and pointers). */
+    /** Links the nodes the reader is for into DEV (once the desktop gives this user their rights: hotplug), removes links
+     *  to nodes that are gone, and starts the reader (its own thread) with the first one. */
     private static boolean reads;
+    private static final java.util.Map<String, String> seen = new java.util.HashMap<>();   // node -> rdev of its decision
     private static synchronized void devices() {
-        String[] l = reads ? null : DEV.list((d, n) -> n.startsWith("event") && new java.io.File(d, n).canRead());
-        if (l == null || l.length == 0) return;
+        String[] src = SRC.list((d, n) -> n.startsWith("event"));
+        java.util.Set<String> now = new java.util.LinkedHashSet<>(java.util.Arrays.asList(src == null ? new String[0] : src));
+        for (String n : DEV.list()) if (!now.contains(n)) new java.io.File(DEV, n).delete();   // EventHub closes it
+        seen.keySet().retainAll(now);
+        boolean any = false;
+        for (String n : now) {
+            java.io.File f = new java.io.File(SRC, n), l = new java.io.File(DEV, n);
+            String rdev;
+            try { long r = android.system.Os.stat(f.getPath()).st_rdev; rdev = (r >>> 8 & 0xfff) + ":" + ((r & 0xff) | (r >>> 12 & 0xfff00)); }
+            catch (android.system.ErrnoException e) { continue; }
+            boolean again = rdev.equals(seen.put(n, rdev));
+            if (l.exists() && again) { any = true; continue; }
+            l.delete();   // another device under the same name (plugged out and in)
+            String[] d = device("/sys/dev/char/" + rdev + "/device/");
+            boolean reader = d[1].equals(PAD) || d[1].equals(OTHER);
+            if (!again) D.log("broker: input: " + n + " " + d[0] + ": " + d[1] + (reader ? ", for the reader" : ", not opened"));
+            if (!reader || !f.canRead()) continue;
+            try { android.system.Os.symlink(f.getPath(), l.getPath()); any = true; }
+            catch (android.system.ErrnoException e) { D.log("broker: input: " + n + ": " + e); }
+        }
+        if (reads || !any) return;
         reads = true;
         try { System.loadLibrary("ahl_input"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
     }
+    private static final String PAD = "game controller", OTHER = "switch, vibrator or sensor";
+    /** Name and kind of an input device as the kernel describes it in sysfs (the node itself is not opened), sorted as
+     *  udev's input_id does: pointers and touch devices (EV_REL, mouse or digitizer buttons, multitouch) and keyboards are
+     *  the desktop's; game controllers (joystick, gamepad or trigger-happy buttons) and what Wayland does not pass on
+     *  (switches, vibrators, sensors) are for the reader. Without sysfs: unknown, not opened. */
+    static String[] device(String dir) {
+        String name;
+        java.util.BitSet ev, key, abs;
+        try {
+            name = "\"" + new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(dir + "name"))).trim() + "\"";
+            ev = bits(dir + "capabilities/ev"); key = bits(dir + "capabilities/key"); abs = bits(dir + "capabilities/abs");
+        } catch (java.io.IOException | RuntimeException e) { return new String[] {"?", "unknown (" + e + ")"}; }
+        if (ev.get(2) || any(key, 0x110, 0x118) || any(key, 0x140, 0x150) || abs.get(0x35)) return new String[] {name, "the desktop's pointer"};
+        if (any(key, 0x120, 0x140) || any(key, 0x2c0, 0x2e8)) return new String[] {name, PAD};
+        return new String[] {name, key.isEmpty() ? OTHER : "the desktop's keyboard"};
+    }
+    /** A sysfs bitmap: hex words of the kernel's long, the highest first. */
+    private static java.util.BitSet bits(String f) throws java.io.IOException {
+        String[] w = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(f))).trim().split("\\s+");
+        long[] l = new long[w.length];
+        for (int i = 0; i < w.length; i++) l[w.length - 1 - i] = Long.parseUnsignedLong(w[i], 16);
+        return java.util.BitSet.valueOf(l);
+    }
+    private static boolean any(java.util.BitSet b, int from, int to) { int i = b.nextSetBit(from); return i >= 0 && i < to; }
     static native void nStart();
     static native void nVibrate(int deviceId, long[] pattern, int[] ids, int[][] amplitudes, int repeat, int token);
     static native void nCancelVibrate(int deviceId, int token);
