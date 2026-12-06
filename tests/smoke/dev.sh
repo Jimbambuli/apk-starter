@@ -155,6 +155,7 @@ c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more
 c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L
 c fail 1; mark $L; am "" telsend; more 8 'answer eins' $L; c fail 0
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
+am "" telussd,telpin; has 8 'ussd ok' $L
 am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:117' $D/portal.log; has 8 'tel:.41791111111' $D/portal.log; has 8 'Call Start' $F; c far hangup
 mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 5 'received' $L
 am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received io.github.jimbambuli.ahl.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
@@ -169,6 +170,8 @@ IN
   no $L2 'tel (received|cb call)' "... no SMS, no call state"; no $L2 'cb service . Anderes' "... the operator in the service state needs the location"
   chk $L 'cb service 0 Testnetz, Schweiz roaming true manager Testnetz, Schweiz' "callback: roaming"; chk $L 'cb service 0 Anderes roaming true manager Anderes' "callback: operator, the manager's name too"
   chk $L 'tel signal = 3 .*CellSignalStrengthLte: rssi=-70 rsrp=-95 rsrq=-10 rssnr=12' "signal strength: Modem.Signal's LTE values, level"; chk $F 'Signal Setup 5' "... refreshed (Signal.Setup)"
+  chk $F "Ussd Initiate \*130#" "USSD: Modem3gpp.Ussd.Initiate"; chk $L 'tel ussd ok \*130# Guthaben: CHF 12.50' "... the network's answer"; chk $F 'Ussd Cancel' "... a session that asks for more is ended"
+  chk $L 'tel pin = .*SecurityException|tel pin = InvocationTargetException' "SIM PIN: only with MODIFY_PHONE_STATE"
   chk $L 'tel carrier = 2366 Swisscom 2366 Swisscom 2366' "carrier id: AOSP's carrier list (CarrierResolver: MCC/MNC 22801, the SPN of the SIM is not Swisscom's)"
   chk $L 'tel cells = CellInfoLte true ci 1752286 tac 12345 22801' "cell info: the serving cell of Modem.Location (3GPP LAC/CI)"; chk $F 'Location Setup 1 False' "... the 3GPP source on, not signalled"
   chk $L 'cb signal 3 ' "callback: signal strength"; chk $L 'cb signal 0 .*rsrp=-120' "... its change"; chk $L 'cb cells \[CellInfoLte' "callback: cell info"

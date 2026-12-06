@@ -619,17 +619,72 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!granted(BASIC) && !granted(READ)) throw denied("getCarrierRestrictionStatus", READ);
             throw new SecurityException("Not an authorized caller");
         }
-        /** USSD: a call permission, then the request on a valid subscription; ModemManager's USSD interface is not used, the
-         *  callback hears that it failed. */
+        /** USSD (GsmMmiCode through PhoneInterfaceManager.handleUssdRequest): a call permission, then ModemManager's
+         *  Modem3gpp.Ussd.Initiate on the network; its answer is the response. A network that asks for more ends the session
+         *  (Cancel): the API has no way to answer. No network or no USSD interface: the request fails. */
         public void handleUssdRequest(int sub, String request, android.os.ResultReceiver cb) {
             if (!granted(Manifest.permission.CALL_PHONE)) throw denied("handleUssdRequest", Manifest.permission.CALL_PHONE);
             feature(caller(), RADIO, "handleUssdRequest");
             if (!sub(sub)) return;
-            Bundle b = new Bundle();
-            b.putParcelable(TelephonyManager.USSD_RESPONSE, new UssdResponse(request, null));
-            cb.send(TelephonyManager.USSD_RETURN_FAILURE, b);
+            Modem.State s = st();
+            Modem.CALLS.execute(() -> {
+                String reply = null;
+                if (s.registered() && s.m.containsKey(Modem.USSD)) try {
+                    reply = (String) modem.invoke(s.path, Modem.USSD, "Initiate", "s", request)[0];
+                    Map<String, Object> u = modem.properties(s.path, Modem.USSD);
+                    if (u != null && Integer.valueOf(3).equals(Modem.num(u.get("State")))) modem.invokeLater(s.path, Modem.USSD, "Cancel", "", null);   // MM_MODEM_3GPP_USSD_SESSION_STATE_USER_RESPONSE
+                } catch (Dbus.Error e) { D.log("broker: phone: USSD: " + e.getMessage()); }
+                Bundle b = new Bundle();
+                b.putParcelable(TelephonyManager.USSD_RESPONSE, new UssdResponse(request, reply));
+                cb.send(reply != null ? TelephonyManager.USSD_RETURN_SUCCESS : TelephonyManager.USSD_RETURN_FAILURE, b);
+            });
         }
         public void sendDialerSpecialCode(String pkg, String code) { carrier("sendDialerSpecialCode"); }
+
+        // SIM PIN and PUK (UiccCardApplication through PhoneInterfaceManager; the keyguard's SIM screens use them):
+        // ModemManager's Sim.SendPin/SendPuk/EnablePin/ChangePin, the attempts left from Modem.UnlockRetries
+        private static final int LOCK_PIN = 2, LOCK_PUK = 4;   // MMModemLock
+        private int retries(int lock) {
+            Object r = st().get(Modem.MODEM, "UnlockRetries");
+            if (r instanceof Map) for (Map.Entry<?, ?> e : ((Map<?, ?>) r).entrySet()) if (Integer.valueOf(lock).equals(Modem.num(e.getKey()))) return Modem.num(e.getValue());
+            return -1;
+        }
+        /** {PinResult type, attempts left}: INCORRECT for a wrong code (MobileEquipment.IncorrectPassword), else FAILURE. */
+        private int[] sim(int sub, String method, String sig, int lock, Object... args) {
+            Modem.State s = st();
+            if (sub != Modem.SUB || s.path == null || !s.hasSim()) return new int[] {PinResult.PIN_RESULT_TYPE_FAILURE, -1};
+            String path = String.valueOf(s.get(Modem.MODEM, "Sim"));
+            long t = Binder.clearCallingIdentity();
+            try {
+                modem.invoke(path, Modem.SIM, method, sig, args);
+                return new int[] {PinResult.PIN_RESULT_TYPE_SUCCESS, -1};
+            } catch (Dbus.Error e) {
+                D.log("broker: phone: " + method + ": " + e.getMessage());
+                boolean wrong = String.valueOf(e.getMessage()).contains("IncorrectPassword") || String.valueOf(e.getMessage()).contains("Incorrect");
+                return new int[] {wrong ? PinResult.PIN_RESULT_TYPE_INCORRECT : PinResult.PIN_RESULT_TYPE_FAILURE, retries(lock)};
+            } finally { Binder.restoreCallingIdentity(t); }
+        }
+        @Override public int[] supplyPinReportResultForSubscriber(int sub, String pin) { modify("supplyPinReportResultForSubscriber"); return sim(sub, "SendPin", "s", LOCK_PIN, pin); }
+        @Override public int[] supplyPukReportResultForSubscriber(int sub, String puk, String pin) { modify("supplyPukReportResultForSubscriber"); return sim(sub, "SendPuk", "ss", LOCK_PUK, puk, pin); }
+        @Override public boolean supplyPinForSubscriber(int sub, String pin) { return supplyPinReportResultForSubscriber(sub, pin)[0] == PinResult.PIN_RESULT_TYPE_SUCCESS; }
+        @Override public boolean supplyPukForSubscriber(int sub, String puk, String pin) { return supplyPukReportResultForSubscriber(sub, puk, pin)[0] == PinResult.PIN_RESULT_TYPE_SUCCESS; }
+        /** The SIM's PIN lock (Modem3gpp.EnabledFacilityLocks, MM_MODEM_3GPP_FACILITY_SIM). */
+        @Override public boolean isIccLockEnabled(int sub) {
+            if (!granted(PRIVILEGED)) throw denied("isIccLockEnabled", PRIVILEGED);
+            Integer f = Modem.num(st().get(Modem.GPP, "EnabledFacilityLocks"));
+            return sub == Modem.SUB && f != null && (f & 1) != 0;
+        }
+        /** CHANGE_ICC_LOCK_SUCCESS, else the attempts left. */
+        @Override public int setIccLockEnabled(int sub, boolean on, String pin) {
+            modify("setIccLockEnabled");
+            int[] r = sim(sub, "EnablePin", "sb", LOCK_PIN, pin, on);
+            return r[0] == PinResult.PIN_RESULT_TYPE_SUCCESS ? TelephonyManager.CHANGE_ICC_LOCK_SUCCESS : r[1];
+        }
+        @Override public int changeIccLockPassword(int sub, String old, String pin) {
+            modify("changeIccLockPassword");
+            int[] r = sim(sub, "ChangePin", "ss", LOCK_PIN, old, pin);
+            return r[0] == PinResult.PIN_RESULT_TYPE_SUCCESS ? TelephonyManager.CHANGE_ICC_LOCK_SUCCESS : r[1];
+        }
 
         // SIM access (logical channels, SIM IO, envelopes): modify permission or carrier privileges, no APDU access through ModemManager
         public IccOpenLogicalChannelResponse iccOpenLogicalChannel(IccLogicalChannelRequest r) {

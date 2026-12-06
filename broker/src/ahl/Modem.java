@@ -22,7 +22,7 @@ import java.util.concurrent.*;
 final class Modem {
     static final String MM = "org.freedesktop.ModemManager1", PATH = "/org/freedesktop/ModemManager1", MODEM = MM + ".Modem", GPP = MODEM + ".Modem3gpp",
             MESSAGING = MODEM + ".Messaging", VOICE = MODEM + ".Voice", SIM = MM + ".Sim", SMS = MM + ".Sms", OM = "org.freedesktop.DBus.ObjectManager",
-            CALL = MM + ".Call", SIGNAL = MODEM + ".Signal", LOCATION = MODEM + ".Location";
+            CALL = MM + ".Call", SIGNAL = MODEM + ".Signal", LOCATION = MODEM + ".Location", USSD = GPP + ".Ussd";
     static final int SUB = 1, SLOT = 0;   // SubscriptionManagerService numbers subscriptions from 1
     interface Observer {
         void changed(); void sms(Map<String, Object> sms);

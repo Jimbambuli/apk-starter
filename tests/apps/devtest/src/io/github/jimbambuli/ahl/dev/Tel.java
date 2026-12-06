@@ -87,6 +87,10 @@ class Tel implements Main.Cmd {
             case "grab": t("grab", () -> android.app.role.RoleManager.class.getMethod("addRoleHolderFromController", String.class, String.class).invoke(a.getSystemService(android.app.role.RoleManager.class), "android.app.role.SMS", a.getPackageName())); break;
             case "askrole": a.runOnUiThread(() -> a.startActivityForResult(a.getSystemService(android.app.role.RoleManager.class).createRequestRoleIntent("android.app.role.SMS"), 7)); break;
             case "call": t("call", () -> { a.getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", "+41791234567", null), null); return "placed"; }); break;
+            case "ussd": t("ussd", () -> { tm.sendUssdRequest("*130#", new TelephonyManager.UssdResponseCallback() {
+                    @Override public void onReceiveUssdResponse(TelephonyManager t, String r, CharSequence m) { log("ussd ok " + r + " " + m); }
+                    @Override public void onReceiveUssdResponseFailed(TelephonyManager t, String r, int code) { log("ussd failed " + r + " " + code); } }, new android.os.Handler(android.os.Looper.getMainLooper())); return "sent"; }); break;
+            case "pin": t("pin", () -> TelephonyManager.class.getMethod("supplyPinReportResult", String.class).invoke(tm, "1234")); break;
             case "incall": t("incall", () -> a.getSystemService(TelecomManager.class).isInCall() + " " + a.getSystemService(TelecomManager.class).getDefaultDialerPackage()); break;
             case "dial": t("dial", () -> { a.startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:%2B41791111111"))); return "started"; }); break;
             case "action": t("action", () -> { a.startActivity(new Intent(Intent.ACTION_CALL, Uri.parse("tel:117"))); return "started"; }); break;
