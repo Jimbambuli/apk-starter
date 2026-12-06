@@ -128,8 +128,10 @@ final class Broker {
         static final Set<String> SYSTEM_API = Set.of("overlay");
         /** servicemanager's Access::canFind for the calling uid */
         static boolean canFind(String n) {
-            if (!SYSTEM_API.contains(n)) return true;
             int uid = Binder.getCallingUid();
+            // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager)
+            if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID;
+            if (!SYSTEM_API.contains(n)) return true;
             if (UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return true;
             Pm.Pkg k = pm.forUid(uid);
             return k != null && k.priv;
