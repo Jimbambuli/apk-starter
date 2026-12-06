@@ -556,6 +556,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Integer owner = Am.ISOLATED_OWNER.get(UserHandle.getAppId(uid));
         return byUid.get(owner != null ? owner : UserHandle.getAppId(uid));
     }
+    /** The permission state of a package: a package of a shared user has the shared user's (SharedUserSetting), which
+     *  holds what any of its packages was granted. */
+    boolean holds(Pkg k, String perm) {
+        if (k.granted.contains(perm)) return true;
+        if (k.p == null || k.p.mSharedUserId == null) return false;
+        for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.granted.contains(perm)) return true;
+        return false;
+    }
 
     /** LineageOS isMicrogSigned: microG Services or Companion, signed with exactly microG's certificate. */
     static boolean isMicrogSigned(Pkg k) {
@@ -1388,7 +1396,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if ("com.android.shell".equals(pkg) || Instrument.Delegate.forPackage(pkg, perm))   // AccessCheckDelegate.checkPermission
             return shellHolds(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         Pkg k = byName.get(pkg);
-        return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        return k != null && holds(k, perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
 
     /**
