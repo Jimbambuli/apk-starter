@@ -82,6 +82,7 @@ IN
   chk "service manager calls without arguments are answered, all implemented" "[ \$(grep -c 'MOD sm [a-zA-Z]* -> ' $L) -ge 5 ] && ! grep -q 'MOD sm .*UnsupportedOperationException' $L"
   chk "no such service: null" "grep -q 'MOD sm none null' $L"
   chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
+  chk "package_native answers as the package manager" "grep -q 'MOD sm package_native feature as PackageManager true name $P\$' $L"
   chk "first use by many threads: one object" "grep -q 'MOD sm race objects 1$' $L"
   chk "linkToDeath between apps" "grep -q 'MOD binderDied alive false' $L"
   chk "onServiceDisconnected" "grep -q 'MOD disconnected io.github.jimbambuli.ahl.mod2' $L"

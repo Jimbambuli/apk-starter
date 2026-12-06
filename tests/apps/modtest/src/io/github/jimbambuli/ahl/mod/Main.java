@@ -212,6 +212,13 @@ public class Main extends Activity {
             log("sm none " + c.getDeclaredMethod("getService", String.class).invoke(null, "io.github.jimbambuli.ahl.none"));
             String[] l = (String[]) c.getDeclaredMethod("listServices").invoke(null);
             log("sm list " + l.length + " connectivity " + java.util.Arrays.asList(l).contains("connectivity"));
+            // package_native, as native code asks it (MediaCodec: handheld?): what PackageManager says, this uid's package
+            IBinder pn = (IBinder) c.getDeclaredMethod("getService", String.class).invoke(null, "package_native");
+            Object n = Class.forName("android.content.pm.IPackageManagerNative$Stub").getMethod("asInterface", IBinder.class).invoke(null, pn);
+            boolean f = (Boolean) n.getClass().getMethod("hasSystemFeature", String.class, int.class).invoke(n, "android.hardware.touchscreen", 0);
+            String[] names = (String[]) n.getClass().getMethod("getNamesForUids", int[].class).invoke(n, new int[] {Process.myUid()});
+            log("sm package_native feature as PackageManager " + (f == getPackageManager().hasSystemFeature("android.hardware.touchscreen"))
+                    + " name " + names[0]);
             // the same service asked for by many threads at once: one object
             java.util.Set<IBinder> s = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
             Thread[] t = new Thread[8];
