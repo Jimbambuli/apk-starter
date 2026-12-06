@@ -9,16 +9,18 @@ final class Rpc {
     static native android.os.IBinder connect(String socketPath, int peerUid, int incomingThreads);
     /**
      * Serves root (a Java Binder) on the socket with up to maxThreads threads per session; listens when it returns (false:
-     * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid
-     * (SO_PEERCRED).
+     * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid as
+     * this process sees it (SO_PEERCRED), never the one it has in its sandbox's own pid namespace. sandbox: the same
+     * non-zero number for all sockets of one app sandbox (one pid namespace), 0 for none: calls forwarded between
+     * processes of one sandbox carry the caller's pid of that namespace, others pid 0.
      */
-    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
+    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid, int sandbox);
     /** sm as defaultServiceManager() of this process' native code (the broker's own service manager). */
     static native void setServiceManager(android.os.IBinder sm);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
-    /** The pid in this process' pid namespace of the caller with uid and Binder.getCallingPid() pid (its own namespace's), 0 if unknown. */
-    static native int outerPid(int uid, int pid);
+    /** The pid that process pid (as seen here, Binder.getCallingPid()) has in its own pid namespace (Process.myPid() there). */
+    static native int innerPid(int pid);
     /** Thread priority (Priority): thread tid of process pid (both as seen here) to niceness prio; what happened, "error ..."
      *  (no such thread), or null (jni/prio.c not preloaded). */
     static native String raise(int pid, int tid, int prio);

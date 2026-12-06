@@ -586,15 +586,16 @@ final class Broker {
         public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
         public android.content.ComponentName getHomeActivities(java.util.List<android.content.pm.ResolveInfo> out) { return pm.getHomeActivities(out); }
     };
-    /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
-    static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
+    /** The socket of an app's uid (its zygote's sandbox), listening when this returns. */
+    static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid, uid); }
     static void stopUid(int uid) { Rpc.stop(sockDir + "/" + uid + ".sock"); }
 
-    /** A socket for the uid (an isolated one: in its app's zygote directory, ahl.Zygote), listening when this returns. */
-    static void serveAt(String path, int uid) throws java.io.IOException {
+    /** A socket for the uid (an isolated one: in its app's zygote directory, ahl.Zygote), listening when this returns;
+     *  sandbox: the app uid of its zygote, 0 for none (Rpc.serve). */
+    static void serveAt(String path, int uid, int sandbox) throws java.io.IOException {
         Rpc.stop(path);
         Files.deleteIfExists(Paths.get(path));   // left by a broker that was killed
-        if (!Rpc.serve(path, sm, 4, uid)) throw new java.io.IOException("cannot listen on " + path);
+        if (!Rpc.serve(path, sm, 4, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
     }
 
     /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */
@@ -771,7 +772,7 @@ final class Broker {
         Dexopt.start();
         BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
         Am.localesChanged(Am.config().getLocales());   // the desktop's language changed since the last run
-        serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
+        serveAt(sockDir + "/shell.sock", Process.SHELL_UID, 0);   // the apps': with their zygotes
         Files.deleteIfExists(Paths.get(SHELL));
         Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()

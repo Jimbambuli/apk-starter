@@ -102,7 +102,7 @@ final class Hals {
     private static void launch(Rc s) throws java.io.IOException {
         if (!propertiesMade) { makeProperties(); propertiesMade = true; }
         String sock = Broker.sockDir + "/hal-" + s.name + ".sock";
-        Broker.serveAt(sock, s.uid);
+        Broker.serveAt(sock, s.uid, 0);   // a sandbox of one process: no calls forwarded within it
         List<String> cmd = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh", "hal", sock, String.valueOf(s.uid)));
         cmd.addAll(s.argv);
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));

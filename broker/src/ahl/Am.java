@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        int innerPid;   // its pid in the app's own pid namespace (the zygote's fork); pid: as this process sees it, from its attach on
         android.content.LocusId locusId;   // Activity.setLocusContext (ActivityRecord.mLocusId)
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
         int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
@@ -513,6 +514,7 @@ final class Am {
             long id = Binder.clearCallingIdentity();
             try {
                 Start s = PENDING.get(seq);
+                if (s != null && s.uid == uid && s.pid == 0 && s.innerPid == Rpc.innerPid(pid)) s.pid = pid;   // the process the zygote forked
                 D.log("broker: attachApplication seq " + seq + " from pid " + pid + " uid " + uid + " (cleared: uid "
                         + Binder.getCallingUid() + " pid " + Binder.getCallingPid() + ")");
                 if (s == null || s.uid != uid || s.pid != pid) throw new SecurityException("attachApplication: no start " + seq + " for uid " + uid + " pid " + pid);
@@ -758,9 +760,10 @@ final class Am {
         public void setProcessStateSummary(byte[] state) {
             if (state != null && state.length > 128) throw new IllegalArgumentException("Data size is too large");
         }
-        /** ActivityManagerService.getMyMemoryState: desktop apps are in the foreground (no memory trimming). */
+        /** ActivityManagerService.getMyMemoryState: desktop apps are in the foreground (no memory trimming). The pid as the
+         *  caller knows itself (Process.myPid(), its sandbox's pid namespace). */
         public void getMyMemoryState(ActivityManager.RunningAppProcessInfo o) {
-            o.pid = Binder.getCallingPid(); o.uid = Binder.getCallingUid(); o.lastTrimLevel = 0;
+            o.pid = Rpc.innerPid(Binder.getCallingPid()); o.uid = Binder.getCallingUid(); o.lastTrimLevel = 0;
             o.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND; o.importanceReasonCode = 0;
             o.processState = ActivityManager.PROCESS_STATE_TOP;
         }
@@ -800,7 +803,7 @@ final class Am {
         /** ActivityManagerService.getProcessMemoryInfo for a caller without REAL_GET_TASKS (apps): the figures of its own
          *  uid's processes from the kernel (Debug.getMemoryInfo: /proc smaps_rollup), at most one sample per process in
          *  MEMORY_INFO_THROTTLE_TIME (5 min) unless the caller runs an instrumentation; empty for every other pid. A pid is
-         *  the caller's (its pid namespace: the one of its uid), read here as this process sees it (Rpc.outerPid). */
+         *  the caller's (its pid namespace: the one of its uid), read here as this process sees it (Start.pid). */
         public android.os.Debug.MemoryInfo[] getProcessMemoryInfo(int[] pids) {
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
             if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call getProcessMemoryInfo");
@@ -811,21 +814,21 @@ final class Am {
             for (int i = pids.length - 1; i >= 0; i--) {
                 android.os.Debug.MemoryInfo mi = infos[i] = new android.os.Debug.MemoryInfo();
                 Start proc = null;
-                for (Start s : ATTACHED.values()) if (s.uid == uid && s.pid == pids[i] && !s.died) proc = s;
+                for (Start s : ATTACHED.values()) if (s.uid == uid && s.innerPid == pids[i] && !s.died) proc = s;
                 if (proc == null) continue;   // not one of the caller's: not allowed to see other uids
                 synchronized (proc) {
                     if (proc.lastMemInfoTime >= lastNow && proc.lastMemInfo != null && !instrumented) { mi.set(proc.lastMemInfo); continue; }
                 }
-                int outer = Rpc.outerPid(uid, pids[i]);
                 android.os.Debug.MemoryInfo memInfo = new android.os.Debug.MemoryInfo();
-                if (outer != 0) android.os.Debug.getMemoryInfo(outer, memInfo);
+                android.os.Debug.getMemoryInfo(proc.pid, memInfo);
                 mi.set(memInfo);
                 synchronized (proc) { proc.lastMemInfo = memInfo; proc.lastMemInfoTime = android.os.SystemClock.uptimeMillis(); }
             }
             return infos;
         }
         /** ActivityManagerService.getRunningAppProcesses for a caller without GET_TASKS-like rights: its own uid's
-         *  running processes, each in the foreground as getMyMemoryState says (desktop apps are not trimmed). */
+         *  running processes, each in the foreground as getMyMemoryState says (desktop apps are not trimmed), with
+         *  the pids they have in its sandbox's pid namespace (Process.myPid() there; killProcess of one of them). */
         public java.util.List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
             int uid = Binder.getCallingUid();
             if (android.os.Process.isIsolated(uid)) throw new SecurityException("Isolated process not allowed to call getRunningAppProcesses");
@@ -833,7 +836,7 @@ final class Am {
             for (Start s : ATTACHED.values()) {
                 if (s.uid != uid || s.died) continue;
                 ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(s.procName != null ? s.procName : s.proc,
-                        s.pid, new String[] {s.pkg.name});
+                        s.innerPid, new String[] {s.pkg.name});
                 i.uid = s.uid; i.lastTrimLevel = 0; i.importanceReasonCode = 0;
                 i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
                 i.processState = ActivityManager.PROCESS_STATE_TOP;
@@ -1919,9 +1922,9 @@ final class Am {
     static final java.util.concurrent.ExecutorService LAUNCHER =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "process-launcher"));
 
-    /** New app process, forked from the app's zygote (ahl.Zygote). Its pid is that of the app's own pid namespace (it does
-     *  not see the host's processes), unique among the apps as Android pids are and never the broker's own
-     *  (checkComponentPermission: MY_PID); known once it is forked. */
+    /** New app process, forked from the app's zygote (ahl.Zygote). Its pid in the app's own pid namespace (it does not see
+     *  the host's processes) is known once it is forked; its pid as this process sees it, which callers' Binder.getCallingPid()
+     *  is (unique as Android pids are, never the broker's own: checkComponentPermission MY_PID), once it attaches. */
     static void startProcess(Start s) {
         if (s.codePkg != null) STARTED.put(s.seq, s);
         else if (AppConfig.get(s.pkg.name, "debug") != null) Recording.started(s.pkg);
