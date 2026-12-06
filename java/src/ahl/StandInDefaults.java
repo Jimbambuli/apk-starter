@@ -46,8 +46,8 @@ final class StandInDefaults {
         // no stylus handwriting
         "input_method.acceptStylusHandwritingDelegation", "input_method.prepareStylusHandwritingDelegation",
         "input_method.startStylusHandwriting", "input_method.isStylusHandwritingAvailableAsUser",
-        // the window is not panned for a rectangle, holds no draw wake lock, has no window id for focus observers
-        "session.onRectangleOnScreenRequested", "session.pokeDrawLock", "session.getWindowId",
+        // the window is not panned for a rectangle, holds no draw wake lock
+        "session.onRectangleOnScreenRequested", "session.pokeDrawLock",
         // drags (W10, Dnd): a drag is not cancelled from the app (it ends at the drop), none is dropped for accessibility
         "session.dropForAccessibility",
         "session.dragRecipientEntered", "session.dragRecipientExited",

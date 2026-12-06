@@ -158,6 +158,7 @@ final class WindowLayer {
         SurfaceControl sc; boolean bound;   // its layer, and on its wl_surface
         Input input;
         Embedded.Target focusTo;   // the embedded window its focus goes to (grantEmbeddedWindowFocus)
+        WindowId windowId;         // its IWindowId (Session.getWindowId), made when first asked for
         int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
         byte[] icon;   // the pixels of its toplevel's icon last given to the desktop
@@ -282,6 +283,7 @@ final class WindowLayer {
                 case "reportDropResult": Dnd.result((IWindow) a[0], (Boolean) a[1]); return null;
                 case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (SurfaceControl) a[2], (Float) a[8], (Float) a[9], (android.content.ClipData) a[10]);
                 case "cancelDragAndDrop": Dnd.cancel((IBinder) a[0]); return null;
+                case "getWindowId": return windowId((IBinder) a[0]);
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
             return A3.unknown("session", m);
@@ -1267,7 +1269,33 @@ final class WindowLayer {
         Wnd o = focused; focused = n;
         if (o != null && byClient.containsKey(o.client.asBinder())) Embedded.focus(o, false);
         if (n != null) Embedded.focus(n, true);
+        if (o != null && o.windowId != null) o.windowId.report(false);
+        if (n != null && n.windowId != null) n.windowId.report(true);
         A3.log("FOCUS " + (n == null ? "none" : n.name()));
+    }
+
+    /** Session.getWindowId: the window's IWindowId (WindowState.mWindowId). */
+    static android.view.IWindowId windowId(IBinder client) {
+        Wnd w = byClient.get(client);
+        if (w == null) return null;
+        if (w.windowId == null) w.windowId = new WindowId(w);
+        return w.windowId;
+    }
+    /** WindowState's IWindowId: focused as this layer has it; its focus observers hear of changes (reportFocusChangedSerialized). */
+    static final class WindowId extends android.view.IWindowId.Stub {
+        private final Wnd w;
+        private final android.os.RemoteCallbackList<android.view.IWindowFocusObserver> observers = new android.os.RemoteCallbackList<>();
+        WindowId(Wnd w) { this.w = w; }
+        @Override public void registerFocusObserver(android.view.IWindowFocusObserver o) { observers.register(o); }
+        @Override public void unregisterFocusObserver(android.view.IWindowFocusObserver o) { observers.unregister(o); }
+        @Override public boolean isFocused() { return focused == w; }
+        void report(boolean has) {
+            for (int i = observers.beginBroadcast() - 1; i >= 0; i--) {
+                try { if (has) observers.getBroadcastItem(i).focusGained(asBinder()); else observers.getBroadcastItem(i).focusLost(asBinder()); }
+                catch (android.os.RemoteException e) { /* gone */ }
+            }
+            observers.finishBroadcast();
+        }
     }
 
     static View focusedView() { return focused == null || focused.vri.getView() == null ? null : focused.vri.getView().findFocus(); }
