@@ -4,8 +4,7 @@ package ahl;
  * Methods of the app-local stand-ins (A3.StandIn: window, display, input, input_method, clipboard and their sub-interfaces;
  * WindowLayer: session) for which the Java default (0, false, null, empty list, nothing done) is the right answer, with
  * why. Any other method without an answer of its own is UNIMPLEMENTED (A3.unknown). Not here on purpose, because their
- * default would be wrong: window.getSupportedDisplayHashAlgorithms (an array), display.getHdrConversionMode,
- * input.getKeyCodeForKeyLocation.
+ * default would be wrong: window.getSupportedDisplayHashAlgorithms (an array), display.getHdrConversionMode.
  */
 final class StandInDefaults {
     static final java.util.Set<String> OK = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -47,8 +46,8 @@ final class StandInDefaults {
         // no stylus handwriting
         "input_method.acceptStylusHandwritingDelegation", "input_method.prepareStylusHandwritingDelegation",
         "input_method.startStylusHandwriting", "input_method.isStylusHandwritingAvailableAsUser",
-        // the window is not panned for a rectangle, holds no draw wake lock, has no window id for focus observers
-        "session.onRectangleOnScreenRequested", "session.pokeDrawLock", "session.getWindowId",
+        // the window is not panned for a rectangle, holds no draw wake lock
+        "session.onRectangleOnScreenRequested", "session.pokeDrawLock",
         // drags (W10, Dnd): a drag is not cancelled from the app (it ends at the drop), none is dropped for accessibility
         "session.dropForAccessibility",
         "session.dragRecipientEntered", "session.dragRecipientExited",

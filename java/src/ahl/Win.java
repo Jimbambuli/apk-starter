@@ -78,6 +78,17 @@ public final class Win {
         A3.log("Generic.kl: " + n + " keys");
     }
 
+    /**
+     * EventHub.getKeyCodeForKeyLocation: the first scan code that Generic.kl maps to the location's keycode (the US
+     * layout), then the keycode the current layout gives that key (the kcm's "map key" lines). Only the Wayland keyboard
+     * has a key layout here; any other device answers KEYCODE_UNKNOWN as a device without one (or none, InputReader).
+     */
+    static int keyCodeForKeyLocation(int device, int location) {
+        if (device != KEYBOARD_ID || keyboard == null) return KeyEvent.KEYCODE_UNKNOWN;
+        for (int e = 0; e < KL.length; e++) if (KL[e] == location) return MAP[e];
+        return KeyEvent.KEYCODE_UNKNOWN;
+    }
+
     static String kcName(int kc) { return KeyEvent.keyCodeToString(kc).substring("KEYCODE_".length()); }
     static String kcmChar(int c) { return String.format("'\\u%04x'", c); }
 

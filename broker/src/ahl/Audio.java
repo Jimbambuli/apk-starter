@@ -138,6 +138,7 @@ final class Audio extends android.media.IAudioService.Stub {
     public synchronized int getLastAudibleStreamVolume(int s) { return index[stream(s)]; }
     public void setStreamVolume(int s, int i, int flags, String pkg) { setStreamVolumeWithAttribution(s, i, flags, pkg, null); }
     public void setStreamVolumeWithAttribution(int s, int i, int flags, String pkg, String tag) {
+        if (s == AudioManager.STREAM_ACCESSIBILITY && !canChangeAccessibilityVolume()) return;
         int old, now;
         synchronized (this) {
             old = index[stream(s)];
@@ -145,6 +146,12 @@ final class Audio extends android.media.IAudioService.Stub {
         }
         D.log("broker: audio volume stream " + s + " = " + now + "/" + MAX[s] + " from uid " + Binder.getCallingUid());
         if (now != old) volumeChanged(s, old, now);
+    }
+    /** AudioService.canChangeAccessibilityVolume: CHANGE_ACCESSIBILITY_VOLUME, or the uid of a bound accessibility service */
+    private static boolean canChangeAccessibilityVolume() {
+        int uid = Binder.getCallingUid();
+        return Am.checkComponentPermission(android.Manifest.permission.CHANGE_ACCESSIBILITY_VOLUME, Binder.getCallingPid(), uid, -1, -1, true)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED || Accessibility.serviceUids().contains(uid);
     }
     /** VolumeStreamState.setIndex: a changed index goes to all registered receivers as VOLUME_CHANGED_ACTION (sendBroadcastToAll:
      *  REGISTERED_ONLY_BEFORE_BOOT, FOREGROUND, no permission). Each stream is its own alias here. AOSP's delivery group
