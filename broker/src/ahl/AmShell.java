@@ -58,8 +58,10 @@ final class AmShell extends ShellCmd {
                 case "-W": wait[0] = true; return true;
                 case "-S": stop[0] = true; return true;
                 case "--user": getNextArgRequired(); return true;
-                case "--windowingMode": case "--activityType": case "--display": case "--task": getNextArgRequired(); return true;
+                // the desktop's one display with its one task display area (FEATURE_DEFAULT_TASK_CONTAINER)
+                case "--windowingMode": case "--activityType": case "--display": case "--task": case "--task-display-area-feature-id": getNextArgRequired(); return true;
                 case "-D": case "-N": case "--suspend": case "--streaming": case "--track-allocation": return true;
+                case "--dismiss-keyguard-if-insecure": return true;   // there is no keyguard on the desktop
                 default: return false;
             }
         });

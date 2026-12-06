@@ -275,6 +275,11 @@ final class Windows extends Binder {
                 if (display != android.view.Display.DEFAULT_DISPLAY || d == null) { new PrintWriter(new FileOutputStream(err), true).println("Error: no display " + display); rc = -1; }
                 else pw.println("Physical size: " + d[0] + "x" + d[1]);
             }
+            // its density: the desktop's (the scale of its output, as apps get it: Am.config); no forced density
+            else if (c.equals("density") && (args.length == 1 || args.length == 3 && args[1].equals("-d"))) {
+                if (display != android.view.Display.DEFAULT_DISPLAY) { new PrintWriter(new FileOutputStream(err), true).println("Error: no display " + display); rc = -1; }
+                else pw.println("Physical density: " + Am.config().densityDpi);
+            }
             // the rotation is the desktop's (the compositor's output transform); the mode set is kept per display for the
             // tests that set and restore it (runFixedToUserRotation), it changes nothing on the desktop
             else if (c.equals("fixed-to-user-rotation")) {
@@ -289,7 +294,7 @@ final class Windows extends Binder {
                 pw.println("Not handled, please use `adb shell dumpsys activity service SystemUIService WMShell` if you are looking for ProtoLog in WMShell");
                 rc = -1;
             }
-            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, size, fixed-to-user-rotation, logging)"); rc = -1; }
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, size, density, fixed-to-user-rotation, logging)"); rc = -1; }
         } catch (Exception e) {
             new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
         }
