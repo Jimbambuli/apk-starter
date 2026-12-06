@@ -79,8 +79,102 @@ final class Services {
         public void setApplicationNightMode(int mode) { Broker.who("uimode.setApplicationNightMode"); }   // per-app override: not applied yet
         public boolean isUiModeLocked() { return false; }
         public boolean isNightModeLocked() { return true; }
-        public int getActiveProjectionTypes() { return 0; }
-        public java.util.List<String> getProjectingPackages(int type) { return new java.util.ArrayList<>(); }
+        /** UiModeManagerService's projection: per type the packages that hold it (automotive: one), each until it releases
+         *  it or its binder dies; TOGGLE_AUTOMOTIVE_PROJECTION for the automotive type; listeners per type; the
+         *  automotive one tells Telecom's CarModeTracker. */
+        private final java.util.Map<Integer, java.util.Map<String, IBinder>> projections = new java.util.HashMap<>();
+        private final java.util.Map<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>> projectionListeners = new java.util.HashMap<>();
+        private static void projectionType(int type) {
+            if (type == 0 || Integer.bitCount(type) != 1) throw new IllegalArgumentException("Must specify exactly one projection type.");
+            if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE && Am.checkComponentPermission(android.Manifest.permission.TOGGLE_AUTOMOTIVE_PROJECTION,
+                    Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Requires TOGGLE_AUTOMOTIVE_PROJECTION");
+        }
+        public boolean requestProjection(IBinder binder, int type, String pkg) {
+            legit(pkg);
+            projectionType(type);
+            synchronized (this) {
+                java.util.Map<String, IBinder> h = projections.computeIfAbsent(type, t -> new java.util.LinkedHashMap<>());
+                if (h.containsKey(pkg)) return true;
+                if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE && !h.isEmpty()) return false;
+                try { binder.linkToDeath(() -> releaseProjectionUnchecked(type, pkg), 0); } catch (RemoteException e) { return false; }
+                h.put(pkg, binder);
+            }
+            projectionChanged(type);
+            return true;
+        }
+        public boolean releaseProjection(int type, String pkg) {
+            legit(pkg);
+            projectionType(type);
+            return releaseProjectionUnchecked(type, pkg);
+        }
+        private boolean releaseProjectionUnchecked(int type, String pkg) {
+            synchronized (this) {
+                java.util.Map<String, IBinder> h = projections.get(type);
+                if (h == null || h.remove(pkg) == null) return false;
+            }
+            projectionChanged(type);
+            return true;
+        }
+        private static void readProjectionState() {
+            if (Am.checkComponentPermission(android.Manifest.permission.READ_PROJECTION_STATE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Requires READ_PROJECTION_STATE");
+        }
+        public synchronized int getActiveProjectionTypes() {
+            readProjectionState();
+            int r = 0;
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if (!e.getValue().isEmpty()) r |= e.getKey();
+            return r;
+        }
+        public synchronized java.util.List<String> getProjectingPackages(int type) { readProjectionState(); return projecting(type); }
+        /** populateWithRelevantActivePackageNames */
+        private java.util.List<String> projecting(int type) {
+            java.util.List<String> l = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if ((e.getKey() & type) != 0) l.addAll(e.getValue().keySet());
+            return l;
+        }
+        private synchronized int active(int type) {
+            int r = 0;
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if ((e.getKey() & type) != 0 && !e.getValue().isEmpty()) r |= e.getKey();
+            return r;
+        }
+        public void addOnProjectionStateChangedListener(android.app.IOnProjectionStateChangedListener l, int type) {
+            readProjectionState();
+            if (type == 0) return;
+            java.util.List<String> now;
+            synchronized (this) {
+                if (!projectionListeners.computeIfAbsent(type, t -> new android.os.RemoteCallbackList<>()).register(l)) return;
+                now = projecting(type);
+            }
+            if (!now.isEmpty()) try { l.onProjectionStateChanged(active(type), now); } catch (RemoteException e) { }
+        }
+        public synchronized void removeOnProjectionStateChangedListener(android.app.IOnProjectionStateChangedListener l) {
+            readProjectionState();
+            for (android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener> c : projectionListeners.values()) c.unregister(l);
+        }
+        /** onProjectionStateChangedLocked; the automotive holder is Telecom's car mode app (CarModeTracker.handleSetAutomotiveProjection). */
+        private void projectionChanged(int type) {
+            java.util.List<java.util.Map.Entry<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>>> ls;
+            synchronized (this) { ls = new java.util.ArrayList<>(projectionListeners.entrySet()); }
+            for (java.util.Map.Entry<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>> e : ls) {
+                if ((e.getKey() & type) == 0) continue;
+                java.util.List<String> names;
+                synchronized (this) { names = projecting(e.getKey()); }
+                int act = active(e.getKey());
+                android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener> c = e.getValue();
+                synchronized (c) {
+                    for (int i = c.beginBroadcast() - 1; i >= 0; i--) try { c.getBroadcastItem(i).onProjectionStateChanged(act, names); } catch (RemoteException x) { }
+                    c.finishBroadcast();
+                }
+            }
+            if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE) {
+                java.util.List<String> p;
+                synchronized (this) { p = projecting(type); }
+                long t = Binder.clearCallingIdentity();
+                try { ((Telecom) Broker.service("telecom")).automotiveProjection(p.isEmpty() ? null : p.get(0)); }
+                finally { Binder.restoreCallingIdentity(t); }
+            }
+        }
         public float getContrast(int userId) { return DesktopLook.contrast(); }
         public int getForceInvertState(int userId) { return android.app.UiModeManager.FORCE_INVERT_TYPE_OFF; }
         public int getForceInvertOverrideState(int userId, String pkg) { return 0; }

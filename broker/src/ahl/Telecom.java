@@ -319,13 +319,23 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     void carMode(boolean on, int priority, String pkg) {
         String before, now;
         synchronized (this) {
-            before = carMode.isEmpty() ? null : carMode.lastEntry().getValue();
+            before = carModePackage();
             if (on && !carMode.containsKey(priority) && !carMode.containsValue(pkg)) carMode.put(priority, pkg);
             else if (!on) carMode.remove(priority);
-            now = carMode.isEmpty() ? null : carMode.lastEntry().getValue();
+            now = carModePackage();
         }
         if (!Objects.equals(before, now)) inCall.ui.rebind();
     }
+    /** CarModeTracker.handleSetAutomotiveProjection/handleReleaseAutomotiveProjection: the projecting package (or null)
+     *  comes before every car mode priority. */
+    void automotiveProjection(String pkg) {
+        String before, now;
+        synchronized (this) { before = carModePackage(); projection = pkg; now = carModePackage(); }
+        if (!Objects.equals(before, now)) inCall.ui.rebind();
+    }
+    private String projection;
+    /** CarModeTracker.getCurrentCarModePackage */
+    private synchronized String carModePackage() { return projection != null ? projection : carMode.isEmpty() ? null : carMode.lastEntry().getValue(); }
     /** RoleManagerAdapterImpl's override of the call redirection app (test only) */
     public void setTestDefaultCallRedirectionApp(String pkg) {
         enforce(Manifest.permission.MODIFY_PHONE_STATE, null);
@@ -663,8 +673,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             s = com.android.internal.telecom.ICallRedirectionService.Stub.asInterface(service);
             String n = address.getSchemeSpecificPart(), network = android.telephony.PhoneNumberUtils.extractNetworkPortion(n);
             Uri plain = network == null ? address : Uri.fromParts(address.getScheme(), network, null);
-            boolean car;
-            synchronized (Telecom.this) { car = !carMode.isEmpty(); }
+            boolean car = carModePackage() != null;   // isCarModeOrProjectionActive
             try { s.placeCall(adapter, plain, plain, h, user && !car); }
             catch (RemoteException e) { D.log("broker: telecom: call redirection: " + e); }
         }
@@ -1255,8 +1264,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     /** The car mode UI: the in-call service of the package in car mode with the highest priority that claims
      *  IN_CALL_SERVICE_CAR_MODE_UI and holds CONTROL_INCALL_EXPERIENCE, or null. */
     private android.content.pm.ServiceInfo carModeUi() {
-        String pkg;
-        synchronized (this) { pkg = carMode.isEmpty() ? null : carMode.lastEntry().getValue(); }
+        String pkg = carModePackage();
         if (pkg == null) return null;
         Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE).setPackage(pkg);
         for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
