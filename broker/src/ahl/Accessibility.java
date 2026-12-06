@@ -8,6 +8,8 @@ import android.os.Parcel;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 import android.view.IWindow;
+import android.view.InputEvent;
+import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityWindowAttributes;
@@ -490,9 +492,11 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     synchronized com.android.server.accessibility.AhlGestures gestures() {
         if (gestures == null) gestures = new com.android.server.accessibility.AhlGestures(handler().getLooper(), e -> {
             long id = Binder.clearCallingIdentity();
-            try { ((Input) Broker.service("input")).injectInputEvent(e, 0); }
+            // InputDispatcher: injected by accessibility (POLICY_FLAG_INJECTED_FROM_ACCESSIBILITY), FLAG_IS_ACCESSIBILITY_EVENT
+            InputEvent a = Input.injected(e, MotionEvent.FLAG_IS_ACCESSIBILITY_EVENT);
+            try { Input.deliver(a, WlFocus.focusedUid, false); }
             catch (RuntimeException x) { D.log("broker: accessibility gesture: " + x); }
-            finally { Binder.restoreCallingIdentity(id); e.recycle(); }
+            finally { Binder.restoreCallingIdentity(id); e.recycle(); a.recycle(); }
         });
         return gestures;
     }

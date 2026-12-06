@@ -177,7 +177,31 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         if (targetUid != android.os.Process.INVALID_UID && uid != targetUid)
             throw new IllegalArgumentException("Targeted input event injection from pid " + pid + " was not directed at a window owned by uid " + targetUid + ".");
         long id = Binder.clearCallingIdentity();
-        try { return deliver(e, uid, mode != 0); } finally { Binder.restoreCallingIdentity(id); }
+        try { return deliver(injected(e, 0), uid, mode != 0); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /**
+     * InputDispatcher.injectInputEvent: an injected event comes from the virtual keyboard's device id (VIRTUAL_KEYBOARD_ID;
+     * no input filter here whose events keep theirs), with the flags given (FLAG_IS_ACCESSIBILITY_EVENT for accessibility's).
+     */
+    static InputEvent injected(InputEvent e, int flags) {
+        if (e instanceof KeyEvent) {
+            KeyEvent k = (KeyEvent) e;
+            KeyEvent r = new KeyEvent(k.getDownTime(), k.getEventTime(), k.getAction(), k.getKeyCode(), k.getRepeatCount(), k.getMetaState(),
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, k.getScanCode(), k.getFlags() | flags, k.getSource());
+            r.setDisplayId(k.getDisplayId());
+            return r;
+        }
+        MotionEvent m = (MotionEvent) e;
+        int n = m.getPointerCount();
+        MotionEvent.PointerProperties[] p = new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] c = new MotionEvent.PointerCoords[n];
+        for (int i = 0; i < n; i++) {
+            p[i] = new MotionEvent.PointerProperties(); m.getPointerProperties(i, p[i]);
+            c[i] = new MotionEvent.PointerCoords(); m.getPointerCoords(i, c[i]);
+        }
+        return MotionEvent.obtain(m.getDownTime(), m.getEventTime(), m.getAction(), n, p, c, m.getMetaState(), m.getButtonState(),
+                m.getXPrecision(), m.getYPrecision(), android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, m.getEdgeFlags(), m.getSource(),
+                m.getDisplayId(), m.getFlags() | flags);
     }
     /** `input tap|swipe|keyevent ...` (InputShellCommand) for the shell, as its command line (Shell.input). */
     @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,

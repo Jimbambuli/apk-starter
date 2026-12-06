@@ -64,6 +64,11 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public void setServiceInfo(AccessibilityServiceInfo i) {
         if (i == null) return;
         if (!i.isWithinParcelableSize()) throw new IllegalStateException("Cannot update service info: size is larger than safe parcelable limits.");
+        if (i.getObservedMotionEventSources() != 0 && Am.checkComponentPermission(android.Manifest.permission.ACCESSIBILITY_MOTION_EVENT_OBSERVING,
+                Binder.getCallingPid(), Binder.getCallingUid(), -1, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            D.log("broker: observing motion events requires permission " + android.Manifest.permission.ACCESSIBILITY_MOTION_EVENT_OBSERVING);
+            i.setObservedMotionEventSources(0);
+        }
         synchronized (this) { info.updateDynamicallyConfigurableProperties(null, i); }
         Accessibility.service().changed();   // the clients' relevant event types
     }
