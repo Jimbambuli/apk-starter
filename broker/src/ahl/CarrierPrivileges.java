@@ -123,14 +123,15 @@ final class CarrierPrivileges {
         }
         return 0;
     }
-    /** getCertsForPackage: the signers of the APK contents, else the signing history */
+    /** getCertsForPackage: the certificate hashes of the signers of the APK contents, else of the signing history */
     private static List<byte[]> certs(String pkg) {
         List<byte[]> l = new ArrayList<>();
         PackageInfo i = Broker.pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES, 0);
         if (i == null) return l;
         SigningInfo s = i.signingInfo;
         Signature[] sigs = s != null ? (s.hasMultipleSigners() ? s.getApkContentsSigners() : s.getSigningCertificateHistory()) : i.signatures;
-        if (sigs != null) for (Signature x : sigs) l.add(x.toByteArray());
+        // the hashes the rules hold: SHA-256 and (older rules) SHA-1 of each certificate
+        if (sigs != null) for (Signature x : sigs) { l.add(UiccAccessRule.getCertHash(x, "SHA-256")); l.add(UiccAccessRule.getCertHash(x, "SHA-1")); }
         return l;
     }
 
