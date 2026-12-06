@@ -314,12 +314,28 @@ final class Services {
                     String launcher = ((Roles) Broker.service("role")).first(Roles.HOME);
                     switch (cmd) {
                         case "has-shortcut-access": pw.println(getNextArgRequired().equals(launcher)); break;
-                        default: return unknown(cmd, "has-shortcut-access");
+                        case "get-default-launcher": {   // handleGetDefaultLauncher: the launcher's home activity
+                            android.content.ComponentName h = homeActivity(launcher);
+                            if (h == null) { pw.println("Error: Default launcher not found"); return 1; }
+                            pw.println("Launcher: " + h);
+                            break;
+                        }
+                        default: return unknown(cmd, "has-shortcut-access get-default-launcher");
                     }
                     pw.println("Success");
                     return 0;
                 }
             }.run(this, in, out, err, a, sc, rr);
+        }
+        /** ShortcutService.getDefaultLauncher: the HOME role holder's activity for CATEGORY_HOME */
+        static android.content.ComponentName homeActivity(String launcher) {
+            if (launcher == null) return null;
+            long t = Binder.clearCallingIdentity();
+            try {
+                for (android.content.pm.ResolveInfo r : Broker.context.getPackageManager().queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_HOME).setPackage(launcher), 0)) return r.activityInfo.getComponentName();
+                return null;
+            } finally { Binder.restoreCallingIdentity(t); }
         }
         synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
