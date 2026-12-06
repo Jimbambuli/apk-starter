@@ -810,6 +810,37 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!granted(PRIVILEGED)) throw new SecurityException("Caller does not have permission.");
             return new ArrayList<>();
         }
+        /** PhoneInterfaceManager.getCertsFromCarrierPrivilegeAccessRules: READ_PRIVILEGED_PHONE_STATE; the UICC profile's rules. */
+        public List<String> getCertsFromCarrierPrivilegeAccessRules(int sub) {
+            if (!granted(PRIVILEGED)) throw denied("getCertsFromCarrierPrivilegeAccessRules", PRIVILEGED);
+            if (sub != Modem.SUB) return null;
+            long t = Binder.clearCallingIdentity();
+            try { return privileges.simRuleCertificates(); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** PhoneInterfaceManager.getUiccSlotsInfo: the one slot, a removable physical SIM with one port (logical slot 0);
+         *  the card id of a card that is not an eUICC is its ICCID without trailing Fs. */
+        public android.telephony.UiccSlotInfo[] getUiccSlotsInfo(String pkg) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!granted(PRIVILEGED)) throw denied("getUiccSlotsInfo", PRIVILEGED);
+            feature(pkg, SUBSCRIPTION, "getUiccSlotsInfo");
+            long t = Binder.clearCallingIdentity();
+            try {
+                int state = st().simState();
+                String iccId = st().iccId().replaceFirst("(?i)f*$", "");   // IccUtils.stripTrailingFs
+                if (iccId != null && iccId.isEmpty()) iccId = null;
+                int card = state == TelephonyManager.SIM_STATE_ABSENT ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_ABSENT
+                        : state == TelephonyManager.SIM_STATE_CARD_IO_ERROR ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_ERROR
+                        : state == TelephonyManager.SIM_STATE_CARD_RESTRICTED ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_RESTRICTED
+                        : android.telephony.UiccSlotInfo.CARD_STATE_INFO_PRESENT;
+                List<android.telephony.UiccPortInfo> ports = new ArrayList<>();
+                ports.add(new android.telephony.UiccPortInfo(iccId, TelephonyManager.DEFAULT_PORT_INDEX, Modem.SLOT, card == android.telephony.UiccSlotInfo.CARD_STATE_INFO_PRESENT));
+                android.telephony.UiccSlotInfo i = new android.telephony.UiccSlotInfo(false, iccId, card, false, true, ports);
+                i.setLogicalSlotAccessRestricted(android.app.compat.CompatChanges.isChangeEnabled(GET_API_SIGNATURES_FROM_UICC_PORT_INFO, Binder.getCallingUid()));
+                return new android.telephony.UiccSlotInfo[] {i};
+            } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** PhoneInterfaceManager.GET_API_SIGNATURES_FROM_UICC_PORT_INFO (apps from T on use UiccPortInfo) */
+        private static final long GET_API_SIGNATURES_FROM_UICC_PORT_INFO = 202110963L;
         /** The SIM's EHPLMN list is not read from ModemManager: none. */
         public List<String> getEquivalentHomePlmns(int sub, String pkg, String feature) {
             if (!allowed(pkg, "getEquivalentHomePlmns", PRIVILEGED, READ)) throw new SecurityException("Requires READ_PHONE_STATE permission.");
