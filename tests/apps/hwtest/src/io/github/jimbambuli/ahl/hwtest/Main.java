@@ -30,12 +30,16 @@ public class Main extends Activity implements SensorEventListener2 {
             try { r.run(); } catch (RuntimeException e) { log("FAILED " + android.util.Log.getStackTraceString(e)); }
     }
 
-    /** MediaCas on a device without a CAS service (no AIDL one, no hwservicemanager): no plugins, a system id refused */
+    /** MediaCas with the CAS HAL of base_vendor.mk: its ClearKey plugin (system id 0xF6D8), a session of it; an id no plugin has refused */
     static void cas() {
         android.media.MediaCas.PluginDescriptor[] p = android.media.MediaCas.enumeratePlugins();
-        String made;
-        try { new android.media.MediaCas(0x1234).close(); made = "made"; } catch (android.media.MediaCasException.UnsupportedCasException e) { made = "UnsupportedCasException"; }
-        log("cas plugins " + (p == null ? "null" : String.valueOf(p.length)) + " supported " + android.media.MediaCas.isSystemIdSupported(0x1234) + " new " + made);
+        String plugins = p == null ? "null" : String.valueOf(p.length);
+        if (p != null) for (android.media.MediaCas.PluginDescriptor d : p) plugins += String.format(" %x %s", d.getSystemId(), d.getName());
+        String made, other;
+        try (android.media.MediaCas c = new android.media.MediaCas(0xF6D8)) { made = "session " + (c.openSession() != null); }
+        catch (Exception e) { made = e.getClass().getSimpleName(); }
+        try { new android.media.MediaCas(0x1234).close(); other = "made"; } catch (android.media.MediaCasException.UnsupportedCasException e) { other = "UnsupportedCasException"; }
+        log("cas plugins " + plugins + " supported " + android.media.MediaCas.isSystemIdSupported(0xF6D8) + " " + made + " other " + other);
     }
 
     void sensors() {

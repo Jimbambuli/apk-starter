@@ -316,13 +316,28 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public int getSoftKeyboardShowMode() { return Accessibility.service().softKeyboardShowMode(); }
     public void setSoftKeyboardCallbackEnabled(boolean enabled) {}
     /**
-     * The soft keyboard's input methods (InputMethodManagerInternal): there are no Android input methods here (the
-     * desktop's input method types, InputMethodManager lists none), so no id names an installed one: false, and for
-     * enabling the SecurityException of AccessibilitySecurityPolicy.canEnableDisableInputMethod for an id not in the list.
+     * The input methods of InputMethodManagerService (ahl.InputMethods), as AbstractAccessibilityServiceConnection: switch to
+     * one, or enable one of the service's own package (AccessibilitySecurityPolicy.canEnableDisableInputMethod).
      */
-    public boolean switchToInputMethod(String imeId) { return false; }
+    public boolean switchToInputMethod(String imeId) {
+        int user = android.os.UserHandle.getCallingUserId();
+        long t = Binder.clearCallingIdentity();
+        try { return com.android.server.inputmethod.InputMethodManagerInternal.get().switchToInputMethod(imeId, -1 /* NOT_A_SUBTYPE_ID */, user); }
+        finally { Binder.restoreCallingIdentity(t); }
+    }
     public int setInputMethodEnabled(String imeId, boolean enabled) {
-        throw new SecurityException("The input method is in a different package with the accessibility service");
+        int user = android.os.UserHandle.getCallingUserId();
+        long t = Binder.clearCallingIdentity();
+        try {
+            com.android.server.inputmethod.InputMethodManagerInternal imm = com.android.server.inputmethod.InputMethodManagerInternal.get();
+            String pkg = info.getResolveInfo() != null ? info.getResolveInfo().serviceInfo.packageName : null;
+            boolean own = false;
+            for (android.view.inputmethod.InputMethodInfo i : imm.getInputMethodListAsUser(user))
+                if (i.getId().equals(imeId)) own = i.getPackageName().equals(pkg);
+            if (!own) throw new SecurityException("The input method is in a different package with the accessibility service");
+            return imm.setInputMethodEnabled(imeId, enabled, user) ? android.accessibilityservice.AccessibilityService.SoftKeyboardController.ENABLE_IME_SUCCESS
+                    : android.accessibilityservice.AccessibilityService.SoftKeyboardController.ENABLE_IME_FAIL_UNKNOWN;
+        } finally { Binder.restoreCallingIdentity(t); }
     }
     public void disableSelf() {}
 

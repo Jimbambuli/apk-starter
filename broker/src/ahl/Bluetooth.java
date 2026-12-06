@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.AppOpsManager;
 import android.bluetooth.*;
 import android.content.AttributionSource;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Binder;
@@ -21,7 +22,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * headset proxies) with their permission checks, for the unchanged framework classes of the apps. Pairing asks the user
  * through BlueZ's default agent (the desktop's). The connection to BlueZ is there while an app uses Bluetooth or declares a
  * receiver it may have for one of EVENTS.
- * Not from BlueZ, and so not here: pairing from the app (setPin), metadata, active audio devices, profiles besides A2DP and headset.
+ * The profiles: A2DP, headset, LE audio, coordinated sets and hearing aids (state, BluetoothProfiles) and the HID device role (BluetoothHid).
+ * Not from BlueZ, and so not here: pairing from the app (setPin), metadata, active audio devices, HCI vendor commands.
  */
 final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives, Broker.Died, Bluez.Observer {
     static final String SERVICE = "bluetooth_manager", TAG = "BluetoothAdapter";
@@ -47,7 +49,9 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
     final BluetoothGatts gatt = new BluetoothGatts(this);
     final BluetoothAdvertiser advertiser = new BluetoothAdvertiser(this);
     final BluetoothSockets sockets = new BluetoothSockets(this);
-    final Part[] parts = {scan, gatt, advertiser, sockets};
+    final BluetoothHid hid = new BluetoothHid(this);
+    final BluetoothProfiles le = new BluetoothProfiles(this);
+    final Part[] parts = {scan, gatt, advertiser, sockets, hid};
     final Adapter adapter = new Adapter();
 
     Bluetooth() {
@@ -64,8 +68,9 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
     // ---- events: what the module sends. AOSP lets only those with FLAG_RECEIVER_INCLUDE_BACKGROUND start apps from targetSdk 26 on
     static final class Events {   // read at the broker's start, without the module
         static void put(Map<String, Broker.Event> m) {
-            for (String a : new String[] {BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Integer.MAX_VALUE));
+            for (String a : new String[] {BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED, BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                    BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED, BluetoothCsipSetCoordinator.ACTION_CSIS_CONNECTION_STATE_CHANGED,
+                    BluetoothHearingAid.ACTION_CONNECTION_STATE_CHANGED, BluetoothHid.ACTION}) m.put(a, new Broker.Event(SERVICE, CONNECT, Integer.MAX_VALUE));
             for (String a : new String[] {BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_UUID, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothDevice.ACTION_ALIAS_CHANGED,
                     BluetoothDevice.ACTION_CLASS_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED, BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED}) m.put(a, new Broker.Event(SERVICE, CONNECT, Build.VERSION_CODES.N_MR1));
             for (String a : new String[] {BluetoothDevice.ACTION_FOUND, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
@@ -272,7 +277,7 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         return granted(Manifest.permission.LOCAL_MAC_ADDRESS, s.getUid()) ? (String) bz.get(bz.adapter(), Bluez.ADAPTER, "Address") : DEFAULT_MAC_ADDRESS;
     }
     public String getName(AttributionSource s) { return connect(s, "getName") ? name : null; }
-    public boolean isHearingAidProfileSupported() { return false; }
+    public boolean isHearingAidProfileSupported() { use(Binder.getCallingUid()); return le.hearingAidSupported(); }
     public boolean isBleScanAvailable() { return false; }   // only while switched on
     /** BtPermissionUtils.callerCanToggle: from targetSdk 33 on only privileged apps (others ask with ACTION_REQUEST_ENABLE). */
     private boolean power(AttributionSource s, boolean on, String what) {
@@ -359,8 +364,18 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
     }
     static int num(Object o, int def) { return o instanceof Number ? ((Number) o).intValue() : def; }
 
-    // ---- profiles: A2DP from BlueZ's transports, headset (an approximation) from the link and the device's role
-    static final int[] PROFILES = {BluetoothProfile.A2DP, BluetoothProfile.HEADSET};
+    // ---- profiles: A2DP from BlueZ's transports, headset (an approximation) from the link and the device's role, the LE
+    // profiles from the link and the device's service (BluetoothProfiles), the HID device role from its channels
+    static final int[] PROFILES = {BluetoothProfile.A2DP, BluetoothProfile.HEADSET, BluetoothProfile.LE_AUDIO, BluetoothProfile.CSIP_SET_COORDINATOR, BluetoothProfile.HEARING_AID};
+    static String action(int profile) {
+        switch (profile) {
+            case BluetoothProfile.A2DP: return BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED;
+            case BluetoothProfile.HEADSET: return BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED;
+            case BluetoothProfile.LE_AUDIO: return BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED;
+            case BluetoothProfile.CSIP_SET_COORDINATOR: return BluetoothCsipSetCoordinator.ACTION_CSIS_CONNECTION_STATE_CHANGED;
+            default: return BluetoothHearingAid.ACTION_CONNECTION_STATE_CHANGED;
+        }
+    }
     static final String A2DP_SOURCE = "0000110a-0000-1000-8000-00805f9b34fb";   // this side's role
     static final Set<String> HEADSETS = Set.of("00001108-0000-1000-8000-00805f9b34fb", "0000111e-0000-1000-8000-00805f9b34fb");   // HSP, HFP
     private String transport(String address) {
@@ -370,8 +385,11 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
     }
     boolean profile(int profile, String address) {
         if (profile == BluetoothProfile.A2DP) return transport(address) != null;
-        List<ParcelUuid> u = profile == BluetoothProfile.HEADSET && connected(address) ? uuids(address) : null;
-        return u != null && u.stream().anyMatch(x -> HEADSETS.contains(x.toString()));
+        if (profile == BluetoothProfile.HID_DEVICE) return hid.connected(address);
+        String service = BluetoothProfiles.service(profile);
+        if (service != null && !supported(profile)) return false;
+        List<ParcelUuid> u = (profile == BluetoothProfile.HEADSET || service != null) && connected(address) ? uuids(address) : null;
+        return u != null && u.stream().anyMatch(x -> service != null ? service.equalsIgnoreCase(x.toString()) : HEADSETS.contains(x.toString()));
     }
     private Set<String> hostProfiles() {
         Set<String> s = new HashSet<>();
@@ -387,7 +405,7 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         for (String s : all) if (now.contains(s) != old.contains(s)) {
             int p = Integer.parseInt(s.substring(0, s.indexOf(' ')));
             int on = BluetoothProfile.STATE_CONNECTED, off = BluetoothProfile.STATE_DISCONNECTED;
-            send(about(p == BluetoothProfile.A2DP ? BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED : BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, s.substring(s.indexOf(' ') + 1))
+            send(about(action(p), s.substring(s.indexOf(' ') + 1))
                     .putExtra(BluetoothProfile.EXTRA_STATE, now.contains(s) ? on : off).putExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, now.contains(s) ? off : on)
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND), CONNECT);
         }
@@ -482,7 +500,41 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         public IBinder getBluetoothAdvertise() { return advertiser; }
         public IBinder getDistanceMeasurement() { return null; }
         public IBluetoothSocketManager getSocketManager() { return sockets; }
-        public IBinder getProfile(int profile) { return profile == BluetoothProfile.A2DP ? a2dp : profile == BluetoothProfile.HEADSET ? headset : null; }
+        public IBinder getProfile(int profile) { return Bluetooth.this.profile(profile); }
+        /** AdapterService.getProfile: a reply only for a profile that runs */
+        public void getProfileOneway(int profile, IBluetoothProfileCallback c) {
+            IBinder b = Bluetooth.this.profile(profile);
+            if (b != null) try { c.getProfileReply(b); } catch (RemoteException e) { }
+        }
+        public byte[] getMetadata(BluetoothDevice d, int key, AttributionSource s) {
+            if (!connect(s, "getMetadata")) return null;
+            enforcePrivileged();
+            return null;
+        }
+        /** BlueZ has no D-Bus call for vendor HCI commands and events: a privileged caller's callback hears nothing */
+        public void registerHciVendorSpecificCallback(IBluetoothHciVendorSpecificCallback c, int[] codes) {
+            enforcePrivileged();
+            Objects.requireNonNull(c); Objects.requireNonNull(codes);
+            for (int n : codes) if (n < 0 || (n >= 0x52 && n < 0x60) || n > 0xff) throw new IllegalArgumentException("invalid vendor-specific event code");
+        }
+        public void unregisterHciVendorSpecificCallback(IBluetoothHciVendorSpecificCallback c) { enforcePrivileged(); }
+        public void sendHciVendorSpecificCommand(int ocf, byte[] parameters, IBluetoothHciVendorSpecificCallback c) { enforcePrivileged(); }
+        /** BlueZ resolves a private address of a bonded LE device to its identity address and type */
+        public BluetoothDevice.BluetoothAddress getIdentityAddressWithType(String address) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());   // Utils.getCallingAttributionSource
+            AttributionSource s = new AttributionSource.Builder(Binder.getCallingUid()).setPackageName(k == null ? null : k.name).build();
+            if (!connect(s, "getIdentityAddressWithType")) return new BluetoothDevice.BluetoothAddress(null, BluetoothDevice.ADDRESS_TYPE_UNKNOWN);
+            enforcePrivileged();
+            String p = bz.device(address.toUpperCase(Locale.ROOT));
+            return bz.has(p, Bluez.DEVICE) ? new BluetoothDevice.BluetoothAddress(bz.address(p), addressType(bz.props(p, Bluez.DEVICE)))
+                    : new BluetoothDevice.BluetoothAddress(null, BluetoothDevice.ADDRESS_TYPE_UNKNOWN);
+        }
+        /** DatabaseManager: how often the bonded device's key was missing; BlueZ does not count it */
+        public int getKeyMissingCount(BluetoothDevice d, AttributionSource s) {
+            if (!BluetoothAdapter.checkBluetoothAddress(d.getAddress())) throw new IllegalArgumentException("device cannot have an invalid address");
+            if (!connect(s, "getKeyMissingCount")) return -1;
+            return bonded(d.getAddress()) ? 0 : -1;
+        }
 
         public List<ParcelUuid> getUuids(AttributionSource s) {
             List<ParcelUuid> l = new ArrayList<>();
@@ -589,11 +641,12 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
             String a = connect(s, "getRemoteAlias") ? (String) prop(d, "Alias") : null;
             return a != null && a.replace('-', ':').equalsIgnoreCase(d.getAddress()) ? null : a;
         }
-        /** AdapterServiceBinder: only for the app's companion devices; there is no companion device manager. */
+        /** AdapterServiceBinder: only for the app's companion devices (Utils.enforceCdmAssociationIfNotBluetoothPrivileged) */
         public int setRemoteAlias(BluetoothDevice d, String alias, AttributionSource s) {
+            if (alias != null && alias.isEmpty()) throw new IllegalArgumentException("alias cannot be the empty string");
             if (!connect(s, "setRemoteAlias")) return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
-            if (!granted(Manifest.permission.BLUETOOTH_PRIVILEGED, s.getUid()))
-                throw new SecurityException("The caller should have an existing CDM association or BLUETOOTH_PRIVILEGED permission");
+            if (!granted(Manifest.permission.BLUETOOTH_PRIVILEGED, s.getUid()) && !associated(s.getPackageName(), d.getAddress()))
+                throw new SecurityException("The application with package name " + s.getPackageName() + " does not have a CDM association with the Bluetooth Device");
             if (!bz.has(bz.device(d.getAddress()), Bluez.DEVICE)) return BluetoothStatusCodes.ERROR_DEVICE_NOT_BONDED;
             bz.set(bz.device(d.getAddress()), Bluez.DEVICE, "Alias", "s", alias == null ? "" : alias);
             return BluetoothStatusCodes.SUCCESS;
@@ -614,7 +667,11 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         public void logL2capcocClientConnection(BluetoothDevice d, int port, boolean secured, int result, long a, long b, long c) {}
 
         public boolean isMultiAdvertisementSupported() { return advertiser.instances() >= 5; }   // MIN_ADVT_INSTANCES_FOR_MA
-        public boolean isOffloadedFilteringSupported() { return false; }
+        /** the controller filters (BlueZ's advertisement monitor offloads its patterns) */
+        public boolean isOffloadedFilteringSupported() {
+            Object f = bz.get(bz.adapter(), "org.bluez.AdvertisementMonitorManager1", "SupportedFeatures");
+            return f instanceof List && ((List<?>) f).contains("controller-patterns");
+        }
         public boolean isOffloadedScanBatchingSupported() { return false; }
         public boolean isActivityAndEnergyReportingSupported() { return false; }
         public boolean isLe2MPhySupported() { return advertiser.channel("2M"); }
@@ -622,18 +679,52 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         public boolean isLeExtendedAdvertisingSupported() { return advertiser.channel("1M"); }
         public boolean isLePeriodicAdvertisingSupported() { return false; }
         public int getLeMaximumAdvertisingDataLength() { return advertiser.maxLength(); }
-        public boolean isLeAudioSupported() { return false; }
-        public boolean isLeAudioBroadcastSourceSupported() { return false; }
-        public boolean isLeAudioBroadcastAssistantSupported() { return false; }
+        public boolean isLeAudioSupported() { return le.leAudio(); }
+        public boolean isLeAudioBroadcastSourceSupported() { return le.media(BluetoothProfiles.BROADCAST_SOURCE); }
+        public boolean isLeAudioBroadcastAssistantSupported() { return le.media(BluetoothProfiles.BROADCAST_SINK); }
         public int isDistanceMeasurementSupported(AttributionSource s) { return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED; }
         public int getOffloadedTransportDiscoveryDataScanSupported(AttributionSource s) { return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED; }
         public boolean isLeCocSocketOffloadSupported(AttributionSource s) { return false; }
         public boolean isRfcommSocketOffloadSupported(AttributionSource s) { return false; }
     }
 
+    /** pkg has a companion device association (not self-managed) with the device at address */
+    static boolean associated(String pkg, String address) {
+        long id = Binder.clearCallingIdentity();
+        try {
+            android.companion.ICompanionDeviceManager m = android.companion.ICompanionDeviceManager.Stub.asInterface(Broker.service(Context.COMPANION_DEVICE_SERVICE));
+            if (m != null) for (android.companion.AssociationInfo a : m.getAllAssociationsForUser(0))
+                if (a.getPackageName().equals(pkg) && !a.isSelfManaged() && a.getDeviceMacAddress() != null && address.equalsIgnoreCase(a.getDeviceMacAddress().toString())) return true;
+            return false;
+        } catch (RemoteException e) { return false; }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+
     // ---- A2dpServiceBinder, HeadsetService's binder: the state; connecting and the active device are the desktop's
     private final A2dp a2dp = new A2dp();
     private final Headset headset = new Headset();
+    /** the binder of a profile that runs (AdapterService.getStartedProfile); LE_AUDIO_BROADCAST is LE_AUDIO's */
+    IBinder profile(int profile) {
+        if (!supported(profile)) return null;
+        switch (profile) {
+            case BluetoothProfile.A2DP: return a2dp;
+            case BluetoothProfile.HEADSET: return headset;
+            case BluetoothProfile.LE_AUDIO: case BluetoothProfile.LE_AUDIO_BROADCAST: return le.leAudio;
+            case BluetoothProfile.CSIP_SET_COORDINATOR: return le.csip;
+            case BluetoothProfile.HEARING_AID: return le.hearingAid;
+            case BluetoothProfile.HID_DEVICE: return hid;
+            default: return null;
+        }
+    }
+    boolean supported(int profile) {
+        switch (profile) {
+            case BluetoothProfile.A2DP: case BluetoothProfile.HEADSET: case BluetoothProfile.HID_DEVICE: return true;
+            case BluetoothProfile.LE_AUDIO: case BluetoothProfile.LE_AUDIO_BROADCAST: return le.leAudio();
+            case BluetoothProfile.CSIP_SET_COORDINATOR: return le.csipSupported();
+            case BluetoothProfile.HEARING_AID: return le.hearingAidSupported();
+            default: return false;
+        }
+    }
     int profileState(int profile, BluetoothDevice d, AttributionSource s) {
         return connect(s, "getConnectionState") && profile(profile, d.getAddress()) ? BluetoothProfile.STATE_CONNECTED : BluetoothProfile.STATE_DISCONNECTED;
     }

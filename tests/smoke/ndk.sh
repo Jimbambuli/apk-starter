@@ -3,7 +3,8 @@
 #   ndk       every public name of the NDK's libraries as the app's linker resolves it (x86_64)
 #   arm64     the same for arm64 code: names its libraries (Berberis' proxies) have; what the host lacks is the x86_64 list
 #   jni       native methods of the boot class path that nothing is registered for
-#   services  managers and binder services of Context.getSystemService that are not there
+#   services  managers and binder services of Context.getSystemService that are not there (with the system apps, as apk-starter
+#             seeds them: CompanionDeviceManagerService needs the permission controller at its start)
 #   works     what is there works (x86_64, and the NDK part as arm64)
 #   vsync, hz the display's vsync: regular, at its rate (hz: 144 Hz), on any thread; no CPU time when nobody waits
 # usage: ndk.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
@@ -49,7 +50,7 @@ for N in $PARTS; do case $N in
   arm64) run arm64 ndk "abi=arm64-v8a" && gaps $O/arm64.lines $D/ndk-arm64-exceptions.txt missing;;
   jni) run jni jni "" && { nm -D --defined-only $T/art/lib64/*.so | sed -n 's/.* T \(Java_[^@]*\).*/\1/p' > $O/exports.txt
       gaps $O/jni.lines $D/jni-exceptions.txt @$O/exports.txt missing; }; grep '^NDKT native methods' $O/jni.lines >> $O/summary.txt;;
-  services) run services services "" && gaps $O/services.lines $D/service-exceptions.txt no-manager no-service;;
+  services) AHL_SYSAPPS=1 run services services "" && gaps $O/services.lines $D/service-exceptions.txt no-manager no-service;;
   works) run works works "" && { works works
       chk works 'pixels: \[-1, 0, 0, -1, 0, 0, -1, -1\]'
       chk works 'memory: true true true exclusive 0'

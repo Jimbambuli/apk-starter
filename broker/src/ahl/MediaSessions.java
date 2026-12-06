@@ -114,6 +114,57 @@ final class MediaSessions extends ISessionManager.Stub {
     void listChanged() {
         List<MediaSession.Token> t = tokens();
         for (IActiveSessionsListener l : listeners) try { l.onActiveSessionsChanged(t); } catch (RemoteException e) { listeners.remove(l); }
+        keySessionChanged();
+    }
+
+    // listeners of the media key event session (MediaSessionService.FullUserRecord.pushAddressedPlayerChangedLocked): told
+    // the package and token of the session media keys go to, whenever that changes
+    final Map<IBinder, IOnMediaKeyEventSessionChangedListener> keyListeners = new HashMap<>();
+    Rec keySession;
+    boolean keySessionSent;
+    void keySessionChanged() {
+        Rec now = mediaButtonSession();
+        List<IOnMediaKeyEventSessionChangedListener> l;
+        synchronized (keyListeners) {
+            if (keySessionSent && now == keySession) return;
+            keySession = now; keySessionSent = true;
+            l = new ArrayList<>(keyListeners.values());
+        }
+        for (IOnMediaKeyEventSessionChangedListener x : l) keySessionTo(x, now);
+    }
+    static void keySessionTo(IOnMediaKeyEventSessionChangedListener x, Rec r) {
+        try { x.onMediaKeyEventSessionChanged(r == null ? "" : r.pkg, r == null || !r.active ? null : new MediaSession.Token(r.uid, r.controller)); }
+        catch (RemoteException e) {}
+    }
+    /** MediaSessionService: the caller's own package; MEDIA_CONTENT_CONTROL (enforceMediaPermissions: or an enabled
+     *  notification listener, a role this runtime gives through the same permission check) */
+    public void addOnMediaKeyEventSessionChangedListener(IOnMediaKeyEventSessionChangedListener l, String pkg) {
+        if (l == null) return;
+        enforcePackage(pkg);
+        enforceControl();
+        IBinder b = l.asBinder();
+        synchronized (keyListeners) {
+            if (keyListeners.put(b, l) != null) return;
+            try { b.linkToDeath(() -> { synchronized (keyListeners) { keyListeners.remove(b); } }, 0); } catch (RemoteException e) { keyListeners.remove(b); return; }
+        }
+        keySessionTo(l, mediaButtonSession());   // FullUserRecord.addOnMediaKeyEventSessionChangedListenerLocked: the current one at once
+    }
+    public void removeOnMediaKeyEventSessionChangedListener(IOnMediaKeyEventSessionChangedListener l) {
+        if (l != null) synchronized (keyListeners) { keyListeners.remove(l.asBinder()); }
+    }
+    /** Session2 token listeners (MediaSessionService.addSession2TokensListener), kept until removed or dead. Not built: the
+     *  tokens MediaCommunicationService collects are not passed on to them (pushSession2Changed), so they are not called. */
+    final Map<IBinder, ISession2TokensListener> session2Listeners = new HashMap<>();
+    public void addSession2TokensListener(ISession2TokensListener l, int user) {
+        if (l == null) return;
+        IBinder b = l.asBinder();
+        synchronized (session2Listeners) {
+            if (session2Listeners.put(b, l) != null) return;
+            try { b.linkToDeath(() -> { synchronized (session2Listeners) { session2Listeners.remove(b); } }, 0); } catch (RemoteException e) { session2Listeners.remove(b); }
+        }
+    }
+    public void removeSession2TokensListener(ISession2TokensListener l) {
+        if (l != null) synchronized (session2Listeners) { session2Listeners.remove(l.asBinder()); }
     }
     List<MediaSession.Token> tokens() {
         List<MediaSession.Token> t = new ArrayList<>();
@@ -244,6 +295,7 @@ final class MediaSessions extends ISessionManager.Stub {
             r.notify(c -> c.onPlaybackStateChanged(s));
             if (was != r.playing()) D.log("broker: media session " + r.pkg + (r.playing() ? " plays" : " does not play"));
             self.changed(r);
+            self.keySessionChanged();
         }
         public void resetQueue() { r.queue = null; r.notify(c -> c.onQueueChanged(null)); }
         public IBinder getBinderForSetQueue() {

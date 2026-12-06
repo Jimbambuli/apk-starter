@@ -62,6 +62,11 @@ public class Main extends Activity {
             case "adv": adv(); break;
             case "advstop": ad.getBluetoothLeAdvertiser().stopAdvertising(ac); break;
             case "server": server(); break;
+            case "le": le(); break;
+            case "hid": hid(); break;
+            case "cdm": cdm(); break;
+            case "vdm": vdm(); break;
+            case "hidend": if (hidp != null) log("hid unregister " + hidp.unregisterApp()); break;
             case "enable": runOnUiThread(() -> startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), 1)); break;
             case "discoverable": runOnUiThread(() -> startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120), 2)); break;
             case "legacy": log("legacy enable " + ad.enable() + " disable " + ad.disable()); break;
@@ -76,6 +81,8 @@ public class Main extends Activity {
     void try_(String n, X x) { String r; try { r = String.valueOf(x.run()); } catch (Throwable e) { r = e.getClass().getSimpleName() + " " + e.getMessage(); } log("try " + n + " = " + r); }
 
     static List<String> addresses(List<BluetoothDevice> l) { List<String> r = new ArrayList<>(); for (BluetoothDevice d : l) r.add(d.getAddress()); return r; }
+    /** BluetoothDevice.toString() gives the anonymized address (CHANGE_TO_STRING_REDACTED) */
+    static String address(BluetoothDevice d) { return d == null ? "null" : d.getAddress(); }
     void state() throws Exception {
         PackageManager pm = getPackageManager();
         log("features " + pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) + " " + pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) + " adapter " + (ad != null));
@@ -101,6 +108,64 @@ public class Main extends Activity {
         }
         try_("profilestate", () -> ad.getProfileConnectionState(BluetoothProfile.A2DP));
     }
+    BluetoothProfile proxy(int p) throws Exception {
+        SynchronousQueue<BluetoothProfile> q = new SynchronousQueue<>();
+        log("proxy " + p + " " + ad.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
+            @Override public void onServiceConnected(int n, BluetoothProfile x) { q.offer(x); }
+            @Override public void onServiceDisconnected(int n) {}
+        }, p));
+        return q.poll(5, TimeUnit.SECONDS);
+    }
+    /** LE audio, hearing aids: support, the connected devices, the group of a set */
+    void le() throws Exception {
+        log("le supported " + ad.isLeAudioSupported() + " source " + ad.isLeAudioBroadcastSourceSupported() + " assistant " + ad.isLeAudioBroadcastAssistantSupported());
+        BluetoothLeAudio la = (BluetoothLeAudio) proxy(BluetoothProfile.LE_AUDIO);
+        try_("leaudio", () -> { List<String> l = new ArrayList<>(); for (BluetoothDevice d : la.getConnectedDevices()) l.add(d.getAddress() + " group " + la.getGroupId(d) + " lead " + address(la.getConnectedGroupLeadDevice(la.getGroupId(d))) + " state " + la.getConnectionState(d)); return l; });
+        BluetoothHearingAid ha = (BluetoothHearingAid) proxy(BluetoothProfile.HEARING_AID);
+        try_("hearingaid", () -> addresses(ha.getConnectedDevices()));
+        try_("profilestate le", () -> ad.getProfileConnectionState(BluetoothProfile.LE_AUDIO));
+    }
+    /** A companion device: the association request goes to CompanionDeviceManagerService, its dialog searches */
+    void cdm() {
+        android.companion.CompanionDeviceManager m = getSystemService(android.companion.CompanionDeviceManager.class);
+        log("cdm " + (m != null) + " associations " + m.getMyAssociations().size());
+        android.companion.AssociationRequest r = new android.companion.AssociationRequest.Builder().addDeviceFilter(new android.companion.BluetoothDeviceFilter.Builder().build()).build();
+        m.associate(r, Runnable::run, new android.companion.CompanionDeviceManager.Callback() {
+            @Override public void onAssociationPending(IntentSender s) {
+                log("cdm pending");
+                runOnUiThread(() -> { try { startIntentSenderForResult(s, 3, null, 0, 0, 0); } catch (IntentSender.SendIntentException e) { log("cdm " + e); } });
+            }
+            @Override public void onAssociationCreated(android.companion.AssociationInfo a) { log("cdm created " + a.getDeviceMacAddress()); }
+            @Override public void onFailure(CharSequence e) { log("cdm failure " + e); }
+        });
+    }
+    /** Virtual devices: none, the default device; a sound effect asks for the device's policy */
+    void vdm() {
+        android.companion.virtual.VirtualDeviceManager v = getSystemService(android.companion.virtual.VirtualDeviceManager.class);
+        log("vdm " + (v != null) + (v != null ? " devices " + v.getVirtualDevices().size() : "") + " id " + getDeviceId());
+        getSystemService(android.media.AudioManager.class).playSoundEffect(android.media.AudioManager.FX_KEY_CLICK);
+        log("vdm sound");
+    }
+    static BluetoothHidDevice hidp;
+    /** The HID device role: a keyboard; answers the host's requests and types an "a" once connected */
+    void hid() throws Exception {
+        hidp = (BluetoothHidDevice) proxy(BluetoothProfile.HID_DEVICE);
+        byte[] keyboard = {0x05, 0x01, 0x09, 0x06, (byte) 0xa1, 0x01, 0x05, 0x07, 0x19, (byte) 0xe0, 0x29, (byte) 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, (byte) 0x95, 0x08,
+                (byte) 0x81, 0x02, (byte) 0x95, 0x01, 0x75, 0x08, (byte) 0x81, 0x01, (byte) 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65,
+                (byte) 0x81, 0x00, (byte) 0x95, 0x01, 0x75, 0x08, (byte) 0x91, 0x02, (byte) 0xc0};
+        BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings("Tastatur", "Testtastatur", "AHL", BluetoothHidDevice.SUBCLASS1_KEYBOARD, keyboard);
+        log("hid register " + hidp.registerApp(sdp, null, null, Runnable::run, new BluetoothHidDevice.Callback() {
+            @Override public void onAppStatusChanged(BluetoothDevice d, boolean registered) { log("hid app " + registered); }
+            @Override public void onConnectionStateChanged(BluetoothDevice d, int state) {
+                log("hid state " + d.getAddress() + " " + state);
+                if (state == BluetoothProfile.STATE_CONNECTED) log("hid sent " + hidp.sendReport(d, 0, new byte[] {0, 0, 4, 0, 0, 0, 0, 0}) + " connected " + addresses(hidp.getConnectedDevices()));
+            }
+            @Override public void onGetReport(BluetoothDevice d, byte type, byte id, int size) { log("hid get " + type + " " + id + " " + size + " reply " + hidp.replyReport(d, type, id, new byte[] {0, 0, 0, 0, 0, 0, 0, 0})); }
+            @Override public void onSetProtocol(BluetoothDevice d, byte protocol) { log("hid protocol " + protocol); }
+            @Override public void onInterruptData(BluetoothDevice d, byte id, byte[] data) { log("hid data " + id + " " + Arrays.toString(data)); }
+            @Override public void onVirtualCableUnplug(BluetoothDevice d) { log("hid unplug " + d.getAddress()); }
+        }));
+    }
     void perm() {
         for (int p : new int[] {0, 3}) try_("socket " + p, () -> android.system.Os.socket(31 /* AF_BLUETOOTH */, p == 0 ? android.system.OsConstants.SOCK_SEQPACKET : android.system.OsConstants.SOCK_STREAM, p));
         try_("getName", ad::getName);
@@ -119,11 +184,13 @@ public class Main extends Activity {
         IntentFilter f = new IntentFilter();
         for (String a : new String[] {BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_DISCOVERY_STARTED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED, BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED,
                 BluetoothAdapter.ACTION_SCAN_MODE_CHANGED, BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED, BluetoothDevice.ACTION_FOUND, BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
-                BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothDevice.ACTION_UUID, BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED}) f.addAction(a);
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothDevice.ACTION_UUID, BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+                BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED, BluetoothHearingAid.ACTION_CONNECTION_STATE_CHANGED, BluetoothHidDevice.ACTION_CONNECTION_STATE_CHANGED}) f.addAction(a);
         Set<String> once = new HashSet<>();
         getApplicationContext().registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
-                StringBuilder s = new StringBuilder("recv " + i.getAction().replaceAll(".*\\.(action|profile\\.action)\\.", "") + (i.getAction().contains("a2dp") ? " a2dp" : i.getAction().contains("headset") ? " headset" : ""));
+                StringBuilder s = new StringBuilder("recv " + i.getAction().replaceAll(".*\\.(action|profile\\.action)\\.(LE_AUDIO_)?", "") + (i.getAction().contains("a2dp") ? " a2dp" : i.getAction().contains("headset") ? " headset" : i.getAction().contains("LE_AUDIO") ? " leaudio"
+                        : i.getAction().contains("hearingaid") ? " hearingaid" : i.getAction().contains("hiddevice") ? " hiddevice" : ""));
                 BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if (d != null) s.append(" ").append(d.getAddress());
                 for (String k : new String[] {BluetoothAdapter.EXTRA_PREVIOUS_STATE, BluetoothAdapter.EXTRA_STATE, BluetoothProfile.EXTRA_PREVIOUS_STATE, BluetoothProfile.EXTRA_STATE, BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.EXTRA_BOND_STATE, "android.bluetooth.device.extra.REASON"})

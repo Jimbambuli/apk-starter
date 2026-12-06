@@ -25,11 +25,13 @@ import java.util.Map;
  * OtherFiles with their types and an IDragAndDropPermissions that grants read access on take (as DragState gives
  * DragAndDropPermissionsHandler with a global drag with URI access). Only what the desktop offered, never the app's word.
  * A file the broker cannot open (natively only the desktop's folders are in its sandbox) is left out.
+ * IME_REQUESTED (from an app's window layer, IWindowSession.updateRequestedVisibleTypes): the window asks to show or hide
+ * the input method, for InputMethodManagerService (InputMethods) as WM's ImeInsetsSourceProvider reports it.
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3,
             SYNC_REGISTER = FIRST_CALL_TRANSACTION + 4, SYNC_LOOKUP = FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = FIRST_CALL_TRANSACTION + 6,
-            SCREENSHOT = FIRST_CALL_TRANSACTION + 7;   // BrokerWindows
+            SCREENSHOT = FIRST_CALL_TRANSACTION + 7, IME_REQUESTED = FIRST_CALL_TRANSACTION + 8;   // BrokerWindows
     /** IWindowManager's SurfaceSyncGroups across processes by their token: the group (ahl.SyncGroups of the process that set it
      *  up, as WindowManagerService's SurfaceSyncGroupController) that the other processes join; its owner's uid */
     static final class SyncGroup { final IBinder group; final int uid; SyncGroup(IBinder g, int u) { group = g; uid = u; } }
@@ -65,6 +67,13 @@ final class Windows extends Binder {
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
         if (code == DROP) { drop(Binder.getCallingUid(), r); return true; }
+        if (code == IME_REQUESTED) {   // window, visible, ImeTracker.Token: only for the caller's own window
+            IBinder c = d.readStrongBinder(); boolean visible = d.readInt() != 0;
+            android.view.inputmethod.ImeTracker.Token t = d.readTypedObject(android.view.inputmethod.ImeTracker.Token.CREATOR);
+            W w; synchronized (ALL) { w = ALL.get(c); }
+            if (w != null && w.uid == Binder.getCallingUid() && (w.visible || !visible)) InputMethods.imeRequested(c, visible, t);
+            return true;
+        }
         if (code == SCREENSHOT) {   // IWindowManager.notifyScreenshotListeners of a window layer: display id -> exception, components
             java.util.List<android.content.ComponentName> l;
             try { l = screenshotListeners(d.readInt()); } catch (SecurityException e) { r.writeException(e); return true; }
@@ -196,6 +205,8 @@ final class Windows extends Binder {
      *  SurfaceControlViewHost, as our header, Caption) without FLAG_NOT_FOCUSABLE. */
     /** WindowManagerInternal.getWindowName: the title of a window that is there, by its client token; null otherwise. */
     static String title(IBinder client) { synchronized (ALL) { W w = ALL.get(client); return w == null ? null : w.title != null ? w.title : ""; } }
+    /** the window of this client token belongs to uid and is visible */
+    static boolean shown(IBinder client, int uid) { synchronized (ALL) { W w = ALL.get(client); return w != null && w.uid == uid && w.visible; } }
     static boolean focusable(IBinder client) { synchronized (ALL) { W w = ALL.get(client); return w != null && w.focusable; } }
     static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 

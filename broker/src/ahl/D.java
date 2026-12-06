@@ -248,6 +248,9 @@ public final class D {
             // ... and its window list (the shell's dumpsys/cmd window): this process's windows are reported there
             java.lang.reflect.Method bw = Class.forName("ahl.BrokerWindows").getDeclaredMethod("connected", IBinder.class);
             bw.setAccessible(true); bw.invoke(null, brokerSm.checkService("window"));
+            // ... and its InputMethodManagerService (this process's InputMethodManager goes there, ahl.WlIme)
+            java.lang.reflect.Method im = Class.forName("ahl.WlIme").getDeclaredMethod("connected", IBinder.class);
+            im.setAccessible(true); im.invoke(null, brokerSm.checkService("input_method"));
         }
         // as RuntimeInit.main/ZygoteInit for every app process: FATAL EXCEPTION logging (pre-handler apps cannot replace),
         // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging

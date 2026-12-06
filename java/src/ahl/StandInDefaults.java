@@ -1,7 +1,7 @@
 package ahl;
 
 /**
- * Methods of the app-local stand-ins (A3.StandIn: window, display, input, input_method, clipboard and their sub-interfaces;
+ * Methods of the app-local stand-ins (A3.StandIn: window, display, input, clipboard and their sub-interfaces;
  * WindowLayer: session) for which the Java default (0, false, null, empty list, nothing done) is the right answer, with
  * why. Any other method without an answer of its own is UNIMPLEMENTED (A3.unknown). Not here on purpose, because their
  * default would be wrong: window.getSupportedDisplayHashAlgorithms (an array), display.getHdrConversionMode.
@@ -11,7 +11,7 @@ final class StandInDefaults {
         // the desktop has no navigation bar, no lock screen, no system bars to show or hide, no strict mode flash
         "window.hasNavigationBar", "window.isKeyguardLocked", "window.isKeyguardSecure", "window.addKeyguardLockedStateListener",
         "window.removeKeyguardLockedStateListener", "window.showStrictModeViolation", "window.getWindowInsets",
-        "session.updateRequestedVisibleTypes", "session.setOnBackInvokedCallbackInfo",
+        "session.setOnBackInvokedCallbackInfo",
         // touch mode: a desktop with a pointer is not in touch mode; each window keeps its own (ViewRootImpl)
         "window.isInTouchMode", "window.setInTouchMode", "window.setInTouchModeOnAllDisplays",
         // no cross-window blur: BlurController enables it only with ro.surface_flinger.supports_background_blur (not set:
@@ -22,8 +22,8 @@ final class StandInDefaults {
         "session.outOfMemory",
         // input is applied in the process as it comes (no input transactions of SurfaceFlinger to wait for)
         "window.syncInputTransactions",
-        // no display areas: a window context keeps its display's configuration
-        "window.attachWindowContextToDisplayArea", "window.attachWindowContextToDisplayContent", "window.detachWindowContext",
+        // no display areas: a window context keeps its display's configuration (A3.windowContext)
+        "window.attachWindowContextToDisplayContent", "window.detachWindowContext",
         // no display hashes are made here, so none is verified
         "window.verifyDisplayHash",
         // one sRGB display without wide gamut, mode switching or a topology of several displays
@@ -31,21 +31,8 @@ final class StandInDefaults {
         "display.setRefreshRateSwitchingType", "display.setShouldAlwaysRespectAppRequestedMode",
         // input events: the default velocity tracker strategy; no USI stylus; events are not signed here, so none verifies
         "input.getVelocityTrackerStrategy", "input.getHostUsiVersionFromDisplayConfig", "input.verifyInputEvent",
-        // no Android input method: the desktop's (text-input-v3, WlIme) serves the process; no IME tracking, no picker
-        "input_method.addClient", "input_method.getInputMethodList", "input_method.getInputMethodListLegacy",
-        "input_method.getEnabledInputMethodList", "input_method.getEnabledInputMethodListLegacy",
-        "input_method.getEnabledInputMethodSubtypeList", "input_method.getCurrentInputMethodSubtype",
-        "input_method.getLastInputMethodSubtype", "input_method.getCurrentInputMethodInfoAsUser",
-        "input_method.showInputMethodPickerFromClient", "input_method.setAdditionalInputMethodSubtypes",
-        "input_method.setExplicitlyEnabledInputMethodSubtypes", "input_method/getImeTrackerService.onStart",
-        "input_method/getImeTrackerService.onProgress", "input_method/getImeTrackerService.onFailed", "input_method/getImeTrackerService.onCancelled",
-        "input_method/getImeTrackerService.onShown", "input_method/getImeTrackerService.onHidden", "input_method/getImeTrackerService.onDispatched",
+        // the input method's window is a desktop window of its own, the client's insets do not change with it
         "session.notifyImeWindowVisibilityChangedFromClient",
-        "input_method.getInputMethodWindowVisibleHeight", "input_method.reportPerceptible", "input_method.removeImeSurfaceFromWindow",
-        "input_method.isImeTraceEnabled",
-        // no stylus handwriting
-        "input_method.acceptStylusHandwritingDelegation", "input_method.prepareStylusHandwritingDelegation",
-        "input_method.startStylusHandwriting", "input_method.isStylusHandwritingAvailableAsUser",
         // the window is not panned for a rectangle, holds no draw wake lock
         "session.onRectangleOnScreenRequested", "session.pokeDrawLock",
         // drags (W10, Dnd): a drag is not cancelled from the app (it ends at the drop), none is dropped for accessibility

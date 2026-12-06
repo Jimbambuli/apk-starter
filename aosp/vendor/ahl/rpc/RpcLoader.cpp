@@ -13,6 +13,7 @@
 //       gives it: the one of its own pid namespace when the receiver is in the same app sandbox (sandbox, the same
 //       non-zero number for the sockets of one sandbox), else 0. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
+// and android.os.ServiceManager.waitForServiceNative, which the host libandroid_runtime does not have
 //   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
 // and, once connected (an app process), the thread priority request to the broker for setpriority() of libahluid.so
@@ -183,6 +184,16 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
     return JNI_TRUE;
 }
 
+// android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it (a
+// source of the device's libandroid_runtime only): the wait on defaultServiceManager()
+jobject serviceManagerWaitForService(JNIEnv* env, jclass, jstring name) {
+    const char* c = env->GetStringUTFChars(name, nullptr);
+    const String16 n(c);
+    env->ReleaseStringUTFChars(name, c);
+    sp<IBinder> service = defaultServiceManager()->waitForService(n);
+    return service == nullptr ? nullptr : javaObjectForIBinder(env, service);
+}
+
 void rpcStop(JNIEnv* env, jclass, jstring path) {
     const char* c = env->GetStringUTFChars(path, nullptr);
     const std::string p(c);
@@ -202,6 +213,9 @@ const JNINativeMethod gRpc[] = {
         {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
+const JNINativeMethod gServiceManager[] = {
+        {"waitForServiceNative", "(Ljava/lang/String;)Landroid/os/IBinder;", (void*)serviceManagerWaitForService},
+};
 } // namespace
 
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
@@ -213,5 +227,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     runtime.onVmCreated(env);
     runtime.start("AhlRuntime", args, false);
     if (env->RegisterNatives(env->FindClass("ahl/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
+    if (env->RegisterNatives(env->FindClass("android/os/ServiceManager"), gServiceManager, 1) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

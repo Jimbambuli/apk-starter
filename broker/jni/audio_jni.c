@@ -298,12 +298,31 @@ static jint ar_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArra
     (*e)->SetIntArrayRegion(e, rate, 0, 1, &r);
     jint s; (*e)->GetIntArrayRegion(e, session, 0, 1, &s); if (s == 0) { s = session_id(); (*e)->SetIntArrayRegion(e, session, 0, 1, &s); }
     st->session = s;
+    static uint32_t ports;   /* unique among the process's records, and among processes by the pid (AudioFlinger: system-wide) */
+    st->port = (jint)(((uint32_t)getpid() & 0x7fffu) << 16 | (__atomic_add_fetch(&ports, 1, __ATOMIC_RELAXED) & 0xffffu));
     set_long(e, t, "mNativeAudioRecordHandle", (jlong)(intptr_t)st);
     return 0;
 }
-static jint ar_start(JNIEnv *e, jobject t, jint ev, jint session) { (void)ev; (void)session; Stream *s = RECORD(e, t); if (!s) return -3; st_cork(s, 0); return 0; }
-static void ar_stop(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); if (s) { st_cork(s, 1); st_flush(s); } }
-static void ar_release(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); if (s) { set_long(e, t, "mNativeAudioRecordHandle", 0); st_close(s); } }
+/* The record session's state for the recording configurations (AudioPolicyService's onRecordingConfigurationUpdate):
+ * ahl.Recordings.event(record, port, event) tells the broker's audio service. */
+static jclass rec_class;   /* ahl.Recordings: on the class path (broker.dex) of every app process, the system class loader's, not AudioRecord's (boot) */
+static void ar_event(JNIEnv *e, jobject t, Stream *s, jint ev) {
+    if (!rec_class) {
+        jclass cl = (*e)->FindClass(e, "java/lang/ClassLoader");
+        jobject l = (*e)->CallStaticObjectMethod(e, cl, (*e)->GetStaticMethodID(e, cl, "getSystemClassLoader", "()Ljava/lang/ClassLoader;"));
+        jstring n = (*e)->NewStringUTF(e, "ahl.Recordings");
+        jobject c = l ? (*e)->CallObjectMethod(e, l, (*e)->GetMethodID(e, cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"), n) : NULL;
+        if (c && !(*e)->ExceptionCheck(e)) rec_class = (*e)->NewGlobalRef(e, c);
+    }
+    jmethodID m = rec_class ? (*e)->GetStaticMethodID(e, rec_class, "event", "(Landroid/media/AudioRecord;II)V") : NULL;
+    if (m) (*e)->CallStaticVoidMethod(e, rec_class, m, t, s->port, ev);
+    if ((*e)->ExceptionCheck(e)) { (*e)->ExceptionDescribe(e); (*e)->ExceptionClear(e); LOG("AudioRecord: recording configuration not reported"); }
+}
+enum { REC_START = 0, REC_STOP = 1, REC_RELEASE = 3 };   /* AudioManager.RECORD_CONFIG_EVENT_* */
+static jint ar_start(JNIEnv *e, jobject t, jint ev, jint session) { (void)ev; (void)session; Stream *s = RECORD(e, t); if (!s) return -3; st_cork(s, 0); ar_event(e, t, s, REC_START); return 0; }
+static void ar_stop(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); if (s) { st_cork(s, 1); st_flush(s); ar_event(e, t, s, REC_STOP); } }
+static void ar_release(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); if (s) { set_long(e, t, "mNativeAudioRecordHandle", 0); ar_event(e, t, s, REC_RELEASE); st_close(s); } }
+static jint ar_port(JNIEnv *e, jobject t) { Stream *s = RECORD(e, t); return s ? s->port : 0; }
 #define AR_READ(name, jt, getter, release, unit) \
 static jint name(JNIEnv *e, jobject t, jt a, jint off, jint n, jboolean blocking) { \
     Stream *s = RECORD(e, t); if (!s) return -3; \
@@ -356,7 +375,7 @@ static const JNINativeMethod record_methods[] = {
     {"native_setInputDevice", "(I)Z", ar_set_device}, {"native_getRoutedDeviceIds", "()[I", ar_routed},
     {"native_enableDeviceCallback", "()V", nop}, {"native_disableDeviceCallback", "()V", nop},
     {"native_get_timestamp", "(Landroid/media/AudioTimestamp;I)I", ar_get_timestamp},
-    {"native_get_active_microphones", "(Ljava/util/ArrayList;)I", ar_mics}, {"native_getPortId", "()I", at_zero},
+    {"native_get_active_microphones", "(Ljava/util/ArrayList;)I", ar_mics}, {"native_getPortId", "()I", ar_port},
     {"native_set_preferred_microphone_direction", "(I)I", ar_dir}, {"native_set_preferred_microphone_field_dimension", "(F)I", ar_field},
     {"native_setLogSessionId", "(Ljava/lang/String;)V", nop_s}, {"native_shareAudioHistory", "(Ljava/lang/String;J)I", ar_share},
 };
