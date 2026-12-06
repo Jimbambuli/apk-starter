@@ -839,6 +839,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                     removed(x); return;
                 }
                 x.caps = pc.getConnectionCapabilities();
+                rttOn(x, pc.getConnectionProperties());
                 x.props = pc.getConnectionProperties();
                 x.videoState = pc.getVideoState();
                 if (pc.getHandle() != null) x.address = pc.getHandle();
@@ -882,7 +883,17 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             /** Kept with the call; the ringback tone of a self-managed call is the app's own (no tone player in Telecom here). */
             public void setRingbackRequested(String id, boolean ringing, Session.Info i) { set(id, x -> x.ringback = ringing); }
             public void setConnectionCapabilities(String id, int caps, Session.Info i) { set(id, x -> x.caps = caps); }
-            public void setConnectionProperties(String id, int props, Session.Info i) { set(id, x -> x.props = props); }
+            public void setConnectionProperties(String id, int props, Session.Info i) throws RemoteException {
+                Call x = get(id);
+                if (x != null) rttOn(x, props);
+                set(id, c -> c.props = props);
+            }
+            /** Call.setConnectionProperties: a connection that turns RTT on itself gets the streams (createRttStreams, startRtt). */
+            private void rttOn(Call x, int props) throws RemoteException {
+                if ((props & Connection.PROPERTY_IS_RTT) == 0 || (x.props & Connection.PROPERTY_IS_RTT) != 0 || x.cb != null) return;
+                android.os.ParcelFileDescriptor[][] p = Telecom.this.adapter.streams(x.id);
+                if (s != null) s.startRtt(x.id, p[0][0], p[1][1], null);
+            }
             public void setVideoState(String id, int v, Session.Info i) { set(id, x -> x.videoState = v); }
             /** The VoIP audio mode is the app's (MODE_IN_COMMUNICATION); the desktop's sound server routes it. */
             public void setIsVoipAudioMode(String id, boolean voip, Session.Info i) { set(id, x -> x.voip = voip); }
