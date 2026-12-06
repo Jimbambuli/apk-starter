@@ -121,7 +121,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     List<CellInfo> cells() {
         Modem.State s = st();
         long t = Binder.clearCallingIdentity();
-        try { CellInfo c = s.cell(modem.lacci()); return c == null ? new ArrayList<>() : new ArrayList<>(List.of(c)); }
+        try { List<Map<String, Object>> i = modem.cellInfo(); return s.cells(i, i.isEmpty() ? modem.lacci() : ""); }
         finally { Binder.restoreCallingIdentity(t); }
     }
     public void changed() {

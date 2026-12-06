@@ -199,6 +199,10 @@ def mm(sim=True, modem=True):
             if method == 'Initiate': changed(MO, itf, {'State': V('u', 3)}); return inv.return_value(V('(s)', ('Guthaben: CHF 12.50',)))
             changed(MO, itf, {'State': V('u', 1)}); return inv.return_value(None)
         if itf == M + '.Modem.Signal' and method == 'Setup': changed(MO, itf, {'Rate': V('u', a[0])}); return inv.return_value(None)
+        if itf == M + '.Modem' and method == 'GetCellInfo':   # the serving LTE cell (as Location's 3GPP source) and a neighbour
+            if objs[MO][M + '.Modem.Modem3gpp']['RegistrationState'].unpack() not in (1, 5): return inv.return_value(V('(aa{sv})', ([],)))
+            return inv.return_value(V('(aa{sv})', ([{'cell-type': V('u', 5), 'serving': V('b', True), 'operator-id': V('s', '22801'), 'tac': V('s', '3039'), 'ci': V('s', '1ABCDE'), 'physical-ci': V('s', '1F5'), 'earfcn': V('u', 1300)},
+                                                     {'cell-type': V('u', 5), 'serving': V('b', False), 'physical-ci': V('s', '12'), 'earfcn': V('u', 1300), 'rsrp': V('d', -105.0), 'rsrq': V('d', -12.0)}],)))
         if itf == M + '.Modem.Location':
             if method == 'Setup': changed(MO, itf, {'Enabled': V('u', a[0]), 'SignalsLocation': V('b', a[1])}); return inv.return_value(None)
             if not objs[MO][itf]['Enabled'].unpack() & 1: return inv.return_value(V('(a{uv})', ({},)))
@@ -213,7 +217,7 @@ def mm(sim=True, modem=True):
     def show(a): out('calls', ' '.join('%s:%d%s' % (p.rsplit('/', 1)[1], c['State'].unpack(), '+' if c['Multiparty'].unpack() else '') for p, c in calls.items()))
     def rsrp(a): changed(MO, M + '.Modem.Signal', {'Lte': V('a{sv}', {'rssi': V('d', -70.0), 'rsrp': V('d', float(a[0])), 'rsrq': V('d', -10.0), 'snr': V('d', 12.0)})})
     COMMANDS.update(ring=ring, far=far, calls=show, rsrp=rsrp)
-    add, remove, changed = managed(P, objs, {M + '.Modem.Messaging': m('Create', 'a{sv}', 'o'),
+    add, remove, changed = managed(P, objs, {M + '.Modem': m('GetCellInfo', '', 'aa{sv}'), M + '.Modem.Messaging': m('Create', 'a{sv}', 'o'),
                                              VOICE: m('ListCalls', '', 'ao') + m('DeleteCall', 'o') + m('CreateCall', 'a{sv}', 'o') + m('HoldAndAccept') + m('HangupAndAccept') + m('HangupAll')
                                              + m('Transfer') + m('CallWaitingSetup', 'b') + m('CallWaitingQuery', '', 'b')
                                              + '<signal name="CallAdded"><arg type="o"/></signal><signal name="CallDeleted"><arg type="o"/></signal>',
