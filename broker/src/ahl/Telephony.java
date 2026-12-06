@@ -1291,11 +1291,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getDefaultCarrierServicePackageName");
             return CarrierConfigs.DEFAULT_APP;
         }
-        /** The configuration is asked again when the SIM changes: nothing to reload. */
+        /** CarrierConfigLoader.notifyConfigChangedForSubId: the configuration is loaded again and the change told. */
         public void notifyConfigChangedForSubId(int sub) {
             modify("Require carrier privileges or MODIFY_PHONE_STATE permission.");
             if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Ignore invalid phoneId: -1 for subId: " + sub);
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "notifyConfigChangedForSubId");
+            carrierConfigs.reload();
         }
     }
 
