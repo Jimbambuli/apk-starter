@@ -12,7 +12,8 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwidget.IAppWidgetService': 'appwidget', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location',
-          'android.companion.virtual.IVirtualDevice': 'virtualdevice'}   # a device of VirtualDeviceManagerService (VirtualDeviceImpl)
+          'android.companion.virtual.IVirtualDevice': 'virtualdevice',   # a device of VirtualDeviceManagerService (VirtualDeviceImpl)
+          'android.companion.ICompanionDeviceService': 'companiondevice'}   # apps' CompanionDeviceServices, bound by CompanionDeviceManagerService
 # app process stand-ins (A3.StandIn): service name -> interface; their answers come from the sources below
 LOCAL = {'window': 'android.view.IWindowManager', 'display': 'android.hardware.display.IDisplayManager',
          'input': 'android.hardware.input.IInputManager', 'input_method': 'com.android.internal.view.IInputMethodManager',
