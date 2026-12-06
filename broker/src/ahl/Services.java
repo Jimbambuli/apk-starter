@@ -327,15 +327,11 @@ final class Services {
                 }
             }.run(this, in, out, err, a, sc, rr);
         }
-        /** ShortcutService.getDefaultLauncher: the HOME role holder's activity for CATEGORY_HOME */
+        /** ShortcutService.getDefaultLauncher: the home activity of the HOME role holder (getHomeActivitiesAsUser) */
         static android.content.ComponentName homeActivity(String launcher) {
-            if (launcher == null) return null;
+            if (launcher == null) { D.log("broker: shortcut: no holder of the HOME role"); return null; }
             long t = Binder.clearCallingIdentity();
-            try {
-                for (android.content.pm.ResolveInfo r : Broker.context.getPackageManager().queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
-                        .addCategory(android.content.Intent.CATEGORY_HOME).setPackage(launcher), 0)) return r.activityInfo.getComponentName();
-                return null;
-            } finally { Binder.restoreCallingIdentity(t); }
+            try { return Broker.pm.getHomeActivities(new java.util.ArrayList<>()); } finally { Binder.restoreCallingIdentity(t); }
         }
         synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
