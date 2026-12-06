@@ -654,8 +654,27 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
 
     /** To the bound services and the UiAutomation (notifyAccessibilityServicesDelayedLocked, UiAutomationManager). */
     public void sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent e, int userId) {
+        e.setPackageName(reportedPackage(e.getPackageName(), Binder.getCallingUid(), Binder.getCallingPid()));
         for (A11yConnection a : connections()) a.event(e);
         Atspi.event(e);
+    }
+
+    /**
+     * AccessibilitySecurityPolicy.resolveValidReportedPackageLocked: the system and an app for its own packages report any
+     * package, a widget host the packages of the widgets it hosts, a holder of ACT_AS_PACKAGE_FOR_ACCESSIBILITY any;
+     * otherwise the event names the first package of the caller's uid.
+     */
+    private static CharSequence reportedPackage(CharSequence pkg, int uid, int pid) {
+        if (pkg == null || android.os.UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return pkg;
+        long t = Binder.clearCallingIdentity();
+        try {
+            String[] own = Broker.context.getPackageManager().getPackagesForUid(uid);
+            if (own != null && java.util.Arrays.asList(own).contains(pkg.toString())) return pkg;
+            android.appwidget.AppWidgetManagerInternal w = com.android.server.LocalServices.getService(android.appwidget.AppWidgetManagerInternal.class);
+            if (w != null && com.android.internal.util.ArrayUtils.contains(w.getHostedWidgetPackages(uid), pkg.toString())) return pkg;
+            if (Am.checkComponentPermission(android.Manifest.permission.ACT_AS_PACKAGE_FOR_ACCESSIBILITY, pid, uid, -1, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED) return pkg;
+            return own == null || own.length == 0 ? null : own[0];
+        } finally { Binder.restoreCallingIdentity(t); }
     }
 
     public int addAccessibilityInteractionConnection(IWindow window, IBinder leash, IAccessibilityInteractionConnection c, String pkg, int userId) {
