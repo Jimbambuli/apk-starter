@@ -47,11 +47,12 @@ if [ -n "$AHL_EXTRA" ]; then
   read -r xa xp xu xr <<< "$AHL_EXTRA"; mkdir -p $AHL_REG/$xp; cp $xa $AHL_REG/$xp/base.apk; echo "$xp $xu $xr" >> $AHL_REG/packages.conf
 fi
 # AHL_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
-# dialogs: PermissionController; the SMS database: TelephonyProvider; MediaStore: MediaProvider; contacts and calendar: ContactsProvider,
+# dialogs: PermissionController; the SMS database: TelephonyProvider; the carrier configurations: CarrierConfig; MediaStore: MediaProvider; contacts and calendar: ContactsProvider,
 # CalendarProvider and the apps Contacts, Calendar), signed as on a device, privileged as apk-starter seeds them
 if [ "$AHL_SYSAPPS" = 1 ]; then
   for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
            "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063" "com.android.providers.telephony TelephonyProvider 1001" \
+           "com.android.carrierconfig CarrierConfig 10072" \
            "com.android.providers.media.module MediaProvider 10065" "com.android.providers.downloads DownloadProvider 10066" \
            "com.android.providers.contacts ContactsProvider 10067" "com.android.providers.calendar CalendarProvider 10068" \
            "com.android.contacts Contacts 10069" "com.android.calendar ../app/Calendar 10071"; do

@@ -24,8 +24,8 @@ run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg/$DESK $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2; do mkdir -p $D/reg/io.github.jimbambuli.ahl.dev$n; cp $B/dev$n.apk $D/reg/io.github.jimbambuli.ahl.dev$n/base.apk; done
   cp $B/desktop.apk $D/reg/$DESK/base.apk
-  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
-  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" > $D/reg/packages.conf
+  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider" "com.android.carrierconfig CarrierConfig"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
+  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" "com.android.carrierconfig 10072 priv" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
