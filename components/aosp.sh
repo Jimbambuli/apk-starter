@@ -199,6 +199,7 @@ device_world() {
   local po=$1 d=$2 f l s t q=() seen=" " re=$(ls $X/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-readelf | tail -1); shift 2
   mkdir -p $d/system/bin $d/system/lib64 $d/vendor/lib64
   cp $po/system/bin/bootstrap/linker64 $d/system/bin/linker64
+  mkdir -p $d/system/bin/bootstrap; ln -s ../linker64 $d/system/bin/bootstrap/linker64   # the interpreter of bootstrap programs
   for f in system/build.prop vendor/build.prop; do [ -f $po/$f ] && cp $po/$f $d/$f; done
   for f in "$@"; do mkdir -p $d/${f%/*}; cp -L $po/$f $d/$f; case $f in */bin/*) q+=($d/$f);; esac; done
   while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
