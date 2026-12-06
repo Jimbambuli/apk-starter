@@ -112,6 +112,7 @@ ok=1
 chk() { if grep -qE "$2" $3; then echo "CAM ok   $1: $(grep -oE "$2" $3 | head -1 | cut -c1-200)" >> $S; else echo "CAM FAIL $1" >> $S; ok=0; fi; }
 chk ids 'CAM feature camera.any true ids \[0, 1\]' $G/app.log
 chk characteristics 'CAM characteristics level 4 facing 1 jpeg \[640x480.*' $G/app.log
+chk extensions 'CAM extensions \[\] proxy true' $G/app.log
 chk restricted 'camera remote: [1-9] objects visible, 1 camera' $G/app.log
 chk opened 'CAM opened 0' $G/app.log
 chk preview 'CAM preview results [0-9]+ .* pattern ok' $G/app.log

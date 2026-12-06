@@ -27,6 +27,7 @@ build/soong build-soong-0001-java-aidl-rpc.diff
 system/core system-core-0002-host-ashmem-memfd.diff
 system/core system-core-0003-host-libsync-grallocusage.diff
 hardware/interfaces hardware-interfaces-0001-host-gralloc.diff
+hardware/interfaces hardware-interfaces-0002-host-cas.diff
 frameworks/av frameworks-av-0001-host-image-reader-media-hooks.diff
 external/pdfium external-pdfium-0001-host-pdfclient.diff
 libcore libcore-0001-host-numeric-ipv4-as-bionic.diff

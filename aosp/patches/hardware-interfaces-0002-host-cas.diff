@@ -1,0 +1,9 @@
+diff --git a/cas/aidl/Android.bp b/cas/aidl/Android.bp
+--- a/cas/aidl/Android.bp
++++ b/cas/aidl/Android.bp
+@@ -26,4 +26,5 @@
+ aidl_interface {
+     name: "android.hardware.cas",
++    host_supported: true, // AHL: the CAS HAL in the host broker (vendor/ahl/media/Cas.cpp)
+     vendor_available: true,
+     srcs: ["android/hardware/cas/*.aidl"],

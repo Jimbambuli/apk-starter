@@ -13,7 +13,12 @@ HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwi
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location',
           'android.companion.virtual.IVirtualDevice': 'virtualdevice',   # a device of VirtualDeviceManagerService (VirtualDeviceImpl)
-          'android.companion.ICompanionDeviceService': 'companiondevice'}   # apps' CompanionDeviceServices, bound by CompanionDeviceManagerService
+          'android.companion.ICompanionDeviceService': 'companiondevice',   # apps' CompanionDeviceServices, bound by CompanionDeviceManagerService
+          # Stubs in the services.jar code of hosted AOSP services: MediaProjectionManagerService's projections (ahl.ScreenCapture),
+          # MediaRouterService's MediaRoute2ProviderServiceProxy callbacks
+          'android.media.projection.IMediaProjection': 'media_projection',
+          'android.media.IMediaRoute2ProviderServiceCallback': 'media_router',
+          'android.media.IMediaRouterService': 'media_router'}   # MediaRouter fetches it itself (Context.MEDIA_ROUTER_SERVICE)
 # AOSP's Telecom app in the system process (ahl.TelecomLoader): its service and the adapters it gives the apps' services
 HOSTED.update({'com.android.internal.telecom.' + i: 'telecom' for i in ('ITelecomService', 'ICallControl', 'ICallDiagnosticServiceAdapter',
                'ICallRedirectionAdapter', 'ICallScreeningAdapter', 'IConnectionServiceAdapter', 'IInCallAdapter', 'IPhoneAccountSuggestionCallback',
@@ -33,9 +38,13 @@ LOCAL_SRC = ['java/src/ahl/A3.java', 'java/src/ahl/WindowLayer.java', 'java/src/
 def broker_services():
     """service name -> 'aosp' (a service class of services.jar, com.android.server.*, hosted unchanged) or 'broker', from Broker.java"""
     names = {}
-    for l in open(R + '/broker/src/ahl/Broker.java'):
+    lines = open(R + '/broker/src/ahl/Broker.java').read().split('\n')
+    for i, l in enumerate(lines):
         m = re.search(r'(?:SERVICES|LAZY)\.put\("([\w.]+)"', l)
-        if m: names[m[1]] = 'aosp' if 'com.android.server.' in l else names.get(m[1], 'broker')
+        if not m: continue
+        j = i   # a put whose lambda block goes on (the line ends with "{"): its lines up to the closing "}));"
+        while re.sub(r'\s*//.*', '', lines[j]).rstrip().endswith('{') or (j > i and not lines[j].lstrip().startswith('}')): j += 1
+        names[m[1]] = 'aosp' if 'com.android.server.' in '\n'.join(lines[i:j + 1]) else names.get(m[1], 'broker')
     return names
 
 
