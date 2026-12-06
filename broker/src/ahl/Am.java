@@ -55,6 +55,9 @@ final class Am {
         String affinity;      // of its task
         final java.util.Set<IBinder> captureObservers = new java.util.HashSet<>();   // registerScreenCaptureObserver
         Caller caller;        // who started it, for Activity.getInitialCaller (ActivityCallerState)
+        Bundle savedState; android.os.PersistableBundle persistentState;   // what it saved when it stopped last
+        volatile boolean released;   // releaseActivityInstance destroyed its instance; launched anew when uncovered
+        java.util.List<android.app.ResultInfo> pendingResults;   // results that came while released
         Boolean immersive;    // setImmersive; null: the manifest's (FLAG_IMMERSIVE)
         boolean handoff, handoffFullTask, dockBigOverlays;   // setHandoffEnabled, setShouldDockBigOverlays: only kept
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
@@ -802,8 +805,17 @@ final class Am {
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
         /** ProcessList.getProcessesInErrorState: a crashing process ends at once here and none is "not responding": null. */
         public java.util.List<ActivityManager.ProcessErrorStateInfo> getProcessesInErrorState() { return null; }
-        /** No app ops service: RUN_ANY_IN_BACKGROUND is in its default mode (allowed), so no app is restricted. */
-        public boolean isBackgroundRestricted(String pkg) { return false; }
+        /** AMS.isBackgroundRestricted: of the caller's own package only; restricted unless its RUN_ANY_IN_BACKGROUND app op
+         *  is allowed (the default; `cmd appops set PKG RUN_ANY_IN_BACKGROUND ignore` restricts it, as there) */
+        public boolean isBackgroundRestricted(String pkg) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pm.byName.get(pkg);
+            if (k == null || k.uid != uid) throw new IllegalArgumentException("Uid " + uid + " cannot query restriction state for package " + pkg);
+            if (Broker.appOps == null) return false;
+            long id = Binder.clearCallingIdentity();
+            try { return Broker.appOps.checkOperation(android.app.AppOpsManager.OP_RUN_ANY_IN_BACKGROUND, uid, pkg) != android.app.AppOpsManager.MODE_ALLOWED; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
         /** One user (0), always running. */
         public boolean isUserRunning(int userId, int flags) { return userId == 0; }
         /** Report of a transaction to a frozen process (AMS logs it); no process is frozen here. */
@@ -1244,6 +1256,14 @@ final class Am {
         s.token = token;
         TOKENS.put(token, s);
         s.caller = new Caller(s.intent, s.callingUid);
+        schedule(thread, s);
+    }
+    /** LaunchActivityItem and ResumeActivityItem of the record (ActivityTaskSupervisor.realStartActivityLocked): new, or
+     *  again after releaseActivityInstance with the state it saved and the results that came meanwhile */
+    static void schedule(IApplicationThread thread, Start s) throws RemoteException {
+        IBinder token = s.token;
+        java.util.List<android.app.ResultInfo> results = s.pendingResults;
+        s.pendingResults = null;
         ClientTransaction t = new ClientTransaction(thread);
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
         // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
@@ -1251,7 +1271,7 @@ final class Am {
         if (s.ai != null && s.ai.applicationInfo != null && s.appInfo == null) s.ai.applicationInfo.overlayPaths = Pm.overlayPaths(s.pkg);   // the overlays now (ATMS.updateActivityApplicationInfo)
         proc.updateFrom(over);
         t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
-                null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
+                null, ActivityManager.PROCESS_STATE_TOP, s.savedState, s.persistentState, results, null, null, true, null, new Binder(), ACC,
                 new Binder(), false, null, s.caller.token, new android.window.ActivityWindowInfo(), 0));
         t.addTransactionItem(new ResumeActivityItem(token, true, false));
         thread.scheduleTransaction(t);
@@ -1855,7 +1875,26 @@ final class Am {
          *  only the window manager's count of relaunches in flight, which has no counterpart here) */
         public void activityLocalRelaunch(IBinder token) { report("activityLocalRelaunch", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
-        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); Start s = TOKENS.get(token); if (s != null) s.stopped = true; }
+        /** ActivityRecord.activityStopped: stopped, with the state it saved (setSavedState: what a relaunch gets) */
+        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) {
+            report("activityStopped", token);
+            Start s = TOKENS.get(token);
+            if (s != null) { s.stopped = true; s.savedState = b; s.persistentState = p; }
+        }
+        /** ActivityRecord.isDestroyable, destroyImmediately: an activity that is stopped, covered in its task and has saved its
+         *  state is destroyed (not finished); uncovered again it is launched anew with that state (Tasks.lifecycle). */
+        public boolean releaseActivityInstance(IBinder token) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.finishing || s.died || s.released || s.task == null || Tasks.top(s.task) == s || !s.hidden || !s.stopped || s.savedState == null) return false;
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null) return false;
+            report("releaseActivityInstance", token);
+            s.released = true;
+            ClientTransaction ct = new ClientTransaction(t);
+            ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, false));
+            try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
+            return true;
+        }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }
         /** ActivityRecord.isTopOfTask: the top activity of its task (Tasks) */
@@ -1927,6 +1966,12 @@ final class Am {
             java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
             UriGrants.grantFromIntent(uid, data, to.uid, to.pkg.name);   // ActivityRecord.sendResult: the result's Uri grants
             r.add(new android.app.ResultInfo(resultWho, requestCode, code, data));
+            if (to.released) {   // ActivityRecord.addResultLocked: delivered with its launch
+                if (to.pendingResults == null) to.pendingResults = new java.util.ArrayList<>();
+                to.pendingResults.addAll(r);
+                D.log("broker: result " + code + " of " + from + " to " + to.ai.name + " kept for its relaunch");
+                return;
+            }
             ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(resultTo, r));
             try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + from + " to " + to.ai.name + " (request " + requestCode + ")"); }
             catch (RemoteException e) { D.log("broker: result not delivered: " + e); }

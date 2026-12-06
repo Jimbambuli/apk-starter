@@ -30,8 +30,24 @@ public class Up extends Main {
         registerScreenCaptureCallback(getMainExecutor(), () -> log("client screenshot"));
         log("client screen capture callback registered");
         log("client screen recording " + getWindowManager().addScreenRecordingCallback(getMainExecutor(), st -> log("client recording now " + st)));
+        log("client background restricted " + getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
         later(() -> startActivityForResult(new Intent(this, UpSub.class), 9));
+        later(() -> log("client release " + releaseInstance()), 1800);   // covered by UpSub, stopped, its state saved
         later(() -> { log("client finishActivity 9"); finishActivity(9); }, 2500);
+    }
+    boolean handwriting;
+    @Override public void onWindowFocusChanged(boolean focus) {   // InputMethodManager asks only for the focused window
+        super.onWindowFocusChanged(focus);
+        if (!focus || handwriting) return;
+        handwriting = true;
+        // stylus handwriting through an input method: the desktop's is none of Android's
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        android.view.View v = getWindow().getDecorView();
+        imm.acceptStylusHandwritingDelegation(v, getPackageName(), 0, getMainExecutor(), ok -> log("client handwriting delegation " + ok));
+        imm.startConnectionlessStylusHandwriting(v, null, getMainExecutor(), new android.view.inputmethod.ConnectionlessHandwritingCallback() {
+            @Override public void onResult(CharSequence text) { log("client connectionless handwriting " + text); }
+            @Override public void onError(int error) { log("client connectionless handwriting error " + error); }
+        });
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         log("client result " + request + " " + result);

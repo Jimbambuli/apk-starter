@@ -233,7 +233,7 @@ final class Tasks {
     static void updateTopResumed() {
         Am.Start now = null, before;
         for (Task t : ordered()) { now = top(t); break; }
-        if (now != null && now.token == null) return;   // its process starts: launch() settles again
+        if (now != null && (now.token == null || now.released)) return;   // its process starts, or it is launched anew: launch() settles again
         synchronized (LOCK) { before = topResumed; if (before == now) return; topResumed = now; }
         if (before != null && live(before)) topResumed(before, false);
         if (now != null) topResumed(now, true);
@@ -250,6 +250,11 @@ final class Tasks {
         IApplicationThread th = Am.PROCS.get(s.proc);
         if (th == null || s.token == null) return;
         D.log("broker: " + s.ai.name + (visible ? " uncovered in its task: start, resume" : " covered in its task: pause, stop"));
+        if (visible && s.released) {   // its instance was released: launched anew with its state
+            s.released = false;
+            try { Am.schedule(th, s); } catch (RemoteException e) { D.log("broker: lifecycle: " + e); }
+            return;
+        }
         ClientTransaction ct = new ClientTransaction(th);
         if (visible) {
             ct.addTransactionItem(new android.app.servertransaction.StartActivityItem(s.token, null));

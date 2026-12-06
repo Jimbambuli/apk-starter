@@ -104,6 +104,7 @@ public final class A3 {
                         throw new SecurityException("Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.");
                     // the IME side of InputMethodManager = desktop input method over text-input-v3
                     if (name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
+                    if (name.equals("input_method")) { Object v = handwriting(m.getName(), args); if (v != NONE) return v; }
                     // clipboard = Wayland selection
                     if (name.equals("clipboard")) { Object r = WlClipboard.call(m.getName(), args); return r != null ? r : defaults(m.getReturnType()); }
                     if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
@@ -245,6 +246,21 @@ public final class A3 {
      *  the rotation and the natural orientation, which is that of the output untransformed). */
     static final java.util.Set<android.os.IBinder> keyguardDisablers = new java.util.HashSet<>();   // disableKeyguard tokens of this process
     static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** InputMethodManagerService's stylus handwriting with a callback: the desktop's input method is no Android IME, so
+     *  none supports handwriting. A delegation is accepted only after one was prepared through such an IME (verifyDelegator):
+     *  false; connectionless handwriting: CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED. */
+    static Object handwriting(String method, Object[] args) throws android.os.RemoteException {
+        switch (method) {
+            case "acceptStylusHandwritingDelegationAsync":
+                ((com.android.internal.inputmethod.IBooleanListener) args[5]).onResult(false); return null;
+            case "startConnectionlessStylusHandwriting":
+                ((com.android.internal.inputmethod.IConnectionlessHandwritingCallback) args[5])
+                        .onError(android.view.inputmethod.ConnectionlessHandwritingCallback.CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED);
+                return null;
+            default: return NONE;
+        }
+    }
+
     static Object rotation(String method, Object[] args) throws android.os.RemoteException {
         switch (method) {
             case "watchRotation":

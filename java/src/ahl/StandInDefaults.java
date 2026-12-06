@@ -5,7 +5,7 @@ package ahl;
  * WindowLayer: session) for which the Java default (0, false, null, empty list, nothing done) is the right answer, with
  * why. Any other method without an answer of its own is UNIMPLEMENTED (A3.unknown). Not here on purpose, because their
  * default would be wrong: window.getSupportedDisplayHashAlgorithms (an array), display.getHdrConversionMode,
- * input.getKeyCodeForKeyLocation, input_method stylus handwriting calls with a callback.
+ * input.getKeyCodeForKeyLocation.
  */
 final class StandInDefaults {
     static final java.util.Set<String> OK = new java.util.HashSet<>(java.util.Arrays.asList(
