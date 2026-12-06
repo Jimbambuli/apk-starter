@@ -739,6 +739,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public int getPackageUid(String pkg, long flags, int userId) {
         Pkg k = byName.get(pkg);
         if (k == null && "android".equals(pkg)) return UserHandle.getUid(userId, android.os.Process.SYSTEM_UID);   // the platform package (framework-res)
+        if (k != null && (flags & PackageManager.MATCH_SYSTEM_ONLY) != 0 && !k.priv) return -1;   // ComputerEngine: MATCH_SYSTEM_ONLY, system apps only
         return k == null ? -1 : UserHandle.getUid(userId, k.uid);
     }
     public ApplicationInfo getApplicationInfo(String pkg, long flags, int userId) {
