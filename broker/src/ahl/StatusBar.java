@@ -17,6 +17,17 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
         D.log("broker: tile listening request " + cn.flattenToShortString() + " (no quick settings on the desktop)");
     }
 
+    /** StatusBarManagerService's panels (the notification shade, quick settings) with no status bar registered (mBar null):
+     *  EXPAND_STATUS_BAR checked, nothing opens (the desktop's own notification list has no call to open it) */
+    public void expandNotificationsPanel() { expand(); }
+    public void expandSettingsPanel(String subPanel) { expand(); }
+    public void collapsePanels() { expand(); }
+    private static void expand() {
+        if (Am.checkComponentPermission(android.Manifest.permission.EXPAND_STATUS_BAR, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), -1, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("StatusBarManagerService: Neither user " + android.os.Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.EXPAND_STATUS_BAR + ".");
+    }
+
     /** StatusBarManagerService.requestAddTile with no status bar registered (mBar null): the caller's own exported tile
      *  service is checked (every running process is in the foreground here, Am), then the request ends with
      *  TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE, as there. */

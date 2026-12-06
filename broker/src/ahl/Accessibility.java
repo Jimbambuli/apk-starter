@@ -184,8 +184,8 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
             for (android.content.pm.ResolveInfo r : Broker.context.getPackageManager().queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
                     .addCategory(android.content.Intent.CATEGORY_ACCESSIBILITY_SHORTCUT_TARGET), android.content.pm.PackageManager.GET_META_DATA)) {
                 if (!c.equals(r.activityInfo.getComponentName())) continue;
-                Broker.context.startActivity(new android.content.Intent().setComponent(c)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));   // launchShortcutTargetActivity
+                Am.startActivityAs(android.os.Process.SYSTEM_UID, -1, "android", new android.content.Intent().setComponent(c)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK), null);   // launchShortcutTargetActivity
                 return;
             }
             AccessibilityServiceInfo info = null;
