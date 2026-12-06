@@ -496,6 +496,44 @@ final class Telephony implements Broker.Died, Modem.Observer {
             feature(pkg, PackageManager.FEATURE_TELEPHONY_DATA, "getDataActivationState");
             return TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN;
         }
+        /** requestNumberVerification: MODIFY_PHONE_STATE and the authorized package (NumberVerification) */
+        public void requestNumberVerification(PhoneNumberRange range, long timeoutMillis, INumberVerificationCallback cb, String pkg) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException("Caller must hold the MODIFY_PHONE_STATE permission");
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            String authorized = NumberVerification.authorizedPackage();
+            if (!android.text.TextUtils.equals(pkg, authorized))
+                throw new SecurityException("Calling package must be configured in the device config: calling package: " + pkg + ", configured package: " + authorized);
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_CALLING, "requestNumberVerification");
+            if (range == null) throw new NullPointerException("Range must be non-null");
+            Modem.State s = st();
+            NumberVerification.request(range, cb, Math.min(timeoutMillis, TelephonyManager.getMaxNumberVerificationTimeoutMillis()), s.registered(), false, true);
+        }
+        /** TelephonyShellCommand, its numverify commands (the shell only) */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify");
+                    String sub = getNextArg();
+                    if (sub == null) { onHelp(); return 0; }
+                    int uid = Binder.getCallingUid();
+                    if (uid != android.os.Process.SHELL_UID && uid != android.os.Process.ROOT_UID) { getErrPrintWriter().println("Error: Only shell user can call it"); return -1; }
+                    switch (sub) {
+                        case "override-package": NumberVerification.overridePackage(getNextArg()); return 0;
+                        case "fake-call": {
+                            String number = getNextArg(), country = getNextArg();
+                            if (country == null) country = java.util.Locale.getDefault().getCountry();
+                            getOutPrintWriter().println(NumberVerification.incoming(number, country) ? "1" : "0");
+                            return 0;
+                        }
+                        default: return -1;
+                    }
+                }
+                @Override public void onHelp() {
+                    getOutPrintWriter().println("  numverify override-package PACKAGE_NAME;\n  numverify fake-call NUMBER <NETWORK_COUNTRY_ISO>");
+                }
+            }.exec(this, in, out, err, a, cb, rr);
+        }
         /** getHalVersion: there is no radio HAL (the modem is ModemManager's): HalVersion.UNKNOWN */
         public int getHalVersion(int service) { return -1; }
         public String getImeiForSlot(int slot, String pkg, String feature) { return identifiers("getImeiForSlot") && slot(slot) ? st().imei() : null; }
