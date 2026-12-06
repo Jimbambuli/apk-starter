@@ -114,4 +114,14 @@
     <string name="external_source_switch_title">Povolit z tohoto zdroje</string>
     <string name="untrusted_external_source_warning">"Z bezpečnostních důvodů momentálně není dovoleno do tabletu instalovat neznámé aplikace z tohoto zdroje. Změnit to můžete v Nastavení."</string>
     <string name="external_sources_settings">"Nastavení"</string>
+    <string name="widget_add">Přidat widget…</string>
+    <string name="widget_none">Žádná aplikace nenabízí widgety.</string>
+    <string name="widget_bind_q">Povolit aplikaci %1$s vytvářet widgety a přistupovat k jejich datům?</string>
+    <string name="widget_bind_create">Vytvořit</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Služba automatického vyplňování"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Žádná"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Další služby"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Použít %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s určuje údaje, které lze automaticky vyplnit, na základě obsahu obrazovky."</string>
 </resources>

@@ -114,4 +114,14 @@
     <string name="external_source_switch_title">Toestaan van deze bron</string>
     <string name="untrusted_external_source_warning">"Uit veiligheidsoverwegingen heeft je tablet momenteel geen toestemming om onbekende apps van deze bron te installeren. Je kunt dit wijzigen via Instellingen."</string>
     <string name="external_sources_settings">"Instellingen"</string>
+    <string name="widget_add">Widget toevoegen…</string>
+    <string name="widget_none">Geen app biedt widgets aan.</string>
+    <string name="widget_bind_q">%1$s toestaan widgets te maken en hun gegevens te openen?</string>
+    <string name="widget_bind_create">Maken</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Service voor automatisch invullen"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Geen"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Aanvullende services"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"%1$s gebruiken?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s gebruikt wat er op je scherm staat om te bepalen wat automatisch kan worden ingevuld."</string>
 </resources>

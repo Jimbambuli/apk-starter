@@ -114,4 +114,14 @@
     <string name="external_source_switch_title">允许从此来源安装应用</string>
     <string name="untrusted_external_source_warning">"出于安全考虑，目前已禁止您的平板电脑安装来自此来源的未知应用。您可以在“设置”中对此进行更改。"</string>
     <string name="external_sources_settings">"设置"</string>
+    <string name="widget_add">添加微件…</string>
+    <string name="widget_none">没有应用提供微件。</string>
+    <string name="widget_bind_q">要允许%1$s创建微件并访问其数据吗？</string>
+    <string name="widget_bind_create">创建</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"自动填充服务"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"无"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"其他服务"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"使用%1$s？"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s会根据屏幕上的内容判断可以自动填充的内容。"</string>
 </resources>

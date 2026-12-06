@@ -114,4 +114,14 @@
     <string name="external_source_switch_title">Autorizar de esta fuente</string>
     <string name="untrusted_external_source_warning">"Por tu seguridad, de momento tu tablet no puede instalar aplicaciones desconocidas de esta fuente. Puedes cambiarlo en Ajustes."</string>
     <string name="external_sources_settings">"Ajustes"</string>
+    <string name="widget_add">Añadir widget…</string>
+    <string name="widget_none">Ninguna aplicación ofrece widgets.</string>
+    <string name="widget_bind_q">¿Permitir que %1$s cree widgets y acceda a sus datos?</string>
+    <string name="widget_bind_create">Crear</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Servicio de autocompletado"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Ninguno"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Servicios adicionales"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"¿Usar %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s usa los elementos en pantalla para determinar lo que se puede autocompletar."</string>
 </resources>

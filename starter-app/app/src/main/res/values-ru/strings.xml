@@ -114,4 +114,14 @@
     <string name="external_source_switch_title">Разрешить установку из этого источника</string>
     <string name="untrusted_external_source_warning">"В целях безопасности ваш планшет блокирует установку неизвестных приложений из этого источника. Этот параметр можно изменить в настройках."</string>
     <string name="external_sources_settings">"Настройки"</string>
+    <string name="widget_add">Добавить виджет…</string>
+    <string name="widget_none">Ни одно приложение не предлагает виджеты.</string>
+    <string name="widget_bind_q">Разрешить приложению %1$s создавать виджеты и получать доступ к их данным?</string>
+    <string name="widget_bind_create">Создать</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Автозаполнение"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Нет"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Дополнительные сервисы"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Использовать %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s анализирует содержимое экрана и находит поля, которые можно заполнить автоматически."</string>
 </resources>

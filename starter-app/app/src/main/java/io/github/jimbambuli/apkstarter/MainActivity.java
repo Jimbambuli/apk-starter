@@ -126,6 +126,7 @@ public class MainActivity extends AppCompatActivity {
         selected = state != null ? state.getString("selected") : remembered.getString("selected", null);
         settings = new AppSettingsStore(getContentResolver());
         setContentView(R.layout.activity_main);
+        if (state == null) Widgets.restore(this);   // the widgets of the last session, each in its window
         panes = findViewById(R.id.panes);
         ViewCompat.setOnApplyWindowInsetsListener(panes, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -317,10 +318,14 @@ public class MainActivity extends AppCompatActivity {
                     : id == R.id.sort_installed ? SORT_INSTALLED : SORT_SIZE;
             remembered.edit().putInt("sort", sort).apply();
             show();
+        } else if (id == R.id.add_widget) {
+            startActivity(new Intent(this, AddWidgetActivity.class));
         } else if (id == R.id.get_apps) {
             confirmSetup(R.string.setup_aurora_q, R.string.setup_aurora_text, "Aurora Store", false);
         } else if (id == R.id.microg) {
             confirmSetup(R.string.setup_microg_q, R.string.setup_microg_text, "microG", true);
+        } else if (id == R.id.autofill) {
+            startActivity(new Intent(this, AutofillActivity.class));
         } else if (id == R.id.background) {
             background();
         } else if (id == R.id.window_bar) {
