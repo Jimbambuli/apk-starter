@@ -243,6 +243,7 @@ final class Windows extends Binder {
     }
 
     static final java.util.Map<Integer, Boolean> ignoreOrientation = new java.util.concurrent.ConcurrentHashMap<>();
+    static final java.util.Map<Integer, String> fixedToUserRotation = new java.util.concurrent.ConcurrentHashMap<>();
     @Override public void onShellCommand(FileDescriptor in, FileDescriptor out, FileDescriptor err, String[] args,
             android.os.ShellCallback cb, android.os.ResultReceiver rr) {
         int rc = 0;
@@ -267,13 +268,28 @@ final class Windows extends Binder {
                 else if (last.equals("false") || last.equals("0")) ignoreOrientation.put(display, false);
                 else { new PrintWriter(new FileOutputStream(err), true).println("Error: expecting true, 1, false, 0, reset, but we get " + last); rc = -1; }
             }
+            // the display is the desktop's output: its size in pixels (printInitialDisplaySize, no forced size); a client cannot
+            // force another size on it
+            else if (c.equals("size") && (args.length == 1 || args.length == 3 && args[1].equals("-d"))) {
+                int[] d = WlFocus.display;
+                if (display != android.view.Display.DEFAULT_DISPLAY || d == null) { new PrintWriter(new FileOutputStream(err), true).println("Error: no display " + display); rc = -1; }
+                else pw.println("Physical size: " + d[0] + "x" + d[1]);
+            }
+            // the rotation is the desktop's (the compositor's output transform); the mode set is kept per display for the
+            // tests that set and restore it (runFixedToUserRotation), it changes nothing on the desktop
+            else if (c.equals("fixed-to-user-rotation")) {
+                if (args.length == 1 || args.length == 3 && args[1].equals("-d")) pw.println(fixedToUserRotation.getOrDefault(display, "default"));
+                else if (java.util.Arrays.asList("enabled", "disabled", "default", "enabled_if_no_auto_rotation").contains(last)) {
+                    ShellCmd.shellOnly(); fixedToUserRotation.put(display, last);
+                } else { new PrintWriter(new FileOutputStream(err), true).println("Error: expecting enabled, disabled or default, but we get " + last); rc = -1; }
+            }
             // ProtoLog text logging: Android 16 (PerfettoProtoLogImpl.onShellCommand) answers it as deprecated, on stdout
             else if (c.equals("logging")) {
                 pw.println("Command deprecated. Please use 'cmd protolog_configuration' instead.");
                 pw.println("Not handled, please use `adb shell dumpsys activity service SystemUIService WMShell` if you are looking for ProtoLog in WMShell");
                 rc = -1;
             }
-            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, logging)"); rc = -1; }
+            else { new PrintWriter(new FileOutputStream(err), true).println("Unknown command (here: dump-visible-window-views, dismiss-keyguard, get/set-ignore-orientation-request, size, fixed-to-user-rotation, logging)"); rc = -1; }
         } catch (Exception e) {
             new PrintWriter(new FileOutputStream(err), true).println("Error: " + e); rc = -1;
         }
