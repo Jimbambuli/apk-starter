@@ -260,6 +260,10 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
             finally { Binder.restoreCallingIdentity(t); }
         }
         @Override public void setFocusAppearance(int strokeWidth, int color) { Accessibility.service().setFocusAppearance(strokeWidth, color); }
+        /** isAccessibilityButtonAvailableLocked: requested, and SystemUI shows the button */
+        @Override public boolean isAccessibilityButtonAvailable() {
+            return (getServiceInfo().flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0 && Accessibility.service().buttonShown();
+        }
         /** AccessibilityUserState.setSoftKeyboardModeLocked: the mode in Settings.Secure, the services told. */
         @Override public boolean setSoftKeyboardShowMode(int mode) {
             long t = Binder.clearCallingIdentity();

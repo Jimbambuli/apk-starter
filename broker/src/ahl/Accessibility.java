@@ -175,7 +175,10 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
      */
     public void performAccessibilityShortcut(int displayId, int type, String target) {
         enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
-        handler().post(() -> {
+        handler().post(() -> shortcut(displayId, type, target));
+    }
+    private void shortcut(int displayId, int type, String target) {
+        {
             List<String> l = getShortcutTargets(type);
             if (l.isEmpty()) return;
             String t = target != null && l.contains(target) ? target : l.size() == 1 ? l.get(0) : null;
@@ -202,8 +205,114 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
             else if (a != null && (a.getServiceInfo().flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0) {
                 try { a.client.onAccessibilityButtonClicked(displayId); } catch (RemoteException e) { }
             }
-        });
+        }
     }
+
+    // ---- SystemUI's calls (the accessibility button, quick settings tiles); there is no SystemUI here, the callers hold
+    // STATUS_BAR_SERVICE (tests with the shell's permissions)
+
+    private boolean buttonShown;   // mIsAccessibilityButtonShown
+    synchronized boolean buttonShown() { return buttonShown; }
+    /** the button's click: its assigned target, else the shortcut's (performAccessibilityShortcutInternal) */
+    public void notifyAccessibilityButtonClicked(int displayId, String target) {
+        enforce(android.Manifest.permission.STATUS_BAR_SERVICE);
+        handler().post(() -> shortcut(displayId, com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.SOFTWARE, target));
+    }
+    /** a long click opens SystemUI's choice of the targets: none here */
+    public void notifyAccessibilityButtonLongClicked(int displayId) { enforce(android.Manifest.permission.STATUS_BAR_SERVICE); }
+    /** notifyAccessibilityButtonVisibilityChangedLocked: the services that request the button hear of it */
+    public void notifyAccessibilityButtonVisibilityChanged(boolean shown) {
+        enforce(android.Manifest.permission.STATUS_BAR_SERVICE);
+        List<A11yConnection.App> l;
+        synchronized (this) { buttonShown = shown; l = new ArrayList<>(bound.values()); }
+        for (A11yConnection.App a : l) if ((a.getServiceInfo().flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0) {
+            try { a.client.onAccessibilityButtonAvailabilityChanged(shown); } catch (RemoteException e) { }
+        }
+    }
+    private final List<android.content.ComponentName> tiles = new ArrayList<>();
+    /** the quick settings tiles SystemUI shows (kept as there; the shortcuts of their features are SystemUI's) */
+    public void notifyQuickSettingsTilesChanged(int userId, List<android.content.ComponentName> l) {
+        enforce(android.Manifest.permission.STATUS_BAR_SERVICE); enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        synchronized (tiles) { tiles.clear(); tiles.addAll(l); }
+    }
+    /** getA11yFeatureToTileMapInternal: the services and shortcut activities with a tile (the framework's own features'
+     *  tiles are SystemUI's and not here) */
+    public android.os.Bundle getA11yFeatureToTileMap(int userId) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        android.os.Bundle b = new android.os.Bundle();
+        long t = Binder.clearCallingIdentity();
+        try {
+            for (AccessibilityServiceInfo i : installed()) if (i.getTileServiceName() != null)
+                b.putParcelable(i.getComponentName().flattenToString(), new android.content.ComponentName(i.getComponentName().getPackageName(), i.getTileServiceName()));
+        } finally { Binder.restoreCallingIdentity(t); }
+        return b;
+    }
+    private final RemoteCallbackList<android.view.accessibility.IUserInitializationCompleteCallback> initialized = new RemoteCallbackList<>();
+    /** the service is initialised for user 0 from its start on: told at once (with notifyQsTileChangedAfterUserInitialization) */
+    public void registerUserInitializationCompleteCallback(android.view.accessibility.IUserInitializationCompleteCallback c) {
+        initialized.register(c);
+        if (com.android.server.accessibility.Flags.notifyQsTileChangedAfterUserInitialization()) { try { c.onUserInitializationComplete(0); } catch (RemoteException e) { } }
+    }
+    public void unregisterUserInitializationCompleteCallback(android.view.accessibility.IUserInitializationCompleteCallback c) { initialized.unregister(c); }
+    /** the shortcuts' settings of the targets, for each type given (ShortcutUtils) */
+    public void enableShortcutsForTargets(boolean enable, int types, List<String> targets, int userId) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        long t = Binder.clearCallingIdentity();
+        try {
+            for (int type : com.android.internal.accessibility.common.ShortcutConstants.USER_SHORTCUT_TYPES) {
+                if ((types & type) == 0) continue;
+                for (String n : targets) {
+                    if (enable) com.android.internal.accessibility.util.ShortcutUtils.optInValueToSettings(Broker.context, type, n);
+                    else com.android.internal.accessibility.util.ShortcutUtils.optOutValueFromSettings(Broker.context, type, n);
+                }
+            }
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
+
+    /** the warning before turning a service on: not for one that is on or a shortcut's target already */
+    public boolean isAccessibilityServiceWarningRequired(AccessibilityServiceInfo info) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        if (info == null) return true;
+        android.content.ComponentName c = info.getComponentName();
+        if (enabled().contains(c)) return false;
+        for (int type : com.android.internal.accessibility.common.ShortcutConstants.USER_SHORTCUT_TYPES)
+            if (getShortcutTargets(type).contains(c.flattenToString())) return false;
+        return true;
+    }
+    /** DevicePolicyManager.getPermittedAccessibilityServices: no device or profile owner limits them here (null: all) */
+    public boolean isAccessibilityTargetAllowed(String pkg, int uid, int userId) { return true; }
+    /** only for a target that is not allowed: none */
+    public boolean sendRestrictedDialogIntent(String pkg, int uid, int userId) { return false; }
+    /** FingerprintGestureDispatcher: only with a fingerprint sensor that reports gestures (none: false) */
+    public boolean sendFingerprintGesture(int keyCode) {
+        if (android.os.UserHandle.getAppId(Binder.getCallingUid()) != android.os.Process.SYSTEM_UID) throw new SecurityException("Only SYSTEM can call sendFingerprintGesture");
+        return false;
+    }
+    /** no magnification, no transform: the identity and an unscaled spec */
+    public android.view.accessibility.IAccessibilityManager.WindowTransformationSpec getWindowTransformationSpec(int windowId) {
+        android.view.accessibility.IAccessibilityManager.WindowTransformationSpec s = new android.view.accessibility.IAccessibilityManager.WindowTransformationSpec();
+        s.transformationMatrix = new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        s.magnificationSpec = new android.view.MagnificationSpec();
+        return s;
+    }
+    /**
+     * FlashNotificationsController: a sequence until stopped or its caller goes, an event once. The flashes follow the
+     * settings camera_flash_notification and screen_flash_notification (default off); the camera's torch and a screen
+     * overlay of the system are not there, so nothing flashes.
+     */
+    private final Map<String, IBinder> flashes = new LinkedHashMap<>();
+    public boolean startFlashNotificationSequence(String pkg, int reason, IBinder token) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        try { token.linkToDeath(() -> { synchronized (flashes) { flashes.remove(pkg); } }, 0); } catch (RemoteException e) { return false; }
+        synchronized (flashes) { flashes.put(pkg, token); }
+        return true;
+    }
+    public boolean stopFlashNotificationSequence(String pkg) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        synchronized (flashes) { flashes.remove(pkg); }
+        return true;
+    }
+    public boolean startFlashNotificationEvent(String pkg, int reason, String reasonPkg) { enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY); return true; }
     private List<String> getShortcutTargets(int type) {
         long t = Binder.clearCallingIdentity();
         try { return getAccessibilityShortcutTargets(type, 0); } finally { Binder.restoreCallingIdentity(t); }
