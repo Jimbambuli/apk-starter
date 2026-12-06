@@ -680,6 +680,10 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     /** To the bound services and the UiAutomation (notifyAccessibilityServicesDelayedLocked, UiAutomationManager). */
     public void sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent e, int userId) {
         e.setPackageName(reportedPackage(e.getPackageName(), Binder.getCallingUid(), Binder.getCallingPid()));
+        // the display of the event's window, when the sender did not set one (getDisplayIdByUserIdAndWindowId): every
+        // window is on the default display here
+        if (e.getWindowId() != AccessibilityWindowInfo.UNDEFINED_WINDOW_ID && e.getDisplayId() == android.view.Display.INVALID_DISPLAY
+                && window(e.getWindowId()) != null) e.setDisplayId(android.view.Display.DEFAULT_DISPLAY);
         for (A11yConnection a : connections()) a.event(e);
         Atspi.event(e);
     }
