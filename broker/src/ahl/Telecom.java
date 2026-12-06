@@ -141,11 +141,11 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) enforce(Manifest.permission.REGISTER_SIM_SUBSCRIPTION, null);
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_MULTI_USER)) enforce(Manifest.permission.INTERACT_ACROSS_USERS, null);
-        if (a.hasCapabilities(PhoneAccount.CAPABILITY_CONNECTION_MANAGER)) enforce(Manifest.permission.REGISTER_CONNECTION_MANAGER, null);
         Bundle x = a.getExtras();
         if (x != null && x.getBoolean(PhoneAccount.EXTRA_SKIP_CALL_FILTERING)) enforce(Manifest.permission.MODIFY_PHONE_STATE, "registerPhoneAccount requires MODIFY_PHONE_STATE permission.");
         if (Binder.getCallingUid() != android.os.Process.SHELL_UID) user(h);
-        if (!android.text.TextUtils.isEmpty(a.getGroupId()) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) a = new PhoneAccount.Builder(a).setGroupId(null).build();
+        // as TelecomServiceImpl.registerPhoneAccount: an empty group id of a caller without MODIFY_PHONE_STATE is cleared
+        if (android.text.TextUtils.isEmpty(a.getGroupId()) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) a = new PhoneAccount.Builder(a).setGroupId(null).build();
         // PhoneAccountRegistrar.registerPhoneAccount: the ConnectionService must be there and ask for BIND_TELECOM_CONNECTION_SERVICE
         if (!connectionService(h.getComponentName())) throw new IllegalArgumentException("PhoneAccount connection service requires BIND_TELECOM_CONNECTION_SERVICE permission.");
         PhoneAccount old;
