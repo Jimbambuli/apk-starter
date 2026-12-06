@@ -5,6 +5,8 @@
 // spawn SOCK|- CTL|- --retry CMD... : (box-flatpak.sh) CMD is a flatpak-spawn whose sandbox says on fd 200 that it began; one that
 // fails before that is tried again: `flatpak run` can fail while other instances are being set up ("Extension
 // org.freedesktop.Platform.GL.default has invalid merge-dirs", flatpak 1.16.6), and the portal only passes the failure on.
+// fd 200 is a socket whose other end only this process holds: the sandbox reads EOF on it once this process is gone (a HAL's
+// sandbox ends with it, box.sh), which a pipe's write end cannot tell.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <signal.h>
@@ -22,7 +24,7 @@ static int fail(const char* what);
 static int32_t retry(char** cmd) {
     for (int32_t i = 0;; i++) {
         int32_t p[2], st;
-        if (pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0 || dup2(p[1], 200) != 200) return fail("pipe");
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, p) != 0 || dup2(p[1], 200) != 200) return fail("socketpair");
         pid_t me = getpid(), c = fork();
         if (c < 0) return fail("fork");
         if (c == 0) {
