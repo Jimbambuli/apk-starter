@@ -36,6 +36,8 @@ public interface IAccessibilityServiceConnection extends android.os.IInterface {
     void setAnimationScale(float scale) throws android.os.RemoteException;
     void setInstalledAndEnabledServices(java.util.List<AccessibilityServiceInfo> infos) throws android.os.RemoteException;
     java.util.List<AccessibilityServiceInfo> getInstalledAndEnabledServices() throws android.os.RemoteException;
+    boolean switchToInputMethod(String imeId) throws android.os.RemoteException;
+    int setInputMethodEnabled(String imeId, boolean enabled) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements IAccessibilityServiceConnection {
         public Stub(android.os.PermissionEnforcer e) {}
         public android.os.IBinder asBinder() { return this; }

@@ -236,6 +236,15 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public boolean setSoftKeyboardShowMode(int mode) { return false; }
     public int getSoftKeyboardShowMode() { return Accessibility.service().softKeyboardShowMode(); }
     public void setSoftKeyboardCallbackEnabled(boolean enabled) {}
+    /**
+     * The soft keyboard's input methods (InputMethodManagerInternal): there are no Android input methods here (the
+     * desktop's input method types, InputMethodManager lists none), so no id names an installed one: false, and for
+     * enabling the SecurityException of AccessibilitySecurityPolicy.canEnableDisableInputMethod for an id not in the list.
+     */
+    public boolean switchToInputMethod(String imeId) { return false; }
+    public int setInputMethodEnabled(String imeId, boolean enabled) {
+        throw new SecurityException("The input method is in a different package with the accessibility service");
+    }
     public void disableSelf() {}
 
     /**
