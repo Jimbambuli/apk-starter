@@ -13,6 +13,8 @@ final class Rpc {
      * (SO_PEERCRED).
      */
     static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
+    /** sm as defaultServiceManager() of this process' native code (the broker's own service manager). */
+    static native void setServiceManager(android.os.IBinder sm);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
     /** The pid in this process' pid namespace of the caller with uid and Binder.getCallingPid() pid (its own namespace's), 0 if unknown. */

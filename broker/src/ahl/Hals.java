@@ -1,0 +1,165 @@
+package ahl;
+
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.IServiceCallback;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The Android world's native HAL processes: unchanged AOSP HALs of the x86_64 device build (bionic), run as init and
+ * servicemanager run them on a device. The device build's files are in /system/device/{system,vendor} (components/aosp.sh).
+ * <ul>
+ * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared);
+ * <li>started: the init services of class hal in vendor/etc/init/*.rc, all of them when an instance is first asked for
+ *     (init's class_start hal at boot, here on first need), each in a sandbox of its own as the rc file's user (box.sh hal);
+ * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
+ *     kernel binder), a socket of its own on which every call has its uid; it may add only declared instances, and only
+ *     those of HAL processes with its uid (servicemanager's SELinux check on add).
+ * </ul>
+ * The property area the HAL processes read is made once before the first of them starts (box.sh properties): the device
+ * build's build.prop files and servicemanager.ready (this broker is their service manager).
+ */
+final class Hals {
+    static final String DEVICE = "/system/device";
+    /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "nobody", 9999);
+
+    private static final class Rc {
+        final String name; final List<String> argv; final int uid;
+        Process process;
+        Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
+    }
+    private static Set<String> declared;
+    private static List<Rc> services;
+    private static boolean propertiesMade;
+    private static final Map<String, List<IServiceCallback>> CALLBACKS = new ConcurrentHashMap<>();
+
+    /** servicemanager's isDeclared: an AIDL instance of a manifest fragment */
+    static synchronized boolean declared(String name) {
+        if (declared == null) declared = readManifests(new File(DEVICE + "/vendor/etc/vintf/manifest"));
+        return declared.contains(name);
+    }
+
+    /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
+    static synchronized void start(String name) {
+        if (!declared(name)) return;
+        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"));
+        for (Rc s : services) if (s.process == null || !s.process.isAlive()) {
+            try { launch(s); } catch (java.io.IOException e) { D.log("hals: cannot start " + s.name + ": " + e); }
+        }
+    }
+
+    /** servicemanager's addService from a HAL process: a declared instance, from a HAL process of the caller's uid */
+    static boolean add(String name, IBinder b) {
+        int uid = Binder.getCallingUid();
+        synchronized (Hals.class) {
+            if (!declared(name) || services == null || services.stream().noneMatch(s -> s.uid == uid)) return false;
+        }
+        Broker.SERVICES.put(name, b);
+        try {
+            b.linkToDeath(() -> { Broker.SERVICES.remove(name, b); D.log("hals: " + name + " died"); }, 0);
+        } catch (android.os.RemoteException e) { Broker.SERVICES.remove(name, b); return true; }
+        D.log("hals: " + name + " added by uid " + uid);
+        for (IServiceCallback c : CALLBACKS.getOrDefault(name, List.of())) {
+            try { c.onRegistration(name, b); } catch (android.os.RemoteException e) { CALLBACKS.get(name).remove(c); }
+        }
+        return true;
+    }
+
+    static void registerForNotifications(String name, IServiceCallback c) {
+        CALLBACKS.computeIfAbsent(name, n -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(c);
+        IBinder b = Broker.SERVICES.get(name);
+        if (b != null) { try { c.onRegistration(name, b); } catch (android.os.RemoteException e) { CALLBACKS.get(name).remove(c); } }
+    }
+
+    static void unregisterForNotifications(String name, IServiceCallback c) {
+        List<IServiceCallback> l = CALLBACKS.get(name);
+        if (l != null) l.removeIf(x -> x.asBinder() == c.asBinder());
+    }
+
+    private static void launch(Rc s) throws java.io.IOException {
+        if (!propertiesMade) { makeProperties(); propertiesMade = true; }
+        String sock = Broker.sockDir + "/hal-" + s.name + ".sock";
+        Broker.serveAt(sock, s.uid);
+        List<String> cmd = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh", "hal", sock, String.valueOf(s.uid)));
+        cmd.addAll(s.argv);
+        ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));
+        s.process = pb.start();
+        D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
+    }
+
+    /** the property area (box.sh properties): the device build's properties, then the service manager's */
+    private static void makeProperties() throws java.io.IOException {
+        Process p = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "properties")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log("properties"))).start();
+        try (java.io.OutputStream o = p.getOutputStream()) {
+            for (String f : new String[] {DEVICE + "/system/build.prop", DEVICE + "/vendor/build.prop"})
+                if (new File(f).exists()) o.write(Files.readAllBytes(new File(f).toPath()));
+            o.write("\nservicemanager.ready=true\n".getBytes());
+        }
+        try { if (p.waitFor() != 0) throw new java.io.IOException("property area not made (properties.log)"); }
+        catch (InterruptedException e) { throw new java.io.IOException(e); }
+    }
+
+    /** AIDL instances (PACKAGE.INTERFACE/INSTANCE) of VINTF manifest fragments: fqname, or interface name + instance */
+    private static Set<String> readManifests(File dir) {
+        Set<String> r = new HashSet<>();
+        File[] fs = dir.listFiles((d, n) -> n.endsWith(".xml"));
+        if (fs == null) return r;
+        for (File f : fs) try {
+            org.w3c.dom.NodeList hals = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f).getElementsByTagName("hal");
+            for (int i = 0; i < hals.getLength(); i++) {
+                org.w3c.dom.Element h = (org.w3c.dom.Element) hals.item(i);
+                if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL and native HALs: no RPC binder
+                String pkg = text(h, "name");
+                org.w3c.dom.NodeList fq = h.getElementsByTagName("fqname");
+                for (int j = 0; j < fq.getLength(); j++) r.add(pkg + "." + fq.item(j).getTextContent().trim());
+                org.w3c.dom.NodeList itf = h.getElementsByTagName("interface");
+                for (int j = 0; j < itf.getLength(); j++) {
+                    org.w3c.dom.Element e = (org.w3c.dom.Element) itf.item(j);
+                    org.w3c.dom.NodeList in = e.getElementsByTagName("instance");
+                    for (int k = 0; k < in.getLength(); k++) r.add(pkg + "." + text(e, "name") + "/" + in.item(k).getTextContent().trim());
+                }
+            }
+        } catch (Exception e) { D.log("hals: " + f + ": " + e); }
+        D.log("hals: declared " + r);
+        return r;
+    }
+    private static String text(org.w3c.dom.Element e, String tag) {
+        org.w3c.dom.NodeList l = e.getElementsByTagName(tag);
+        return l.getLength() == 0 ? "" : l.item(0).getTextContent().trim();
+    }
+
+    /** init services of class hal: "service NAME PATH ARGS", "class hal", "user USER" (init's service parser, those keywords) */
+    private static List<Rc> readRcFiles(File dir) {
+        List<Rc> r = new ArrayList<>();
+        File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
+        if (fs == null) return r;
+        for (File f : fs) try {
+            String name = null, user = "root"; List<String> argv = null; boolean hal = false;
+            for (String line : Files.readAllLines(f.toPath())) {
+                String[] w = line.trim().split("\\s+");
+                if (w[0].equals("service") && w.length >= 3) {
+                    if (name != null && hal) r.add(rc(name, argv, user));
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; hal = false;
+                } else if (w[0].equals("on")) {
+                    if (name != null && hal) r.add(rc(name, argv, user));
+                    name = null;
+                } else if (name != null && w[0].equals("class")) hal = List.of(w).contains("hal");
+                else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
+            }
+            if (name != null && hal) r.add(rc(name, argv, user));
+        } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
+        r.removeIf(Objects::isNull);
+        return r;
+    }
+    private static Rc rc(String name, List<String> argv, String user) {
+        Integer uid = AID.get(user);
+        if (uid != null) return new Rc(name, argv, uid);
+        D.log("hals: " + name + " not started: its user " + user + " has no uid here");
+        return null;
+    }
+}

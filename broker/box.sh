@@ -11,6 +11,7 @@
 #                            compositor proxies. Isolated processes (android:isolatedProcess, e.g. Chromium's renderers) are
 #                            confined further inside it (jni/seal.h)
 #   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (ahl.Dexopt), and the font map: writes DIR, sees nothing else of the user
+#   box.sh hal SOCK UID PROGRAM ARG...   a native process of the Android world (ahl.Hals), see below; box.sh properties: their property area
 #   box.sh dexopt PACKAGE FILE FILTER mode N [FILE...]   the broker's dex2oat for one APK (FILE.apk; those before it in the
 #                            class loader after N): reads the APKs and writes the .tmp- files through descriptors, has no
 #                            network and no writable path (the APK is untrusted input of a C++ parser)
@@ -33,7 +34,7 @@ if [ -f /.flatpak-info ]; then FP=1 W=/app/ahl
   [ -n "$AHL_WL" ] && export WAYLAND_DISPLAY=$AHL_WL   # an app's proxies; Flatpak takes the variable from a sandbox without its Wayland socket
   # the sound socket of --socket=pulseaudio (the user's Flatpak permission)
   if [ -z "$AHL_PULSE" ]; then p=${PULSE_SERVER#unix:}; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native; [ -S "$p" ] && export AHL_PULSE=$p; fi
-  case $role in am-in|zygote-in|bootimage-in|dexopt-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
+  case $role in am-in|zygote-in|bootimage-in|dexopt-in|hal-in|properties-in) role=${role%-in}; IN=1;; esac   # the same roles inside their sub-sandbox
 fi
 # Vulkan with the texture formats of Android's levels (CTS VulkanFeaturesTest: ETC2 for vulkan.level 0, ASTC LDR for 1):
 # Mesa's own emulation where the GPU has none (driconf vk_require_etc2/_astc; other drivers ignore them), for the broker's
@@ -43,6 +44,30 @@ export vk_require_etc2=${vk_require_etc2:-true} vk_require_astc=${vk_require_ast
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
 . $AHL_B/layout.sh; ahl_layout ${AHL_RUN:+${AHL_RUN%/*}} $AHL_RUN; [ -n "$AHL_RUN" ] || ahl_layout $AHL_HOME   # the data directory (layout.sh)
 A=/apex/com.android.art S=$AHL_S B=$AHL_B R=$AHL_RUN
+# The Android world's native processes (ahl.Hals): unchanged programs of the x86_64 device build (bionic), each in a sandbox
+# of its own with the device's layout: /system and /vendor of S/device, the property area at /dev/__properties__, the
+# broker's service manager socket for the process at /dev/socket/rpc_servicemanager; no network, nothing of the user.
+#   box.sh properties                     the property area into R/properties (ahl_property_area: its lines on stdin)
+#   box.sh hal SOCK UID PROGRAM ARG...    PROGRAM as uid UID (in a Flatpak: the user's) with the broker socket SOCK
+if [ "$role" = properties ] || [ "$role" = hal ]; then
+  DV=$S/device P=$R/properties
+  if [ $role = properties ]; then mkdir -p $P; sock=-; set -- /system/bin/ahl_property_area; else sock=$1 uid=$2; shift 2; fi
+  if [ -z "$FP" ]; then
+    hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
+    if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
+    else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --unshare-user --uid $uid --gid $uid); fi
+    exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
+  elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
+    fs=(--sandbox --watch-bus --no-network --forward-fd=200)
+    if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
+    for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
+    exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
+  fi
+  echo >&200; exec 200>&-   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
+  ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
+  [ $role = hal ] && mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
+  exec env -i PATH=/system/bin:/vendor/bin "$@"
+fi
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (ahl.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')

@@ -134,11 +134,17 @@ final class Broker {
             Pm.Pkg k = pm.forUid(uid);
             return k != null && k.priv;
         }
-        public IBinder getService(String n) { who("servicemanager.getService"); return canFind(n) ? service(n) : null; }
+        public IBinder getService(String n) { who("servicemanager.getService"); return canFind(n) ? serviceOrStart(n) : null; }
+        /** a declared HAL instance not added yet: its process starts (servicemanager's tryStartService), null meanwhile */
+        static IBinder serviceOrStart(String n) {
+            IBinder b = service(n);
+            if (b == null && Hals.declared(n)) Hals.start(n);
+            return b;
+        }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
             who("servicemanager.getService2");
-            IBinder b = canFind(n) ? service(n) : null;
+            IBinder b = canFind(n) ? serviceOrStart(n) : null;
             if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
             android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
             w.service = b; // null = not found, as servicemanager answers
@@ -148,10 +154,13 @@ final class Broker {
         public void addService(String n, IBinder b, boolean iso, int prio) {
             java.util.Map<String, IBinder> published = SystemServices.PUBLISHED.get();   // a system service the broker starts (in-process)
             if (published != null) { published.put(n, b); return; }
+            if (Hals.add(n, b)) return;   // a HAL process' declared instance
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
-        public boolean isDeclared(String n) { return false; }
+        public boolean isDeclared(String n) { return Hals.declared(n); }
+        public void registerForNotifications(String n, android.os.IServiceCallback c) { Hals.registerForNotifications(n, c); }
+        public void unregisterForNotifications(String n, android.os.IServiceCallback c) { Hals.unregisterForNotifications(n, c); }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
@@ -640,6 +649,7 @@ final class Broker {
         LAZY.put("netpolicy", Services.NetPolicy::new);   // listeners only (DownloadProvider)
         LAZY.put("domain_verification", Services.DomainVerification::new);
         LAZY.put("thermalservice", Services.Thermal::new);
+        LAZY.put("lights", () -> SystemServices.start(() -> new com.android.server.lights.LightsService(context), "lights"));   // AOSP's LightsService on the light HAL (Hals)
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
         for (String a : Battery.ACTIONS) EVENTS.put(a, new Event("batteryproperties", null, a.equals(android.content.Intent.ACTION_BATTERY_CHANGED) ? 0 : android.os.Build.VERSION_CODES.N_MR1));   // manifest receivers: before O only (implicit broadcasts)
@@ -710,6 +720,7 @@ final class Broker {
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
+        Rpc.setServiceManager(sm);   // and those of its native code (ServiceManager.waitForService)
         android.content.Context ctx = D.systemContext();
         initialApplication(context = ctx);
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");

@@ -9,6 +9,7 @@
 //       sandbox only, whose user namespace uid the kernel reports as our own uid. Binders of one session handed to
 //       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
+//   void setServiceManager(IBinder sm)   sm (the broker's) as the process's C++ service manager
 //   int outerPid(int uid, int pid)   the pid as this process (the broker) sees it of the caller with that uid and pid (0: none)
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
 // and, once connected (an app process), the thread priority request to the broker for setpriority() of libahluid.so
@@ -165,6 +166,12 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
     return JNI_TRUE;
 }
 
+// The broker's own native code (android.os.ServiceManager.waitForService, libbinder_ndk) reaches its service manager
+// (Broker.Sm, a Java Binder) as defaultServiceManager(), as native code on a device reaches servicemanager.
+void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
+    setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(ibinderForJavaObject(env, sm))));
+}
+
 void rpcStop(JNIEnv* env, jclass, jstring path) {
     const char* c = env->GetStringUTFChars(path, nullptr);
     const std::string p(c);
@@ -181,6 +188,7 @@ const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
+        {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
         {"outerPid", "(II)I", (void*)rpcOuterPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
