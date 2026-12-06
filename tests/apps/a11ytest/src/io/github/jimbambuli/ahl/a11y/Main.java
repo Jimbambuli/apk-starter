@@ -19,6 +19,7 @@ public class Main extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(this);
         t.setText("Hello a11y");
+        t.setContentSensitivity(android.view.View.CONTENT_SENSITIVITY_SENSITIVE);   // ViewRootImpl tells the sensitive content protection
         l.addView(t);
         Button p = new Button(this);
         p.setText("Press me");

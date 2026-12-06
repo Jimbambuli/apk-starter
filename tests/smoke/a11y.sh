@@ -4,7 +4,8 @@
 # (Settings.Secure enabled_accessibility_services through the shell's `settings`); the broker binds it, accessibility goes
 # on, and the service reads Main's window (text, button), clicks the button (ACTION_CLICK), taps it with a gesture
 # (dispatchGesture: MotionEventInjector), lists the windows and system actions, sets the soft keyboard's show mode, goes
-# back (GLOBAL_ACTION_BACK: SystemActionPerformer) and disables itself (out of the setting, unbound).
+# back (GLOBAL_ACTION_BACK: SystemActionPerformer) and disables itself (out of the setting, unbound). The app's text is
+# marked as sensitive content: its window reaches the sensitive content protection.
 # usage: a11y.sh TREE OUTDIR    exit 0 if every check passed (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker)
 rm -f $O/summary.txt
@@ -39,5 +40,7 @@ chk "GLOBAL_ACTION_BACK: the app's back" 'A11Y global back true' $L; chk "... th
 chk "disableSelf: unbound" 'A11Y unbound' $L
 no "... out of the setting" 'a11y' $O/svc/enabled.txt
 chk "... ACCESSIBILITY_ENABLED 0" '^0$' $O/svc/on.txt
+chk "sensitive content: the window marked (SensitiveContentProtectionManagerService)" 'broker: sensitive content in window ' $O/svc/broker.log
+no "... the service is there" "SensitiveContentProtectionService shouldn't be null" $L
 no "no unimplemented calls" 'UNIMPLEMENTED' $O/svc/broker.log
 cat $O/summary.txt; ! grep -q '^FAIL' $O/summary.txt
