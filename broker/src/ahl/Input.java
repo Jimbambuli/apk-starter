@@ -114,6 +114,10 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     static native int nGetLight(int deviceId, int lightId, boolean player);
     static native int[] nBattery(int deviceId);
     static native boolean nHasKeys(int deviceId, int sourceMask, int[] keyCodes, boolean[] keyExists);
+    static native Object[] nSensors(int deviceId);
+    static native boolean nEnableSensor(int deviceId, int type, int samplingPeriodUs, int maxBatchReportLatencyUs);
+    static native void nDisableSensor(int deviceId, int type);
+    static native void nFlushSensor(int deviceId, int type);
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         if (code == FOCUS) {
@@ -192,6 +196,43 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); if (getInputDevice(device) != null) Vibrations.vibrate(device, e, token); }
     public void vibrateCombined(int device, android.os.CombinedVibration v, IBinder token) { Broker.who("input.vibrateCombined"); if (getInputDevice(device) != null) Vibrations.vibrateCombined(device, v, token); }
     public void cancelVibrate(int device, IBinder token) { Vibrations.cancel(device, token); }
+    /** InputManagerService's sensors of input devices (a game controller's motion sensors, InputReader's SensorInputMapper):
+     *  the list, enabling and the events to one listener per process */
+    public android.hardware.input.InputSensorInfo[] getSensorList(int device) {
+        if (getInputDevice(device) == null) return new android.hardware.input.InputSensorInfo[0];
+        Object[] r = nSensors(device);
+        String[] s = (String[]) r[0]; int[] i = (int[]) r[1]; float[] f = (float[]) r[2];
+        android.hardware.input.InputSensorInfo[] l = new android.hardware.input.InputSensorInfo[s.length / 3];
+        for (int k = 0; k < l.length; k++)
+            l[k] = new android.hardware.input.InputSensorInfo(s[3 * k], s[3 * k + 1], i[8 * k], 0, i[8 * k + 1], f[3 * k], f[3 * k + 1], f[3 * k + 2],
+                    i[8 * k + 2], i[8 * k + 3], i[8 * k + 4], s[3 * k + 2], "", i[8 * k + 5], i[8 * k + 6], i[8 * k + 7]);
+        return l;
+    }
+    public boolean enableSensor(int device, int type, int periodUs, int latencyUs) { return getInputDevice(device) != null && nEnableSensor(device, type, periodUs, latencyUs); }
+    public void disableSensor(int device, int type) { if (getInputDevice(device) != null) nDisableSensor(device, type); }
+    public boolean flushSensor(int device, int type) {
+        if (getInputDevice(device) == null) return false;
+        nFlushSensor(device, type);
+        return true;   // InputDispatcher.flushSensor: the flush goes out with the next events
+    }
+    private static final java.util.Map<Integer, android.hardware.input.IInputSensorEventListener> SENSOR_LISTENERS = new java.util.concurrent.ConcurrentHashMap<>();
+    public boolean registerSensorListener(android.hardware.input.IInputSensorEventListener l) {
+        java.util.Objects.requireNonNull(l, "listener must not be null");
+        int pid = Binder.getCallingPid();
+        if (SENSOR_LISTENERS.putIfAbsent(pid, l) != null) return false;   // one per process
+        try { l.asBinder().linkToDeath(() -> SENSOR_LISTENERS.remove(pid, l), 0); }
+        catch (RemoteException e) { SENSOR_LISTENERS.remove(pid, l); throw new RuntimeException(e); }
+        return true;
+    }
+    public void unregisterSensorListener(android.hardware.input.IInputSensorEventListener l) {
+        java.util.Objects.requireNonNull(l, "listener must not be null");
+        SENSOR_LISTENERS.values().removeIf(x -> x.asBinder() == l.asBinder());
+    }
+    /** reader thread (InputBridge notifySensor): to every listener, as notifySensorEvent */
+    static void sensor(int device, int type, int accuracy, long timestamp, float[] values) {
+        for (android.hardware.input.IInputSensorEventListener l : SENSOR_LISTENERS.values())
+            try { l.onInputSensorChanged(device, type, accuracy, timestamp, values); } catch (RemoteException e) { /* gone */ }
+    }
     public int[] getVibratorIds(int device) { return getInputDevice(device) == null ? new int[0] : nVibratorIds(device); }
     public boolean isVibrating(int device) { return getInputDevice(device) != null && nIsVibrating(device); }
     public boolean registerVibratorStateListener(int device, android.os.IVibratorStateListener l) { return false; }

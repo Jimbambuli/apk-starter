@@ -14,13 +14,14 @@ export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # n
 for d in $O/dev $O/sys; do [ -d $d ] && weg $d > /dev/null; done
 mkdir -p $O/dev/input; rm -f $O/ctl $O/nodes $O/summary.txt
 mkfifo $O/ctl
-python3 -I $B/uinput.py $O/nodes "ahl test gamepad:045e:028e" "ahl test gamepad generic:1209:7a77" "ahl test vibra:1209:7a78" < $O/ctl > $O/uinput.log 2>&1 &
+python3 -I $B/uinput.py $O/nodes "ahl test gamepad:045e:028e" "ahl test gamepad generic:1209:7a77" "ahl test vibra:1209:7a78" "ahl test motion:1209:7a79" < $O/ctl > $O/uinput.log 2>&1 &
 UP=$!
 exec 7> $O/ctl
 for i in $(seq 100); do [ -s $O/nodes ] && break; kill -0 $UP 2>/dev/null || break; sleep 0.05; done
-read -r _ N0 < <(sed -n 1p $O/nodes); read -r _ N1 < <(sed -n 2p $O/nodes); read -r _ N2 < <(sed -n 3p $O/nodes)
+read -r _ N0 < <(sed -n 1p $O/nodes); read -r _ N1 < <(sed -n 2p $O/nodes); read -r _ N2 < <(sed -n 3p $O/nodes); read -r _ N3 < <(sed -n 4p $O/nodes)
 if [ -z "$N1" ]; then echo "input: no uinput devices"; cat $O/uinput.log; exit 1; fi
 ln -s /run/ahl/evdev/${N2##*/} $O/dev/input/event-ahl2
+ln -s /run/ahl/evdev/${N3##*/} $O/dev/input/event-ahl3   # the motion sensor
 ln -s /run/ahl/evdev/${N0##*/} $O/dev/input/event-ahl0
 # pad 0 in a fake /sys: the device's directory has a battery (power_supply) and two lights (leds: player id, RGB)
 D=$O/sys/devices/pad0; mkdir -p $D/input/input0/event0 $D/power_supply/pad-battery $O/sys/dev/char
@@ -32,8 +33,8 @@ ln -s ../../devices/pad0/input/input0/event0 $O/sys/dev/char/$(( 16#$(stat -c %t
 # kernel has them, pads 1 and 2 the kernel's own sysfs (the broker's /run/ahl/sys)
 rd() { echo $(( 16#$(stat -c %t $1) )):$(( 16#$(stat -c %T $1) )); }
 cp -r /sys/dev/char/$(rd $N0)/device/{name,capabilities} $D/input/input0/; ln -s .. $D/input/input0/event0/device
-for n in $N1 $N2; do ln -s /run/ahl/sys/dev/char/$(rd $n) $O/sys/dev/char/$(rd $n); done
-export AHL_INPUT=$O/dev/input AHL_INPUT_NODES="$N0 $N1 $N2" AHL_SYSFS=$O/sys
+for n in $N1 $N2 $N3; do ln -s /run/ahl/sys/dev/char/$(rd $n) $O/sys/dev/char/$(rd $n); done
+export AHL_INPUT=$O/dev/input AHL_INPUT_NODES="$N0 $N1 $N2 $N3" AHL_SYSFS=$O/sys
 # while the app runs (gui.sh, after its first frame): hotplug and events
 cat > $O/drive.sh <<EOF
 L=\$2; c() { echo "\$*" > $O/ctl; sleep 0.15; }
@@ -41,6 +42,7 @@ w() { for i in \$(seq 50); do grep -q "\$1" \$L && return; sleep 0.1; done; echo
 w 'PAD list.*ahl test gamepad"'
 ln -s /run/ahl/evdev/${N1##*/} $O/dev/input/event-ahl1; w 'PAD added'
 c 0 key 304 1; c 0 key 304 0; c 0 abs 0 32767; c 0 abs 0 0; c 0 abs 2 255; c 0 abs 2 0; c 0 abs 3 -32768; c 0 abs 3 0
+w 'PAD sensor listening'; c 3 abs 0 4096 1 0 2 -8192; c 3 abs 0 0 1 4096 2 0
 c 0 abs 16 1; c 0 abs 16 0
 c 1 key 304 1; c 1 key 304 0; c 1 abs 2 255; c 1 abs 2 0; c 1 abs 3 -32768; c 1 abs 3 0
 w 'PAD cancelled'; sleep 0.5
@@ -75,6 +77,9 @@ chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 X=1.000" "joystick X=1.0
 chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 .*LTRIGGER=1.000" "Xbox ABS_Z -> LTRIGGER 1.0"
 chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010( .*)? Z=-1.000" "Xbox ABS_RX -> Z -1.0"
 chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 .*HAT_X=1.000" "HAT_X 1.0"
+chk $A 'PAD sensor id [0-9]+ ".*" type 1$' "sensors of an input device: the motion node's accelerometer (InputSensorInfo)"
+chk $A 'PAD sensor listening true' "... enabled through the broker's reader (one listener per process)"
+chk $A 'PAD sensor event type 1 x [0-9.-]+ y [0-9.-]+ z -[1-9]' "... its events (z negative as sent)"
 chk $A 'PAD key down KEYCODE_DPAD_RIGHT' "DPAD_RIGHT synthesised by ViewRootImpl from the joystick"
 chk $A "PAD key down KEYCODE_BUTTON_A scan 304 dev $P1" "generic pad BUTTON_A"
 chk $A "PAD motion ACTION_MOVE dev $P1 source 0x1000010( .*)? Z=1.000" "generic ABS_Z -> Z 1.0"

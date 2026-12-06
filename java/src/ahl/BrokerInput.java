@@ -102,7 +102,9 @@ final class BrokerInput {
             "getLights", "getLightState", "setLightStates", "openLightSession", "closeLightSession",
             // injection (Instrumentation.sendKeySync/sendPointerSync): the broker checks the instrumentation's source
             // and delivers to the focused window as it does for the shell
-            "injectInputEvent", "injectInputEventToTarget");
+            "injectInputEvent", "injectInputEventToTarget",
+            // sensors of the broker's devices (a game controller's motion sensors)
+            "getSensorList", "enableSensor", "disableSensor", "flushSensor", "registerSensorListener", "unregisterSensorListener");
 
     static IInputManager im() { return broker == null ? null : IInputManager.Stub.asInterface(broker); }
 
