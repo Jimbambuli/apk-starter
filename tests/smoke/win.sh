@@ -333,8 +333,8 @@ if [ "$WIN_KEYS" != 0 ]; then   # the desktop's keyboard layout (Swiss German, t
   chk "one character per key in the layout (y z, space, ä, AltGr @, dead key ê, capital)" "grep -q 'HELLO text \"Ayz ä@ê\"' $L"
   chk "layout switched on the desktop: the next key in US" "grep -q 'wlwin: xkb layout 1 ' $L && grep -q 'HELLO text \"Ayz ä@êzy\"' $L"
   chk "nothing else typed" "[ \"\$(grep -o 'HELLO text .*' $L | tail -1)\" = 'HELLO text \"Ayz ä@êzy\"' ]"
-  # (not even opened: sorted by sysfs; "desktop's device, not read" would be the reader's own check after opening)
-  if [ -n "$IN" ]; then chk "the desktop's keyboards are not the broker's" "grep -q \"the desktop's keyboard, not opened\" $G/broker.log && ! grep -q \"desktop's device, not read\" $G/broker.log && ! grep -q 'input: no focused app.*KeyEvent.*source=0x101' $G/broker.log"
+  # (not even opened: sorted by sysfs; the reader opened no keyboard, pointer or touch device, EventHub logs each it opens)
+  if [ -n "$IN" ]; then chk "the desktop's keyboards are not the broker's" "grep -q \"the desktop's keyboard, not opened\" $G/broker.log && ! grep -qE 'EventHub: New device: .*classes=[^,]*(KEYBOARD|CURSOR|TOUCH)' $G/broker.log && ! grep -q 'input: no focused app.*KeyEvent.*source=0x101' $G/broker.log"
   else echo "info $S the broker's reader: no readable /dev/input here, not checked" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi

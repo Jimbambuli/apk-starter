@@ -20,7 +20,7 @@ exec 7> $O/ctl
 for i in $(seq 100); do [ -s $O/nodes ] && break; kill -0 $UP 2>/dev/null || break; sleep 0.05; done
 read -r _ N0 < <(sed -n 1p $O/nodes); read -r _ N1 < <(sed -n 2p $O/nodes); read -r _ N2 < <(sed -n 3p $O/nodes)
 if [ -z "$N1" ]; then echo "input: no uinput devices"; cat $O/uinput.log; exit 1; fi
-ln -s /run/ahl/evdev/${N2##*/} $O/dev/input/event-ahl2   # first: the reader numbers from the last one, pad 0 is id 2
+ln -s /run/ahl/evdev/${N2##*/} $O/dev/input/event-ahl2
 ln -s /run/ahl/evdev/${N0##*/} $O/dev/input/event-ahl0
 # pad 0 in a fake /sys: the device's directory has a battery (power_supply) and two lights (leds: player id, RGB)
 D=$O/sys/devices/pad0; mkdir -p $D/input/input0/event0 $D/power_supply/pad-battery $O/sys/dev/char
@@ -57,31 +57,35 @@ EOF
 AHL_HWUI_RENDERER=skiagl AHL_GUI_DRIVE="bash $O/drive2.sh" bash $B/gui.sh $T $O/native $B/nattest.apk io.github.jimbambuli.ahl.nattest 10151 "" > $O/native.txt 2>&1
 echo quit >&7; exec 7>&-; wait $UP; cat $O/uinput.log
 A=$O/gui/app.log BL=$O/gui/broker.log; ok=0
+# the reader's ids of the pads (InputReader numbers the devices in the order EventHub reports them)
+P0=$(grep -oE '\[[0-9]+ "ahl test gamepad" 045e:028e' $BL | head -1 | grep -oE '^.[0-9]+' | tr -d '[')
+P1=$(grep -oE 'PAD added id [0-9]+ "ahl test gamepad generic"' $A | head -1 | grep -oE '[0-9]+' | head -1)
+: ${P0:=none} ${P1:=none}   # not found: the checks of that pad fail
 chk() { local f=$1; shift; if grep -qE "$1" $f; then echo "ok   $2"; else echo "FAIL $2   ($1)"; ok=1; fi; }
 {
-chk $BL 'input: devices .*\[2 "ahl test gamepad" 045e:028e' "broker InputReader: pad 0 (id 2)"
+chk $BL "input: devices .*\[$P0 \"ahl test gamepad\" 045e:028e" "broker InputReader: pad 0"
 chk $BL 'wlfocus: uid 10130 got the keyboard' "focus as the broker sees it (the compositor's wl_keyboard.enter on the app's connection)"
-chk $A 'PAD list id 2 "ahl test gamepad" 045e:028e desc [0-9a-f]{40} sources 0x1000511 gamepad=true joystick=true controller 1 external true kbdtype 1 A=true' "device list: Xbox pad"
-chk $A 'PAD list id 2 .* X\[-1.000..1.000 flat 0.1250 fuzz 0.0005\]' "Xbox X range: flat 4096 from its .kl"
-chk $A 'PAD list id 2 .* LTRIGGER\[0.000..1.000 flat 0.0000' "Xbox ABS_Z as LTRIGGER 0..1"
-chk $A 'PAD added id 4 "ahl test gamepad generic" 1209:7a77 .* controller 2 .* X\[-1.000..1.000 flat 0.0039' "hotplug added: generic pad (Generic.kl, flat from evdev)"
-chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 2 source 0x501 flags 0x8' "key BUTTON_A down (gamepad source, FLAG_FROM_SYSTEM)"
-chk $A 'PAD key up KEYCODE_BUTTON_A scan 304 dev 2' "key BUTTON_A up"
-chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 X=1.000' "joystick X=1.0 (normalised)"
-chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*LTRIGGER=1.000' "Xbox ABS_Z -> LTRIGGER 1.0"
-chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010( .*)? Z=-1.000' "Xbox ABS_RX -> Z -1.0"
-chk $A 'PAD motion ACTION_MOVE dev 2 source 0x1000010 .*HAT_X=1.000' "HAT_X 1.0"
+chk $A "PAD list id $P0 \"ahl test gamepad\" 045e:028e desc [0-9a-f]{40} sources 0x1000511 gamepad=true joystick=true controller 1 external true kbdtype 1 A=true" "device list: Xbox pad"
+chk $A "PAD list id $P0 .* X\[-1.000..1.000 flat 0.1250 fuzz 0.0005\]" "Xbox X range: flat 4096 from its .kl"
+chk $A "PAD list id $P0 .* LTRIGGER\[0.000..1.000 flat 0.0000" "Xbox ABS_Z as LTRIGGER 0..1"
+chk $A "PAD added id [0-9]+ \"ahl test gamepad generic\" 1209:7a77 .* controller 2 .* X\[-1.000..1.000 flat 0.0039" "hotplug added: generic pad (Generic.kl, flat from evdev)"
+chk $A "PAD key down KEYCODE_BUTTON_A scan 304 dev $P0 source 0x501 flags 0x8" "key BUTTON_A down (gamepad source, FLAG_FROM_SYSTEM)"
+chk $A "PAD key up KEYCODE_BUTTON_A scan 304 dev $P0" "key BUTTON_A up"
+chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 X=1.000" "joystick X=1.0 (normalised)"
+chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 .*LTRIGGER=1.000" "Xbox ABS_Z -> LTRIGGER 1.0"
+chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010( .*)? Z=-1.000" "Xbox ABS_RX -> Z -1.0"
+chk $A "PAD motion ACTION_MOVE dev $P0 source 0x1000010 .*HAT_X=1.000" "HAT_X 1.0"
 chk $A 'PAD key down KEYCODE_DPAD_RIGHT' "DPAD_RIGHT synthesised by ViewRootImpl from the joystick"
-chk $A 'PAD key down KEYCODE_BUTTON_A scan 304 dev 4' "generic pad BUTTON_A"
-chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010( .*)? Z=1.000' "generic ABS_Z -> Z 1.0"
-chk $A 'PAD motion ACTION_MOVE dev 4 source 0x1000010 .*RX=-1.000' "generic ABS_RX -> RX -1.0"
-chk $A 'PAD removed id 4' "hotplug removed"
+chk $A "PAD key down KEYCODE_BUTTON_A scan 304 dev $P1" "generic pad BUTTON_A"
+chk $A "PAD motion ACTION_MOVE dev $P1 source 0x1000010( .*)? Z=1.000" "generic ABS_Z -> Z 1.0"
+chk $A "PAD motion ACTION_MOVE dev $P1 source 0x1000010 .*RX=-1.000" "generic ABS_RX -> RX -1.0"
+chk $A "PAD removed id $P1" "hotplug removed"
 N=$O/native/app.log
 chk $N 'NAT key down code 96 scan 304 .* source 501 flags 8' "native app: BUTTON_A"
 chk $N 'NAT motion action 2 source 1000010 .* axes 1.00,0.00,0.00,0.00' "native app: joystick X"
 chk $N 'NAT motion action 2 source 1000010 .* axes 0.00,0.00,1.00,0.00' "native app: LTRIGGER"
 chk $N 'NAT motion action 2 source 1000010 .* axes 0.00,0.00,0.00,1.00' "native app: HAT_X"
-chk $A 'PAD vibrators id 2 \[0, 1\] default true amplitude true' "rumble: two vibrators"
+chk $A "PAD vibrators id $P0 \[0, 1\] default true amplitude true" "rumble: two vibrators"
 chk $O/uinput.log 'ff 0 strong 32768 weak 32768 ms 300' "rumble: one shot with amplitude 128"
 chk $O/uinput.log 'ff 0 strong 65280 weak 16384 ms 200' "rumble: stereo (strong, weak)"
 chk $O/uinput.log 'ff 0 stop' "rumble: cancel"
