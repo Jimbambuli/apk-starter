@@ -118,6 +118,9 @@
     <string name="widget_none">Geen app biedt widgets aan.</string>
     <string name="widget_bind_q">%1$s toestaan widgets te maken en hun gegevens te openen?</string>
     <string name="widget_bind_create">Maken</string>
+    <string name="pin_shortcut_q">«%1$s» van %2$s aan het menu toevoegen?</string>
+    <string name="pin_widget_q">Widget «%1$s» van %2$s toevoegen?</string>
+    <string name="pin_add">Toevoegen</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Service voor automatisch invullen"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Geen"</string>

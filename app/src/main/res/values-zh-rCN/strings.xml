@@ -118,6 +118,9 @@
     <string name="widget_none">没有应用提供微件。</string>
     <string name="widget_bind_q">要允许%1$s创建微件并访问其数据吗？</string>
     <string name="widget_bind_create">创建</string>
+    <string name="pin_shortcut_q">将 %2$s 的“%1$s”添加到菜单?</string>
+    <string name="pin_widget_q">添加 %2$s 的微件“%1$s”?</string>
+    <string name="pin_add">添加</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"自动填充服务"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"无"</string>

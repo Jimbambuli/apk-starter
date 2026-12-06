@@ -118,6 +118,9 @@
     <string name="widget_none">Żadna aplikacja nie oferuje widżetów.</string>
     <string name="widget_bind_q">Zezwolić aplikacji %1$s na tworzenie widżetów i dostęp do ich danych?</string>
     <string name="widget_bind_create">Utwórz</string>
+    <string name="pin_shortcut_q">Dodać «%1$s» z aplikacji %2$s do menu?</string>
+    <string name="pin_widget_q">Dodać widżet «%1$s» z aplikacji %2$s?</string>
+    <string name="pin_add">Dodaj</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Usługa autouzupełniania"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Brak"</string>
