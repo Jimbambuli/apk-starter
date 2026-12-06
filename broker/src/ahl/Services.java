@@ -355,7 +355,30 @@ final class Services {
         public int getRemainingCallCount(String pkg, int u) { return 10; }
         public long getRateLimitResetTime(String pkg, int u) { return System.currentTimeMillis() + 24L * 3600 * 1000; }
         public int getIconMaxDimensions(String pkg, int u) { return 96 * 320 / 160; }   // 96 dp at the broker's 320 dpi
-        public void reportShortcutUsed(String pkg, String id, int u) {}
+        /** ShortcutService.reportShortcutUsed: the caller's own package and an id; the usage goes to UsageStats there, which
+         *  keeps no shortcut usage here */
+        public void reportShortcutUsed(String pkg, String id, int u) { of(pkg); java.util.Objects.requireNonNull(id, "shortcutId"); }
+        /** ShortcutService.disableShortcuts: a dynamic shortcut that is not pinned (none is pinned here) is removed */
+        public void disableShortcuts(String pkg, java.util.List<String> ids, CharSequence msg, int msgResId, int u) {
+            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
+            java.util.Objects.requireNonNull(ids, "shortcutIds must be provided");
+            synchronized (this) { for (String id : ids) m.remove(com.android.internal.util.Preconditions.checkStringNotEmpty(id)); }
+        }
+        /** ShortcutService.enableShortcuts: only a disabled pinned shortcut changes; dynamic ones are enabled, none is pinned */
+        public void enableShortcuts(String pkg, java.util.List<String> ids, int u) {
+            of(pkg);
+            java.util.Objects.requireNonNull(ids, "shortcutIds must be provided");
+            for (String id : ids) com.android.internal.util.Preconditions.checkStringNotEmpty(id);
+        }
+        /** ShortcutService.createShortcutResultIntent: the request goes to the default launcher (ShortcutRequestPinProcessor);
+         *  there is none (no HOME role holder, the desktop starts the apps), so null as there */
+        public android.content.Intent createShortcutResultIntent(String pkg, android.content.pm.ShortcutInfo si, int u) {
+            java.util.Objects.requireNonNull(si);
+            com.android.internal.util.Preconditions.checkArgument(si.isEnabled(), "Shortcut must be enabled");
+            of(pkg);
+            if (!pkg.equals(si.getPackage())) throw new SecurityException("Shortcut package name mismatch");
+            return null;
+        }
     }
 
     /** NotificationManagerService without a notification shade: channels and groups per package (memory only), posted
@@ -772,7 +795,91 @@ final class Services {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        public boolean hasDeviceOwner() { return false; }
+        /** DPMS.hasDeviceOwner: MANAGE_USERS or MANAGE_PROFILE_AND_DEVICE_OWNERS (DevicePolicyManager.isDeviceManaged is a
+         *  system API); there is no device owner. */
+        public boolean hasDeviceOwner() {
+            if (!holds(android.Manifest.permission.MANAGE_USERS) && !holds(android.Manifest.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS))
+                throw new SecurityException("Calling identity is not authorized");
+            return false;
+        }
+        private static boolean holds(String p) { return Broker.context.checkCallingOrSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+        /** The caller's own package (DPMS.getCallerIdentity(packageName)): the package must be the calling uid's. */
+        private static void ownPackage(String pkg) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (pkg != null && (k == null || !k.name.equals(pkg))) throw new SecurityException("Caller with uid " + Binder.getCallingUid() + " is not " + pkg);
+        }
+        // DevicePolicyManagerService without FEATURE_DEVICE_ADMIN (mHasFeature false, isDeviceAdminFeatureDisabled): the
+        // methods that begin with that check answer with its default; no admin can be active, no owner set.
+        public CharSequence getDeviceOwnerOrganizationName() { return null; }
+        public CharSequence getOrganizationNameForUser(int userHandle) { return null; }
+        public int getKeyguardDisabledFeatures(android.content.ComponentName who, int userHandle, boolean parent) { return 0; }
+        public android.content.ComponentName getProfileOwnerOrDeviceOwnerSupervisionComponent(android.os.UserHandle user) { return null; }
+        public boolean isNetworkLoggingEnabled(android.content.ComponentName admin, String pkg) { return false; }
+        public boolean isOrganizationOwnedDeviceWithManagedProfile() { return false; }
+        public boolean getCameraDisabled(android.content.ComponentName who, String callerPackage, int userHandle, boolean parent) { return false; }
+        public java.util.List<android.content.ComponentName> getActiveAdmins(int userHandle) { return java.util.Collections.emptyList(); }
+        public android.content.ComponentName getProfileOwnerAsUser(int userHandle) { return null; }
+        public boolean bindDeviceAdminServiceAsUser(android.content.ComponentName admin, android.app.IApplicationThread caller, IBinder token,
+                android.content.Intent service, android.app.IServiceConnection connection, long flags, int targetUserId) { return false; }
+        public boolean isAdminActive(android.content.ComponentName admin, int userHandle) { return false; }
+        public long getMaximumTimeToLock(android.content.ComponentName who, int userHandle, boolean parent) { return 0; }
+        public void setMaximumTimeToLock(android.content.ComponentName who, String callerPackage, long timeMs, boolean parent) { }
+        public void removeActiveAdmin(android.content.ComponentName admin, int userHandle) { }
+        public int setStorageEncryption(android.content.ComponentName who, boolean encrypt) { return android.app.admin.DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED; }
+        public boolean startViewCalendarEventInManagedProfile(String pkg, long eventId, long start, long end, boolean allDay, int flags) { return false; }
+        /** DPMS.isProvisioningAllowed: the package must be the caller's; without the feature STATUS_DEVICE_ADMIN_NOT_SUPPORTED */
+        public boolean isProvisioningAllowed(String action, String pkg) {
+            java.util.Objects.requireNonNull(pkg);
+            String[] own = Broker.pm.getPackagesForUid(Binder.getCallingUid());
+            if (own == null || !java.util.Arrays.asList(own).contains(pkg)) throw new IllegalArgumentException("Caller uid doesn't match the one for the provided package.");
+            return false;
+        }
+        /** DPMS.getStorageEncryptionStatus: file based encryption (ro.crypto.type), ACTIVE for apps up to Android 6 */
+        public int getStorageEncryptionStatus(String callerPackage, int userHandle) {
+            if (userHandle < 0) throw new IllegalArgumentException("Invalid userId");
+            ownPackage(callerPackage);
+            if (!android.os.storage.StorageManager.isFileEncrypted()) return android.app.admin.DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED;
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            return k != null && k.p.applicationInfo.targetSdkVersion <= android.os.Build.VERSION_CODES.M
+                    ? android.app.admin.DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE : android.app.admin.DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER;
+        }
+        /** DPMS.isLockTaskPermitted: no policy-exempt app and no lock task policy set by an owner */
+        public boolean isLockTaskPermitted(String pkg) { return false; }
+        /** DPMS.getDelegatedScopes: an app asks for its own scopes (without an admin component); none delegated */
+        public java.util.List<String> getDelegatedScopes(android.content.ComponentName who, String delegatePkg) {
+            java.util.Objects.requireNonNull(delegatePkg, "Delegate package is null");
+            if (who != null) throw new SecurityException("Calling identity is not authorized");
+            ownPackage(delegatePkg);
+            return java.util.Collections.emptyList();
+        }
+        /** DPMS.getPasswordComplexity: REQUEST_PASSWORD_COMPLEXITY (no owner); no lock screen credential: NONE */
+        public int getPasswordComplexity(boolean parent) {
+            if (parent && Binder.getCallingUid() != android.os.Process.SYSTEM_UID)
+                throw new SecurityException("Only profile owner, device owner and system may call this method on parent.");
+            if (!parent && !holds(android.Manifest.permission.REQUEST_PASSWORD_COMPLEXITY))
+                throw new SecurityException("Must have " + android.Manifest.permission.REQUEST_PASSWORD_COMPLEXITY + " permission, or be a profile owner or device owner.");
+            return android.app.admin.DevicePolicyManager.PASSWORD_COMPLEXITY_NONE;
+        }
+        /** DPMS.installKeyPair/removeKeyPair: only an owner, its certificate delegate or the credential management app; none here */
+        public boolean installKeyPair(android.content.ComponentName who, String callerPackage, byte[] key, byte[] cert, byte[] chain, String alias,
+                boolean requestAccess, boolean isUserSelectable) { throw new SecurityException("Calling identity is not authorized"); }
+        public boolean removeKeyPair(android.content.ComponentName who, String callerPackage, String alias) { throw new SecurityException("Calling identity is not authorized"); }
+        /** DPMS.acknowledgeDeviceCompliant: only the profile owner of an organization-owned device */
+        public void acknowledgeDeviceCompliant() { throw new SecurityException("Calling identity is not authorized"); }
+        /** DPMS.clearDeviceOwner: there is no device owner */
+        public void clearDeviceOwner(String pkg) {
+            java.util.Objects.requireNonNull(pkg, "packageName is null");
+            throw new SecurityException("clearDeviceOwner can only be called by the device owner");
+        }
+        /** DPMS.isUninstallBlocked: the package manager's block, which only an owner sets (setUninstallBlocked): none */
+        public boolean isUninstallBlocked(String pkg) { return false; }
+        /** DPMS.lockNow without an admin: LOCK_DEVICE (policy USES_POLICY_FORCE_LOCK); a holder locks nothing here, there is
+         *  no Android keyguard (the desktop session has its own lock) */
+        public void lockNow(int flags, String callerPackage, boolean parent) {
+            if (!holds(android.Manifest.permission.LOCK_DEVICE))
+                throw new SecurityException("No active admin owned by uid " + Binder.getCallingUid() + " for policy #"
+                        + android.app.admin.DeviceAdminInfo.USES_POLICY_FORCE_LOCK + ", which doesn't have [" + android.Manifest.permission.LOCK_DEVICE + "]");
+        }
         /**
          * `dumpsys device_policy` (DevicePolicyManagerService.dump, the parts that tools parse, e.g. bedstead's
          * AdbDevicePolicyParser27): the immutable state, no owners (Owners prints nothing then), no admin services and the

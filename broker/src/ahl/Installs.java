@@ -590,6 +590,16 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         for (String d : new String[] {"data", "media", "obb"}) l.add(new File("/storage/emulated/0/Android/" + d + "/" + pkg));
         return l;
     }
+    /** installd deleteAppCacheFiles: what is in its cache and code_cache directories (credential and device protected)
+     *  and in its external cache directory; the directories stay */
+    void deleteCaches(Pm.Pkg k) {
+        File d = data(k.name);
+        for (File c : new File[] {new File(d, "ce/cache"), new File(d, "ce/code_cache"), new File(d, "de/cache"), new File(d, "de/code_cache"),
+                new File(external(k.name).get(0), "cache")}) {
+            File[] l = c.listFiles();
+            if (l != null) for (File f : l) delete(f);
+        }
+    }
     void deleteData(Pm.Pkg k) {
         delete(data(k.name));
         for (File f : external(k.name)) delete(f);

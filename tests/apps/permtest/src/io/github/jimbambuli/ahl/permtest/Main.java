@@ -10,7 +10,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Test app (public SDK only): runtime permissions through the system dialog, configuration changes, toasts.
+/** Test app (public SDK only): runtime permissions through the system dialog, configuration changes, toasts, the
+ *  package and policy calls of Api.
  *  Every result is a "PT ..." line on stderr. */
 public class Main extends Activity {
     static final String[] PERMS = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS"};
@@ -29,6 +30,7 @@ public class Main extends Activity {
         super.onCreate(b);
         log("Main create " + cfg(getResources().getConfiguration()) + (b != null ? " (restored)" : ""));
         log("check " + checks());
+        if (b == null) new Thread(() -> new Api(this).run()).start();
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         state = new TextView(this);
