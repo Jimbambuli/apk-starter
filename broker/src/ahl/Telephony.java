@@ -267,7 +267,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
         private String[] properties() {
             Modem.State s = modem.state;
-            return new String[] {"gsm.operator.alpha", s.operatorName(), "gsm.operator.numeric", s.operatorNumeric(), "gsm.operator.isroaming", String.valueOf(s.roaming()), "gsm.sim.operator.alpha", s.simName(),
+            return new String[] {"gsm.operator.alpha", s.operatorName(), "gsm.operator.numeric", s.operatorNumeric(), "gsm.operator.isroaming", String.valueOf(s.roaming()), "gsm.sim.operator.alpha", simName(s),
                     "gsm.sim.operator.numeric", s.simOperator(), "gsm.sim.operator.iso-country", Modem.State.country(s.simOperator()), "gsm.version.baseband", s.baseband(), "gsm.current.phone-type", String.valueOf(s.phoneType())};
         }
         void died(int pid) {
@@ -286,7 +286,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     try { d.writeInterfaceToken("android.os.IBinder"); d.writeStringArray(properties()); ((IBinder) x[1]).transact(PROPERTIES, d, null, IBinder.FLAG_ONEWAY); } catch (RemoteException e) { /* gone */ } finally { d.recycle(); }
                 }
             }
-            String now = s.subscription() + s.iccId() + s.simName();
+            SubscriptionInfo i = configured(s.info(false, false));
+            String now = s.subscription() + s.iccId() + (i == null ? "" : i.getCarrierName() + " " + i.getServiceCapabilities());
             if (!now.equals(sub)) {
                 sub = now;
                 for (Object[] x : subs.values()) try { ((IOnSubscriptionsChangedListener) x[1]).onSubscriptionsChanged(); } catch (RemoteException e) { /* gone */ }
@@ -1068,7 +1069,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         private int sub() { return st().subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID; }
-        private SubscriptionInfo info(String pkg, String what) { return allowed(pkg, what, PRIVILEGED, READ) ? st().info(mayNumber(pkg), granted(PRIVILEGED)) : null; }
+        private SubscriptionInfo info(String pkg, String what) { return allowed(pkg, what, PRIVILEGED, READ) ? configured(st().info(mayNumber(pkg), granted(PRIVILEGED))) : null; }
         private List<SubscriptionInfo> list(String pkg, String what) { SubscriptionInfo i = info(pkg, what); return i == null ? new ArrayList<>() : new ArrayList<>(List.of(i)); }
         public List<SubscriptionInfo> getActiveSubscriptionInfoList(String pkg, String feature, boolean all) { Broker.who("isub.getActiveSubscriptionInfoList"); return list(pkg, "getActiveSubscriptionInfoList"); }
         public List<SubscriptionInfo> getAllSubInfoList(String pkg, String feature) { return list(pkg, "getAllSubInfoList"); }
@@ -1194,6 +1195,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Invalid phoneId -1 for subId " + sub);
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "overrideConfig");
             carrierConfigs.override(overrides);
+            Modem.post(registry::changed);   // the name and the services of the subscription follow the configuration
         }
         public String getDefaultCarrierServicePackageName() {
             if (!granted(PRIVILEGED)) throw denied("getDefaultCarrierServicePackageName", PRIVILEGED);
@@ -1482,6 +1484,32 @@ final class Telephony implements Broker.Died, Modem.Observer {
     }
     private static AppSmsManager appSms;
     private static synchronized AppSmsManager appSms() { if (appSms == null) appSms = new AppSmsManager(Broker.context); return appSms; }
+    /** UiccProfile.handleCarrierNameOverride: the carrier config's name over the SIM's when it says so
+     *  (KEY_CARRIER_NAME_OVERRIDE_BOOL) or the SIM has none. */
+    String simName(Modem.State s) {
+        PersistableBundle c = carrierConfigs.config(true);
+        String cc = c.getString(CarrierConfigManager.KEY_CARRIER_NAME_STRING), spn = s.simName();
+        boolean override = c.getBoolean(CarrierConfigManager.KEY_CARRIER_NAME_OVERRIDE_BOOL) || spn.isEmpty();
+        return override && cc != null && !cc.isEmpty() ? cc : spn;
+    }
+    /** SubscriptionManagerService.updateSubscriptionByCarrierConfig: the carrier name (as above) and the cellular service
+     *  capabilities of KEY_CELLULAR_SERVICE_CAPABILITIES_INT_ARRAY (all of them if one is not valid). */
+    SubscriptionInfo configured(SubscriptionInfo i) {
+        if (i == null) return null;
+        PersistableBundle c = carrierConfigs.config(true);
+        int[] services = c.getIntArray(CarrierConfigManager.KEY_CELLULAR_SERVICE_CAPABILITIES_INT_ARRAY);
+        int bits = 0;
+        boolean valid = services != null;
+        if (valid) for (int x : services) {
+            if (x < SubscriptionManager.SERVICE_CAPABILITY_VOICE || x > SubscriptionManager.SERVICE_CAPABILITY_MAX) { valid = false; break; }
+            bits |= SubscriptionManager.serviceCapabilityToBitmask(x);
+        }
+        if (!valid) bits = SubscriptionManager.getAllServiceCapabilityBitmasks();
+        String name = simName(modem.state);
+        SubscriptionInfo.Builder b = new SubscriptionInfo.Builder(i).setServiceCapabilities(SubscriptionManager.getServiceCapabilitiesSet(bits));
+        if (!name.isEmpty()) b.setCarrierName(name);
+        return b.build();
+    }
     /** The SIM's carrier configuration, or null without the phone process. */
     static PersistableBundle carrierConfig() {
         Telephony t;
