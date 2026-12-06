@@ -25,17 +25,22 @@ import java.util.concurrent.TimeUnit;
 /**
  * CarrierConfigLoader for the one slot: the configuration of the SIM (or of no SIM) from the default carrier config app
  * (com.android.carrierconfig, its CarrierService), asked when the SIM changes and merged over the platform defaults.
- * When an answer is in, ACTION_CARRIER_CONFIG_CHANGED goes out and the carrier config change listeners hear it. No
- * carrier app (carrier privileges come from the UICC access rules, which ModemManager does not give) and no overrides.
+ * When an answer is in, ACTION_CARRIER_CONFIG_CHANGED goes out and the carrier config change listeners hear it.
+ * Overrides (overrideConfig) are kept while the broker runs. No carrier app (carrier privileges come from the UICC
+ * access rules, which ModemManager does not give).
  */
 final class CarrierConfigs {
     static final String DEFAULT_APP = "com.android.carrierconfig";
     private static final long BIND_TIMEOUT_S = 30;   // CarrierConfigLoader.BIND_TIMEOUT_MILLIS
 
+    private final CarrierPrivileges privileges;
+    CarrierConfigs(CarrierPrivileges privileges) { this.privileges = privileges; }
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<IBinder, ICarrierConfigChangeListener> listeners = new ConcurrentHashMap<>();
     private String key;                    // the identity the configuration was asked for ("" for no SIM)
     private PersistableBundle fromApp;     // its answer; null while asking or without the app
+    private PersistableBundle overrides;   // overrideConfig (CTS, carrier tests): over everything, for the SIM's slot
+    private CarrierIds.Carrier carrier = CarrierIds.UNKNOWN;
 
     /** getConfigForSubIdWithFeature: the defaults, the default app's configuration, KEY_CARRIER_CONFIG_APPLIED_BOOL. */
     synchronized PersistableBundle config(boolean sim) {
@@ -43,6 +48,7 @@ final class CarrierConfigs {
         boolean simLoaded = key != null && !key.isEmpty();   // the answer is the SIM's, else the one for no SIM
         PersistableBundle a = sim == simLoaded ? fromApp : null;
         if (a != null) r.putAll(a);
+        if (sim && overrides != null) r.putAll(overrides);
         if (sim) r.putBoolean(CarrierConfigManager.KEY_CARRIER_CONFIG_APPLIED_BOOL, a != null);
         return r;
     }
@@ -60,7 +66,7 @@ final class CarrierConfigs {
         String k = id == null ? "" : id.toString() + "/" + s.imsi();
         synchronized (this) {
             if (k.equals(key)) return;
-            key = k; fromApp = null;
+            key = k; fromApp = null; carrier = c;
         }
         final CarrierIdentifier ask = id;
         loader.execute(() -> load(k, ask, c));
@@ -112,15 +118,29 @@ final class CarrierConfigs {
             SubscriptionManager.putPhoneIdAndSubIdExtra(i, Modem.SLOT, Modem.SUB);
             i.putExtra(TelephonyManager.EXTRA_CARRIER_ID, c.id);
         }
+        privileges.config(sim ? config(true) : null);   // its certificate rules: carrier privileges
         i.putExtra(CarrierConfigManager.EXTRA_SLOT_INDEX, Modem.SLOT);
         i.putExtra(CarrierConfigManager.EXTRA_REBROADCAST_ON_UNLOCK, false);
-        for (ICarrierConfigChangeListener l : listeners.values()) {
-            try { l.onCarrierConfigChanged(Modem.SLOT, sub, sim ? c.id : TelephonyManager.UNKNOWN_CARRIER_ID, sim ? c.specificId : TelephonyManager.UNKNOWN_CARRIER_ID); }
-            catch (RemoteException e) { listeners.values().remove(l); }
-        }
+        tell(sub, sim ? c.id : TelephonyManager.UNKNOWN_CARRIER_ID, sim ? c.specificId : TelephonyManager.UNKNOWN_CARRIER_ID);
         BroadcastQueue.system(i, false, Integer.MAX_VALUE);
     }
 
+    /** overrideConfig: null clears the overrides, else they are added to the ones there; then the change is told */
+    void override(PersistableBundle o) {
+        CarrierIds.Carrier c;
+        synchronized (this) {
+            if (o == null) overrides = new PersistableBundle(); else if (overrides == null) overrides = o; else overrides.putAll(o);
+            c = carrier;
+        }
+        changed(true, c);
+    }
+    /** TelephonyRegistry.notifyCarrierConfigChanged: the listeners only */
+    void tell(int sub, int carrierId, int specificCarrierId) {
+        for (ICarrierConfigChangeListener l : listeners.values()) {
+            try { l.onCarrierConfigChanged(Modem.SLOT, sub, carrierId, specificCarrierId); }
+            catch (RemoteException e) { listeners.values().remove(l); }
+        }
+    }
     void addListener(ICarrierConfigChangeListener l) { listeners.put(l.asBinder(), l); }
     void removeListener(ICarrierConfigChangeListener l) { listeners.remove(l.asBinder()); }
 }

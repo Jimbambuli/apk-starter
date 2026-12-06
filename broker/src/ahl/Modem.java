@@ -231,6 +231,8 @@ final class Modem {
             return new EmergencyNumber(n, country, "", EmergencyNumber.EMERGENCY_SERVICE_CATEGORY_UNSPECIFIED, new ArrayList<>(), source, EmergencyNumber.EMERGENCY_CALL_ROUTING_UNKNOWN);
         }
         private int registration() { return n(GPP, "RegistrationState", 0); }
+        /** a modem that has not failed (the radio is available) */
+        boolean available() { return path != null && modem() != -1; }
         boolean radioOff() { int s = modem(); return path == null || s == -1 || s >= 2 && s <= 5; }   // FAILED, LOCKED, DISABLED, DISABLING, ENABLING
         /** HOME, ROAMING, their SMS-only and CSFB variants */
         boolean registered() { return !radioOff() && List.of(1, 5, 6, 7, 9, 10).contains(registration()); }
