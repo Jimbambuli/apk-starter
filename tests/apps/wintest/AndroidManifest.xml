@@ -23,6 +23,15 @@
         <activity android:name="io.github.jimbambuli.ahl.win.UpSub" />
         <activity android:name="io.github.jimbambuli.ahl.win.Root" />
         <activity android:name="io.github.jimbambuli.ahl.win.RootB" />
+        <!-- app widgets (W3): this app is a widget host (WidgetHost) and the provider of the widget it hosts -->
+        <activity android:name="io.github.jimbambuli.ahl.win.WidgetHost" />
+        <activity android:name="io.github.jimbambuli.ahl.win.WidgetConfig" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <receiver android:name="io.github.jimbambuli.ahl.win.WidgetProvider" android:exported="true">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
     </application>
     <instrumentation android:name="io.github.jimbambuli.ahl.win.Nodes" android:targetPackage="io.github.jimbambuli.ahl.win" />
 </manifest>

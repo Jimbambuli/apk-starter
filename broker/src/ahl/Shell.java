@@ -56,6 +56,31 @@ final class Shell {
         return 1;
     }
 
+    /** frameworks/base/cmds/appwidget: grantbind|revokebind --package PACKAGE [--user USER_ID|current] (setBindAppWidgetPermission) */
+    static int appWidget(String[] a) throws android.os.RemoteException {
+        String op = a.length > 1 ? a[1] : null, pkg = null;
+        int user = android.os.UserHandle.USER_SYSTEM;
+        try {
+            if (!"grantbind".equals(op) && !"revokebind".equals(op)) throw new IllegalArgumentException("Unsupported operation: " + op);
+            for (int i = 2; i < a.length; i++) {
+                String v = i + 1 < a.length && !a[i + 1].isEmpty() && !a[i + 1].startsWith("--") ? a[i + 1] : null;
+                if (!a[i].equals("--package") && !a[i].equals("--user")) throw new IllegalArgumentException("Unsupported argument: " + a[i]);
+                if (v == null) throw new IllegalArgumentException("No value for argument: " + a[i]);
+                if (a[i].equals("--package")) pkg = v;
+                else user = v.equals("current") ? android.os.UserHandle.USER_CURRENT : Integer.parseInt(v);
+                i++;
+            }
+            if (pkg == null) throw new IllegalArgumentException("Package name not specified. Did you specify --package argument?");
+        } catch (IllegalArgumentException e) {
+            log("usage: appwidget grantbind|revokebind --package <PACKAGE> [--user <USER_ID> | current]");
+            log("[ERROR] " + e.getMessage());
+            return 0;   // as the command, which prints its usage and ends normally
+        }
+        com.android.internal.appwidget.IAppWidgetService.Stub.asInterface(D.brokerSm.checkService("appwidget"))
+                .setBindAppWidgetPermission(pkg, user, op.equals("grantbind"));
+        return 0;
+    }
+
     static Context ctx;
     static int run(Context c, String[] a) throws Exception {
         ctx = c;
@@ -199,6 +224,7 @@ final class Shell {
                 done.await(60, TimeUnit.SECONDS);
                 return res[0];
             }
+            case "appwidget": return appWidget(a);
             case "input": return input(android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input")), a);
             default:
                 log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
