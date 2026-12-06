@@ -387,11 +387,11 @@ final class Instrument {
         }
         private static void close(android.os.ParcelFileDescriptor... l) { for (android.os.ParcelFileDescriptor p : l) if (p != null) try { p.close(); } catch (IOException e) { } }
 
-        /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync), toolbox getprop and AOSP's `content`
+        /** The shell's file programs CTS uses on the shared storage (toybox mkdir, dd, sync), toolbox getprop, AOSP's `appwidget` and `content`
          *  command (frameworks/base/cmds/content: delete, update, insert, query with --uri, --where, --bind NAME:TYPE:VALUE,
          *  --projection A:B, --sort),
          *  run as the shell (uid 2000) in its sandbox, which has the shared storage as on Android. */
-        static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content", "getprop");
+        static final java.util.Set<String> FILE_PROGRAMS = java.util.Set.of("mkdir", "dd", "sync", "content", "getprop", "appwidget");
         static void program(String prog, java.util.List<String> a, java.io.InputStream in, java.io.PrintStream out) throws Exception {
             switch (prog) {
                 case "sync": return;   // writes are on the disk's page cache already, as after fsync for the next reader
@@ -416,6 +416,11 @@ final class Instrument {
                          java.io.OutputStream o = dst != null ? new java.io.FileOutputStream(dst) : out) {
                         i.transferTo(o);
                     }
+                    return;
+                }
+                case "appwidget": {   // frameworks/base/cmds/appwidget (CTS: grantbind for its test package)
+                    a.add(0, prog);
+                    Shell.appWidget(a.toArray(new String[0]), out);
                     return;
                 }
                 case "content": {

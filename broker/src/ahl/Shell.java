@@ -57,7 +57,7 @@ final class Shell {
     }
 
     /** frameworks/base/cmds/appwidget: grantbind|revokebind --package PACKAGE [--user USER_ID|current] (setBindAppWidgetPermission) */
-    static int appWidget(String[] a) throws android.os.RemoteException {
+    static int appWidget(String[] a, java.io.PrintStream out) throws android.os.RemoteException {
         String op = a.length > 1 ? a[1] : null, pkg = null;
         int user = android.os.UserHandle.USER_SYSTEM;
         try {
@@ -72,8 +72,8 @@ final class Shell {
             }
             if (pkg == null) throw new IllegalArgumentException("Package name not specified. Did you specify --package argument?");
         } catch (IllegalArgumentException e) {
-            log("usage: appwidget grantbind|revokebind --package <PACKAGE> [--user <USER_ID> | current]");
-            log("[ERROR] " + e.getMessage());
+            out.println("usage: appwidget grantbind|revokebind --package <PACKAGE> [--user <USER_ID> | current]");
+            out.println("[ERROR] " + e.getMessage());
             return 0;   // as the command, which prints its usage and ends normally
         }
         com.android.internal.appwidget.IAppWidgetService.Stub.asInterface(D.brokerSm.checkService("appwidget"))
@@ -224,7 +224,7 @@ final class Shell {
                 done.await(60, TimeUnit.SECONDS);
                 return res[0];
             }
-            case "appwidget": return appWidget(a);
+            case "appwidget": return appWidget(a, System.out);
             case "input": return input(android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input")), a);
             default:
                 log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");
