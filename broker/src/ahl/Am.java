@@ -108,9 +108,9 @@ final class Am {
      *  (Services.Compat), and for every app text toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM), which
      *  need SystemUI, which the desktop does not have: apps show their toasts themselves (Toast.TN,
      *  ITransientNotification) in their own window, as before Android 11. */
-    static long[] disabledCompatChanges(int targetSdk) {
+    static long[] disabledCompatChanges(String pkg, int targetSdk) {
         return java.util.stream.LongStream.concat(java.util.stream.LongStream.of(147798919L),
-                java.util.Arrays.stream(Services.Compat.disabled(targetSdk))).distinct().sorted().toArray();
+                java.util.Arrays.stream(Services.Compat.disabled(pkg, targetSdk))).distinct().sorted().toArray();
     }
 
     /** As ActivityManagerService at start: ApplicationSharedMemory with the system features cache, read-only fd for apps. */
@@ -527,7 +527,7 @@ final class Am {
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
                         0, false, false, false, false, cfg, com.android.server.wm.AhlPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
-                        Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
+                        Build.UNKNOWN, null, null, disabledCompatChanges(app.packageName, app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();

@@ -1699,7 +1699,8 @@ final class Services {
     /**
      * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges), and the changes off for an app
      * (bindApplication, Am): the build's compat changes (system/etc/compatconfig) as CompatChange.isEnabled decides
-     * them without overrides: off when disabled by default or gated by a target SDK above the app's.
+     * them: a package's override (`am compat`, setOverrides) first, else off when disabled by default or gated by a
+     * target SDK above the app's. Overrides are kept for the broker's lifetime (not in compat overrides XML).
      */
     static final class Compat extends com.android.internal.compat.IPlatformCompat.Stub {
         /** id -> the target SDK from which it is on (enableSinceTargetSdk; enableAfterTargetSdk + 1), MAX_VALUE: disabled */
@@ -1714,6 +1715,7 @@ final class Services {
                     if (e != org.xmlpull.v1.XmlPullParser.START_TAG || !"compat-change".equals(x.getName())) continue;
                     String since = x.getAttributeValue(null, "enableSinceTargetSdk"), after = x.getAttributeValue(null, "enableAfterTargetSdk");
                     long id = Long.parseLong(x.getAttributeValue(null, "id"));
+                    if (x.getAttributeValue(null, "name") != null) NAMES.put(x.getAttributeValue(null, "name"), id);
                     if ("true".equals(x.getAttributeValue(null, "disabled"))) m.put(id, Integer.MAX_VALUE);
                     else if (since != null) m.put(id, Integer.parseInt(since));
                     else if (after != null) m.put(id, Integer.parseInt(after) + 1);
@@ -1721,9 +1723,51 @@ final class Services {
             } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) { throw new RuntimeException(e); }
             return gated = m;
         }
-        /** the changes off for an app with this target SDK (CompatConfig.getDisabledChanges) */
-        static long[] disabled(int targetSdk) {
-            return gated().keySet().stream().filter(id -> !enabled(id, targetSdk)).mapToLong(Long::longValue).sorted().toArray();
+        private static final java.util.Map<String, Long> NAMES = new java.util.HashMap<>();   // CompatConfig.lookupChangeId
+        /** per package: change id -> on (CompatChange's package overrides) */
+        private static final java.util.Map<String, java.util.Map<Long, Boolean>> OVERRIDES = new java.util.concurrent.ConcurrentHashMap<>();
+        /** the changes off for package pkg with this target SDK (CompatConfig.getDisabledChanges) */
+        static long[] disabled(String pkg, int targetSdk) {
+            java.util.Set<Long> ids = new java.util.HashSet<>(gated().keySet());
+            ids.addAll(OVERRIDES.getOrDefault(pkg, java.util.Map.of()).keySet());
+            return ids.stream().filter(id -> !enabled(id, pkg, targetSdk)).mapToLong(Long::longValue).sorted().toArray();
+        }
+        static boolean enabled(long id, String pkg, int targetSdk) {
+            Boolean o = pkg == null ? null : OVERRIDES.getOrDefault(pkg, java.util.Map.of()).get(id);
+            return o != null ? o : enabled(id, targetSdk);
+        }
+        /** ActivityManagerShellCommand.runCompat: enable|disable|reset [--no-kill] CHANGE PACKAGE, reset-all [--no-kill]
+         *  PACKAGE; the package's processes end unless --no-kill (setOverrides / setOverridesForTest) */
+        static int shell(android.os.ShellCommand sh, java.io.PrintWriter pw) {
+            if (Am.checkComponentPermission(android.Manifest.permission.OVERRIDE_COMPAT_CHANGE_CONFIG, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) { pw.println("Cannot override compat change config, requires OVERRIDE_COMPAT_CHANGE_CONFIG"); return -1; }
+            String toggle = sh.getNextArgRequired();
+            boolean kill = !"--no-kill".equals(sh.getNextOption());
+            long id = -1;
+            if (!toggle.equals("reset-all")) {
+                if (toggle.endsWith("-all")) { pw.println("Invalid toggle value: '" + toggle + "'."); return -1; }   // by target SDK: not here
+                String c = sh.getNextArgRequired();
+                try { id = Long.parseLong(c); } catch (NumberFormatException e) { gated(); id = NAMES.getOrDefault(c, -1L); }
+                if (id == -1) { pw.println("Unknown or invalid change: '" + c + "'."); return -1; }
+            }
+            String pkg = sh.getNextArgRequired();
+            if (id != -1 && !gated().containsKey(id)) pw.println("Warning! Change " + id + " is not known yet. Enabling/disabling it could have no effect.");
+            switch (toggle) {
+                case "enable": case "disable":
+                    OVERRIDES.computeIfAbsent(pkg, x -> new java.util.concurrent.ConcurrentHashMap<>()).put(id, toggle.equals("enable"));
+                    pw.println((toggle.equals("enable") ? "Enabled" : "Disabled") + " change " + id + " for " + pkg + ".");
+                    break;
+                case "reset": {
+                    java.util.Map<Long, Boolean> m = OVERRIDES.get(pkg);
+                    if (m != null && m.remove(id) != null) pw.println("Reset change " + id + " for " + pkg + " to default value.");
+                    else { pw.println("No override exists for changeId " + id + "."); return 0; }
+                    break;
+                }
+                case "reset-all": OVERRIDES.remove(pkg); pw.println("Reset all changes for " + pkg + " to default value."); break;
+                default: pw.println("Invalid toggle value: '" + toggle + "'."); return -1;
+            }
+            if (kill) { long t = Binder.clearCallingIdentity(); try { Am.forceStop(pkg, "compat change"); } finally { Binder.restoreCallingIdentity(t); } }
+            return 0;
         }
         Compat() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -1740,16 +1784,16 @@ final class Services {
         @Override public boolean isChangeEnabledByUid(long id, int uid) {
             enforce();
             Pm.Pkg k = Broker.pm.forUid(uid);
-            return k == null || enabled(id, k.p.applicationInfo.targetSdkVersion);
+            return k == null || enabled(id, k.name, k.p.applicationInfo.targetSdkVersion);
         }
-        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
+        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.packageName, ai.targetSdkVersion); }
         /** PlatformCompat.isChangeEnabledByPackageName: the installed package's target SDK; for an unknown package
          *  CompatConfig.willChangeBeEnabled (on unless disabled by default; no overrides here). */
         @Override public boolean isChangeEnabledByPackageName(long id, String pkg, int userId) {
             enforce();
             Pm.Pkg k = Broker.pm.byName.get(pkg);
             if (k == null || k.p == null) { Integer since = gated().get(id); return since == null || since != Integer.MAX_VALUE; }   // CompatChange.defaultValue: not disabled
-            return enabled(id, k.p.applicationInfo.targetSdkVersion);
+            return enabled(id, pkg, k.p.applicationInfo.targetSdkVersion);
         }
         @Override public void reportChangeByUid(long id, int uid) { enforce(); }
         @Override public void reportChange(long id, android.content.pm.ApplicationInfo ai) { enforce(); }

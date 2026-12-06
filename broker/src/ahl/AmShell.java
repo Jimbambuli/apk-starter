@@ -45,7 +45,8 @@ final class AmShell extends ShellCmd {
                     return com.android.server.am.AhlAmMonitor.run(am, pw, getErrPrintWriter(), getRawInputStream(), o.toArray(new String[0]));
                 }
                 case "watch-uids": return watchUids(pw);
-                default: return unknown(cmd, "force-stop kill clear-bad-process wait-for-broadcast-barrier wait-for-broadcast-idle wait-for-broadcast-dispatch get-current-user start watch-uids");
+                case "compat": return Services.Compat.shell(this, pw);
+                default: return unknown(cmd, "force-stop kill clear-bad-process wait-for-broadcast-barrier wait-for-broadcast-idle wait-for-broadcast-dispatch get-current-user start watch-uids compat");
             }
         } catch (RuntimeException e) { throw e; } catch (Exception e) { pw.println("Remote exception: " + e); return -1; }
     }
