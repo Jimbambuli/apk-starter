@@ -29,7 +29,7 @@ public final class AppUi {
             A3.log(String.format("TIME first_frame window %d ms=%.0f process_age_ms=%.0f gpu=%b", w.id, (System.nanoTime() - A3.T0) / 1e6, A3.processAgeMsSafe(), Gpu.ON));
             A3.touch(A3.OUT, "ready");
         };
-        hooks();
+        if (out != null) hooks();   // only under a test: the thread polls ten times a second
         A3.log("app window layer ready (gpu=" + Gpu.ON + ")");
     }
 
