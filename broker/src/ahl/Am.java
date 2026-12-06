@@ -1284,6 +1284,7 @@ final class Am {
         }
         int n = 0;
         if (l != null) for (Process p : l) if (p.isAlive()) { p.destroyForcibly(); n++; }
+        ActiveServices.forceStopPackage(pkg);
         D.log("broker: force stop " + pkg + " (" + reason + "): " + n + " process(es) ended");
     }
 

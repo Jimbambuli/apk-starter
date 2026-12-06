@@ -285,10 +285,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** Adds or replaces a package (copy on write of both maps). */
     synchronized void publish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid, old);
         overlays(k);
         changed(k.name);
-        u.put(k.uid, k);
+        u.putIfAbsent(k.uid, k);   // a shared uid stays its first package's
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
     }
@@ -305,7 +305,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     synchronized void unpublish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        n.remove(k.name); u.remove(k.uid);
+        n.remove(k.name);
+        if (u.remove(k.uid, k)) for (Pkg o : n.values()) if (o.uid == k.uid) { u.put(o.uid, o); break; }   // another of its shared user
         changed(k.name);
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // its definitions are gone, and the grants of them
@@ -819,10 +820,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
-    /** As ActivityManagerService.generateApplicationProvidersLocked: the package's providers that run in process proc. */
+    /** As ActivityManagerService.generateApplicationProvidersLocked (queryContentProviders by process name and uid): the
+     *  providers that run in process proc of the package and of the other packages of its shared user. */
     java.util.List<android.content.pm.ProviderInfo> providersFor(Pkg k, String proc) {
         java.util.List<android.content.pm.ProviderInfo> l = new java.util.ArrayList<>();
-        for (PackageParser.Provider x : k.p.providers) {
+        java.util.List<PackageParser.Provider> all = new java.util.ArrayList<>(k.p.providers);
+        if (k.p.mSharedUserId != null) for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.p != null) all.addAll(o.p.providers);
+        for (PackageParser.Provider x : all) {
             if (!enabled(x)) continue;   // AMS generateApplicationProvidersLocked: enabled components only
             android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x,
                     (int) updateFlags(PackageManager.GET_SHARED_LIBRARY_FILES | PackageManager.GET_URI_PERMISSION_PATTERNS),
