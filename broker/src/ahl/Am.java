@@ -848,6 +848,12 @@ final class Am {
             return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
         }
         public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** AMS.addStartInfoTimestamp: an app's own timestamp for its start record (AppStartInfoTracker.addTimestampToStart),
+         *  for its own user only; none is kept */
+        public void addStartInfoTimestamp(int key, long timestampNs, int userId) {
+            if (userId == android.os.UserHandle.USER_ALL || userId == android.os.UserHandle.USER_CURRENT) throw new IllegalArgumentException("Unsupported userId");
+            Atm.ownUser(userId, "addStartInfoTimestamp");
+        }
         /** the first frame's times for the start record (AppStartInfoTracker.addTimestampToStart): none is kept */
         public void reportStartInfoViewTimestamps(long renderThreadDrawStartTimeNs, long framePresentedTimeNs) {}
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
