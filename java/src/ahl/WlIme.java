@@ -33,6 +33,10 @@ final class WlIme {
     /** A call of this process's InputMethodManager: to the broker's service; a focused editor also to the desktop's input
      *  method while no Android one is selected. */
     static Object call(java.lang.reflect.Method m, Object[] a) throws Throwable {
+        if (broker == null) {   // a process without a broker (run on its own): the desktop's input method alone, the other calls empty
+            if (m.getName().startsWith("startInputOrWindowGainedFocus")) startInput(a, true);
+            return A3.defaults(m.getReturnType());
+        }
         com.android.internal.view.IInputMethodManager s = com.android.internal.view.IInputMethodManager.Stub.asInterface(broker);
         Object r;
         try { r = m.invoke(s, a); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
