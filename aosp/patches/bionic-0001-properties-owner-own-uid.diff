@@ -1,0 +1,15 @@
+diff --git a/libc/system_properties/prop_area.cpp b/libc/system_properties/prop_area.cpp
+--- a/libc/system_properties/prop_area.cpp
++++ b/libc/system_properties/prop_area.cpp
+@@ -114,7 +114,10 @@ prop_area* prop_area::map_fd_ro(const int fd) {
+     return nullptr;
+   }
+ 
+-  if ((fd_stat.st_uid != 0) || (fd_stat.st_gid != 0) ||
++  // Root's, or (AHL: user namespaces with one uid, where the area's maker and its readers have the same uid and
++  // nobody is root) the process's own.
++  if ((fd_stat.st_uid != 0 && fd_stat.st_uid != getuid()) ||
++      (fd_stat.st_gid != 0 && fd_stat.st_gid != getgid()) ||
+       ((fd_stat.st_mode & (S_IWGRP | S_IWOTH)) != 0) ||
+       (fd_stat.st_size < static_cast<off_t>(sizeof(prop_area)))) {
+     return nullptr;
