@@ -100,7 +100,8 @@ final class CarrierPrivileges {
                 svcChanged = !Objects.equals(svc, service);
                 pkgs = p; uids = u; service = svc; serviceUid = svcUid;
             }
-            if (privChanged || svcChanged) D.log("broker: carrier privileges " + p + " carrier service " + svc);
+            if (privChanged || svcChanged || !config.isEmpty() || test != null)
+                D.log("broker: carrier privileges " + p + " carrier service " + svc + " (" + config.size() + " config rules" + (test != null ? ", " + test.size() + " test rules" : "") + ")");
             for (ICarrierPrivilegesCallback cb : callbacks.values()) {
                 try {
                     if (privChanged) cb.onCarrierPrivilegesChanged(new ArrayList<>(p), u.stream().mapToInt(Integer::intValue).toArray());
@@ -125,10 +126,11 @@ final class CarrierPrivileges {
     /** getCertsForPackage: the signers of the APK contents, else the signing history */
     private static List<byte[]> certs(String pkg) {
         List<byte[]> l = new ArrayList<>();
-        PackageInfo i = Broker.pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES, 0);
-        SigningInfo s = i == null ? null : i.signingInfo;
-        if (s == null) return l;
-        for (Signature x : s.hasMultipleSigners() ? s.getApkContentsSigners() : s.getSigningCertificateHistory()) l.add(x.toByteArray());
+        PackageInfo i = Broker.pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES, 0);
+        if (i == null) return l;
+        SigningInfo s = i.signingInfo;
+        Signature[] sigs = s != null ? (s.hasMultipleSigners() ? s.getApkContentsSigners() : s.getSigningCertificateHistory()) : i.signatures;
+        if (sigs != null) for (Signature x : sigs) l.add(x.toByteArray());
         return l;
     }
 

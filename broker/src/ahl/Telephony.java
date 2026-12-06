@@ -1112,7 +1112,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (a.isEmpty()) return a;
             for (String k : keys) java.util.Objects.requireNonNull(k, "Config key must be non-null");
             PersistableBundle b = new PersistableBundle();
-            for (String k : keys) { Object v = a.get(k); if (v != null) b.putObject(k, v); }
+            for (String k : keys) { Object v = a.get(k); if (v instanceof PersistableBundle) b.putPersistableBundle(k, (PersistableBundle) v); else if (v != null) b.putObject(k, v); }
             for (String k : new String[] {CarrierConfigManager.KEY_CARRIER_CONFIG_VERSION_STRING, CarrierConfigManager.KEY_CARRIER_CONFIG_APPLIED_BOOL}) b.putObject(k, a.get(k));
             return b;
         }
