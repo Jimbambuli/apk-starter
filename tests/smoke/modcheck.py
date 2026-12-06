@@ -29,6 +29,10 @@ ATSPI = 'accessibility' in made
 if ATSPI:
     SERVICES.add('accessibility'); LIBS.add('libahl_dbus'); NOLIBS = tuple(l for l in NOLIBS if l not in ('libgio', 'libahl_dbus'))
     THREADS |= {'dbus', 'dbus-signals', 'gdbus', 'gmain', 'pool-spawner'}
+# autofill: every app's AutofillManager adds itself as a client when its activity starts (AOSP's AutofillManagerService, which
+# runs on SystemServer's threads: its main looper, UiThread, FgThread, BackgroundThread, and its own)
+if 'autofill' in made:
+    SERVICES.add('autofill'); THREADS |= {'system_server', 'android.ui', 'android.fg', 'android.bg', 'AutofillManager'}
 bad += ['service ' + s for s in sorted(made - SERVICES)]
 libs = {os.path.basename(l.split()[-1]) for l in open('/proc/%d/maps' % vm) if '.so' in l}
 own = {l.split('.so')[0] for l in libs if l.startswith(('libahl', 'libprobe'))}
