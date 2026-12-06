@@ -49,9 +49,12 @@ final class Scheduling {
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** ... or isExemptFromExactAlarmPermissionNoLock: a core uid or a package of the system's power save allowlist
+         *  (SystemConfig allow-in-power-save, e.g. the calendar provider) */
         boolean exactAllowed(Pm.Pkg k) {
             return k != null && (k.granted.contains(android.Manifest.permission.USE_EXACT_ALARM)
-                    || k.p.requestedPermissions.contains(android.Manifest.permission.SCHEDULE_EXACT_ALARM));
+                    || k.p.requestedPermissions.contains(android.Manifest.permission.SCHEDULE_EXACT_ALARM)
+                    || android.os.UserHandle.isCore(k.uid) || com.android.server.SystemConfig.getInstance().getAllowInPowerSave().contains(k.name));
         }
         public void set(String pkg, int type, long when, long window, long interval, int flags, PendingIntent op,
                 android.app.IAlarmListener listener, String tag, android.os.WorkSource ws, AlarmManager.AlarmClockInfo clock) {

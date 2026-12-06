@@ -435,6 +435,43 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.ACCESS_MEDIA_LOCATION, android.Manifest.permission.READ_MEDIA_AUDIO,
             android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
             android.Manifest.permission.POST_NOTIFICATIONS));
+    /** DefaultPermissionGrantPolicy.STORAGE_PERMISSIONS */
+    static final List<String> DEFAULT_GRANTS_STORAGE = List.of(android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.ACCESS_MEDIA_LOCATION, android.Manifest.permission.READ_MEDIA_AUDIO,
+            android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
+    // DefaultPermissionGrantPolicy's groups and what grantDefaultSystemHandlerPermissions gives the contacts and calendar
+    // providers (system fixed, or granted: the user may revoke) and the system apps of CATEGORY_APP_CONTACTS/_CALENDAR
+    static final List<String> CONTACTS = List.of(android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS,
+            android.Manifest.permission.GET_ACCOUNTS);
+    static final List<String> CALENDAR = List.of(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR);
+    static final List<String> CALL_LOG = List.of(android.Manifest.permission.READ_CALL_LOG, android.Manifest.permission.WRITE_CALL_LOG);
+    static final List<String> PHONE = List.of(android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.READ_CALL_LOG, android.Manifest.permission.WRITE_CALL_LOG, android.Manifest.permission.ADD_VOICEMAIL,
+            android.Manifest.permission.USE_SIP, android.Manifest.permission.PROCESS_OUTGOING_CALLS, android.Manifest.permission.ANSWER_PHONE_CALLS);
+    @SafeVarargs static Set<String> union(List<String>... groups) {
+        Set<String> s = new HashSet<>(); for (List<String> g : groups) s.addAll(g); return s;
+    }
+    static final Map<String, Set<String>> SYSTEM_FIXED = Map.of(
+            "contacts-provider", union(CONTACTS, PHONE, CALL_LOG),
+            "calendar-provider", union(CALENDAR));
+    static final Map<String, Set<String>> SYSTEM_DEFAULT = Map.of(
+            "contacts-provider", union(DEFAULT_GRANTS_STORAGE),
+            "calendar-provider", union(CONTACTS, DEFAULT_GRANTS_STORAGE),
+            "contacts-app", union(CONTACTS, PHONE),
+            "calendar-app", union(CALENDAR, CONTACTS, List.of(android.Manifest.permission.POST_NOTIFICATIONS)));
+    /** Which of the default handlers above the package is: getDefaultProviderAuthorityPackage(ContactsContract/CalendarContract
+     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR); else "". */
+    static String defaultHandler(Pkg k) {
+        if (hostsAuthority(k, android.provider.ContactsContract.AUTHORITY)) return "contacts-provider";
+        if (hostsAuthority(k, android.provider.CalendarContract.AUTHORITY)) return "calendar-provider";
+        for (PackageParser.Activity a : k.p.activities)
+            for (PackageParser.ActivityIntentInfo f : a.intents) {
+                if (!f.hasAction(android.content.Intent.ACTION_MAIN)) continue;
+                if (f.hasCategory(android.content.Intent.CATEGORY_APP_CONTACTS)) return "contacts-app";
+                if (f.hasCategory(android.content.Intent.CATEGORY_APP_CALENDAR)) return "calendar-app";
+            }
+        return "";
+    }
     /** getDefaultProviderAuthorityPackage: the package has a provider of one of these authorities. */
     static boolean hostsAuthority(Pkg k, String... auths) {
         for (PackageParser.Provider p : k.p.providers)
@@ -461,6 +498,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
                 // DefaultPermissionGrantPolicy: the system packages of the "media" and "downloads" providers, system fixed
                 if (k.priv && DEFAULT_GRANTS.contains(perm) && hostsAuthority(k, "media", "downloads")) return true;
+                // ... of the contacts and calendar providers and the default contacts and calendar apps
+                if (k.priv) {
+                    if (SYSTEM_FIXED.getOrDefault(defaultHandler(k), Collections.emptySet()).contains(perm)) return true;
+                    if (SYSTEM_DEFAULT.getOrDefault(defaultHandler(k), Collections.emptySet()).contains(perm)) return !Boolean.FALSE.equals(runtime.get(perm));
+                }
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
                 // LineageOS for microG: microG Services is a privileged app holding INSTALL_LOCATION_PROVIDER, the system's network

@@ -120,7 +120,11 @@ final class RuntimePermissions {
         PermissionInfo i = pm.permissionInfo(perm, 0);
         if (i == null) throw new IllegalArgumentException("Unknown permission " + perm);
         // development permissions (PROTECTION_FLAG_DEVELOPMENT) the shell grants and revokes too, as install-time ones
-        if (!isRuntime(i) && (i.protectionLevel & PermissionInfo.PROTECTION_FLAG_DEVELOPMENT) == 0)
+        // ... and role permissions (PROTECTION_FLAG_ROLE) the permission controller grants to role holders
+        // (PermissionManagerServiceImpl.mayManageRolePermission: the caller is the PermissionController package)
+        boolean role = (i.protectionLevel & PermissionInfo.PROTECTION_FLAG_ROLE) != 0 && pm.byUid.get(Binder.getCallingUid()) != null
+                && "com.android.permissioncontroller".equals(pm.byUid.get(Binder.getCallingUid()).name);
+        if (!isRuntime(i) && (i.protectionLevel & PermissionInfo.PROTECTION_FLAG_DEVELOPMENT) == 0 && !role)
             throw new SecurityException("Permission " + perm + " requested by " + pkg + " is not a changeable permission type");
         if (!k.p.requestedPermissions.contains(perm)) throw new SecurityException("Package " + pkg + " has not requested permission " + perm);
         if (grant && !mayHold(k, perm)) throw new SecurityException(method + ": only microG may hold " + perm + ", not " + pkg);

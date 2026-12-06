@@ -487,6 +487,11 @@ final class Broker {
                 throw new SecurityException("userId can only be the calling user or a profile associated with this user");
             return getUserInfo(u).creationTime;
         }
+        /** UserManagerService.getUserStartRealtime/getUserUnlockRealtime of the caller's user: user 0 starts and unlocks
+         *  with the broker (the device's boot) */
+        static final long STARTED = android.os.SystemClock.elapsedRealtime();
+        public long getUserStartRealtime() { return UserHandle.getCallingUserId() == 0 ? STARTED : 0; }
+        public long getUserUnlockRealtime() { return UserHandle.getCallingUserId() == 0 ? STARTED : 0; }
         public int getMainDisplayIdAssignedToUser() { return android.view.Display.DEFAULT_DISPLAY; }   // UserVisibilityMediator: the main user's
         // badges: only profiles have them (UserTypeDetails.hasBadge), user 0 none: Resources.ID_NULL
         public int getUserBadgeResId(int u) { return android.content.res.Resources.ID_NULL; }
