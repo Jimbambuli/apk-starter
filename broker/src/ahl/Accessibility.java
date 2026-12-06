@@ -700,21 +700,61 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
 
     public int addAccessibilityInteractionConnection(IWindow window, IBinder leash, IAccessibilityInteractionConnection c, String pkg, int userId) {
         IBinder w = window.asBinder();
+        Conn n;
         synchronized (this) {
-            Conn n = new Conn(nextId++, Binder.getCallingUid(), w, leash, c, pkg);
-            try { w.linkToDeath(() -> { synchronized (this) { conns.remove(w); } Atspi.gone(n); }, 0); }
+            n = new Conn(nextId++, Binder.getCallingUid(), w, leash, c, pkg);
+            try { w.linkToDeath(() -> { synchronized (this) { conns.remove(w); } Atspi.gone(n); windowsChanged(); }, 0); }
             catch (RemoteException e) { return AccessibilityWindowInfo.UNDEFINED_WINDOW_ID; }
             conns.put(w, n);
             Atspi.window(n);
-            return n.id;
         }
+        windowsChanged();
+        return n.id;
     }
-    public synchronized void removeAccessibilityInteractionConnection(IWindow window) {
-        Conn n = conns.get(window.asBinder());
-        if (n != null && n.uid == Binder.getCallingUid()) { conns.remove(window.asBinder()); Atspi.gone(n); }
+    public void removeAccessibilityInteractionConnection(IWindow window) {
+        synchronized (this) {
+            Conn n = conns.get(window.asBinder());
+            if (n == null || n.uid != Binder.getCallingUid()) return;
+            conns.remove(window.asBinder()); Atspi.gone(n);
+        }
+        windowsChanged();
     }
-    public synchronized void setAccessibilityWindowAttributes(int displayId, int windowId, int userId, AccessibilityWindowAttributes a) {
-        for (Conn n : conns.values()) if (n.id == windowId && n.uid == Binder.getCallingUid()) n.title = a.getWindowTitle();
+    public void setAccessibilityWindowAttributes(int displayId, int windowId, int userId, AccessibilityWindowAttributes a) {
+        synchronized (this) { for (Conn n : conns.values()) if (n.id == windowId && n.uid == Binder.getCallingUid()) n.title = a.getWindowTitle(); }
+        windowsChanged();
+    }
+
+    /** The desktop's keyboard focus moved to another app (WlFocus): the active window changes. */
+    static void focusChanged() {
+        Accessibility a;
+        synchronized (Accessibility.class) { a = service; }
+        if (a != null) a.windowsChanged();
+    }
+    private final android.util.SparseArray<AccessibilityWindowInfo> reported = new android.util.SparseArray<>();
+    /**
+     * AccessibilityWindowManager.sendEventsForChangedWindowsLocked: the window list against the one reported last, a
+     * TYPE_WINDOWS_CHANGED event for each removed, added or changed window (AccessibilityWindowInfo.differenceFrom) to the
+     * services.
+     */
+    private void windowsChanged() {
+        List<AccessibilityEvent> events = new ArrayList<>();
+        synchronized (reported) {
+            List<AccessibilityWindowInfo> now = windows(AccessibilityWindowInfo.UNDEFINED_CONNECTION_ID);
+            android.util.SparseArray<AccessibilityWindowInfo> byId = new android.util.SparseArray<>();
+            for (AccessibilityWindowInfo w : now) byId.put(w.getId(), w);
+            for (int i = 0; i < reported.size(); i++) if (byId.get(reported.keyAt(i)) == null)
+                events.add(AccessibilityEvent.obtainWindowsChangedEvent(android.view.Display.DEFAULT_DISPLAY, reported.keyAt(i), AccessibilityEvent.WINDOWS_CHANGE_REMOVED));
+            for (AccessibilityWindowInfo w : now) {
+                AccessibilityWindowInfo old = reported.get(w.getId());
+                int changes = old == null ? AccessibilityEvent.WINDOWS_CHANGE_ADDED : w.differenceFrom(old);
+                if (changes != 0) events.add(AccessibilityEvent.obtainWindowsChangedEvent(android.view.Display.DEFAULT_DISPLAY, w.getId(), changes));
+            }
+            reported.clear();
+            for (AccessibilityWindowInfo w : now) reported.put(w.getId(), w);
+        }
+        if (events.isEmpty()) return;
+        List<A11yConnection> l = connections();
+        for (AccessibilityEvent e : events) for (A11yConnection a : l) a.event(e);
     }
 
     /**
