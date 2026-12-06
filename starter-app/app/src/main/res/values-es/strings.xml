@@ -118,6 +118,9 @@
     <string name="widget_none">Ninguna aplicación ofrece widgets.</string>
     <string name="widget_bind_q">¿Permitir que %1$s cree widgets y acceda a sus datos?</string>
     <string name="widget_bind_create">Crear</string>
+    <string name="pin_shortcut_q">¿Añadir «%1$s» de %2$s al menú?</string>
+    <string name="pin_widget_q">¿Añadir el widget «%1$s» de %2$s?</string>
+    <string name="pin_add">Añadir</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Servicio de autocompletado"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Ninguno"</string>

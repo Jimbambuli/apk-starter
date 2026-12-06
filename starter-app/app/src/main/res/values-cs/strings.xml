@@ -118,6 +118,9 @@
     <string name="widget_none">Žádná aplikace nenabízí widgety.</string>
     <string name="widget_bind_q">Povolit aplikaci %1$s vytvářet widgety a přistupovat k jejich datům?</string>
     <string name="widget_bind_create">Vytvořit</string>
+    <string name="pin_shortcut_q">Přidat «%1$s» z aplikace %2$s do nabídky?</string>
+    <string name="pin_widget_q">Přidat widget «%1$s» z aplikace %2$s?</string>
+    <string name="pin_add">Přidat</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Služba automatického vyplňování"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Žádná"</string>

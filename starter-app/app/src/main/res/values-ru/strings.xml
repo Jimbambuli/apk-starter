@@ -118,6 +118,9 @@
     <string name="widget_none">Ни одно приложение не предлагает виджеты.</string>
     <string name="widget_bind_q">Разрешить приложению %1$s создавать виджеты и получать доступ к их данным?</string>
     <string name="widget_bind_create">Создать</string>
+    <string name="pin_shortcut_q">Добавить «%1$s» из %2$s в меню?</string>
+    <string name="pin_widget_q">Добавить виджет «%1$s» из %2$s?</string>
+    <string name="pin_add">Добавить</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Автозаполнение"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Нет"</string>

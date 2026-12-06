@@ -123,6 +123,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- as the default launcher: an app asks to pin a shortcut (a menu entry) or a widget (its window) -->
+        <activity
+            android:name=".PinActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Starter.Confirm">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
+            </intent-filter>
+        </activity>
         <!-- the system's AppWidgetManager.ACTION_APPWIDGET_BIND: a host asks the user to create a widget -->
         <activity
             android:name=".BindWidgetActivity"
