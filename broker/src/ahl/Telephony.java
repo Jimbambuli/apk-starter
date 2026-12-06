@@ -67,6 +67,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     final Modem modem = new Modem(this);
     final Pstn pstn = HostHardware.modem() && HostHardware.modemText.contains("'" + Modem.VOICE + "'") ? new Pstn(modem) : null;
     final Registry registry = new Registry();
+    final CarrierConfigs carrierConfigs = new CarrierConfigs();
     private final Set<Integer> users = new HashSet<>();   // uids
     private Telephony() {
         Broker.ON_PROCESS_DIED.add(this);
@@ -125,6 +126,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     }
     public void changed() {
         registry.changed();
+        carrierConfigs.update(modem.state);
         if (pstn != null) ((Telecom) Broker.service("telecom")).pstnAccount();
     }
     public void call(String path, String member, Object[] args) { if (pstn != null) pstn.signal(path, member, args); }
@@ -326,8 +328,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
         public void addOnOpportunisticSubscriptionsChangedListener(String pkg, String feature, IOnSubscriptionsChangedListener cb) {}
         public void removeOnSubscriptionsChangedListener(String pkg, IOnSubscriptionsChangedListener cb) { subs.remove(cb.asBinder()); }
-        public void addCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg, String feature) {}
-        public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) {}
+        public void addCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg, String feature) { use(); carrierConfigs.addListener(l); }
+        public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) { carrierConfigs.removeListener(l); }
         public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) { if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED); }
         public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) {}
         /** No satellite modem: the listener is checked and kept by nobody (the state never changes). */
@@ -920,7 +922,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        public PersistableBundle getConfigForSubIdWithFeature(int sub, String pkg, String feature) { return allowed(pkg, "getConfig", PRIVILEGED, READ) ? CarrierConfigManager.getDefaultConfig() : new PersistableBundle(); }
+        /** CarrierConfigLoader.getConfigForSubIdWithFeature: the slot's configuration for its subscription, else the one for no SIM */
+        public PersistableBundle getConfigForSubIdWithFeature(int sub, String pkg, String feature) {
+            if (!allowed(pkg, "getConfig", PRIVILEGED, READ)) return new PersistableBundle();
+            return carrierConfigs.config(sub == Modem.SUB && st().subscription());
+        }
         public PersistableBundle getConfigForSubId(int sub, String pkg) { return getConfigForSubIdWithFeature(sub, pkg, null); }
         public PersistableBundle getConfigSubsetForSubIdWithFeature(int sub, String pkg, String feature, String[] keys) {
             PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature), b = new PersistableBundle();
