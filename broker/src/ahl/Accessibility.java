@@ -35,17 +35,23 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     static synchronized Accessibility service() { if (service == null) service = new Accessibility(); return service; }
     private Accessibility() {
         super(new android.os.PermissionEnforcer() {});   // its enforced methods are not answered here
-        android.os.HandlerThread t = new android.os.HandlerThread("accessibility");
-        t.start();
-        handler = new android.os.Handler(t.getLooper());
         // AccessibilityContentObserver: the enabled services; read once now (the user's choice of an earlier session)
         Broker.context.getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor(
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, new android.database.ContentObserver(handler) {
-            @Override public void onChange(boolean self) { updateServices(); }
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, new android.database.ContentObserver(null) {
+            @Override public void onChange(boolean self) { handler().post(Accessibility.this::updateServices); }
         });
-        handler.post(this::updateServices);
+        if (!enabled().isEmpty()) handler().post(this::updateServices);
     }
-    final android.os.Handler handler;   // the service's main handler
+    private android.os.Handler handler;
+    /** The service's main handler: its thread from the first enabled service on (an app alone needs none). */
+    synchronized android.os.Handler handler() {
+        if (handler == null) {
+            android.os.HandlerThread t = new android.os.HandlerThread("accessibility");
+            t.start();
+            handler = new android.os.Handler(t.getLooper());
+        }
+        return handler;
+    }
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
@@ -123,13 +129,13 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
             for (android.content.ComponentName c : new ArrayList<>(binding.keySet())) if (!want.containsKey(c)) {
                 unbind.add(binding.remove(c));
                 bound.remove(c);
-                if (c.equals(softKeyboardRequester)) handler.post(() -> setSoftKeyboardShowMode(android.accessibilityservice.AccessibilityService.SHOW_MODE_AUTO, null));
+                if (c.equals(softKeyboardRequester)) handler().post(() -> setSoftKeyboardShowMode(android.accessibilityservice.AccessibilityService.SHOW_MODE_AUTO, null));
             }
         }
         for (android.content.ServiceConnection s : unbind) Broker.context.unbindService(s);
         for (AccessibilityServiceInfo i : want.values()) synchronized (this) { if (!binding.containsKey(i.getComponentName())) bind(i); }
         updateEnabledSetting();
-        changed();
+        changed(!unbind.isEmpty());
     }
     /** bindLocked; onServiceConnected: the client, its init (initializeService) with the connection id and overlay token. */
     private void bind(AccessibilityServiceInfo info) {
@@ -140,7 +146,7 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
                 android.accessibilityservice.IAccessibilityServiceClient c = android.accessibilityservice.IAccessibilityServiceClient.Stub.asInterface(b);
                 A11yConnection.App a = new A11yConnection.App(c, info, sid, name);
                 synchronized (Accessibility.this) { if (binding.get(name) != this) return; bound.put(name, a); }
-                changed();
+                changed(true);
                 try { c.init(a, sid, a.overlayToken); D.log("broker: accessibility service " + name.flattenToShortString() + " connected"); }
                 catch (RemoteException e) { serviceGone(name, this); }
             }
@@ -151,7 +157,7 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         try {
             if (!Broker.context.bindService(new android.content.Intent().setComponent(name), android.content.Context.BIND_AUTO_CREATE
                     | android.content.Context.BIND_FOREGROUND_SERVICE_WHILE_AWAKE | android.content.Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS
-                    | android.content.Context.BIND_INCLUDE_CAPABILITIES, handler::post, sc)) {
+                    | android.content.Context.BIND_INCLUDE_CAPABILITIES, handler()::post, sc)) {
                 binding.remove(name);
                 D.log("broker: accessibility service " + name.flattenToShortString() + " not bound");
             }
@@ -159,7 +165,7 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     }
     private void serviceGone(android.content.ComponentName name, android.content.ServiceConnection sc) {
         synchronized (this) { if (binding.get(name) != sc) return; bound.remove(name); }
-        changed();
+        changed(true);
     }
     /** AccessibilityServiceConnection.disableSelf: out of ENABLED_ACCESSIBILITY_SERVICES (which unbinds it). */
     void disable(android.content.ComponentName name) {
@@ -250,7 +256,7 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     }
     /** MotionEventInjector's touch events to the window under them (InputManagerService.injectInputEvent of the system). */
     synchronized com.android.server.accessibility.AhlGestures gestures() {
-        if (gestures == null) gestures = new com.android.server.accessibility.AhlGestures(handler.getLooper(), e -> {
+        if (gestures == null) gestures = new com.android.server.accessibility.AhlGestures(handler().getLooper(), e -> {
             long id = Binder.clearCallingIdentity();
             try { ((Input) Broker.service("input")).injectInputEvent(e, 0); }
             catch (RuntimeException x) { D.log("broker: accessibility gesture: " + x); }
@@ -287,12 +293,18 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     private void gone(A11yConnection a) { synchronized (this) { if (ui != a) return; ui = null; } changed(); }
 
     /** onUserStateChangedLocked: the clients' state and relevant event types. */
-    void changed() {
+    void changed() { changed(false); }
+    /** ... and with services true: the bound services changed (notifyClientsOfServicesStateChange), with the ui timeout. */
+    private void changed(boolean services) {
         int s = state(), t = eventTypes();
+        long timeout = services ? getRecommendedTimeoutMillis() : 0;
         D.log("broker: accessibility " + (s != 0 ? "on" : "off"));
         synchronized (clients) {
             for (int i = clients.beginBroadcast() - 1; i >= 0; i--) {
-                try { clients.getBroadcastItem(i).setState(s); clients.getBroadcastItem(i).setRelevantEventTypes(t); } catch (RemoteException e) { }
+                try {
+                    clients.getBroadcastItem(i).setState(s); clients.getBroadcastItem(i).setRelevantEventTypes(t);
+                    if (services) clients.getBroadcastItem(i).notifyServicesStateChanged(timeout);
+                } catch (RemoteException e) { }
             }
             clients.finishBroadcast();
         }

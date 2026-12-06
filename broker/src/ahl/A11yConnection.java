@@ -86,7 +86,7 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
         if (!wants && !cache) return;
         AccessibilityEvent copy = new AccessibilityEvent(e);
         long timeout = getServiceInfo().notificationTimeout;
-        android.os.Handler h = Accessibility.service().handler;
+        android.os.Handler h = Accessibility.service().handler();
         if (timeout > 0 && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             synchronized (pending) { pending.put(type, copy); }
             Message m = Message.obtain(h, () -> { AccessibilityEvent p; synchronized (pending) { p = pending.get(type); pending.remove(type); } if (p != null) deliver(p, wants); });

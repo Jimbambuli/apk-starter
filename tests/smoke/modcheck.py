@@ -6,7 +6,7 @@ import os, re, sys, time
 from gi.repository import Gio, GLib
 
 out = sys.argv[1]
-SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'ahl.thread_priority', 'network_management'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/ahlprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
+SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'ahl.thread_priority', 'network_management', 'sensitive_content_protection_service', 'voiceinteraction'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/ahlprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
 LIBS = {'libahl_app', 'libahl_strictjar', 'libahl_wlfocus', 'libahl_d_rt', 'libahl_gl', 'libahlprio', 'libahl_audiosys', 'libahl_hosthw'}   # our own libraries in the broker (libahlprio: preloaded;
 # libahl_hosthw: the Vulkan and seat features at the start (HostHardware, as a device's permission files)
 # libahl_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)
@@ -23,6 +23,8 @@ time.sleep(2)
 bad = []
 made = set(re.findall(r'broker: service (\S+) created', run))
 print('services', sorted(made))
+# sensitive_content_protection_service: every ViewRootImpl looks it up (its AOSP service is made with media_projection);
+# voiceinteraction: the app looks it up at its start (servicemanager.getService2 from the app's uid in this test's log)
 # accessibility: every app's AccessibilityManager asks for it (addClient); from then on the broker watches the desktop's
 # AT-SPI bus for an assistive technology (W13; as GTK and Qt do), over the session bus: libahl_dbus with GIO, their threads
 ATSPI = 'accessibility' in made
