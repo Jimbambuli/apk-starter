@@ -90,6 +90,7 @@ final class SystemWindows {
             w.channel = pair[0];
         }
         ALL.put(c.asBinder(), w);
+        fitTo(w);
         D.log("broker: system window " + w.id + " \"" + attrs.getTitle() + "\" over uid " + parent.uid + " window \"" + parent.title + "\"");
         return WindowManagerGlobal.ADD_OKAY | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE;   // its token (the app's window) is visible
     }
@@ -105,11 +106,41 @@ final class SystemWindows {
         }
     }
 
+    /** The app window is the display of the system UI shown in it: the metrics of the window's resources (the autofill
+     *  session's display context) are its size, so a dialog sized by the screen (SaveUi's BottomSheetLayout) fits into it.
+     *  That context serves only the session's windows, all of them shown in this app. */
+    @SuppressWarnings("deprecation")
+    private static void fitTo(Wnd w) {
+        View v = w.vri != null ? w.vri.getView() : null;
+        int pw = w.parent.frame.width(), ph = w.parent.frame.height();
+        if (v == null || pw <= 0 || ph <= 0) return;
+        android.content.res.Resources r = v.getContext().getResources();
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        dm.setTo(r.getDisplayMetrics());
+        if (dm.widthPixels == pw && dm.heightPixels == ph) return;
+        dm.widthPixels = pw; dm.heightPixels = ph;
+        android.content.res.Configuration c = new android.content.res.Configuration(r.getConfiguration());
+        c.screenWidthDp = Math.round(pw / dm.density); c.screenHeightDp = Math.round(ph / dm.density);
+        c.smallestScreenWidthDp = Math.min(c.screenWidthDp, c.screenHeightDp);
+        Rect bounds = new Rect(0, 0, pw, ph);
+        c.windowConfiguration.setBounds(bounds); c.windowConfiguration.setAppBounds(bounds); c.windowConfiguration.setMaxBounds(bounds);
+        r.updateConfiguration(c, dm);
+        // ResourcesImpl takes the pixel size from the display again (the desktop's output): the live metrics get the window's
+        r.getDisplayMetrics().widthPixels = pw; r.getDisplayMetrics().heightPixels = ph;
+    }
+
     /** WindowManagerService.relayoutWindow for a window without a surface: the frame of the requested size */
     private static int relayout(IWindow c, LayoutParams attrs, int rw, int rh, int vis, WindowRelayoutResult out) {
         Wnd w = ALL.get(c.asBinder());
         if (w == null) return 0;
         if (attrs != null) w.attrs.copyFrom(attrs);
+        // the app window is its display: a dialog (SaveUi's bottom sheet) as wide as it at most, not as the desktop's output
+        fitTo(w);
+        int pw = w.parent.frame.width(), ph = w.parent.frame.height();
+        if (pw > 0 && ph > 0) {
+            if (w.attrs.width == LayoutParams.MATCH_PARENT || rw > pw) rw = pw;
+            if (w.attrs.height == LayoutParams.MATCH_PARENT || rh > ph) rh = ph;
+        }
         w.w = Math.max(rw, 1); w.h = Math.max(rh, 1);
         w.visible = vis == View.VISIBLE;
         if (out != null) {

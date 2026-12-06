@@ -66,6 +66,15 @@ final class SystemPopups {
             float dp = s.view.getResources().getDisplayMetrics().density;
             A3.log("WIN system window " + id + " \"" + from.getTitle() + "\" " + p.width + "x" + p.height + " at " + p.x + "," + p.y
                     + " center dp " + Math.round((p.x + p.width / 2f) / dp) + " " + Math.round((p.y + p.height / 2f) / dp));
+            View v = s.view;
+            v.post(() -> {   // where its gravity put it: its frame in the parent window's, dp
+                WindowLayer.Wnd self = null;
+                for (WindowLayer.Wnd x : WindowLayer.byClient.values()) if (x.vri == v.getViewRootImpl()) self = x;
+                if (self == null) return;
+                int[] at = {self.frame.left - w.frame.left, self.frame.top - w.frame.top};
+                A3.log("WIN system window " + id + " frame dp " + Math.round(at[0] / dp) + " " + Math.round(at[1] / dp) + " "
+                        + Math.round((at[0] + v.getWidth()) / dp) + " " + Math.round((at[1] + v.getHeight()) / dp));
+            });
         } else {
             s.input = input;
             s.view.setBackground(new android.graphics.drawable.BitmapDrawable(s.view.getResources(), b));

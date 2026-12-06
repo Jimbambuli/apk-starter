@@ -7,7 +7,7 @@
 #   cred  Credential Manager (AOSP's CredentialManagerService): a component that is no enabled provider, a password request
 #         without any provider ends in TYPE_NO_CREDENTIAL
 # usage: af.sh TREE OUTDIR [PART...]    exit 0 if every check passed (OUTDIR/summary.txt)
-T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); shift 2; PARTS=${*:-fill cred}
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); shift 2; PARTS=${*:-fill save cred}
 rm -f $O/summary.txt
 export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
 AF=io.github.jimbambuli.ahl.af
@@ -36,6 +36,17 @@ fill)
   chk "... a click on the dataset fills both fields" 'AF text af-user af-pass' $L
   no "no failure" 'FAILED' $L
   no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/fill/broker.log;;
+save)
+  setting save
+  AHL_GUI_HELPER="bash $O/save-setting.sh" AHL_AM_URL="enabled,fill,filled,save" \
+    bash $B/gui.sh $T $O/save $B/af.apk $AF 10192 "" "waitlog:AF service fill request" "waitlog:WIN system window 1 .* center dp" wait:1 \
+      "tap:WIN system window 1 .* center dp ([0-9]+) ([0-9]+)=>AF filled af-user af-pass" "waitlog:AF committed" "waitlog:WIN system window 2 frame dp" \
+      wait:1 shot:save "tap:WIN system window 2 frame dp [0-9]+ [0-9]+ ([0-9]+) ([0-9]+)@-40,-24=>AF service save request" > $O/save.txt 2>&1
+  L=$O/save/app.log
+  chk "a commit with a changed password: the save dialog (SaveUi) over the app's window" 'WIN system window 2 "' $L
+  chk "... its positive button: the service's save request with the values" 'AF service save request.* af-user af-new' $L
+  no "no failure" 'FAILED' $L
+  no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/save/broker.log;;
 cred)
   AHL_SYSAPPS=1 AHL_AM_URL="cred" bash $B/gui.sh $T $O/cred $B/af.apk $AF 10192 "" "waitlog:AF done" > $O/cred.txt 2>&1
   L=$O/cred/app.log

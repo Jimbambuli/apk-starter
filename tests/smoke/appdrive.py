@@ -8,7 +8,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   see:TEXT                 PASS if a view shows TEXT   dump: list views with text
   notify-click:SUMMARY[=>LOGPATTERN]  wait for a notification SUMMARY (notifyd.py, OUTDIR/notify.log), click it
   waitlog:REGEX            PASS if REGEX appears in APPLOG within 60 s (from the start of the log)
-  tap:REGEX[=>LOGPATTERN]  click at window dp (x, y) = groups 1, 2 of the last APPLOG line matching REGEX (e.g. a WebView
+  tap:REGEX[@DX,DY][=>LOGPATTERN]  click at window dp (x, y) = groups 1, 2 of the last APPLOG line matching REGEX, moved by DX, DY dp (e.g. a WebView
                            page's element positions the test app logs)
   scroll:N[@X,Y][=>LOGPATTERN]  N mouse wheel steps down (negative: up) at the window centre (or window pixel X,Y)
   scrollto:TEXT            mouse wheel steps (one at a time, down up to 40, then up) at the window centre until TEXT lies inside the window, as a user scrolls to it
@@ -245,11 +245,12 @@ def main():
         elif kind == "waitlog":
             step(a, wait_log(arg, 0, 60.0))
         elif kind == "tap":
-            m = None
+            m = None; off = re.search(r'@(-?[0-9]+),(-?[0-9]+)$', arg); dx = dy = 0.0
+            if off: dx, dy = float(off.group(1)), float(off.group(2)); arg = arg[:off.start()]
             for m in re.finditer(arg, open(LOG, errors="replace").read()): pass
             geo = geometry()
             if m and geo:
-                x, y = geo[-1][0] + float(m.group(1)), geo[-1][1] + float(m.group(2))
+                x, y = geo[-1][0] + float(m.group(1)) + dx, geo[-1][1] + float(m.group(2)) + dy
                 subprocess.run([FAKEIN, "abs", str(x), str(y), "sleep", "80", "btn", "272", "1", "sleep", "50", "btn", "272", "0", "sleep", "80"])
             else: print("tap: no %s (geometry %s)" % (arg, geo), flush=True)
             step(a, bool(m and geo) and (not pat or wait_log(pat, since, 20.0)))
