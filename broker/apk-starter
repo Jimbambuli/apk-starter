@@ -44,7 +44,7 @@ running() { ! flock -n $W/broker.lock true; }
 # picker and storage provider, permission dialogs, the SMS database (android.uid.phone), the carrier configurations
 # (CarrierConfig), the shell's package (android.uid.shell), MediaStore
 # (MediaProvider), DownloadManager (DownloadProvider), contacts and call log (ContactsProvider), calendar (CalendarProvider),
-# the contacts and calendar apps (Contacts, Calendar), the WebView provider; privileged, fixed uids
+# the contacts and calendar apps (Contacts, Calendar), Credential Manager's selector (CredentialManager), the WebView provider; privileged, fixed uids
 seed() {
   local conf=$W/reg/packages.conf line pkg apk uid list l=() stamp old=
   touch $conf
@@ -62,6 +62,7 @@ seed() {
       "com.android.providers.calendar $T/system/priv-app/CalendarProvider.apk 10068"
       "com.android.contacts $T/system/priv-app/Contacts.apk 10069"
       "com.android.calendar $T/system/app/Calendar.apk 10071"
+      "com.android.credentialmanager $T/system/priv-app/CredentialManager.apk 10072"
       "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064"
       "com.android.webview $T/webview/webview.apk 10050")
   for line in "${list[@]}"; do read -r pkg apk uid <<< "$line"; l+=("$apk" $W/reg/$pkg/base.apk); done

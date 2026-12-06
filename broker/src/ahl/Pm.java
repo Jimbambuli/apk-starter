@@ -1012,6 +1012,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         }
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (ahl.Midi)
         Sensors.feature(f, PackageManager.FEATURE_APP_WIDGETS);   // AppWidgetService (ahl.AppWidgets) with the starter app as host
+        // handheld_core_hardware.xml: autofill and credentials; AOSP's services (Broker: "autofill", "credential"), the providers are apps
+        for (String n : new String[] {PackageManager.FEATURE_AUTOFILL, PackageManager.FEATURE_CREDENTIALS}) Sensors.feature(f, n);
         // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
         for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {

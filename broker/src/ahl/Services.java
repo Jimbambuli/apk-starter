@@ -1058,6 +1058,9 @@ final class Services {
             ownPackage(delegatePkg);
             return java.util.Collections.emptyList();
         }
+        /** DPMS.getCredentialManagerPolicy: the credential providers an owner allows (CredentialManagerService asks); as DPMS
+         *  without FEATURE_DEVICE_ADMIN (not declared here): none */
+        public android.app.admin.PackagePolicy getCredentialManagerPolicy(int userId) { return null; }
         /** DPMS.getPasswordComplexity: REQUEST_PASSWORD_COMPLEXITY (no owner); no lock screen credential: NONE */
         public int getPasswordComplexity(boolean parent) {
             if (parent && Binder.getCallingUid() != android.os.Process.SYSTEM_UID)
