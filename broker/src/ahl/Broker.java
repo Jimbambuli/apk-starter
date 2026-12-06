@@ -157,6 +157,37 @@ final class Broker {
     static final class Perm extends android.permission.IPermissionManager.Stub {
         final RuntimePermissions rt;
         Perm(RuntimePermissions rt) { super(ENF); this.rt = rt; }
+        /** PermissionManagerService.checkAutoRevokeAccess: WHITELIST_AUTO_REVOKE_PERMISSIONS or the installer of record;
+         *  null for an unknown package */
+        private static Pm.Pkg autoRevokeAccess(String pkg) {
+            java.util.Objects.requireNonNull(pkg);
+            Pm.Pkg k = pm.byName.get(pkg), me = pm.forUid(Binder.getCallingUid());
+            boolean installer = k != null && me != null && me.name.equals(k.installer);
+            if (!installer && context.checkCallingOrSelfPermission(android.Manifest.permission.WHITELIST_AUTO_REVOKE_PERMISSIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Caller must either hold " + android.Manifest.permission.WHITELIST_AUTO_REVOKE_PERMISSIONS + " or be the installer on record");
+            return k == null || k.p == null ? null : k;
+        }
+        /** the exemption from auto revoke is the app op AUTO_REVOKE_PERMISSIONS_IF_UNUSED set to ignored */
+        public boolean isAutoRevokeExempted(String pkg, int userId) {
+            Pm.Pkg k = autoRevokeAccess(pkg);
+            if (k == null) return false;
+            long id = Binder.clearCallingIdentity();
+            try { return ((AppOps) service("appops")).checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, UserHandle.getUid(userId, k.uid), pkg) == android.app.AppOpsManager.MODE_IGNORED; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** setAutoRevokeExemptedInternal: not over the user's choice (AUTO_REVOKE_MANAGED_BY_INSTALLER no longer allowed) */
+        public boolean setAutoRevokeExempted(String pkg, boolean exempted, int userId) {
+            Pm.Pkg k = autoRevokeAccess(pkg);
+            if (k == null) return false;
+            AppOps a = (AppOps) service("appops");
+            int uid = UserHandle.getUid(userId, k.uid);
+            long id = Binder.clearCallingIdentity();
+            try {
+                if (a.checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_MANAGED_BY_INSTALLER, uid, pkg) != android.app.AppOpsManager.MODE_ALLOWED) return false;
+                a.setMode(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, uid, pkg, exempted ? android.app.AppOpsManager.MODE_IGNORED : android.app.AppOpsManager.MODE_ALLOWED);
+                return true;
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
         }
@@ -648,6 +679,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
+        pm.installs.applyStaged();   // as the boot applies staged sessions
         Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("AHL_START")));   // what the command that started this broker starts
         if (first != null) Zygote.expect(first);
         pm.preferred.load();

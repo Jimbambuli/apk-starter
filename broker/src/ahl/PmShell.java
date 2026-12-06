@@ -80,7 +80,7 @@ final class PmShell extends ShellCmd {
                 case "-d": p.installFlags |= PackageManager.INSTALL_REQUEST_DOWNGRADE; break;
                 case "-g": grant = true; break;
                 case "-i": installer = getNextArgRequired(); break;
-                case "-p": p.setAppPackageName(getNextArgRequired()); break;
+                case "-p": p.mode = PackageInstaller.SessionParams.MODE_INHERIT_EXISTING; p.setAppPackageName(getNextArgRequired()); break;   // a split into the installed package
                 case "-S": size = Long.parseLong(getNextArgRequired()); break;
                 case "--user": user(o); break;
                 case "--abi": p.abiOverride = getNextArgRequired(); break;
