@@ -78,5 +78,10 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
             catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
         }
         @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
+        /** InputMethodManagerService's status of the Android input method: the desktop has no status bar slot and no
+         *  navigation bar with a switcher button for it (the picker: InputMethodManager.showInputMethodPicker) */
+        @Override public void setImeWindowStatus(int displayId, int vis, int backDisposition, boolean showImeSwitcher) {}
+        @Override public void setIcon(String slot, String iconPackage, int iconId, int iconLevel, String contentDescription) {}
+        @Override public void setIconVisibility(String slot, boolean visibility) {}
     }
 }

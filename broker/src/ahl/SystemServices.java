@@ -70,7 +70,7 @@ final class SystemServices {
         if (e[0] != null) throw new RuntimeException(e[0]);
         return b[0];
     }
-    private static IBinder startHere(java.util.function.Supplier<SystemService> make, String name) {
+    static IBinder startHere(java.util.function.Supplier<SystemService> make, String name) {
         local();   // before the constructor: it takes them from LocalServices
         SystemService s = make.get();
         Map<String, IBinder> published = new HashMap<>();
@@ -102,8 +102,6 @@ final class SystemServices {
         if (LocalServices.getService(com.android.server.SystemServiceManager.class) == null)
             LocalServices.addService(com.android.server.SystemServiceManager.class, new com.android.server.SystemServiceManager(Broker.context));
         if (LocalServices.getService(android.os.PowerManagerInternal.class) == null) LocalServices.addService(android.os.PowerManagerInternal.class, new Services.PowerInternal());
-        if (LocalServices.getService(com.android.server.inputmethod.InputMethodManagerInternal.class) == null)
-            LocalServices.addService(com.android.server.inputmethod.InputMethodManagerInternal.class, new com.android.server.inputmethod.AhlInputMethods());
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
         com.android.server.wm.AhlPackageConfigs.host = Am::packageConfigurationChanged;
@@ -112,6 +110,16 @@ final class SystemServices {
             LocalServices.addService(com.android.server.UiModeManagerInternal.class, new UiModeInternal());
         if (com.android.server.LocalManagerRegistry.getManager(com.android.server.usage.StorageStatsManagerLocal.class) == null)
             com.android.server.LocalManagerRegistry.addManager(com.android.server.usage.StorageStatsManagerLocal.class, StorageStatsService.LOCAL);
+        if (LocalServices.getService(com.android.server.wm.WindowManagerInternal.class) == null) {
+            InputMethods.wm = new com.android.server.wm.AhlWindowManager(new com.android.server.wm.AhlWindowManager.Host() {
+                public String windowName(IBinder token) { return Windows.title(token); }
+                public boolean shown(IBinder token, int uid) { return Windows.shown(token, uid); }
+            });
+            LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, InputMethods.wm);
+        }
+        if (LocalServices.getService(com.android.server.input.InputManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.input.InputManagerInternal.class, new com.android.server.input.AhlInputManager());
+        InputMethods.ensure();   // last: it takes the others; first of the services that use its InputMethodManagerInternal (SystemServer)
     }
 
     /** UiModeManagerService's local service: the desktop's night mode and contrast, as the configuration has them (Am.config) */
@@ -153,6 +161,8 @@ final class SystemServices {
         }
         /** the one user, always in the foreground (CurrentUserServiceSupplier) */
         @Override public int getCurrentUserId() { return 0; }
+        /** the broker serves apps as soon as it runs (SystemServer's systemReady is behind it) */
+        @Override public boolean isSystemReady() { return true; }
         /** UserController.ensureNotSpecialUser */
         @Override public void ensureNotSpecialUser(int userId) {
             if (userId < 0) throw new IllegalArgumentException("Call does not support special user #" + userId);

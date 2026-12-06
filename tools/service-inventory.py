@@ -16,9 +16,13 @@ HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwi
 HOSTED.update({'com.android.internal.telecom.' + i: 'telecom' for i in ('ITelecomService', 'ICallControl', 'ICallDiagnosticServiceAdapter',
                'ICallRedirectionAdapter', 'ICallScreeningAdapter', 'IConnectionServiceAdapter', 'IInCallAdapter', 'IPhoneAccountSuggestionCallback',
                'ILocalVoicemailServiceAdapter', 'IStreamingCallAdapter', 'IVideoCallback')})
+# AOSP's InputMethodManagerService (ahl.InputMethods; the app processes' "input_method" forwards to it, ahl.WlIme): its
+# service and the interfaces it gives the clients and the input methods
+HOSTED.update({'com.android.internal.view.IInputMethodManager': 'input_method', 'com.android.internal.inputmethod.IImeTracker': 'input_method',
+               'com.android.internal.inputmethod.IInputMethodPrivilegedOperations': 'input_method'})
 # app process stand-ins (A3.StandIn): service name -> interface; their answers come from the sources below
 LOCAL = {'window': 'android.view.IWindowManager', 'display': 'android.hardware.display.IDisplayManager',
-         'input': 'android.hardware.input.IInputManager', 'input_method': 'com.android.internal.view.IInputMethodManager',
+         'input': 'android.hardware.input.IInputManager',
          'clipboard': 'android.content.IClipboard', 'session': 'android.view.IWindowSession'}
 LOCAL_SRC = ['java/src/ahl/A3.java', 'java/src/ahl/WindowLayer.java', 'java/src/ahl/Apps.java', 'java/src/ahl/WlClipboard.java', 'java/src/ahl/VirtualDisplays.java',
              'java/src/ahl/BrokerInput.java']
@@ -176,7 +180,7 @@ RET = {}   # (class, method) -> return type (javap)
 
 def local_subs():
     """AIDL sub-interfaces of the app-local stand-ins: A3.StandIn answers a method returning one with a stand-in of it named
-    'service/method' (input_method/getImeTrackerService -> IImeTracker), whose methods StandInDefaults names that way"""
+    'service/method', whose methods StandInDefaults names that way"""
     return {RET[(itf, m)]: n + '/' + m for n, itf in LOCAL.items() for (c, m) in list(RET) if c == itf
             and RET[(c, m)] in IFACE and RET[(c, m)] != itf}
 

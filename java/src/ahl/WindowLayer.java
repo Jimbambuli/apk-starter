@@ -155,6 +155,7 @@ final class WindowLayer {
         final Rect frame = new Rect();
         int reqW = -1, reqH = -1;
         boolean visible, created, drawHooked, focused;
+        boolean imeRequested;   // the input method requested visible (InsetsController)
         SurfaceControl sc; boolean bound;   // its layer, and on its wl_surface
         Input input;
         Embedded.Target focusTo;   // the embedded window its focus goes to (grantEmbeddedWindowFocus)
@@ -284,6 +285,7 @@ final class WindowLayer {
                 case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (SurfaceControl) a[2], (Float) a[8], (Float) a[9], (android.content.ClipData) a[10]);
                 case "cancelDragAndDrop": Dnd.cancel((IBinder) a[0]); return null;
                 case "getWindowId": return windowId((IBinder) a[0]);
+                case "updateRequestedVisibleTypes": imeRequested((IWindow) a[0], ((Integer) a[1] & android.view.WindowInsets.Type.ime()) != 0, (android.view.inputmethod.ImeTracker.Token) a[2]); return null;
             }
             if (A3.SEEN.add("session." + n)) A3.log("IPC session." + n);
             return A3.unknown("session", m);
@@ -296,6 +298,15 @@ final class WindowLayer {
             Field f = c.getClass().getDeclaredField("mViewAncestor"); f.setAccessible(true);
             return (ViewRootImpl) ((java.lang.ref.WeakReference<?>) f.get(c)).get();
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    }
+
+    /** IWindowSession.updateRequestedVisibleTypes: a change of the input method's requested visibility goes to the broker
+     *  (WM's ImeInsetsSourceProvider tells InputMethodManagerService); the other types are the desktop's. */
+    static void imeRequested(IWindow c, boolean visible, android.view.inputmethod.ImeTracker.Token statsToken) {
+        Wnd w = byClient.get(c.asBinder());
+        if (w == null || w.imeRequested == visible) return;
+        w.imeRequested = visible;
+        BrokerWindows.imeRequested(c.asBinder(), visible, statsToken);
     }
 
     static boolean isSub(int t) { return t >= LayoutParams.FIRST_SUB_WINDOW && t <= LayoutParams.LAST_SUB_WINDOW; }

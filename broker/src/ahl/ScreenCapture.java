@@ -37,16 +37,13 @@ final class ScreenCapture {
 
     /** media_projection: AOSP's service, made as SystemServer does, with the app process's VIRTUAL_DISPLAY beside it */
     static IBinder service(android.content.Context ctx) {
-        IBinder aosp = SystemServices.start(() -> {   // it takes WM's part when it is made
-            if (com.android.server.LocalServices.getService(com.android.server.wm.WindowManagerInternal.class) == null)
-                com.android.server.LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, new com.android.server.wm.AhlContentRecording());
-            return new com.android.server.media.projection.MediaProjectionManagerService(ctx);
-        }, "media_projection");
+        // it takes WM's part (SystemServices: AhlWindowManager) when it is made
+        IBinder aosp = SystemServices.start(() -> new com.android.server.media.projection.MediaProjectionManagerService(ctx), "media_projection");
         mpm = IMediaProjectionManager.Stub.asInterface(aosp);
         // projections can start now: the sensitive content protection follows them (after this service is registered)
         new Thread(() -> SensitiveContent.projections(ctx), "sensitive-content").start();
         // WM's ContentRecordingController: every session can be recorded, the desktop's stream is the content
-        com.android.server.wm.AhlContentRecording.host = s -> true;
+        com.android.server.wm.AhlWindowManager.recording = s -> true;
         return new Binder() {
             @Override public String getInterfaceDescriptor() { return "android.media.projection.IMediaProjectionManager"; }
             @Override public IInterface queryLocalInterface(String d) { return aosp.queryLocalInterface(d); }

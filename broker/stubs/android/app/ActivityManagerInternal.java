@@ -6,6 +6,7 @@ public abstract class ActivityManagerInternal {
     public abstract int getUidProcessState(int uid);
     public abstract void ensureNotSpecialUser(int userId);
     public abstract int getCurrentUserId();
+    public abstract boolean isSystemReady();
     public abstract void logFgsApiBegin(int apiType, int uid, int pid);
     public abstract void logFgsApiEnd(int apiType, int uid, int pid);
     public abstract boolean hasRunningForegroundService(int uid, int foregroundServiceType);
