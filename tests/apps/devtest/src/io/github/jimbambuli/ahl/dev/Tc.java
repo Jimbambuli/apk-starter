@@ -26,6 +26,8 @@ class Tc implements Main.Cmd {
     Tc(Activity a) { this.a = a; }
     static void log(String s) { Main.log("tc " + s); }
     static PhoneAccountHandle handle(android.content.Context c) { return new PhoneAccountHandle(new ComponentName(c, TcService.class), "voip"); }
+    /** the transactional account: its handle names no ConnectionService (PhoneAccountRegistrar.enforcePhoneAccountTargetService) */
+    static PhoneAccountHandle txHandle(android.content.Context c) { return new PhoneAccountHandle(new ComponentName(c.getPackageName(), c.getPackageName() + ".Tx"), "tx"); }
 
     public void run(String c) {
         TelecomManager tm = a.getSystemService(TelecomManager.class);
@@ -34,7 +36,8 @@ class Tc implements Main.Cmd {
             case "acct":
                 log("feature " + a.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELECOM));
                 Main.try_("tc register", () -> {
-                    tm.registerPhoneAccount(PhoneAccount.builder(h, "Devtest").setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED
+                    tm.registerPhoneAccount(PhoneAccount.builder(h, "Devtest").setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED).build());
+                    tm.registerPhoneAccount(PhoneAccount.builder(txHandle(a), "Devtest").setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED
                             | PhoneAccount.CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS).build());
                     return tm.getOwnSelfManagedPhoneAccounts().size() + " " + tm.getPhoneAccount(h).isEnabled();
                 });
@@ -74,7 +77,7 @@ class Tc implements Main.Cmd {
             case "hangup": for (android.telecom.Call x : TcInCall.CALLS) if (x.getParent() == null) x.disconnect(); break;
             case "end": Main.try_("tc end", TcService::end); break;
             case "tx": {
-                CallAttributes ca = new CallAttributes.Builder(h, CallAttributes.DIRECTION_OUTGOING, "Carla", Uri.parse("sip:carla@example.org"))
+                CallAttributes ca = new CallAttributes.Builder(txHandle(a), CallAttributes.DIRECTION_OUTGOING, "Carla", Uri.parse("sip:carla@example.org"))
                         .setCallCapabilities(CallAttributes.SUPPORTS_SET_INACTIVE).build();
                 tm.addCall(ca, a.getMainExecutor(), new OutcomeReceiver<CallControl, CallException>() {
                     @Override public void onResult(CallControl cc) {

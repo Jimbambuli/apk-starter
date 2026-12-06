@@ -254,7 +254,7 @@ IN
   local L=$O/telecom/log/io.github.jimbambuli.ahl.dev.log
   chk $O/telecom/dialer.txt 'Success' "telecom set-default-dialer"
   chk $L 'tc feature true' "android.software.telecom with a microphone"
-  chk $L 'tc register = 1 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
+  chk $L 'tc register = 2 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
   chk $L 'tc cs incoming' "incoming call: the app's ConnectionService"
   chk $L 'tc incall added 2 sip:anna@example.org self true' "... in the default dialer's InCallService, ringing"
   chk $L 'tc cs in answer' "... answered there"; chk $L 'tc incall state 4 .*hold true app in' "... active, capabilities and extras of the connection"
