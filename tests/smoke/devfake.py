@@ -109,6 +109,7 @@ def neard():
 def mm(sim=True, modem=True):
     M, P = 'org.freedesktop.ModemManager1', '/org/freedesktop/ModemManager1'
     MO, SI = P + '/Modem/0', P + '/SIM/0'
+    OWN = '+41790000001'   # the SIM's own number (OwnNumbers)
     objs, sims, fail = {}, {}, [False]
     def sms(**k):
         p = P + '/SMS/%d' % len(sims)
@@ -123,6 +124,9 @@ def mm(sim=True, modem=True):
         out('sms', method, path, sims[path]['Number'].unpack(), repr(sims[path]['Text'].unpack()))
         if fail[0]: return inv.return_dbus_error(M + '.Error.Core.Failed', 'no')
         GLib.timeout_add(200, lambda: inv.return_value(None))
+        # the network: an SMS to the own number comes back
+        n = sims[path]['Number'].unpack()
+        if method == 'Send' and n in (OWN, OWN[3:], '0' + OWN[4:]): GLib.timeout_add(400, lambda: received([OWN, sims[path]['Text'].unpack() + '\n']) and False)
     def others(p, itf):
         conn.register_object(p, info(PROPS, m('GetAll', 's', 'a{sv}')), other, None, None)
         conn.register_object(p, info(itf, m('Send')), other, None, None)
@@ -210,7 +214,7 @@ def mm(sim=True, modem=True):
                                              M + '.Modem.Signal': m('Setup', 'u'), M + '.Modem.Modem3gpp.Ussd': m('Initiate', 's', 's') + m('Respond', 's', 's') + m('Cancel'), M + '.Modem.Location': m('Setup', 'u b') + m('GetLocation', '', 'a{uv}')}, hook)
     if modem: add(MO, {
         M + '.Modem': {'Manufacturer': V('s', 'Test'), 'Model': V('s', 'Modem'), 'Revision': V('s', '1.0'), 'EquipmentIdentifier': V('s', '350000000000006'), 'State': V('i', 8 if sim else -1),
-                       'StateFailedReason': V('u', 0 if sim else 2), 'Sim': V('o', SI if sim else '/'), 'UnlockRequired': V('u', 1), 'OwnNumbers': V('as', ['+41790000001'] if sim else []),
+                       'StateFailedReason': V('u', 0 if sim else 2), 'Sim': V('o', SI if sim else '/'), 'UnlockRequired': V('u', 1), 'OwnNumbers': V('as', [OWN] if sim else []),
                        'AccessTechnologies': V('u', 1 << 14 if sim else 0), 'SignalQuality': V('(ub)', (80, True)), 'CurrentCapabilities': V('u', 12)},
         M + '.Modem.Modem3gpp': {'Imei': V('s', '350000000000006'), 'RegistrationState': V('u', 1 if sim else 0), 'OperatorCode': V('s', '22801' if sim else ''), 'OperatorName': V('s', 'Testnetz, Schweiz' if sim else '')},
         M + '.Modem.Messaging': {'Messages': V('ao', [])}, M + '.Modem.Voice': {'Calls': V('ao', [])},

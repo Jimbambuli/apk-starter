@@ -115,6 +115,11 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             throw new UnsupportedOperationException("System does not support feature " + PackageManager.FEATURE_TELECOM);
         callingPackage(pkg);
     }
+    /** isCallerSystemApp: a package of the calling uid is a system app */
+    static boolean callerSystemApp() {
+        Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+        return k != null && (k.p.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+    }
     /** enforceUserHandleMatchesCaller: only user 0 exists */
     static void user(PhoneAccountHandle h) {
         if (!h.getUserHandle().equals(Binder.getCallingUserHandle()) && !granted(Manifest.permission.INTERACT_ACROSS_USERS_FULL))
@@ -141,13 +146,54 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) enforce(Manifest.permission.REGISTER_SIM_SUBSCRIPTION, null);
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_MULTI_USER)) enforce(Manifest.permission.INTERACT_ACROSS_USERS, null);
-        if (a.hasCapabilities(PhoneAccount.CAPABILITY_CONNECTION_MANAGER)) enforce(Manifest.permission.REGISTER_CONNECTION_MANAGER, null);
+        // the voice calling indications are for SIM accounts and connection managers of callers that may register SIM accounts
+        if ((a.hasCapabilities(PhoneAccount.CAPABILITY_SUPPORTS_VOICE_CALLING_INDICATIONS) || a.hasCapabilities(PhoneAccount.CAPABILITY_VOICE_CALLING_AVAILABLE))
+                && (!(a.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) || a.hasCapabilities(PhoneAccount.CAPABILITY_CONNECTION_MANAGER))
+                    || !granted(Manifest.permission.REGISTER_SIM_SUBSCRIPTION)))
+            throw new SecurityException("Only SIM subscriptions and connection managers are allowed to declare "
+                    + "CAPABILITY_SUPPORTS_VOICE_CALLING_INDICATIONS and CAPABILITY_VOICE_CALLING_AVAILABLE");
         Bundle x = a.getExtras();
-        if (x != null && x.getBoolean(PhoneAccount.EXTRA_SKIP_CALL_FILTERING)) enforce(Manifest.permission.MODIFY_PHONE_STATE, "registerPhoneAccount requires MODIFY_PHONE_STATE permission.");
+        if (x != null && x.getBoolean(PhoneAccount.EXTRA_SKIP_CALL_FILTERING)) {
+            enforce(Manifest.permission.MODIFY_PHONE_STATE, "registerPhoneAccount requires MODIFY_PHONE_STATE permission.");
+            if (!callerSystemApp()) throw new SecurityException("EXTRA_SKIP_CALL_FILTERING is only available to system apps.");
+        }
         if (Binder.getCallingUid() != android.os.Process.SHELL_UID) user(h);
-        if (!android.text.TextUtils.isEmpty(a.getGroupId()) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) a = new PhoneAccount.Builder(a).setGroupId(null).build();
+        // as TelecomServiceImpl.registerPhoneAccount: an empty group id of a caller without MODIFY_PHONE_STATE is cleared
+        if (android.text.TextUtils.isEmpty(a.getGroupId()) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) a = new PhoneAccount.Builder(a).setGroupId(null).build();
         // PhoneAccountRegistrar.registerPhoneAccount: the ConnectionService must be there and ask for BIND_TELECOM_CONNECTION_SERVICE
-        if (!connectionService(h.getComponentName())) throw new IllegalArgumentException("PhoneAccount connection service requires BIND_TELECOM_CONNECTION_SERVICE permission.");
+        // validateSimultaneousCallingPackageNames: a restriction names accounts of the registering package only
+        if (a.hasSimultaneousCallingRestriction())
+            for (PhoneAccountHandle o : a.getSimultaneousCallingRestriction()) {
+                if (o.getComponentName() == null) throw new IllegalArgumentException("ComponentName is null");
+                if (!h.getComponentName().getPackageName().equals(o.getComponentName().getPackageName()))
+                    throw new SecurityException("The package name of the PhoneAccount does not match one or more of the package names set in the simultaneous calling restriction.");
+            }
+        // PhoneAccountRegistrar.registerPhoneAccount: a ConnectionService that asks for BIND_TELECOM_CONNECTION_SERVICE, or a
+        // transactional account (whose handle does not name a ConnectionService); the field and count limits
+        boolean transactional = a.hasCapabilities(PhoneAccount.CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS), cs = connectionService(h.getComponentName());
+        if (!transactional && !cs)
+            throw new SecurityException("Registering a PhoneAccount requires either: (1) The Service definition requires that the ConnectionService is guarded"
+                    + " with the BIND_TELECOM_CONNECTION_SERVICE, which can be defined using the android:permission tag as part of the Service definition. "
+                    + "(2) The PhoneAccount capability called CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS.");
+        limits(a);
+        if (cs && transactional)
+            throw new IllegalArgumentException("Error, the PhoneAccount you are registering has CAPABILITY_SUPPORTS_TRANSACTIONAL_OPERATIONS and the"
+                    + " PhoneAccountHandle's ComponentName#ClassName points to a ConnectionService class.  Either remove the capability or use a"
+                    + " different ClassName in the PhoneAccountHandle.");
+        synchronized (this) {
+            int n = 0;
+            for (PhoneAccountHandle o : accounts.keySet()) if (o.getComponentName().getPackageName().equals(h.getComponentName().getPackageName())) n++;
+            if (n >= MAX_ACCOUNTS) throw new IllegalArgumentException("Error, cannot register phone account " + h + " because the limit, " + MAX_ACCOUNTS + ", has been reached");
+        }
+        if (a.hasSimultaneousCallingRestriction()) {
+            if (a.getSimultaneousCallingRestriction().size() > MAX_ACCOUNTS)
+                throw new IllegalArgumentException("Can not register a PhoneAccount with a numberof simultaneous calling restrictions that is greater than " + MAX_ACCOUNTS);
+            for (PhoneAccountHandle o : a.getSimultaneousCallingRestriction()) {
+                if (o.getComponentName().getPackageName().length() > MAX_CHARS) throw new IllegalArgumentException("A PhoneAccountHandle added as part of a simultaneous calling restriction has a package name that has exceeded the character limit of " + MAX_CHARS);
+                if (o.getComponentName().getClassName().length() > MAX_CHARS) throw new IllegalArgumentException("A PhoneAccountHandle added as part of a simultaneous calling restriction has a class name that has exceeded the character limit of " + MAX_CHARS);
+                if (o.getId().length() > MAX_CHARS) throw new IllegalArgumentException("A PhoneAccountHandle added as part of a simultaneous calling restriction has an ID that has exceeded the character limit of " + MAX_CHARS);
+            }
+        }
         PhoneAccount old;
         synchronized (this) {
             old = accounts.get(h);
@@ -157,7 +203,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             save();
         }
         D.log("broker: telecom: account " + h.getComponentName().flattenToShortString() + " " + h.getId() + (a.isSelfManaged() ? " (self-managed)" : ""));
-        if (!a.isSelfManaged()) told(old == null ? TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED : null, h);
+        if (old == null) told(TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED, h);
     }
     /** PhoneAccountRegistrar: the component is a service of an installed package with that permission. */
     private static boolean connectionService(ComponentName cn) {
@@ -168,13 +214,60 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         } catch (RuntimeException e) { return false; }
         finally { Binder.restoreCallingIdentity(t); }
     }
-    /** ACTION_PHONE_ACCOUNT_REGISTERED/UNREGISTERED to the default dialer: there is none here. */
-    private static void told(String action, PhoneAccountHandle h) { }
+    // PhoneAccountRegistrar's limits
+    static final int MAX_ACCOUNTS = 10, MAX_EXTRAS = 100, MAX_CHARS = 256, MAX_SCHEMES = 10;
+    /** PhoneAccountRegistrar.enforceCharacterLimit and enforceLimitsOnSchemes */
+    private static void limits(PhoneAccount a) {
+        PhoneAccountHandle h = a.getAccountHandle();
+        String[] fields = {"Package Name", "Class Name", "PhoneAccountHandle Id", "Label", "ShortDescription", "GroupId", "Address", "SubscriptionAddress"};
+        CharSequence[] v = {h.getComponentName().getPackageName(), h.getComponentName().getClassName(), h.getId(), a.getLabel(), a.getShortDescription(),
+                a.getGroupId(), a.getAddress() != null ? a.getAddress().toString() : "", a.getSubscriptionAddress() != null ? a.getSubscriptionAddress().toString() : ""};
+        for (int i = 0; i < fields.length; i++)
+            if (v[i] != null && v[i].length() > MAX_CHARS)
+                throw new IllegalArgumentException("The PhoneAccount or PhoneAccountHandle [" + fields[i] + "] field has an invalid character count. PhoneAccount and "
+                        + "PhoneAccountHandle String and Char-Sequence fields are limited to " + MAX_CHARS + " characters.");
+        List<String> schemes = a.getSupportedUriSchemes();
+        if (schemes != null) {
+            if (schemes.size() > MAX_SCHEMES) throw new IllegalArgumentException("Error, cannot register phone account " + h + " because the URI scheme limit of " + MAX_SCHEMES + " has been reached");
+            for (String x : schemes) if (x.length() > MAX_CHARS) throw new IllegalArgumentException("Error, cannot register phone account " + h + " because the max scheme limit of " + MAX_CHARS + " has been reached");
+        }
+        Bundle x = a.getExtras();
+        if (x == null) return;
+        if (x.keySet().size() > MAX_EXTRAS) throw new IllegalArgumentException("The PhoneAccount#mExtras is limited to " + MAX_EXTRAS + " (key,value) pairs.");
+        for (String k : x.keySet()) {
+            Object o = x.get(k);
+            if (k != null && k.length() > MAX_CHARS || o instanceof String && ((String) o).length() > MAX_CHARS)
+                throw new IllegalArgumentException("The PhoneAccount#mExtras contains a String key or value that has an invalid character count. PhoneAccount and "
+                        + "PhoneAccountHandle String and Char-Sequence fields are limited to " + MAX_CHARS + " characters.");
+        }
+    }
+    /** TelecomServiceImpl.getPhoneAccountsForPackage: the caller's own package, READ_PRIVILEGED_PHONE_STATE; disabled ones too */
+    public ParceledListSlice<PhoneAccountHandle> getPhoneAccountsForPackage(String pkg) {
+        callingPackage(pkg);
+        enforce(Manifest.permission.READ_PRIVILEGED_PHONE_STATE, null);
+        List<PhoneAccountHandle> l = new ArrayList<>();
+        synchronized (this) { for (PhoneAccountHandle o : accounts.keySet()) if (o.getComponentName().getPackageName().equals(pkg)) l.add(o); }
+        return new ParceledListSlice<>(l);
+    }
+    /** CallsManager.broadcastRegisterIntent/broadcastUnregisterIntent: to the holders of
+     *  PROCESS_PHONE_ACCOUNT_REGISTRATION and, directed, to the default dialer. */
+    private void told(String action, PhoneAccountHandle h) {
+        String d = dialer();
+        long t = Binder.clearCallingIdentity();
+        try {
+            android.content.Context c = android.app.ActivityThread.currentApplication();
+            Intent i = new Intent(action).addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND).putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, h);
+            c.sendBroadcastAsUser(i, android.os.UserHandle.ALL, "android.permission.PROCESS_PHONE_ACCOUNT_REGISTRATION");
+            if (!android.text.TextUtils.isEmpty(d))
+                c.sendBroadcastAsUser(new Intent(action).setPackage(d).putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, h), android.os.UserHandle.ALL, null);
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
     public void unregisterPhoneAccount(PhoneAccountHandle h, String pkg) {
         modification(h.getComponentName().getPackageName());
         user(h);
         synchronized (this) { if (accounts.remove(h) == null) return; save(); }
         D.log("broker: telecom: account " + h.getId() + " unregistered");
+        told(TelecomManager.ACTION_PHONE_ACCOUNT_UNREGISTERED, h);
     }
     /** enablePhoneAccount: MODIFY_PHONE_STATE; false for an account that is not registered. */
     public boolean enablePhoneAccount(PhoneAccountHandle h, boolean on) {
@@ -303,6 +396,8 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     }
     public ParceledListSlice<PhoneAccountHandle> getCallCapablePhoneAccounts(boolean disabled, String pkg, String feature, boolean all) {
         Telephony.allowed(pkg, "getCallCapablePhoneAccounts", Telephony.PRIVILEGED, Telephony.READ);
+        // the disabled accounts only for READ_PRIVILEGED_PHONE_STATE, otherwise nothing
+        if (disabled && !granted(Telephony.PRIVILEGED)) return ParceledListSlice.emptyList();
         List<PhoneAccountHandle> l = new ArrayList<>();
         synchronized (this) { for (PhoneAccount a : accounts.values()) if (a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && (disabled || a.isEnabled())) l.add(a.getAccountHandle()); }
         return new ParceledListSlice<>(l);

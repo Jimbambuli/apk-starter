@@ -24,8 +24,8 @@ run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg/$DESK $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2; do mkdir -p $D/reg/io.github.jimbambuli.ahl.dev$n; cp $B/dev$n.apk $D/reg/io.github.jimbambuli.ahl.dev$n/base.apk; done
   cp $B/desktop.apk $D/reg/$DESK/base.apk
-  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
-  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" > $D/reg/packages.conf
+  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider" "com.android.carrierconfig CarrierConfig"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
+  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" "com.android.carrierconfig 10072 priv" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -173,6 +173,7 @@ IN
   chk $F "Ussd Initiate \*130#" "USSD: Modem3gpp.Ussd.Initiate"; chk $L 'tel ussd ok \*130# Guthaben: CHF 12.50' "... the network's answer"; chk $F 'Ussd Cancel' "... a session that asks for more is ended"
   chk $L 'tel pin = .*SecurityException|tel pin = InvocationTargetException' "SIM PIN: only with MODIFY_PHONE_STATE"
   chk $L 'tel carrier = 2366 Swisscom 2366 Swisscom 2366' "carrier id: AOSP's carrier list (CarrierResolver: MCC/MNC 22801, the SPN of the SIM is not Swisscom's)"
+  chk $O/tel/broker.log 'carrier config [0-9]+ keys for 22801' "carrier config: the CarrierService of AOSP's CarrierConfig app for the SIM"
   chk $L 'tel cells = CellInfoLte true ci 1752286 tac 12345 22801' "cell info: the serving cell of Modem.Location (3GPP LAC/CI)"; chk $F 'Location Setup 1 False' "... the 3GPP source on, not signalled"
   chk $L 'cb signal 3 ' "callback: signal strength"; chk $L 'cb signal 0 .*rsrp=-120' "... its change"; chk $L 'cb cells \[CellInfoLte' "callback: cell info"
   chk $L 'tel netop = 22801/Anderes/ch' "... and from another activity"; chk $L 'cb call 0' "callback: call state"; chk $L 'cb data 2 13' "callback: data"; chk $L 'listener service 0' "PhoneStateListener"; chk $L 'subs changed 1' "subscriptions listener"
@@ -253,7 +254,7 @@ IN
   local L=$O/telecom/log/io.github.jimbambuli.ahl.dev.log
   chk $O/telecom/dialer.txt 'Success' "telecom set-default-dialer"
   chk $L 'tc feature true' "android.software.telecom with a microphone"
-  chk $L 'tc register = 1 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
+  chk $L 'tc register = 2 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
   chk $L 'tc cs incoming' "incoming call: the app's ConnectionService"
   chk $L 'tc incall added 2 sip:anna@example.org self true' "... in the default dialer's InCallService, ringing"
   chk $L 'tc cs in answer' "... answered there"; chk $L 'tc incall state 4 .*hold true app in' "... active, capabilities and extras of the connection"

@@ -10,7 +10,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -137,6 +137,9 @@ build() {
   $cp $PO/system/priv-app/DownloadProvider/DownloadProvider.apk $OUT/system/priv-app/
   { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.providers.downloads">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
     > $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
+  # the carrier configurations by carrier (CarrierConfigLoader binds its CarrierService): AOSP's default carrier config app
+  $cp $PO/system/system_ext/priv-app/CarrierConfig/CarrierConfig.apk $OUT/system/priv-app/
+  $cp $X/frameworks/base/data/etc/com.android.carrierconfig.xml $OUT/system/etc/permissions/privapp-permissions-com.android.carrierconfig.xml
   grep -q WRITE_MEDIA_STORAGE $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
   # contacts and call log (ContactsProvider, android.uid.shared, the build's shared key) and calendar (CalendarProvider,
   # android.uid.calendar) as base_system.mk/handheld_system.mk have them, with their entries of the platform's privapp

@@ -67,6 +67,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
     final Modem modem = new Modem(this);
     final Pstn pstn = HostHardware.modem() && HostHardware.modemText.contains("'" + Modem.VOICE + "'") ? new Pstn(modem) : null;
     final Registry registry = new Registry();
+    final CarrierPrivileges privileges = new CarrierPrivileges();
+    final CarrierConfigs carrierConfigs = new CarrierConfigs(privileges);
     private final Set<Integer> users = new HashSet<>();   // uids
     private Telephony() {
         Broker.ON_PROCESS_DIED.add(this);
@@ -125,6 +127,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     }
     public void changed() {
         registry.changed();
+        carrierConfigs.update(modem.state);
         if (pstn != null) ((Telecom) Broker.service("telecom")).pstnAccount();
     }
     public void call(String path, String member, Object[] args) { if (pstn != null) pstn.signal(path, member, args); }
@@ -154,17 +157,18 @@ final class Telephony implements Broker.Died, Modem.Observer {
         return allowed(pkg, what, PRIVILEGED, Manifest.permission.READ_PHONE_NUMBERS, Manifest.permission.READ_SMS);
     }
     static boolean mayNumber(String pkg) { try { return number(pkg, ""); } catch (SecurityException e) { return false; } }
-    /** TelephonyPermissions.enforceCallingOrSelfReadPrecisePhoneStatePermissionOrCarrierPrivilege (no carrier privileges here) */
+    /** The caller has carrier privileges (CarrierPrivileges: from the carrier config or a test override) */
+    static boolean carrierPrivileged() { Telephony t = one; return t != null && t.privileges.has(Binder.getCallingUid()); }
+    /** TelephonyPermissions.enforceCallingOrSelfReadPrecisePhoneStatePermissionOrCarrierPrivilege */
     static void precise(String what) {
-        if (!granted(PRIVILEGED) && !granted(Manifest.permission.READ_PRECISE_PHONE_STATE)) throw denied(what, Manifest.permission.READ_PRECISE_PHONE_STATE);
+        if (!granted(PRIVILEGED) && !granted(Manifest.permission.READ_PRECISE_PHONE_STATE) && !carrierPrivileged()) throw denied(what, Manifest.permission.READ_PRECISE_PHONE_STATE);
     }
     /** TelephonyPermissions.enforceCallingOrSelfReadPrivilegedPhoneStatePermissionOrCarrierPrivilege */
-    static void privileged(String what) { if (!granted(PRIVILEGED)) throw denied(what, PRIVILEGED); }
+    static void privileged(String what) { if (!granted(PRIVILEGED) && !carrierPrivileged()) throw denied(what, PRIVILEGED); }
     /** TelephonyPermissions.enforceCallingOrSelfModifyPermissionOrCarrierPrivilege */
-    static void modify(String what) { if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied(what, Manifest.permission.MODIFY_PHONE_STATE); }
-    /** TelephonyPermissions.enforceCallingOrSelfCarrierPrivilege: no package has carrier privileges here (no access rules
-     *  from the SIM through ModemManager). */
-    static void carrier(String what) { throw new SecurityException(what + ": No carrier privilege."); }
+    static void modify(String what) { if (!granted(Manifest.permission.MODIFY_PHONE_STATE) && !carrierPrivileged()) throw denied(what, Manifest.permission.MODIFY_PHONE_STATE); }
+    /** TelephonyPermissions.enforceCallingOrSelfCarrierPrivilege */
+    static void carrier(String what) { if (!carrierPrivileged()) throw new SecurityException(what + ": No carrier privilege."); }
     /** The caller's first package, as PhoneInterfaceManager.getCurrentPackageName. */
     static String caller() { String[] p = Broker.pm.getPackagesForUid(Binder.getCallingUid()); return p == null || p.length == 0 ? null : p[0]; }
     /** PhoneInterfaceManager.enforceTelephonyFeatureWithException: for an app with ENABLE_FEATURE_MAPPING (target SDK V and
@@ -189,6 +193,15 @@ final class Telephony implements Broker.Died, Modem.Observer {
         SignalStrength signal; List<CellInfo> cells;
         Listener(int uid, int pid, int subId, String pkg, IPhoneStateListener cb, Set<Integer> events) { this.uid = uid; this.pid = pid; this.subId = subId; this.pkg = pkg; this.cb = cb; this.events = events; }
     }
+    /** TelephonyRegistry.REQUIRE_PRECISE_PHONE_STATE_PERMISSION and isPrivilegedPhoneStatePermissionRequired */
+    static final int[] PRECISE_EVENTS = {TelephonyCallback.EVENT_PRECISE_DATA_CONNECTION_STATE_CHANGED, TelephonyCallback.EVENT_DATA_CONNECTION_REAL_TIME_INFO_CHANGED,
+            TelephonyCallback.EVENT_PRECISE_CALL_STATE_CHANGED, TelephonyCallback.EVENT_CALL_DISCONNECT_CAUSE_CHANGED, TelephonyCallback.EVENT_CALL_ATTRIBUTES_CHANGED,
+            TelephonyCallback.EVENT_IMS_CALL_DISCONNECT_CAUSE_CHANGED, TelephonyCallback.EVENT_REGISTRATION_FAILURE, TelephonyCallback.EVENT_BARRING_INFO_CHANGED,
+            TelephonyCallback.EVENT_PHYSICAL_CHANNEL_CONFIG_CHANGED, TelephonyCallback.EVENT_DATA_ENABLED_CHANGED, TelephonyCallback.EVENT_LINK_CAPACITY_ESTIMATE_CHANGED};
+    static final int[] PRIVILEGED_EVENTS = {TelephonyCallback.EVENT_SRVCC_STATE_CHANGED, TelephonyCallback.EVENT_VOICE_ACTIVATION_STATE_CHANGED,
+            TelephonyCallback.EVENT_RADIO_POWER_STATE_CHANGED, TelephonyCallback.EVENT_ALLOWED_NETWORK_TYPE_LIST_CHANGED, TelephonyCallback.EVENT_EMERGENCY_CALLBACK_MODE_CHANGED,
+            TelephonyCallback.EVENT_SIMULTANEOUS_CELLULAR_CALLING_SUBSCRIPTIONS_CHANGED, TelephonyCallback.EVENT_CELLULAR_IDENTIFIER_DISCLOSED_CHANGED,
+            TelephonyCallback.EVENT_SECURITY_ALGORITHMS_CHANGED};
     static final int PROPERTIES = 0x00776701;
     /** TelephonyRegistry of a device without phones (system_server runs it there too, mNumPhones 0): listeners are checked and
      *  nothing is ever told (no valid phone id); the subscription list (empty) once on registration. */
@@ -290,6 +303,32 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     }
                 }
                 if (!first) return;
+                // TelephonyRegistry.listen: the current value of each event once on registration (no call forwarding, no
+                // voicemail waiting, no precise call or data states, no SRVCC, no activation app: their initial values)
+                Set<Integer> e = l.events;
+                if (e.contains(TelephonyCallback.EVENT_MESSAGE_WAITING_INDICATOR_CHANGED)) l.cb.onMessageWaitingIndicatorChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CALL_FORWARDING_INDICATOR_CHANGED)) l.cb.onCallForwardingIndicatorChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_DATA_ACTIVITY_CHANGED)) l.cb.onDataActivity(TelephonyManager.DATA_ACTIVITY_NONE);
+                if (e.contains(TelephonyCallback.EVENT_PRECISE_CALL_STATE_CHANGED)) l.cb.onPreciseCallStateChanged(new android.telephony.PreciseCallState());
+                if (e.contains(TelephonyCallback.EVENT_CALL_DISCONNECT_CAUSE_CHANGED))
+                    l.cb.onCallDisconnectCauseChanged(android.telephony.DisconnectCause.NOT_VALID, android.telephony.PreciseDisconnectCause.NOT_VALID);
+                if (e.contains(TelephonyCallback.EVENT_VOICE_ACTIVATION_STATE_CHANGED)) l.cb.onVoiceActivationStateChanged(TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN);
+                if (e.contains(TelephonyCallback.EVENT_DATA_ACTIVATION_STATE_CHANGED)) l.cb.onDataActivationStateChanged(TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN);
+                if (e.contains(TelephonyCallback.EVENT_USER_MOBILE_DATA_STATE_CHANGED)) l.cb.onUserMobileDataStateChanged(s.data() != TelephonyManager.DATA_DISCONNECTED);
+                if (e.contains(TelephonyCallback.EVENT_DISPLAY_INFO_CHANGED))
+                    l.cb.onDisplayInfoChanged(new android.telephony.TelephonyDisplayInfo(s.networkType(), android.telephony.TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE, s.roaming()));
+                if (e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) {
+                    Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
+                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+                    l.cb.onEmergencyNumberListChanged(m);
+                }
+                if (e.contains(TelephonyCallback.EVENT_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGED))
+                    l.cb.onActiveDataSubIdChanged(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+                if (e.contains(TelephonyCallback.EVENT_RADIO_POWER_STATE_CHANGED))
+                    l.cb.onRadioPowerStateChanged(!s.available() ? TelephonyManager.RADIO_POWER_UNAVAILABLE : s.radioOff() ? TelephonyManager.RADIO_POWER_OFF : TelephonyManager.RADIO_POWER_ON);
+                if (e.contains(TelephonyCallback.EVENT_SRVCC_STATE_CHANGED)) l.cb.onSrvccStateChanged(TelephonyManager.SRVCC_STATE_HANDOVER_NONE);
+                if (e.contains(TelephonyCallback.EVENT_CALL_ATTRIBUTES_CHANGED)) l.cb.onCallStatesChanged(new ArrayList<>());
+                if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED)) l.cb.onCarrierNetworkChange(networkChange);
                 if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
                 if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
             } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
@@ -314,6 +353,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
             // TelephonyRegistry.checkListenerPermission of the events told here
             if ((e.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED) || e.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) && targetSdk() >= Build.VERSION_CODES.S)
                 if (!allowed(pkg, "listen", PRIVILEGED, READ)) return;
+            if (e.contains(TelephonyCallback.EVENT_CALL_FORWARDING_INDICATOR_CHANGED) || e.contains(TelephonyCallback.EVENT_MESSAGE_WAITING_INDICATOR_CHANGED)
+                    || e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED))
+                if (!allowed(pkg, "listen", PRIVILEGED, READ)) return;
+            for (int x : PRECISE_EVENTS) if (e.contains(x)) { precise("listen"); break; }
+            for (int x : PRIVILEGED_EVENTS) if (e.contains(x) && !granted(PRIVILEGED)) throw denied("listen", PRIVILEGED);
             use();
             Listener l = new Listener(Binder.getCallingUid(), Binder.getCallingPid(), subId, pkg, cb, e);
             listeners.put(cb.asBinder(), l);
@@ -326,20 +370,46 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
         public void addOnOpportunisticSubscriptionsChangedListener(String pkg, String feature, IOnSubscriptionsChangedListener cb) {}
         public void removeOnSubscriptionsChangedListener(String pkg, IOnSubscriptionsChangedListener cb) { subs.remove(cb.asBinder()); }
-        public void addCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg, String feature) {}
-        public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) {}
-        public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) { if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED); }
-        public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) {}
+        public void addCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg, String feature) { use(); carrierConfigs.addListener(l); }
+        /** TelephonyRegistry.notifyCarrierConfigChanged: callers with MODIFY_PHONE_STATE tell the listeners */
+        public void notifyCarrierConfigChanged(int phoneId, int sub, int carrierId, int specificCarrierId) {
+            if (phoneId != Modem.SLOT) throw new IllegalArgumentException("Invalid phoneId: " + phoneId);
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) { D.log("broker: notifyCarrierConfigChanged: caller has no notify permission"); return; }
+            carrierConfigs.tell(sub, carrierId, specificCarrierId);
+        }
+        public void removeCarrierConfigChangeListener(ICarrierConfigChangeListener l, String pkg) { carrierConfigs.removeListener(l); }
+        /** TelephonyRegistry.addCarrierPrivilegesCallback: READ_PRIVILEGED_PHONE_STATE, the slot; the state at once */
+        public void addCarrierPrivilegesCallback(int phoneId, ICarrierPrivilegesCallback cb, String pkg, String feature) throws RemoteException {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!granted(PRIVILEGED)) throw denied("addCarrierPrivilegesCallback", PRIVILEGED);
+            if (phoneId != Modem.SLOT) throw new IllegalArgumentException("Invalid slot index: " + phoneId);
+            use();
+            privileges.addCallback(cb);
+        }
+        public void removeCarrierPrivilegesCallback(ICarrierPrivilegesCallback cb, String pkg) { privileges.removeCallback(cb); }
         /** No satellite modem: the listener is checked and kept by nobody (the state never changes). */
         public void addSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg, String feature) {
             if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             allowed(pkg, "addSatelliteStateChangeListener", PRIVILEGED, READ, BASIC);
         }
         public void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) {}
-        /** CarrierService.notifyCarrierNetworkChange: carrier privileges only, which no package has here. */
-        public void notifyCarrierNetworkChange(boolean active) { throw new SecurityException("notifyCarrierNetworkChange without carrier privilege"); }
+        /** TelephonyRegistry.notifyCarrierNetworkChange: carrier privileges on the default subscription */
+        public void notifyCarrierNetworkChange(boolean active) {
+            if (!carrierPrivileged()) throw new SecurityException("notifyCarrierNetworkChange without carrier privilege");
+            carrierNetworkChange(active);
+        }
         public void notifyCarrierNetworkChangeForPhoneAndSubId(int phone, int sub, boolean active) {
-            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException("notifyCarrierNetworkChangeForPhoneAndSubId() requires carrier privileges or MODIFY_PHONE_STATE.");
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE) && !carrierPrivileged()) throw new SecurityException("notifyCarrierNetworkChangeForPhoneAndSubId() requires carrier privileges or MODIFY_PHONE_STATE.");
+            if (phone != Modem.SLOT) throw new IllegalArgumentException("Invalid phoneId: " + phone);
+            carrierNetworkChange(active);
+        }
+        private volatile boolean networkChange;
+        /** EVENT_CARRIER_NETWORK_CHANGED to its listeners */
+        private void carrierNetworkChange(boolean active) {
+            networkChange = active;
+            for (Listener l : listeners.values())
+                if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED))
+                    try { l.cb.onCarrierNetworkChange(active); } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
         }
     }
     /** App process: the system properties TelephonyManager reads (TelephonyProperties), from the first look at "phone" or "isub" on. */
@@ -407,6 +477,65 @@ final class Telephony implements Broker.Died, Modem.Observer {
             return sub == Modem.SUB ? telecomState() : TelephonyManager.CALL_STATE_IDLE;
         }
         public boolean isRadioOnForSubscriberWithFeature(int sub, String pkg, String feature) { return allowed(pkg, "isRadioOn", PRIVILEGED, READ) && !st().radioOff(); }
+        /** getRadioPowerState: the modem's radio (CommandsInterface.getRadioState); unavailable without a working modem */
+        public int getRadioPowerState(int slot, String pkg, String feature) {
+            if (slot != Modem.SLOT || !allowed(pkg, "getRadioPowerState", PRIVILEGED, READ)) return TelephonyManager.RADIO_POWER_UNAVAILABLE;
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS, "getRadioPowerState");
+            Modem.State s = st();
+            if (!s.available()) return TelephonyManager.RADIO_POWER_UNAVAILABLE;
+            return s.radioOff() ? TelephonyManager.RADIO_POWER_OFF : TelephonyManager.RADIO_POWER_ON;
+        }
+        /** getVoiceActivationState: SimActivationTracker's state, which only a carrier activation app sets: unknown */
+        public int getVoiceActivationState(int sub, String pkg) {
+            if (!granted(PRIVILEGED)) throw denied("getVoiceActivationState", PRIVILEGED);
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_CALLING, "getVoiceActivationState");
+            return TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN;
+        }
+        public int getDataActivationState(int sub, String pkg) {
+            if (!granted(PRIVILEGED)) throw denied("getDataActivationState", PRIVILEGED);
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_DATA, "getDataActivationState");
+            return TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN;
+        }
+        /** requestNumberVerification: MODIFY_PHONE_STATE and the authorized package (NumberVerification) */
+        public void requestNumberVerification(PhoneNumberRange range, long timeoutMillis, INumberVerificationCallback cb, String pkg) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException("Caller must hold the MODIFY_PHONE_STATE permission");
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            String authorized = NumberVerification.authorizedPackage();
+            if (!android.text.TextUtils.equals(pkg, authorized))
+                throw new SecurityException("Calling package must be configured in the device config: calling package: " + pkg + ", configured package: " + authorized);
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_CALLING, "requestNumberVerification");
+            if (range == null) throw new NullPointerException("Range must be non-null");
+            Modem.State s = st();
+            NumberVerification.request(range, cb, Math.min(timeoutMillis, TelephonyManager.getMaxNumberVerificationTimeoutMillis()), s.registered(), false, true);
+        }
+        /** TelephonyShellCommand, its numverify commands (the shell only) */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback cb, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify");
+                    String sub = getNextArg();
+                    if (sub == null) { onHelp(); return 0; }
+                    int uid = Binder.getCallingUid();
+                    if (uid != android.os.Process.SHELL_UID && uid != android.os.Process.ROOT_UID) { getErrPrintWriter().println("Error: Only shell user can call it"); return -1; }
+                    switch (sub) {
+                        case "override-package": NumberVerification.overridePackage(getNextArg()); return 0;
+                        case "fake-call": {
+                            String number = getNextArg(), country = getNextArg();
+                            if (country == null) country = java.util.Locale.getDefault().getCountry();
+                            getOutPrintWriter().println(NumberVerification.incoming(number, country) ? "1" : "0");
+                            return 0;
+                        }
+                        default: return -1;
+                    }
+                }
+                @Override public void onHelp() {
+                    getOutPrintWriter().println("  numverify override-package PACKAGE_NAME;\n  numverify fake-call NUMBER <NETWORK_COUNTRY_ISO>");
+                }
+            }.exec(this, in, out, err, a, cb, rr);
+        }
+        /** getHalVersion: there is no radio HAL (the modem is ModemManager's): HalVersion.UNKNOWN */
+        public int getHalVersion(int service) { return -1; }
         public String getImeiForSlot(int slot, String pkg, String feature) { return identifiers("getImeiForSlot") && slot(slot) ? st().imei() : null; }
         public String getDeviceIdWithFeature(String pkg, String feature) { return identifiers("getDeviceId") ? st().imei() : null; }
         public String getPrimaryImei(String pkg, String feature) { return identifiers("getPrimaryImei") ? st().imei() : null; }
@@ -432,12 +561,58 @@ final class Telephony implements Broker.Died, Modem.Observer {
             List<CellInfo> l = cells();
             return l.isEmpty() ? null : l.get(0).getCellIdentity();
         }
-        public int getCarrierPrivilegeStatus(int sub) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
-        public int getCarrierPrivilegeStatusForUid(int sub, int uid) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
-        public int checkCarrierPrivilegesForPackage(int sub, String pkg) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
-        public int checkCarrierPrivilegesForPackageAnyPhone(String pkg) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
-        public List<String> getPackagesWithCarrierPrivileges(int phone) { return new ArrayList<>(); }
-        public List<String> getPackagesWithCarrierPrivilegesForAllPhones() { return new ArrayList<>(); }
+        // carrier privileges (CarrierPrivilegesTracker of the slot's phone)
+        public int getCarrierPrivilegeStatus(int sub) {
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getCarrierPrivilegeStatus");
+            return sub == Modem.SUB ? privileges.statusForUid(Binder.getCallingUid()) : TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS;
+        }
+        public int getCarrierPrivilegeStatusForUid(int sub, int uid) {
+            if (!granted(PRIVILEGED)) throw denied("getCarrierPrivilegeStatusForUid", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getCarrierPrivilegeStatusForUid");
+            return sub == Modem.SUB ? privileges.statusForUid(uid) : TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS;
+        }
+        public int checkCarrierPrivilegesForPackage(int sub, String pkg) {
+            if (!granted(PRIVILEGED)) throw denied("checkCarrierPrivilegesForPackage", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "checkCarrierPrivilegesForPackage");
+            if (android.text.TextUtils.isEmpty(pkg) || sub != Modem.SUB) return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS;
+            return privileges.statusForPackage(pkg);
+        }
+        public int checkCarrierPrivilegesForPackageAnyPhone(String pkg) {
+            if (!granted(PRIVILEGED)) throw denied("checkCarrierPrivilegesForPackageAnyPhone", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "checkCarrierPrivilegesForPackageAnyPhone");
+            return android.text.TextUtils.isEmpty(pkg) ? TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS : privileges.statusForPackage(pkg);
+        }
+        public List<String> getPackagesWithCarrierPrivileges(int phone) {
+            if (!granted(PRIVILEGED)) throw denied("getPackagesWithCarrierPrivileges", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getPackagesWithCarrierPrivileges");
+            return phone == Modem.SLOT ? privileges.packages() : new ArrayList<>();
+        }
+        public List<String> getPackagesWithCarrierPrivilegesForAllPhones() {
+            if (!granted(PRIVILEGED)) throw denied("getPackagesWithCarrierPrivilegesForAllPhones", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getPackagesWithCarrierPrivilegesForAllPhones");
+            return privileges.packages();
+        }
+        /** setCarrierTestOverride: MODIFY_PHONE_STATE; the carrier privilege rules of the test (the SIM's other values come
+         *  from ModemManager and are not overridden here) */
+        public void setCarrierTestOverride(int sub, String mccmnc, String imsi, String iccid, String gid1, String gid2, String plmn, String spn, String rules, String apn) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("setCarrierTestOverride", Manifest.permission.MODIFY_PHONE_STATE);
+            if (sub != Modem.SUB) { D.log("broker: setCarrierTestOverride fails with invalid subId: " + sub); return; }
+            long t = Binder.clearCallingIdentity();
+            try { privileges.testRules(rules); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** setCarrierServicePackageOverride: the shell only */
+        public void setCarrierServicePackageOverride(int sub, String pkg, String callingPackage) {
+            if (Binder.getCallingUid() != android.os.Process.SHELL_UID && Binder.getCallingUid() != android.os.Process.ROOT_UID)
+                throw new SecurityException("setCarrierServicePackageOverride: Only shell user can call it");
+            if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("No phone for subid");
+            long t = Binder.clearCallingIdentity();
+            try { privileges.testCarrierService(pkg); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        public String getCarrierServicePackageNameForLogicalSlot(int slot) {
+            if (!granted(PRIVILEGED)) throw denied("getCarrierServicePackageNameForLogicalSlot", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getCarrierServicePackageNameForLogicalSlot");
+            return slot == Modem.SLOT ? privileges.service() : null;
+        }
         /** CarrierResolver of the loaded SIM (no permission, as PhoneInterfaceManager). */
         private CarrierIds.Carrier resolved(int sub) {
             Modem.State s = st();
@@ -920,14 +1095,41 @@ final class Telephony implements Broker.Died, Modem.Observer {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
-        public PersistableBundle getConfigForSubIdWithFeature(int sub, String pkg, String feature) { return allowed(pkg, "getConfig", PRIVILEGED, READ) ? CarrierConfigManager.getDefaultConfig() : new PersistableBundle(); }
+        /** CarrierConfigLoader.getConfigForSubIdWithFeature: the slot's configuration for its subscription, else the one for no SIM */
+        public PersistableBundle getConfigForSubIdWithFeature(int sub, String pkg, String feature) {
+            if (!allowed(pkg, "getConfig", PRIVILEGED, READ)) return new PersistableBundle();
+            return carrierConfigs.config(sub == Modem.SUB && st().subscription());
+        }
         public PersistableBundle getConfigForSubId(int sub, String pkg) { return getConfigForSubIdWithFeature(sub, pkg, null); }
+        /** CarrierConfigLoader.getConfigSubsetForSubIdWithFeature: the keys asked for that have a value, and always the
+         *  version and whether the configuration is applied (CONFIG_SUBSET_METADATA_KEYS) */
         public PersistableBundle getConfigSubsetForSubIdWithFeature(int sub, String pkg, String feature, String[] keys) {
-            PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature), b = new PersistableBundle();
-            for (String k : keys) if (a.containsKey(k)) b.putObject(k, a.get(k));
+            java.util.Objects.requireNonNull(pkg, "Calling package must be non-null");
+            java.util.Objects.requireNonNull(keys, "Config keys must be non-null");
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getConfigSubsetForSubIdWithFeature");
+            PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature);
+            if (a.isEmpty()) return a;
+            for (String k : keys) java.util.Objects.requireNonNull(k, "Config key must be non-null");
+            PersistableBundle b = new PersistableBundle();
+            for (String k : keys) { Object v = a.get(k); if (v instanceof PersistableBundle) b.putPersistableBundle(k, (PersistableBundle) v); else if (v != null) b.putObject(k, v); }
+            for (String k : new String[] {CarrierConfigManager.KEY_CARRIER_CONFIG_VERSION_STRING, CarrierConfigManager.KEY_CARRIER_CONFIG_APPLIED_BOOL}) b.putObject(k, a.get(k));
             return b;
         }
-        /** The configuration is the platform default and does not change: nothing to reload. */
+        /** CarrierConfigLoader.overrideConfig: MODIFY_PHONE_STATE, not the shell, the slot of a subscription */
+        public void overrideConfig(int sub, PersistableBundle overrides, boolean persistent) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("overrideConfig", Manifest.permission.MODIFY_PHONE_STATE);
+            if (Binder.getCallingUid() == android.os.Process.SHELL_UID) throw new SecurityException("overrideConfig cannot be invoked by shell");
+            if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Invalid phoneId -1 for subId " + sub);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "overrideConfig");
+            carrierConfigs.override(overrides);
+        }
+        public String getDefaultCarrierServicePackageName() {
+            if (!granted(PRIVILEGED)) throw denied("getDefaultCarrierServicePackageName", PRIVILEGED);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getDefaultCarrierServicePackageName");
+            return CarrierConfigs.DEFAULT_APP;
+        }
+        /** The configuration is asked again when the SIM changes: nothing to reload. */
         public void notifyConfigChangedForSubId(int sub) {
             modify("Require carrier privileges or MODIFY_PHONE_STATE permission.");
             if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Ignore invalid phoneId: -1 for subId: " + sub);

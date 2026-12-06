@@ -107,14 +107,20 @@ final class RuntimePermissions {
         if (Am.checkComponentPermission(perm, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
             throw new SecurityException(method + ": neither user " + uid + " nor current process has " + perm + ".");
     }
-    /** The one user; USER_CURRENT and USER_CURRENT_OR_SELF are it (ActivityManagerService.handleIncomingUser). */
-    static void user(int userId) { if (userId != 0 && userId != android.os.UserHandle.USER_CURRENT && userId != android.os.UserHandle.USER_CURRENT_OR_SELF) throw new IllegalArgumentException("unknown user " + userId); }
+    static void user(int userId) { if (userId != 0) throw new IllegalArgumentException("unknown user " + userId); }
+    /** PermissionService: a user that does not exist (also USER_CURRENT, which it does not resolve) is logged and the call
+     *  does nothing (userManagerInternal.exists). */
+    static boolean exists(int userId, String method) {
+        if (userId == 0) return true;
+        D.log("broker: " + method + ": Unknown user " + userId);
+        return false;
+    }
 
     /** PermissionService.setRuntimePermissionGranted: a runtime permission the package requests; policy- and
      *  system-fixed ones only with ADJUST_RUNTIME_PERMISSIONS_POLICY / by the system. */
     void setGranted(String pkg, String perm, boolean grant, int userId) {
         String method = grant ? "grantRuntimePermission" : "revokeRuntimePermission";
-        user(userId);
+        if (!exists(userId, method)) return;
         enforce(grant ? Manifest.permission.GRANT_RUNTIME_PERMISSIONS : Manifest.permission.REVOKE_RUNTIME_PERMISSIONS, method);
         Pm.Pkg k = pm.byName.get(pkg);
         if (k == null) { D.log("broker: " + method + ": unknown package " + pkg); return; }
@@ -153,7 +159,7 @@ final class RuntimePermissions {
     /** PermissionService.updatePermissionFlags: the caller needs GRANT or REVOKE_RUNTIME_PERMISSIONS; system flags only
      *  by the system (PermissionController counts as such here: it is the package that holds both). */
     void updateFlags(String pkg, String perm, int mask, int values, int userId) {
-        user(userId);
+        if (!exists(userId, "updatePermissionFlags")) return;
         int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
         if (Am.checkComponentPermission(Manifest.permission.GRANT_RUNTIME_PERMISSIONS, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED
                 && Am.checkComponentPermission(Manifest.permission.REVOKE_RUNTIME_PERMISSIONS, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
@@ -171,13 +177,14 @@ final class RuntimePermissions {
     }
 
     void updateFlagsForAllApps(int mask, int values, int userId) {
+        if (!exists(userId, "updatePermissionFlagsForAllApps")) return;
         for (Pm.Pkg k : new ArrayList<>(pm.byName.values()))
             for (String perm : k.p.requestedPermissions) if (isRuntime(pm.permissionInfo(perm, 0))) updateFlags(k.name, perm, mask, values, userId);
     }
 
     /** PermissionService.getPermissionFlags: callers with GRANT/REVOKE_RUNTIME_PERMISSIONS or GET_RUNTIME_PERMISSIONS. */
     int getFlags(String pkg, String perm, int userId) {
-        user(userId);
+        if (!exists(userId, "getPermissionFlags")) return 0;
         int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
         boolean may = false;
         for (String p : new String[] {Manifest.permission.GRANT_RUNTIME_PERMISSIONS, Manifest.permission.REVOKE_RUNTIME_PERMISSIONS,
@@ -191,7 +198,7 @@ final class RuntimePermissions {
     /** PermissionService.shouldShowRequestPermissionRationale: only for the caller's own package; not granted, not
      *  fixed, and the user has decided before (USER_SET). */
     boolean shouldShowRationale(String pkg, String perm, int userId) {
-        user(userId);
+        if (!exists(userId, "shouldShowRequestPermissionRationale")) return false;
         Pm.Pkg k = pm.byName.get(pkg);
         if (k == null || UserHandle.getAppId(Binder.getCallingUid()) != k.uid || k.granted.contains(perm)) return false;
         int f = flags(pkg, perm);

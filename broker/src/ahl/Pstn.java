@@ -87,6 +87,12 @@ final class Pstn extends com.android.internal.telecom.IConnectionService.Stub {
         if (port instanceof String && !((String) port).isEmpty()) audio.port((String) port, format instanceof Map ? (Map<?, ?>) format : Map.of());
         // PstnIncomingCallNotifier: a new ringing call goes to Telecom (addNewIncomingCall), which asks for its connection
         if (c.incoming && (c.state == RINGING_IN || c.state == WAITING)) {
+            // a pending number verification takes the call: not rung, hung up after a while
+            if (NumberVerification.incoming(c.address == null ? null : c.address.getSchemeSpecificPart(), Modem.State.country(modem.state.operatorNumeric()))) {
+                final Conn v = c;
+                Scheduling.TIMER.schedule(() -> modem.invokeLater(v.path, Modem.CALL, "Hangup", "", err -> { }), NumberVerification.HANGUP_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                return;
+            }
             Bundle x = new Bundle();
             x.putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, c.address);
             Telecom t = (Telecom) Broker.service("telecom");
