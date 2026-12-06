@@ -274,7 +274,7 @@ final class HostNetwork {
                     if (android.system.Os.poll(new android.system.StructPollfd[] {p}, 1000) <= 0) continue;
                     android.system.Os.read(fd, buf, 0, buf.length);
                     while (android.system.Os.poll(new android.system.StructPollfd[] {p}, 200) > 0) android.system.Os.read(fd, buf, 0, buf.length);   // a burst
-                } catch (Exception e) { break; }
+                } catch (Exception e) { D.log("broker: net: netlink ended: " + e); break; }
                 check();
             }
             try { android.system.Os.close(fd); } catch (Exception e) {}
