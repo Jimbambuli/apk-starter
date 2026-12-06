@@ -29,7 +29,7 @@ import java.util.Map;
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
-            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4, FRAME_RATE = FIRST_CALL_TRANSACTION + 5;   // its OPS
+            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4, FRAME_RATE = FIRST_CALL_TRANSACTION + 5, FULLSCREEN = FIRST_CALL_TRANSACTION + 6;   // its OPS
     static final class W { IBinder client, ops, token; String title; int uid, pid, type, flags; boolean visible, focusable = true; final android.graphics.Rect frame = new android.graphics.Rect(); }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
@@ -153,6 +153,8 @@ final class Windows extends Binder {
     static void minimize(int pid, IBinder activity) { op(pid, activity, null, MINIMIZE); }
     /** An activity became translucent (true) or opaque (Activity.setTranslucent). */
     static void translucent(int pid, IBinder activity, boolean through) { op(pid, activity, through ? "1" : null, TRANSLUCENT); }
+    /** The window of one of the process' activities takes the screen or returns (Activity.requestFullscreenMode). */
+    static void fullscreen(int pid, IBinder activity, boolean on) { op(pid, activity, on ? "1" : null, FULLSCREEN); }
     /** The window of one of the process' activities gets its icon again (setTaskDescription). */
     static void icon(int pid, IBinder activity) { op(pid, activity, null, ICON); }
     private static void op(int pid, IBinder activity, String token, int code) {
@@ -160,7 +162,7 @@ final class Windows extends Binder {
         synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
         if (r == null) return;
         Parcel p = Parcel.obtain(r);
-        try { p.writeStrongBinder(activity); if (code == RAISE || code == TRANSLUCENT) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
+        try { p.writeStrongBinder(activity); if (code == RAISE || code == TRANSLUCENT || code == FULLSCREEN) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
         catch (android.os.RemoteException e) { /* its process ended */ }
         finally { p.recycle(); }
     }

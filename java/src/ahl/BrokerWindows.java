@@ -12,6 +12,7 @@ import android.os.Parcel;
  * MINIMIZE minimizes an activity's toplevel (Activity.moveTaskToBack, ActivityClientController.moveActivityTaskToBack).
  * ICON gives an activity's toplevel its icon again (Activity.setTaskDescription).
  * TRANSLUCENT: the activity became translucent or opaque (Activity.setTranslucent, ActivityClientController.convertToTranslucent).
+ * FULLSCREEN: an activity's toplevel takes the screen or returns to its window (Activity.requestFullscreenMode).
  * SIZE: the desktop gave the activity's window this size (the next start keeps it, AppConfig, unless maximized).
  * DROP: the files of the drop the window layer just read (W10), as the broker read them along (Windows.drop).
  */
@@ -20,7 +21,8 @@ final class BrokerWindows {
             DROP = IBinder.FIRST_CALL_TRANSACTION + 3;   // as Windows.java
     static IBinder broker;
     static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
-            ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4, FRAME_RATE = IBinder.FIRST_CALL_TRANSACTION + 5;   // as Windows.java
+            ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4, FRAME_RATE = IBinder.FIRST_CALL_TRANSACTION + 5,
+            FULLSCREEN = IBinder.FIRST_CALL_TRANSACTION + 6;   // as Windows.java
     static final android.os.Binder OPS = new android.os.Binder() {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
             if (code == VIEWS) {
@@ -32,6 +34,7 @@ final class BrokerWindows {
             if (code == MINIMIZE) { IBinder activity = d.readStrongBinder(); WindowLayer.main.post(() -> WindowLayer.minimize(activity)); return true; }
             if (code == ICON) { IBinder activity = d.readStrongBinder(); WindowLayer.main.post(() -> WindowLayer.taskDescription(activity)); return true; }
             if (code == TRANSLUCENT) { IBinder activity = d.readStrongBinder(); boolean through = d.readString() != null; WindowLayer.main.post(() -> WindowLayer.translucent(activity, through)); return true; }
+            if (code == FULLSCREEN) { IBinder activity = d.readStrongBinder(); boolean on = d.readString() != null; WindowLayer.main.post(() -> WindowLayer.fullscreen(activity, on)); return true; }
             if (code == FRAME_RATE) { float hz = d.readFloat(); WindowLayer.main.post(() -> WindowLayer.frameRateOverride(hz)); return true; }
             if (code != RAISE) return super.onTransact(code, d, r, f);
             IBinder activity = d.readStrongBinder();

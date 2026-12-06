@@ -31,6 +31,7 @@ final class Tasks {
         ComponentName realActivity, origActivity;
         boolean neverRelinquish = true;
         long front;                    // when it last came to the front
+        boolean fullscreen;            // put to fullscreen by Activity.requestFullscreenMode, its window to return to
         final ArrayList<Am.Start> acts = new ArrayList<>();   // bottom first
         Task(int id) { this.id = id; }
         /** Task.isSameIntentFilter */

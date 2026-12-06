@@ -21,7 +21,7 @@ public final class Win {
     static native void nSetTitle(int id, String title);
     static native void nActivate(int id, String token);   // xdg-activation: the toplevel to the front
     static native void nMinimize(int id);   // xdg_toplevel.set_minimized
-    static native void nToplevelOp(int id, int op, int arg);   // own app header (W2): 1 move, 2 resize(edges), 3 maximize, 4 unmaximize, 5 window menu(x<<16|y)
+    static native void nToplevelOp(int id, int op, int arg);   // own app header (W2): 1 move, 2 resize(edges), 3 maximize, 4 unmaximize, 5 window menu(x<<16|y), 6 fullscreen, 7 unfullscreen
     static native void nDecorationMode(boolean client);   // what new toplevels ask for: client_side (our header, A3 "with Back") or server_side
     static native boolean nKwin();          // the compositor is KWin (a KDE-own global in the registry)
     static native int nWmCaps(int id);      // xdg_toplevel.wm_capabilities: 1 window_menu, 2 maximize, 4 fullscreen, 8 minimize; -1 none sent

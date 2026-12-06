@@ -16,6 +16,10 @@
         <activity android:name="io.github.jimbambuli.ahl.win.StepC" />
         <activity android:name="io.github.jimbambuli.ahl.win.Glass" />
         <activity android:name="io.github.jimbambuli.ahl.win.Coords" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Up" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+        <activity android:name="io.github.jimbambuli.ahl.win.UpSub" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Root" />
+        <activity android:name="io.github.jimbambuli.ahl.win.RootB" />
     </application>
     <instrumentation android:name="io.github.jimbambuli.ahl.win.Nodes" android:targetPackage="io.github.jimbambuli.ahl.win" />
 </manifest>
