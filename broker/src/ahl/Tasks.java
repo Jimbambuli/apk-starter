@@ -240,7 +240,9 @@ final class Tasks {
     }
     static void topResumed(Am.Start s, boolean on) {
         IApplicationThread th = Am.PROCS.get(s.proc);
-        if (th == null || s.token == null) return;
+        // ActivityRecord.scheduleTopResumedActivityChanged: only to an instance in its process (attachedToProcess): not to one
+        // released there, nor to a new process of the same name after its own ended
+        if (th == null || s.token == null || s.released || s.thread != null && th.asBinder() != s.thread) return;
         ClientTransaction ct = new ClientTransaction(th);
         ct.addTransactionItem(new android.app.servertransaction.TopResumedActivityChangeItem(s.token, on));
         try { th.scheduleTransaction(ct); } catch (RemoteException e) { D.log("broker: top resumed: " + e); }
