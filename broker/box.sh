@@ -197,6 +197,17 @@ elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}" --then $A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}"
     --try /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
 fi
+# what the environment of an app's sandbox (and the shell client's) keeps of the launcher's: the runtime's own variables, the
+# locale and time zone, the GPU drivers' settings; not the desktop session's (its paths, sockets, tokens), as an app on
+# Android has zygote's fixed environment, not the user's. box.sh adds what the sandbox needs (ANDROID_*, LD_LIBRARY_PATH ...)
+APP_ENV='^(AHL_[A-Z0-9_]*|LANG|LANGUAGE|LC_[A-Z]*|TZ|WAYLAND_DISPLAY|vk_require_[a-z0-9]*|MESA_[A-Z0-9_]*|LIBGL_[A-Z0-9_]*|GALLIUM_[A-Z0-9_]*|VK_[A-Z0-9_]*|DRI_PRIME|__EGL_[A-Z0-9_]*|__GLX_[A-Z0-9_]*)$'
+# what bwrap reads from descriptors: 210 the seccomp program (jni/boxfilter.c; ARG: nested for the broker), 211/212 passwd
+# and group of the sandbox (the user and nobody, as Flatpak's); from files deleted right away, so that no other descriptor
+# (a pipe of process substitution) reaches the sandbox, where zygote would refuse to fork with it
+box_data() {
+  local t; t=$(mktemp); $B/boxfilter $1 > $t; getent passwd $(id -u) 65534 > $t.p; getent group $(id -g) 65534 > $t.g
+  exec 210< $t 211< $t.p 212< $t.g; rm -f $t $t.p $t.g
+}
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
@@ -304,13 +315,27 @@ case $role in
   bootimage|dexopt)
     if [ $role = bootimage ]; then ex=(--bind $1 $BI --ro-bind $B $B); else ex=(--ro-bind $DX/$KEY $BI); fi
     for n in null zero random urandom; do DEV+=(--dev-bind /dev/$n /dev/$n); done
-    exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
+    box_data; exec 211<&- 212<&-   # no passwd/group here (no /etc)
+    exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --seccomp 210 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
       --symlink usr/lib /lib --symlink usr/bin /bin --proc /proc --tmpfs /dev "${DEV[@]:2}" --ro-bind $AHL_A $A --ro-bind $S /system \
       --ro-bind $B/dexrun /run/ahl/dexrun "${ex[@]}" --remount-ro /dev --remount-ro / \
       /usr/bin/env -i "${DENV[@]}" /run/ahl/dexrun $mode "${DEX[@]}";;
   *) echo "box.sh: role?"; exit 2;;
 esac
-vm; exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
-  --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
+# /etc: not the host's whole one but, as in a Flatpak (the runtime's /etc, from the host resolv.conf, host.conf, hosts,
+# gai.conf, localtime, timezone, machine-id, passwd and group with only the user and nobody: flatpak-run.c), what the host's
+# /usr reads: the dynamic linker's cache, name service, time zone (a link: D.java reads its name), SELinux's switch
+# (libselinux), fontconfig, PulseAudio's and the Vulkan loader's and Mesa's settings
+ETC=(); for n in ld.so.cache nsswitch.conf hosts host.conf gai.conf resolv.conf localtime timezone machine-id selinux/config fonts pulse vulkan drirc; do
+  if [ -L /etc/$n ]; then ETC+=(--symlink "$(readlink /etc/$n)" /etc/$n); elif [ -e /etc/$n ]; then ETC+=(--ro-bind /etc/$n /etc/$n); fi
+done
+ETC+=(--ro-bind-data 211 /etc/passwd --ro-bind-data 212 /etc/group)
+# seccomp (jni/boxfilter.c): the system calls Flatpak's filter takes from apps, in every sandbox; the broker's keeps those
+# it needs to start the apps' sandboxes (bwrap), the apps' sandboxes then have the whole filter on top of it
+[ "$role" = broker ] && SF=nested || SF=
+box_data $SF
+CE=(); if [ "$role" != broker ]; then CE=(--clearenv --setenv PATH /usr/bin); for v in $(compgen -e | grep -E "$APP_ENV"); do CE+=(--setenv $v "${!v}"); done; fi
+vm; exec "${PD[@]}" bwrap --die-with-parent "${CE[@]}" --seccomp 210 --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+  "${ETC[@]}" --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
   "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_ROOT /system --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}"

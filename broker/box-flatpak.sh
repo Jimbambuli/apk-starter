@@ -20,10 +20,10 @@ HIGH=--forward-fd=200
 # spawn SOCK CTL FLAG... : this role again in a portal sub-sandbox (jni/spawn.c: fd 5, fd 6; dies with the broker)
 spawn() {
   local sock=$1 ctl=$2 v; shift 2
-  local fs=(--sandbox --watch-bus --expose-pids $HIGH "$@")
+  local fs=(--sandbox --watch-bus --expose-pids --clear-env $HIGH "$@")   # the environment: APP_ENV (box.sh)
   [ $sock != - ] && fs+=(--forward-fd=5)
   [ $ctl != - ] && fs+=(--forward-fd=6)
-  for v in $(compgen -e | grep -E '^(AHL_[A-Z0-9_]*|WAYLAND_DISPLAY|LANG)$'); do fs+=("--env=$v=${!v}"); done
+  for v in $(compgen -e | grep -E "$APP_ENV"); do fs+=("--env=$v=${!v}"); done
   exec $B/spawn $sock $ctl --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGV[@]}"
 }
 # the portal arguments of a sub-sandbox's view of the shared storage (box.sh storage_view): full, or own PACKAGE

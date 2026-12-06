@@ -36,19 +36,37 @@ mkdir -p $STORE $LOGD $BUILD
 
 hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum); }
 
-# build machine slots: lauf.lock.1-4, each <= 4 cores; held only while building
+# build machine slots: lauf.lock.1..NSLOTS, each <= 4 cores; held only while building. NSLOTS per machine: 4 as before (24 threads), with 32 or
+# more threads a quarter of them (test host: 40 cores, 10 slots); AHL_SLOTS sets it. Locks and store are files of the machine ($BASE, $C): every build machine has its own.
+NSLOTS=${AHL_SLOTS:-$(( $(nproc) >= 32 ? $(nproc) / 4 : 4 ))}
+[ ${AHL_AOSP_SLOTS:-3} -le $NSLOTS ] || export AHL_AOSP_SLOTS=$NSLOTS
 declare -a HELD=()
-take_slots() {
-  while [ ${#HELD[@]} -lt $1 ]; do
-    for n in 1 2 3 4; do
-      [ ${#HELD[@]} -ge $1 ] && break
-      local fd; exec {fd}>$BASE/lauf.lock.$n
-      if flock -n $fd; then HELD+=($fd); else exec {fd}>&-; fi
-    done
-    [ ${#HELD[@]} -ge $1 ] || sleep 20
+# all or nothing, one try (no one waits while holding part of the slots: no deadlock between builds)
+try_slots() {
+  local n fd
+  [ ${#HELD[@]} -ge $1 ] && return 0
+  for n in $(seq 1 $NSLOTS); do
+    exec {fd}>$BASE/lauf.lock.$n
+    if flock -n $fd; then HELD+=($fd); else exec {fd}>&-; fi
+    [ ${#HELD[@]} -ge $1 ] && return 0
+  done
+  release_slots; return 1
+}
+take_slots() { until try_slots $1; do sleep 20; done; }
+release_slots() { local fd; for fd in "${HELD[@]}"; do exec {fd}>&-; done; HELD=(); }
+# slots first, then the AOSP tree lock: wait for the slots without the lock, so the one who builds is never blocked by one who waits.
+# The lock is only probed here (the recipe takes it itself, next, with the slots held: its take_slots finds them in HELD)
+wait_tree() {
+  local g
+  while :; do
+    if try_slots $1; then
+      exec {g}>$C/aosp-tree.lock
+      if flock -n $g; then exec {g}>&-; return 0; fi
+      exec {g}>&-; release_slots
+    fi
+    sleep 20
   done
 }
-release_slots() { local fd; for fd in "${HELD[@]}"; do exec {fd}>&-; done; HELD=(); }
 
 declare -A KEY
 for c in $COMPONENTS; do
@@ -63,12 +81,13 @@ for c in $COMPONENTS; do
     printf '%-8s %s  hit   %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
   fi
   OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
+  [ $c = aosp ] && wait_tree ${AHL_AOSP_SLOTS:-3}
   LOG=$LOGD/$c-$K.log
   set +e
   ( set -e; source $R/components/$c.sh
     for d in $DEPS; do eval "D_$d=$STORE/$d-$ARCH/${KEY[$d]}"; done
     build ) > $LOG 2>&1
-  RC=$?; set -e
+  RC=$?; set -e; release_slots
   [ $RC = 0 ] || { echo "$c: build FAILED, log $LOG"; tail -20 $LOG; exit 1; }
   cp $LOGD/$c.keytext $OUT/.keytext
   mkdir -p $STORE/$c-$ARCH; mv $OUT $DEST
@@ -222,7 +241,7 @@ fi
 # the APKs of data/cts.txt: test packages and the helper APKs of its push lines
 ctsapks() { awk '$1 == "push" { for (i = 3; i <= NF; i++) print $i; next } /^Cts/ { print $1 }' $R/data/cts.txt | sort -u; }
 if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
-  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; exec {TL}>$C/aosp-tree.lock; flock $TL; take_slots 3
+  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; wait_tree 3; exec {TL}>$C/aosp-tree.lock; flock $TL
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh > /dev/null && lunch aosp_x86_64-bp4a-userdebug > /dev/null \
     && nice -n 19 ionice -c3 m -j12 $(ctsapks)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
   for a in $(ctsapks); do   # a helper without a test suite of its own is in the directory of the test package that has it as data
