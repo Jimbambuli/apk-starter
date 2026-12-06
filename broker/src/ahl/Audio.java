@@ -410,8 +410,38 @@ final class Audio extends android.media.IAudioService.Stub {
     /** AudioManager.adjustVolume: no media session takes it (MediaSessionService.dispatchAdjustVolume), the default stream. */
     public void adjustVolume(int dir, int flags) { adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, flags); }
     public boolean isValidRingerMode(int mode) { return mode >= AudioManager.RINGER_MODE_SILENT && mode <= AudioManager.RINGER_MODE_MAX; }
-    /** No system UI ringtone player (IRingtonePlayer of SystemUI): Ringtone plays in the app's process. */
-    public android.media.IRingtonePlayer getRingtonePlayer() { return null; }
+    /** The system's ringtone player: SystemUI's RingtonePlayer (AhlRingtonePlayer, aosp/vendor/ahl/ringtone) registers
+     *  itself here (REMOTE_AUDIO_PLAYBACK). SystemUI runs from the boot on a device; here its service is bound on the
+     *  first lookup and waited for (not on the main thread, which handles the binding). */
+    private volatile android.media.IRingtonePlayer ringtonePlayer;
+    private final java.util.concurrent.CountDownLatch ringtonePlayerSet = new java.util.concurrent.CountDownLatch(1);
+    private boolean ringtonePlayerBound;
+    public void setRingtonePlayer(android.media.IRingtonePlayer player) {
+        if (!granted(android.Manifest.permission.REMOTE_AUDIO_PLAYBACK, Binder.getCallingUid())) throw new SecurityException("Requires REMOTE_AUDIO_PLAYBACK");
+        ringtonePlayer = player;
+        ringtonePlayerSet.countDown();
+    }
+    public android.media.IRingtonePlayer getRingtonePlayer() {
+        if (ringtonePlayer == null && bindRingtonePlayer() && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            try { ringtonePlayerSet.await(RINGTONE_PLAYER_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+        return ringtonePlayer;
+    }
+    private static final long RINGTONE_PLAYER_WAIT_MS = 10_000;
+    private static final android.content.ComponentName RINGTONE_PLAYER = new android.content.ComponentName("io.github.jimbambuli.ahl.ringtoneplayer",
+            "io.github.jimbambuli.ahl.ringtoneplayer.RingtonePlayerService");
+    private synchronized boolean bindRingtonePlayer() {
+        if (ringtonePlayerBound) return true;
+        long id = Binder.clearCallingIdentity();
+        try {
+            ringtonePlayerBound = Broker.context.bindServiceAsUser(new android.content.Intent().setComponent(RINGTONE_PLAYER), new android.content.ServiceConnection() {
+                @Override public void onServiceConnected(android.content.ComponentName n, IBinder b) {}
+                @Override public void onServiceDisconnected(android.content.ComponentName n) { ringtonePlayer = null; }   // rebinds by itself
+            }, android.content.Context.BIND_IMPORTANT | android.content.Context.BIND_FOREGROUND_SERVICE | android.content.Context.BIND_AUTO_CREATE, android.os.UserHandle.SYSTEM);
+        } finally { Binder.restoreCallingIdentity(id); }
+        if (!ringtonePlayerBound) D.log("broker: audio: " + RINGTONE_PLAYER.flattenToShortString() + " not found");
+        return ringtonePlayerBound;
+    }
     /** AudioManager.ENCODED_SURROUND_OUTPUT setting in its default (auto). */
     public int getEncodedSurroundMode(int targetSdk) { return AudioManager.ENCODED_SURROUND_OUTPUT_AUTO; }
     // Spatializer as SpatializerHelper on a device without one (no spatializer effect, no head tracker)

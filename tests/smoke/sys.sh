@@ -116,6 +116,7 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio recording configs 1 mine 1 48000 session true' $O/app.log \
   && grep -q 'SYS audio recording configs after stop 0 callbacks \[1, 0\]' $O/app.log \
   && grep -q 'SYS audio mic muted true then false rms 0' $O/app.log \
+  && grep -q 'SYS ringtone player remote true title tone660.ogg playing false async SecurityException' $O/app.log \
   && grep -q 'SYS audio soundpool sample 1 loaded true status 0 stream [1-9][0-9]* unloaded-play 0' $O/app.log \
   && grep -q 'SYS audio tone started true session true' $O/app.log \
   && grep -q 'SYS audio effects 15 ns true aec true agc true visualizer created' $O/app.log \

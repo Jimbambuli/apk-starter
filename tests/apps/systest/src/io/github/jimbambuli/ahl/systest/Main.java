@@ -57,6 +57,7 @@ public class Main extends Activity {
             if (st.contains("audio")) try { audio(app); } catch (Throwable e) { log("audio FAILED " + e); }
             try { localSocket(); } catch (Throwable e) { log("localsocket FAILED " + e); e.printStackTrace(); }
             if (st.contains("keystore")) try { keystore(); } catch (Throwable e) { log("keystore FAILED " + e); e.printStackTrace(); }
+            if (st.contains("audio")) try { ringtonePlayer(app); } catch (Throwable e) { log("ringtone FAILED " + e); e.printStackTrace(); }
             log("done");
         }, "systest").start();
     }
@@ -153,6 +154,21 @@ public class Main extends Activity {
         short[] s = new short[(int) (rate * secs)];
         for (int i = 0; i < s.length; i++) s[i] = (short) (12000 * Math.sin(2 * Math.PI * freq * i / rate));
         return s;
+    }
+
+    /** The system's ringtone player (AudioManager.getRingtonePlayer, SystemUI's RingtonePlayer): another process, the
+     *  title of a URI without a provider, nothing playing for a new token, asynchronous playback for the system only. */
+    static void ringtonePlayer(Context c) throws Exception {
+        Object p = AudioManager.class.getMethod("getRingtonePlayer").invoke(c.getSystemService(AudioManager.class));
+        if (p == null) { log("ringtone player null"); return; }
+        Class<?> k = Class.forName("android.media.IRingtonePlayer");
+        android.os.IBinder b = (android.os.IBinder) k.getMethod("asBinder").invoke(p);
+        String title = (String) k.getMethod("getTitle", android.net.Uri.class).invoke(p, android.net.Uri.parse("file:///ahl/ringtones/tone660.ogg"));
+        boolean playing = (Boolean) k.getMethod("isPlaying", android.os.IBinder.class).invoke(p, new android.os.Binder());
+        String async;
+        try { k.getMethod("stopAsync").invoke(p); async = "allowed"; }
+        catch (java.lang.reflect.InvocationTargetException e) { async = e.getCause().getClass().getSimpleName(); }
+        log("ringtone player remote " + (b.queryLocalInterface("android.media.IRingtonePlayer") == null) + " title " + title + " playing " + playing + " async " + async);
     }
 
     static void audio(Context c) throws Exception {
