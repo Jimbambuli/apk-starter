@@ -56,7 +56,10 @@ final class Hals {
     static boolean add(String name, IBinder b) {
         int uid = Binder.getCallingUid();
         synchronized (Hals.class) {
-            if (!declared(name) || services == null || services.stream().noneMatch(s -> s.uid == uid)) return false;
+            // as servicemanager logs its refusals (VINTF, SELinux)
+            String refused = !declared(name) ? "not declared" : services == null || services.stream().noneMatch(s -> s.uid == uid)
+                    ? "no HAL process of that uid" : null;
+            if (refused != null) { D.log("hals: " + name + " not added from uid " + uid + ": " + refused); return false; }
         }
         Broker.SERVICES.put(name, b);
         try {
