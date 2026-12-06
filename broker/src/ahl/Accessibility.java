@@ -724,6 +724,14 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         windowsChanged();
     }
 
+    /** updateAccessibilityServiceUidsLocked: the uids of the bound services (AudioService's accessibility volume) */
+    static java.util.Set<Integer> serviceUids() {
+        Accessibility a;
+        synchronized (Accessibility.class) { a = service; }
+        java.util.Set<Integer> u = new java.util.HashSet<>();
+        if (a != null) synchronized (a) { for (A11yConnection.App c : a.bound.values()) u.add(c.getServiceInfo().getResolveInfo().serviceInfo.applicationInfo.uid); }
+        return u;
+    }
     /** The desktop's keyboard focus moved to another app (WlFocus): the active window changes. */
     static void focusChanged() {
         Accessibility a;
