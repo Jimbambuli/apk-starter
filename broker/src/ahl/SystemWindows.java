@@ -41,9 +41,14 @@ final class SystemWindows {
     private static Windows.W lastParent;
     static IWindowSession session;
 
+    /** c, for a service whose windows are system windows (AutofillManagerService): after init */
+    static android.content.Context ready(android.content.Context c) {
+        try { init(); } catch (Exception e) { throw new RuntimeException(e); }
+        return c;
+    }
     /** Before the first window: fonts (the map apps get, FontMap), software drawing (no GPU in the broker) and frames by
      *  time instead of vsync (no display connection); the session the broker's WindowManagerGlobal opens. */
-    static synchronized void init() throws Exception {
+    private static synchronized void init() throws Exception {
         if (session != null) return;
         android.os.SharedMemory map = FontMap.get();
         if (map != null) android.graphics.Typeface.setSystemFontMap(map); else android.graphics.Typeface.loadPreinstalledSystemFontMap();

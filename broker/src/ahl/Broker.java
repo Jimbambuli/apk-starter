@@ -653,10 +653,7 @@ final class Broker {
         LAZY.put("sensor_privacy", SensorPrivacy::new);
         // SystemServer's AutofillManagerService (FEATURE_AUTOFILL), CredentialManagerService (FEATURE_CREDENTIALS) and
         // SelectionToolbarManagerService (not TV, not watch): unchanged; autofill services and credential providers are apps
-        LAZY.put("autofill", () -> {   // its dropdown and dialogs: SystemWindows
-            try { SystemWindows.init(); } catch (Exception e) { throw new RuntimeException(e); }
-            return SystemServices.start(() -> new com.android.server.autofill.AutofillManagerService(SystemServices.onMain(context)), "autofill");
-        });
+        LAZY.put("autofill", () -> SystemServices.start(() -> new com.android.server.autofill.AutofillManagerService(SystemWindows.ready(SystemServices.onMain(context))), "autofill"));   // its dropdown and dialogs: SystemWindows
         LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
         LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
