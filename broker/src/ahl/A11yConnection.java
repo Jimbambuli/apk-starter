@@ -67,7 +67,25 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
         synchronized (this) { info.updateDynamicallyConfigurableProperties(null, i); }
         Accessibility.service().changed();   // the clients' relevant event types
     }
-    public void setAttributionTag(String tag) {}   // the tag of the service's AppOps notes; app ops of accessibility are not noted here
+    private String attributionTag;
+    public synchronized void setAttributionTag(String tag) { attributionTag = tag; }   // the tag of its app op notes
+    /**
+     * AccessibilitySecurityPolicy.checkAccessibilityAccess: an app's service notes OP_ACCESS_ACCESSIBILITY for each event and
+     * query (allowed: it may have them); the UiAutomation (no resolve info) always may.
+     */
+    boolean access() {
+        AccessibilityServiceInfo i = getServiceInfo();
+        if (i.getResolveInfo() == null) return true;
+        int uid = i.getResolveInfo().serviceInfo.applicationInfo.uid; String pkg = i.getResolveInfo().serviceInfo.packageName, tag;
+        synchronized (this) { tag = attributionTag; }
+        boolean own = Binder.getCallingPid() == android.os.Process.myPid();
+        long t = Binder.clearCallingIdentity();
+        try {
+            android.app.AppOpsManager ops = Broker.context.getSystemService(android.app.AppOpsManager.class);
+            return (own ? ops.noteOpNoThrow(android.app.AppOpsManager.OPSTR_ACCESS_ACCESSIBILITY, uid, pkg, tag, null)
+                    : ops.noteOp(android.app.AppOpsManager.OPSTR_ACCESS_ACCESSIBILITY, uid, pkg, tag, null)) == android.app.AppOpsManager.MODE_ALLOWED;
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
     public void setCacheEnabled(boolean enabled) { synchronized (this) { usesCache = enabled; } Accessibility.service().changed(); }
     synchronized boolean usesCache() { return usesCache; }
     private boolean can(int capability) { return (getServiceInfo().getCapabilities() & capability) != 0; }
@@ -75,7 +93,7 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     boolean canRetrieveContent() { return can(AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT); }
     /** canRetrieveWindowsLocked: content, and the service asked for the windows. */
     private boolean windowsAllowed() {
-        return canRetrieveContent() && (getServiceInfo().flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0;
+        return canRetrieveContent() && (getServiceInfo().flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0 && access();
     }
 
     /** notifyAccessibilityEvent: the events the service wants (clientWantsEventLocked), the last of a type after the
@@ -83,7 +101,7 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     void event(AccessibilityEvent e) {
         int type = e.getEventType();
         boolean wants = wants(e), cache = usesCache() && (android.view.accessibility.AccessibilityCache.CACHE_CRITICAL_EVENTS_MASK & type) != 0;
-        if (!wants && !cache) return;
+        if (!wants && !cache || !access()) return;
         AccessibilityEvent copy = new AccessibilityEvent(e);
         long timeout = getServiceInfo().notificationTimeout;
         android.os.Handler h = Accessibility.service().handler();
@@ -134,7 +152,7 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
         };
     }
     /** The window of a query, when the service may see its content (canGetAccessibilityNodeInfoLocked). */
-    private Accessibility.Conn target(int window) { return canRetrieveContent() ? Accessibility.service().window(window) : null; }
+    private Accessibility.Conn target(int window) { return canRetrieveContent() && access() ? Accessibility.service().window(window) : null; }
     public String[] findAccessibilityNodeInfoByAccessibilityId(int window, long node, int id, IAccessibilityInteractionConnectionCallback cb,
             int flags, long tid, Bundle args) throws RemoteException {
         Accessibility.Conn c = target(window);

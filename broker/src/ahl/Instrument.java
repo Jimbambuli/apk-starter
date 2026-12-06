@@ -189,6 +189,11 @@ final class Instrument {
         public boolean injectInputEvent(android.view.InputEvent e, boolean sync, boolean anim) {
             return android.hardware.input.InputManagerGlobal.getInstance().injectInputEvent(e, sync ? 2 : 0);
         }
+        /** UiAutomationConnection.injectInputEventToInputFilter: through accessibility's input filter (INJECT_EVENTS of the shell) */
+        public void injectInputEventToInputFilter(android.view.InputEvent e) throws RemoteException {
+            trusted();
+            accessibility().injectInputEventToInputFilter(e);
+        }
         public void syncInputTransactions(boolean anim) {}
         /** The display's rotation is the desktop's (the compositor's output transform), which a Wayland client does not
          *  set: not frozen, as UiAutomationConnection when the window manager does not answer (false). */

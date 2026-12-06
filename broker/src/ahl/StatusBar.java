@@ -38,6 +38,13 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
     /** StatusBarManagerService's LocalServices side, as with no status bar registered (mBar null): MediaRouter2's
      *  showSystemOutputSwitcher reaches it and nothing is shown. */
     static final class Internal implements com.android.server.statusbar.StatusBarManagerInternal {
+        /** The recent apps (SystemUI's Recents): the desktop's overview of its windows, KWin's or GNOME Shell's. */
+        @Override public void toggleRecentApps() {
+            try { Dbus.session().call("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", "Overview"); return; }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+            try { Dbus.session().set("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive", "b", true); }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+        }
         @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
     }
 }

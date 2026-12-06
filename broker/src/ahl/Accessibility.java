@@ -167,10 +167,53 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         synchronized (this) { if (binding.get(name) != sc) return; bound.remove(name); }
         changed(true);
     }
+    /**
+     * performAccessibilityShortcutInternal (on the service's thread): the shortcut's target, the given one if it is among the
+     * targets, else the only one (several: SystemUI's choice, not here). An activity target (ACCESSIBILITY_SHORTCUT_TARGET)
+     * is started; a service is turned on or off, or, when it requests the accessibility button, told of the click. The
+     * framework's own targets (magnification, color inversion ...) are not here.
+     */
+    public void performAccessibilityShortcut(int displayId, int type, String target) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        handler().post(() -> {
+            List<String> l = getShortcutTargets(type);
+            if (l.isEmpty()) return;
+            String t = target != null && l.contains(target) ? target : l.size() == 1 ? l.get(0) : null;
+            android.content.ComponentName c = t == null ? null : android.content.ComponentName.unflattenFromString(t);
+            if (c == null) { D.log("broker: accessibility shortcut: no single target " + l); return; }
+            for (android.content.pm.ResolveInfo r : Broker.context.getPackageManager().queryIntentActivities(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_ACCESSIBILITY_SHORTCUT_TARGET), android.content.pm.PackageManager.GET_META_DATA)) {
+                if (!c.equals(r.activityInfo.getComponentName())) continue;
+                Broker.context.startActivity(new android.content.Intent().setComponent(c)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));   // launchShortcutTargetActivity
+                return;
+            }
+            AccessibilityServiceInfo info = null;
+            for (AccessibilityServiceInfo i : installed()) if (c.equals(i.getComponentName())) info = i;
+            if (info == null) { D.log("broker: accessibility shortcut: no target " + c); return; }
+            A11yConnection.App a;
+            synchronized (this) { a = bound.get(c); }
+            int sdk = info.getResolveInfo().serviceInfo.applicationInfo.targetSdkVersion;
+            boolean button = (info.flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0;
+            int hardware = com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.HARDWARE;
+            if (sdk <= android.os.Build.VERSION_CODES.Q && type == hardware || sdk > android.os.Build.VERSION_CODES.Q && !button) {
+                if (a == null) setEnabled(c, true); else disable(c);
+            } else if (type == hardware && !enabled().contains(c)) setEnabled(c, true);
+            else if (a != null && (a.getServiceInfo().flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0) {
+                try { a.client.onAccessibilityButtonClicked(displayId); } catch (RemoteException e) { }
+            }
+        });
+    }
+    private List<String> getShortcutTargets(int type) {
+        long t = Binder.clearCallingIdentity();
+        try { return getAccessibilityShortcutTargets(type, 0); } finally { Binder.restoreCallingIdentity(t); }
+    }
     /** AccessibilityServiceConnection.disableSelf: out of ENABLED_ACCESSIBILITY_SERVICES (which unbinds it). */
-    void disable(android.content.ComponentName name) {
+    void disable(android.content.ComponentName name) { setEnabled(name, false); }
+    /** enable/disableAccessibilityServiceLocked: into or out of ENABLED_ACCESSIBILITY_SERVICES. */
+    private void setEnabled(android.content.ComponentName name, boolean on) {
         java.util.Set<android.content.ComponentName> s = enabled();
-        if (!s.remove(name)) return;
+        if (on ? !s.add(name) : !s.remove(name)) return;
         StringBuilder b = new StringBuilder();
         for (android.content.ComponentName c : s) b.append(b.length() > 0 ? ":" : "").append(c.flattenToShortString());
         android.provider.Settings.Secure.putString(Broker.context.getContentResolver(), android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, b.toString());
@@ -326,14 +369,75 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         }
         return l;
     }
-    /** AccessibilityUserState's ui timeouts from Settings.Secure (default 0), as IntPair(interactive, non-interactive) */
+    /** updateRecommendedUiTimeoutLocked: the user's ui timeouts from Settings.Secure; where 0, the longest of the bound
+     *  services' (their info), as IntPair(interactive, non-interactive) */
     public long getRecommendedTimeoutMillis() {
         long id = Binder.clearCallingIdentity();
         try {
             android.content.ContentResolver r = Broker.context.getContentResolver();
-            return com.android.internal.util.IntPair.of(android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_INTERACTIVE_UI_TIMEOUT_MS, 0),
-                    android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_NON_INTERACTIVE_UI_TIMEOUT_MS, 0));
+            int in = android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_INTERACTIVE_UI_TIMEOUT_MS, 0);
+            int non = android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_NON_INTERACTIVE_UI_TIMEOUT_MS, 0);
+            if (in == 0 || non == 0) {
+                int sin = 0, snon = 0;
+                synchronized (this) {
+                    for (A11yConnection.App a : bound.values()) {
+                        sin = Math.max(sin, a.getServiceInfo().getInteractiveUiTimeoutMillis());
+                        snon = Math.max(snon, a.getServiceInfo().getNonInteractiveUiTimeoutMillis());
+                    }
+                }
+                if (in == 0) in = sin;
+                if (non == 0) non = snon;
+            }
+            return com.android.internal.util.IntPair.of(in, non);
         } finally { Binder.restoreCallingIdentity(id); }
+    }
+
+    /** the permission of an @EnforcePermission method (PermissionEnforcer's message) */
+    private static void enforce(String p) {
+        if (Am.checkComponentPermission(p, Binder.getCallingPid(), Binder.getCallingUid(), -1, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Access denied, requires: " + p);
+    }
+    /** SystemUI's system actions (SystemActionPerformer), which services list and perform */
+    public void registerSystemAction(android.app.RemoteAction action, int id) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        long t = Binder.clearCallingIdentity();
+        try { actions().registerSystemAction(id, action); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    public void unregisterSystemAction(int id) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        long t = Binder.clearCallingIdentity();
+        try { actions().unregisterSystemAction(id); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** CaptioningManagerImpl: Settings.Secure ODI_CAPTIONS_ENABLED and ODI_CAPTIONS_VOLUME_UI_ENABLED */
+    public void setSystemAudioCaptioningEnabled(boolean on, int userId) { secure(android.Manifest.permission.SET_SYSTEM_AUDIO_CAPTION, android.provider.Settings.Secure.ODI_CAPTIONS_ENABLED, on); }
+    public void setSystemAudioCaptioningUiEnabled(boolean on, int userId) { secure(android.Manifest.permission.SET_SYSTEM_AUDIO_CAPTION, android.provider.Settings.Secure.ODI_CAPTIONS_VOLUME_UI_ENABLED, on); }
+    private static void secure(String perm, String name, boolean on) {
+        enforce(perm);
+        long t = Binder.clearCallingIdentity();
+        try { android.provider.Settings.Secure.putInt(Broker.context.getContentResolver(), name, on ? 1 : 0); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** Settings.Secure ENABLED_ACCESSIBILITY_AUDIO_DESCRIPTION_BY_DEFAULT (AccessibilityUserState.isAudioDescriptionByDefaultEnabledLocked) */
+    public boolean isAudioDescriptionByDefaultEnabled() {
+        long t = Binder.clearCallingIdentity();
+        try { return android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_AUDIO_DESCRIPTION_BY_DEFAULT, 0) == 1; }
+        finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** An event as if from the device (AccessibilityInputFilter's start): to the focused window's input. */
+    public void injectInputEventToInputFilter(android.view.InputEvent e) {
+        enforce(android.Manifest.permission.INJECT_EVENTS);
+        long t = Binder.clearCallingIdentity();
+        try { ((Input) Broker.service("input")).injectInputEvent(e, 0); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** AccessibilityWindowManager: the window token of a window id, and back (the caller's own windows; the system's any) */
+    public synchronized IBinder getWindowToken(int windowId, int userId) {
+        enforce(android.Manifest.permission.RETRIEVE_WINDOW_CONTENT);
+        for (Conn n : conns.values()) if (n.id == windowId) return n.window;
+        return null;
+    }
+    public synchronized int getAccessibilityWindowId(IBinder token) {
+        int uid = Binder.getCallingUid();
+        Conn n = token != null ? conns.get(token) : null;
+        return n != null && (n.uid == uid || android.os.UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) ? n.id : AccessibilityWindowInfo.UNDEFINED_WINDOW_ID;
     }
     /** AccessibilityUserState's defaults from the framework resources (nobody changes them here). */
     public synchronized int getFocusStrokeWidth() { return focusStrokeWidth >= 0 ? focusStrokeWidth : android.content.res.Resources.getSystem().getDimensionPixelSize(com.android.internal.R.dimen.accessibility_focus_highlight_stroke_width); }
@@ -344,7 +448,27 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         synchronized (this) { l = new ArrayList<>(bound.values()); }
         for (A11yConnection.App a : l) { try { a.client.onInterrupt(); } catch (RemoteException e) { } }
     }
-    public List<String> getAccessibilityShortcutTargets(int type, int userId) { return new ArrayList<>(); }
+    /**
+     * getAccessibilityShortcutTargetsInternal: the targets of a shortcut type from its setting (ShortcutUtils); for the
+     * accessibility button (SOFTWARE) also the bound legacy services (targetSdk Q or older) that request the button.
+     */
+    public List<String> getAccessibilityShortcutTargets(int type, int userId) {
+        enforce(android.Manifest.permission.MANAGE_ACCESSIBILITY);
+        long t = Binder.clearCallingIdentity();
+        try {
+            List<String> l = new ArrayList<>(com.android.internal.accessibility.util.ShortcutUtils.getShortcutTargetsFromSettings(Broker.context, type, 0));
+            if (type == com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.SOFTWARE) synchronized (this) {
+                for (A11yConnection.App a : bound.values()) {
+                    AccessibilityServiceInfo i = a.getServiceInfo();
+                    if ((i.flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) == 0
+                            || i.getResolveInfo().serviceInfo.applicationInfo.targetSdkVersion > android.os.Build.VERSION_CODES.Q) continue;
+                    String n = a.component.flattenToString();
+                    if (!l.contains(n)) l.add(n);
+                }
+            }
+            return l;
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
     /** CaptioningManagerImpl: Settings.Secure ODI_CAPTIONS_VOLUME_UI_ENABLED, default off */
     public boolean isSystemAudioCaptioningUiEnabled(int userId) {
         long id = Binder.clearCallingIdentity();

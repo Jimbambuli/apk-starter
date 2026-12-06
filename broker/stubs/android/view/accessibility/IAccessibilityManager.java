@@ -19,6 +19,15 @@ public interface IAccessibilityManager extends android.os.IInterface {
     void registerUiTestAutomationService(android.os.IBinder owner, android.accessibilityservice.IAccessibilityServiceClient client, android.accessibilityservice.AccessibilityServiceInfo info, int userId, int flags) throws android.os.RemoteException;
     void unregisterUiTestAutomationService(android.accessibilityservice.IAccessibilityServiceClient client) throws android.os.RemoteException;
     void setAccessibilityWindowAttributes(int displayId, int windowId, int userId, AccessibilityWindowAttributes attributes) throws android.os.RemoteException;
+    void registerSystemAction(android.app.RemoteAction action, int actionId) throws android.os.RemoteException;
+    void unregisterSystemAction(int actionId) throws android.os.RemoteException;
+    void setSystemAudioCaptioningEnabled(boolean isEnabled, int userId) throws android.os.RemoteException;
+    void setSystemAudioCaptioningUiEnabled(boolean isEnabled, int userId) throws android.os.RemoteException;
+    boolean isAudioDescriptionByDefaultEnabled() throws android.os.RemoteException;
+    void injectInputEventToInputFilter(android.view.InputEvent event) throws android.os.RemoteException;
+    android.os.IBinder getWindowToken(int windowId, int userId) throws android.os.RemoteException;
+    int getAccessibilityWindowId(android.os.IBinder windowToken) throws android.os.RemoteException;
+    void performAccessibilityShortcut(int displayId, int shortcutType, String targetName) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements IAccessibilityManager {
         public Stub(android.os.PermissionEnforcer e) {}
         public android.os.IBinder asBinder() { return this; }
