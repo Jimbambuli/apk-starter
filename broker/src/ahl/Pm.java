@@ -598,7 +598,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public ParceledListSlice<PackageInfo> getInstalledPackages(long flags, int userId) {
         Broker.who("package.getInstalledPackages");
         List<PackageInfo> l = new ArrayList<>();
-        for (Pkg k : byName.values()) l.add(packageInfo(k, flags, userId));
+        // ComputerEngine.getInstalledPackagesBody: the packages the flags exclude (no PackageInfo for them) are left out
+        for (Pkg k : byName.values()) { PackageInfo i = packageInfo(k, flags, userId); if (i != null) l.add(i); }
         return new ParceledListSlice<>(l);
     }
     public ParceledListSlice<ApplicationInfo> getInstalledApplications(long flags, int userId) {
