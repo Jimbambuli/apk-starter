@@ -115,6 +115,11 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             throw new UnsupportedOperationException("System does not support feature " + PackageManager.FEATURE_TELECOM);
         callingPackage(pkg);
     }
+    /** isCallerSystemApp: a package of the calling uid is a system app */
+    static boolean callerSystemApp() {
+        Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+        return k != null && (k.p.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+    }
     /** enforceUserHandleMatchesCaller: only user 0 exists */
     static void user(PhoneAccountHandle h) {
         if (!h.getUserHandle().equals(Binder.getCallingUserHandle()) && !granted(Manifest.permission.INTERACT_ACROSS_USERS_FULL))
@@ -141,12 +146,28 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION)) enforce(Manifest.permission.REGISTER_SIM_SUBSCRIPTION, null);
         if (a.hasCapabilities(PhoneAccount.CAPABILITY_MULTI_USER)) enforce(Manifest.permission.INTERACT_ACROSS_USERS, null);
+        // the voice calling indications are for SIM accounts and connection managers of callers that may register SIM accounts
+        if ((a.hasCapabilities(PhoneAccount.CAPABILITY_SUPPORTS_VOICE_CALLING_INDICATIONS) || a.hasCapabilities(PhoneAccount.CAPABILITY_VOICE_CALLING_AVAILABLE))
+                && (!(a.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) || a.hasCapabilities(PhoneAccount.CAPABILITY_CONNECTION_MANAGER))
+                    || !granted(Manifest.permission.REGISTER_SIM_SUBSCRIPTION)))
+            throw new SecurityException("Only SIM subscriptions and connection managers are allowed to declare "
+                    + "CAPABILITY_SUPPORTS_VOICE_CALLING_INDICATIONS and CAPABILITY_VOICE_CALLING_AVAILABLE");
         Bundle x = a.getExtras();
-        if (x != null && x.getBoolean(PhoneAccount.EXTRA_SKIP_CALL_FILTERING)) enforce(Manifest.permission.MODIFY_PHONE_STATE, "registerPhoneAccount requires MODIFY_PHONE_STATE permission.");
+        if (x != null && x.getBoolean(PhoneAccount.EXTRA_SKIP_CALL_FILTERING)) {
+            enforce(Manifest.permission.MODIFY_PHONE_STATE, "registerPhoneAccount requires MODIFY_PHONE_STATE permission.");
+            if (!callerSystemApp()) throw new SecurityException("EXTRA_SKIP_CALL_FILTERING is only available to system apps.");
+        }
         if (Binder.getCallingUid() != android.os.Process.SHELL_UID) user(h);
         // as TelecomServiceImpl.registerPhoneAccount: an empty group id of a caller without MODIFY_PHONE_STATE is cleared
         if (android.text.TextUtils.isEmpty(a.getGroupId()) && !granted(Manifest.permission.MODIFY_PHONE_STATE)) a = new PhoneAccount.Builder(a).setGroupId(null).build();
         // PhoneAccountRegistrar.registerPhoneAccount: the ConnectionService must be there and ask for BIND_TELECOM_CONNECTION_SERVICE
+        // validateSimultaneousCallingPackageNames: a restriction names accounts of the registering package only
+        if (a.hasSimultaneousCallingRestriction())
+            for (PhoneAccountHandle o : a.getSimultaneousCallingRestriction()) {
+                if (o.getComponentName() == null) throw new IllegalArgumentException("ComponentName is null");
+                if (!h.getComponentName().getPackageName().equals(o.getComponentName().getPackageName()))
+                    throw new SecurityException("The package name of the PhoneAccount does not match one or more of the package names set in the simultaneous calling restriction.");
+            }
         if (!connectionService(h.getComponentName())) throw new IllegalArgumentException("PhoneAccount connection service requires BIND_TELECOM_CONNECTION_SERVICE permission.");
         PhoneAccount old;
         synchronized (this) {
@@ -157,7 +178,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             save();
         }
         D.log("broker: telecom: account " + h.getComponentName().flattenToShortString() + " " + h.getId() + (a.isSelfManaged() ? " (self-managed)" : ""));
-        if (!a.isSelfManaged()) told(old == null ? TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED : null, h);
+        if (old == null) told(TelecomManager.ACTION_PHONE_ACCOUNT_REGISTERED, h);
     }
     /** PhoneAccountRegistrar: the component is a service of an installed package with that permission. */
     private static boolean connectionService(ComponentName cn) {
@@ -168,13 +189,25 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         } catch (RuntimeException e) { return false; }
         finally { Binder.restoreCallingIdentity(t); }
     }
-    /** ACTION_PHONE_ACCOUNT_REGISTERED/UNREGISTERED to the default dialer: there is none here. */
-    private static void told(String action, PhoneAccountHandle h) { }
+    /** CallsManager.broadcastRegisterIntent/broadcastUnregisterIntent: to the holders of
+     *  PROCESS_PHONE_ACCOUNT_REGISTRATION and, directed, to the default dialer. */
+    private void told(String action, PhoneAccountHandle h) {
+        String d = dialer();
+        long t = Binder.clearCallingIdentity();
+        try {
+            android.content.Context c = android.app.ActivityThread.currentApplication();
+            Intent i = new Intent(action).addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND).putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, h);
+            c.sendBroadcastAsUser(i, android.os.UserHandle.ALL, "android.permission.PROCESS_PHONE_ACCOUNT_REGISTRATION");
+            if (!android.text.TextUtils.isEmpty(d))
+                c.sendBroadcastAsUser(new Intent(action).setPackage(d).putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, h), android.os.UserHandle.ALL, null);
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
     public void unregisterPhoneAccount(PhoneAccountHandle h, String pkg) {
         modification(h.getComponentName().getPackageName());
         user(h);
         synchronized (this) { if (accounts.remove(h) == null) return; save(); }
         D.log("broker: telecom: account " + h.getId() + " unregistered");
+        told(TelecomManager.ACTION_PHONE_ACCOUNT_UNREGISTERED, h);
     }
     /** enablePhoneAccount: MODIFY_PHONE_STATE; false for an account that is not registered. */
     public boolean enablePhoneAccount(PhoneAccountHandle h, boolean on) {
@@ -303,6 +336,8 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     }
     public ParceledListSlice<PhoneAccountHandle> getCallCapablePhoneAccounts(boolean disabled, String pkg, String feature, boolean all) {
         Telephony.allowed(pkg, "getCallCapablePhoneAccounts", Telephony.PRIVILEGED, Telephony.READ);
+        // the disabled accounts only for READ_PRIVILEGED_PHONE_STATE, otherwise nothing
+        if (disabled && !granted(Telephony.PRIVILEGED)) return ParceledListSlice.emptyList();
         List<PhoneAccountHandle> l = new ArrayList<>();
         synchronized (this) { for (PhoneAccount a : accounts.values()) if (a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && (disabled || a.isEnabled())) l.add(a.getAccountHandle()); }
         return new ParceledListSlice<>(l);
