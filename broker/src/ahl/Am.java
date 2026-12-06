@@ -970,6 +970,9 @@ final class Am {
         // PendingIntents (PendingIntentController)
         public android.content.IIntentSender getIntentSenderWithFeature(int type, String pkg, String featureId, IBinder token,
                 String who, int requestCode, Intent[] intents, String[] types, int flags, Bundle options, int userId) {
+            // AMS.getIntentSenderWithFeatureAsApp: the user through handleIncomingUser (USER_CURRENT: the current one, as the
+            // system makes them, e.g. CompanionDeviceManagerService's association dialog)
+            userId = handleIncomingUser(Binder.getCallingPid(), Binder.getCallingUid(), userId, type == ActivityManager.INTENT_SENDER_BROADCAST, false, "getIntentSender", null);
             return PendingIntents.get(type, pkg, token, who, requestCode, intents, types, flags, options, userId, Binder.getCallingUid());
         }
         public android.content.IIntentSender getIntentSender(int type, String pkg, IBinder token, String who, int requestCode,
