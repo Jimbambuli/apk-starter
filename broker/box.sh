@@ -197,6 +197,10 @@ elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}" --then $A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}"
     --try /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
 fi
+# what the environment of an app's sandbox (and the shell client's) keeps of the launcher's: the runtime's own variables, the
+# locale and time zone, the GPU drivers' settings; not the desktop session's (its paths, sockets, tokens), as an app on
+# Android has zygote's fixed environment, not the user's. box.sh adds what the sandbox needs (ANDROID_*, LD_LIBRARY_PATH ...)
+APP_ENV='^(AHL_[A-Z0-9_]*|LANG|LANGUAGE|LC_[A-Z]*|TZ|WAYLAND_DISPLAY|vk_require_[a-z0-9]*|MESA_[A-Z0-9_]*|LIBGL_[A-Z0-9_]*|GALLIUM_[A-Z0-9_]*|VK_[A-Z0-9_]*|DRI_PRIME|__EGL_[A-Z0-9_]*|__GLX_[A-Z0-9_]*)$'
 DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_ROOT=$A/com.android.i18n ANDROID_TZDATA_ROOT=$A/com.android.tzdata LD_LIBRARY_PATH=$A/lib64 PATH=/usr/bin)
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
@@ -313,7 +317,8 @@ esac
 # seccomp (jni/boxfilter.c): the system calls Flatpak's filter takes from apps, in every sandbox; the broker's keeps those
 # it needs to start the apps' sandboxes (bwrap), the apps' sandboxes then have the whole filter on top of it
 [ "$role" = broker ] && SF=nested || SF=
-vm; exec "${PD[@]}" bwrap --die-with-parent --seccomp 9 --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+CE=(); if [ "$role" != broker ]; then CE=(--clearenv --setenv PATH /usr/bin); for v in $(compgen -e | grep -E "$APP_ENV"); do CE+=(--setenv $v "${!v}"); done; fi
+vm; exec "${PD[@]}" bwrap --die-with-parent "${CE[@]}" --seccomp 9 --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
   "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_ROOT /system --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}" 9< <($B/boxfilter $SF)
