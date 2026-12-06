@@ -146,6 +146,19 @@ public final class Main extends Activity {
             pkg[0] = e == null ? null : e.getParcelable("package");
             log("embed " + (e == null ? "FAILED no answer" : e.getString("result")) + " package " + (pkg[0] != null));
             if (pkg[0] != null) runOnUiThread(() -> views[3].setChildSurfacePackage(pkg[0]));
+            if (pkg[0] != null) {   // a SurfaceSyncGroup across processes (the window manager's group: the broker's)
+                Thread.sleep(500);
+                android.window.SurfaceSyncGroup g = new android.window.SurfaceSyncGroup("surf test");
+                java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                SurfaceControl.Transaction t = new SurfaceControl.Transaction();   // applied with the group's: committed when it is
+                t.addTransactionCommittedListener(Runnable::run, done::countDown);
+                g.addTransaction(t);
+                long t0 = android.os.SystemClock.uptimeMillis();
+                boolean added = g.add(pkg[0], () -> { try { own.result(Draw.RECOLOR, "color", 0xff7733ee); } catch (Exception x) { log("FAILED recolor " + x); } });
+                g.markSyncReady();
+                boolean complete = done.await(5, TimeUnit.SECONDS);
+                log("sync group added " + added + " complete " + complete + " in " + (android.os.SystemClock.uptimeMillis() - t0) + " ms");
+            }
             Peer other = new Peer("io.github.jimbambuli.ahl.surf2");
             SurfaceControl b = layer(views[2], "other");
             new SurfaceControl.Transaction().setLayer(b, 6).setPosition(b, 64, 0).apply();

@@ -245,7 +245,7 @@ public final class A3 {
      *  the rotation and the natural orientation, which is that of the output untransformed). */
     static final java.util.Set<android.os.IBinder> keyguardDisablers = new java.util.HashSet<>();   // disableKeyguard tokens of this process
     static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
-    static Object rotation(String method, Object[] args) {
+    static Object rotation(String method, Object[] args) throws android.os.RemoteException {
         switch (method) {
             case "watchRotation":
                 if ((Integer) args[1] != 0) throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + args[1]);
@@ -271,6 +271,11 @@ public final class A3 {
             case "registerScreenRecordingCallback": case "unregisterScreenRecordingCallback":
                 android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DETECT_SCREEN_RECORDING, method);
                 return method.startsWith("register") ? (Object) false : null;
+            // SurfaceSyncGroups across processes (SyncGroups)
+            case "addToSurfaceSyncGroup":
+                return SyncGroups.add((android.os.IBinder) args[0], (Boolean) args[1], (android.window.ISurfaceSyncGroupCompletedListener) args[2],
+                        (android.window.AddToSurfaceSyncGroupResult) args[3]);
+            case "markSurfaceSyncGroupReady": SyncGroups.markReady((android.os.IBinder) args[0]); return null;
             case "removeRotationWatcher":
                 rotationWatchers.removeIf(w -> w.asBinder() == ((android.view.IRotationWatcher) args[0]).asBinder()); return null;
             case "getPreferredOptionsPanelGravity": {

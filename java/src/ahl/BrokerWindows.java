@@ -18,7 +18,8 @@ import android.os.Parcel;
  */
 final class BrokerWindows {
     static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
-            DROP = IBinder.FIRST_CALL_TRANSACTION + 3;   // as Windows.java
+            DROP = IBinder.FIRST_CALL_TRANSACTION + 3, SYNC_REGISTER = IBinder.FIRST_CALL_TRANSACTION + 4,
+            SYNC_LOOKUP = IBinder.FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = IBinder.FIRST_CALL_TRANSACTION + 6;   // as Windows.java
     static IBinder broker;
     static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
             ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4, FRAME_RATE = IBinder.FIRST_CALL_TRANSACTION + 5,
@@ -65,8 +66,20 @@ final class BrokerWindows {
 
     /** ahl.D, after the broker connection: its "window" service. */
     static synchronized void connected(IBinder b) { broker = b; }
-
-    /** DROP: the dropped files as ClipData (null: none) and the IDragAndDropPermissions for them. */
+    /** where the SurfaceSyncGroup of a token is (SyncGroups): registered by its process, looked up by the others */
+    static void syncRegister(IBinder token, IBinder host) throws android.os.RemoteException { syncCall(SYNC_REGISTER, token, host); }
+    static void syncUnregister(IBinder token) throws android.os.RemoteException { syncCall(SYNC_UNREGISTER, token, null); }
+    static IBinder syncLookup(IBinder token) throws android.os.RemoteException { return syncCall(SYNC_LOOKUP, token, null); }
+    private static IBinder syncCall(int code, IBinder token, IBinder host) throws android.os.RemoteException {
+        IBinder b; synchronized (BrokerWindows.class) { b = broker; }
+        if (b == null) return null;   // no broker: no other process's group is found
+        android.os.Parcel d = android.os.Parcel.obtain(b), r = android.os.Parcel.obtain();
+        try {
+            d.writeStrongBinder(token); if (code == SYNC_REGISTER) d.writeStrongBinder(host);
+            b.transact(code, d, r, 0);
+            return code == SYNC_LOOKUP ? r.readStrongBinder() : null;
+        } finally { d.recycle(); r.recycle(); }
+    }
     static synchronized Object[] drop() {
         if (broker == null) return new Object[2];
         Parcel p = Parcel.obtain(broker), r = Parcel.obtain(broker);
