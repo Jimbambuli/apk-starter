@@ -154,6 +154,7 @@ am "" telwatch; has 8 'subs changed' $L; has 8 'cb signal 3' $L; c rsrp -120; ha
 c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
 c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms,telreport; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L; more 8 'report zugestellt' $L
 c fail 1; mark $L; am "" telsend; more 8 'answer eins' $L; c fail 0
+am "" teltoken; has 8 'tel token = ' $L; c sms +41790000009 "Code $(grep -o 'tel token = [^ ]*' $L | tail -1 | cut -d' ' -f4)"; has 8 'answer token' $L
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
 am "" telussd,telpin; has 8 'ussd ok' $L
 am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:117' $D/portal.log; has 8 'tel:.41791111111' $D/portal.log; has 8 'Call Start' $F; c far hangup
@@ -181,6 +182,7 @@ IN
   chk $L 'answer eins result 4 3gpp' "SMS without a network"; chk $L 'answer eins result 2 3gpp' "SMS without the radio"
   chk $F "sms Send .* \+41791234567 'Grüezi €'" "SMS sent"; chk $L 'answer eins result -1 3gpp next false' "... answer"; chk $F "sms Send .* '(x{200})'" "long SMS sent"; chk $L 'answer teil0 result -1 3gpp next false' "... answer of the first part"; chk $L 'answer teil1 result -1 3gpp next true' "... and the last"
   chk $L 'answer data result 1' "data SMS: not with ModemManager"; chk $L 'answer eins result 1 ' "ModemManager fails"
+  chk $L 'tel answer token result' "an SMS with an app's token goes to its intent (AppSmsManager)"; no $L 'tel received .* text Code' "... and to no receiver"
   chk $F "Create .*'delivery-report-request': True" "a delivery intent asks for a status report"; chk $L 'answer bericht result -1' "... sent"
   chk $L 'tel report zugestellt result -1 status 0 report true' "... the delivery intent gets the SMS-STATUS-REPORT (TP-Status 0: received)"
   chk $F "Voice CreateCall .*'\+41791234567'" "placeCall: the SIM dials (Modem.Voice)"; chk $O/tel/portal.log 'OpenURI tel:\+41791111111 ' "ACTION_DIAL"; chk $O/tel/portal.log 'OpenURI tel:117 ' "ACTION_CALL"; chk $L 'incall = (true|false) null' "isInCall, no default dialer"

@@ -1336,8 +1336,9 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String getSmscAddressFromIccEfForSubscriber(int sub, String pkg) { return null; }
         public int getSmsCapacityOnIccForSubscriber(int sub) { return 0; }
         public int checkSmsShortCodeDestination(int sub, String pkg, String feature, String to, String country) { return SmsManager.SMS_CATEGORY_NOT_SHORT_CODE; }
-        public String createAppSpecificSmsToken(int sub, String pkg, PendingIntent i) { return null; }
-        public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return null; }
+        /** SmsController: AOSP's AppSmsManager (the caller's package if none is given); an SMS with the token goes to the app's intent instead of the receivers. */
+        public String createAppSpecificSmsToken(int sub, String pkg, PendingIntent i) { return appSms().createAppSpecificSmsToken(name(pkg), i); }
+        public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return appSms().createAppSpecificSmsTokenWithPackageInfo(sub, name(pkg), prefixes, i); }
         public long getWapMessageSize(String url) { return 0; }
         /** IccSmsInterfaceManager.injectSmsPdu: MODIFY_PHONE_STATE; the PDU is not dispatched (no InboundSmsHandler on the
          *  ModemManager path), the caller hears RESULT_SMS_GENERIC_ERROR as from a phone without one. */
@@ -1462,8 +1463,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
         } catch (Exception e) { D.log("broker: phone: received SMS: " + e); return; }
         SubscriptionManager.putPhoneIdAndSubIdExtra(i, Modem.SLOT, Modem.SUB);
         // SMS_DELIVER only to the default SMS app's receiver, named as a component (so that it reaches the app also while
-        // it is stopped), without a default SMS app to every receiver; when it is done SMS_RECEIVED (SmsBroadcastReceiver)
-        received(new Intent(i).setAction(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setComponent(smsReceiver(defaultApp())),
+        // it is stopped), without a default SMS app to every receiver; when it is done SMS_RECEIVED (SmsBroadcastReceiver).
+        // An SMS with an app's token goes only to that app (AppSmsManager).
+        Intent deliver = new Intent(i).setAction(android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION).setComponent(smsReceiver(defaultApp()));
+        if (appSms().handleSmsReceivedIntent(deliver)) return;
+        received(deliver,
                 new android.content.IIntentReceiver.Stub() {
                     @Override public void performReceive(Intent in, int code, String data, Bundle extras, boolean ordered, boolean sticky, int user) { received(i, null); }
                 });
@@ -1476,6 +1480,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
         if (imei.isEmpty()) return 0;
         return java.nio.ByteBuffer.wrap(java.security.MessageDigest.getInstance("SHA-1").digest((imei + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)), 0, 8).getLong();
     }
+    private static AppSmsManager appSms;
+    private static synchronized AppSmsManager appSms() { if (appSms == null) appSms = new AppSmsManager(Broker.context); return appSms; }
     /** The SIM's carrier configuration, or null without the phone process. */
     static PersistableBundle carrierConfig() {
         Telephony t;
