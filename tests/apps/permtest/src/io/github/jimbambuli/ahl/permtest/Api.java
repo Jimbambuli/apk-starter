@@ -109,6 +109,21 @@ final class Api {
             check("session listed for launchers", listed, true);
             s.abandon();
         }
+        // a multi-package session with a child that inherits an installed package's files
+        android.content.pm.PackageInstaller.SessionParams mp = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        mp.setMultiPackage();
+        int parent = pi.createSession(mp);
+        android.content.pm.PackageInstaller.SessionParams ip = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_INHERIT_EXISTING);
+        ip.setAppPackageName(c.getPackageName());
+        int child = pi.createSession(ip);
+        try (android.content.pm.PackageInstaller.Session p = pi.openSession(parent); android.content.pm.PackageInstaller.Session ch = pi.openSession(child)) {
+            p.addChildSessionId(child);
+            check("session child", Arrays.toString(p.getChildSessionIds()) + " parent " + (ch.getParentSessionId() == parent), "[" + child + "] parent true");
+            check("session remove split", thrown(() -> ch.removeSplit("none")), "none");
+            check("session child not committed alone", thrown(() -> ch.commit(null)), "IllegalStateException");
+            p.abandon();
+        }
+        check("session children abandoned with the parent", pi.getSessionInfo(child), null);
     }
 
     private void packages() throws Exception {

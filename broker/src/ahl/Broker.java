@@ -678,6 +678,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
+        pm.installs.applyStaged();   // as the boot applies staged sessions
         Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("AHL_START")));   // what the command that started this broker starts
         if (first != null) Zygote.expect(first);
         pm.preferred.load();

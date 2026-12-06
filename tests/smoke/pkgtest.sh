@@ -10,6 +10,7 @@ I=$DATA/icons/hicolor/256x256/apps/io.github.Jimbambuli.ApkStarter.io.github.jim
 $CLI install $T/broker/split.apk > $O/install-base.txt 2>&1
 $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install.txt 2>&1
 $CLI list > $O/list.txt 2>&1
+$CLI shell cmd package install -p io.github.jimbambuli.ahl.split -S $(stat -c %s $T/broker/split_de.apk) < $T/broker/split_de.apk > $O/install-inherit.txt 2>&1
 cp $E $O/entry.desktop 2>/dev/null; cp $I $O/icon.png 2>/dev/null
 desktop_exec io.github.jimbambuli.ahl.split > $O/start.txt 2>&1
 waitlog $APPSLOG/io.github.jimbambuli.ahl.split.log 'TIME first_frame' 90 > /dev/null
@@ -37,6 +38,7 @@ chk "a required library is missing: refused, the installed one stays" "grep -q '
 chk "an app for Android 8 has org.apache.http.legacy and android.test.base" "grep -q 'SPLIT libs app lib none none lib' $O/app-old.log"
 chk "base alone refused (required split missing)" "grep -q 'Failure \[INSTALL_FAILED_MISSING_SPLIT' $O/install-base.txt"
 chk "base + split installed in one session" "grep -qx Success $O/install.txt"
+chk "a split alone into the installed package (install -p: the base inherited)" "grep -qx Success $O/install-inherit.txt"
 chk "listed" "grep -q '^io.github.jimbambuli.ahl.split 1.0 (1) uid 1' $O/list.txt"
 chk "desktop entry: Name, Name[de] from the split, Exec start, StartupWMClass" "grep -qx 'Name=Split test' $O/entry.desktop && grep -qx 'Name\[de\]=Teilungstest' $O/entry.desktop && grep -q '^Exec=.*apk-starter start io.github.jimbambuli.ahl.split$' $O/entry.desktop && grep -qx 'StartupWMClass=io.github.jimbambuli.ahl.split' $O/entry.desktop"
 chk "icon written (PNG)" "grep -qx 'Icon=io.github.Jimbambuli.ApkStarter.io.github.jimbambuli.ahl.split' $O/entry.desktop && head -c 8 $O/icon.png | grep -q PNG"
