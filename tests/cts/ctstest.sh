@@ -29,6 +29,9 @@ export AHL_PIPEWIRE=$XDG_RUNTIME_DIR/pipewire-0 PULSE_SERVER=unix:$XDG_RUNTIME_D
 # It rests in the middle of the screen (a locked pointer, Pointer Capture, needs it over the window).
 $(readlink -f $T/own)/bin/fakein abs $(( ${AHL_W:-1280} / 2 )) $(( ${AHL_H:-800} / 2 )) hold > $O/fakein.log 2>&1 & DEV="$DEV $!"
 CTS=${AHL_CTS:?directory with the CTS APKs}; : > $O/results.txt
+# tradefed starts only on a booted device, whose user start granted the default roles (RoleService.onUserStarting): the
+# starter holds HOME before the first test package can be a home screen of the same priority (HomeRoleBehavior's fallback)
+for i in $(seq 60); do [ -n "$(< /dev/null timeout 10 $CLI shell cmd role get-role-holders android.app.role.HOME 2>/dev/null)" ] && break; sleep 1; done
 mapfile -t LIST < ${CTSLIST:-$CTSD/../../data/cts.txt}
 for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   case $apk in ''|\#*) continue;; esac
