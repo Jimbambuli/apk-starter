@@ -66,6 +66,13 @@ final class Telephony implements Broker.Died, Modem.Observer {
     final Modem modem = new Modem(this);
     final Pstn pstn = HostHardware.modem() && HostHardware.modemText.contains("'" + Modem.VOICE + "'") ? new Pstn(modem) : null;
     final Registry registry = new Registry();
+    private final List<EmergencyNumber> testEmergency = new java.util.concurrent.CopyOnWriteArrayList<>();   // emergency-number-test-mode
+    /** EmergencyNumberTracker.getEmergencyNumberList: the SIM's and the default numbers, and the shell's test numbers. */
+    List<EmergencyNumber> emergency(Modem.State s) {
+        List<EmergencyNumber> l = new ArrayList<>(s.emergency());
+        for (EmergencyNumber t : testEmergency) if (l.stream().noneMatch(e -> e.getNumber().equals(t.getNumber()))) l.add(t);
+        return l;
+    }
     final CarrierPrivileges privileges = new CarrierPrivileges();
     final CarrierConfigs carrierConfigs = new CarrierConfigs(privileges);
     private final Set<Integer> users = new HashSet<>();   // uids
@@ -234,6 +241,15 @@ final class Telephony implements Broker.Died, Modem.Observer {
     };
 
     final class Registry extends ITelephonyRegistry.Stub {
+        /** notifyEmergencyNumberList: the listeners of EVENT_EMERGENCY_NUMBER_LIST_CHANGED hear the list. */
+        void emergencyChanged() {
+            Modem.State s = modem.state;
+            Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
+            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
+            for (Listener l : listeners.values()) try {
+                if (l.events.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) l.cb.onEmergencyNumberListChanged(m);
+            } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
+        }
         private final Map<IBinder, Listener> listeners = new ConcurrentHashMap<>();
         private final Map<IBinder, Object[]> subs = new ConcurrentHashMap<>(), props = new ConcurrentHashMap<>();   // {pid, callback}
         private String sub, told;
@@ -318,7 +334,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     l.cb.onDisplayInfoChanged(new android.telephony.TelephonyDisplayInfo(s.networkType(), android.telephony.TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE, s.roaming()));
                 if (e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) {
                     Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
-                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
                     l.cb.onEmergencyNumberListChanged(m);
                 }
                 if (e.contains(TelephonyCallback.EVENT_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGED))
@@ -518,7 +534,8 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 android.os.ShellCallback cb, android.os.ResultReceiver rr) {
             new ShellCmd() {
                 @Override public int onCommand(String cmd) {
-                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify");
+                    if ("emergency-number-test-mode".equals(cmd)) return emergencyTestMode(this);
+                    if (!"numverify".equals(cmd)) return unknown(cmd, "numverify, emergency-number-test-mode");
                     String sub = getNextArg();
                     if (sub == null) { onHelp(); return 0; }
                     int uid = Binder.getCallingUid();
@@ -539,6 +556,37 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 }
             }.exec(this, in, out, err, a, cb, rr);
         }
+        /** TelephonyShellCommand.handleEmergencyNumberTestModeCommand: -a NUMBER[:normal|emergency|unknown], -c, -r NUMBER, -p */
+        private int emergencyTestMode(ShellCmd c) {
+            java.io.PrintWriter err = c.getErrPrintWriter();
+            String opt = c.getNextOption();
+            if (opt == null) { c.getOutPrintWriter().println("Emergency Number Test Mode Commands:\n  emergency-number-test-mode -a <NUMBER>[:<ROUTING>] | -c | -r <NUMBER> | -p"); return 0; }
+            switch (opt) {
+                case "-a": {
+                    String[] p = c.getNextArgRequired().split(":");
+                    if (!EmergencyNumber.validateEmergencyNumberAddress(p[0])) { err.println("An emergency number (only allow '0'-'9', '*', '#' or '+') needs to be specified after -a in the command "); return -1; }
+                    int routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_UNKNOWN;
+                    if (p.length > 1) switch (p[1].toLowerCase(java.util.Locale.ROOT)) {
+                        case "emergency": routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_EMERGENCY; break;
+                        case "normal": routing = EmergencyNumber.EMERGENCY_CALL_ROUTING_NORMAL; break;
+                        case "unknown": break;
+                        default: err.println("\"" + p[1] + "\" is not a valid specification for emergency call routing. Please enter either \"normal\", \"unknown\", or \"emergency\" for call routing. (-a 1234:normal)"); return -1;
+                    }
+                    testEmergency.removeIf(e -> e.getNumber().equals(p[0]));
+                    updateEmergencyNumberListTestMode(1, new EmergencyNumber(p[0], "", "", EmergencyNumber.EMERGENCY_SERVICE_CATEGORY_UNSPECIFIED, new ArrayList<>(), EmergencyNumber.EMERGENCY_NUMBER_SOURCE_TEST, routing));
+                    return 0;
+                }
+                case "-c": updateEmergencyNumberListTestMode(2, null); return 0;
+                case "-r": {
+                    String n = c.getNextArgRequired();
+                    if (!EmergencyNumber.validateEmergencyNumberAddress(n)) { err.println("An emergency number (only allow '0'-'9', '*', '#' or '+') needs to be specified after -r in the command "); return -1; }
+                    for (EmergencyNumber e : new ArrayList<>(testEmergency)) if (e.getNumber().equals(n)) updateEmergencyNumberListTestMode(3, e);
+                    return 0;
+                }
+                case "-p": for (String n : getEmergencyNumberListTestMode()) c.getOutPrintWriter().println(n); return 0;
+                default: c.onHelp(); return 0;
+            }
+        }
         /** getHalVersion: there is no radio HAL (the modem is ModemManager's): HalVersion.UNKNOWN */
         public int getHalVersion(int service) { return -1; }
         public String getImeiForSlot(int slot, String pkg, String feature) { return identifiers("getImeiForSlot") && slot(slot) ? st().imei() : null; }
@@ -551,12 +599,30 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!allowed(pkg, "getEmergencyNumberList", PRIVILEGED, READ)) return new HashMap<>();
             Modem.State s = st();
             Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
-            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+            m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, emergency(s));
             return m;
         }
         public boolean isEmergencyNumber(String number, boolean exact) {
             String n = PhoneNumberUtils.extractNetworkPortion(number);
-            return st().emergency().stream().anyMatch(e -> e.getNumber().equals(n));
+            return emergency(st()).stream().anyMatch(e -> e.getNumber().equals(n));
+        }
+        /** EmergencyNumberTracker.executeEmergencyNumberTestModeCommand (the shell only): add (1, if not an emergency number
+         *  yet), reset (2), remove (3) a test number; the listeners hear the new list. */
+        public void updateEmergencyNumberListTestMode(int action, EmergencyNumber num) {
+            ShellCmd.shellOnly();
+            switch (action) {
+                case 1: if (!isEmergencyNumber(num.getNumber(), true)) testEmergency.add(num); break;
+                case 2: testEmergency.clear(); break;
+                case 3: testEmergency.remove(num); break;
+                default: return;
+            }
+            registry.emergencyChanged();
+        }
+        public List<String> getEmergencyNumberListTestMode() {
+            ShellCmd.shellOnly();
+            List<String> l = new ArrayList<>();
+            for (EmergencyNumber e : emergency(st())) if (!l.contains(e.getNumber())) l.add(e.getNumber());
+            return l;
         }
         /** SignalStrengthController's last value; no permission. */
         public SignalStrength getSignalStrength(int sub) { return sub == Modem.SUB || sub == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID ? st().signalStrength() : null; }
