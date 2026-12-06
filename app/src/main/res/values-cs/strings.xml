@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Povolit z tohoto zdroje</string>
     <string name="untrusted_external_source_warning">"Z bezpečnostních důvodů momentálně není dovoleno do tabletu instalovat neznámé aplikace z tohoto zdroje. Změnit to můžete v Nastavení."</string>
     <string name="external_sources_settings">"Nastavení"</string>
+    <string name="widget_add">Přidat widget…</string>
+    <string name="widget_none">Žádná aplikace nenabízí widgety.</string>
+    <string name="widget_bind_q">Povolit aplikaci %1$s vytvářet widgety a přistupovat k jejich datům?</string>
+    <string name="widget_bind_create">Vytvořit</string>
 </resources>

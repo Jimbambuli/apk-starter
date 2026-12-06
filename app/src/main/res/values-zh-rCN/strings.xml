@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">允许从此来源安装应用</string>
     <string name="untrusted_external_source_warning">"出于安全考虑，目前已禁止您的平板电脑安装来自此来源的未知应用。您可以在“设置”中对此进行更改。"</string>
     <string name="external_sources_settings">"设置"</string>
+    <string name="widget_add">添加微件…</string>
+    <string name="widget_none">没有应用提供微件。</string>
+    <string name="widget_bind_q">要允许%1$s创建微件并访问其数据吗？</string>
+    <string name="widget_bind_create">创建</string>
 </resources>

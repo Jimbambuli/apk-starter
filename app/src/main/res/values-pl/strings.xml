@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Zezwalaj z tego źródła</string>
     <string name="untrusted_external_source_warning">"Ze względów bezpieczeństwa na Twoim tablecie nie można obecnie instalować nieznanych aplikacji z tego źródła. Możesz to zmienić w Ustawieniach."</string>
     <string name="external_sources_settings">"Ustawienia"</string>
+    <string name="widget_add">Dodaj widżet…</string>
+    <string name="widget_none">Żadna aplikacja nie oferuje widżetów.</string>
+    <string name="widget_bind_q">Zezwolić aplikacji %1$s na tworzenie widżetów i dostęp do ich danych?</string>
+    <string name="widget_bind_create">Utwórz</string>
 </resources>

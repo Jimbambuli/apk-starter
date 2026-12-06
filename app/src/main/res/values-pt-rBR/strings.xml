@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Permitir desta fonte</string>
     <string name="untrusted_external_source_warning">"Para sua segurança, o tablet não tem permissão para instalar apps desconhecidos dessa fonte. Você pode mudar isso nas configurações."</string>
     <string name="external_sources_settings">"Configurações"</string>
+    <string name="widget_add">Adicionar widget…</string>
+    <string name="widget_none">Nenhum app oferece widgets.</string>
+    <string name="widget_bind_q">Permitir que %1$s crie widgets e acesse os dados deles?</string>
+    <string name="widget_bind_create">Criar</string>
 </resources>

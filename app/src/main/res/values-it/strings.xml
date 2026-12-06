@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Consenti da questa origine</string>
     <string name="untrusted_external_source_warning">"Per motivi di sicurezza, il tuo tablet non è attualmente autorizzato a installare app sconosciute da questa origine. Puoi modificare questa opzione nelle Impostazioni."</string>
     <string name="external_sources_settings">"Impostazioni"</string>
+    <string name="widget_add">Aggiungi widget…</string>
+    <string name="widget_none">Nessuna app offre widget.</string>
+    <string name="widget_bind_q">Consentire a %1$s di creare widget e accedere ai relativi dati?</string>
+    <string name="widget_bind_create">Crea</string>
 </resources>

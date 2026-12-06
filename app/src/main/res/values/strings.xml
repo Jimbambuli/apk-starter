@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Allow from this source</string>
     <string name="untrusted_external_source_warning">For your security, your tablet currently isn’t allowed to install unknown apps from this source. You can change this in Settings.</string>
     <string name="external_sources_settings">Settings</string>
+    <string name="widget_add">Add widget…</string>
+    <string name="widget_none">No app offers widgets.</string>
+    <string name="widget_bind_q">Allow %1$s to create widgets and access their data?</string>
+    <string name="widget_bind_create">Create</string>
 </resources>

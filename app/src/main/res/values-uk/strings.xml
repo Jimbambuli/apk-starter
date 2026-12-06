@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Дозволити з цього джерела</string>
     <string name="untrusted_external_source_warning">"З міркувань безпеки на вашому планшеті зараз заборонено встановлювати невідомі додатки з цього джерела. Ви можете змінити це в налаштуваннях."</string>
     <string name="external_sources_settings">"Налаштування"</string>
+    <string name="widget_add">Додати віджет…</string>
+    <string name="widget_none">Жоден застосунок не пропонує віджети.</string>
+    <string name="widget_bind_q">Дозволити застосунку %1$s створювати віджети й отримувати доступ до їхніх даних?</string>
+    <string name="widget_bind_create">Створити</string>
 </resources>

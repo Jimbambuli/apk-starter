@@ -11,6 +11,7 @@
             </group>
         </menu>
     </item>
+    <item android:id="@+id/add_widget" android:title="@string/widget_add" app:showAsAction="never" />
     <item android:id="@+id/get_apps" android:title="@string/get_apps" app:showAsAction="never" />
     <item android:id="@+id/microg" android:title="@string/setup_microg" app:showAsAction="never" />
     <item android:id="@+id/background" android:title="@string/background_menu" android:visible="false" app:showAsAction="never" />

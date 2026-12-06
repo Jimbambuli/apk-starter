@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">この提供元のアプリを許可</string>
     <string name="untrusted_external_source_warning">"セキュリティ上の理由から、お使いのタブレットでは現在、この提供元からの不明なアプリをインストールすることはできません。これは [設定] で変更できます。"</string>
     <string name="external_sources_settings">"設定"</string>
+    <string name="widget_add">ウィジェットを追加…</string>
+    <string name="widget_none">ウィジェットを提供するアプリはありません。</string>
+    <string name="widget_bind_q">%1$s にウィジェットの作成とデータへのアクセスを許可しますか？</string>
+    <string name="widget_bind_create">作成</string>
 </resources>

@@ -114,4 +114,8 @@
     <string name="external_source_switch_title">Toestaan van deze bron</string>
     <string name="untrusted_external_source_warning">"Uit veiligheidsoverwegingen heeft je tablet momenteel geen toestemming om onbekende apps van deze bron te installeren. Je kunt dit wijzigen via Instellingen."</string>
     <string name="external_sources_settings">"Instellingen"</string>
+    <string name="widget_add">Widget toevoegen…</string>
+    <string name="widget_none">Geen app biedt widgets aan.</string>
+    <string name="widget_bind_q">%1$s toestaan widgets te maken en hun gegevens te openen?</string>
+    <string name="widget_bind_create">Maken</string>
 </resources>
