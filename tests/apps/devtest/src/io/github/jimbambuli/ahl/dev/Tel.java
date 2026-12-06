@@ -31,7 +31,8 @@ class Tel implements Main.Cmd {
     static class Call extends TelephonyCallback implements TelephonyCallback.CallStateListener {
         @Override public void onCallStateChanged(int s) { log("cb call " + s); }
     }
-    static Object keep;
+    // TelephonyCallback's binder holds its callback weakly (IPhoneStateListenerStub): the app keeps them
+    static Object keep, keepCall;
 
     public void run(String c) {
         TelephonyManager tm = a.getSystemService(TelephonyManager.class);
@@ -58,7 +59,7 @@ class Tel implements Main.Cmd {
             case "watch":
                 a.runOnUiThread(() -> {
                     t("watch", () -> { keep = new Cb(tm); tm.registerTelephonyCallback(a.getMainExecutor(), (Cb) keep); return "ok"; });
-                    t("watchcall", () -> { tm.registerTelephonyCallback(a.getMainExecutor(), new Call()); return "ok"; });
+                    t("watchcall", () -> { keepCall = new Call(); tm.registerTelephonyCallback(a.getMainExecutor(), (Call) keepCall); return "ok"; });
                     t("listen", () -> { tm.listen(new PhoneStateListener() { @Override public void onServiceStateChanged(ServiceState s) { log("listener service " + s.getState()); } }, PhoneStateListener.LISTEN_SERVICE_STATE); return "ok"; });
                     t("watchsub", () -> { sm.addOnSubscriptionsChangedListener(a.getMainExecutor(), new SubscriptionManager.OnSubscriptionsChangedListener() { @Override public void onSubscriptionsChanged() { log("subs changed " + SubscriptionManager.getDefaultSubscriptionId()); } }); return "ok"; });
                 });
