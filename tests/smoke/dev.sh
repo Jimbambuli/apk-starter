@@ -18,6 +18,10 @@ export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis)
 P=android.permission DESK=io.github.jimbambuli.apkstarter.desktop
 chk() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "ok   $2"; else echo "FAIL $2   ($1)"; fi >> $O/summary.txt; }
 no() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "FAIL $2   ($(grep -E -- "$1" $f | head -1))"; else echo "ok   $2"; fi >> $O/summary.txt; }
+# nofail APPLOG TEXT: no FAILED and no crash, except DeadSystemException: the test ends the broker while apps run (at the end
+# of each part, and in bio on purpose), and an app in a binder call then dies with it, as on Android when system_server dies
+nofail() { local x; x=$(awk '/FAILED/ {print; exit} /FATAL EXCEPTION/ {f = NR; l = $0; next} f && NR == f + 2 {if ($0 !~ /^DeadSystemException/) {print l; exit} f = 0} /FATAL/ && !/FATAL EXCEPTION/ {print; exit}' $1 2>/dev/null)
+  if [ -n "$x" ]; then echo "FAIL $2   ($x)"; else echo "ok   $2"; fi >> $O/summary.txt; }
 
 # run NAME "SERVICES of devfake.py" "PERMS of dev" "PERMS of dev2", body on stdin ($L $L2 logs, F fake's log; am N CMD, c FAKECMD, has SECONDS PATTERN FILE)
 run() {
@@ -92,7 +96,7 @@ IN
   chk $U '^lockout kept' "lockout kept over the broker's end"
   chk $U '^not enrolled' "lockout over after 30 s; no finger enrolled"
   chk $U '^reader gone' "the reader is gone"
-  no $L 'FATAL|FAILED' "no failure"; no $U 'timeout' "nothing missing"
+  nofail $L "no failure"; no $U 'timeout' "nothing missing"
   no $O/bio/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"
 }
 
@@ -142,7 +146,7 @@ IN
   chk $L 'nfc enable = (InvocationTargetException|false)' "enable() is not for apps"
   chk $L 'nfc state 1' "ACTION_ADAPTER_STATE_CHANGED off"; chk $L 'nfc state 3' "... on"; chk $U 'on state polling True' "... polls again"
   chk $U 'left state polling False [1-9]' "no polling without a window"
-  no $L 'FATAL|FAILED' "no failure"; no $U 'timeout' "nothing missing"; no $O/nfc/broker.log 'UNIMPLEMENTED|FATAL|nfc: .*Exception' "no unimplemented call"
+  nofail $L "no failure"; no $U 'timeout' "nothing missing"; no $O/nfc/broker.log 'UNIMPLEMENTED|FATAL|nfc: .*Exception' "no unimplemented call"
 }
 
 TEL="$P.READ_PHONE_STATE=granted $P.READ_PHONE_NUMBERS=granted $P.SEND_SMS=granted $P.RECEIVE_SMS=granted $P.CALL_PHONE=granted $P.ACCESS_FINE_LOCATION=granted $P.ACCESS_COARSE_LOCATION=granted"
@@ -190,7 +194,7 @@ IN
   chk $L 'received io.github.jimbambuli.ahl.dev pid .* text nachher' "after the processes ended"; chk $U 'stays 0' "the connection stays for it"
   [ -n "$AHL_BOX" ] || chk $O/tel/autostart/io.github.Jimbambuli.ApkStarter.desktop 'Exec=.*boot' "the broker starts with the session"
   chk $L 'tel sim = 2' "PIN"
-  no $L 'FATAL|FAILED' "no failure"; no $L2 'FATAL|FAILED' "no failure (2)"; no $U 'timeout' "nothing missing"; no $O/tel/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+  nofail $L "no failure"; nofail $L2 "no failure (2)"; no $U 'timeout' "nothing missing"; no $O/tel/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
 }
 
 telrole() {
@@ -202,7 +206,7 @@ IN
   chk $L 'tel role = true true io.github.jimbambuli.ahl.dev' "the SMS role is there (a modem for SMS), no system SMS app: the app that qualifies holds it from the start (SmsRoleBehavior's fallback)"; chk $L 'tel inbox = $' "the SMS database"; chk $L 'tel write = content://sms/1' "... the default SMS app writes"; chk $L 'tel threads = 1' "conversations"
   chk $L2 'tel inbox = SecurityException' "without READ_SMS"; chk $L2 'tel grab = (InvocationTarget|NoSuchMethod)' "an app cannot take the role"; chk $L2 'tel role = true false io.github.jimbambuli.ahl.dev' "... the holder stays"
   chk $L 'answer eins result -1' "sent"; chk $L 'tel inbox = 1 \+41790000002 geschrieben io.github.jimbambuli.ahl.dev; $' "... not stored for the default SMS app (it stores what it sends itself)"
-  no $L 'FATAL|FAILED' "no failure"; no $O/telrole/out.txt 'timeout' "nothing missing"; no $O/telrole/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+  nofail $L "no failure"; no $O/telrole/out.txt 'timeout' "nothing missing"; no $O/telrole/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
   # it asks for the role it holds (PermissionController's RequestRoleActivity: already a role holder, RESULT_OK at once)
   local D=$O/teldef; mkdir -p $D; mkfifo $D.ctl
   python3 -I $G/devfake.py $D.bus mm < $D.ctl > $D.log 2>&1 & local FP=$!; exec 9> $D.ctl; sleep 1
@@ -242,7 +246,7 @@ IN
   local L=$O/telnosim/log/io.github.jimbambuli.ahl.dev.log
   for x in 'features true true true true false' 'sim = 1' 'icc = false' 'simop = //' 'netop = //' 'line1 = null' 'subs = $' 'default = -1 -1 -1' 'answer eins result 32'; do chk $L "tel $x" "no SIM: $x"; done
   chk $L 'tel emergency = -1:112 -1:911 -1:000' "... emergency numbers"
-  no $L 'FATAL|FAILED' "no failure"; no $O/telnosim/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
+  nofail $L "no failure"; no $O/telnosim/broker.log 'UNIMPLEMENTED|FATAL|phone: .*Exception' "no unimplemented call"
 }
 
 telnone() {
@@ -251,7 +255,7 @@ am "" telstate,telsend,telwatch; has 20 'done telwatch' $L; sleep 1
 IN
   local L=$O/telnone/log/io.github.jimbambuli.ahl.dev.log
   chk $L 'tel features false false false false false' "no modem: no features"; chk $L 'tel sim = 0' "... SIM unknown"
-  no $O/telnone/broker.log 'phone: first user' "... nothing connected"; no $L 'FATAL|FAILED' "no failure"
+  no $O/telnone/broker.log 'phone: first user' "... nothing connected"; nofail $L "no failure"
 }
 
 telecom() {
@@ -279,7 +283,7 @@ IN
   chk $L 'tc incall parent true' "... the calls know their conference"
   chk $L 'tc incall removed 7 .*conference true' "... disconnected"
   for x in 'tx control' 'tx endpoint Speaker' 'tx active ok' 'tx disconnect ok'; do chk $L "tc $x" "transactional call: $x"; done
-  no $L 'FATAL|FAILED' "no failure"; no $O/telecom/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"
+  nofail $L "no failure"; no $O/telecom/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"
 }
 
 call() {
@@ -289,7 +293,7 @@ am "" tcpstn,telwatch; has 10 'done telwatch' $L
 am "" telcall; has 10 'Call Start' $F; has 10 'incall added 1 tel:' $L
 c far answer; has 10 'incall state 4 tel:' $L; am "" tcdtmf,tcstate; has 10 'Call SendDtmf' $F; has 10 'tc state' $L
 c ring +41790000077; has 10 'Voice HoldAndAccept' $F; has 10 'incall state 3 tel:' $L
-am "" tcmerge; has 10 'Call JoinMultiparty' $F; has 10 'incall added 4 .*conference true children 2' $L
+am "" tcmerge; has 10 'Call JoinMultiparty' $F; has 10 'incall (added|state) 4 null .*conference true children 2' $L
 c far hangup; has 10 'incall removed 7 tel:.*41790000077' $L; sleep 1; c calls; mark $L; am "" tcstate; more 8 'tc state' $L
 ${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer com.example.none > /dev/null 2>&1; sleep 3   # the in-call service is unbound 2 s after the last call
 c ring +41790000088; has 10 'telecom: call .* RINGING' $BL; sleep 1; c far hangup; has 10 'call log type 3' $BL; sleep 1
@@ -300,13 +304,13 @@ IN
   chk $L 'incall added 1 tel:.*41791234567 self false' "... dialing, a managed call in the default dialer's InCallService"; chk $L 'incall state 4 tel:.*41791234567 self false .* hold true' "... active when the other end answers, can hold"
   chk $F 'Call SendDtmf .* 5' "DTMF"; chk $L 'tc state = true 2 1' "call state off hook (Telecom, TelephonyManager)"
   chk $L 'incall added 2 tel:.*41790000077' "waiting call rings"; chk $F 'Voice HoldAndAccept' "... answered: the active call is held (HoldAndAccept)"; chk $L 'incall state 3 tel:.*41791234567' "... held"
-  chk $F 'Call JoinMultiparty' "merge: multiparty"; chk $L 'incall added 4 .*conference true children 2' "... a conference with both calls"
+  chk $F 'Call JoinMultiparty' "merge: multiparty"; chk $L 'incall (added|state) 4 null .*conference true children 2' "... a conference with both calls, active"
   chk $L 'incall removed 7 tel:.*41790000077' "the other end hangs up: removed"; chk $F 'calls *$' "... deleted from ModemManager"; chk $L 'tc state = false 0 0' "... idle again"
   chk $L 'cb call 2' "call state callback: off hook"; chk $L 'cb call 1' "... ringing"; chk $L 'cb call 0' "... idle"
   chk $BL 'call log type 2' "outgoing call logged"; chk $BL 'call log type 3' "missed call logged"
   chk $BL 'telecom: desktop notification "Missed call" \+41790000088|telecom: no desktop notification' "missed call: desktop notification"
   chk $BL 'call audio: the modem has no audio port or sound card' "audio: the modem's way (none on the fake modem)"
-  no $L 'FATAL|FAILED' "no failure"; no $O/call/out.txt 'timeout' "nothing missing"; no $BL 'UNIMPLEMENTED|FATAL|phone: .*Exception|telecom: .*Exception' "no unimplemented call"
+  nofail $L "no failure"; no $O/call/out.txt 'timeout' "nothing missing"; no $BL 'UNIMPLEMENTED|FATAL|phone: .*Exception|telecom: .*Exception' "no unimplemented call"
 }
 
 none() {

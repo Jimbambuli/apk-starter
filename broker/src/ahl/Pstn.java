@@ -108,8 +108,11 @@ final class Pstn extends com.android.internal.telecom.IConnectionService.Stub {
         switch (s) {
             case DIALING: case RINGING_OUT: tell(a -> a.setDialing(c.id, null)); break;
             case RINGING_IN: case WAITING: tell(a -> a.setRinging(c.id, null)); break;
-            case ACTIVE: if (c.connected == 0) c.connected = System.currentTimeMillis(); tell(a -> a.setActive(c.id, null)); break;
-            case HELD: tell(a -> a.setOnHold(c.id, null)); break;
+            // the conference follows its calls (TelephonyConferenceController.recalculate on each state change)
+            case ACTIVE: if (c.connected == 0) c.connected = System.currentTimeMillis(); tell(a -> a.setActive(c.id, null));
+                if (conference && c.multiparty) tell(a -> a.setActive(CONFERENCE, null));
+                break;
+            case HELD: tell(a -> a.setOnHold(c.id, null)); if (conference && c.multiparty) tell(a -> a.setOnHold(CONFERENCE, null)); break;
             case TERMINATED: {
                 DisconnectCause d = cause(c, reason == null ? 0 : reason);
                 tell(a -> a.setDisconnected(c.id, d, null));

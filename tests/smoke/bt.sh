@@ -82,6 +82,7 @@ IN
   chk $L 'recv BOND_STATE_CHANGED 00:00:00:00:00:02 12 10 9' "bond removed"
   for x in 'state 0 2' 'services 0 3' 'properties 18 14' 'mtu 185 0' 'read alt 0' 'write 0' 'read neu 0' 'read cmd 0' 'read  15' 'rssi ' 'descriptor 0' 'notifications true' 'state 0 0'; do chk $L "BT gatt $x" "GATT client: $x"; done
   chk $F "WriteValue .*'type': 'command'" "write without response"
+  chk $L 'BT gatt reconnect after [0-9]+ refusals' "GATT client: connect() again after a disconnect"
   chk $L 'BT try restricted = SecurityException' "FIDO attributes are restricted"
   chk $L 'BT notify 00002a37-.* \[0, (130|131)\]|BT notify 00002a37' "notification"
   chk $U "gatt state discovery 0 notify 0 .* connected \[\]" "GATT link and subscription closed"
