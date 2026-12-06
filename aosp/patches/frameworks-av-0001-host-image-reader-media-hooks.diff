@@ -58,6 +58,21 @@ index 3dc4587fb..dc4abf926 100644
      unstable: true,
      local_include_dir: "aidl",
      vendor_available: true,
+diff --git a/media/libmediaplayerservice/StagefrightRecorder.cpp b/media/libmediaplayerservice/StagefrightRecorder.cpp
+--- a/media/libmediaplayerservice/StagefrightRecorder.cpp
++++ b/media/libmediaplayerservice/StagefrightRecorder.cpp
+@@ -114,7 +114,11 @@ static const char *kRecorderNumPauses = "android.media.mediarecorder.NPauses";
+ // To collect the encoder usage for the battery app
+ static void addBatteryData(uint32_t params) {
+     sp<IBinder> binder =
++#ifdef AHL_HOST_MEDIA // the media service is in the process (vendor/ahl/media/Service.cpp)
++        ahlMediaService();
++#else
+         defaultServiceManager()->waitForService(String16("media.player"));
++#endif
+     sp<IMediaPlayerService> service = interface_cast<IMediaPlayerService>(binder);
+     if (service.get() == nullptr) {
+         ALOGE("%s: Failed to get media.player service", __func__);
 diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
 index f0ef6e5d6..d34a58d6f 100644
 --- a/media/libstagefright/CameraSource.cpp
