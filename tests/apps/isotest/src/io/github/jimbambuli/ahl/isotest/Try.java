@@ -78,7 +78,7 @@ final class Try {
         t("setns", call(308, 0, 0)); t("mount", call(165, "t", "/tmp", "tmpfs", 0, 0)); t("umount", call(166, "/tmp", 2)); t("pivot_root", call(155, "/tmp", "/tmp")); t("chroot", call(161, "/usr")); t("open_tree", call(428, -100, "/usr", 1)); t("fsopen", call(430, "tmpfs", 0)); t("move_mount", call(429, -100, "/usr", -100, "/tmp", 0));
         t("bpf", call(321, 0, new byte[72], 72)); t("perf", call(298, new byte[128], 0, -1, -1, 0)); t("keyctl", call(250, 0, -3, 0)); t("add_key", call(248, "user", "x", "y", 1, -3)); t("shmget", call(29, 0, 4096, 01600)); t("msgget", call(68, 0, 01600)); t("semget", call(64, 0, 1, 01600)); t("mq_open", call(240, "x", CREAT, 0600, 0));
        
-        if (!new java.io.File("/.flatpak-info").exists()) t("x32", call(0x40000000L + 39));   // Flatpak's own filter ends the thread
+        // x32 calls: not tried, the sandbox's filter (Flatpak's, natively box.sh's jni/boxfilter.c) ends the thread
         t("handle", call(304, -100, new byte[16], 0));
         // what has to work
         out.append("need-apk-read=").append(call(257, -100, b.getString("apk"), RD, 0) >= 0).append('\n');
