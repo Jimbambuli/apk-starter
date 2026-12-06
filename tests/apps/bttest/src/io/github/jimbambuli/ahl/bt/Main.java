@@ -189,9 +189,16 @@ public class Main extends Activity {
         g.writeDescriptor(conf, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE); take();
         log("gatt notifications " + (notes[0] >= 2));
         g.disconnect(); take();
-        g.connect(); take(); g.discoverServices(); take();
+        log("gatt reconnect " + reconnect(g)); take(); g.discoverServices(); take();
         try_("restricted", () -> g.readCharacteristic(g.getService(u(0xfffd)).getCharacteristics().get(0)));
         g.close();
+    }
+    /** BluetoothGatt marks the link idle on the binder thread only after the disconnect callback returned; connect() refuses
+     *  until then (false, nothing sent). Try again for a moment, as an app on a device has to; the refusals are logged. */
+    static String reconnect(BluetoothGatt g) throws InterruptedException {
+        int refused = 0;
+        while (!g.connect()) { if (++refused == 100) return "refused"; Thread.sleep(20); }
+        return "after " + refused + " refusals";
     }
     void gattGone() throws Exception {
         ad.getRemoteDevice("C0:00:00:00:00:77").connectGatt(this, false, new BluetoothGattCallback() {
