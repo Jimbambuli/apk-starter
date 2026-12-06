@@ -29,7 +29,9 @@ int32_t fail(const std::string& what) {
 
 int main() {
     std::string trie, error;
-    if (!android::properties::BuildTrie({}, kContext, "string", &trie, &error)) return fail("property info: " + error);
+    // one prefix entry, so that the trie names the context (with no entry it has none: the area is not made, run h4)
+    if (!android::properties::BuildTrie({{"ro.", kContext, "string", false}}, kContext, "string", &trie, &error))
+        return fail("property info: " + error);
     // anew each time: the area files are made exclusively (prop_area.cpp: O_EXCL)
     if (DIR* d = opendir(PROP_DIRNAME)) {
         while (const dirent* e = readdir(d)) if (e->d_name[0] != '.') unlinkat(dirfd(d), e->d_name, 0);
