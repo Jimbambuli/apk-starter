@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The system's ringtone player (SystemUI's RingtonePlayer), started by binding its service. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.ringtoneplayer">
+    <!-- as SystemUI: AudioService.setRingtonePlayer, the wake lock of NotificationPlayer, ringtones of the media store -->
+    <uses-permission android:name="android.permission.REMOTE_AUDIO_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <application android:label="Ringtone player">
+        <service android:name=".RingtonePlayerService" android:exported="false" />
+    </application>
+</manifest>

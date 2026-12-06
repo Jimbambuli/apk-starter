@@ -37,7 +37,7 @@ final class Pulse {
         int[] uids = nRecording();
         for (int uid : uids) {
             Pm.Pkg k = Broker.pm.forUid(uid);
-            nMute(uid, !Am.uidActive(uid) || k == null
+            nMute(uid, Audio.micMuted || !Am.uidActive(uid) || k == null
                     || Broker.appOps.checkOperation(android.app.AppOpsManager.OP_RECORD_AUDIO, uid, k.name) != android.app.AppOpsManager.MODE_ALLOWED);
         }
         if (uids.length == 0) { watch.cancel(false); watch = null; }

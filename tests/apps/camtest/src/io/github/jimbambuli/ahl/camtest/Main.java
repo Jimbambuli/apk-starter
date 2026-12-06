@@ -77,6 +77,9 @@ public class Main extends Activity {
         if (ids.length == 0) return;
         String id = ids[0];
         CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+        // camera extensions (CameraExtensionsProxy of handheld_system): none without a vendor's (ro.camerax.extensions.enabled unset)
+        log("extensions " + cm.getCameraExtensionCharacteristics(id).getSupportedExtensions() + " proxy "
+                + (getPackageManager().getPackageInfo("com.android.cameraextensions", android.content.pm.PackageManager.MATCH_SYSTEM_ONLY) != null));
         StreamConfigurationMap map = cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         log("characteristics level " + cc.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) + " facing " + cc.get(CameraCharacteristics.LENS_FACING)
                 + " jpeg " + Arrays.toString(map.getOutputSizes(ImageFormat.JPEG)) + " yuv " + Arrays.toString(map.getOutputSizes(ImageFormat.YUV_420_888))

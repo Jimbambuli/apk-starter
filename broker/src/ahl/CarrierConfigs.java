@@ -41,6 +41,7 @@ final class CarrierConfigs {
     private PersistableBundle fromApp;     // its answer; null while asking or without the app
     private PersistableBundle overrides;   // overrideConfig (CTS, carrier tests): over everything, for the SIM's slot
     private CarrierIds.Carrier carrier = CarrierIds.UNKNOWN;
+    private CarrierIdentifier asked;       // what the configuration was asked for (null: no SIM)
 
     /** getConfigForSubIdWithFeature: the defaults, the default app's configuration, KEY_CARRIER_CONFIG_APPLIED_BOOL. */
     synchronized PersistableBundle config(boolean sim) {
@@ -66,10 +67,21 @@ final class CarrierConfigs {
         String k = id == null ? "" : id.toString() + "/" + s.imsi();
         synchronized (this) {
             if (k.equals(key)) return;
-            key = k; fromApp = null; carrier = c;
+            key = k; fromApp = null; carrier = c; asked = id;
         }
         final CarrierIdentifier ask = id;
         loader.execute(() -> load(k, ask, c));
+    }
+
+    /** CarrierConfigLoader.notifyConfigChangedForSubId (updateConfigForPhoneId): the default app is asked again for the
+     *  same SIM, then the change is told (ACTION_CARRIER_CONFIG_CHANGED, the listeners). */
+    void reload() {
+        String k; CarrierIdentifier id; CarrierIds.Carrier c;
+        synchronized (this) {
+            if (key == null) return;   // not asked yet: the first answer is told anyway
+            k = key; id = asked; c = carrier; fromApp = null;
+        }
+        loader.execute(() -> load(k, id, c));
     }
 
     private void load(String k, CarrierIdentifier id, CarrierIds.Carrier c) {

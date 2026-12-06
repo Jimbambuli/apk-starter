@@ -810,6 +810,37 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!granted(PRIVILEGED)) throw new SecurityException("Caller does not have permission.");
             return new ArrayList<>();
         }
+        /** PhoneInterfaceManager.getCertsFromCarrierPrivilegeAccessRules: READ_PRIVILEGED_PHONE_STATE; the UICC profile's rules. */
+        public List<String> getCertsFromCarrierPrivilegeAccessRules(int sub) {
+            if (!granted(PRIVILEGED)) throw denied("getCertsFromCarrierPrivilegeAccessRules", PRIVILEGED);
+            if (sub != Modem.SUB) return null;
+            long t = Binder.clearCallingIdentity();
+            try { return privileges.simRuleCertificates(); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** PhoneInterfaceManager.getUiccSlotsInfo: the one slot, a removable physical SIM with one port (logical slot 0);
+         *  the card id of a card that is not an eUICC is its ICCID without trailing Fs. */
+        public android.telephony.UiccSlotInfo[] getUiccSlotsInfo(String pkg) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!granted(PRIVILEGED)) throw denied("getUiccSlotsInfo", PRIVILEGED);
+            feature(pkg, SUBSCRIPTION, "getUiccSlotsInfo");
+            long t = Binder.clearCallingIdentity();
+            try {
+                int state = st().simState();
+                String iccId = st().iccId().replaceFirst("(?i)f*$", "");   // IccUtils.stripTrailingFs
+                if (iccId != null && iccId.isEmpty()) iccId = null;
+                int card = state == TelephonyManager.SIM_STATE_ABSENT ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_ABSENT
+                        : state == TelephonyManager.SIM_STATE_CARD_IO_ERROR ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_ERROR
+                        : state == TelephonyManager.SIM_STATE_CARD_RESTRICTED ? android.telephony.UiccSlotInfo.CARD_STATE_INFO_RESTRICTED
+                        : android.telephony.UiccSlotInfo.CARD_STATE_INFO_PRESENT;
+                List<android.telephony.UiccPortInfo> ports = new ArrayList<>();
+                ports.add(new android.telephony.UiccPortInfo(iccId, TelephonyManager.DEFAULT_PORT_INDEX, Modem.SLOT, card == android.telephony.UiccSlotInfo.CARD_STATE_INFO_PRESENT));
+                android.telephony.UiccSlotInfo i = new android.telephony.UiccSlotInfo(false, iccId, card, false, true, ports);
+                i.setLogicalSlotAccessRestricted(android.app.compat.CompatChanges.isChangeEnabled(GET_API_SIGNATURES_FROM_UICC_PORT_INFO, Binder.getCallingUid()));
+                return new android.telephony.UiccSlotInfo[] {i};
+            } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** PhoneInterfaceManager.GET_API_SIGNATURES_FROM_UICC_PORT_INFO (apps from T on use UiccPortInfo) */
+        private static final long GET_API_SIGNATURES_FROM_UICC_PORT_INFO = 202110963L;
         /** The SIM's EHPLMN list is not read from ModemManager: none. */
         public List<String> getEquivalentHomePlmns(int sub, String pkg, String feature) {
             if (!allowed(pkg, "getEquivalentHomePlmns", PRIVILEGED, READ)) throw new SecurityException("Requires READ_PHONE_STATE permission.");
@@ -1108,6 +1139,14 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String getMsisdnForSubscriber(int sub, String pkg, String feature) { return number(pkg, "getMsisdnForSubscriber") ? line1() : null; }
         private String line1() { String l = st().line1(); return l.isEmpty() ? null : l; }
         public String getLine1AlphaTagForSubscriber(int sub, String pkg, String feature) { number(pkg, "getLine1AlphaTag"); return null; }
+        /** PhoneSubInfoController.getSmscIdentity: READ_PRIVILEGED_PHONE_STATE; the SIM application's EF_PSISMSC is not
+         *  readable through ModemManager, so as for a SIM without one: an empty Uri; no phone for the subscription: an error. */
+        public android.net.Uri getSmscIdentity(int sub, int appType) {
+            if (!granted(PRIVILEGED)) throw denied("getSmscIdentity", PRIVILEGED);
+            if (sub != Modem.SUB || !st().subscription()) throw new IllegalStateException("Telephony service error");
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getSmscIdentity");
+            return android.net.Uri.EMPTY;
+        }
         public String getDeviceSvnUsingSubId(int sub, String pkg, String feature) { allowed(pkg, "getDeviceSvn", PRIVILEGED, READ); return null; }
         public String getNaiForSubscriber(int sub, String pkg, String feature) { return identifiers("getNai") ? null : null; }
         public String getGroupIdLevel1ForSubscriber(int sub, String pkg, String feature) { allowed(pkg, "getGroupIdLevel1", PRIVILEGED, READ); return null; }
@@ -1260,11 +1299,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getDefaultCarrierServicePackageName");
             return CarrierConfigs.DEFAULT_APP;
         }
-        /** The configuration is asked again when the SIM changes: nothing to reload. */
+        /** CarrierConfigLoader.notifyConfigChangedForSubId: the configuration is loaded again and the change told. */
         public void notifyConfigChangedForSubId(int sub) {
             modify("Require carrier privileges or MODIFY_PHONE_STATE permission.");
             if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Ignore invalid phoneId: -1 for subId: " + sub);
             feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "notifyConfigChangedForSubId");
+            carrierConfigs.reload();
         }
     }
 
@@ -1389,11 +1429,44 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public boolean isSMSPromptEnabled() { return false; }
         public boolean isImsSmsSupportedForSubscriber(int sub) { return false; }
         public String getImsSmsFormatForSubscriber(int sub) { return SmsConstants.FORMAT_UNKNOWN; }
-        public int getPremiumSmsPermission(String pkg) { return SmsManager.PREMIUM_SMS_CONSENT_UNKNOWN; }
-        public int getPremiumSmsPermissionForSubscriber(int sub, String pkg) { return SmsManager.PREMIUM_SMS_CONSENT_UNKNOWN; }
+        /** SmsUsageMonitor's premium SMS policy per package (kept while the broker runs): read by the system, the phone
+         *  process and the app itself, set by the system and the phone process only. */
+        public int getPremiumSmsPermission(String pkg) { return getPremiumSmsPermissionForSubscriber(Modem.SUB, pkg); }
+        public int getPremiumSmsPermissionForSubscriber(int sub, String pkg) {
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_MESSAGING, "getPremiumSmsPermission");
+            systemPhoneOrSameApp(pkg);
+            return premiumPolicy.getOrDefault(pkg, SmsManager.PREMIUM_SMS_CONSENT_UNKNOWN);
+        }
+        public void setPremiumSmsPermission(String pkg, int permission) { setPremiumSmsPermissionForSubscriber(Modem.SUB, pkg, permission); }
+        public void setPremiumSmsPermissionForSubscriber(int sub, String pkg, int permission) {
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_MESSAGING, "setPremiumSmsPermission");
+            int app = android.os.UserHandle.getAppId(Binder.getCallingUid());
+            if (app != android.os.Process.SYSTEM_UID && app != android.os.Process.PHONE_UID && Binder.getCallingUid() != 0)
+                throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());
+            if (permission < SmsManager.PREMIUM_SMS_CONSENT_ASK_USER || permission > SmsManager.PREMIUM_SMS_CONSENT_ALWAYS_ALLOW)
+                throw new IllegalArgumentException("invalid SMS permission type " + permission);
+            premiumPolicy.put(pkg, permission);
+        }
+        private final Map<String, Integer> premiumPolicy = new ConcurrentHashMap<>();
+        /** SmsUsageMonitor.checkCallerIsSystemOrPhoneOrSameApp */
+        private void systemPhoneOrSameApp(String pkg) {
+            int uid = Binder.getCallingUid(), app = android.os.UserHandle.getAppId(uid);
+            if (app == android.os.Process.SYSTEM_UID || app == android.os.Process.PHONE_UID || uid == 0) return;
+            Pm.Pkg k = pkg == null ? null : Broker.pm.byName.get(pkg);
+            if (k == null || k.uid != app) throw new SecurityException("Calling uid " + uid + " gave package " + pkg + " which is either unknown or owned by another uid");
+        }
         public Bundle getCarrierConfigValuesForSubscriber(int sub) { return new Bundle(); }
         public List<SmsRawData> getAllMessagesFromIccEfForSubscriber(int sub, String pkg) { return new ArrayList<>(); }
-        public String getSmscAddressFromIccEfForSubscriber(int sub, String pkg) { return null; }
+        /** IccSmsInterfaceManager.getSmscAddressFromIccEf: the default SMS app, or READ_PRIVILEGED_PHONE_STATE or carrier
+         *  privileges (SmsPermissions.checkCallingOrSelfCanGetSmscAddress); EF_SMSP is not readable through ModemManager. */
+        public String getSmscAddressFromIccEfForSubscriber(int sub, String pkg) {
+            if (pkg == null) pkg = caller();
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_MESSAGING, "getSmscAddressFromIccEfForSubscriber");
+            boolean defaultSms = Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) == AppOpsManager.MODE_ALLOWED
+                    && pkg.equals(defaultApp());
+            if (!defaultSms) privileged("getSmscAddressFromIccEf");
+            return null;
+        }
         public int getSmsCapacityOnIccForSubscriber(int sub) { return 0; }
         public int checkSmsShortCodeDestination(int sub, String pkg, String feature, String to, String country) { return SmsManager.SMS_CATEGORY_NOT_SHORT_CODE; }
         /** SmsController: AOSP's AppSmsManager (the caller's package if none is given); an SMS with the token goes to the app's intent instead of the receivers. */

@@ -335,7 +335,26 @@ final class ActiveServices {
     static void bringDownIfNeeded(Sr r) {
         if (r.startRequested) return;
         for (Bind b : r.bindings.values()) for (Conn c : b.conns) if ((c.flags & Context.BIND_AUTO_CREATE) != 0) return;
-        // bringDownServiceLocked: connections learn the service is gone, the service is unbound and destroyed
+        bringDown(r);
+    }
+
+    /**
+     * ActiveServices.bringDownDisabledPackageServicesLocked (force stop): the package's services go away with all their
+     * connections, which learn that the service died; a later bind starts a new service record that the old connections
+     * are not part of. The package's processes are already ending, so the services are not unbound or stopped in them.
+     */
+    static void forceStopPackage(String pkg) {
+        synchronized (LOCK) {
+            for (Sr r : new ArrayList<>(SERVICES.values())) {
+                if (!r.name.getPackageName().equals(pkg)) continue;
+                r.app = null; r.created = false;
+                bringDown(r);
+            }
+        }
+    }
+
+    /** ActiveServices.bringDownServiceLocked: connections learn the service is gone, the service is unbound and destroyed. */
+    static void bringDown(Sr r) {
         for (Bind b : r.bindings.values()) {
             for (Conn c : b.conns) {
                 try { c.conn.connected(r.name, null, null, true); } catch (RemoteException e) { /* gone */ }

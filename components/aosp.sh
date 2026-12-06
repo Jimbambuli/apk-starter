@@ -9,8 +9,8 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager Telecom BlockedNumberProvider AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host libahl_cas out/host/linux-x86/lib64/mediacas/libclearkeycasplugin.so
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager CompanionDeviceManager Telecom BlockedNumberProvider AhlDocumentsUIOverlay AhlRingtonePlayer CameraExtensionsProxy WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -72,13 +72,15 @@ build() {
   # RenderScript: scripts' bitcode is compiled (bcc) and linked (ld.mc) at run time against the runtime library (frameworks-rs-0001)
   $cp $HX/bin/ahl-bcc $OUT/art/bin/bcc; $cp $HX/bin/ahl-ld.mc $OUT/art/bin/ld.mc
   local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
-    libnativebridge.so libandroid_runtime.so libahl_a3_rt.so libahl_d_rt.so libahl_gpu.so libgui.so libahl_stagefright.so libaudioeffect_jni.so libahl_shaper.so libahl_amidi.so libpdfclient.so libFFTEm.so libahl_dng.so libidmap2.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libahl_gl.so libahl_kcm.so libahl_input.so libwebviewchromium_plat_support.so" l
+    libnativebridge.so libandroid_runtime.so libahl_a3_rt.so libahl_d_rt.so libahl_gpu.so libgui.so libahl_stagefright.so libaudioeffect_jni.so libahl_shaper.so libahl_amidi.so libpdfclient.so libFFTEm.so libahl_dng.so libidmap2.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libahl_gl.so libahl_kcm.so libahl_input.so libwebviewchromium_plat_support.so libahl_cas.so" l
   # media extractors: loaded with the first file that is opened (MediaExtractorFactory)
   mkdir -p $OUT/art/lib64/extractors; for l in $EXTRACTORS; do $cp -L $HX/lib64/extractors/$l.so $OUT/art/lib64/extractors/; done
   # audio effects as on a device without a vendor partition: /vendor is /system/vendor (box.sh)
   mkdir -p $OUT/system/vendor/lib64/soundfx $OUT/system/vendor/etc; for l in $SOUNDFX; do $cp -L $HX/lib64/soundfx/$l.so $OUT/system/vendor/lib64/soundfx/; done
   $cp $R/data/audio_effects.xml $OUT/system/vendor/etc/
-  for l in $OUT/art/bin/* $OUT/art/lib64/extractors/* $OUT/system/vendor/lib64/soundfx/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
+  # the ClearKey CAS plugin of base_vendor.mk, where the CAS HAL looks for plugins
+  mkdir -p $OUT/system/vendor/lib64/mediacas; $cp -L $HX/lib64/mediacas/libclearkeycasplugin.so $OUT/system/vendor/lib64/mediacas/
+  for l in $OUT/art/bin/* $OUT/art/lib64/extractors/* $OUT/system/vendor/lib64/soundfx/* $OUT/system/vendor/lib64/mediacas/*; do want="$want $(readelf -d $l | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"; done
   set -- $want
   while [ $# -gt 0 ]; do
     if [ -f $HX/lib64/$1 ] && [ ! -e $OUT/art/lib64/$1 ]; then
@@ -88,7 +90,7 @@ build() {
     shift
   done
   $cp $X/frameworks/rs/driver/runtime/prebuilts/x86/lib64/libclcore*.bc $OUT/art/lib64/
-  chmod u+w $OUT/art/bin/* $OUT/art/lib64/* $OUT/system/vendor/lib64/soundfx/*; strip --strip-unneeded $OUT/art/bin/* $OUT/art/lib64/*.so $OUT/art/lib64/extractors/* $OUT/system/vendor/lib64/soundfx/*
+  chmod u+w $OUT/art/bin/* $OUT/art/lib64/* $OUT/system/vendor/lib64/soundfx/* $OUT/system/vendor/lib64/mediacas/*; strip --strip-unneeded $OUT/art/bin/* $OUT/art/lib64/*.so $OUT/art/lib64/extractors/* $OUT/system/vendor/lib64/soundfx/* $OUT/system/vendor/lib64/mediacas/*
   # the boot image is made on the user's computer (box.sh bootimage) from this profile: our classes, Android's methods
   local prof=$(mktemp -d) j args=()
   { cat $X/art/build/boot/boot-image-profile.txt $X/frameworks/base/boot/boot-image-profile.txt | grep -v '^L'; cat $R/data/boot-image-classes.txt; } > $prof/all.txt
@@ -160,12 +162,20 @@ build() {
   grep -q MODIFY_AUDIO_ROUTING $OUT/system/etc/permissions/privapp-permissions-com.android.server.telecom.xml
   $cp $PO/system/product/priv-app/Contacts/Contacts.apk $OUT/system/priv-app/; $cp $X/frameworks/base/data/etc/com.android.contacts.xml $OUT/system/etc/permissions/privapp-permissions-com.android.contacts.xml
   mkdir -p $OUT/system/app; $cp $PO/system/product/app/Calendar/Calendar.apk $OUT/system/app/
+  # the companion device dialogs (CompanionDeviceManagerService: config_companionDeviceManagerPackage), platform-signed as
+  # base_system.mk has it
+  $cp $PO/system/app/CompanionDeviceManager/CompanionDeviceManager.apk $OUT/system/app/
+  # the camera extensions' proxy as handheld_system.mk has it; without a vendor's extensions (androidx.camera.extensions.impl,
+  # ro.camerax.extensions.enabled) apps never bind it and see no extensions, as on such a device
+  $cp $PO/system/app/CameraExtensionsProxy/CameraExtensionsProxy.apk $OUT/system/app/
   # Credential Manager's selector (CredentialManagerUi: config_credentialManagerDialogComponent), privileged and
   # platform-signed as handheld_system.mk has it, with its entry of the platform's privapp allowlist
   $cp $PO/system/priv-app/CredentialManager/CredentialManager.apk $OUT/system/priv-app/
   { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.credentialmanager">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
     > $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
   grep -q SET_BIOMETRIC_DIALOG_ADVANCED $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
+  # the system's ringtone player (SystemUI's RingtonePlayer in an app of its own, aosp/vendor/ahl/ringtone)
+  $cp $PO/system/priv-app/AhlRingtonePlayer/AhlRingtonePlayer.apk $OUT/system/priv-app/
   # device configuration of DocumentsUI (static resource overlay, vendor/ahl/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/AhlDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)

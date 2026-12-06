@@ -1,7 +1,8 @@
 #!/bin/bash
 # System smoke test on an assembled tree (headless): io.github.jimbambuli.ahl.systest checks network (ConnectivityManager from the host
 # network, DNS, HTTPS with the AOSP CA store, NsdManager discovery and registration), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2), ToneGenerator 425 Hz, audio effects (an Equalizer measured by a Visualizer, an echo canceller on 330 Hz),
-# AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
+# AudioRecord from a 330 Hz test source, its recording configuration, the microphone muted, volume, focus, the communication
+# device, Bluetooth SCO without a headset, vibrate settings) and background work (JobScheduler job, AlarmManager alarm).
 # Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
 # Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
@@ -19,7 +20,10 @@ export AHL_RUN=$O/run AHL_REG=$O/reg LANG=C.UTF-8
 B=$AHL_B P=io.github.jimbambuli.ahl.systest
 mkdir -p $AHL_RUN $AHL_REG/$P $AHL_REG/io.github.jimbambuli.ahl.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
 cp $B/systest.apk $AHL_REG/$P/base.apk; cp $B/work.apk $AHL_REG/io.github.jimbambuli.ahl.work/base.apk
-printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "io.github.jimbambuli.ahl.work 10131 android.permission.POST_NOTIFICATIONS=granted" > $AHL_REG/packages.conf
+# the system's ringtone player of the system image, as apk-starter seeds it
+mkdir -p $AHL_REG/io.github.jimbambuli.ahl.ringtoneplayer; cp $AHL_S/priv-app/AhlRingtonePlayer.apk $AHL_REG/io.github.jimbambuli.ahl.ringtoneplayer/base.apk
+printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "io.github.jimbambuli.ahl.work 10131 android.permission.POST_NOTIFICATIONS=granted" \
+  "io.github.jimbambuli.ahl.ringtoneplayer 10075 priv" > $AHL_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
 mkdir -p ${AHL_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > ${AHL_RUN%/*}/broker/system/appops-modes.txt
 # before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not
@@ -109,6 +113,14 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \
   && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
+  && grep -q 'SYS audio comm types \[2\] current 2 set true now 2 speaker true cleared false' $O/app.log \
+  && grep -q 'SYS audio sco states \[2, 0\] done true on false' $O/app.log \
+  && grep -q 'SYS audio vibrate ringer 0 should false surround ac3 false' $O/app.log \
+  && grep -q 'SYS audio recording configs 1 mine 1 48000 session true' $O/app.log \
+  && grep -q 'SYS audio recording configs after stop 0 callbacks \[1, 0\]' $O/app.log \
+  && grep -q 'SYS audio mic muted true then false rms 0' $O/app.log \
+  && grep -q 'SYS ringtone player remote true title tone660.ogg playing false async allowed' $O/app.log \
+  && grep -q 'SecurityException: Async playback only available from system UID' $O/log/io.github.jimbambuli.ahl.ringtoneplayer.log \
   && grep -q 'SYS audio soundpool sample 1 loaded true status 0 stream [1-9][0-9]* unloaded-play 0' $O/app.log \
   && grep -q 'SYS audio tone started true session true' $O/app.log \
   && grep -q 'SYS audio effects 15 ns true aec true agc true visualizer created' $O/app.log \

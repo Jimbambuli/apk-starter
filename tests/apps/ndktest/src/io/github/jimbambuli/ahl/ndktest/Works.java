@@ -287,7 +287,7 @@ final class Works {
                 return "written";
             } catch (AssertionError e) { return "AssertionError " + e.getMessage().substring(0, 40); }
         });
-        // CAS as on a device without its HAL (MediaDescrambler.<clinit> and constructor)
+        // CAS: a system id no plugin has (MediaDescrambler.<clinit> and constructor)
         check("cas", () -> {
             String s = android.media.MediaCas.isSystemIdSupported(0x4ad4) + " ";
             try { new android.media.MediaDescrambler(0x4ad4); return s + "made"; }

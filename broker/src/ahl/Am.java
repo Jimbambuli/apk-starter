@@ -970,6 +970,9 @@ final class Am {
         // PendingIntents (PendingIntentController)
         public android.content.IIntentSender getIntentSenderWithFeature(int type, String pkg, String featureId, IBinder token,
                 String who, int requestCode, Intent[] intents, String[] types, int flags, Bundle options, int userId) {
+            // AMS.getIntentSenderWithFeatureAsApp: the user through handleIncomingUser (USER_CURRENT: the current one, as the
+            // system makes them, e.g. CompanionDeviceManagerService's association dialog)
+            userId = handleIncomingUser(Binder.getCallingPid(), Binder.getCallingUid(), userId, type == ActivityManager.INTENT_SENDER_BROADCAST, false, "getIntentSender", null);
             return PendingIntents.get(type, pkg, token, who, requestCode, intents, types, flags, options, userId, Binder.getCallingUid());
         }
         public android.content.IIntentSender getIntentSender(int type, String pkg, IBinder token, String who, int requestCode,
@@ -1290,6 +1293,7 @@ final class Am {
         }
         int n = 0;
         if (l != null) for (Process p : l) if (p.isAlive()) { p.destroyForcibly(); n++; }
+        ActiveServices.forceStopPackage(pkg);
         D.log("broker: force stop " + pkg + " (" + reason + "): " + n + " process(es) ended");
     }
 
@@ -1517,7 +1521,7 @@ final class Am {
         }
         static void ownPackage(String pkg) {   // assertPackageMatchesCallingUid
             Pm.Pkg k = pm.forUid(Binder.getCallingUid());
-            if (k != null && pkg != null && !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (pkg != null && k != null && !Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
         }
         public int startActivityAsUser(IApplicationThread caller, String callingPackage, String featureId, Intent intent, String resolvedType, IBinder resultTo,
                 String resultWho, int requestCode, int flags, android.app.ProfilerInfo profilerInfo, Bundle options, int userId) {

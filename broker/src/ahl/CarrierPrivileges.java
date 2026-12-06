@@ -54,6 +54,14 @@ final class CarrierPrivileges {
         }
         update();
     }
+    /** UiccProfile.getCertsFromCarrierPrivilegeAccessRules: the certificates of the SIM's access rules, or of the test
+     *  override; the SIM's own rules are not readable here, so without an override there are none (null). */
+    synchronized List<String> simRuleCertificates() {
+        if (testRules == null || testRules.isEmpty()) return null;
+        List<String> l = new ArrayList<>();
+        for (UiccAccessRule r : testRules) l.add(r.getCertificateHexString());
+        return l;
+    }
     void testCarrierService(String pkg) { synchronized (this) { testCarrierService = pkg; } update(); }
     /** A package was installed or removed. */
     void packagesChanged() { update(); }

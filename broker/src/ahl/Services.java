@@ -431,7 +431,7 @@ final class Services {
         public void mkdirs(String pkg, String appPath) {
             int uid = Binder.getCallingUid();
             Pm.Pkg k = Broker.pm.forUid(uid);
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+            if (!Broker.pm.ofUid(uid, pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
             String p = new java.io.File(appPath).getAbsolutePath();   // as AOSP getCanonicalFile (no symlinks here)
             if (!p.endsWith("/")) p += "/";
             java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(p);
@@ -469,7 +469,7 @@ final class Services {
         public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
                 int displayId, android.app.ITransientNotificationCallback cb) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             D.log("broker: text toast from " + pkg + " (not shown): " + text);
             if (cb != null) {
                 try { cb.onToastShown(); } catch (RemoteException e) { return true; }
@@ -519,7 +519,7 @@ final class Services {
         final java.util.List<ToastRecord> toasts = new java.util.ArrayList<>();
         public boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification cb, int duration, boolean isUiContext, int displayId) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             if (token == null || cb == null) return false;
             synchronized (toasts) {
                 for (ToastRecord r : toasts) if (r.token == token) { r.duration = duration; return true; }   // update in place
@@ -580,7 +580,7 @@ final class Services {
         }
         static Pm.Pkg own(String pkg) {   // NotificationManagerService.checkCallerIsSystemOrSameApp
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (k == null || !k.name.equals(pkg)))
+            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)))
                 throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());
             return k != null && k.name.equals(pkg) ? k : Broker.pm.byName.get(pkg);
         }
@@ -1125,7 +1125,7 @@ final class Services {
         /** The caller's own package (DPMS.getCallerIdentity(packageName)): the package must be the calling uid's. */
         private static void ownPackage(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (pkg != null && (k == null || !k.name.equals(pkg))) throw new SecurityException("Caller with uid " + Binder.getCallingUid() + " is not " + pkg);
+            if (pkg != null && (!Broker.pm.ofUid(Binder.getCallingUid(), pkg))) throw new SecurityException("Caller with uid " + Binder.getCallingUid() + " is not " + pkg);
         }
         // DevicePolicyManagerService without FEATURE_DEVICE_ADMIN (mHasFeature false, isDeviceAdminFeatureDisabled): the
         // methods that begin with that check answer with its default; no admin can be active, no owner set.
