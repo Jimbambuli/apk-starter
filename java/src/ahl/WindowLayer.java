@@ -157,6 +157,7 @@ final class WindowLayer {
         boolean visible, created, drawHooked, focused;
         SurfaceControl sc; boolean bound;   // its layer, and on its wl_surface
         Input input;
+        Embedded.Target focusTo;   // the embedded window its focus goes to (grantEmbeddedWindowFocus)
         int frames, uiDraws; long firstFrameNs;   // uiDraws: ViewRootImpl draws (OnDraw)
         String title = "";
         byte[] icon;   // the pixels of its toplevel's icon last given to the desktop
@@ -276,6 +277,7 @@ final class WindowLayer {
                 case "relayoutAsync": relayout((IWindow) a[0], (LayoutParams) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], null, null); return null;
                 case "remove": remove((IBinder) a[0]); return null;
                 case "grantInputChannel": return grant((SurfaceControl) a[1], (IBinder) a[2], (Integer) a[4], (Integer) a[7], (String) a[10]);
+                case "grantEmbeddedWindowFocus": Embedded.grantFocus((IWindow) a[0], (android.window.InputTransferToken) a[1], (Boolean) a[2]); return null;
                 case "finishDrawing": finishDrawing((IWindow) a[0]); return null;
                 case "reportDropResult": Dnd.result((IWindow) a[0], (Boolean) a[1]); return null;
                 case "performDrag": return Dnd.perform((IWindow) a[0], (Integer) a[1], (SurfaceControl) a[2], (Float) a[8], (Float) a[9], (android.content.ClipData) a[10]);
@@ -781,8 +783,8 @@ final class WindowLayer {
         }
         void dispose() { sender.dispose(); server.dispose(); }
     }
-    /** IWindowSession.grantInputChannel: embedded views (SurfaceControlViewHost's WindowlessWindowManager). No events come to
-     *  them yet: pointer input goes to the window they are in. */
+    /** IWindowSession.grantInputChannel: embedded views (SurfaceControlViewHost's WindowlessWindowManager); their input comes
+     *  from the process of the host window (ahl.Embedded). */
     static final Map<IBinder, Input> granted = new HashMap<>();
     /** What WMS tells InputFlinger of a window (here: WindowInfosListener, vendor/ahl/composer). */
     static void inputInfo(SurfaceControl sc, Input in, IBinder client, LayoutParams attrs, Rect frame, String name) {
@@ -802,12 +804,13 @@ final class WindowLayer {
         inputInfo(sc, i, client, lp, new Rect(), name);
         Input old = granted.put(client, i);
         if (old != null) old.dispose();
+        Embedded.granted(IWindow.Stub.asInterface(client), flags);
         return i.app;
     }
 
     static void remove(IBinder client) {
         Input g = granted.remove(client);
-        if (g != null) g.dispose();
+        if (g != null) { g.dispose(); Embedded.removed(client); }
         Wnd w = byClient.remove(client);
         if (w == null) return;
         A3.log("WIN remove " + w.name() + " frames=" + w.frames);
@@ -1262,8 +1265,8 @@ final class WindowLayer {
         BrokerInput.focus(n != null);
         if (n == focused) return;
         Wnd o = focused; focused = n;
-        if (o != null && byClient.containsKey(o.client.asBinder())) o.vri.windowFocusChanged(false);
-        if (n != null) n.vri.windowFocusChanged(true);
+        if (o != null && byClient.containsKey(o.client.asBinder())) Embedded.focus(o, false);
+        if (n != null) Embedded.focus(n, true);
         A3.log("FOCUS " + (n == null ? "none" : n.name()));
     }
 
@@ -1540,7 +1543,7 @@ final class WindowLayer {
         pc[0].setAxisValue(MotionEvent.AXIS_TILT, (float) Math.acos(Math.cos(tx) * Math.cos(ty)));
         MotionEvent ev = MotionEvent.obtain(down ? stylusDownTime : t, t, action, 1, pp, pc, meta, stylusButtonsOf[stylusTool], 1f, 1f, A3.STYLUS_ID, 0,
                 InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS, 0);
-        w.vri.dispatchInputEvent(ev);
+        if (!Embedded.pointer(w, ev)) w.vri.dispatchInputEvent(ev);
     }
     static final class Finger { int wl, sid, id; Wnd w; float x, y; boolean down, up, moved; }
     static final ArrayList<Finger> fingers = new ArrayList<>();   // in the order they went down
@@ -1636,7 +1639,7 @@ final class WindowLayer {
             pc[i] = new MotionEvent.PointerCoords(); pc[i].x = on.get(i).x; pc[i].y = on.get(i).y; pc[i].pressure = 1f; pc[i].size = 1f;
         }
         MotionEvent ev = MotionEvent.obtain(touchDownTime.getOrDefault(w, t), t, action, n, pp, pc, meta, 0, 1f, 1f, A3.TOUCH_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        w.vri.dispatchInputEvent(ev);
+        if (!Embedded.pointer(w, ev)) w.vri.dispatchInputEvent(ev);
     }
 
     /** «Mouse as touch»: the left button is a finger on the touchscreen and nothing hovers; wheel and other buttons stay the mouse's. */
@@ -1698,9 +1701,14 @@ final class WindowLayer {
     }
 
     static void send(Wnd w, int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
-        if (w.vri != null) send(w.vri, action, x, y, btns, actionButton, vscroll, down, t);
+        if (w.vri == null) return;
+        MotionEvent ev = motion(action, x, y, btns, actionButton, vscroll, down, t);
+        if (!Embedded.pointer(w, ev)) w.vri.dispatchInputEvent(ev);
     }
     static void send(ViewRootImpl vri, int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
+        vri.dispatchInputEvent(motion(action, x, y, btns, actionButton, vscroll, down, t));
+    }
+    static MotionEvent motion(int action, float x, float y, int btns, int actionButton, float vscroll, long down, long t) {
         MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
         pp[0].id = 0; pp[0].toolType = finger ? MotionEvent.TOOL_TYPE_FINGER : MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
@@ -1710,7 +1718,7 @@ final class WindowLayer {
         pc[0].setAxisValue(MotionEvent.AXIS_HSCROLL, hscroll);
         MotionEvent ev = MotionEvent.obtain(down, t, action, 1, pp, pc, 0, btns, 1f, 1f, finger ? A3.TOUCH_ID : A3.MOUSE_ID, 0, finger ? InputDevice.SOURCE_TOUCHSCREEN : InputDevice.SOURCE_MOUSE, 0);
         if (actionButton != 0) ev.setActionButton(actionButton);
-        vri.dispatchInputEvent(ev);
+        return ev;
     }
 
     /** A down from the desktop on w at x, y (w's pixels): ACTION_OUTSIDE to the windows above it that watch outside touches, as
@@ -1755,8 +1763,9 @@ final class WindowLayer {
             if (down) back(w, "meta+" + KeyEvent.keyCodeToString(keyCode));
             return;
         }
-        deliverKey(w, new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
-                deviceId, scanCode, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD));
+        KeyEvent e = new KeyEvent(t, t, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, meta,
+                deviceId, scanCode, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
+        if (!Embedded.key(w, e)) deliverKey(w, e);
         if (!down) main.post(WindowLayer::offerPrimary);
     }
 

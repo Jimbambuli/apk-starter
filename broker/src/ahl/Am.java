@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        android.content.LocusId locusId;   // Activity.setLocusContext (ActivityRecord.mLocusId)
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
         int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
         // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
@@ -984,6 +985,27 @@ final class Am {
                         + " is not allowed to cancel package " + r.key.pkg);
             PendingIntents.cancel(r);
         }
+        /** AMS.getIntentForIntentSender: GET_INTENT_SENDER_INTENT (signature|privileged), then a copy of its first intent */
+        public Intent getIntentForIntentSender(android.content.IIntentSender sender) {
+            enforce(android.Manifest.permission.GET_INTENT_SENDER_INTENT, "getIntentForIntentSender()");
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            return r == null || r.key.intent == null ? null : new Intent(r.key.intent);
+        }
+        /** AMS.setActivityLocusContext: the package must be the caller's; the locus goes to the activity (ATMS.setLocusId).
+         *  UsageStatsService.reportLocusUpdate has no counterpart: ahl.Usage keeps no event log. */
+        public void setActivityLocusContext(android.content.ComponentName activity, android.content.LocusId locusId, IBinder appToken) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pm.byName.get(activity.getPackageName());
+            if (k == null || k.uid != uid)   // (AOSP's message, as it reads)
+                throw new SecurityException("Calling uid " + uid + " cannot set locusIdfor package " + activity.getPackageName());
+            Start s = TOKENS.get(appToken);
+            if (s != null && s.uid == uid) s.locusId = locusId;
+        }
+        /** AMS.waitForNetworkStateUpdate: returns at once when there is nothing to wait for. Here no uid's network waits for a
+         *  process state change (no NetworkPolicyManager uid rules), so no process is sent a procStateSeq (setNetworkBlockSeq). */
+        public void waitForNetworkStateUpdate(long procStateSeq) {}
+        /** AMS.isVrModePackageEnabled: enforceSystemHasVrFeature first; no FEATURE_VR_MODE_HIGH_PERFORMANCE here */
+        public boolean isVrModePackageEnabled(android.content.ComponentName pkg) { throw new UnsupportedOperationException("VR mode not supported on this device!"); }
         public ActivityManager.PendingIntentInfo getInfoForIntentSender(android.content.IIntentSender sender) {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             return r == null ? new ActivityManager.PendingIntentInfo(null, -1, false, ActivityManager.INTENT_SENDER_UNKNOWN)
@@ -1381,6 +1403,28 @@ final class Am {
                 l.add(t);
             }
             return l;
+        }
+        /** ATMS.getRecentTasks (RecentTasks.getRecentTasksImpl): without GET_TASKS a caller sees only its own; excluded from
+         *  recents (excludeFromRecents, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) only with RECENT_WITH_EXCLUDED, except the newest
+         *  (isInVisibleRange). The recents here are the living tasks: a finished task is not kept. */
+        public android.content.pm.ParceledListSlice<ActivityManager.RecentTaskInfo> getRecentTasks(int maxNum, int flags, int userId) {
+            int uid = Binder.getCallingUid();
+            boolean allowed = checkComponentPermission(android.Manifest.permission.GET_TASKS, Binder.getCallingPid(), uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+            boolean withExcluded = (flags & ActivityManager.RECENT_WITH_EXCLUDED) != 0;
+            java.util.List<ActivityManager.RecentTaskInfo> l = new java.util.ArrayList<>();
+            int i = 0;
+            for (Start s : tasks()) {
+                boolean excluded = s.ai != null && (s.ai.flags & ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0
+                        || s.intent != null && (s.intent.getFlags() & Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) != 0;
+                if (excluded && !withExcluded && i > 0) { i++; continue; }
+                i++;
+                if (l.size() >= maxNum) break;
+                if (!allowed && s.uid != uid) continue;
+                ActivityManager.RecentTaskInfo t = taskInfo(s, new ActivityManager.RecentTaskInfo(), true);
+                t.id = t.persistentId = t.taskId;
+                l.add(t);
+            }
+            return new android.content.pm.ParceledListSlice<>(l);
         }
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
