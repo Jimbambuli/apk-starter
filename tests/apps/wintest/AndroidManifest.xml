@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.win"
     android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
     <application android:label="Window test" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <activity android:name="io.github.jimbambuli.ahl.win.Main" android:exported="true">
             <intent-filter>
@@ -16,6 +19,10 @@
         <activity android:name="io.github.jimbambuli.ahl.win.StepC" />
         <activity android:name="io.github.jimbambuli.ahl.win.Glass" />
         <activity android:name="io.github.jimbambuli.ahl.win.Coords" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Up" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+        <activity android:name="io.github.jimbambuli.ahl.win.UpSub" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Root" />
+        <activity android:name="io.github.jimbambuli.ahl.win.RootB" />
     </application>
     <instrumentation android:name="io.github.jimbambuli.ahl.win.Nodes" android:targetPackage="io.github.jimbambuli.ahl.win" />
 </manifest>

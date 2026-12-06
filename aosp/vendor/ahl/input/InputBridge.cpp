@@ -19,7 +19,7 @@ using namespace android;
 namespace {
 JavaVM* gVm;
 jclass gInput, gInputDevice;
-jmethodID gDevices, gKey, gMotion, gKcm, gCtor, gAddRange;
+jmethodID gDevices, gKey, gMotion, gKcm, gSensor, gCtor, gAddRange;
 std::unique_ptr<InputReader> gReader;
 
 JNIEnv* env() {
@@ -155,7 +155,17 @@ public:
         e->DeleteLocalRef(jids); e->DeleteLocalRef(jtools); e->DeleteLocalRef(jbits); e->DeleteLocalRef(jvalues);
     }
     void notifySwitch(const NotifySwitchArgs&) override {}
-    void notifySensor(const NotifySensorArgs&) override {}
+    // InputDispatcher::dispatchSensorLocked -> NativeInputManager::notifySensorEvent
+    void notifySensor(const NotifySensorArgs& a) override {
+        if (desktop(a.deviceId)) return;
+        JNIEnv* e = env();
+        jfloatArray v = e->NewFloatArray(a.values.size());
+        e->SetFloatArrayRegion(v, 0, a.values.size(), a.values.data());
+        e->CallStaticVoidMethod(gInput, gSensor, a.deviceId, static_cast<jint>(a.sensorType), static_cast<jint>(a.accuracy),
+                                static_cast<jlong>(a.hwTimestamp), v);
+        check(e);
+        e->DeleteLocalRef(v);
+    }
     void notifyVibratorState(const NotifyVibratorStateArgs&) override {}
     void notifyDeviceReset(const NotifyDeviceResetArgs&) override {}
     void notifyPointerCaptureChanged(const NotifyPointerCaptureChangedArgs&) override {}
@@ -237,6 +247,46 @@ void setLight(JNIEnv*, jclass, jint deviceId, jint lightId, jboolean player, jin
 jint getLight(JNIEnv*, jclass, jint deviceId, jint lightId, jboolean player) {
     return (player ? gReader->getLightPlayerId(deviceId, lightId) : gReader->getLightColor(deviceId, lightId)).value_or(0);
 }
+// nativeGetSensorList: per sensor its strings (name, vendor, string type), ints (version, type, min delay, FIFO reserved and
+// max events, max delay, flags, id) and floats (max range, resolution, power); ahl.Input makes the InputSensorInfos
+jobjectArray sensors(JNIEnv* e, jclass, jint deviceId) {
+    std::vector<InputDeviceSensorInfo> l = gReader ? gReader->getSensors(deviceId) : std::vector<InputDeviceSensorInfo>();
+    const jsize n = l.size();
+    jobjectArray strings = e->NewObjectArray(n * 3, e->FindClass("java/lang/String"), nullptr);
+    std::vector<jint> ints;
+    std::vector<jfloat> floats;
+    for (jsize i = 0; i < n; i++) {
+        const InputDeviceSensorInfo& s = l[i];
+        const std::string text[] = {s.name, s.vendor, s.stringType};
+        for (jsize k = 0; k < 3; k++) {
+            jstring t = e->NewStringUTF(text[k].c_str());
+            e->SetObjectArrayElement(strings, i * 3 + k, t);
+            e->DeleteLocalRef(t);
+        }
+        ints.insert(ints.end(), {static_cast<jint>(s.version), static_cast<jint>(s.type), static_cast<jint>(s.minDelay),
+                                 static_cast<jint>(s.fifoReservedEventCount), static_cast<jint>(s.fifoMaxEventCount),
+                                 static_cast<jint>(s.maxDelay), static_cast<jint>(s.flags), static_cast<jint>(s.id)});
+        floats.insert(floats.end(), {s.maxRange, s.resolution, s.power});
+    }
+    jintArray ji = e->NewIntArray(ints.size());
+    e->SetIntArrayRegion(ji, 0, ints.size(), ints.data());
+    jfloatArray jf = e->NewFloatArray(floats.size());
+    e->SetFloatArrayRegion(jf, 0, floats.size(), floats.data());
+    jobjectArray r = e->NewObjectArray(3, e->FindClass("java/lang/Object"), nullptr);
+    e->SetObjectArrayElement(r, 0, strings); e->SetObjectArrayElement(r, 1, ji); e->SetObjectArrayElement(r, 2, jf);
+    return r;
+}
+// nativeEnableSensor, nativeDisableSensor, nativeFlushSensor (the reader's part)
+jboolean enableSensor(JNIEnv*, jclass, jint deviceId, jint type, jint periodUs, jint latencyUs) {
+    return gReader && gReader->enableSensor(deviceId, static_cast<InputDeviceSensorType>(type), std::chrono::microseconds(periodUs),
+                                            std::chrono::microseconds(latencyUs));
+}
+void disableSensor(JNIEnv*, jclass, jint deviceId, jint type) {
+    if (gReader) gReader->disableSensor(deviceId, static_cast<InputDeviceSensorType>(type));
+}
+void flushSensor(JNIEnv*, jclass, jint deviceId, jint type) {
+    if (gReader) gReader->flushSensor(deviceId, static_cast<InputDeviceSensorType>(type));
+}
 // capacity (percent, -1: none) and BatteryManager status
 jintArray battery(JNIEnv* e, jclass, jint deviceId) {
     return intArray(e, {gReader ? gReader->getBatteryCapacity(deviceId).value_or(-1) : -1, gReader ? gReader->getBatteryStatus(deviceId).value_or(1) : 1});
@@ -254,16 +304,19 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gKey = e->GetStaticMethodID(gInput, "key", "(IIIIIIIIJJ)V");
     gMotion = e->GetStaticMethodID(gInput, "motion", "(IIIIIIIIFFJJ[I[I[J[F)V");
     gKcm = e->GetStaticMethodID(gInput, "kcm", "([B)Landroid/view/KeyCharacterMap;");
+    gSensor = e->GetStaticMethodID(gInput, "sensor", "(IIIJ[F)V");
     gCtor = e->GetMethodID(gInputDevice, "<init>",
                            "(IIILjava/lang/String;IIILjava/lang/String;ZZIILandroid/view/KeyCharacterMap;Ljava/lang/String;"
                            "Ljava/lang/String;ZZZZIIIZ)V");
     gAddRange = e->GetMethodID(gInputDevice, "addMotionRange", "(IIFFFFF)V");
-    if (!gDevices || !gKey || !gMotion || !gKcm || !gCtor || !gAddRange) return JNI_ERR;
+    if (!gDevices || !gKey || !gMotion || !gKcm || !gSensor || !gCtor || !gAddRange) return JNI_ERR;
     const JNINativeMethod m[] = {
         {"nStart", "()V", (void*)start}, {"nHasKeys", "(II[I[Z)Z", (void*)hasKeys}, {"nVibrate", "(I[J[I[[III)V", (void*)vibrate},
         {"nCancelVibrate", "(II)V", (void*)cancelVibrate}, {"nIsVibrating", "(I)Z", (void*)isVibrating}, {"nVibratorIds", "(I)[I", (void*)vibratorIds},
         {"nLights", "(I)[I", (void*)lights}, {"nLightName", "(II)Ljava/lang/String;", (void*)lightName}, {"nSetLight", "(IIZI)V", (void*)setLight},
-        {"nGetLight", "(IIZ)I", (void*)getLight}, {"nBattery", "(I)[I", (void*)battery}};
+        {"nGetLight", "(IIZ)I", (void*)getLight}, {"nBattery", "(I)[I", (void*)battery},
+        {"nSensors", "(I)[Ljava/lang/Object;", (void*)sensors}, {"nEnableSensor", "(IIII)Z", (void*)enableSensor},
+        {"nDisableSensor", "(II)V", (void*)disableSensor}, {"nFlushSensor", "(II)V", (void*)flushSensor}};
     if (e->RegisterNatives(gInput, m, sizeof(m) / sizeof(*m)) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

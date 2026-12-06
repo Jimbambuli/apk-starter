@@ -98,13 +98,26 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     public boolean removeClient(IAccessibilityManagerClient c, int userId) { return clients.unregister(c); }
     public ParceledListSlice<AccessibilityServiceInfo> getInstalledAccessibilityServiceList(int userId) { return ParceledListSlice.emptyList(); }
     public List<AccessibilityServiceInfo> getEnabledAccessibilityServiceList(int feedbackType, int userId) { return new ArrayList<>(); }
-    public long getRecommendedTimeoutMillis() { return 0; }   // IntPair of the two ui timeouts: none set
+    /** AccessibilityUserState's ui timeouts from Settings.Secure (default 0), as IntPair(interactive, non-interactive) */
+    public long getRecommendedTimeoutMillis() {
+        long id = Binder.clearCallingIdentity();
+        try {
+            android.content.ContentResolver r = Broker.context.getContentResolver();
+            return com.android.internal.util.IntPair.of(android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_INTERACTIVE_UI_TIMEOUT_MS, 0),
+                    android.provider.Settings.Secure.getInt(r, android.provider.Settings.Secure.ACCESSIBILITY_NON_INTERACTIVE_UI_TIMEOUT_MS, 0));
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
     /** AccessibilityUserState's defaults from the framework resources (nobody changes them here). */
     public int getFocusStrokeWidth() { return android.content.res.Resources.getSystem().getDimensionPixelSize(com.android.internal.R.dimen.accessibility_focus_highlight_stroke_width); }
     public int getFocusColor() { return android.content.res.Resources.getSystem().getColor(com.android.internal.R.color.accessibility_focus_highlight_color, null); }
     public void interrupt(int userId) {}   // no accessibility services to interrupt
     public List<String> getAccessibilityShortcutTargets(int type, int userId) { return new ArrayList<>(); }
-    public boolean isSystemAudioCaptioningUiEnabled(int userId) { return false; }
+    /** CaptioningManagerImpl: Settings.Secure ODI_CAPTIONS_VOLUME_UI_ENABLED, default off */
+    public boolean isSystemAudioCaptioningUiEnabled(int userId) {
+        long id = Binder.clearCallingIdentity();
+        try { return android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.ODI_CAPTIONS_VOLUME_UI_ENABLED, 0) == 1; }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
     public void associateEmbeddedHierarchy(IBinder host, IBinder embedded) {}   // one window list without embedding
     public void disassociateEmbeddedHierarchy(IBinder token) {}
 

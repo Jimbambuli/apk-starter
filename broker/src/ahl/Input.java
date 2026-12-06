@@ -35,26 +35,74 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     Input() { super(Broker.ENF); }
 
-    private static final java.io.File DEV = new java.io.File("/dev/input");   // if the sandbox has it (box.sh: AHL_INPUT)
-    private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(DEV,
-            android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB) {
+    /** The launcher's input nodes (box.sh: AHL_INPUT, the desktop's /dev/input) and the reader's /dev/input, a directory
+     *  of the broker's own: in it only links to the nodes the reader is for, so EventHub never opens the desktop's
+     *  keyboards and pointers (the compositor has them; their keys reach apps over Wayland, with the desktop's layout). */
+    private static final java.io.File SRC = new java.io.File("/run/ahl/input"), DEV = new java.io.File("/dev/input");
+    private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(SRC,
+            android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB
+            | android.os.FileObserver.DELETE | android.os.FileObserver.MOVED_FROM) {
         @Override public void onEvent(int event, String path) { devices(); }
     };
     static Input start() {
-        if (DEV.isDirectory()) { PLUGGED.startWatching(); devices(); }
+        if (SRC.isDirectory() && DEV.isDirectory()) { PLUGGED.startWatching(); devices(); }
         else D.log("broker: input: no /dev/input, no input devices");
         return I;
     }
-    /** Starts the reader (its own thread) with the first device this user may read (game controllers, as the desktop sets
-     *  their nodes' rights when they are plugged in; not its keyboards and pointers). */
+    /** Links the nodes the reader is for into DEV (once the desktop gives this user their rights: hotplug), removes links
+     *  to nodes that are gone, and starts the reader (its own thread) with the first one. */
     private static boolean reads;
+    private static final java.util.Map<String, String> seen = new java.util.HashMap<>();   // node -> rdev of its decision
     private static synchronized void devices() {
-        String[] l = reads ? null : DEV.list((d, n) -> n.startsWith("event") && new java.io.File(d, n).canRead());
-        if (l == null || l.length == 0) return;
+        String[] src = SRC.list((d, n) -> n.startsWith("event"));
+        java.util.Set<String> now = new java.util.LinkedHashSet<>(java.util.Arrays.asList(src == null ? new String[0] : src));
+        for (String n : DEV.list()) if (!now.contains(n)) new java.io.File(DEV, n).delete();   // EventHub closes it
+        seen.keySet().retainAll(now);
+        boolean any = false;
+        for (String n : now) {
+            java.io.File f = new java.io.File(SRC, n), l = new java.io.File(DEV, n);
+            String rdev;
+            try { long r = android.system.Os.stat(f.getPath()).st_rdev; rdev = (r >>> 8 & 0xfff) + ":" + ((r & 0xff) | (r >>> 12 & 0xfff00)); }
+            catch (android.system.ErrnoException e) { continue; }
+            boolean again = rdev.equals(seen.put(n, rdev));
+            if (l.exists() && again) { any = true; continue; }
+            l.delete();   // another device under the same name (plugged out and in)
+            String[] d = device("/sys/dev/char/" + rdev + "/device/");
+            boolean reader = d[1].equals(PAD) || d[1].equals(OTHER);
+            if (!again) D.log("broker: input: " + n + " " + d[0] + ": " + d[1] + (reader ? ", for the reader" : ", not opened"));
+            if (!reader || !f.canRead()) continue;
+            try { android.system.Os.symlink(f.getPath(), l.getPath()); any = true; }
+            catch (android.system.ErrnoException e) { D.log("broker: input: " + n + ": " + e); }
+        }
+        if (reads || !any) return;
         reads = true;
         try { System.loadLibrary("ahl_input"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
     }
+    private static final String PAD = "game controller", OTHER = "switch, vibrator or sensor";
+    /** Name and kind of an input device as the kernel describes it in sysfs (the node itself is not opened), sorted as
+     *  udev's input_id does: pointers and touch devices (EV_REL, mouse or digitizer buttons, multitouch) and keyboards are
+     *  the desktop's; game controllers (joystick, gamepad or trigger-happy buttons) and what Wayland does not pass on
+     *  (switches, vibrators, sensors) are for the reader. Without sysfs: unknown, not opened. */
+    static String[] device(String dir) {
+        String name;
+        java.util.BitSet ev, key, abs;
+        try {
+            name = "\"" + new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(dir + "name"))).trim() + "\"";
+            ev = bits(dir + "capabilities/ev"); key = bits(dir + "capabilities/key"); abs = bits(dir + "capabilities/abs");
+        } catch (java.io.IOException | RuntimeException e) { return new String[] {"?", "unknown (" + e + ")"}; }
+        if (ev.get(2) || any(key, 0x110, 0x118) || any(key, 0x140, 0x150) || abs.get(0x35)) return new String[] {name, "the desktop's pointer"};
+        if (any(key, 0x120, 0x140) || any(key, 0x2c0, 0x2e8)) return new String[] {name, PAD};
+        return new String[] {name, key.isEmpty() ? OTHER : "the desktop's keyboard"};
+    }
+    /** A sysfs bitmap: hex words of the kernel's long, the highest first. */
+    private static java.util.BitSet bits(String f) throws java.io.IOException {
+        String[] w = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(f))).trim().split("\\s+");
+        long[] l = new long[w.length];
+        for (int i = 0; i < w.length; i++) l[w.length - 1 - i] = Long.parseUnsignedLong(w[i], 16);
+        return java.util.BitSet.valueOf(l);
+    }
+    private static boolean any(java.util.BitSet b, int from, int to) { int i = b.nextSetBit(from); return i >= 0 && i < to; }
     static native void nStart();
     static native void nVibrate(int deviceId, long[] pattern, int[] ids, int[][] amplitudes, int repeat, int token);
     static native void nCancelVibrate(int deviceId, int token);
@@ -66,6 +114,10 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     static native int nGetLight(int deviceId, int lightId, boolean player);
     static native int[] nBattery(int deviceId);
     static native boolean nHasKeys(int deviceId, int sourceMask, int[] keyCodes, boolean[] keyExists);
+    static native Object[] nSensors(int deviceId);
+    static native boolean nEnableSensor(int deviceId, int type, int samplingPeriodUs, int maxBatchReportLatencyUs);
+    static native void nDisableSensor(int deviceId, int type);
+    static native void nFlushSensor(int deviceId, int type);
 
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         if (code == FOCUS) {
@@ -144,6 +196,43 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     public void vibrate(int device, android.os.VibrationEffect e, IBinder token) { Broker.who("input.vibrate"); if (getInputDevice(device) != null) Vibrations.vibrate(device, e, token); }
     public void vibrateCombined(int device, android.os.CombinedVibration v, IBinder token) { Broker.who("input.vibrateCombined"); if (getInputDevice(device) != null) Vibrations.vibrateCombined(device, v, token); }
     public void cancelVibrate(int device, IBinder token) { Vibrations.cancel(device, token); }
+    /** InputManagerService's sensors of input devices (a game controller's motion sensors, InputReader's SensorInputMapper):
+     *  the list, enabling and the events to one listener per process */
+    public android.hardware.input.InputSensorInfo[] getSensorList(int device) {
+        if (getInputDevice(device) == null) return new android.hardware.input.InputSensorInfo[0];
+        Object[] r = nSensors(device);
+        String[] s = (String[]) r[0]; int[] i = (int[]) r[1]; float[] f = (float[]) r[2];
+        android.hardware.input.InputSensorInfo[] l = new android.hardware.input.InputSensorInfo[s.length / 3];
+        for (int k = 0; k < l.length; k++)
+            l[k] = new android.hardware.input.InputSensorInfo(s[3 * k], s[3 * k + 1], i[8 * k], 0, i[8 * k + 1], f[3 * k], f[3 * k + 1], f[3 * k + 2],
+                    i[8 * k + 2], i[8 * k + 3], i[8 * k + 4], s[3 * k + 2], "", i[8 * k + 5], i[8 * k + 6], i[8 * k + 7]);
+        return l;
+    }
+    public boolean enableSensor(int device, int type, int periodUs, int latencyUs) { return getInputDevice(device) != null && nEnableSensor(device, type, periodUs, latencyUs); }
+    public void disableSensor(int device, int type) { if (getInputDevice(device) != null) nDisableSensor(device, type); }
+    public boolean flushSensor(int device, int type) {
+        if (getInputDevice(device) == null) return false;
+        nFlushSensor(device, type);
+        return true;   // InputDispatcher.flushSensor: the flush goes out with the next events
+    }
+    private static final java.util.Map<Integer, android.hardware.input.IInputSensorEventListener> SENSOR_LISTENERS = new java.util.concurrent.ConcurrentHashMap<>();
+    public boolean registerSensorListener(android.hardware.input.IInputSensorEventListener l) {
+        java.util.Objects.requireNonNull(l, "listener must not be null");
+        int pid = Binder.getCallingPid();
+        if (SENSOR_LISTENERS.putIfAbsent(pid, l) != null) return false;   // one per process
+        try { l.asBinder().linkToDeath(() -> SENSOR_LISTENERS.remove(pid, l), 0); }
+        catch (RemoteException e) { SENSOR_LISTENERS.remove(pid, l); throw new RuntimeException(e); }
+        return true;
+    }
+    public void unregisterSensorListener(android.hardware.input.IInputSensorEventListener l) {
+        java.util.Objects.requireNonNull(l, "listener must not be null");
+        SENSOR_LISTENERS.values().removeIf(x -> x.asBinder() == l.asBinder());
+    }
+    /** reader thread (InputBridge notifySensor): to every listener, as notifySensorEvent */
+    static void sensor(int device, int type, int accuracy, long timestamp, float[] values) {
+        for (android.hardware.input.IInputSensorEventListener l : SENSOR_LISTENERS.values())
+            try { l.onInputSensorChanged(device, type, accuracy, timestamp, values); } catch (RemoteException e) { /* gone */ }
+    }
     public int[] getVibratorIds(int device) { return getInputDevice(device) == null ? new int[0] : nVibratorIds(device); }
     public boolean isVibrating(int device) { return getInputDevice(device) != null && nIsVibrating(device); }
     public boolean registerVibratorStateListener(int device, android.os.IVibratorStateListener l) { return false; }

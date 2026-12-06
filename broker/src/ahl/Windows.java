@@ -27,14 +27,35 @@ import java.util.Map;
  * A file the broker cannot open (natively only the desktop's folders are in its sandbox) is left out.
  */
 final class Windows extends Binder {
-    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3;   // BrokerWindows
+    static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3,
+            SYNC_REGISTER = FIRST_CALL_TRANSACTION + 4, SYNC_LOOKUP = FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = FIRST_CALL_TRANSACTION + 6;   // BrokerWindows
+    /** IWindowManager's SurfaceSyncGroups across processes by their token: the group (ahl.SyncGroups of the process that set it
+     *  up, as WindowManagerService's SurfaceSyncGroupController) that the other processes join; its owner's uid */
+    static final class SyncGroup { final IBinder group; final int uid; SyncGroup(IBinder g, int u) { group = g; uid = u; } }
+    static final Map<IBinder, SyncGroup> SYNC_GROUPS = new java.util.HashMap<>();
     static final int RAISE = FIRST_CALL_TRANSACTION, VIEWS = FIRST_CALL_TRANSACTION + 1, MINIMIZE = FIRST_CALL_TRANSACTION + 2, ICON = FIRST_CALL_TRANSACTION + 3,
-            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4, FRAME_RATE = FIRST_CALL_TRANSACTION + 5;   // its OPS
+            TRANSLUCENT = FIRST_CALL_TRANSACTION + 4, FRAME_RATE = FIRST_CALL_TRANSACTION + 5, FULLSCREEN = FIRST_CALL_TRANSACTION + 6;   // its OPS
     static final class W { IBinder client, ops, token; String title; int uid, pid, type, flags; boolean visible, focusable = true; final android.graphics.Rect frame = new android.graphics.Rect(); }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
         if (code == DROP) { drop(Binder.getCallingUid(), r); return true; }
+        if (code == SYNC_REGISTER || code == SYNC_LOOKUP || code == SYNC_UNREGISTER) {   // SurfaceSyncGroups across processes
+            IBinder token = d.readStrongBinder();
+            if (token == null) return true;
+            int uid = Binder.getCallingUid();
+            synchronized (SYNC_GROUPS) {
+                SyncGroup g = SYNC_GROUPS.get(token);
+                if (code == SYNC_LOOKUP) r.writeStrongBinder(g == null ? null : g.group);
+                else if (code == SYNC_UNREGISTER) { if (g != null && g.uid == uid) SYNC_GROUPS.remove(token); }   // only its owner
+                else if (g == null) {
+                    SyncGroup n = new SyncGroup(d.readStrongBinder(), uid);
+                    try { n.group.linkToDeath(() -> { synchronized (SYNC_GROUPS) { SYNC_GROUPS.remove(token, n); } }, 0); SYNC_GROUPS.put(token, n); }
+                    catch (android.os.RemoteException | NullPointerException e) { /* its process is gone */ }
+                }
+            }
+            return true;
+        }
         if (code != ADD && code != REMOVE && code != SIZE) return super.onTransact(code, d, r, f);
         IBinder c = d.readStrongBinder();
         if (c == null) return true;
@@ -153,6 +174,8 @@ final class Windows extends Binder {
     static void minimize(int pid, IBinder activity) { op(pid, activity, null, MINIMIZE); }
     /** An activity became translucent (true) or opaque (Activity.setTranslucent). */
     static void translucent(int pid, IBinder activity, boolean through) { op(pid, activity, through ? "1" : null, TRANSLUCENT); }
+    /** The window of one of the process' activities takes the screen or returns (Activity.requestFullscreenMode). */
+    static void fullscreen(int pid, IBinder activity, boolean on) { op(pid, activity, on ? "1" : null, FULLSCREEN); }
     /** The window of one of the process' activities gets its icon again (setTaskDescription). */
     static void icon(int pid, IBinder activity) { op(pid, activity, null, ICON); }
     private static void op(int pid, IBinder activity, String token, int code) {
@@ -160,7 +183,7 @@ final class Windows extends Binder {
         synchronized (ALL) { for (W w : ALL.values()) if (w.pid == pid && w.ops != null) r = w.ops; }
         if (r == null) return;
         Parcel p = Parcel.obtain(r);
-        try { p.writeStrongBinder(activity); if (code == RAISE || code == TRANSLUCENT) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
+        try { p.writeStrongBinder(activity); if (code == RAISE || code == TRANSLUCENT || code == FULLSCREEN) p.writeString(token); r.transact(code, p, null, FLAG_ONEWAY); }
         catch (android.os.RemoteException e) { /* its process ended */ }
         finally { p.recycle(); }
     }

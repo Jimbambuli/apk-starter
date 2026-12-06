@@ -104,6 +104,7 @@ public final class A3 {
                         throw new SecurityException("Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.");
                     // the IME side of InputMethodManager = desktop input method over text-input-v3
                     if (name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
+                    if (name.equals("input_method")) { Object v = handwriting(m.getName(), args); if (v != NONE) return v; }
                     // clipboard = Wayland selection
                     if (name.equals("clipboard")) { Object r = WlClipboard.call(m.getName(), args); return r != null ? r : defaults(m.getReturnType()); }
                     if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
@@ -219,6 +220,18 @@ public final class A3 {
                 String s = android.provider.Settings.Global.getString(c.getContentResolver(), android.provider.Settings.Global.USER_DISABLED_HDR_FORMATS);
                 return s == null || s.isEmpty() ? new int[0] : java.util.Arrays.stream(s.split(",")).mapToInt(Integer::parseInt).toArray();
             }
+            // DisplayManagerService: brightness of a display only with CONTROL_DISPLAY_BRIGHTNESS (signature); the desktop's
+            // brightness is not Android's, so a holder gets no brightness (PowerManager.BRIGHTNESS_INVALID_FLOAT) and sets none
+            case "getBrightness": case "getBrightnessByUnit":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS, "Permission required to read the display brightness");
+                return android.os.PowerManager.BRIGHTNESS_INVALID_FLOAT;
+            case "setBrightness": case "setBrightnessByUnit":
+                c.enforceCallingOrSelfPermission(android.Manifest.permission.CONTROL_DISPLAY_BRIGHTNESS, "Permission required to set the display brightness");
+                return null;
+            // DisplayDeviceConfig of the one display without HDR brightness data: ratio 1; another display has no config
+            case "getHighestHdrSdrRatio":
+                if ((Integer) args[0] != 0) throw new IllegalArgumentException("Display ID does not have a config: " + args[0]);
+                return 1f;
             case "setUserDisabledHdrTypes": {
                 StringBuilder b = new StringBuilder();
                 for (int t : (int[]) args[0]) b.append(b.length() > 0 ? "," : "").append(t);
@@ -231,13 +244,54 @@ public final class A3 {
     /** WindowManagerService for the one display (the Wayland output): its rotation and who watches it (watchRotation,
      *  RotationWatcherController), and where the options panel goes (DisplayContent.getPreferredOptionsPanelGravity: by
      *  the rotation and the natural orientation, which is that of the output untransformed). */
+    static final java.util.Set<android.os.IBinder> keyguardDisablers = new java.util.HashSet<>();   // disableKeyguard tokens of this process
     static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
-    static Object rotation(String method, Object[] args) {
+    /** InputMethodManagerService's stylus handwriting with a callback: the desktop's input method is no Android IME, so
+     *  none supports handwriting. A delegation is accepted only after one was prepared through such an IME (verifyDelegator):
+     *  false; connectionless handwriting: CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED. */
+    static Object handwriting(String method, Object[] args) throws android.os.RemoteException {
+        switch (method) {
+            case "acceptStylusHandwritingDelegationAsync":
+                ((com.android.internal.inputmethod.IBooleanListener) args[5]).onResult(false); return null;
+            case "startConnectionlessStylusHandwriting":
+                ((com.android.internal.inputmethod.IConnectionlessHandwritingCallback) args[5])
+                        .onError(android.view.inputmethod.ConnectionlessHandwritingCallback.CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED);
+                return null;
+            default: return NONE;
+        }
+    }
+
+    static Object rotation(String method, Object[] args) throws android.os.RemoteException {
         switch (method) {
             case "watchRotation":
                 if ((Integer) args[1] != 0) throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + args[1]);
                 rotationWatchers.add((android.view.IRotationWatcher) args[0]);
                 return WindowLayer.outRotation;
+            // KeyguardManager.KeyguardLock (DISABLE_KEYGUARD): the lock screen is never shown here, so disabling it hides
+            // nothing; who holds it disabled is kept (KeyguardDisableHandler) for exitKeyguardSecurely
+            case "disableKeyguard": case "reenableKeyguard":
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DISABLE_KEYGUARD, method);
+                synchronized (keyguardDisablers) { if (method.equals("disableKeyguard")) keyguardDisablers.add((android.os.IBinder) args[0]); else keyguardDisablers.remove((android.os.IBinder) args[0]); }
+                return null;
+            // exitKeyguardSecurely as KeyguardViewMediator.verifyUnlock without a secure lock screen: success only while the
+            // app holds the keyguard disabled ("verifyUnlock called when not externally disabled": false)
+            case "exitKeyguardSecurely": {
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DISABLE_KEYGUARD, "exitKeyguardSecurely");
+                if (args[0] == null) throw new IllegalArgumentException("callback == null");
+                boolean ok; synchronized (keyguardDisablers) { ok = !keyguardDisablers.isEmpty(); }
+                try { ((android.view.IOnKeyguardExitResult) args[0]).onKeyguardExitResult(ok); } catch (android.os.RemoteException e) { /* gone */ }
+                return null;
+            }
+            // WindowManager.addScreenRecordingCallback (DETECT_SCREEN_RECORDING): whether a MediaProjection records an activity of
+            // this uid (ScreenRecordingCallbackController); a recording of the desktop is the desktop's and not told to apps, so not
+            case "registerScreenRecordingCallback": case "unregisterScreenRecordingCallback":
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DETECT_SCREEN_RECORDING, method);
+                return method.startsWith("register") ? (Object) false : null;
+            // SurfaceSyncGroups across processes (SyncGroups)
+            case "addToSurfaceSyncGroup":
+                return SyncGroups.add((android.os.IBinder) args[0], (Boolean) args[1], (android.window.ISurfaceSyncGroupCompletedListener) args[2],
+                        (android.window.AddToSurfaceSyncGroupResult) args[3]);
+            case "markSurfaceSyncGroupReady": SyncGroups.markReady((android.os.IBinder) args[0]); return null;
             case "removeRotationWatcher":
                 rotationWatchers.removeIf(w -> w.asBinder() == ((android.view.IRotationWatcher) args[0]).asBinder()); return null;
             case "getPreferredOptionsPanelGravity": {

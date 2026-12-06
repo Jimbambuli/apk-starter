@@ -125,7 +125,11 @@ def javap(jars):
                 continue
             if cur is None: continue
             m = re.match(r'  \S.*?\b([\w$<>]+)\(.*\)(?: throws [\w.$, ]+)?;$', l) or (re.match(r'  (static) \{\};$', l))
-            if m: meth = m[1]; info[cur][1][meth]; continue
+            if m:
+                meth = m[1]; info[cur][1][meth]
+                r = re.match(r'  .*?([\w.$]+) ' + re.escape(meth) + r'\(', l)
+                if r: RET[(cur, meth)] = r[1]
+                continue
             m = re.search(r'// (Method|InterfaceMethod) (?:([\w/$]+)\.)?([\w$<>]+):', l)
             if m and meth:
                 owner = m[2].replace('/', '.') if m[2] else cur
@@ -163,6 +167,16 @@ def implemented():
     return impl, trivial
 
 
+RET = {}   # (class, method) -> return type (javap)
+
+
+def local_subs():
+    """AIDL sub-interfaces of the app-local stand-ins: A3.StandIn answers a method returning one with a stand-in of it named
+    'service/method' (input_method/getImeTrackerService -> IImeTracker), whose methods StandInDefaults names that way"""
+    return {RET[(itf, m)]: n + '/' + m for n, itf in LOCAL.items() for (c, m) in list(RET) if c == itf
+            and RET[(c, m)] in IFACE and RET[(c, m)] != itf}
+
+
 def local_defaults():
     """stand-in methods answered with the Java default on purpose (StandInDefaults.OK: 'service.method')"""
     f = R + '/java/src/ahl/StandInDefaults.java'
@@ -177,7 +191,7 @@ def local_answers():
             src = open(R + '/' + f).read()
             names |= set(re.findall(r'(?:getName\(\)\.equals\(|case )"(\w+)"', src))
             prefixes |= set(re.findall(r'getName\(\)\.startsWith\("(\w+)"', src))
-            for f in re.findall(r'FORWARD = java\.util\.Set\.of\(([^)]*)\)', src): names |= set(re.findall(r'"(\w+)"', f))   # forwarded to the broker
+            for f in re.findall(r'FORWARD = java\.util\.Set\.of\(([^)]*)\)', re.sub(r'//[^\n]*', '', src)): names |= set(re.findall(r'"(\w+)"', f))   # forwarded to the broker (comments in the list left out)
     return names, prefixes
 
 
@@ -218,7 +232,10 @@ def main():
                     if owner in stubs: calls[owner][name].add(c.split('.')[-1] + '.' + m)
                     elif owner in info and name not in pub.get(owner, ()): todo.append((owner, name, d + 1))
     local = local_answers()
+    subs = local_subs()
     by_local = {v: k for k, v in LOCAL.items()}
+    by_local.update({i: n for i, n in subs.items() if i not in by_local})
+    for i, n in subs.items(): local[0].add(n.split('/')[1])   # the getter: answered with the sub stand-in
     rows = []
     for itf, ms in calls.items():
         if itf in HOSTED: kind, have = 'aosp', set(ms)
@@ -248,6 +265,8 @@ def write_tsv(rows, info, stubs, impl, trivial, hosted, reg, fetched, by_local):
     StandInDefaults, or a broker body that only returns a constant) | missing; reached: the public API calls it (statically).
     Service rows (method '*'): hosted (the broker's service map) or not, registered (SystemServiceRegistry or a module) or not."""
     defaults, local = local_defaults(), local_answers()
+    subs = local_subs()
+    for i, n in subs.items(): local[0].add(n.split('/')[1])
     svc_of = collections.defaultdict(set)
     for n, itfs in list(reg.items()) + list(fetched.items()):
         for i in itfs: svc_of[i].add(n)

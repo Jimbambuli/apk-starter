@@ -28,7 +28,8 @@ import android.view.SurfaceControlViewHost;
  * io.github.jimbambuli.ahl.surf2 as another app, which also tries what a holder of a layer must not.
  */
 public final class Draw extends Service {
-    static final int CANVAS = 1, GL = 2, LAYER = 3, ATTACK = 4, EMBED = 5, VANISH = 6;
+    static final int CANVAS = 1, GL = 2, LAYER = 3, ATTACK = 4, EMBED = 5, VANISH = 6, RECOLOR = 7;
+    android.view.View embedded;   // EMBED's view
     SurfaceControl kept;
     SurfaceControlViewHost host;
 
@@ -76,12 +77,18 @@ public final class Draw extends Service {
                         android.view.View v = new android.view.View(this);
                         v.setBackgroundColor(d.getInt("color"));
                         host.setView(v, 100, 60);
+                        embedded = v;
                         synchronized (got) { got[0] = host.getSurfacePackage(); got.notify(); }
                     } catch (Throwable e) { android.util.Log.e("surf", "embed", e); synchronized (got) { got[0] = e; got.notify(); } }
                 });
                 synchronized (got) { if (got[0] == null) got.wait(5000); }
                 if (!(got[0] instanceof SurfaceControlViewHost.SurfacePackage)) return "FAILED " + got[0];
                 out.putParcelable("package", (SurfaceControlViewHost.SurfacePackage) got[0]);
+                return "ok";
+            }
+            case RECOLOR: {   // the embedded view draws anew (its next frame joins the SurfaceSyncGroup of the host's process)
+                int color = d.getInt("color");
+                new Handler(getMainLooper()).post(() -> embedded.setBackgroundColor(color));
                 return "ok";
             }
             case ATTACK: return attack(sc);

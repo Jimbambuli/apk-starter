@@ -226,9 +226,11 @@ case $role in
     # (AHL_PIPEWIRE); apps get a connection restricted to the camera node from the broker (ahl.Camera), not this socket
     [ -n "$AHL_PIPEWIRE" ] && ex+=(--bind $AHL_PIPEWIRE /run/ahl/pipewire-0 --setenv PIPEWIRE_REMOTE /run/ahl/pipewire-0)
     # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
-    # (AHL_INPUT: /dev/input, or a test directory), never guessed; AHL_INPUT_NODES (tests): evdev nodes the test made
-    # (uinput) at /run/ahl/evdev/NAME, the targets of the symlinks in its AHL_INPUT directory
-    [ -n "$AHL_INPUT" ] && ex+=(--dev-bind $AHL_INPUT /dev/input)
+    # (AHL_INPUT: /dev/input, or a test directory), never guessed, at /run/ahl/input; the reader's /dev/input is the
+    # broker's own directory with links to just the game controllers among them (ahl.Input: the desktop's keyboards and
+    # pointers are not opened); AHL_INPUT_NODES (tests): evdev nodes the test made (uinput) at /run/ahl/evdev/NAME, the
+    # targets of the symlinks in its AHL_INPUT directory
+    [ -n "$AHL_INPUT" ] && ex+=(--dev-bind $AHL_INPUT /run/ahl/input --dir /dev/input)
     for n in $AHL_INPUT_NODES; do ex+=(--dev-bind $n /run/ahl/evdev/${n##*/}); done
     # MIDI (ahl.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (AHL_MIDI)
     [ -n "$AHL_MIDI" ] && ex+=(--dev-bind $AHL_MIDI /dev/snd/seq)

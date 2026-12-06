@@ -100,6 +100,7 @@ final class WindowLayer {
         boolean ownCaption;       // the desktop draws no frame (xdg-decoration client_side or none): our app header (W2)
         Caption caption;
         boolean ownNav;           // A3 "+ navigation bar": SystemUI's navigation bar at the bottom of the toplevel
+        boolean fullscreenAsked;  // Activity.requestFullscreenMode put it to fullscreen (until it asks to return)
         boolean phone;            // W4: the desktop fills the screen with it and offers no minimize (phoc/Phosh): a phone's fullscreen task
         NavBar nav;
         Configuration reportedGlobal = global();   // the process configuration when reported was (the global part of what it has)
@@ -616,7 +617,8 @@ final class WindowLayer {
         int pw = t.pw(), ph = t.ph(), d = t.density();
         Rect b = new Rect(0, 0, pw, ph);
         c.windowConfiguration.setBounds(b); c.windowConfiguration.setAppBounds(b); c.windowConfiguration.setMaxBounds(b);
-        c.windowConfiguration.setWindowingMode(t.top().phone ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM);   // W4
+        boolean full = t.top().phone || (t.top().fullscreenAsked && (t.top().states & 2) != 0);   // W4, requestFullscreenMode
+        c.windowConfiguration.setWindowingMode(full ? WindowConfiguration.WINDOWING_MODE_FULLSCREEN : WindowConfiguration.WINDOWING_MODE_FREEFORM);
         c.windowConfiguration.setRotation(Surface.ROTATION_0);
         c.densityDpi = d;
         c.screenWidthDp = Math.round(pw * 160f / d); c.screenHeightDp = Math.round(ph * 160f / d);
@@ -1023,6 +1025,17 @@ final class WindowLayer {
         h.minimizeAsked = true;
         A3.log("WIN " + t.topId() + " minimize (moveTaskToBack)");
         Win.nMinimize(t.topId());
+    }
+
+    /** Activity.requestFullscreenMode through the broker (BrokerWindows FULLSCREEN, ActivityClientController approved it):
+     *  the task's toplevel takes the screen (xdg_toplevel.set_fullscreen) or returns to its window; while the desktop shows it
+     *  so, the task is WINDOWING_MODE_FULLSCREEN as a task AOSP put to fullscreen (taskConfig). */
+    static void fullscreen(IBinder activity, boolean on) {
+        Task t = taskByToken.get(activity);
+        if (t == null || t.topId() == 0) return;
+        t.top().fullscreenAsked = on;
+        A3.log("WIN " + t.topId() + (on ? " fullscreen" : " fullscreen ends") + " (requestFullscreenMode)");
+        Win.nToplevelOp(t.topId(), on ? 6 : 7, 0);
     }
 
     /** Activity.setTranslucent through the broker (BrokerWindows TRANSLUCENT, the activity's ActivityRecord changed). Translucent:

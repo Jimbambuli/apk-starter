@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (io.github.jimbambuli.ahl.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), keys (the desktop's layout, WIN_KEYS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_TOUCH=0,
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3), client (W1: what an activity asks of its activity client controller),
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), keys (the desktop's layout, WIN_KEYS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_CLIENT=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_DESK=0 (desk: W2b, "with Back" in the desktop's style), WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_ICONS: a directory with Breeze's icon theme for desk-kde where the machine has none (the user's own themes, gui.sh AHL_USER_ICONS).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh AHL_COMPOSITOR, AHL_COMPOSITOR_ENV): first frame.
@@ -219,6 +219,29 @@ if [ "$WIN_CLEAR" != 0 ]; then   # CLEAR_TOP, CLEAR_TASK (W11): Main -> StepB ->
   chk "NEW_TASK|CLEAR_TASK: the task's Main finishes, a new Main is its root" "[ \$(n 'destroy Main') = 1 ] && [ \$(grep -c 'WINT create Main' $L) = 2 ]"
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
+if [ "$WIN_CLIENT" != 0 ]; then   # what an activity asks of its activity client controller (W1): caller, immersive, initial caller, sub activity, fullscreen, up, Back of a task root, finishAffinity
+  S=client; G=$O/gui-$S; L=$G/app.log
+  AHL_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk io.github.jimbambuli.ahl.win 10182 "" "waitlog:WINT resume Main" \
+    "clickcolor:5599dd=>WINT click client" "waitlog:WINT client finishAffinity" wait:3 > $O/gui-$S.txt 2>&1
+  n() { grep -c "WINT $1\$" $L; }
+  chk "getCallingActivity: the activity the result goes to" "grep -q 'WINT client calling activity .Main' $L"
+  chk "isImmersive from the manifest, then as set" "grep -q 'WINT client immersive false then true' $L"
+  chk "getInitialCaller: the own uid and package (ACCESS_SHARED_IDENTITY)" "grep -q 'WINT client initial caller uid own package io.github.jimbambuli.ahl.win' $L"
+  chk "shouldUpRecreateTask: same affinity, no" "grep -q 'WINT client up recreates task false' $L"
+  chk "no cross-window blur, HDR/SDR ratio 1, the lock screen left only while disabled, no recording of its windows (WINDOW_STATE_NOT_VISIBLE 0)" "grep -q 'WINT client cross-window blur false' $L && grep -q 'WINT client hdr/sdr ratio 1.0' $L && grep -q 'WINT client keyguard exit not disabled false' $L && grep -q 'WINT client keyguard exit disabled true' $L && grep -q 'WINT client screen recording 0' $L"
+  chk "settings behind the services, their defaults: spell checker on, no accessibility timeout (the app's own 5000), no monkey" "grep -q 'WINT client spell checker true a11y timeout 5000 monkey false' $L"
+  chk "isBackgroundRestricted: RUN_ANY_IN_BACKGROUND allowed by default" "grep -q 'WINT client background restricted false' $L"
+  chk "stylus handwriting without an Android input method: delegation false, connectionless unsupported (error 1)" "grep -q 'WINT client handwriting delegation false' $L && grep -q 'WINT client connectionless handwriting error 1' $L"
+  chk "registerScreenCaptureCallback: kept by the broker" "grep -q 'WINT client screen capture callback registered' $L && ! grep -q 'UNIMPLEMENTED IActivityTaskManager' $G/broker.log && ! grep -q 'UNIMPLEMENTED window' $L"
+  chk "finishActivity(requestCode): the sub activity finishes, its result comes" "[ \$(n 'destroy UpSub') = 1 ] && grep -q 'WINT client result 9 0' $L"
+  chk "releaseInstance of the covered Up: destroyed, launched anew when uncovered, then the result" "grep -q 'WINT client release true' $L && awk '/WINT create Up density/ { c++ } c == 2 && /WINT client result 9 0/ { ok = 1 } END { exit !(ok && c == 2) }' $L"
+  chk "requestFullscreenMode: enter and exit approved, the window takes the screen" "grep -q 'WINT client fullscreen enter ok' $L && grep -q 'WINT client fullscreen exit ok' $L && grep -qE 'WIN [0-9]+ fullscreen \(requestFullscreenMode\)' $L"
+  chk "... no longer multi-window in fullscreen, again after" "awk '/WINT client fullscreen enter ok/ { e = 1 } e && /WINT client multi-window false/ { f = 1 } f && /WINT client fullscreen exit ok/ { x = 1 } x && /WINT client multi-window true/ { ok = 1 } END { exit !ok }' $L"
+  chk "navigateUpTo: Up finishes, Main is started anew and the old one finishes" "grep -q 'WINT client navigate up true' $L && [ \$(n 'destroy Up') = 2 ] && grep -q 'navigate-up: .*Up finishes' $G/broker.log && grep -q 'navigate-top: .*Main finishes' $G/broker.log"
+  chk "Back of a task root: it finishes (no home launched it)" "grep -q 'WINT client back Root' $L && grep -q 'broker: activityDestroyed' $G/broker.log && awk '/WINT client back Root/ { b = 1 } b && /WINT destroy Root\$/ { ok = 1 } END { exit !ok }' $L"
+  chk "finishAffinity: RootB and Root under it finish" "[ \$(n 'destroy RootB') = 1 ] && [ \$(n 'destroy Root') = 2 ] && grep -q 'request-affinity: .*Root finishes' $G/broker.log"
+  chk "nothing of the controller unimplemented, no crash" "! grep -q 'UNIMPLEMENTED IActivityClientController' $G/broker.log && ! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L"
+fi
 if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at run time, a dialog's window info, translucent over a maximized window
   S=translucent; G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt
   AHL_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk io.github.jimbambuli.ahl.win 10182 "" "waitlog:WINT resume Main" \
@@ -333,7 +356,8 @@ if [ "$WIN_KEYS" != 0 ]; then   # the desktop's keyboard layout (Swiss German, t
   chk "one character per key in the layout (y z, space, ä, AltGr @, dead key ê, capital)" "grep -q 'HELLO text \"Ayz ä@ê\"' $L"
   chk "layout switched on the desktop: the next key in US" "grep -q 'wlwin: xkb layout 1 ' $L && grep -q 'HELLO text \"Ayz ä@êzy\"' $L"
   chk "nothing else typed" "[ \"\$(grep -o 'HELLO text .*' $L | tail -1)\" = 'HELLO text \"Ayz ä@êzy\"' ]"
-  if [ -n "$IN" ]; then chk "the desktop's keyboards are not the broker's" "grep -q \"desktop's device, not read\" $G/broker.log && ! grep -q 'input: no focused app.*KeyEvent.*source=0x101' $G/broker.log"
+  # (not even opened: sorted by sysfs; the reader opened no keyboard, pointer or touch device, EventHub logs each it opens)
+  if [ -n "$IN" ]; then chk "the desktop's keyboards are not the broker's" "grep -q \"the desktop's keyboard, not opened\" $G/broker.log && ! grep -qE 'EventHub: New device: .*classes=[^,]*(KEYBOARD|CURSOR|TOUCH)' $G/broker.log && ! grep -q 'input: no focused app.*KeyEvent.*source=0x101' $G/broker.log"
   else echo "info $S the broker's reader: no readable /dev/input here, not checked" >> $O/summary.txt; fi
   chk "no crash" "! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L && ! grep -q 'protocol error' $L"
 fi
