@@ -70,6 +70,7 @@ class Tel implements Main.Cmd {
                 ArrayList<String> p = SmsManager.getDefault().divideMessage(l); ArrayList<PendingIntent> i = new ArrayList<>();
                 for (int k = 0; k < p.size(); k++) i.add(pi("teil" + k));
                 SmsManager.getDefault().sendMultipartTextMessage("+41791234567", null, p, i, null); return p.size(); }); break;
+            case "report": t("report", () -> { SmsManager.getDefault().sendTextMessage("+41791234567", null, "Bericht", pi("bericht"), pi("zugestellt")); return "sent"; }); break;
             case "datasms": t("datasms", () -> { SmsManager.getDefault().sendDataMessage("+41791234567", null, (short) 9, new byte[] {1}, pi("data"), null); return "sent"; }); break;
             case "inbox": t("inbox", () -> {
                 StringBuilder s = new StringBuilder();

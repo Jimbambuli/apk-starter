@@ -25,7 +25,7 @@ run() {
   for n in "" 2; do mkdir -p $D/reg/io.github.jimbambuli.ahl.dev$n; cp $B/dev$n.apk $D/reg/io.github.jimbambuli.ahl.dev$n/base.apk; done
   cp $B/desktop.apk $D/reg/$DESK/base.apk
   for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider" "com.android.carrierconfig CarrierConfig"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
-  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" "com.android.carrierconfig 10072 priv" > $D/reg/packages.conf
+  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 ${DEVSTATE-started} $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" "com.android.carrierconfig 10072 priv" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -152,7 +152,7 @@ sleep 2; c sms +41790000009 vorher; has 10 'received io.github.jimbambuli.ahl.de
 am "" telstate; has 20 'done telstate' $L; am 2 telstate; has 20 'done telstate' $L2
 am "" telwatch; has 8 'subs changed' $L; has 8 'cb signal 3' $L; c rsrp -120; has 5 'cb signal 0' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
 c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
-c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L
+c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms,telreport; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L; more 8 'report zugestellt' $L
 c fail 1; mark $L; am "" telsend; more 8 'answer eins' $L; c fail 0
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
 am "" telussd,telpin; has 8 'ussd ok' $L
@@ -180,6 +180,8 @@ IN
   chk $L 'answer eins result 4 3gpp' "SMS without a network"; chk $L 'answer eins result 2 3gpp' "SMS without the radio"
   chk $F "sms Send .* \+41791234567 'Grüezi €'" "SMS sent"; chk $L 'answer eins result -1 3gpp next false' "... answer"; chk $F "sms Send .* '(x{200})'" "long SMS sent"; chk $L 'answer teil0 result -1 3gpp next false' "... answer of the first part"; chk $L 'answer teil1 result -1 3gpp next true' "... and the last"
   chk $L 'answer data result 1' "data SMS: not with ModemManager"; chk $L 'answer eins result 1 ' "ModemManager fails"
+  chk $F "Create .*'delivery-report-request': True" "a delivery intent asks for a status report"; chk $L 'answer bericht result -1' "... sent"
+  chk $L 'tel report zugestellt result -1 status 0 report true' "... the delivery intent gets the SMS-STATUS-REPORT (TP-Status 0: received)"
   chk $F "Voice CreateCall .*'\+41791234567'" "placeCall: the SIM dials (Modem.Voice)"; chk $O/tel/portal.log 'OpenURI tel:\+41791111111 ' "ACTION_DIAL"; chk $O/tel/portal.log 'OpenURI tel:117 ' "ACTION_CALL"; chk $L 'incall = (true|false) null' "isInCall, no default dialer"
   chk $L 'received .* parts 2 from \+41790000009 .* length 240' "long SMS received (7 bit)"; chk $L 'received .* parts 2 from Absender .* text Ελλάδα 😀 (ж){80}' "long SMS received (UCS-2, alphanumeric sender)"
   chk $L 'received io.github.jimbambuli.ahl.dev pid .* text nachher' "after the processes ended"; chk $U 'stays 0' "the connection stays for it"
@@ -219,6 +221,15 @@ IN
   chk $D/app.log 'answer eins result -1' "... sent"; chk $D/app.log 'tel inbox = 2 \+41791234567 Grüezi € io.github.jimbambuli.ahl.dev; ' "... and stored for an app that is not the default one"
   chk $D/app.log 'DEV result 7 -1' "REQUEST_ROLE: the user agrees"; chk $D/app.log 'tel role = true true io.github.jimbambuli.ahl.dev$' "... the role is held"; chk $D/app.log 'tel write = content://sms/[0-9]' "... it may write"
   no $D/broker.log 'FATAL' "no failure"
+  # the default SMS app while it is stopped (never started): SMS_DELIVER names its receiver as a component, which reaches a
+  # stopped app (InboundSmsHandler, ResolveIntentHelper); SMS_RECEIVED follows when it is done, to the app that runs now
+  DEVSTATE= run telstop mm "$TEL" "" <<'IN'
+sleep 2; c sms +41790000009 gestoppt; has 15 'tel received' $L
+IN
+  L=$O/telstop/log/io.github.jimbambuli.ahl.dev.log
+  chk $O/telstop/broker.log 'SMS_DELIVER .*cmp=io.github.jimbambuli.ahl.dev/.Deliver .*-> 1 candidate' "SMS_DELIVER to the stopped default SMS app"
+  chk $L 'tel delivered = \+41790000009 gestoppt content://sms/' "... it stores the SMS"; chk $L 'tel received io.github.jimbambuli.ahl.dev pid .* text gestoppt' "... then SMS_RECEIVED"
+  no $O/telstop/broker.log 'UNIMPLEMENTED|FATAL' "no failure"
 }
 
 telnosim() {

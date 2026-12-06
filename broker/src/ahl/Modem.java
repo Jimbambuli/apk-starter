@@ -53,6 +53,7 @@ final class Modem {
             Dbus b = Dbus.system();
             b.subscribe(MM, null, null, null, (p, i, m, a) -> {
                 if (m.equals("Added") && i.equals(MESSAGING) && Boolean.TRUE.equals(a[1])) { post(() -> { if (!done.contains(a[0])) pending.add((String) a[0]); }); }
+                if (m.equals("PropertiesChanged") && SMS.equals(a[0]) && reports.containsKey(p)) statusReport(p, (Map<?, ?>) a[1]);
                 if (i.equals(VOICE) || i.equals(CALL)) post(() -> observer.call(p, m, a));
                 changed();
             });
@@ -123,18 +124,40 @@ final class Modem {
         } catch (Dbus.Error | RuntimeException e) { return ""; }
     }
 
-    /** Messaging.Create and Sms.Send (ModemManager splits a long text); r: the error, or null. Off the caller's thread. */
-    void send(String number, String text, java.util.function.Consumer<String> r) {
+    /** Messaging.Create and Sms.Send (ModemManager splits a long text); r: the error, or null. Off the caller's thread.
+     *  report (or null): asks the network for a status report and gets its SMS-STATUS-REPORT PDU, on the observers' thread. */
+    void send(String number, String text, java.util.function.Consumer<byte[]> report, java.util.function.Consumer<String> r) {
         CALLS.execute(() -> {
-            String err = null;
+            String err = null, path = null;
             try {
                 Map<String, Object> p = new HashMap<>();
                 p.put("number", number); p.put("text", text);
-                String path = (String) invoke(state.path, MESSAGING, "Create", "a{sv}", p)[0];
+                if (report != null) p.put("delivery-report-request", Boolean.TRUE);
+                path = (String) invoke(state.path, MESSAGING, "Create", "a{sv}", p)[0];
+                if (report != null) reports.put(path, report);
                 invoke(path, SMS, "Send", "");
-            } catch (Dbus.Error e) { err = e.getMessage(); D.log("broker: phone: SMS not sent: " + err); }
+            } catch (Dbus.Error e) {
+                err = e.getMessage(); D.log("broker: phone: SMS not sent: " + err);
+                if (path != null) reports.remove(path);
+            }
             String f = err;
             post(() -> r.accept(f));
+        });
+    }
+    private final Map<String, java.util.function.Consumer<byte[]>> reports = new java.util.concurrent.ConcurrentHashMap<>();   // sent SMS objects
+    /** Sms.DeliveryState (MMSmsDeliveryState: the TP-Status of 3GPP TS 23.040 9.2.3.15, 0x100 unknown) of a sent SMS has
+     *  changed: its status report, as SmsDispatchersController.handleSmsStatusReport gets it from the RIL. A temporary
+     *  error (0x20 to 0x3f) leaves the SMS waiting for the next report. */
+    private void statusReport(String path, Map<?, ?> changed) {
+        Integer st = num(changed.get("DeliveryState"));
+        if (st == null || st > 0xff) return;
+        java.util.function.Consumer<byte[]> c = st < 0x20 || st >= 0x40 ? reports.remove(path) : reports.get(path);
+        if (c == null) return;
+        CALLS.execute(() -> {
+            Map<String, Object> sms = properties(path, SMS);   // its reference, recipient and times
+            if (sms == null) return;
+            try { byte[] pdu = statusReport(sms, st); post(() -> c.accept(pdu)); }
+            catch (Exception e) { D.log("broker: phone: status report: " + e); }
         });
     }
     /** One method of ModemManager, waiting as long as the network takes; the bus stays open while it runs. */
@@ -397,14 +420,7 @@ final class Modem {
         byte[] sc = smsc.isEmpty() ? null : android.telephony.PhoneNumberUtils.networkPortionToCalledPartyBCDWithLength(smsc);
         o.write(sc == null ? new byte[1] : sc);
         o.write(0x04 | (header != null ? 0x40 : 0));   // SMS-DELIVER, no more messages
-        if (number.matches("\\+?[0-9*#]+")) {
-            String d = number.startsWith("+") ? number.substring(1) : number;
-            byte[] bcd = android.telephony.PhoneNumberUtils.numberToCalledPartyBCD(d);   // its type first
-            o.write(d.length()); o.write(d.length() < number.length() ? 0x91 : 0x81); o.write(bcd, 1, bcd.length - 1);
-        } else {   // alphanumeric
-            byte[] p = GsmAlphabet.stringToGsm7BitPacked(number, 0, true, 0, 0);
-            o.write(((p[0] & 0xff) * 7 + 3) / 4); o.write(0xd0); o.write(p, 1, p.length - 1);
-        }
+        address(o, number);
         o.write(0); o.write(dcs); o.write(scts);
         if (udl >= 0) o.write(udl);
         else {
@@ -413,6 +429,29 @@ final class Modem {
         }
         o.write(ud);
         return o.toByteArray();
+    }
+    /** SMS-STATUS-REPORT (3GPP TS 23.040 9.2.2.3, the SMSC in front as from the RIL) of a sent SMS with this TP-Status. */
+    static byte[] statusReport(Map<String, Object> sms, int status) throws Exception {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(0);   // no SMSC address
+        o.write(0x06);   // SMS-STATUS-REPORT, no more messages
+        Integer mr = num(sms.get("MessageReference"));
+        o.write(mr == null ? 0 : mr & 0xff);
+        address(o, String.valueOf(sms.getOrDefault("Number", "")));
+        o.write(scts(sms.get("Timestamp"))); o.write(scts(sms.get("DischargeTimestamp")));
+        o.write(status);
+        return o.toByteArray();
+    }
+    /** TP-OA/TP-RA: a phone number in semi-octets, else alphanumeric in GSM 7 bit */
+    private static void address(ByteArrayOutputStream o, String number) throws Exception {
+        if (number.matches("\\+?[0-9*#]+")) {
+            String d = number.startsWith("+") ? number.substring(1) : number;
+            byte[] bcd = android.telephony.PhoneNumberUtils.numberToCalledPartyBCD(d);   // its type first
+            o.write(d.length()); o.write(d.length() < number.length() ? 0x91 : 0x81); o.write(bcd, 1, bcd.length - 1);
+        } else {   // alphanumeric
+            byte[] p = GsmAlphabet.stringToGsm7BitPacked(number, 0, true, 0, 0);
+            o.write(((p[0] & 0xff) * 7 + 3) / 4); o.write(0xd0); o.write(p, 1, p.length - 1);
+        }
     }
     /** TP-SCTS of ModemManager's ISO 8601 time (zone +HH or +HH:MM) */
     private static byte[] scts(Object time) {

@@ -113,11 +113,12 @@ def mm(sim=True, modem=True):
     objs, sims, fail = {}, {}, [False]
     def sms(**k):
         p = P + '/SMS/%d' % len(sims)
-        sims[p] = dict({'State': V('u', 0), 'PduType': V('u', 0), 'Number': V('s', ''), 'Text': V('s', ''), 'Data': V('ay', b''), 'SMSC': V('s', ''), 'Timestamp': V('s', '')}, **k)
+        sims[p] = dict({'State': V('u', 0), 'PduType': V('u', 0), 'Number': V('s', ''), 'Text': V('s', ''), 'Data': V('ay', b''), 'SMSC': V('s', ''), 'Timestamp': V('s', ''),
+                        'DeliveryReportRequest': V('b', False), 'DeliveryState': V('u', 0x100), 'MessageReference': V('u', 0), 'DischargeTimestamp': V('s', '')}, **k)
         others(p, M + '.Sms')
         return p
     def mms_hook(sender, path, itf, method, a, inv):
-        if method == 'Create': return inv.return_value(V('(o)', (sms(Number=V('s', a[0].get('number', '')), Text=V('s', a[0].get('text', ''))),)))
+        if method == 'Create': return inv.return_value(V('(o)', (sms(Number=V('s', a[0].get('number', '')), Text=V('s', a[0].get('text', '')), DeliveryReportRequest=V('b', a[0].get('delivery-report-request', False))),)))
         inv.return_dbus_error('org.freedesktop.DBus.Error.UnknownMethod', method)
     def other(c, sender, path, itf, method, args, inv):
         if method == 'GetAll': return inv.return_value(V('(a{sv})', (sims[path],)))
@@ -127,6 +128,11 @@ def mm(sim=True, modem=True):
         # the network: an SMS to the own number comes back
         n = sims[path]['Number'].unpack()
         if method == 'Send' and n in (OWN, OWN[3:], '0' + OWN[4:]): GLib.timeout_add(400, lambda: received([OWN, sims[path]['Text'].unpack() + '\n']) and False)
+        # its status report, if asked for: MMSmsDeliveryState 0 completed-received
+        if method == 'Send' and sims[path]['DeliveryReportRequest'].unpack(): GLib.timeout_add(300, lambda: report(path) and False)
+    def report(p):
+        d = {'MessageReference': V('u', int(p.rsplit('/', 1)[1]) & 0xff), 'Timestamp': V('s', '2026-11-30T12:00:00+01'), 'DischargeTimestamp': V('s', '2026-11-30T12:00:01+01'), 'DeliveryState': V('u', 0)}
+        sims[p].update(d); out('sms report', p); emit(p, PROPS, 'PropertiesChanged', V('(sa{sv}as)', (M + '.Sms', d, [])))
     def others(p, itf):
         conn.register_object(p, info(PROPS, m('GetAll', 's', 'a{sv}')), other, None, None)
         conn.register_object(p, info(itf, m('Send')), other, None, None)
