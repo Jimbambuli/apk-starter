@@ -658,6 +658,9 @@ final class Broker {
         LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
         LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
+        // SystemServer's CompanionDeviceManagerService (FEATURE_COMPANION_DEVICE_SETUP), unchanged; its dialogs are the
+        // CompanionDeviceManager app's
+        LAZY.put("companiondevice", () -> SystemServices.start(() -> new com.android.server.companion.CompanionDeviceManagerService(SystemServices.onMain(context)), "companiondevice"));
         // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager), unchanged; it also publishes
         // "virtualdevice_native"
         LAZY.put("virtualdevice", () -> SystemServices.start(() -> new com.android.server.companion.virtual.VirtualDeviceManagerService(context), "virtualdevice"));

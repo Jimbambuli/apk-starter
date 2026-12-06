@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.AppOpsManager;
 import android.bluetooth.*;
 import android.content.AttributionSource;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Binder;
@@ -640,11 +641,12 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
             String a = connect(s, "getRemoteAlias") ? (String) prop(d, "Alias") : null;
             return a != null && a.replace('-', ':').equalsIgnoreCase(d.getAddress()) ? null : a;
         }
-        /** AdapterServiceBinder: only for the app's companion devices; there is no companion device manager. */
+        /** AdapterServiceBinder: only for the app's companion devices (Utils.enforceCdmAssociationIfNotBluetoothPrivileged) */
         public int setRemoteAlias(BluetoothDevice d, String alias, AttributionSource s) {
+            if (alias != null && alias.isEmpty()) throw new IllegalArgumentException("alias cannot be the empty string");
             if (!connect(s, "setRemoteAlias")) return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
-            if (!granted(Manifest.permission.BLUETOOTH_PRIVILEGED, s.getUid()))
-                throw new SecurityException("The caller should have an existing CDM association or BLUETOOTH_PRIVILEGED permission");
+            if (!granted(Manifest.permission.BLUETOOTH_PRIVILEGED, s.getUid()) && !associated(s.getPackageName(), d.getAddress()))
+                throw new SecurityException("The application with package name " + s.getPackageName() + " does not have a CDM association with the Bluetooth Device");
             if (!bz.has(bz.device(d.getAddress()), Bluez.DEVICE)) return BluetoothStatusCodes.ERROR_DEVICE_NOT_BONDED;
             bz.set(bz.device(d.getAddress()), Bluez.DEVICE, "Alias", "s", alias == null ? "" : alias);
             return BluetoothStatusCodes.SUCCESS;
@@ -684,6 +686,18 @@ final class Bluetooth extends IBluetoothManager.Stub implements Broker.Receives,
         public int getOffloadedTransportDiscoveryDataScanSupported(AttributionSource s) { return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED; }
         public boolean isLeCocSocketOffloadSupported(AttributionSource s) { return false; }
         public boolean isRfcommSocketOffloadSupported(AttributionSource s) { return false; }
+    }
+
+    /** pkg has a companion device association (not self-managed) with the device at address */
+    static boolean associated(String pkg, String address) {
+        long id = Binder.clearCallingIdentity();
+        try {
+            android.companion.ICompanionDeviceManager m = android.companion.ICompanionDeviceManager.Stub.asInterface(Broker.service(Context.COMPANION_DEVICE_SERVICE));
+            if (m != null) for (android.companion.AssociationInfo a : m.getAllAssociationsForUser(0))
+                if (a.getPackageName().equals(pkg) && !a.isSelfManaged() && a.getDeviceMacAddress() != null && address.equalsIgnoreCase(a.getDeviceMacAddress().toString())) return true;
+            return false;
+        } catch (RemoteException e) { return false; }
+        finally { Binder.restoreCallingIdentity(id); }
     }
 
     // ---- A2dpServiceBinder, HeadsetService's binder: the state; connecting and the active device are the desktop's
