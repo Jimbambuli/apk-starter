@@ -20,6 +20,7 @@ PipeWire ...), that is a HAL implementation of its own; the services above it do
 | SELinux `add` check of servicemanager | only declared instances, only from a HAL process with that uid (`Hals.add`) |
 | init's property area | `ahl_property_area` (this directory) makes it once from the device build's build.prop files: `box.sh properties` |
 | property files owned by root (init) | patches `bionic-0001`, `system-core-0004`: the property area and `property_info` may also belong to the reading process's own uid (an unprivileged user namespace maps one uid, nobody is root; in a Flatpak every process has the user's uid) |
+| one libbinder of the system partition on both ends | patch `frameworks-native-0008`: the host build's Parcel header is the system's (`SYST`), as the device build's processes write it (`UNKN` before: every call of a HAL was refused as "Mixing copies of libbinder") |
 | kernel binder thread pool | patch `frameworks-native-0007`: the UDS service manager session takes incoming calls, `joinThreadPool` waits, `ProcessState` goes on without `/dev/binder` when the UDS socket is there |
 
 The device build's files come from `components/aosp.sh` (`DEVICE`, `DEVICE_MODULES`, `device_world`): the named programs,
