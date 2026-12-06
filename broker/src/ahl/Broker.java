@@ -632,6 +632,7 @@ final class Broker {
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
         LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
         LAZY.put("input", Input::start);
+        LAZY.put("input_method", InputMethods::start);   // AOSP's InputMethodManagerService (FEATURE_INPUT_METHODS)
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);

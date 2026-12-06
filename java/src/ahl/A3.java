@@ -66,6 +66,8 @@ public final class A3 {
                 itf = (android.os.IInterface) java.lang.reflect.Proxy.newProxyInstance(c.getClassLoader(), new Class<?>[] {c}, (o, m, args) -> {
                     if (m.getName().equals("asBinder")) return this;
                     if (SEEN.add(name + "." + m.getName())) log("IPC " + name + "." + m.getName());
+                    // InputMethodManager: the broker's InputMethodManagerService, and the desktop's input method (text-input-v3)
+                    if (name.equals("input_method")) return WlIme.call(m, args);
                     // result receivers (e.g. AutofillManager's SyncResultReceiver waits 5 s): answered at once, empty
                     if (args != null) for (Object x : args)
                         if (x instanceof com.android.internal.os.IResultReceiver) ((com.android.internal.os.IResultReceiver) x).send(0, null);
@@ -104,14 +106,17 @@ public final class A3 {
                     // without the broker there is no shell that started an instrumentation (InputManagerService's check)
                     if (name.equals("input") && m.getName().startsWith("injectInputEvent"))
                         throw new SecurityException("Injecting input events requires the caller (or the source of the instrumentation, if any) to have the INJECT_EVENTS permission.");
-                    // the IME side of InputMethodManager = desktop input method over text-input-v3
-                    if (name.equals("input_method") && m.getName().startsWith("startInputOrWindowGainedFocus")) { WlIme.startInput(args); return defaults(m.getReturnType()); }
-                    if (name.equals("input_method")) { Object v = handwriting(m.getName(), args); if (v != NONE) return v; }
                     // clipboard = Wayland selection
                     if (name.equals("clipboard")) { Object r = WlClipboard.call(m.getName(), args); return r != null ? r : defaults(m.getReturnType()); }
                     if (m.getName().equals("getInputDevice")) { android.view.InputDevice d = inputDevice((Integer) args[0]); return d != null ? d : BrokerInput.device((Integer) args[0]); }
                     // window layer: the IWindowSession of this process
                     if (name.equals("window") && m.getName().equals("openSession")) return WindowLayer.session();
+                    // InputMethodService: the display of its window; the input method shows on the one display
+                    if (name.equals("window") && m.getName().equals("getImeDisplayId")) return android.view.Display.DEFAULT_DISPLAY;
+                    // WindowContext (also InputMethodService, a WindowProviderService): attached as WMS attaches it, with the
+                    // configuration of its display (the process's: no display areas of their own here)
+                    if (name.equals("window") && (m.getName().equals("attachWindowContextToDisplayArea") || m.getName().equals("attachWindowContextToWindowToken")))
+                        return windowContext(m.getName().equals("attachWindowContextToDisplayArea") ? (Integer) args[3] : android.view.Display.DEFAULT_DISPLAY);
                     if (name.equals("window") && m.getName().equals("getWindowInsets")) { WindowLayer.metricsInsets((android.os.IBinder) args[1], (android.view.InsetsState) args[2]); return null; }
                     if (name.equals("window")) { Object v = rotation(m.getName(), args); if (v != NONE) return v; }
                     Object h = Apps.answer(name, m, args);
@@ -248,19 +253,11 @@ public final class A3 {
      *  the rotation and the natural orientation, which is that of the output untransformed). */
     static final java.util.Set<android.os.IBinder> keyguardDisablers = new java.util.HashSet<>();   // disableKeyguard tokens of this process
     static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** InputMethodManagerService's stylus handwriting with a callback: the desktop's input method is no Android IME, so
-     *  none supports handwriting. A delegation is accepted only after one was prepared through such an IME (verifyDelegator):
-     *  false; connectionless handwriting: CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED. */
-    static Object handwriting(String method, Object[] args) throws android.os.RemoteException {
-        switch (method) {
-            case "acceptStylusHandwritingDelegationAsync":
-                ((com.android.internal.inputmethod.IBooleanListener) args[5]).onResult(false); return null;
-            case "startConnectionlessStylusHandwriting":
-                ((com.android.internal.inputmethod.IConnectionlessHandwritingCallback) args[5])
-                        .onError(android.view.inputmethod.ConnectionlessHandwritingCallback.CONNECTIONLESS_HANDWRITING_ERROR_UNSUPPORTED);
-                return null;
-            default: return NONE;
-        }
+    /** WindowManagerService.attachWindowContextToDisplayArea/-WindowToken: the context's display and its configuration,
+     *  null for a display that is not there */
+    static android.window.WindowContextInfo windowContext(int displayId) {
+        if (displayId != android.view.Display.DEFAULT_DISPLAY && VirtualDisplays.of(displayId) == null) return null;
+        return new android.window.WindowContextInfo(new android.content.res.Configuration(android.app.ActivityThread.currentActivityThread().getConfiguration()), displayId);
     }
 
     static Object rotation(String method, Object[] args) throws android.os.RemoteException {
