@@ -113,7 +113,7 @@ final class NetStats extends android.net.INetworkStatsService.Stub {
         java.util.Objects.requireNonNull(callback, "callback is null");
         int uid = Binder.getCallingUid();
         Pm.Pkg k = Broker.pm.forUid(uid);
-        if (uid != android.os.Process.SYSTEM_UID && (k == null || !k.name.equals(callingPackage)))
+        if (uid != android.os.Process.SYSTEM_UID && (!Broker.pm.ofUid(uid, callingPackage)))
             throw new SecurityException(callingPackage + " does not belong to uid " + uid);
         boolean stack = Am.checkComponentPermission(android.net.NetworkStack.PERMISSION_MAINLINE_NETWORK_STACK, -1, uid, 0, -1, true) == android.content.pm.PackageManager.PERMISSION_GRANTED;
         long threshold = stack ? request.thresholdInBytes : Math.max(2 * 1024 * 1024L, request.thresholdInBytes);   // MIN_THRESHOLD_BYTES

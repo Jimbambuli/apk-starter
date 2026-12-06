@@ -285,10 +285,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** Adds or replaces a package (copy on write of both maps). */
     synchronized void publish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid, old);
         overlays(k);
         changed(k.name);
-        u.put(k.uid, k);
+        u.putIfAbsent(k.uid, k);   // a shared uid stays its first package's
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
     }
@@ -305,7 +305,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     synchronized void unpublish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        n.remove(k.name); u.remove(k.uid);
+        n.remove(k.name);
+        if (u.remove(k.uid, k)) for (Pkg o : n.values()) if (o.uid == k.uid) { u.put(o.uid, o); break; }   // another of its shared user
         changed(k.name);
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // its definitions are gone, and the grants of them
@@ -554,6 +555,23 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     Pkg forUid(int uid) {
         Integer owner = Am.ISOLATED_OWNER.get(UserHandle.getAppId(uid));
         return byUid.get(owner != null ? owner : UserHandle.getAppId(uid));
+    }
+    /** Whether the package is one of the uid's: its own, or for a shared user any package of the shared user
+     *  (AppOpsService.checkPackage: getPackageUid of the package). */
+    boolean ofUid(int uid, String pkg) {
+        Pkg k = forUid(uid);
+        if (k == null || pkg == null) return false;
+        if (k.name.equals(pkg)) return true;
+        Pkg o = byName.get(pkg);
+        return o != null && o.uid == k.uid && k.p != null && k.p.mSharedUserId != null;
+    }
+    /** The permission state of a package: a package of a shared user has the shared user's (SharedUserSetting), which
+     *  holds what any of its packages was granted. */
+    boolean holds(Pkg k, String perm) {
+        if (k.granted.contains(perm)) return true;
+        if (k.p == null || k.p.mSharedUserId == null) return false;
+        for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.granted.contains(perm)) return true;
+        return false;
     }
 
     /** LineageOS isMicrogSigned: microG Services or Companion, signed with exactly microG's certificate. */
@@ -832,10 +850,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
-    /** As ActivityManagerService.generateApplicationProvidersLocked: the package's providers that run in process proc. */
+    /** As ActivityManagerService.generateApplicationProvidersLocked (queryContentProviders by process name and uid): the
+     *  providers that run in process proc of the package and of the other packages of its shared user. */
     java.util.List<android.content.pm.ProviderInfo> providersFor(Pkg k, String proc) {
         java.util.List<android.content.pm.ProviderInfo> l = new java.util.ArrayList<>();
-        for (PackageParser.Provider x : k.p.providers) {
+        java.util.List<PackageParser.Provider> all = new java.util.ArrayList<>(k.p.providers);
+        if (k.p.mSharedUserId != null) for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.p != null) all.addAll(o.p.providers);
+        for (PackageParser.Provider x : all) {
             if (!enabled(x)) continue;   // AMS generateApplicationProvidersLocked: enabled components only
             android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x,
                     (int) updateFlags(PackageManager.GET_SHARED_LIBRARY_FILES | PackageManager.GET_URI_PERMISSION_PATTERNS),
@@ -1398,7 +1419,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if ("com.android.shell".equals(pkg) || Instrument.Delegate.forPackage(pkg, perm))   // AccessCheckDelegate.checkPermission
             return shellHolds(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         Pkg k = byName.get(pkg);
-        return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        return k != null && holds(k, perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
 
     /**

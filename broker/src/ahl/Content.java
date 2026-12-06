@@ -43,7 +43,7 @@ final class Content extends android.content.IContentService.Stub {
         if (Am.checkComponentPermission(android.Manifest.permission.CACHE_CONTENT, Binder.getCallingPid(), uid, 0, -1, true)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) throw new SecurityException("ContentService: uid " + uid + " lacks CACHE_CONTENT");
         Pm.Pkg k = Broker.pm.forUid(uid);
-        if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+        if (!Broker.pm.ofUid(uid, pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
     }
     public void putCache(String pkg, Uri key, android.os.Bundle value, int user) {
         enforceCache(pkg);

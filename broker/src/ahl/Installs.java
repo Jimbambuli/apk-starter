@@ -90,7 +90,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     String callerPackage(int uid, String named) {
         if (UserHandle.getAppId(uid) == Process.SHELL_UID || uid == Process.ROOT_UID) return "com.android.shell";
         Pm.Pkg k = pm.forUid(uid);
-        if (k == null || !k.name.equals(named)) throw new SecurityException("Package " + named + " does not belong to " + uid);
+        if (!Broker.pm.ofUid(uid, named)) throw new SecurityException("Package " + named + " does not belong to " + uid);
         return named;
     }
 
@@ -520,7 +520,22 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             Files.move(fileOf.get(base).toPath(), new File(code, "base.apk").toPath());
             for (ApkLite a : splits.values()) Files.move(fileOf.get(a).toPath(), new File(code, "split_" + a.getSplitName() + ".apk").toPath());
             for (File f : code.listFiles()) f.setReadable(true, false);
-            SharedLibs.apply(new android.content.pm.PackageParser().parsePackage(code, 0), old != null && old.priv);   // those it requires are there
+            android.content.pm.PackageParser.Package parsed = new android.content.pm.PackageParser().parsePackage(code, 0);
+            // InstallPackageHelper: a package of a shared user gets the shared user's app id, if it is signed as the shared
+            // user's packages are (SharedUserSetting.signatures)
+            int sharedUid = -1;
+            if (parsed.mSharedUserId != null) for (Pm.Pkg o : pm.byName.values()) {
+                if (o.name.equals(pkgName) || o.p == null || !parsed.mSharedUserId.equals(o.p.mSharedUserId)) continue;
+                if (o.p.mSigningDetails.signatures == null || !new android.util.ArraySet<>(o.p.mSigningDetails.signatures)
+                        .equals(new android.util.ArraySet<>(base.getSigningDetails().getSignatures()))) {
+                    delete(code);
+                    throw new PackageManagerException(PackageManager.INSTALL_FAILED_SHARED_USER_INCOMPATIBLE, "Package " + pkgName
+                            + " has no signatures that match those in shared user " + parsed.mSharedUserId + "; ignoring!");
+                }
+                sharedUid = o.uid;
+                break;
+            }
+            SharedLibs.apply(parsed, old != null && old.priv);   // those it requires are there
             // the old one's processes end (an update kills the app, as installPackageLI without DONT_KILL_APP)
             if (old != null) Am.forceStop(pkgName, "update");
             File dest = new File(pm.reg, pkgName), aside = new File(pm.reg, ".old-" + id);
@@ -529,7 +544,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             delete(aside);
             delete(new File("/data/app-lib/" + pkgName));   // the new libraries only
             Pm.Pkg k = new Pm.Pkg(); k.name = pkgName;
-            k.uid = was != null ? was.uid : newUid();
+            k.uid = was != null ? was.uid : sharedUid >= 0 ? sharedUid : newUid();
             long now = System.currentTimeMillis();
             k.installer = installer; k.firstInstall = old != null ? old.firstInstall : now; k.lastUpdate = now;
             k.abi = params.abiOverride;
