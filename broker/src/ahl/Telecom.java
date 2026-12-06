@@ -57,6 +57,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     private int nextId;
     private String testDialer;            // DefaultDialerCache's override (`telecom set-default-dialer`)
     private ComponentName systemDialer;   // TelecomServiceImpl.setSystemDialer's override
+    private PhoneAccountHandle userSelected;   // PhoneAccountRegistrar's default outgoing account (not kept on disk)
     private final InCall inCall = new InCall();
 
     private final Pstn pstn = Telephony.pstn();   // null: no modem that makes calls
@@ -326,6 +327,12 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                         pw.println("Success - " + h + " unregistered.");
                         return 0;
                     }
+                    case "set-user-selected-outgoing-phone-account": {
+                        PhoneAccountHandle h = handle();
+                        setUserSelectedOutgoingPhoneAccount(h);
+                        pw.println("Success - " + h + " set as default outgoing account.");
+                        return 0;
+                    }
                     case "set-default-dialer": {
                         String p = getNextArg();
                         if ("default".equals(p)) p = null;
@@ -345,7 +352,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                     case "cleanup-stuck-calls": cleanupStuckCalls(); return 0;
                     case "reset-car-mode": resetCarMode(); return 0;
                     case "wait-on-handlers": waitOnHandlers(); return 0;
-                    default: return unknown(cmd, "set-phone-account-enabled, set-phone-account-disabled, unregister-phone-account, "
+                    default: return unknown(cmd, "set-phone-account-enabled, set-phone-account-disabled, unregister-phone-account, set-user-selected-outgoing-phone-account, "
                             + "set-default-dialer, get-default-dialer, set-system-dialer, get-system-dialer, cleanup-stuck-calls, reset-car-mode, wait-on-handlers");
                 }
             }
@@ -517,17 +524,41 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             return;
         }
         if (!Telephony.allowed(pkg, "placeCall", Manifest.permission.CALL_PHONE) || handle == null) return;
-        // UserCallIntentProcessor/NewOutgoingCallIntentBroadcaster: the SIM's account dials; an emergency number only for
-        // the default dialer or CALL_PRIVILEGED, others get the dialer with the number (here the desktop's)
-        boolean sim = account(Pstn.HANDLE) != null && (h == null || h.equals(Pstn.HANDLE))
-                && (PhoneAccount.SCHEME_TEL.equals(handle.getScheme()) || PhoneAccount.SCHEME_VOICEMAIL.equals(handle.getScheme()));
+        // UserCallIntentProcessor/NewOutgoingCallIntentBroadcaster: an emergency number only for the default dialer or
+        // CALL_PRIVILEGED (on the SIM's account), others get the dialer with the number (here the desktop's).
+        // CallsManager.startOutgoingCall: the requested account, else the outgoing one for the scheme; without one the
+        // dialer is asked (here the desktop's).
         boolean emergency = PhoneAccount.SCHEME_TEL.equals(handle.getScheme()) && android.telephony.PhoneNumberUtils.isEmergencyNumber(handle.getSchemeSpecificPart());
-        if (sim && (!emergency || pkg.equals(dialer()) || granted(Manifest.permission.CALL_PRIVILEGED))) {
-            Bundle x = extras == null ? null : extras.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS);
-            connect(Pstn.HANDLE, false, handle, x == null ? new Bundle() : x, uid);
-            return;
-        }
-        DesktopOpen.dial(handle, uid);
+        PhoneAccountHandle to = emergency ? Pstn.HANDLE : h != null ? h : outgoing(handle.getScheme());
+        PhoneAccount a = account(to);
+        boolean callable = a != null && a.isEnabled() && !a.isSelfManaged() && a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && a.supportsUriScheme(handle.getScheme());
+        if (!callable || emergency && !pkg.equals(dialer()) && !granted(Manifest.permission.CALL_PRIVILEGED)) { DesktopOpen.dial(handle, uid); return; }
+        Bundle x = extras == null ? null : extras.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS);
+        Bundle callExtras = x == null ? new Bundle() : x;
+        if (emergency || !PhoneAccount.SCHEME_TEL.equals(handle.getScheme())) { connect(to, false, handle, callExtras, uid); return; }
+        // NewOutgoingCallIntentBroadcaster: ACTION_NEW_OUTGOING_CALL first (ordered, PROCESS_OUTGOING_CALLS); its result
+        // number is dialed, none cancels the call
+        Intent i = new Intent(Intent.ACTION_NEW_OUTGOING_CALL).putExtra(Intent.EXTRA_PHONE_NUMBER, handle.getSchemeSpecificPart())
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
+        long t = Binder.clearCallingIdentity();
+        try {
+            BroadcastQueue.broadcast(null, i, null, new android.content.IIntentReceiver.Stub() {
+                @Override public void performReceive(Intent in, int code, String number, Bundle b, boolean ordered, boolean sticky, int user) {
+                    if (number == null) { D.log("broker: telecom: outgoing call cancelled by a NEW_OUTGOING_CALL receiver"); return; }
+                    Scheduling.TIMER.execute(() -> connect(to, false, Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null), callExtras, uid));   // off the broadcast queue's lock
+                }
+            }, android.app.Activity.RESULT_OK, handle.getSchemeSpecificPart(), null, new String[] {Manifest.permission.PROCESS_OUTGOING_CALLS},
+                    null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0);
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** PhoneAccountRegistrar.getOutgoingPhoneAccountForScheme: the user's choice, else the only call-capable account for it. */
+    private synchronized PhoneAccountHandle outgoing(String scheme) {
+        PhoneAccount u = account(userSelected);
+        if (u != null && u.supportsUriScheme(scheme)) return userSelected;
+        PhoneAccountHandle r = null;
+        for (PhoneAccount a : accounts.values())
+            if (a.isEnabled() && !a.isSelfManaged() && a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && a.supportsUriScheme(scheme)) { if (r != null) return null; r = a.getAccountHandle(); }
+        return r;
     }
     /** ConnectionServiceWrapper.createConnection (createConference for a conference): the account's ConnectionService, bound
      *  once for all its calls (ConnectionServiceRepository; as Telecom: auto create, foreground), gets the adapter and is
@@ -1408,21 +1439,24 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             return l.isEmpty() ? null : l.get(0);
         } finally { Binder.restoreCallingIdentity(t); }
     }
-    /** PhoneAccountRegistrar.getOutgoingPhoneAccountForScheme: nothing chosen by the user; the only call-capable account that
-     *  supports the scheme (here the SIM's). */
     public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme, String pkg, String feature) {
         if (!Telephony.allowed(pkg, "getDefaultOutgoingPhoneAccount", Telephony.PRIVILEGED, Telephony.READ)) return null;
-        PhoneAccountHandle r = null;
-        synchronized (this) {
-            for (PhoneAccount a : accounts.values())
-                if (a.isEnabled() && a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && a.supportsUriScheme(scheme)) { if (r != null) return null; r = a.getAccountHandle(); }
-        }
-        return r;
+        return outgoing(scheme);
     }
-    /** The default dialer or READ_PHONE_STATE; nothing selected (no SIM accounts). */
-    public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) {
+    /** The default dialer or READ_PHONE_STATE: the account the user chose while it is registered. */
+    public synchronized PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) {
         if (!canReadPhoneState(pkg, "getUserSelectedOutgoingPhoneAccount")) throw new SecurityException("Only the default dialer, or caller with READ_PHONE_STATE can call this method");
-        return null;
+        return account(userSelected) != null ? userSelected : null;
+    }
+    /** PhoneAccountRegistrar.setUserSelectedOutgoingPhoneAccount: a registered call provider, or none (null). */
+    public void setUserSelectedOutgoingPhoneAccount(PhoneAccountHandle h) {
+        enforce(Manifest.permission.MODIFY_PHONE_STATE, null);
+        synchronized (this) {
+            PhoneAccount a = account(h);
+            if (h == null) userSelected = null;
+            else if (a != null && a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)) userSelected = h;
+            else D.log("broker: telecom: default outgoing account not set: " + h + (a == null ? " does not exist" : " is no call provider"));
+        }
     }
     public PhoneAccountHandle getSimCallManager(int sub, String pkg) { return null; }
     public boolean isVoiceMailNumber(PhoneAccountHandle h, String number, String pkg, String feature) { Telephony.allowed(pkg, "isVoiceMailNumber", Telephony.PRIVILEGED, Telephony.READ); return false; }
