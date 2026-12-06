@@ -124,6 +124,21 @@ final class SystemServices {
 
     /** ActivityManagerInternal as far as the services here use it (one user; ahl.Am) */
     static final class Ami extends android.app.ActivityManagerInternal {
+        /** ActiveServices.startForegroundServiceDelegateLocked (Telecom's VoipCallMonitor for a transactional call's app): the
+         *  app is in the foreground anyway here (desktop apps count as foreground, ActiveServices), so the delegate is a
+         *  name only; its connection is told it is connected, on the main thread as a bound service's would be. */
+        private final Map<android.content.ServiceConnection, android.app.ForegroundServiceDelegationOptions> delegates = new java.util.concurrent.ConcurrentHashMap<>();
+        @Override public boolean startForegroundServiceDelegate(android.app.ForegroundServiceDelegationOptions o, android.content.ServiceConnection c) {
+            if (c != null) {
+                delegates.put(c, o);
+                android.os.Handler.getMain().post(() -> c.onServiceConnected(o.getComponentName(), new android.os.Binder()));
+            }
+            return true;
+        }
+        @Override public void stopForegroundServiceDelegate(android.app.ForegroundServiceDelegationOptions o) { delegates.values().remove(o); }
+        @Override public void stopForegroundServiceDelegate(android.content.ServiceConnection c) {
+            if (delegates.remove(c) != null) android.os.Handler.getMain().post(() -> c.onServiceDisconnected(null));
+        }
         @Override public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, int allowMode, String name, String pkg) {
             return ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(pid, uid, userId, allowAll, allowMode == 2 /* ALLOW_FULL_ONLY */, name, pkg);
         }
