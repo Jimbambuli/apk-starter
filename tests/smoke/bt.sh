@@ -16,7 +16,7 @@ P=android.permission; ALL="$P.BLUETOOTH_SCAN=granted $P.BLUETOOTH_CONNECT=grante
 chk() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "ok   $2"; else echo "FAIL $2   ($1)"; fi >> $O/summary.txt; }
 no() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "FAIL $2   ($(grep -E -- "$1" $f | head -1))"; else echo "ok   $2"; fi >> $O/summary.txt; }
 
-# run NAME "PERMS of bt" "PERMS of bt2" "PERMS of bt3", body on stdin ($L $L2 $L3 logs, F fake's log; am N CMD, c FAKECMD, has SECONDS PATTERN FILE)
+# run NAME "PERMS of bt" "PERMS of bt2" "PERMS of bt3", body on stdin ($L $L2 $L3 logs, F fake's log; am N CMD, c FAKECMD, has SECONDS PATTERN FILE, hasn COUNT SECONDS PATTERN FILE)
 run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2 3; do mkdir -p $D/reg/io.github.jimbambuli.ahl.bt$n; cp $B/bt$n.apk $D/reg/io.github.jimbambuli.ahl.bt$n/base.apk; done
@@ -38,6 +38,7 @@ broker() { ${AHL_BOX:-bash $B/box.sh} broker 2> \$BL & BP=\$!; for i in \$(seq 3
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.bt\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+hasn() { for i in \$(seq \$((\$2 * 10))); do [ \$(grep -cE "\$3" \$4 2>/dev/null) -ge \$1 ] && return 0; sleep 0.1; done; echo "timeout: \$3 (\$1 times)"; return 1; }   # hasn COUNT SECONDS PATTERN FILE
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
 IN
@@ -216,7 +217,7 @@ prof() {
   run prof "$ALL" "" "" <<IN
 am "" recv,le; has 15 'done le' \$L
 c link $EAR true; has 8 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 0 2' \$L; c link $AID true; has 8 'recv CONNECTION_STATE_CHANGED hearingaid C0:00:00:00:00:06 0 2' \$L
-am "" le; has 15 'done le\$' \$L; c link $EAR false; has 8 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 2 0' \$L
+am "" le; hasn 2 15 'done le\$' \$L; c link $EAR false; has 8 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 2 0' \$L
 am "" hid; has 8 'hid app true' \$L; c hid; has 8 'hid state 00:00:00:00:00:02 2' \$L; has 8 'hid data' \$L; sleep 1; c hidunplug; has 8 'hid unplug' \$L
 am "" hidend; has 8 'hid app false' \$L; sleep 0.5; c state; sleep 0.5
 am "" vdm,cdm; has 10 'cdm pending' \$L; has 10 'StartDiscovery' \$F; sleep 1
