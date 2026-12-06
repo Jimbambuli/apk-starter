@@ -21,7 +21,9 @@ run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2 3; do mkdir -p $D/reg/io.github.jimbambuli.ahl.bt$n; cp $B/bt$n.apk $D/reg/io.github.jimbambuli.ahl.bt$n/base.apk; done
   mkdir -p $D/reg/com.android.companiondevicemanager; cp $T/system/app/CompanionDeviceManager.apk $D/reg/com.android.companiondevicemanager/base.apk   # the companion device dialogs
-  printf '%s\n' "com.android.companiondevicemanager 10073 priv" "io.github.jimbambuli.ahl.bt 10160 started $2" "io.github.jimbambuli.ahl.bt2 10161 $3" "io.github.jimbambuli.ahl.bt3 10162 $4" > $D/reg/packages.conf
+  # the permission controller, which CompanionDeviceManagerService needs at its start, as on every device
+  mkdir -p $D/reg/com.android.permissioncontroller; cp $T/system/priv-app/PermissionController.apk $D/reg/com.android.permissioncontroller/base.apk
+  printf '%s\n' "com.android.permissioncontroller 10062 priv" "com.android.companiondevicemanager 10073 priv" "io.github.jimbambuli.ahl.bt 10160 started $2" "io.github.jimbambuli.ahl.bt2 10161 $3" "io.github.jimbambuli.ahl.bt3 10162 $4" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -238,7 +240,7 @@ IN
   chk $L 'BT hid unplug 00:00:00:00:00:02' "HID device: virtual cable unplug"
   chk $L 'BT hid unregister true' "HID device: unregistered"
   chk $F 'state discovery .* profiles 0' "HID device: profiles removed"
-  chk $L 'BT vdm true devices 0 id 0' "virtual devices: none, the default device"
+  chk $L 'BT vdm false id 0' "virtual devices: no manager (no VirtualDeviceManagerService), the default device"
   chk $L 'BT vdm sound' "sound effect with the device policy"
   chk $L 'BT cdm true associations 0' "companion devices: none associated"
   chk $L 'BT cdm pending' "association request: the dialog pending"

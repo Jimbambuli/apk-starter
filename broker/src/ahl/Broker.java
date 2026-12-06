@@ -682,10 +682,8 @@ final class Broker {
         // SystemServer's CompanionDeviceManagerService (FEATURE_COMPANION_DEVICE_SETUP), unchanged; its dialogs are the
         // CompanionDeviceManager app's
         LAZY.put("companiondevice", () -> SystemServices.start(() -> new com.android.server.companion.CompanionDeviceManagerService(SystemServices.onMain(context)), "companiondevice"));
-        // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager), unchanged; it also publishes
-        // "virtualdevice_native"
-        LAZY.put("virtualdevice", () -> SystemServices.start(() -> new com.android.server.companion.virtual.VirtualDeviceManagerService(context), "virtualdevice"));
-        LAZY.put("virtualdevice_native", () -> { service("virtualdevice"); return SERVICES.get("virtualdevice_native"); });
+        // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager) is not made: at its start it registers a
+        // strong auth tracker with LockSettingsService (flag device_aware_display_power), and the broker has no "lock_settings"
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo

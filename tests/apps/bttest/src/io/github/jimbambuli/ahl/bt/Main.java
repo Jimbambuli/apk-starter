@@ -81,6 +81,8 @@ public class Main extends Activity {
     void try_(String n, X x) { String r; try { r = String.valueOf(x.run()); } catch (Throwable e) { r = e.getClass().getSimpleName() + " " + e.getMessage(); } log("try " + n + " = " + r); }
 
     static List<String> addresses(List<BluetoothDevice> l) { List<String> r = new ArrayList<>(); for (BluetoothDevice d : l) r.add(d.getAddress()); return r; }
+    /** BluetoothDevice.toString() gives the anonymized address (CHANGE_TO_STRING_REDACTED) */
+    static String address(BluetoothDevice d) { return d == null ? "null" : d.getAddress(); }
     void state() throws Exception {
         PackageManager pm = getPackageManager();
         log("features " + pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) + " " + pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) + " adapter " + (ad != null));
@@ -118,7 +120,7 @@ public class Main extends Activity {
     void le() throws Exception {
         log("le supported " + ad.isLeAudioSupported() + " source " + ad.isLeAudioBroadcastSourceSupported() + " assistant " + ad.isLeAudioBroadcastAssistantSupported());
         BluetoothLeAudio la = (BluetoothLeAudio) proxy(BluetoothProfile.LE_AUDIO);
-        try_("leaudio", () -> { List<String> l = new ArrayList<>(); for (BluetoothDevice d : la.getConnectedDevices()) l.add(d.getAddress() + " group " + la.getGroupId(d) + " lead " + la.getConnectedGroupLeadDevice(la.getGroupId(d)) + " state " + la.getConnectionState(d)); return l; });
+        try_("leaudio", () -> { List<String> l = new ArrayList<>(); for (BluetoothDevice d : la.getConnectedDevices()) l.add(d.getAddress() + " group " + la.getGroupId(d) + " lead " + address(la.getConnectedGroupLeadDevice(la.getGroupId(d))) + " state " + la.getConnectionState(d)); return l; });
         BluetoothHearingAid ha = (BluetoothHearingAid) proxy(BluetoothProfile.HEARING_AID);
         try_("hearingaid", () -> addresses(ha.getConnectedDevices()));
         try_("profilestate le", () -> ad.getProfileConnectionState(BluetoothProfile.LE_AUDIO));
@@ -140,7 +142,7 @@ public class Main extends Activity {
     /** Virtual devices: none, the default device; a sound effect asks for the device's policy */
     void vdm() {
         android.companion.virtual.VirtualDeviceManager v = getSystemService(android.companion.virtual.VirtualDeviceManager.class);
-        log("vdm " + (v != null) + " devices " + v.getVirtualDevices().size() + " id " + getDeviceId());
+        log("vdm " + (v != null) + (v != null ? " devices " + v.getVirtualDevices().size() : "") + " id " + getDeviceId());
         getSystemService(android.media.AudioManager.class).playSoundEffect(android.media.AudioManager.FX_KEY_CLICK);
         log("vdm sound");
     }
@@ -187,7 +189,7 @@ public class Main extends Activity {
         Set<String> once = new HashSet<>();
         getApplicationContext().registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
-                StringBuilder s = new StringBuilder("recv " + i.getAction().replaceAll(".*\\.(action|profile\\.action)\\.", "") + (i.getAction().contains("a2dp") ? " a2dp" : i.getAction().contains("headset") ? " headset" : i.getAction().contains("leaudio") ? " leaudio"
+                StringBuilder s = new StringBuilder("recv " + i.getAction().replaceAll(".*\\.(action|profile\\.action)\\.(LE_AUDIO_)?", "") + (i.getAction().contains("a2dp") ? " a2dp" : i.getAction().contains("headset") ? " headset" : i.getAction().contains("LE_AUDIO") ? " leaudio"
                         : i.getAction().contains("hearingaid") ? " hearingaid" : i.getAction().contains("hiddevice") ? " hiddevice" : ""));
                 BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                 if (d != null) s.append(" ").append(d.getAddress());

@@ -20,6 +20,10 @@ no-service: adservices_manager advanced_protection ambient_context app_function 
 no-manager: translation ui_translation
 no-service: translation
 
+[not there yet: VirtualDeviceManagerService needs LockSettingsService ("lock_settings": strong auth tracker at its start, flag device_aware_display_power)]
+no-manager: virtualdevice
+no-service: virtualdevice
+
 [not there yet: candidates for the next services (F2g)]
 no-manager: ipsec
 no-service: ipsec performance_hint tethering
