@@ -1,5 +1,6 @@
 package ahl;
 
+import android.telephony.NetworkRegistrationInfo;
 import android.telephony.ServiceState;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
@@ -337,6 +338,19 @@ final class Modem {
             s.setRoaming(roaming());
             if (registered()) s.setOperatorName(operatorName(), operatorName(), operatorNumeric());
             s.setIsManualSelection(false);
+            // ServiceStateTracker: the registration of the circuit and the packet switched domain on the cellular transport
+            int reg = registered() ? (roaming() ? NetworkRegistrationInfo.REGISTRATION_STATE_ROAMING : NetworkRegistrationInfo.REGISTRATION_STATE_HOME)
+                    : radioOff() ? NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_OR_SEARCHING
+                    : registration() == 2 ? NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_SEARCHING
+                    : registration() == 3 ? NetworkRegistrationInfo.REGISTRATION_STATE_DENIED : NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_OR_SEARCHING;
+            int tech = networkType();
+            for (int domain : new int[] {NetworkRegistrationInfo.DOMAIN_CS, NetworkRegistrationInfo.DOMAIN_PS}) {
+                List<Integer> services = !registered() ? List.of() : domain == NetworkRegistrationInfo.DOMAIN_CS
+                        ? List.of(NetworkRegistrationInfo.SERVICE_TYPE_VOICE, NetworkRegistrationInfo.SERVICE_TYPE_SMS) : List.of(NetworkRegistrationInfo.SERVICE_TYPE_DATA);
+                s.addNetworkRegistrationInfo(new NetworkRegistrationInfo.Builder().setDomain(domain)
+                        .setTransportType(android.telephony.AccessNetworkConstants.TRANSPORT_TYPE_WWAN).setRegistrationState(reg)
+                        .setAccessNetworkTechnology(tech).setAvailableServices(services).setRegisteredPlmn(registered() ? operatorNumeric() : null).build());
+            }
             return s;
         }
         int phoneType() { return gsm() ? TelephonyManager.PHONE_TYPE_GSM : cdma() ? TelephonyManager.PHONE_TYPE_CDMA : TelephonyManager.PHONE_TYPE_NONE; }
