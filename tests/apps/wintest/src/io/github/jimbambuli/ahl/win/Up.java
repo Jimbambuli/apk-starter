@@ -22,7 +22,11 @@ public class Up extends Main {
         // lock screen to leave, no recording of its windows; a screenshot callback is kept
         getWindowManager().addCrossWindowBlurEnabledListener(getMainExecutor(), on -> log("client cross-window blur " + on));
         log("client hdr/sdr ratio " + getDisplay().getHighestHdrSdrRatio());
-        getSystemService(android.app.KeyguardManager.class).exitKeyguardSecurely(ok -> log("client keyguard exit " + ok));
+        android.app.KeyguardManager km = getSystemService(android.app.KeyguardManager.class);
+        km.exitKeyguardSecurely(ok -> log("client keyguard exit not disabled " + ok));
+        android.app.KeyguardManager.KeyguardLock lock = km.newKeyguardLock("client");
+        lock.disableKeyguard();
+        km.exitKeyguardSecurely(ok -> { log("client keyguard exit disabled " + ok); lock.reenableKeyguard(); });
         registerScreenCaptureCallback(getMainExecutor(), () -> log("client screenshot"));
         log("client screen capture callback registered");
         log("client screen recording " + getWindowManager().addScreenRecordingCallback(getMainExecutor(), st -> log("client recording now " + st)));

@@ -243,6 +243,7 @@ public final class A3 {
     /** WindowManagerService for the one display (the Wayland output): its rotation and who watches it (watchRotation,
      *  RotationWatcherController), and where the options panel goes (DisplayContent.getPreferredOptionsPanelGravity: by
      *  the rotation and the natural orientation, which is that of the output untransformed). */
+    static final java.util.Set<android.os.IBinder> keyguardDisablers = new java.util.HashSet<>();   // disableKeyguard tokens of this process
     static final java.util.List<android.view.IRotationWatcher> rotationWatchers = new java.util.concurrent.CopyOnWriteArrayList<>();
     static Object rotation(String method, Object[] args) {
         switch (method) {
@@ -250,12 +251,19 @@ public final class A3 {
                 if ((Integer) args[1] != 0) throw new IllegalArgumentException("Trying to register rotation event for invalid display: " + args[1]);
                 rotationWatchers.add((android.view.IRotationWatcher) args[0]);
                 return WindowLayer.outRotation;
-            // KeyguardManager.exitKeyguardSecurely: with DISABLE_KEYGUARD; no lock screen here, so as KeyguardViewMediator
-            // .verifyUnlock without a secure keyguard: success
+            // KeyguardManager.KeyguardLock (DISABLE_KEYGUARD): the lock screen is never shown here, so disabling it hides
+            // nothing; who holds it disabled is kept (KeyguardDisableHandler) for exitKeyguardSecurely
+            case "disableKeyguard": case "reenableKeyguard":
+                android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DISABLE_KEYGUARD, method);
+                synchronized (keyguardDisablers) { if (method.equals("disableKeyguard")) keyguardDisablers.add((android.os.IBinder) args[0]); else keyguardDisablers.remove((android.os.IBinder) args[0]); }
+                return null;
+            // exitKeyguardSecurely as KeyguardViewMediator.verifyUnlock without a secure lock screen: success only while the
+            // app holds the keyguard disabled ("verifyUnlock called when not externally disabled": false)
             case "exitKeyguardSecurely": {
                 android.app.ActivityThread.currentApplication().enforceCallingOrSelfPermission(android.Manifest.permission.DISABLE_KEYGUARD, "exitKeyguardSecurely");
                 if (args[0] == null) throw new IllegalArgumentException("callback == null");
-                try { ((android.view.IOnKeyguardExitResult) args[0]).onKeyguardExitResult(true); } catch (android.os.RemoteException e) { /* gone */ }
+                boolean ok; synchronized (keyguardDisablers) { ok = !keyguardDisablers.isEmpty(); }
+                try { ((android.view.IOnKeyguardExitResult) args[0]).onKeyguardExitResult(ok); } catch (android.os.RemoteException e) { /* gone */ }
                 return null;
             }
             // WindowManager.addScreenRecordingCallback (DETECT_SCREEN_RECORDING): whether a MediaProjection records an activity of

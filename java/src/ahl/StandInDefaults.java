@@ -12,8 +12,6 @@ final class StandInDefaults {
         // the desktop has no navigation bar, no lock screen, no system bars to show or hide, no strict mode flash
         "window.hasNavigationBar", "window.isKeyguardLocked", "window.isKeyguardSecure", "window.addKeyguardLockedStateListener",
         "window.removeKeyguardLockedStateListener", "window.showStrictModeViolation", "window.getWindowInsets",
-        // ... so the lock screen an app keeps away (KeyguardManager.KeyguardLock) is never there: nothing to disable or re-enable
-        "window.disableKeyguard", "window.reenableKeyguard",
         "session.updateRequestedVisibleTypes", "session.setOnBackInvokedCallbackInfo",
         // touch mode: a desktop with a pointer is not in touch mode; each window keeps its own (ViewRootImpl)
         "window.isInTouchMode", "window.setInTouchMode", "window.setInTouchModeOnAllDisplays",
