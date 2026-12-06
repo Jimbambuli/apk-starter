@@ -639,6 +639,7 @@ final class Broker {
         LAZY.put("device_policy", Services.DevicePolicy::new);
         LAZY.put("supervision", Services.Supervision::new);   // asked when roles are granted (see Roles)
         SERVICES.put("package", pm);
+        SERVICES.put("package_native", new PmNative(pm));   // native code's package manager (PackageManagerService registers both)
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
