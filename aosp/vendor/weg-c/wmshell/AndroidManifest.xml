@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- WMShell's resources linked into one package (Android.bp); no code of its own. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.wegc.wmshell">
-    <application android:hasCode="false" />
-</manifest>

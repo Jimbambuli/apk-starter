@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Ahead-of-time code, as installd/artd and odrefresh on Android: the boot image (with services.jar's code) in
- * WEGC_DEXOPT/KEY, one for each version (box.sh KEY), made at the first start after an installation or update; each
+ * AHL_DEXOPT/KEY, one for each version (box.sh KEY), made at the first start after an installation or update; each
  * package's code in /data/app/PACKAGE/oat/ISA, where ART looks for it, made at its installation, and for all packages
  * after an update. dex2oat runs in its own sandbox (box.sh bootimage, dexopt); only the broker writes these directories:
  * new files beside the old, then renamed. Nothing waits for it, except an install for its own package (bounded): without
@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit;
  * than compiling, which follows).
  */
 final class Dexopt {
-    static final String KEY = System.getenv("WEGC_DEXKEY"), ISA = System.getenv("WEGC_ISA");
-    private static final File DIR = new File(System.getenv("WEGC_DEXOPT")), IMAGE = new File(DIR, KEY);
+    static final String KEY = System.getenv("AHL_DEXKEY"), ISA = System.getenv("AHL_ISA");
+    private static final File DIR = new File(System.getenv("AHL_DEXOPT")), IMAGE = new File(DIR, KEY);
     static final String FULL = "speed", QUICK = "verify";
     private static final long MIN_FREE = 1L << 30, INSTALL_WAIT_MS = 120000, START_MS = 1500;
     private static final int CPUS = Runtime.getRuntime().availableProcessors();
@@ -234,10 +234,10 @@ final class Dexopt {
     /** One dex2oat (box.sh), stopped while apps start unless it is for that start: its exit code. */
     private static int run(String pkg, List<String> a, List<String> more) throws IOException {
         boolean now = a.contains(QUICK), w; synchronized (QUEUE) { w = wanted && pkg != null; }
-        List<String> c = new ArrayList<>(List.of("/bin/bash", System.getenv("WEGC_B") + "/box.sh"));
+        List<String> c = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh"));
         c.addAll(a); c.add(now || w ? "now" : "idle"); c.add(String.valueOf(now || w ? CPUS : Math.min(CPUS, 4))); c.addAll(more);
         ProcessBuilder b = new ProcessBuilder(c);
-        b.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getenv("WEGC_LOG"), "dexopt.log")));
+        b.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getenv("AHL_LOG"), "dexopt.log")));
         Process p = b.start();
         OutputStream ctl = p.getOutputStream();
         try {

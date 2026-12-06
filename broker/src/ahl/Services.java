@@ -183,7 +183,7 @@ final class Services {
             v.mountFlags = android.os.storage.VolumeInfo.MOUNT_FLAG_PRIMARY | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_READ
                     | android.os.storage.VolumeInfo.MOUNT_FLAG_VISIBLE_FOR_WRITE;
             v.mountUserId = 0; v.state = android.os.storage.VolumeInfo.STATE_MOUNTED;
-            v.path = "/storage/emulated"; v.internalPath = "/data/media";   // canonical in every sandbox (box.sh: WEGC_PATHS)
+            v.path = "/storage/emulated"; v.internalPath = "/data/media";   // canonical in every sandbox (box.sh: AHL_PATHS)
             // addInternalVolumeLocked: the stub volume of internal storage (/data), e.g. for findPathForUuid(null)
             android.os.storage.VolumeInfo internal = new android.os.storage.VolumeInfo(android.os.storage.VolumeInfo.ID_PRIVATE_INTERNAL,
                     android.os.storage.VolumeInfo.TYPE_PRIVATE, null, null);

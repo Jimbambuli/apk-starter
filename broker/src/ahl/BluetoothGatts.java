@@ -439,7 +439,7 @@ final class BluetoothGatts extends IBluetoothGatt.Stub implements Bluetooth.Part
     private void add(Server s, BluetoothGattService g) {
         if (!servers.containsKey(s.cb.asBinder())) return;
         App a = new App();
-        a.path = "/org/wegc/gatt" + ++nextApp;
+        a.path = "/io/github/jimbambuli/ahl/gatt" + ++nextApp;
         String sp = a.path + "/service";
         a.service = new BluetoothGattService(g.getUuid(), nextHandle++, g.getType());
         String manager = bt.bz.adapter();

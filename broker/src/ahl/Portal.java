@@ -16,7 +16,7 @@ final class Portal {
     /** args without the options (a{sv}, last in sig). The handler runs on the "dbus" thread. */
     @SuppressWarnings("unchecked")
     static void request(Dbus bus, String itf, String method, String sig, Object[] args, Map<String, Object> options, Response r) throws Dbus.Error {
-        options.put("handle_token", "wegc" + SystemClock.elapsedRealtimeNanos());
+        options.put("handle_token", "ahl" + SystemClock.elapsedRealtimeNanos());
         // any request's Response is subscribed first: the answer may come before the call returns the object's path
         String[] mine = {null};
         int[] sub = {0};

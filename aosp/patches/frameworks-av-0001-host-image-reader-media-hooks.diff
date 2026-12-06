@@ -6,8 +6,8 @@ index 9d67c902a..f825e715f 100644
  
      sp<IServiceManager> sm = defaultServiceManager();
      sp<IBinder> binder;
-+#ifdef WEGC_HOST_MEDIA // the camera service through Java (its lookup there makes the process's provider known)
-+    binder = wegcCameraService();
++#ifdef AHL_HOST_MEDIA // the camera service through Java (its lookup there makes the process's provider known)
++    binder = ahlCameraService();
 +#else
      binder = sm->checkService(String16(kCameraServiceName));
 +#endif
@@ -22,8 +22,8 @@ index 0a5abd809..2ac963014 100644
      Mutex::Autolock _l(sServiceLock);
      if (sMediaPlayerService == 0) {
          sp<IServiceManager> sm = defaultServiceManager();
-+#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
-+        sp<IBinder> binder = wegcMediaService();
++#ifdef AHL_HOST_MEDIA // the media service is in the process (vendor/ahl/media/Service.cpp)
++        sp<IBinder> binder = ahlMediaService();
 +#else
          sp<IBinder> binder = sm->waitForService(String16("media.player"));
 +#endif
@@ -38,8 +38,8 @@ index 9196f9f97..f72e8d6fb 100644
      if (sService == 0) {
          sp<IServiceManager> sm = defaultServiceManager();
          sp<IBinder> binder;
-+#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
-+        binder = wegcMediaService();
++#ifdef AHL_HOST_MEDIA // the media service is in the process (vendor/ahl/media/Service.cpp)
++        binder = ahlMediaService();
 +#else
          binder = sm->waitForService(String16("media.player"));
 +#endif
@@ -54,7 +54,7 @@ index 3dc4587fb..dc4abf926 100644
  
  aidl_interface {
      name: "mediametricsservice-aidl",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      unstable: true,
      local_include_dir: "aidl",
      vendor_available: true,
@@ -66,8 +66,8 @@ index f0ef6e5d6..d34a58d6f 100644
  #endif
  
  namespace android {
-+#ifdef WEGC_HOST_MEDIA // a camera MediaRecorder opens itself is an android.hardware.Camera of the process (RecorderCamera.cpp)
-+sp<Camera> wegcConnectCamera(int, int, const content::res::CameraCompatibilityInfo&, bool, const content::AttributionSourceState&);
++#ifdef AHL_HOST_MEDIA // a camera MediaRecorder opens itself is an android.hardware.Camera of the process (RecorderCamera.cpp)
++sp<Camera> ahlConnectCamera(int, int, const content::res::CameraCompatibilityInfo&, bool, const content::AttributionSourceState&);
 +#endif
  
  static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
@@ -78,8 +78,8 @@ index f0ef6e5d6..d34a58d6f 100644
          clientAttribution.token = sp<BBinder>::make();
 -        mCamera = Camera::connect(cameraId, /*targetSdkVersion*/__ANDROID_API_FUTURE__,
 +        mCamera =
-+#ifdef WEGC_HOST_MEDIA
-+                wegcConnectCamera(cameraId,
++#ifdef AHL_HOST_MEDIA
++                ahlConnectCamera(cameraId,
 +#else
 +                Camera::connect(cameraId,
 +#endif
@@ -95,8 +95,8 @@ index daad2c648..64ba89219 100644
              }
          }
          if (mRemoteInstance == nullptr) {
-+#ifdef WEGC_HOST_MEDIA // the media service is in the process (vendor/weg-c/media/Service.cpp)
-+            mMediaPlayer = wegcMediaService();
++#ifdef AHL_HOST_MEDIA // the media service is in the process (vendor/ahl/media/Service.cpp)
++            mMediaPlayer = ahlMediaService();
 +#else
              mMediaPlayer = defaultServiceManager()->getService(String16("media.player"));
 +#endif
@@ -111,7 +111,7 @@ index e1c713fcc..0f4cdc3e7 100644
      if (!property_get_bool("media.stagefright.extractremote", true)) {
          // local extractor
          ALOGW("creating media extractor in calling process");
-+#ifdef WEGC_HOST_MEDIA // the extractors of the process are loaded with the first file
++#ifdef AHL_HOST_MEDIA // the extractors of the process are loaded with the first file
 +        LoadExtractors();
 +#endif
          return CreateFromService(source, mime);
@@ -121,7 +121,7 @@ index e1c713fcc..0f4cdc3e7 100644
              .flags = ANDROID_DLEXT_USE_NAMESPACE,
              .library_namespace = mediaNs,
          };
-+#ifdef WEGC_HOST_MEDIA // beside the libraries of the process
++#ifdef AHL_HOST_MEDIA // beside the libraries of the process
 +        RegisterExtractors("/apex/com.android.art/lib"
 +#else
          RegisterExtractors("/apex/com.android.media/lib"
@@ -136,7 +136,7 @@ index 8b273f3fb..f58523f9b 100644
 @@ -1,5 +1,6 @@
  aidl_interface {
      name: "graphicbuffersource-aidl",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      unstable: true,
      local_include_dir: "aidl",
      min_sdk_version: "29",
@@ -150,7 +150,7 @@ index 83fcc0176..8e1e9c4f4 100644
      target: {
 +        host: {
 +            sanitize: {
-+                cfi: false, // Weg C: no such runtime on the host
++                cfi: false, // AHL: no such runtime on the host
 +            },
 +        },
          darwin: {
@@ -165,7 +165,7 @@ index cbaabe30f..1687583d2 100644
          },
          host: {
 +            sanitize: {
-+                cfi: false, // Weg C: no such runtime on the host
++                cfi: false, // AHL: no such runtime on the host
 +            },
              static_libs: [
                  "libutils",
@@ -179,7 +179,7 @@ index 7cc7c4172..452a1fbb0 100644
  #include <media/stagefright/foundation/hexdump.h>
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  #include <binder/Parcel.h>
  #endif
  
@@ -188,7 +188,7 @@ index 7cc7c4172..452a1fbb0 100644
  }
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  // static
  sp<AMessage> AMessage::FromParcel(const Parcel &parcel, size_t maxNestingLevel) {
      int32_t what = parcel.readInt32();
@@ -201,7 +201,7 @@ index 2f8011df6..c9986dd2e 100644
  #include "AString.h"
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  #include <binder/Parcel.h>
  #endif
  
@@ -210,7 +210,7 @@ index 2f8011df6..c9986dd2e 100644
  }
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  // static
  AString AString::FromParcel(const Parcel &parcel) {
      size_t size = static_cast<size_t>(parcel.readInt32());
@@ -223,7 +223,7 @@ index 77913d5cb..ed8b50839 100644
  #include <media/stagefright/MetaData.h>
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  #include <binder/Parcel.h>
  #endif
  
@@ -232,7 +232,7 @@ index 77913d5cb..ed8b50839 100644
  }
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  /* static */
  sp<MetaData> MetaData::createFromParcel(const Parcel &parcel) {
  
@@ -245,7 +245,7 @@ index 60478c9aa..97fe0bf1a 100644
  #include <media/stagefright/MetaDataBase.h>
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  #include <binder/Parcel.h>
  #endif
  
@@ -254,7 +254,7 @@ index 60478c9aa..97fe0bf1a 100644
  }
  
 -#if defined(__ANDROID__) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
-+#if (defined(__ANDROID__) || defined(WEGC_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
++#if (defined(__ANDROID__) || defined(AHL_HOST_MEDIA)) && !defined(__ANDROID_VNDK__) && !defined(__ANDROID_APEX__)
  status_t MetaDataBase::writeToParcel(Parcel &parcel) {
      status_t ret;
      std::lock_guard<std::mutex> guard(mInternalData->mLock);
@@ -267,8 +267,8 @@ index b3a2276ab..cbf04854b 100644
      ],
  }
 +
-+// Weg C: AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there; module
-+// libmediandk_image_host: vendor/weg-c/gui)
++// AHL: AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there; module
++// libmediandk_image_host: vendor/ahl/gui)
 +filegroup {
 +    name: "libmediandk_image_host_srcs",
 +    srcs: [
@@ -284,7 +284,7 @@ index 9509ccb7a..f40baed4d 100644
  
  aidl_interface {
      name: "resourcemanager_aidl_interface",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      unstable: true,
      local_include_dir: "aidl",
      srcs: [

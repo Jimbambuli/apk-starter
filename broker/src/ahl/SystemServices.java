@@ -88,16 +88,16 @@ final class SystemServices {
     }
 
     private static synchronized void local() {
-        com.android.server.accounts.WegcAccounts.packageManagerInternal(Broker.PMI);
+        com.android.server.accounts.AhlAccounts.packageManagerInternal(Broker.PMI);
         if (LocalServices.getService(com.android.server.pm.UserManagerInternal.class) == null)
-            LocalServices.addService(com.android.server.pm.UserManagerInternal.class, new com.android.server.pm.WegcUsers((android.os.IUserManager) Broker.SERVICES.get("user")));
+            LocalServices.addService(com.android.server.pm.UserManagerInternal.class, new com.android.server.pm.AhlUsers((android.os.IUserManager) Broker.SERVICES.get("user")));
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
-            LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.WegcPackageConfigs());
+            LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.AhlPackageConfigs());
         if (LocalServices.getService(android.os.PowerManagerInternal.class) == null) LocalServices.addService(android.os.PowerManagerInternal.class, new Services.PowerInternal());
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
-        com.android.server.wm.WegcPackageConfigs.host = Am::packageConfigurationChanged;
+        com.android.server.wm.AhlPackageConfigs.host = Am::packageConfigurationChanged;
         if (com.android.server.LocalManagerRegistry.getManager(com.android.server.usage.StorageStatsManagerLocal.class) == null)
             com.android.server.LocalManagerRegistry.addManager(com.android.server.usage.StorageStatsManagerLocal.class, StorageStatsService.LOCAL);
     }

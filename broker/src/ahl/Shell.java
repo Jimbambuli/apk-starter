@@ -269,7 +269,7 @@ final class Shell {
         // what the command line says about this start: --size (kept), --sdk, --debug
         android.os.Bundle put = new android.os.Bundle(), once = new android.os.Bundle();
         for (String k : new String[] {"size", "sdk", "debug"}) {
-            String v = System.getenv("WEGC_START_" + k.toUpperCase(java.util.Locale.ROOT));
+            String v = System.getenv("AHL_START_" + k.toUpperCase(java.util.Locale.ROOT));
             if (v != null && !v.isEmpty()) (k.equals("size") ? put : once).putString(k, v);
         }
         android.net.Uri config = android.net.Uri.parse("content://" + AppConfig.AUTH);
@@ -278,7 +278,7 @@ final class Shell {
             if (!once.isEmpty()) ctx.getContentResolver().call(config, "once", pkg, once);
         } catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 2; }
         android.os.Bundle o = null;
-        String token = System.getenv("WEGC_ACTIVATION");
+        String token = System.getenv("AHL_ACTIVATION");
         if (token != null && !token.isEmpty()) { o = new android.os.Bundle(); o.putString(Am.ACTIVATION, token); }
         android.app.WaitResult w = android.app.ActivityTaskManager.getService().startActivityAndWait(null, "com.android.shell", null, launch,
                 launch.getType(), null, null, 0, 0, null, o, 0);   // its type, as am start passes it

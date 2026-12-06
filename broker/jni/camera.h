@@ -1,4 +1,4 @@
-/* shared by libwegc_camsvc (camera_svc.c) and libwegc_camera (camera_jni.c) */
+/* shared by libahl_camsvc (camera_svc.c) and libahl_camera (camera_jni.c) */
 #include <jni.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -18,7 +18,7 @@
 
 #include <system/window.h>
 
-#define LOG(...) do { fprintf(stderr, "wegc-camera: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define LOG(...) do { fprintf(stderr, "ahl-camera: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 static JavaVM *jvm;
 
@@ -71,5 +71,5 @@ struct cam {   /* one PipeWire connection: the broker's enumeration, or an app's
     int seq, synced, failed, n_globals, change_seq;
     uint32_t factory;   /* the client-node factory (broker's connection) */
     jobject watcher; jmethodID on_change;   /* a camera came or went, or the connection broke */
-    void *app; void (*app_close)(JNIEnv *, struct cam *);   /* libwegc_camera: the stream */
+    void *app; void (*app_close)(JNIEnv *, struct cam *);   /* libahl_camera: the stream */
 };

@@ -5,13 +5,13 @@ import android.os.Parcel;
 import android.os.RemoteException;
 
 /**
- * Thread priority of apps ("wegc.thread_priority", libahl_d_rt): a niceness below what an app process may set itself
- * (setpriority() of jni/wegcprio.c in every app process) is asked here, for one thread of the calling process. jni/prio.c
+ * Thread priority of apps ("ahl.thread_priority", libahl_d_rt): a niceness below what an app process may set itself
+ * (setpriority() of jni/ahlprio.c in every app process) is asked here, for one thread of the calling process. jni/prio.c
  * asks rtkit or the Realtime portal for it, else sets the nearest niceness the kernel allows (the documented exception
  * there). The app has no D-Bus. Transaction 1: tid (in the app's pid namespace), niceness -> 0 or an errno.
  */
 final class Priority extends Binder {
-    static final String DESCRIPTOR = "wegc.IThreadPriority";
+    static final String DESCRIPTOR = "ahl.IThreadPriority";
     Priority() { super(DESCRIPTOR); }
 
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {

@@ -11,7 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Process start of the Weg C runtime (the class name is fixed by libahl_a3_rt): unchanged AOSP 16 framework.jar on
+ * Process start of the AHL runtime (the class name is fixed by libahl_a3_rt): unchanged AOSP 16 framework.jar on
  * the AOSP 16 host ART with the host libandroid_runtime (hwui + Skia CPU); system services as in-process stand-ins
  * (until the Vermittler, step 4); windows through the window layer (WindowLayer, native/wlwin.c); the app's
  * activities through the unchanged ActivityThread (Apps).
@@ -84,7 +84,7 @@ public final class A3 {
                     // a3: animator duration scale 1 (device default; 0 would end every ValueAnimator at once)
                     if (m.getName().equals("getCurrentAnimatorScale")) return 1f;
                     // a3: the input devices InputManagerGlobal asks for (KeyEvent.getUnicodeChar -> KeyCharacterMap.load)
-                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(WindowLayer.seatStylus ? new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, TOUCH_ID, STYLUS_ID, Win.KEYBOARD_ID} : WindowLayer.setting("wegc_mouse_touch", 0) != 0 || WindowLayer.seatTouch
+                    if (m.getName().equals("getInputDeviceIds")) return BrokerInput.ids(WindowLayer.seatStylus ? new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, TOUCH_ID, STYLUS_ID, Win.KEYBOARD_ID} : WindowLayer.setting("ahl_mouse_touch", 0) != 0 || WindowLayer.seatTouch
                             ? new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, TOUCH_ID, Win.KEYBOARD_ID}
                             : new int[] {android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, MOUSE_ID, Win.KEYBOARD_ID});
                     // the broker's devices (game controllers: EventHub/InputReader there) and their changes
@@ -264,7 +264,7 @@ public final class A3 {
             return defaults(m.getReturnType());
         }
         if (SEEN.add("unimpl/" + what)) log("UNIMPLEMENTED " + what);
-        throw new UnsupportedOperationException("wegc: " + what + " not implemented");
+        throw new UnsupportedOperationException("ahl: " + what + " not implemented");
     }
 
     static android.content.IContentProvider provider(String auth) {
@@ -405,7 +405,7 @@ public final class A3 {
                 for (StackTraceElement e : mainThread.getStackTrace()) sb.append("    at ").append(e).append('\n');
                 System.err.print(sb);
             }
-        }, "wegc-watchdog");
+        }, "ahl-watchdog");
         wd.setDaemon(true); wd.start();
         Apps.start(new Intent().setComponent(new android.content.ComponentName(pkg, activity)));
         android.os.Handler hd = new android.os.Handler(Looper.getMainLooper());

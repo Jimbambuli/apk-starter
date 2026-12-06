@@ -37,7 +37,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Camera of Weg C. The boundary is Android's: CameraService in the broker ("media.camera", ICameraService) decides
+ * Camera of AHL. The boundary is Android's: CameraService in the broker ("media.camera", ICameraService) decides
  * CAMERA and owns the device access (PipeWire); the HAL's place is a provider in the app process (Device, an
  * ICameraDeviceUser the unchanged CameraDeviceImpl talks to in-process). connectDevice hands the provider a PipeWire
  * connection that sees only the camera node (portal model, as Flatpak's camera portal); the provider streams from it and
@@ -47,14 +47,14 @@ import java.util.concurrent.Executors;
  * Ported from the ATL fork (camera2/impl/ExternalCameraDevice.java, which was checked against that HAL).
  */
 final class Camera {
-    // libwegc_camsvc (broker and apps); watcher.onChange() (PipeWire's thread): a camera came or went, the connection broke
+    // libahl_camsvc (broker and apps); watcher.onChange() (PipeWire's thread): a camera came or went, the connection broke
     static native long nOpen(int fd, Object watcher);
     static native String[] nNodes(long h);
     static native int nRemote(long h, int nodeId);
     static native boolean nFailed(long h);
     static native void nClose(long h);
     static native int nRegisterCamera2();
-    // libwegc_camera (apps): the stream; during onFrame the current frame in other shapes
+    // libahl_camera (apps): the stream; during onFrame the current frame in other shapes
     static native boolean nStart(long h, int nodeId, int w, int hh, int num, int den, int subtype, int format, Object listener);
     static native void nStop(long h);
     static native int nDeliver(long h, Surface s, int jpegQuality, int jpegOrientation, int jpegBufferSize, int transform, long ts);
@@ -79,7 +79,7 @@ final class Camera {
     private static boolean loaded;
     static synchronized void load() {
         if (loaded) return;
-        System.loadLibrary("wegc_camsvc");
+        System.loadLibrary("ahl_camsvc");
         int r = nRegisterCamera2();
         if (r != 0) throw new IllegalStateException("camera2 natives: " + r);
         loaded = true;
@@ -427,7 +427,7 @@ final class Camera {
         private synchronized long connection() {
             if (pw != 0 && nFailed(pw)) { nClose(pw); pw = 0; }
             if (pw == 0) {
-                if (System.getenv("PIPEWIRE_REMOTE") != null) pw = nOpen(-1, this);   // the desktop's PipeWire, bound into the broker only (box.sh WEGC_PIPEWIRE)
+                if (System.getenv("PIPEWIRE_REMOTE") != null) pw = nOpen(-1, this);   // the desktop's PipeWire, bound into the broker only (box.sh AHL_PIPEWIRE)
                 else if (Dbus.FLATPAK) { int fd = portal(false); if (fd >= 0) pw = nOpen(fd, this); }
                 if (pw != 0) D.log("broker: camera: " + nNodes(pw).length + " camera(s)");
             }
@@ -701,7 +701,7 @@ final class Camera {
     static synchronized void registerProvider(IBinder service) {
         if (provider != null) return;
         load();
-        D.camera();   // libwegc_camera: the stream
+        D.camera();   // libahl_camera: the stream
         provider = new Provider();
         Parcel d = Parcel.obtain(service), r = Parcel.obtain();   // crafted for the broker's RPC session
         try {

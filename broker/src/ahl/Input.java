@@ -11,7 +11,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 
 /**
- * InputManagerService ("input"): AOSP's EventHub + InputReader run in the broker (libwegc_input, the only process with
+ * InputManagerService ("input"): AOSP's EventHub + InputReader run in the broker (libahl_input, the only process with
  * access to /dev/input, as system_server), so device classification, .kl/.kcm/.idc files and the mappers
  * (KeyboardInputMapper, JoystickInputMapper: axes, flat, fuzz, HAT) are AOSP's own. Here: the device list for
  * getInputDeviceIds/getInputDevice and IInputDevicesChangedListener (pairs of id and generation, as
@@ -35,7 +35,7 @@ final class Input extends android.hardware.input.IInputManager.Stub {
 
     Input() { super(Broker.ENF); }
 
-    private static final java.io.File DEV = new java.io.File("/dev/input");   // if the sandbox has it (box.sh: WEGC_INPUT)
+    private static final java.io.File DEV = new java.io.File("/dev/input");   // if the sandbox has it (box.sh: AHL_INPUT)
     private static final android.os.FileObserver PLUGGED = new android.os.FileObserver(DEV,
             android.os.FileObserver.CREATE | android.os.FileObserver.MOVED_TO | android.os.FileObserver.ATTRIB) {
         @Override public void onEvent(int event, String path) { devices(); }
@@ -52,7 +52,7 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         String[] l = reads ? null : DEV.list((d, n) -> n.startsWith("event") && new java.io.File(d, n).canRead());
         if (l == null || l.length == 0) return;
         reads = true;
-        try { System.loadLibrary("wegc_input"); nStart(); }
+        try { System.loadLibrary("ahl_input"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
     }
     static native void nStart();
@@ -170,7 +170,7 @@ final class Input extends android.hardware.input.IInputManager.Stub {
     }
     public void unregisterBatteryListener(int device, android.hardware.input.IInputDeviceBatteryListener l) { Vibrations.removeBattery(device, l); }
 
-    // ---- from libwegc_input (reader thread)
+    // ---- from libahl_input (reader thread)
     static android.view.KeyCharacterMap kcm(byte[] b) {
         Parcel p = Parcel.obtain();
         try { p.unmarshall(b, 0, b.length); p.setDataPosition(0); return android.view.KeyCharacterMap.CREATOR.createFromParcel(p); }

@@ -1,7 +1,7 @@
-// Weg C window layer, native side: a Wayland client inside the app process (libwayland-client, no GTK/Qt).
+// AHL window layer, native side: a Wayland client inside the app process (libwayland-client, no GTK/Qt).
 // One connection, many surfaces: every Android window gets a Wayland role chosen by the Java side (ahl.WindowLayer):
 //   xdg_toplevel (activity/task), xdg_popup (panels, menus: sub-windows), wl_subsurface (in-window layers: activity
-//   dialogs and their dim/modal layer). Their content is the composer's (wlcomp.c, vendor/weg-c/composer).
+//   dialogs and their dim/modal layer). Their content is the composer's (wlcomp.c, vendor/ahl/composer).
 // - toplevel: title, app-id, xdg-decoration (server-side requested), wp_fractional_scale_v1 + wp_viewporter
 // - vsync: vsync.c
 // - input: wl_pointer / wl_keyboard with the window id; desktop keymap (xkbcommon) as table for an Android
@@ -88,7 +88,7 @@ struct win {
     int32_t cfg_w, cfg_h, cfg_states, deco_mode;
     int32_t wm_caps;   // xdg_toplevel.wm_capabilities (v5) as bits: 1 window_menu, 2 maximize, 4 fullscreen, 8 minimize; -1 none sent
     int32_t geo_w, geo_h;             // window geometry set
-    wegc_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
+    ahl_insets in; int32_t in_w, in_h;   // Android's surfaceInsets (the shadow around the window, part of its surface); size they are applied to
     struct out *out;   // the output a toplevel entered last (wl_surface.enter, W9)
     struct frame *fr;  // W2c: own shadow and resize band (a toplevel with its own header)
     struct win *next;
@@ -486,7 +486,7 @@ static struct wl_data_offer *ft_offer;    // the newest with a FileTransfer port
 
 static void off_offer(void *d, struct wl_data_offer *o, const char *mime) {
     (void)d;
-    if (!strcmp(mime, "application/x-wegc-drag") && !wl_data_offer_get_user_data(o)) wl_data_offer_set_user_data(o, (void *)"application/x-wegc-drag");
+    if (!strcmp(mime, "application/x-ahl-drag") && !wl_data_offer_get_user_data(o)) wl_data_offer_set_user_data(o, (void *)"application/x-ahl-drag");
     if (!strcmp(mime, "text/uri-list")) uri_offer = o;
     if (!strcmp(mime, "application/vnd.portal.filetransfer")) ft_offer = o;
     for (int32_t i = 0; i < 5; i++) {
@@ -494,7 +494,7 @@ static void off_offer(void *d, struct wl_data_offer *o, const char *mime) {
         const char *cur = wl_data_offer_get_user_data(o);
         int32_t ci = 5;
         for (int32_t j = 0; cur && j < 5; j++) if (cur == TEXT_MIMES[j]) ci = j;
-        if (i < ci && !(cur && !strcmp(cur, "application/x-wegc-drag"))) wl_data_offer_set_user_data(o, (void *)TEXT_MIMES[i]);
+        if (i < ci && !(cur && !strcmp(cur, "application/x-ahl-drag"))) wl_data_offer_set_user_data(o, (void *)TEXT_MIMES[i]);
     }
 }
 static void off_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -518,8 +518,8 @@ static void dd_enter(void *d, struct wl_data_device *dev, uint32_t s, struct wl_
     (void)d; (void)dev;
     if (dnd_offer && dnd_offer != o) wl_data_offer_destroy(dnd_offer);
     dnd_offer = o; dnd_mime = o ? wl_data_offer_get_user_data(o) : NULL; dnd_id = surf_id(sf); dnd_x = x; dnd_y = y;
-    if (o && o == uri_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-wegc-drag"))) dnd_mime = "text/uri-list";   // files before their text
-    if (o && o == ft_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-wegc-drag"))) dnd_mime = "application/vnd.portal.filetransfer";   // the portal before paths a sandbox may not see
+    if (o && o == uri_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-ahl-drag"))) dnd_mime = "text/uri-list";   // files before their text
+    if (o && o == ft_offer && !(dnd_mime && !strcmp(dnd_mime, "application/x-ahl-drag"))) dnd_mime = "application/vnd.portal.filetransfer";   // the portal before paths a sandbox may not see
     if (o) {   // we take files or text, as a copy (version 3: without an action the desktop cancels the drop)
         wl_data_offer_accept(o, s, dnd_mime);
         wl_data_offer_set_actions(o, dnd_mime ? WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY : 0, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
@@ -571,7 +571,7 @@ static jboolean nStartDrag(JNIEnv *env, jclass c, jint id, jstring text, jint ic
     if (drag_src) { wl_data_source_destroy(drag_src); drag_src = NULL; free(drag_text); drag_text = NULL; }
     drag_src = wl_data_device_manager_create_data_source(ddm);
     wl_data_source_add_listener(drag_src, &ds_l, NULL);
-    wl_data_source_offer(drag_src, "application/x-wegc-drag");
+    wl_data_source_offer(drag_src, "application/x-ahl-drag");
     if (text) {
         const char *u = (*env)->GetStringUTFChars(env, text, NULL);
         drag_text = strdup(u);
@@ -950,7 +950,7 @@ static void buf_free(struct buf *b) {
 }
 static uint8_t buf_alloc(struct buf *b, int32_t w, int32_t h) {
     int32_t stride = w * 4, size = stride * h;
-    int32_t fd = memfd_create("wegc-shm", MFD_CLOEXEC);
+    int32_t fd = memfd_create("ahl-shm", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, size)) { if (fd >= 0) close(fd); return 0; }
     uint8_t *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (mem == MAP_FAILED) { close(fd); return 0; }
@@ -1233,14 +1233,14 @@ static jint nSolid(JNIEnv *env, jclass c, jint id, jint parentId, jint argb, jin
 // what takes input of a panel or layer are the frame; a toplevel shows the frame only (its shadow is the desktop's).
 static void nInsets(JNIEnv *env, jclass c, jint id, jint l, jint t, jint r, jint b, jint scale120) {
     (void)env; (void)c; struct win *w = find_win(id);
-    wegc_insets in = {l, t, r, b, scale120};
+    ahl_insets in = {l, t, r, b, scale120};
     if (!w || !memcmp(&in, &w->in, sizeof in)) return;
     w->in = in;
     w->geo_w = w->in_w = 0;
 }
 #define LOGICAL(in, v) (((v) * 120 + (in)->scale120 / 2) / (in)->scale120)
 static void input_frame(struct win *x, int32_t lw, int32_t lh) {
-    wegc_insets *i = &x->in;
+    ahl_insets *i = &x->in;
     if (!i->scale120 || (x->in_w == lw && x->in_h == lh)) return;
     struct wl_region *r = NULL;
     if (i->left || i->top || i->right || i->bottom) {
@@ -1256,7 +1256,7 @@ static void input_frame(struct win *x, int32_t lw, int32_t lh) {
 // is all subsurfaces, so the compositor would take them for a larger window); applied with the next commit
 static void set_geometry(struct win *x, int32_t lw, int32_t lh) {
     if (!x->xs || lw <= 0 || lh <= 0 || (x->geo_w == lw && x->geo_h == lh)) return;
-    const wegc_insets *i = &x->in;
+    const ahl_insets *i = &x->in;
     if (x->role == ROLE_POPUP && i->scale120)
         xdg_surface_set_window_geometry(x->xs, LOGICAL(i, i->left), LOGICAL(i, i->top), lw - LOGICAL(i, i->left + i->right), lh - LOGICAL(i, i->top + i->bottom));
     else xdg_surface_set_window_geometry(x->xs, 0, 0, lw, lh);
@@ -1436,7 +1436,7 @@ void wlcomp_shown(struct wl_surface *s, int32_t lw, int32_t lh) {
     frame_update(w);
     w->mapped = 1;
 }
-const wegc_insets *wlcomp_crop(struct wl_surface *s) {
+const ahl_insets *wlcomp_crop(struct wl_surface *s) {
     struct win *w = wl_surface_get_user_data(s);
     return w && w->role == ROLE_TOPLEVEL && (w->in.left || w->in.top || w->in.right || w->in.bottom) ? &w->in : NULL;
 }
@@ -1474,7 +1474,7 @@ static jintArray nOutput(JNIEnv *env, jclass c) {
     jintArray a = (*env)->NewIntArray(env, 6); (*env)->SetIntArrayRegion(env, a, 0, 6, v); return a;
 }
 
-void wegc_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
+void ahl_output(int32_t out[5]) { out[0] = out_w; out[1] = out_h; out[2] = vsync_refresh_mhz(); out[3] = out_scale; out[4] = out_transform; }
 // for Vulkan
 struct wl_display *wlwin_display(void) { return dpy; }
 

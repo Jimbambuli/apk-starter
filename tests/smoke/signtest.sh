@@ -1,9 +1,9 @@
 # Smoke test "sign" (sourced by pkg.sh, and by flatpak/sign.sh): whose APKs are verified when (ahl.Signers). Results in $O/summary.txt.
-# SA: the directory of the test APKs (default: the tree's). Every registry change here is a file of $WEGC_HOME, as if another program wrote it.
+# SA: the directory of the test APKs (default: the tree's). Every registry change here is a file of $AHL_HOME, as if another program wrote it.
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi >> $O/summary.txt; }
-rm -f $O/summary.txt; export WEGC_STARTER_APK=${WEGC_STARTER_APK-/nonexistent}
-P=org.wegc.st SA=${SA:-$T/broker} BL=$WEGC_HOME/log/broker.log L=$APPSLOG/org.wegc.st.log REG=$WEGC_HOME/reg REC=$WEGC_HOME/broker/system/signers/org.wegc.st
+rm -f $O/summary.txt; export AHL_STARTER_APK=${AHL_STARTER_APK-/nonexistent}
+P=io.github.jimbambuli.ahl.st SA=${SA:-$T/broker} BL=$AHL_HOME/log/broker.log L=$APPSLOG/io.github.jimbambuli.ahl.st.log REG=$AHL_HOME/reg REC=$AHL_HOME/broker/system/signers/io.github.jimbambuli.ahl.st
 rc() { "$@" > $O/last.txt 2>&1 < /dev/null; echo $?; }
 new() { wc -l < $1 2> /dev/null || echo 0; }
 swait() { for i in $(seq $(($4 * 10))); do tail -n +$(($2 + 1)) $1 2> /dev/null | grep -qaE "$3" && return 0; sleep 0.1; done; echo "timeout: $3"; return 1; }
@@ -36,9 +36,9 @@ cp $SA/st_key.apk $REG/$P/base.apk; again 11; chk "another signer's APK: refused
 chk "... its data is for the signer it had" '[ $(rc $CLI --install $SA/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 n=$(new $L); chk "... who may install it again" '[ $(rc $CLI $SA/st.apk) = 0 ] && swait $L $n "ST create .*marker true" 20'
 # what an app can write
-W=$(readlink -f $WEGC_HOME)
+W=$(readlink -f $AHL_HOME)
 paths=/data/app/$P/base.apk:/data/app/packages.conf:/data/app/com.android.webview/base.apk:/data/system/signers/$P:$W/reg/$P/base.apk:$W/reg/packages.conf:$W/broker/system/signers/$P:$W/run/view/$P/app/$P/base.apk:$W/run/seed
-real() { sha256sum $REG/$P/base.apk $REG/packages.conf $REC $WEGC_HOME/run/seed; ls $WEGC_HOME/run $REG $WEGC_HOME/broker/system/signers; }
+real() { sha256sum $REG/$P/base.apk $REG/packages.conf $REC $AHL_HOME/run/seed; ls $AHL_HOME/run $REG $AHL_HOME/broker/system/signers; }
 sum=$(real); n=$(new $L); $CLI $P -- --es cmd write --es paths $paths > /dev/null 2>&1; swait $L $n 'write done' 20
 tail -n +$((n + 1)) $L | grep -a 'ST write' > $O/write.txt
 # (seed, beside what it has mounted: in a Flatpak sub-sandbox that is a private tmpfs, nothing of it comes out)

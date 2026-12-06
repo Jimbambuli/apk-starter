@@ -1,12 +1,12 @@
 #!/usr/bin/python3 -I
 """Fake backend of a real xdg-desktop-portal (the frontend, private session bus of a test): what a desktop's portal
-implementation (GTK, KDE) would ask the user, answered without a dialog. Name org.freedesktop.impl.portal.desktop.wegc
+implementation (GTK, KDE) would ask the user, answered without a dialog. Name org.freedesktop.impl.portal.desktop.ahl
 (portalimpl.sh writes its .portal file and portals.conf).
-  FileChooser.OpenFile: the folder or file of env WEGC_IMPL_CHOOSE (file:// Uri); nothing given: cancelled
-  AppChooser.ChooseApplication: wegc-opener (portalimpl.sh WEGC_IMPL_OPENED) if the last choice or a choice, else the first
+  FileChooser.OpenFile: the folder or file of env AHL_IMPL_CHOOSE (file:// Uri); nothing given: cancelled
+  AppChooser.ChooseApplication: ahl-opener (portalimpl.sh AHL_IMPL_OPENED) if the last choice or a choice, else the first
   Email.ComposeEmail: taken (the call on stdout is what a mail program would get)
-  ScreenCast: the PipeWire node named by env WEGC_IMPL_SCREEN (a compositor's stream) as the one source the user picked;
-    WEGC_IMPL_SCREEN_DENY=1: the user said no
+  ScreenCast: the PipeWire node named by env AHL_IMPL_SCREEN (a compositor's stream) as the one source the user picked;
+    AHL_IMPL_SCREEN_DENY=1: the user said no
 Calls go to stdout."""
 import os
 from gi.repository import Gio, GLib
@@ -38,8 +38,8 @@ def screencast(c, m, a, inv):
         SESSIONS[a[1]] = c.register_object(a[1], SESSION, session_call, lambda *x: GLib.Variant('u', 1), None)
         inv.return_value(GLib.Variant('(ua{sv})', (0, {'session_id': GLib.Variant('s', a[1])}))); return
     if m == 'SelectSources': inv.return_value(GLib.Variant('(ua{sv})', (0, {}))); return
-    n = node_id(os.environ.get('WEGC_IMPL_SCREEN', ''))
-    if os.environ.get('WEGC_IMPL_SCREEN_DENY') or n is None: inv.return_value(GLib.Variant('(ua{sv})', (1, {}))); return
+    n = node_id(os.environ.get('AHL_IMPL_SCREEN', ''))
+    if os.environ.get('AHL_IMPL_SCREEN_DENY') or n is None: inv.return_value(GLib.Variant('(ua{sv})', (1, {}))); return
     s = {'source_type': GLib.Variant('u', 1), 'size': GLib.Variant('(ii)', (1280, 720))}
     inv.return_value(GLib.Variant('(ua{sv})', (0, {'streams': GLib.Variant('a(ua{sv})', [(n, s)])})))
 def prop(c, sender, path, itf, name):
@@ -53,11 +53,11 @@ def call(c, sender, path, itf, m, p, inv):
     if m == 'ComposeEmail': inv.return_value(GLib.Variant('(ua{sv})', (0, {}))); return   # as a mail program that took it
     if m == 'ChooseApplication':
         lc = a[-1].get('last_choice')   # the test desktop's program (portalimpl.sh), as a dialog preselects the last choice
-        ch = [lc] if lc == 'wegc-opener' else [x for x in a[3] if x == 'wegc-opener'] or a[3]
+        ch = [lc] if lc == 'ahl-opener' else [x for x in a[3] if x == 'ahl-opener'] or a[3]
         inv.return_value(GLib.Variant('(ua{sv})', (0, {'choice': GLib.Variant('s', ch[0])}) if ch else (1, {}))); return
-    u = os.environ.get('WEGC_IMPL_CHOOSE', '')
+    u = os.environ.get('AHL_IMPL_CHOOSE', '')
     inv.return_value(GLib.Variant('(ua{sv})', (0, {'uris': GLib.Variant('as', [u])}) if u else (1, {})))
 c = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 for i in N.interfaces: c.register_object('/org/freedesktop/portal/desktop', i, call, prop if i.name.endswith('ScreenCast') else None, None)
-Gio.bus_own_name_on_connection(c, 'org.freedesktop.impl.portal.desktop.wegc', 0, None, None)
+Gio.bus_own_name_on_connection(c, 'org.freedesktop.impl.portal.desktop.ahl', 0, None, None)
 GLib.MainLoop().run()

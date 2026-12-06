@@ -58,7 +58,7 @@ final class FontMap {
     private static boolean tried;
     /** The map for a new process; null (it loads the fonts itself, as without FontManagerService): not made yet, or damaged. */
     static synchronized SharedMemory get() {
-        File f = new File(System.getenv("WEGC_DEXOPT") + "/" + System.getenv("WEGC_DEXKEY"), "fontmap");
+        File f = new File(System.getenv("AHL_DEXOPT") + "/" + System.getenv("AHL_DEXKEY"), "fontmap");
         if (map != null || tried || !f.exists()) return map;
         tried = true;
         try {

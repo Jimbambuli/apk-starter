@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fake xdg-desktop-portal for share.sh on the session bus: OpenURI (OpenURI, OpenFile) and Email (ComposeEmail); FileChooser
-(OpenFile: the Uri of env WEGC_FAKE_CHOOSE, cancelled without it) for files.sh; for
-flatpak/life.sh Background (refused while the file given as argument exists); with env WEGC_FAKE_LOOK (a file of
+(OpenFile: the Uri of env AHL_FAKE_CHOOSE, cancelled without it) for files.sh; for
+flatpak/life.sh Background (refused while the file given as argument exists); with env AHL_FAKE_LOOK (a file of
 "NAMESPACE KEY TYPE VALUE" lines) Settings (ReadAll, ReadOne) for win.sh, a change of the file emitted as SettingChanged.
 Calls go to stdout (a file by its path as the
 portal would find it, and its bytes); every other request answers 0 (done)."""
@@ -22,7 +22,7 @@ XML = '''<node><interface name="org.freedesktop.portal.OpenURI">
 <method name="ComposeEmail"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>
 <interface name="org.freedesktop.portal.Background">
 <method name="RequestBackground"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface>%s</node>'''
-LOOK = os.environ.get('WEGC_FAKE_LOOK')
+LOOK = os.environ.get('AHL_FAKE_LOOK')
 XML %= '''<interface name="org.freedesktop.portal.Settings">
 <method name="ReadAll"><arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
 <method name="ReadOne"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
@@ -51,7 +51,7 @@ def call(c, sender, path, itf, m, p, inv):
     no = m == 'RequestBackground' and os.path.exists(sys.argv[1])
     r = {k: GLib.Variant('b', not no and o.get(k, True)) for k in ('background', 'autostart')} if m == 'RequestBackground' else {}
     if m == 'PrepareInstall': r = {'name': GLib.Variant('s', a[1]), 'token': GLib.Variant('s', 'tok%d' % n[0])}
-    if chooser: no = not os.environ.get('WEGC_FAKE_CHOOSE'); r = {} if no else {'uris': GLib.Variant('as', [os.environ['WEGC_FAKE_CHOOSE']])}
+    if chooser: no = not os.environ.get('AHL_FAKE_CHOOSE'); r = {} if no else {'uris': GLib.Variant('as', [os.environ['AHL_FAKE_CHOOSE']])}
     c.emit_signal(sender, req, 'org.freedesktop.portal.Request', 'Response', GLib.Variant('(ua{sv})', (1 if no else 0, r)))
 def look():
     d = {}

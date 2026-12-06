@@ -7,7 +7,7 @@ package ahl;
  */
 final class Midi {
     /** The broker's main thread does not run its Looper: the connections to the apps' services come on a thread of their own
-     *  (also for AccountManagerService, WegcAccounts). */
+     *  (also for AccountManagerService, AhlAccounts). */
     static final class Ctx extends android.content.ContextWrapper {
         final java.util.concurrent.Executor callbacks = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "midi"));
         Ctx(android.content.Context base) { super(base); }

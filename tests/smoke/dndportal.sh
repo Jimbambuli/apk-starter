@@ -1,5 +1,5 @@
 #!/bin/bash
-# dndportal.sh DIR COMMAND...: (gui.sh WEGC_GUI_HELPER) COMMAND (testdnd --ft) beside the test session's permission store and
+# dndportal.sh DIR COMMAND...: (gui.sh AHL_GUI_HELPER) COMMAND (testdnd --ft) beside the test session's permission store and
 # document portal, as portalimpl.sh documents starts them (FUSE at $XDG_RUNTIME_DIR/doc of the test, unmounted at the end);
 # never the machine's system bus. Ends them on TERM. Logs in DIR.
 D=$(mkdir -p $1 && readlink -f $1); shift

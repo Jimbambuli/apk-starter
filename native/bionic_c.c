@@ -1,4 +1,4 @@
-/* libwegc_c.so, the libc.so of apps' x86_64 code before bionic_translation's libc_bio (DT_NEEDED; data/bionic-wegc.cfg): functions of
+/* libahl_c.so, the libc.so of apps' x86_64 code before bionic_translation's libc_bio (DT_NEEDED; data/bionic-ahl.cfg): functions of
  * bionic that neither it nor glibc has (or glibc under another name), those whose objects bionic keeps behind a pointer (posix_spawn), and
  * those that take a sigset_t: bionic's is 8 bytes (sigset64_t the same on 64-bit), glibc's
  * 128, so glibc's sigemptyset() would write over what follows an app's. The "bionic_" names are what the app's linker looks for first.
@@ -241,7 +241,7 @@ static void *resolv_sym(const char *name)
 	static void *lib;
 	if (!lib) lib = dlopen("libresolv.so.2", RTLD_NOW | RTLD_LOCAL);
 	void *f = lib ? dlsym(lib, name) : NULL;
-	if (!f) { fprintf(stderr, "libwegc_c: %s not in libresolv: %s\n", name, dlerror()); abort(); }
+	if (!f) { fprintf(stderr, "libahl_c: %s not in libresolv: %s\n", name, dlerror()); abort(); }
 	return f;
 }
 #define RESOLV(ret, name, params, args) \

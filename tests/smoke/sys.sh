@@ -1,27 +1,27 @@
 #!/bin/bash
-# System smoke test on an assembled tree (headless): org.wegc.systest checks network (ConnectivityManager from the host
+# System smoke test on an assembled tree (headless): io.github.jimbambuli.ahl.systest checks network (ConnectivityManager from the host
 # network, DNS, HTTPS with the AOSP CA store, NsdManager discovery and registration), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2), ToneGenerator 425 Hz, audio effects (an Equalizer measured by a Visualizer, an echo canceller on 330 Hz),
 # AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
 # Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
 # Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
 # usage: sys.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{broker.log,app.log,summary.txt,out.raw}
-#   WEGC_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
+#   AHL_BOX: command for box.sh (default bash TREE/broker/box.sh; flatpak/fprun.sh: inside the Flatpak)
 #   SYS_NM=host: the host's real NetworkManager (read only) instead of the fake, no change checks
 #   SYS_SOUND=pulseaudio: a private PulseAudio instead of PipeWire (machines without PipeWire)
 #   SYS_RECORD=denied: RECORD_AUDIO denied (AudioRecord must stay uninitialized)
 T=$1; O=$2
-export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
+export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
-export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
-export WEGC_RUN=$O/run WEGC_REG=$O/reg LANG=C.UTF-8
-B=$WEGC_B P=org.wegc.systest
-mkdir -p $WEGC_RUN $WEGC_REG/$P $WEGC_REG/org.wegc.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
-cp $B/systest.apk $WEGC_REG/$P/base.apk; cp $B/work.apk $WEGC_REG/org.wegc.work/base.apk
-printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "org.wegc.work 10131 android.permission.POST_NOTIFICATIONS=granted" > $WEGC_REG/packages.conf
+export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$(readlink -f $T/broker)
+export AHL_RUN=$O/run AHL_REG=$O/reg LANG=C.UTF-8
+B=$AHL_B P=io.github.jimbambuli.ahl.systest
+mkdir -p $AHL_RUN $AHL_REG/$P $AHL_REG/io.github.jimbambuli.ahl.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
+cp $B/systest.apk $AHL_REG/$P/base.apk; cp $B/work.apk $AHL_REG/io.github.jimbambuli.ahl.work/base.apk
+printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "io.github.jimbambuli.ahl.work 10131 android.permission.POST_NOTIFICATIONS=granted" > $AHL_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
-mkdir -p ${WEGC_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > ${WEGC_RUN%/*}/broker/system/appops-modes.txt
+mkdir -p ${AHL_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > ${AHL_RUN%/*}/broker/system/appops-modes.txt
 # before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not
 # inner.sh's; with the caller's XDG_RUNTIME_DIR the document portal would unmount the session's and mount its own there
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse
@@ -30,7 +30,7 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the m
 cat > $O/inner.sh <<IN
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
-  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-ahl.conf
 if [ "$SYS_SOUND" = pulseaudio ]; then   # machines without PipeWire: a private PulseAudio with the same modules
   pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=yes --enable-memfd=no -L "module-native-protocol-unix auth-anonymous=1" > $O/pulseaudio.log 2>&1 & PW1=\$!
 else pipewire > $O/pipewire.log 2>&1 & PW1=\$!; for i in \$(seq 100); do [ -S \$XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!; fi
@@ -46,36 +46,36 @@ block = b''.join(struct.pack('<h', int(8000 * math.sin(2 * math.pi * 330 * i / 4
 while True: f.write(block); f.flush(); time.sleep(0.1)
 " & MIC=\$!
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
-export WEGC_PULSE=$O/xdg/pulse/native
+export AHL_PULSE=$O/xdg/pulse/native
 if [ "$SYS_NM" != host ]; then
   python3 -I $B/nmfake.py $O/nm.ctl host > $O/nmfake.log 2>&1 & NM=\$!
   for i in \$(seq 50); do grep -q '^bus ' $O/nmfake.log && break; sleep 0.1; done
-  export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
+  export AHL_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
 fi
-${WEGC_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
-for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
-AL=${WEGC_RUN%/*}/log/$P.log
+${AHL_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
+for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+AL=${AHL_RUN%/*}/log/$P.log
 # a device plugged in and out while the app has an AudioDeviceCallback: a USB headset (as the server describes one)
 ( for i in \$(seq 600); do grep -q 'SYS audio devcb registered' \$AL 2>/dev/null && break; sleep 0.1; done
   m=\$(pactl load-module module-null-sink sink_name=plug rate=44100 channels=2 sink_properties="device.bus=usb device.form_factor=headset alsa.card=3 alsa.device=0 device.description=Plug")
   for i in \$(seq 100); do grep -q 'SYS audio devcb added' \$AL 2>/dev/null && [ \$(grep -c 'SYS audio devcb added' \$AL) -ge 2 ] && break; sleep 0.1; done
   pactl unload-module \$m ) > $O/plug.log 2>&1 &
-${WEGC_BOX:-bash $B/box.sh} am $P 1 headless 2> $O/am.log
+${AHL_BOX:-bash $B/box.sh} am $P 1 headless 2> $O/am.log
 for i in \$(seq 300); do grep -q 'SYS done' \$AL 2>/dev/null && grep -q 'SYS jobs job 7 finished' \$AL && break; sleep 0.1; done
 # AAudio (libaaudio of the broker component, as native code of an app would dlopen it): 550 Hz callback, 770 Hz write
 PULSE_SERVER=unix:$O/xdg/pulse/native $B/aaudio_test $B/libaaudio.so > $O/aaudio.txt 2>&1
 # OpenSL ES (libOpenSLES of the broker component): 990 Hz through a buffer queue player
 PULSE_SERVER=unix:$O/xdg/pulse/native SDL_AUDIODRIVER=pulseaudio $B/sles_test > $O/sles.txt 2>&1
 # WorkManager: a OneTimeWorkRequest (network, 2 s delay) runs through JobScheduler (SystemJobService)
-${WEGC_BOX:-bash $B/box.sh} am org.wegc.work 1 headless 2> $O/am-work.log
-for i in \$(seq 300); do grep -q 'WORK doWork' ${WEGC_RUN%/*}/log/org.wegc.work.log 2>/dev/null && grep -qE 'WORK foreground|FATAL' ${WEGC_RUN%/*}/log/org.wegc.work.log && break; sleep 0.1; done
+${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.work 1 headless 2> $O/am-work.log
+for i in \$(seq 300); do grep -q 'WORK doWork' ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log 2>/dev/null && grep -qE 'WORK foreground|FATAL' ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log && break; sleep 0.1; done
 # network changes through the fake NetworkManager: ethernet -> ethernet and wifi (metered) beside it -> wifi -> no network -> ethernet
 [ "$SYS_NM" != host ] && for s in both wifi-metered none ethernet; do echo \$s > $O/nm.ctl; sleep 1.5; done
 kill \$BP 2>/dev/null; wait \$BP 2>/dev/null ; sleep 1   # in a Flatpak the portal of this test bus ends the sub-sandboxes of the gone broker
 kill \$REC \$MIC \${NM:-} \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout 120 dbus-run-session -- bash $O/inner.sh
-cp ${WEGC_RUN%/*}/log/$P.log $O/app.log 2>/dev/null; cp ${WEGC_RUN%/*}/log/org.wegc.work.log $O/work.log 2>/dev/null
+cp ${AHL_RUN%/*}/log/$P.log $O/app.log 2>/dev/null; cp ${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.work.log $O/work.log 2>/dev/null
 python3 -I -c "
 import numpy as np, sys
 a = np.fromfile('$O/out.raw', dtype='<i2').astype(float)
@@ -99,8 +99,8 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && { [ "$SYS_NM" = host ] || grep -q 'SYS net listen onAvailable .* wifi=true .* all=2' $O/app.log && grep -q 'SYS net listen onLost .* all=1' $O/app.log; } \
   && grep -q 'SYS net dnsresolver raw rcode 0 answer true [1-9]' $O/app.log \
   && grep -q 'SYS net dnsresolver query rcode 0 [1-9][0-9]* addresses' $O/app.log \
-  && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _wegctest._tcp' $O/app.log \
-  && grep -q 'SYS nsd discovery stopped _wegctest._tcp' $O/app.log && grep -q 'SYS nsd unregistered wegc-systest' $O/app.log \
+  && grep -q 'SYS nsd manager true' $O/app.log && grep -q 'SYS nsd discovery started _ahltest._tcp' $O/app.log \
+  && grep -q 'SYS nsd discovery stopped _ahltest._tcp' $O/app.log && grep -q 'SYS nsd unregistered ahl-systest' $O/app.log \
   && grep -q "SYS audio devices out \\[2 sink '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\] in \\[15 source '[^']*' addr '' ch \\[1\\] rates \\[48000\\] enc [^]]*\\]\\]$" $O/app.log \
   && grep -q "SYS audio devices for media \\[2 sink '[^']*' addr '' ch \\[1\\]" $O/app.log \
   && grep -q "SYS audio devcb added \\[22 sink 'Plug' addr 'card=3;device=0' ch \\[2\\] rates \\[44100\\]" $O/app.log \
@@ -117,13 +117,13 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'OUT .*440Hz.*660Hz.*880Hz.*1320Hz.*4[23]0Hz.*550Hz.*770Hz.*990Hz' $O/out.txt \
   && grep -q 'AAUDIO write frames 48000' $O/aaudio.txt \
   && grep -q 'SLES played buffers 10' $O/sles.txt \
-  && grep -q "SYS keystore aes-gcm iv 12 ct 30 decrypted 'weg c keystore' tamper-detected true provider AndroidKeyStoreBCWorkaround" $O/app.log \
+  && grep -q "SYS keystore aes-gcm iv 12 ct 28 decrypted 'ahl keystore' tamper-detected true provider AndroidKeyStoreBCWorkaround" $O/app.log \
   && grep -q 'SYS keystore hmac 32' $O/app.log && grep -q 'SYS keystore ec sign [0-9]* verify true' $O/app.log \
   && grep -q "SYS keystore rsa decrypted 'z'" $O/app.log && grep -q 'SYS keystore keyinfo size 256 securityLevel 0 ' $O/app.log \
   && grep -q 'SYS keystore attestation refused true done' $O/app.log \
-  && grep -q "SYS localsocket got 'weg c local' fds 1 uid ok true eof -1" $O/app.log \
+  && grep -q "SYS localsocket got 'ahl local' fds 1 uid ok true eof -1" $O/app.log \
   && grep -q 'SYS idle ignoring false mode false list 0 SecurityException SecurityException SecurityException SecurityException' $O/app.log \
-  && grep -q 'SYS links allowed true {systest.example.org=0} org.wegc.systest other not found' $O/app.log \
+  && grep -q 'SYS links allowed true {systest.example.org=0} io.github.jimbambuli.ahl.systest other not found' $O/app.log \
   && grep -q 'SYS jobs job 7 started' $O/app.log \
   && grep -q 'SYS jobs alarm fired count 1' $O/app.log \
   && grep -q 'WORK doWork run 0 network [0-9]' $O/work.log && grep -q 'WORK notify ok' $O/work.log && grep -q 'WORK foreground ok' $O/work.log

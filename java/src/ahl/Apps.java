@@ -100,7 +100,7 @@ final class Apps {
             ActivityThread.class.getMethod("handleLaunchActivity", acr, pa.getClass(), int.class, Intent.class).invoke(at, r, pa, 0, null);
             ActivityThread.class.getMethod("handleStartActivity", acr, pa.getClass(), sti).invoke(at, r, pa, null);
             ActivityThread.class.getMethod("handleResumeActivity", acr, boolean.class, boolean.class, boolean.class, String.class)
-                    .invoke(at, r, true, true, false, "wegc-launch");
+                    .invoke(at, r, true, true, false, "ahl-launch");
             A3.log(String.format("APP launched %s in %.1f ms", cn.getClassName(), (System.nanoTime() - t0) / 1e6));
         } catch (ReflectiveOperationException e) {
             Throwable c = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
@@ -123,7 +123,7 @@ final class Apps {
             try {
                 Class<?> acr = r.getClass();
                 ActivityThread.class.getMethod("handleDestroyActivity", acr, boolean.class, boolean.class, String.class)
-                        .invoke(at, r, true, false, "wegc-finish");
+                        .invoke(at, r, true, false, "ahl-finish");
                 A3.log("APP destroyed " + token);
             } catch (ReflectiveOperationException e) {
                 Throwable c = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;

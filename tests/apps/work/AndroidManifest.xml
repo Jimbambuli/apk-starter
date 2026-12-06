@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App manifest of org.wegc.work. Everything below the marker "merged by hand" is copied from the AndroidManifest.xml of the AARs
+<!-- App manifest of io.github.jimbambuli.ahl.work. Everything below the marker "merged by hand" is copied from the AndroidManifest.xml of the AARs
      (work-runtime 2.11.0-beta01, startup-runtime, profileinstaller, room-runtime, core); ${applicationId} is replaced by mkwork.sh. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.wegc.work"
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.work"
     android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Smoke test "native": a native app (org.wegc.nattest, NativeActivity with the NDK's android_native_app_glue) on an assembled tree:
+# Smoke test "native": a native app (io.github.jimbambuli.ahl.nattest, NativeActivity with the NDK's android_native_app_glue) on an assembled tree:
 #   x86_64, arm64   life cycle, window (EGL on the window's own surface), input queue (pointer, keyboard), choreographer, resize, end
 #   idle            no vsync and no CPU time while nobody waits; hidden (minimised): nearly the same, frames again afterwards; a hidden window can be closed
 # usage: native.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; PARTS=${*:-x86_64 arm64 idle}
-B=$(readlink -f $T/broker); X=$(dirname $(readlink -f $0)); P=org.wegc.nattest
-export WEGC_HWUI_RENDERER=skiagl; : > $O/summary.txt
+B=$(readlink -f $T/broker); X=$(dirname $(readlink -f $0)); P=io.github.jimbambuli.ahl.nattest
+export AHL_HWUI_RENDERER=skiagl; : > $O/summary.txt
 chk() { if grep -aqE "NAT $2" $O/$N/app.log; then echo "ok   $N: $1"; else echo "FAIL $N: $1   ($2)"; fi >> $O/summary.txt; }
 ok() { if [ "$1" = 1 ]; then echo "ok   $N: $2"; else echo "FAIL $N: $2"; fi >> $O/summary.txt; }
 run() { local p=$1; shift; timeout 150 bash $X/gui.sh $T $O/$N $B/nattest.apk $P 10151 "$p" "$@" > $O/$N.txt 2>&1; }
@@ -35,7 +35,7 @@ for N in $PARTS; do case $N in
       "minimize:1" wait:1 "close:=>NAT destroyed"
     grep -aE '^(FAIL|PASS) *(quiet|type|minimize|close|waitlog)' $O/$N.txt | sed "s/^PASS/ok   $N:/; s/^FAIL/FAIL $N:/" >> $O/summary.txt
     # a window hwui draws in: the compositor's frame callback of the hidden one stays out, a vsync a second
-    WEGC_AM_URL=draw timeout 100 bash $X/gui.sh $T $O/draw $B/ndktest.apk org.wegc.ndktest 10150 "" "waitlog:NDKT drawn 120" \
+    AHL_AM_URL=draw timeout 100 bash $X/gui.sh $T $O/draw $B/ndktest.apk io.github.jimbambuli.ahl.ndktest 10150 "" "waitlog:NDKT drawn 120" \
       "minimize:1" wait:2 "quiet:5,150,20" "minimize:0" "tapxy:50,50=>NDKT drawn" > $O/draw.txt 2>&1
     grep -aE '^(FAIL|PASS)' $O/draw.txt | sed "s/^PASS/ok   $N: drawing view:/; s/^FAIL/FAIL $N: drawing view:/" >> $O/summary.txt;;
   *) echo "part? $N"; exit 2;;

@@ -54,7 +54,7 @@ final class Zygote {
         D.init(false);
         D.appPreload();
         nNullStdin();
-        boolean debug = pkg.equals(System.getenv("WEGC_JDWP"));
+        boolean debug = pkg.equals(System.getenv("AHL_JDWP"));
         nNotDumpable();   // its fds (the app's broker socket, the control connection) are not its children's
         Class<?> hooks = Class.forName("dalvik.system.ZygoteHooks");
         java.lang.reflect.Method preFork = hooks.getMethod("preFork"), postForkCommon = hooks.getMethod("postForkCommon"),
@@ -91,7 +91,7 @@ final class Zygote {
                 // as Zygote.forkAndSpecialize: the runtime's post-fork part; "arm64": the native bridge is initialised for
                 // apps' bionic code (nbshim; on Android the zygote passes the app's ABI when it needs the bridge)
                 // debug: Zygote.DEBUG_ENABLE_JDWP | DEBUG_JAVA_DEBUGGABLE
-                postForkChild.invoke(null, debug && !isolated ? 1 | 1 << 8 : 0, false, false, System.getenv("WEGC_BIO") != null ? "arm64" : null);
+                postForkChild.invoke(null, debug && !isolated ? 1 | 1 << 8 : 0, false, false, System.getenv("AHL_BIO") != null ? "arm64" : null);
                 postForkCommon.invoke(null);   // in parent and child, as Zygote.forkAndSpecialize: the daemons start again
                 D.log("zygote: process seq " + w[1] + " pid " + android.os.Process.myPid() + " uid " + android.os.Process.myUid()
                         + (isolated ? " (isolated, code " + w[4] + ")" : "") + " forked, set up in " + D.ms(tc) + " ms (runtime "
@@ -140,11 +140,11 @@ final class Zygote {
         ((android.app.ZygotePreload) Class.forName(preload, true, cl).getConstructor().newInstance()).doPreload(ai);
     }
 
-    /** In a child forked for the debugged package (WEGC_JDWP=PACKAGE): its first process waits here for a Java debugger
-     *  (jdb -attach 127.0.0.1:WEGC_JDWP_PORT, default 8700), as after "am set-debug-app -w"; the port is then taken. */
+    /** In a child forked for the debugged package (AHL_JDWP=PACKAGE): its first process waits here for a Java debugger
+     *  (jdb -attach 127.0.0.1:AHL_JDWP_PORT, default 8700), as after "am set-debug-app -w"; the port is then taken. */
     static void attachDebugger() {
-        if (seal || !appPkg.equals(System.getenv("WEGC_JDWP"))) return;
-        String port = System.getenv("WEGC_JDWP_PORT");
+        if (seal || !appPkg.equals(System.getenv("AHL_JDWP"))) return;
+        String port = System.getenv("AHL_JDWP_PORT");
         try { android.os.Debug.attachJvmtiAgent("libjdwp.so", "transport=dt_socket,server=y,suspend=n,address=127.0.0.1:" + (port == null ? "8700" : port), null); }
         catch (java.io.IOException e) { D.log("app: no debugger: " + e); return; }
         android.os.Debug.waitForDebugger();
@@ -165,7 +165,7 @@ final class Zygote {
     }
     static final Map<Integer, Z> BY_UID = new ConcurrentHashMap<>();
 
-    static String dir(int uid) { return System.getenv("WEGC_RUN") + "/zyg/" + uid; }
+    static String dir(int uid) { return System.getenv("AHL_RUN") + "/zyg/" + uid; }
 
     /** The zygote of the package, started on the first process of the app (on Am.LAUNCHER; ready: z.cmd). */
     static Z of(Pm.Pkg pkg) throws java.io.IOException {
@@ -201,11 +201,11 @@ final class Zygote {
         return pkg.granted.contains(android.Manifest.permission.QUERY_ALL_PACKAGES) || Instrument.OF_OTHERS.contains(pkg.name);
     }
 
-    /** Flatpak: the package dirs an app that sees every package reads (WEGC_RUN/view/APP, box-flatpak.sh) are hard links
+    /** Flatpak: the package dirs an app that sees every package reads (AHL_RUN/view/APP, box-flatpak.sh) are hard links
      *  made when its zygote starts; a package installed, updated or removed later is linked in or out here, as every app
      *  reads the current /data/app on Android (the starter app: the label and icon of an app it just installed). */
     static void viewUpdate(String name) {
-        File[] views = new File(System.getenv("WEGC_RUN"), "view").listFiles();
+        File[] views = new File(System.getenv("AHL_RUN"), "view").listFiles();
         if (!FP || views == null) return;
         File reg = new File(Broker.pm.reg, name), lib = new File("/data/app-lib/" + name);
         for (File v : views) {
@@ -232,12 +232,12 @@ final class Zygote {
 
     private static String wlDir(int uid) {
         Pm.Pkg k = FP ? Broker.pm.forUid(uid) : null;
-        return FP ? System.getenv("WEGC_APPS") + "/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/wegc-wl-" + uid;
+        return FP ? System.getenv("AHL_APPS") + "/" + (k != null ? k.name : String.valueOf(uid)) + "/wl" : System.getenv("XDG_RUNTIME_DIR") + "/ahl-wl-" + uid;
     }
-    /** An app's log (broker/layout.sh: WEGC_LOG), kept under 4 MB as logcat keeps its buffers: when a process starts,
+    /** An app's log (broker/layout.sh: AHL_LOG), kept under 4 MB as logcat keeps its buffers: when a process starts,
      *  a larger one becomes NAME.log.1 and that one NAME.log.2. */
     static File log(String name) {
-        File f = new File(System.getenv("WEGC_LOG"), name + ".log");
+        File f = new File(System.getenv("AHL_LOG"), name + ".log");
         if (f.length() > 4L << 20) { new File(f + ".1").renameTo(new File(f + ".2")); f.renameTo(new File(f + ".1")); }
         return f;
     }
@@ -245,32 +245,32 @@ final class Zygote {
         String d = dir(pkg.uid);
         new File(d + "/iso").mkdirs();
         int l = nListen(d + "/cmd.sock");
-        ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("WEGC_B") + "/box.sh", "zygote", pkg.name, String.valueOf(pkg.uid));
+        ProcessBuilder pb = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "zygote", pkg.name, String.valueOf(pkg.uid));
         pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log(pkg.name)));
         // the app's processes reach the compositor through the broker's proxies (WlFocus), here a directory of them
         if (System.getenv("XDG_RUNTIME_DIR") != null && System.getenv("WAYLAND_DISPLAY") != null) {
             new File(wlDir(pkg.uid)).mkdirs();
-            pb.environment().put(FP ? "WEGC_WL" : "WAYLAND_DISPLAY", FP ? wlDir(pkg.uid) : "wegc-wl-" + pkg.uid);
+            pb.environment().put(FP ? "AHL_WL" : "WAYLAND_DISPLAY", FP ? wlDir(pkg.uid) : "ahl-wl-" + pkg.uid);
         }
         // an app that sees every package (QUERY_ALL_PACKAGES: launchers, installers) reads their APKs (labels, icons), as
-        // every app may read /data/app on Android; others only see their own (box.sh WEGC_ALL_APKS)
-        if (seesAll(pkg)) pb.environment().put("WEGC_ALL_APKS", "1");
-        else pb.environment().remove("WEGC_ALL_APKS");
+        // every app may read /data/app on Android; others only see their own (box.sh AHL_ALL_APKS)
+        if (seesAll(pkg)) pb.environment().put("AHL_ALL_APKS", "1");
+        else pb.environment().remove("AHL_ALL_APKS");
         // the whole shared storage only for apps that have it on Android without FUSE's checks (WRITE_MEDIA_STORAGE:
         // MediaProvider, ExternalStorageProvider; MANAGE_EXTERNAL_STORAGE: "all files access", its app op allowed (the
         // shell may: appops set); every other one sees its
         // own directories (box.sh storage_view), the rest through MediaStore and the file picker
         if (pkg.granted.contains(android.Manifest.permission.WRITE_MEDIA_STORAGE) || pkg.granted.contains(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE)
                 || pkg.p.requestedPermissions.contains(android.Manifest.permission.MANAGE_EXTERNAL_STORAGE) && Broker.appOps != null && Broker.appOps.checkOperationRaw(android.app.AppOpsManager.OP_MANAGE_EXTERNAL_STORAGE, pkg.uid, pkg.name, null) == android.app.AppOpsManager.MODE_ALLOWED) {
-            pb.environment().put("WEGC_STORAGE", "full");
+            pb.environment().put("AHL_STORAGE", "full");
             D.log("broker: " + pkg.name + " sees the whole shared storage");
         } else if ((pkg.p.applicationInfo.targetSdkVersion < 29 || pkg.p.applicationInfo.targetSdkVersion == 29 && pkg.p.applicationInfo.hasRequestedLegacyExternalStorage())
                 && pkg.granted.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE)) {
             // legacy storage (OP_LEGACY_STORAGE: target SDK 28 or lower, or 29 with requestLegacyExternalStorage): all of it, to
             // write only with WRITE_EXTERNAL_STORAGE
-            pb.environment().put("WEGC_STORAGE", pkg.granted.contains(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ? "full" : "read");
-            D.log("broker: " + pkg.name + " has legacy storage (" + pb.environment().get("WEGC_STORAGE") + ")");
-        } else pb.environment().remove("WEGC_STORAGE");
+            pb.environment().put("AHL_STORAGE", pkg.granted.contains(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ? "full" : "read");
+            D.log("broker: " + pkg.name + " has legacy storage (" + pb.environment().get("AHL_STORAGE") + ")");
+        } else pb.environment().remove("AHL_STORAGE");
         // media files by path, read only, as FUSE gives them to holders of READ_MEDIA_* (and of READ_EXTERNAL_STORAGE up
         // to target SDK 32): their folders (box.sh storage_view); decided at the zygote's start
         boolean legacy = pkg.granted.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE) && pkg.p.applicationInfo.targetSdkVersion <= 32;
@@ -278,20 +278,20 @@ final class Zygote {
         if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_IMAGES)) media.append("images ");
         if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_VIDEO)) media.append("video ");
         if (legacy || pkg.granted.contains(android.Manifest.permission.READ_MEDIA_AUDIO)) media.append("audio ");
-        if (media.length() > 0) pb.environment().put("WEGC_MEDIA", media.toString().trim()); else pb.environment().remove("WEGC_MEDIA");
+        if (media.length() > 0) pb.environment().put("AHL_MEDIA", media.toString().trim()); else pb.environment().remove("AHL_MEDIA");
         // the Android version it sees (AppConfig)
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
-        if (sdk != null) pb.environment().put("WEGC_SDK", sdk); else pb.environment().remove("WEGC_SDK");
-        pb.environment().put("WEGC_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
+        if (sdk != null) pb.environment().put("AHL_SDK", sdk); else pb.environment().remove("AHL_SDK");
+        pb.environment().put("AHL_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
-        if (abi != null) pb.environment().put("WEGC_APP_ABI", abi); else pb.environment().remove("WEGC_APP_ABI");
+        if (abi != null) pb.environment().put("AHL_APP_ABI", abi); else pb.environment().remove("AHL_APP_ABI");
         // sound through its own socket (Pulse)
         String pulse = Pulse.start(pkg.uid, z.pulse);
-        if (pulse != null) pb.environment().put("WEGC_APP_PULSE", pulse); else pb.environment().remove("WEGC_APP_PULSE");
+        if (pulse != null) pb.environment().put("AHL_APP_PULSE", pulse); else pb.environment().remove("AHL_APP_PULSE");
         // network only with INTERNET (as the inet group on Android)
-        if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("WEGC_APP_NET", "1");
-        else pb.environment().remove("WEGC_APP_NET");
+        if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("AHL_APP_NET", "1");
+        else pb.environment().remove("AHL_APP_NET");
         long t0 = System.nanoTime();
         z.process = pb.start();   // on Am.LAUNCHER (fork): the parent-death signal of its sandbox refers to that thread
         Am.OF_PACKAGE.computeIfAbsent(pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(z.process);
@@ -303,7 +303,7 @@ final class Zygote {
             BY_UID.remove(z.uid, z);
             if (BY_UID.containsKey(z.uid)) return;
             Broker.stopUid(z.uid);
-            for (String f : new String[] {dir(z.uid) + "/iso", dir(z.uid), System.getenv("WEGC_RUN") + "/pulse/" + z.uid,
+            for (String f : new String[] {dir(z.uid) + "/iso", dir(z.uid), System.getenv("AHL_RUN") + "/pulse/" + z.uid,
                     wlDir(z.uid)}) new File(f).delete();
         }
         Life.changed();
@@ -392,7 +392,7 @@ final class Zygote {
             sockFd = nOpenPath(sock);
         } else {
             String n = WlFocus.start(s.uid, s.seq, wl, wlDir(z.uid));
-            if (n != null) wd = (FP ? wlDir(z.uid) : "wegc-wl-" + z.uid) + "/" + n;
+            if (n != null) wd = (FP ? wlDir(z.uid) : "ahl-wl-" + z.uid) + "/" + n;
         }
         Integer pid = null;
         try (android.os.ParcelFileDescriptor log = android.os.ParcelFileDescriptor.open(log(logName),

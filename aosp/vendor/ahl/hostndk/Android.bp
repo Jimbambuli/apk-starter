@@ -1,0 +1,114 @@
+// What the host libandroid_runtime (frameworks/base core/jni) has besides AOSP's own sources: the NDK's libandroid, libjnigraphics and
+// stand-ins for device services. The sources of AOSP's files are filegroups in their projects (frameworks-base-0008).
+
+// Built into libandroid_runtime: the power HAL's part of libandroid (ndk_host.cpp) and what android.os.Debug/Process ask of
+// device libraries (device_services_host.cpp)
+filegroup {
+    name: "ahl_hostndk_srcs",
+    srcs: [
+        "device_services_host.cpp",
+        "ndk_host.cpp",
+    ],
+}
+
+// sys/pidfd.h: not in the host's glibc headers (bionic has it)
+cc_library_headers {
+    name: "libahl_hostndk_headers",
+    host_supported: true,
+    export_include_dirs: ["include"],
+}
+
+// hwui: no statsd
+cc_library_headers {
+    name: "libahl_hwui_headers",
+    host_supported: true,
+    export_include_dirs: ["hwui"],
+}
+
+// The parts of libandroid that need more headers: input events, OBB files, permissions, sensors (libsensor), shared memory,
+// system fonts, thermal service, tracing
+cc_library_host_static {
+    name: "libandroid_ndk_host",
+    defaults: ["libandroid_defaults"],
+    srcs: [":libandroid_ndk_host_lib_srcs"],
+    cflags: [
+        "-DAHL_ANDROID_PATHS", // AHL: surface_control.cpp without the configstore HAL
+        "-D__INTRODUCED_IN(x)=",
+        "-Wno-unused-parameter",
+    ],
+    header_libs: [
+        "jni_headers",
+        "libandroid_headers_private",
+        "libbinder_headers",
+        "libnativewindow_headers",
+        "libhwui_internal_headers",
+        "native_headers",
+    ],
+    include_dirs: [
+        "frameworks/base/core/jni",
+        "frameworks/base/core/jni/include",
+        "frameworks/base/libs/hwui",
+        "frameworks/base/native/android/include_platform",
+        "frameworks/native/libs/nativedisplay/include-private",
+    ],
+    static_libs: [
+        "libactivitymanager_aidl",
+        "libandroidfw",
+        "libbase",
+        "libbinder",
+        "libcutils",
+        "libgui_host",
+        "libharfbuzz_ng",
+        "libhwui",
+        "libinput",
+        "liblog",
+        "libminikin",
+        "libsensor_host",
+        "libthermalservice_aidl_host",
+        "libutils",
+        "libxml2",
+    ],
+    shared_libs: ["libnativehelper"],
+    stl: "libc++_static",
+}
+
+// thermal.cpp's side of the thermal service (libpowermanager on a device)
+cc_library_host_static {
+    name: "libthermalservice_aidl_host",
+    srcs: [
+        ":libandroid_thermal_aidl",
+        ":libpowermanager_thermal_srcs",
+    ],
+    aidl: {
+        include_dirs: ["frameworks/base/core/java"],
+        export_aidl_headers: true,
+    },
+    header_libs: ["libpowermanager_headers_host"],
+    export_header_lib_headers: ["libpowermanager_headers_host"],
+    static_libs: [
+        "libbinder",
+        "libutils",
+    ],
+    stl: "libc++_static",
+}
+
+// libjnigraphics in the host libandroid_runtime
+cc_library_host_static {
+    name: "libjnigraphics_host",
+    srcs: [":libjnigraphics_host_srcs"],
+    include_dirs: ["frameworks/base/native/graphics/jni"],
+    cflags: ["-D__INTRODUCED_IN(x)=", "-DAHL_ANDROID_PATHS"],
+    header_libs: [
+        "android_graphics_apex_headers",
+        "jni_headers",
+        "libhwui_internal_headers",
+        "libnativewindow_headers",
+        "native_headers",
+    ],
+    static_libs: [
+        "libarect",
+        "libhwui",
+        "liblog",
+    ],
+    stl: "libc++_static",
+}

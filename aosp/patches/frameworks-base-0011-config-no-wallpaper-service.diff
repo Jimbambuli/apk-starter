@@ -6,7 +6,7 @@ diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
 
      <!-- True if WallpaperService is enabled -->
 -    <bool name="config_enableWallpaperService">true</bool>
-+    <!-- Weg C: the desktop owns the wallpaper; there is no wallpaper service, apps get DisabledWallpaperManager as on
++    <!-- AHL: the desktop owns the wallpaper; there is no wallpaper service, apps get DisabledWallpaperManager as on
 +         devices without one -->
 +    <bool name="config_enableWallpaperService">false</bool>
 

@@ -1,5 +1,5 @@
-# Classes of the boot image (with Android's method profiles: components/aosp.sh): what both test apps org.wegc.hello and
-# org.wegc.web load from the boot class path (-verbose:class, no image). More would cost every app memory (relocated image), fewer time.
+# Classes of the boot image (with Android's method profiles: components/aosp.sh): what both test apps io.github.jimbambuli.ahl.hello and
+# io.github.jimbambuli.ahl.web load from the boot class path (-verbose:class, no image). More would cost every app memory (relocated image), fewer time.
 Landroid/accessibilityservice/AccessibilityService$ScreenshotResult;
 Landroid/accessibilityservice/AccessibilityService$TakeScreenshotCallback;
 Landroid/accessibilityservice/AccessibilityServiceInfo;

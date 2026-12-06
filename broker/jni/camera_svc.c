@@ -1,5 +1,5 @@
 /*
- * CameraService's native side (libwegc_camsvc.so): the broker, and app processes once they use a camera.
+ * CameraService's native side (libahl_camsvc.so): the broker, and app processes once they use a camera.
  *  1. CameraMetadataNative natives on AOSP's libcamera_metadata (system/media/camera, compiled in): the host
  *     libandroid_runtime has no camera2 JNI. Parcel layout as CameraMetadata::writeToParcel (size, blob, offset), the
  *     blob in place (Parcel.writeByteArray) instead of Parcel::writeBlob's ashmem.
@@ -336,7 +336,7 @@ static jlong pwOpen(JNIEnv *e, jclass k, jint fd, jobject watcher) {
     pw_init(NULL, NULL);
     struct cam *c = calloc(1, sizeof *c);
     c->factory = SPA_ID_INVALID;
-    c->loop = pw_thread_loop_new("wegc-camera", NULL);
+    c->loop = pw_thread_loop_new("ahl-camera", NULL);
     c->ctx = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0);
     pw_thread_loop_lock(c->loop);
     pw_thread_loop_start(c->loop);
@@ -419,13 +419,13 @@ static jint pwRemote(JNIEnv *e, jclass k, jlong h, jint node) {
     struct cam *m = (struct cam *)(intptr_t)h;
     struct cam c = {0};
     if (!m) return -1;
-    c.loop = pw_thread_loop_new("wegc-camera-remote", NULL);
+    c.loop = pw_thread_loop_new("ahl-camera-remote", NULL);
     c.ctx = pw_context_new(pw_thread_loop_get_loop(c.loop), NULL, 0);
     pw_thread_loop_lock(c.loop);
     pw_thread_loop_start(c.loop);
     int fd = -1, seen = -1, tries = 0;
     uint32_t cid = SPA_ID_INVALID;
-    c.core = pw_context_connect(c.ctx, pw_properties_new(PW_KEY_APP_NAME, "wegc camera remote", NULL), 0);
+    c.core = pw_context_connect(c.ctx, pw_properties_new(PW_KEY_APP_NAME, "ahl camera remote", NULL), 0);
     if (c.core) {
         pw_core_add_listener(c.core, &c.core_l, &core_events, &c);
         roundtrip(&c);

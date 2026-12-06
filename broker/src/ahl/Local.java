@@ -49,7 +49,7 @@ final class Local {
     static final StandIn WINDOW = new StandIn("window");
 
     /**
-     * App process with the window layer (ahl.AppUi in wegc.dex, set by D): its local services (window, display,
+     * App process with the window layer (ahl.AppUi in ahl.dex, set by D): its local services (window, display,
      * input, IME, clipboard). Null: headless (display/window stand-ins above).
      */
     static java.lang.reflect.Method uiLocal;

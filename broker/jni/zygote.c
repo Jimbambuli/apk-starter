@@ -1,4 +1,4 @@
-// ahl.Zygote natives (part of libwegc_app): the zygote of one app and the broker's side of its control socket.
+// ahl.Zygote natives (part of libahl_app): the zygote of one app and the broker's side of its control socket.
 //
 // Each app has its own zygote (box.sh zygote: the app's sandbox, ART and the framework started and initialised once; natively
 // bwrap, in a Flatpak a portal sub-sandbox), from which every process of that app is forked, as Android's app zygote /
@@ -6,7 +6,7 @@
 // renderers) with their own uid. Neither needs a privilege or a namespace of its own: plain fork, the pids as the kernel
 // gives them (the broker learns a pid before the process runs, so pids stay unique among the apps as on Android).
 // What a process may reach of the broker hangs on one descriptor, fd 5 (an O_PATH descriptor of the socket of its uid;
-// /run/wegc/broker.sock is a link to /proc/self/fd/5): an isolated process gets its own in the fork, before it runs.
+// /run/ahl/broker.sock is a link to /proc/self/fd/5): an isolated process gets its own in the fork, before it runs.
 // The zygote also holds the control socket (fd 6), closed in every child. No process of the app is dumpable (as Zygote
 // does for apps that are not debuggable), so none reads the fds, memory or environment of another (nor the zygote's).
 // An isolated process shares the namespaces of its app's sandbox; seal.h is what confines it inside.
@@ -36,8 +36,8 @@
 
 #include "seal.h"
 
-void wegc_log_redirect(int32_t fd);   // app_jni.c: liblog's copy of stderr onto fd
-int32_t wegc_log_fd(void);           // app_jni.c: that copy (-1: none)
+void ahl_log_redirect(int32_t fd);   // app_jni.c: liblog's copy of stderr onto fd
+int32_t ahl_log_fd(void);           // app_jni.c: that copy (-1: none)
 
 static void die(const char* what) { fprintf(stderr, "zygote child: %s: %s\n", what, strerror(errno)); _exit(127); }
 
@@ -185,8 +185,8 @@ static int32_t task_count(void) {
 JNIEXPORT jstring JNICALL Java_ahl_Zygote_nCheckFds(JNIEnv* env, jclass c, jintArray allowed) {
     jint n = (*env)->GetArrayLength(env, allowed);
     jint* al = (*env)->GetIntArrayElements(env, allowed, NULL);
-    const char* ro[] = {"/system/", "/usr/", "/etc/", "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", getenv("WEGC_A"),
-                        getenv("WEGC_B"), getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_BIO"), getenv("WEGC_DGT"), "/data/app/"};
+    const char* ro[] = {"/system/", "/usr/", "/etc/", "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", getenv("AHL_A"),
+                        getenv("AHL_B"), getenv("AHL_S"), getenv("AHL_N"), getenv("AHL_BIO"), getenv("AHL_DGT"), "/data/app/"};
     char bad[700] = {0};
     int32_t tasks = task_count();
     if (tasks != 1) snprintf(bad, sizeof bad, "%d threads", tasks);
@@ -195,7 +195,7 @@ JNIEXPORT jstring JNICALL Java_ahl_Zygote_nCheckFds(JNIEnv* env, jclass c, jintA
     int32_t self = d ? dirfd(d) : -1;
     while (bad[0] == 0 && d != NULL && (e = readdir(d)) != NULL) {
         if (e->d_name[0] == '.') continue;
-        int32_t fd = atoi(e->d_name), ok = fd == self || fd <= 2 || fd == wegc_log_fd();   // stdio, liblog's copy: replaced in the child
+        int32_t fd = atoi(e->d_name), ok = fd == self || fd <= 2 || fd == ahl_log_fd();   // stdio, liblog's copy: replaced in the child
         for (jint i = 0; i < n && !ok; i++) ok = al[i] == fd;
         if (ok) continue;
         char l[512] = {0}, p[64];
@@ -226,7 +226,7 @@ JNIEXPORT jstring JNICALL Java_ahl_Zygote_nCheckFds(JNIEnv* env, jclass c, jintA
 // In a new child: stdout/stderr (and liblog's copy of stderr) onto the log the broker sent; the native bridge
 // prepared for the app's code (as SpecializeCommon: PreInitializeNativeBridge before ZygoteHooks.postForkChild).
 JNIEXPORT void JNICALL Java_ahl_Zygote_nChild(JNIEnv* env, jclass c, jint logFd, jstring wayland) {
-    if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); wegc_log_redirect(logFd); close(logFd); }
+    if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); ahl_log_redirect(logFd); close(logFd); }
     if (wayland != NULL) {
         const char* w = (*env)->GetStringUTFChars(env, wayland, NULL);
         // libwayland-client takes no socket path of sun_path's length (108) or more (a Flatpak's data folder in a long home):
@@ -238,7 +238,7 @@ JNIEXPORT void JNICALL Java_ahl_Zygote_nChild(JNIEnv* env, jclass c, jint logFd,
         else setenv("WAYLAND_DISPLAY", w, 1);
         (*env)->ReleaseStringUTFChars(env, wayland, w);
     }
-    if (getenv("WEGC_BIO") == NULL) return;
+    if (getenv("AHL_BIO") == NULL) return;
     void* nb = dlopen("libnativebridge.so", RTLD_NOW | RTLD_NOLOAD);   // libart's (loaded locally by libnativehelper)
     bool (*pre)(const char*, const char*) = nb ? (bool (*)(const char*, const char*))dlsym(nb, "PreInitializeNativeBridge") : NULL;
     if (pre == NULL || !pre(".", "arm64")) fprintf(stderr, "zygote child: native bridge not pre-initialised\n");
@@ -278,17 +278,17 @@ JNIEXPORT jint JNICALL Java_ahl_Zygote_nFork(JNIEnv* env, jclass c, jint wait, j
     if (sockFd < 0) return 0;
     if (dup2(sockFd, 5) != 5) die("socket");
     close(sockFd);
-    void (*set)(uint32_t) = (void (*)(uint32_t))dlsym(RTLD_DEFAULT, "wegc_set_uid");   // libwegcuid.so
-    if (set == NULL) die("wegc_set_uid");
+    void (*set)(uint32_t) = (void (*)(uint32_t))dlsym(RTLD_DEFAULT, "ahl_set_uid");   // libahluid.so
+    if (set == NULL) die("ahl_set_uid");
     set((uint32_t)isoUid);
-    unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("WEGC_OUT");
+    unsetenv("WAYLAND_DISPLAY"); unsetenv("XDG_RUNTIME_DIR"); unsetenv("PULSE_SERVER"); unsetenv("AHL_OUT");
     const char* cp = (*env)->GetStringUTFChars(env, codePkg, NULL);
     char apk[300], lib[300];
     snprintf(apk, sizeof apk, "/data/app/%s", cp); snprintf(lib, sizeof lib, "/data/app-lib/%s", cp);
     (*env)->ReleaseStringUTFChars(env, codePkg, cp);
     // /data/resource-cache: the idmaps and fabricated overlays every app's resources load (on a device readable for all apps)
-    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", "/data/resource-cache", apk, lib, getenv("WEGC_A"), getenv("WEGC_B"),
-                        getenv("WEGC_S"), getenv("WEGC_N"), getenv("WEGC_J"), getenv("WEGC_BIO"), getenv("WEGC_DGT")};
+    const char* ro[] = {"/usr", "/etc", "/app", "/system", "/apex", "/proc", "/sys/devices/system/cpu", "/data/resource-cache", apk, lib, getenv("AHL_A"), getenv("AHL_B"),
+                        getenv("AHL_S"), getenv("AHL_N"), getenv("AHL_J"), getenv("AHL_BIO"), getenv("AHL_DGT")};
     if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], NULL) != 0) die("landlock");
     return 0;
 }

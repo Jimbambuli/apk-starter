@@ -1,4 +1,4 @@
-/* Vulkan test of org.wegc.hello (Vk activity): Android WSI on the SurfaceView's window (VK_KHR_android_surface), 30
+/* Vulkan test of io.github.jimbambuli.ahl.hello (Vk activity): Android WSI on the SurfaceView's window (VK_KHR_android_surface), 30
  * frames cleared to changing colours and presented; returns "vulkan DEVICE WxH N frames" or what failed. */
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include <android/native_window_jni.h>
@@ -8,7 +8,7 @@
 
 #define CK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) { snprintf(out, sizeof out, "vulkan failed: %s = %d", #x, r_); goto done; } } while (0)
 
-JNIEXPORT jstring JNICALL Java_org_wegc_hello_Native_vulkan(JNIEnv *env, jclass c, jobject surface)
+JNIEXPORT jstring JNICALL Java_io_github_jimbambuli_ahl_hello_Native_vulkan(JNIEnv *env, jclass c, jobject surface)
 {
 	(void)c;
 	static char out[256];

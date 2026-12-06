@@ -226,8 +226,8 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
         return n;
     }
 
-    /** The networks for the netd client in the app processes (libwegc_netd, as netd knows them from ConnectivityService):
-     *  WEGC_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole; first "default netId" if
+    /** The networks for the netd client in the app processes (libahl_netd, as netd knows them from ConnectivityService):
+     *  AHL_RUN/net/networks, a line "netId ifindex [dns server...]" each, replaced as a whole; first "default netId" if
      *  there is a default network (netd's network for a query without one). */
     static void publish(Snap n) {
         StringBuilder b = new StringBuilder();
@@ -240,7 +240,7 @@ final class Connectivity extends android.net.IConnectivityManager.Stub implement
             for (InetAddress d : x.lp.getDnsServers()) b.append(' ').append(d.getHostAddress());
             b.append('\n');
         }
-        java.io.File dir = new java.io.File(System.getenv("WEGC_RUN"), "net"), t = new java.io.File(dir, "networks.new");
+        java.io.File dir = new java.io.File(System.getenv("AHL_RUN"), "net"), t = new java.io.File(dir, "networks.new");
         try {
             dir.mkdirs();
             java.nio.file.Files.write(t.toPath(), b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));

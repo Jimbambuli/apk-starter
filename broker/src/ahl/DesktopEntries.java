@@ -17,19 +17,19 @@ import java.util.Locale;
  * Desktop entries of installed apps (the launcher's job on Android; here the desktop's menu is the launcher): on
  * install DATA/applications/io.github.Jimbambuli.ApkStarter.PACKAGE.desktop and its icon in DATA/icons/hicolor
  * (256x256 PNG drawn from the app's icon, adaptive icons with their mask), removed on uninstall. DATA is
- * WEGC_DESKTOP_DATA (the desktop's XDG_DATA_HOME, bound into the broker's sandbox by box.sh); without it nothing is
- * written. The entry starts the app with the command line (WEGC_CLI, else apk-starter on PATH): "start PACKAGE".
+ * AHL_DESKTOP_DATA (the desktop's XDG_DATA_HOME, bound into the broker's sandbox by box.sh); without it nothing is
+ * written. The entry starts the app with the command line (AHL_CLI, else apk-starter on PATH): "start PACKAGE".
  * StartupWMClass is the window layer's xdg_toplevel app_id (the package, in a Flatpak PREFIX + package), so the desktop groups the windows with it.
  * MimeType: the link schemes its activities take (VIEW + BROWSABLE, exported); the link comes with %u. In a Flatpak
- * (WEGC_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
+ * (AHL_DESKTOP_DATA=portal) the DynamicLauncher portal asks the user and writes the entry. The user can have none (AppConfig "menu").
  * Name follows the desktop's language (Am.desktopLocales): Name from the app's default resources, Name[ll] from the first desktop language's.
  */
 final class DesktopEntries {
     static final String PREFIX = "io.github.Jimbambuli.ApkStarter.";
 
-    static final boolean PORTAL = "portal".equals(System.getenv("WEGC_DESKTOP_DATA"));
+    static final boolean PORTAL = "portal".equals(System.getenv("AHL_DESKTOP_DATA"));
     static final String ITF = "org.freedesktop.portal.DynamicLauncher";
-    static File data() { String d = System.getenv("WEGC_DESKTOP_DATA"); return d == null || !d.startsWith("/") ? null : new File(d); }
+    static File data() { String d = System.getenv("AHL_DESKTOP_DATA"); return d == null || !d.startsWith("/") ? null : new File(d); }
     static File entry(File data, String pkg) { return new File(data, "applications/" + PREFIX + pkg + ".desktop"); }
     static File icon(File data, String pkg) { return new File(data, "icons/hicolor/256x256/apps/" + PREFIX + pkg + ".png"); }
 
@@ -69,7 +69,7 @@ final class DesktopEntries {
                 d.draw(new Canvas(b));
                 b.compress(Bitmap.CompressFormat.PNG, 100, png);
             }
-            String cli = System.getenv("WEGC_CLI");
+            String cli = System.getenv("AHL_CLI");
             StringBuilder e = new StringBuilder("[Desktop Entry]\nType=Application\n");
             e.append("Name=").append(value(name)).append('\n');
             if (local != null && !local.toString().equals(name.toString()))

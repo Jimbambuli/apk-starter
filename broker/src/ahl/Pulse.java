@@ -5,7 +5,7 @@ import java.io.File;
 /**
  * The sound server's socket of an app (jni/pulseguard.c): the app has no other way to the desktop's sound, so RECORD_AUDIO
  * holds for its native code too, and the server's administration (modules, devices, other programs' streams) is out of
- * reach. Started with the app's zygote, only if the launcher named a sound server (WEGC_PULSE).
+ * reach. Started with the app's zygote, only if the launcher named a sound server (AHL_PULSE).
  */
 final class Pulse {
     static native long nStart(String listen, String server, int uid);
@@ -14,10 +14,10 @@ final class Pulse {
 
     /** The directory with the app's socket ("native"), or null without a sound server; handle in h[0]. */
     static synchronized String start(int uid, long[] h) {
-        String server = System.getenv("WEGC_PULSE");
+        String server = System.getenv("AHL_PULSE");
         if (server == null) return null;
-        if (!loaded) { System.loadLibrary("wegc_pulse"); loaded = true; }
-        File d = new File(System.getenv("WEGC_RUN") + "/pulse/" + uid);
+        if (!loaded) { System.loadLibrary("ahl_pulse"); loaded = true; }
+        File d = new File(System.getenv("AHL_RUN") + "/pulse/" + uid);
         d.mkdirs();
         h[0] = nStart(d + "/native", server, uid);
         return h[0] != 0 ? d.getPath() : null;

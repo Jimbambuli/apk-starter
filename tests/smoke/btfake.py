@@ -189,7 +189,7 @@ conn.register_object('/', info(OM, m('GetManagedObjects', '', 'a{oa{sa{sv}}}')),
 for path in list(OBJ): export(path)
 def name(m): conn.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', m, GLib.Variant('(su)', (B, 0)) if m == 'RequestName' else GLib.Variant('(s)', (B,)), None, 0, -1, None)
 name('RequestName')
-conn.signal_subscribe(None, PROPS, 'PropertiesChanged', None, B + '.GattCharacteristic1', 0, lambda c, sd, path, i, sg, p: path.startswith('/org/wegc') and out('central notified', p.unpack()[1]))
+conn.signal_subscribe(None, PROPS, 'PropertiesChanged', None, B + '.GattCharacteristic1', 0, lambda c, sd, path, i, sg, p: path.startswith('/io/github/jimbambuli/ahl') and out('central notified', p.unpack()[1]))
 out('bus', 'unix:path=' + sys.argv[1])
 def central(what):
     (sender, root), objs = next(iter(apps.items()))

@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Screen capture (MediaProjection) of Weg C. AOSP's MediaProjectionManagerService decides. The place of SystemUI's
+ * Screen capture (MediaProjection) of AHL. AOSP's MediaProjectionManagerService decides. The place of SystemUI's
  * MediaProjectionPermissionActivity (config_mediaProjectionPermissionDialogComponent) is the desktop's ScreenCast portal: its
  * dialog lets the user pick a screen or a window, and that choice is the consent. DisplayManagerService's part for a
  * projection's virtual display (VIRTUAL_DISPLAY, from the app process's ahl.VirtualDisplays) checks the projection, sets
@@ -39,12 +39,12 @@ final class ScreenCapture {
     static IBinder service(android.content.Context ctx) {
         IBinder aosp = SystemServices.start(() -> {   // it takes WM's part when it is made
             if (com.android.server.LocalServices.getService(com.android.server.wm.WindowManagerInternal.class) == null)
-                com.android.server.LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, new com.android.server.wm.WegcContentRecording());
+                com.android.server.LocalServices.addService(com.android.server.wm.WindowManagerInternal.class, new com.android.server.wm.AhlContentRecording());
             return new com.android.server.media.projection.MediaProjectionManagerService(ctx);
         }, "media_projection");
         mpm = IMediaProjectionManager.Stub.asInterface(aosp);
         // WM's ContentRecordingController: every session can be recorded, the desktop's stream is the content
-        com.android.server.wm.WegcContentRecording.host = s -> true;
+        com.android.server.wm.AhlContentRecording.host = s -> true;
         return new Binder() {
             @Override public String getInterfaceDescriptor() { return "android.media.projection.IMediaProjectionManager"; }
             @Override public IInterface queryLocalInterface(String d) { return aosp.queryLocalInterface(d); }
@@ -149,7 +149,7 @@ final class ScreenCapture {
         try {
             g.bus = Dbus.session();
             Map<String, Object> o = new HashMap<>();
-            o.put("session_handle_token", "wegc" + android.os.SystemClock.elapsedRealtimeNanos());
+            o.put("session_handle_token", "ahl" + android.os.SystemClock.elapsedRealtimeNanos());
             Portal.request(g.bus, PORTAL, "CreateSession", "a{sv}", new Object[0], o, (c, res) -> {
                 if (c != 0) { done.on(c, g); return; }
                 g.session = (String) res.get("session_handle");

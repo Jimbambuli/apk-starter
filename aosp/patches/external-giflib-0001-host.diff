@@ -6,7 +6,7 @@ index efac59e..247e693 100644
  
  cc_library_static {
      name: "libgif",
-+    host_supported: true, // Weg C: android.graphics.Movie in the host hwui
++    host_supported: true, // AHL: android.graphics.Movie in the host hwui
  
      sdk_version: "9",
  
@@ -15,7 +15,7 @@ index efac59e..247e693 100644
  
      export_include_dirs: ["."],
 +    target: {
-+        host: { // Weg C: the host's glibc has no reallocarray: giflib's own
++        host: { // AHL: the host's glibc has no reallocarray: giflib's own
 +            srcs: ["openbsd-reallocarray.c"],
 +            cflags: ["-UHAVE_REALLOCARRAY"],
 +        },

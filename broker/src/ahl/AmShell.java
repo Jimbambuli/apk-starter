@@ -42,7 +42,7 @@ final class AmShell extends ShellCmd {
                 case "monitor": {
                     java.util.List<String> o = new java.util.ArrayList<>();
                     for (String a; (a = getNextArg()) != null; ) o.add(a);
-                    return com.android.server.am.WegcAmMonitor.run(am, pw, getErrPrintWriter(), getRawInputStream(), o.toArray(new String[0]));
+                    return com.android.server.am.AhlAmMonitor.run(am, pw, getErrPrintWriter(), getRawInputStream(), o.toArray(new String[0]));
                 }
                 case "watch-uids": return watchUids(pw);
                 default: return unknown(cmd, "force-stop kill clear-bad-process wait-for-broadcast-barrier wait-for-broadcast-idle wait-for-broadcast-dispatch get-current-user start watch-uids");

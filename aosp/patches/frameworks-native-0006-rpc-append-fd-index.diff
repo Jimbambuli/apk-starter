@@ -6,7 +6,7 @@ diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
                  }
                  rpcFields->mImpl->mFds.emplace_back(unique_fd(newFd));
 -                if (otherRpcFields->mImpl->mFds.size() > std::numeric_limits<int32_t>::max()) {
-+                // Weg C: the index of the fd in this Parcel's list, where it was just added (the source's
++                // AHL: the index of the fd in this Parcel's list, where it was just added (the source's
 +                // last index is wrong when the range holds fewer fds than the source, e.g. a lazily
 +                // unparcelled Bundle with bitmaps of a Notification)
 +                if (rpcFields->mImpl->mFds.size() > std::numeric_limits<int32_t>::max()) {

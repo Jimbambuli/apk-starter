@@ -7,10 +7,10 @@ index 5261b2dac..bd3247db6 100644
                  "platform/host/ProfileDataContainer.cpp",
                  "platform/host/Readback.cpp",
 -                "platform/host/WebViewFunctorManager.cpp",
-+                // Weg C: WebView draw functors on the host GPU pipeline (GL); surface control parts are Android only
++                // AHL: WebView draw functors on the host GPU pipeline (GL); surface control parts are Android only
 +                "WebViewFunctorManager.cpp",
 +                "pipeline/skia/GLFunctorDrawable.cpp",
-                 // Weg C: SkiaOpenGLPipeline on the host (Mesa EGL), selected with WEGC_HWUI_RENDERER=skiagl
+                 // AHL: SkiaOpenGLPipeline on the host (Mesa EGL), selected with AHL_HWUI_RENDERER=skiagl
                  "pipeline/skia/SkiaGpuPipeline.cpp",
                  "pipeline/skia/SkiaOpenGLPipeline.cpp",
 diff --git a/libs/hwui/WebViewFunctorManager.cpp b/libs/hwui/WebViewFunctorManager.cpp
@@ -32,7 +32,7 @@ index 7e1eb70ca..5379265f1 100644
          case RenderPipelineType::SkiaGL:
              return RenderMode::OpenGL_ES;
 +#ifndef __ANDROID__
-+        // Weg C host: the CPU pipeline creates GL functors too (WebView creates one per instance); they draw nothing
++        // AHL host: the CPU pipeline creates GL functors too (WebView creates one per instance); they draw nothing
 +        // there (GLFunctorDrawable on a canvas without GPU context), WebViews need a software layer on that pipeline
 +        case RenderPipelineType::SkiaCpu:
 +            return RenderMode::OpenGL_ES;
@@ -65,7 +65,7 @@ index 7e1eb70ca..5379265f1 100644
  
  bool WebViewFunctor::prepareRootSurfaceControl() {
 +#ifndef __ANDROID__
-+    return false;  // Weg C host: no SurfaceFlinger, no overlays (OverlaysMode::Disabled)
++    return false;  // AHL host: no SurfaceFlinger, no overlays (OverlaysMode::Disabled)
 +#else
      if (!Properties::enableWebViewOverlays) return false;
  
@@ -92,7 +92,7 @@ index 7e1eb70ca..5379265f1 100644
  
  ASurfaceControl* WebViewFunctor::getSurfaceControl() {
 +#ifndef __ANDROID__
-+    return nullptr;  // Weg C host: no SurfaceFlinger
++    return nullptr;  // AHL host: no SurfaceFlinger
 +#else
      ATRACE_NAME("WebViewFunctor::getSurfaceControl");
      if (mSurfaceControl != nullptr) {
@@ -105,7 +105,7 @@ index 7e1eb70ca..5379265f1 100644
  }
  
  void WebViewFunctor::mergeTransaction(ASurfaceTransaction* transaction) {
-+#ifdef __ANDROID__  // Weg C host: no SurfaceFlinger (overlays are disabled)
++#ifdef __ANDROID__  // AHL host: no SurfaceFlinger (overlays are disabled)
      ATRACE_NAME("WebViewFunctor::mergeTransaction");
      if (transaction == nullptr) return;
      bool done = false;
@@ -117,7 +117,7 @@ index 7e1eb70ca..5379265f1 100644
  }
  
  void WebViewFunctor::reparentSurfaceControl(ASurfaceControl* parent) {
-+#ifdef __ANDROID__  // Weg C host: no SurfaceFlinger (overlays are disabled)
++#ifdef __ANDROID__  // AHL host: no SurfaceFlinger (overlays are disabled)
      ATRACE_NAME("WebViewFunctor::reparentSurfaceControl");
      if (mSurfaceControl == nullptr) return;
  
@@ -158,7 +158,7 @@ index 4c526412a..83158dd58 100644
      } else {
          functorDrawable = mDisplayList->allocateDrawable<GLFunctorDrawable>(functor, asSkCanvas());
      }
-+#else  // Weg C host GPU pipeline: GL only
++#else  // AHL host GPU pipeline: GL only
 +    functorDrawable = mDisplayList->allocateDrawable<GLFunctorDrawable>(functor, asSkCanvas());
 +#endif
      mDisplayList->mChildFunctors.push_back(functorDrawable);
@@ -173,7 +173,7 @@ index 2e94e8452..0601fad18 100644
      cflags: ["-Wno-unused-parameter"],
  }
 +
-+// Weg C: the sources of the same library for the host (module libwebviewchromium_plat_support_host: vendor/weg-c/webview;
++// AHL: the sources of the same library for the host (module libwebviewchromium_plat_support_host: vendor/ahl/webview;
 +// hwui, GraphicsJNI and Skia live in the host libandroid_runtime, no GraphicBuffer there)
 +filegroup {
 +    name: "libwebviewchromium_plat_support_host_srcs",
@@ -195,7 +195,7 @@ index 5d3e24c38..e4cc7614b 100644
  #define NELEM(x) ((int) (sizeof(x) / sizeof((x)[0])))
 -#define COMPILE_ASSERT(expr, err) \
 -__unused static const char (err)[(expr) ? 1 : -1] = "";
-+// Weg C: static_assert instead of bionic's __unused (glibc uses that name for struct members)
++// AHL: static_assert instead of bionic's __unused (glibc uses that name for struct members)
 +#define COMPILE_ASSERT(expr, err) static_assert(expr, #err)
  
  namespace android {
@@ -210,7 +210,7 @@ index be36b6742..f09d19876 100644
  #define NELEM(x) ((int) (sizeof(x) / sizeof((x)[0])))
 -#define COMPILE_ASSERT(expr, err) \
 -__unused static const char (err)[(expr) ? 1 : -1] = "";
-+// Weg C: static_assert instead of bionic's __unused (glibc uses that name for struct members)
++// AHL: static_assert instead of bionic's __unused (glibc uses that name for struct members)
 +#define COMPILE_ASSERT(expr, err) static_assert(expr, #err)
  
  namespace android {
@@ -234,7 +234,7 @@ index 8d7a59e46..e9bdbd1d8 100644
  
  jlong GetDrawGLFunctionTable(JNIEnv* env, jclass) {
 +#ifndef __ANDROID__
-+  return 0;  // Weg C host: no GraphicBuffer (the table is for the GL functor of WebViews before Android Q)
++  return 0;  // AHL host: no GraphicBuffer (the table is for the GL functor of WebViews before Android Q)
 +#endif
    static AwDrawGLFunctionTable function_table;
    function_table.version = kAwDrawGLFunctionTableVersion;

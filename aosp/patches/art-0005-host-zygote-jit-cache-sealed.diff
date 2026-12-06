@@ -6,7 +6,7 @@
  int JitMemoryRegion::CreateZygoteMemory(size_t capacity, std::string* error_msg) {
 -  // To simplify host building, we don't rely on the latest memfd features.
 -  LOG(WARNING) << "Returning un-sealable region on non-bionic";
-+  // Weg C: host zygotes fork apps and isolated processes; sealed as on bionic (ProtectZygoteMemory).
++  // AHL: host zygotes fork apps and isolated processes; sealed as on bionic (ProtectZygoteMemory).
    static const char* kRegionName = "/jit-zygote-cache";
 -  int fd = art::memfd_create(kRegionName, 0);
 +  int fd = art::memfd_create(kRegionName, MFD_ALLOW_SEALING);

@@ -111,7 +111,7 @@ final class DesktopNotifications {
         t.start();
     }
 
-    /** The notification's large icon, else the app icon, as PNG under WEGC_RUN/notifications (readable by the desktop). */
+    /** The notification's large icon, else the app icon, as PNG under AHL_RUN/notifications (readable by the desktop). */
     static String icon(String key, String pkg, Notification n) {
         try {
             android.content.Context ctx = D.systemContext().createPackageContext(pkg, 0);
@@ -121,7 +121,7 @@ final class DesktopNotifications {
             Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
             d.setBounds(0, 0, s, s);
             d.draw(new Canvas(b));
-            File dir = new File(System.getenv("WEGC_RUN"), "notifications");
+            File dir = new File(System.getenv("AHL_RUN"), "notifications");
             dir.mkdirs();
             File f = new File(dir, key.replaceAll("[^A-Za-z0-9._-]", "_") + ".png");
             try (FileOutputStream o = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }

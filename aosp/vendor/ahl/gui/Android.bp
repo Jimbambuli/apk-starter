@@ -1,0 +1,134 @@
+// libgui, libsensor and AImage/AImageReader of AOSP on the host (frameworks-native-0004/0005, frameworks-av-0001: their
+// sources are filegroups in the projects). The compositor itself is vendor/ahl/composer.
+
+// libgui on the host: the buffer queue, display events and the compositor's AIDL interfaces
+cc_defaults {
+    name: "libgui_host_defaults",
+    defaults: ["android.hardware.graphics.common-ndk_static"],
+    cflags: [
+        "-DDEBUG_ONLY_CODE=0",
+        "-D__INTRODUCED_IN(x)=",
+        "-Wno-enum-compare",
+        "-Wno-unused-parameter",
+    ],
+    header_libs: [
+        "gl_headers",
+        "jni_headers",
+        "libgui_headers",
+        "libnativedisplay_headers",
+        "libnativehelper_header_only",
+    ],
+    include_dirs: [
+        "frameworks/native/include",
+        "frameworks/native/libs/nativedisplay/include-private",
+    ],
+    shared_libs: ["libahl_gl"],
+    static_libs: [
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
+        "android.hardware.graphics.common@1.2",
+        "android.hidl.token@1.0-utils",
+        "libLibGuiProperties",
+        "libbase",
+        "libbinder",
+        "libbinderthreadstateutils",
+        "libcutils",
+        "libgui_window_info_static",
+        "libguiflags",
+        "libhidlbase",
+        "liblog",
+        "libnativewindow",
+        "libsurfaceflingerflags",
+        "libsync",
+        "libui",
+        "libutils",
+    ],
+    export_header_lib_headers: [
+        "gl_headers",
+        "libgui_headers",
+        "libnativedisplay_headers",
+    ],
+    export_static_lib_headers: [
+        "android.hardware.graphics.bufferqueue@1.0",
+        "android.hardware.graphics.bufferqueue@2.0",
+        "android.hardware.graphics.common@1.2",
+        "android.hidl.token@1.0-utils",
+        "libguiflags",
+        "libgui_window_info_static",
+        "libnativewindow",
+        "libui",
+    ],
+    stl: "libc++_static",
+}
+
+cc_library_host_static {
+    name: "libgui_host",
+    defaults: ["libgui_host_defaults"],
+    srcs: [
+        ":libgui-sources",
+        ":libnativedisplay_choreographer_srcs",
+        ":libnativedisplay_surfacetexture_srcs",
+    ],
+    cflags: ["-include ahl_host_libc.h", "-DAHL_HOST_COMPOSER"],
+    header_libs: ["libahl_wl_headers"],
+    aidl: {
+        export_aidl_headers: true,
+        libs: ["libgui_aidl"],
+    },
+}
+
+// AImage and AImageReader for the host libandroid_runtime (hwui's hardware bitmaps, libgui is there)
+cc_library_host_static {
+    name: "libmediandk_image_host",
+    defaults: ["libgui_host_defaults"],
+    srcs: [":libmediandk_image_host_srcs"],
+    include_dirs: [
+        "frameworks/av/media/module/foundation/include",
+        "frameworks/av/media/ndk/include",
+        "frameworks/av/media/ndk/include_platform",
+        "frameworks/base/core/jni",
+        "system/media/camera/include",
+    ],
+    cflags: ["-DEXPORT=__attribute__((visibility(\"default\")))"],
+    static_libs: [
+        "libgrallocusage",
+        "libgui_host",
+        "libstagefright_foundation",
+    ],
+}
+
+// libsensor in the host libandroid_runtime, on its libbinder (the process's one): SystemSensorManager and the NDK's
+// ASensorManager of apps on the broker's SensorService
+cc_library_host_static {
+    name: "libsensor_host",
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+    cppflags: [
+        "-Wextra",
+    ],
+    srcs: [":libsensor_host_srcs"],
+    header_libs: ["libhardware_headers", "libsensor_headers_host"],
+    // what libandroid_runtime has not already
+    whole_static_libs: [
+        "android.companion.virtual.virtualdevice_aidl-cpp",
+        "android.permission.flags-aconfig-cc",
+        "framework-permission-aidl-cpp", // libpermission's
+        "libpermission",
+        "libsensor_flags_c_lib",
+    ],
+    static_libs: [
+        "libaconfig_storage_read_api_cc",
+        "libbinder",
+        "libcutils",
+        "liblog",
+        "libutils",
+        "server_configurable_flags",
+    ],
+    export_static_lib_headers: [
+        "libbinder",
+        "libpermission",
+    ],
+    export_header_lib_headers: ["libhardware_headers", "libsensor_headers_host"],
+}

@@ -3,16 +3,16 @@ package ahl;
 import android.location.Location;
 import android.location.LocationRequest;
 import android.os.SystemClock;
-import com.android.server.location.WegcLocation;
+import com.android.server.location.AhlLocation;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The desktop's position for AOSP's LocationManagerService (WegcLocation): in a Flatpak the location portal
+ * The desktop's position for AOSP's LocationManagerService (AhlLocation): in a Flatpak the location portal
  * (org.freedesktop.portal.Location, GeoClue behind it), outside GeoClue2 on the system bus (as ATL 0.9.5). One session
  * while a network or fused request is active, with the accuracy the request asks for; it ends when no app asks any more.
  */
-final class DesktopLocation implements WegcLocation.Host {
+final class DesktopLocation implements AhlLocation.Host {
     static final String GC = "org.freedesktop.GeoClue2", PORTAL = "org.freedesktop.portal.Desktop", PPATH = "/org/freedesktop/portal/desktop",
             PLOC = "org.freedesktop.portal.Location";
     /** The app's desktop id (GeoClue's agent and the portal ask the user with it). */
@@ -40,7 +40,7 @@ final class DesktopLocation implements WegcLocation.Host {
             D.log("broker: location: no position: " + e.getMessage());
             boolean denied = e.name.equals("org.freedesktop.DBus.Error.AccessDenied");
             stop();
-            if (denied) WegcLocation.setAllowed(false);   // the user said no
+            if (denied) AhlLocation.setAllowed(false);   // the user said no
         }
     }
 
@@ -64,7 +64,7 @@ final class DesktopLocation implements WegcLocation.Host {
 
     void startPortal() throws Dbus.Error {
         Map<String, Object> o = new HashMap<>();
-        o.put("session_handle_token", "wegc" + SystemClock.elapsedRealtimeNanos());
+        o.put("session_handle_token", "ahl" + SystemClock.elapsedRealtimeNanos());
         o.put("accuracy", new Dbus.Var("u", level(running, 5, 4, 2)));
         session = (String) bus.call(PORTAL, PPATH, PLOC, "CreateSession", "a{sv}", o)[0];
         String mine = session;
@@ -77,7 +77,7 @@ final class DesktopLocation implements WegcLocation.Host {
             if (response == 0 || !mine.equals(session)) return;
             D.log("broker: location: portal response " + response);
             stop();
-            if (response == 1) WegcLocation.setAllowed(false);
+            if (response == 1) AhlLocation.setAllowed(false);
         });
     }
 
@@ -102,7 +102,7 @@ final class DesktopLocation implements WegcLocation.Host {
         if (heading >= 0) l.setBearing((float) heading);
         l.setTime(time == null ? System.currentTimeMillis() : (Long) time[0] * 1000 + (Long) time[1] / 1000);
         l.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
-        WegcLocation.report(l);
+        AhlLocation.report(l);
     }
 
     // ---- the injector's questions

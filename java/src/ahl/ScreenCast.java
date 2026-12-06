@@ -7,7 +7,7 @@ import android.os.ParcelFileDescriptor;
 /**
  * The mirror of a MediaProjection's virtual display (ContentRecorder's place): the desktop's ScreenCast stream, over the
  * PipeWire connection the broker's media_projection hands out for it, drawn into the display's Surface as ContentRecorder
- * places the recorded content: the whole picture scaled to fit, centered, black around (libwegc_camera, screencast.c).
+ * places the recorded content: the whole picture scaled to fit, centered, black around (libahl_camera, screencast.c).
  */
 final class ScreenCast {
     static final int VIRTUAL_DISPLAY = IBinder.LAST_CALL_TRANSACTION - 9;   // as the broker's ahl.ScreenCapture
@@ -34,7 +34,7 @@ final class ScreenCast {
             int node = r.readInt();
             ParcelFileDescriptor fd = r.readTypedObject(ParcelFileDescriptor.CREATOR);
             if (fd != null) {
-                try { java.lang.reflect.Method m = Class.forName("ahl.D").getDeclaredMethod("camera"); m.setAccessible(true); m.invoke(null); }   // libwegc_camera, once per process
+                try { java.lang.reflect.Method m = Class.forName("ahl.D").getDeclaredMethod("camera"); m.setAccessible(true); m.invoke(null); }   // libahl_camera, once per process
                 catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
                 c.h = nOpen(fd.detachFd(), node);
             }   // null: the user reviews a reused consent first

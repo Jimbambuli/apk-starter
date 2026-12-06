@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Isolated processes (tests/smoke/iso.sh): what they reach beyond their own -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.wegc.isotest"
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.isotest"
     android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Iso" android:hasCode="true" android:zygotePreloadName="org.wegc.isotest.Preload">
+    <application android:label="Iso" android:hasCode="true" android:zygotePreloadName="io.github.jimbambuli.ahl.isotest.Preload">
         <activity android:name=".Main" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

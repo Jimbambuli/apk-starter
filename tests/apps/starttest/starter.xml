@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.CLEAR_APP_USER_DATA" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <application android:label="Starter stand-in" android:hasCode="true" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        <activity android:name="org.wegc.st.Starter" android:exported="true" android:launchMode="singleTop">
+        <activity android:name="io.github.jimbambuli.ahl.st.Starter" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -28,13 +28,13 @@
                 <data android:mimeType="application/vnd.android.package-archive" />
             </intent-filter>
         </activity>
-        <activity android:name="org.wegc.st.Confirm" android:exported="true">
+        <activity android:name="io.github.jimbambuli.ahl.st.Confirm" android:exported="true">
             <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <activity-alias android:name="io.github.jimbambuli.apkstarter.Setup" android:targetActivity="org.wegc.st.Starter" android:exported="true"
+        <activity-alias android:name="io.github.jimbambuli.apkstarter.Setup" android:targetActivity="io.github.jimbambuli.ahl.st.Starter" android:exported="true"
             android:permission="android.permission.INSTALL_PACKAGES" />
     </application>
 </manifest>

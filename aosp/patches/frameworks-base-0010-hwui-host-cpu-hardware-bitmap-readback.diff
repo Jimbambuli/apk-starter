@@ -6,7 +6,7 @@ diff --git a/libs/hwui/Readback.cpp b/libs/hwui/Readback.cpp
  
      Rect srcRect;
 +#ifndef __ANDROID__
-+    // Weg C (host): a hardware bitmap's image is deferred to a GPU context, which the CPU pipeline has not (it draws
++    // AHL (host): a hardware bitmap's image is deferred to a GPU context, which the CPU pipeline has not (it draws
 +    // nothing): its pixels as a raster image, with the bitmap's own color type, alpha type and color space
 +    if (Properties::getRenderPipelineType() == RenderPipelineType::SkiaCpu) {
 +        AHardwareBuffer* buffer = hwBitmap->hardwareBuffer();

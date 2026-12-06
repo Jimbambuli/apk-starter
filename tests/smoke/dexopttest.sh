@@ -1,7 +1,7 @@
 # Smoke test "dexopt" (sourced by pkg.sh; dexopt.sh). Results in $O/summary.txt.
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi; }
 ok=0
-DX=$WEGC_DEXOPT P=org.wegc.split PD=$WEGC_HOME/reg/$P BL=$WEGC_HOME/log/broker.log L=$APPSLOG/$P.log OAT=$WEGC_HOME/reg/$P/oat
+DX=$AHL_DEXOPT P=io.github.jimbambuli.ahl.split PD=$AHL_HOME/reg/$P BL=$AHL_HOME/log/broker.log L=$APPSLOG/$P.log OAT=$AHL_HOME/reg/$P/oat
 end() { $CLI stop > /dev/null 2>&1; cp $BL $O/broker-$1.log; }
 # the broker's own mappings (its apps' are theirs: SPLIT maps)
 maps() { local p=$(grep -o 'broker pid [0-9]*' $BL | grep -o '[0-9]*'); cat /proc/$p/maps > $O/maps-$1.txt; }
@@ -11,11 +11,11 @@ run() { for f in $APPSLOG/$P*.log; do [ -f $f ] && : > $f; done; $CLI start $P >
 
 # 1 first start: the app runs without waiting for the image; a broker killed while it is made
 mkdir -p $PD; cp $T/broker/split.apk $PD/base.apk; cp $T/broker/split_de.apk $PD/split_config.de.apk
-echo "$P 10150 started" > $WEGC_HOME/reg/packages.conf
+echo "$P 10150 started" > $AHL_HOME/reg/packages.conf
 $CLI start $P > $O/start-1.txt 2>&1; waitlog $L 'SPLIT maps app' 60; cp $L $O/app-1.log
 p=$(grep -o 'broker pid [0-9]*' $BL | grep -o '[0-9]*'); cp $BL $O/broker-1.log
 for i in $(seq 50); do [ -e $DX/.tmp-*/x86_64/boot.oat ] && break; sleep 0.1; done
-ls -d $DX/.tmp-* > $O/tmp-killed.txt 2>&1; kill -9 $p; sleep 1; procs boot.art > $O/left-killed.txt; flock -n $WEGC_HOME/broker.lock true && echo gone >> $O/left-killed.txt
+ls -d $DX/.tmp-* > $O/tmp-killed.txt 2>&1; kill -9 $p; sleep 1; procs boot.art > $O/left-killed.txt; flock -n $AHL_HOME/broker.lock true && echo gone >> $O/left-killed.txt
 # 2 the next one makes it, and the packages' code
 $CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; waitlog $BL "dexopt: $P speed, 2 files" 120; ls -A $DX > $O/dx-2.txt; ls -s $DX/*/fontmap > $O/fontmap.txt 2>&1; end 2
 ls $OAT/x86_64 > $O/oat-2.txt; K=$(ls $DX | grep -E '^[0-9a-f]{32}$')
@@ -25,7 +25,7 @@ $CLI list > /dev/null; run 3; maps 3; end 3
 $CLI uninstall $P > $O/un-4.txt 2>&1; [ -e $PD ] && echo left || echo gone > $O/gone-4.txt
 $CLI install $T/broker/split.apk $T/broker/split_de.apk > $O/install-4.txt 2>&1; cat $OAT/state > $O/state-4.txt; run 4; end 4
 # ... an app without code, started while others are compiled: verified first, compiled later
-{ $CLI uninstall $P; $CLI install $T/broker/split.apk $T/broker/split_de.apk; $CLI stop; } > /dev/null 2>&1; find $WEGC_HOME/reg -path '*/oat*' -depth -delete
+{ $CLI uninstall $P; $CLI install $T/broker/split.apk $T/broker/split_de.apk; $CLI stop; } > /dev/null 2>&1; find $AHL_HOME/reg -path '*/oat*' -depth -delete
 run 4b; cp $OAT/state $O/state-4b.txt; waitlog $BL "dexopt: $P speed" 120; end 4b
 # 5 broken files: the app starts. The damage is the same in every run: bytes of a compressed jar of the tree
 JAR=$T/system/framework/framework.jar
@@ -37,9 +37,9 @@ $CLI list > $O/list-5b.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; e
 truncate -s 100000 $DX/$K/x86_64/boot-framework.art; $CLI list > /dev/null; run 5-art; end 5-art
 weg $DX/$K > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: boot image .* made" 120; end 5-again
 # 6 another version: the new image, the old one gone; every package again; the app starts meanwhile
-cp -a --reflink=auto $DX $O/dx2; DX=$O/dx2; export WEGC_DEXOPT=$DX
+cp -a --reflink=auto $DX $O/dx2; DX=$O/dx2; export AHL_DEXOPT=$DX
 echo other > $TREE2/art/key; OLDSTATE=$(head -1 $OAT/state); CLI2=$TREE2/broker/apk-starter
-export WEGC_TREE=$TREE2; $CLI start $P > $O/start-6.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; waitlog $BL "dexopt: $P speed, 2 files" 120
+export AHL_TREE=$TREE2; $CLI start $P > $O/start-6.txt 2>&1; waitlog $BL "dexopt: boot image .* made" 120; waitlog $BL "dexopt: $P speed, 2 files" 120
 waitlog $BL "dexopt: com.android.documentsui speed" 120; ls -A $DX > $O/dx-6.txt; cat $OAT/state > $O/state-6.txt; end 6
 # 7 what dex2oat reaches in its sandbox: in its place a script that tries
 cat > $TREE2/art/bin/dex2oat64.new <<'X'
@@ -52,7 +52,7 @@ t home ls /home/*
 t registry ls /data/app
 t run ls /run/user
 t bus ls /run/dbus
-for d in / /tmp /dev /dev/shm /run /run/wegc /usr /system /apex /apex/com.android.art /run/wegc/boot /run/wegc/boot/x86_64 /proc/self/cwd /var /var/tmp /home; do t "write $d" bash -c "echo > $d/wegc-x"; done
+for d in / /tmp /dev /dev/shm /run /run/ahl /usr /system /apex /apex/com.android.art /run/ahl/boot /run/ahl/boot/x86_64 /proc/self/cwd /var /var/tmp /home; do t "write $d" bash -c "echo > $d/ahl-x"; done
 t "another process" bash -c 'for p in /proc/[0-9]*; do grep -qa 'ahl[.]D' $p/cmdline && exit 0; done; exit 1'
 t "a broker descriptor" bash -c 'for f in /proc/$$/fd/*; do readlink $f; done | grep -E "\.sock|socket:|packages.conf"'
 printf 'FDS '; ls /proc/$$/fd | sort -n | while read n; do [ $n -gt 2 ] && [ $n != 255 ] && l=$(readlink /proc/$$/fd/$n) && echo -n "$n:$(sed -n 's/^flags:.*\(.\)$/\1/p' /proc/$$/fdinfo/$n):${l##*/} "; done; echo
@@ -60,12 +60,12 @@ echo "NNP $(grep -E '^(NoNewPrivs|CapEff|Uid)' /proc/self/status | tr '\t\n' '  
 echo end; exit 1
 X
 mv $TREE2/art/bin/dex2oat64 $TREE2/art/bin/dex2oat64.real; mv $TREE2/art/bin/dex2oat64.new $TREE2/art/bin/dex2oat64; chmod +x $TREE2/art/bin/dex2oat64
-: > $WEGC_HOME/log/dexopt.log; weg $OAT > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: $P base speed not compiled" 30; sleep 1; cp $WEGC_HOME/log/dexopt.log $O/sandbox.txt
+: > $AHL_HOME/log/dexopt.log; weg $OAT > /dev/null; $CLI list > /dev/null; waitlog $BL "dexopt: $P base speed not compiled" 30; sleep 1; cp $AHL_HOME/log/dexopt.log $O/sandbox.txt
 cp $BL $O/broker-7.log; run 7; end 7
 mv $TREE2/art/bin/dex2oat64.real $TREE2/art/bin/dex2oat64
 # 8 uninstall
-$CLI uninstall $P > $O/un-8.txt 2>&1; find $WEGC_HOME/reg $DX -name '*org.wegc.split*' > $O/left-8.txt; end 8
-unset WEGC_TREE
+$CLI uninstall $P > $O/un-8.txt 2>&1; find $AHL_HOME/reg $DX -name '*io.github.jimbambuli.ahl.split*' > $O/left-8.txt; end 8
+unset AHL_TREE
 {
 chk "first start: the app runs while the image is made" "grep -q 'SPLIT maps app' $O/app-1.log && ! grep -q 'boot image .* made' $O/broker-1.log && ! grep -q boot.art $O/app-1.log"
 chk "killed: nothing runs on" "grep -q tmp- $O/tmp-killed.txt && grep -qx 0 $O/left-killed.txt && grep -qx gone $O/left-killed.txt"

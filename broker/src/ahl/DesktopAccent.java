@@ -95,7 +95,7 @@ final class DesktopAccent {
             f.write(le(0));   // string pool: none (no string values)
             f.write(proto);
         }
-        Process p = new ProcessBuilder(System.getenv("WEGC_A") + "/bin/idmap2", "create", "--target-apk-path",
+        Process p = new ProcessBuilder(System.getenv("AHL_A") + "/bin/idmap2", "create", "--target-apk-path",
                 "/system/framework/framework-res.apk", "--overlay-apk-path", path, "--overlay-name", name, "--idmap-path", idmapPath(path),
                 "--policy", "public", "--policy", "system", "--policy", "signature").redirectErrorStream(true).start();
         String out = new String(p.getInputStream().readAllBytes()).trim();

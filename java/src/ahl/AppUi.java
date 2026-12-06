@@ -16,12 +16,12 @@ public final class AppUi {
     static final java.util.Map<String, A3.StandIn> STANDINS = new java.util.concurrent.ConcurrentHashMap<>();
 
     public static void setup() throws Throwable {
-        String out = System.getenv("WEGC_OUT");
+        String out = System.getenv("AHL_OUT");
         A3.OUT = out != null ? out : "/tmp";
         System.loadLibrary("wlwin");             // window layer + DisplayEventReceiver natives (before any Choreographer)
         Natives.install();                       // SurfaceControl, BLASTBufferQueue, InputChannel, ... (before their <clinit>)
         WindowLayer.connect();                   // output size/scale for the display; Looper attached at the first openSession
-        System.loadLibrary("wegc_kcm");        // A3.nKcmParcel (libahl_a3_rt is not loaded here)
+        System.loadLibrary("ahl_kcm");        // A3.nKcmParcel (libahl_a3_rt is not loaded here)
         A3.inputDevices();
         Win.loadKeyLayout("/system/usr/keylayout/Generic.kl");
         WindowLayer.frameListener = (w, avail, copy) -> {
@@ -63,13 +63,13 @@ public final class AppUi {
                         A3.rss();
                         java.util.TreeSet<String> gl = new java.util.TreeSet<>();   // which GL driver is mapped (GPU path: Mesa)
                         for (String l : Files.readAllLines(Paths.get("/proc/self/maps")))
-                            if (l.matches(".*/(libEGL[^/]*|libGLESv2[^/]*|libgallium[^/]*|[a-z0-9]+_dri\\.so|libwegc_gl\\.so)$")) gl.add(l.substring(l.lastIndexOf('/') + 1));
+                            if (l.matches(".*/(libEGL[^/]*|libGLESv2[^/]*|libgallium[^/]*|[a-z0-9]+_dri\\.so|libahl_gl\\.so)$")) gl.add(l.substring(l.lastIndexOf('/') + 1));
                         A3.log("GL libraries mapped: " + (gl.isEmpty() ? "none" : String.join(" ", gl)));
                         System.err.flush(); Runtime.getRuntime().halt(0);
                     }
                 } catch (java.io.IOException e) { A3.log("HOOK " + e); }
             }
-        }, "wegc-hooks");
+        }, "ahl-hooks");
         t.setDaemon(true); t.start();
     }
 }

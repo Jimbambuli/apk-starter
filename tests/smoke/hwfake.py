@@ -32,7 +32,7 @@ OBJ = {
     (N, NM): {'State': var('uint32 70'), 'Connectivity': var('uint32 4'), 'Metered': var('uint32 4'), 'WirelessEnabled': var('true'), 'WirelessHardwareEnabled': var('true'),
         'PrimaryConnection': GLib.Variant('o', N + '/ActiveConnection/2'), 'PrimaryConnectionType': var('"802-11-wireless"'),
         'Devices': GLib.Variant('ao', [DEV]), 'AllDevices': GLib.Variant('ao', [DEV])},
-    (N + '/ActiveConnection/2', NM + '.Connection.Active'): {'Type': var('"802-11-wireless"'), 'Devices': GLib.Variant('ao', [DEV]), 'Id': var('"Weg-C-Netz"'),
+    (N + '/ActiveConnection/2', NM + '.Connection.Active'): {'Type': var('"802-11-wireless"'), 'Devices': GLib.Variant('ao', [DEV]), 'Id': var('"AHL-Netz"'),
         'Ip4Config': GLib.Variant('o', N + '/IP4Config/2'), 'Ip6Config': GLib.Variant('o', '/')},
     (N + '/IP4Config/2', NM + '.IP4Config'): {'AddressData': var('[{"address": <"198.51.100.20">, "prefix": <uint32 24>}]'), 'Gateway': var('"198.51.100.1"'),
         'NameserverData': var('[{"address": <"198.51.100.53">}]'), 'Domains': GLib.Variant('as', []), 'Searches': GLib.Variant('as', [])},
@@ -40,7 +40,7 @@ OBJ = {
         'ActiveConnection': GLib.Variant('o', N + '/ActiveConnection/2')},
     (DEV, W): {'HwAddress': var('"02:00:00:00:00:02"'), 'Bitrate': var('uint32 433300'), 'ActiveAccessPoint': GLib.Variant('o', AP + '1'), 'LastScan': var('int64 1000'), 'WirelessCapabilities': var('uint32 1792'),
         'AccessPoints': GLib.Variant('ao', [AP + '1', AP + '2', AP + '3'])},
-    (AP + '1', NM + '.AccessPoint'): ap('Weg-C-Netz', '02:11:22:33:44:01', 5180, 80, 1, 0, 0x188, now),
+    (AP + '1', NM + '.AccessPoint'): ap('AHL-Netz', '02:11:22:33:44:01', 5180, 80, 1, 0, 0x188, now),
     (AP + '2', NM + '.AccessPoint'): ap('Offenes Netz', '02:11:22:33:44:02', 2437, 40, 0, 0, 0, now),
     (AP + '3', NM + '.AccessPoint'): ap('WPA3', '02:11:22:33:44:03', 2412, 20, 1, 0, 0x488, now),
 }

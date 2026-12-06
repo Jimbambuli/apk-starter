@@ -143,7 +143,7 @@ final class Am {
 
     static void configurationChanged() { configurationChanged(false); }
 
-    /** An app's own configuration changed (WegcPackageConfigs: its languages, its grammatical gender): its processes get
+    /** An app's own configuration changed (AhlPackageConfigs: its languages, its grammatical gender): its processes get
      *  theirs, as ATMS's PackageConfigurationUpdater.commit does (WindowProcessController.applyAppSpecificConfig). */
     static void packageConfigurationChanged(String pkg) {
         int n = 0;
@@ -157,10 +157,10 @@ final class Am {
         }
         D.log("broker: configuration of " + pkg + " to " + n + " processes");
     }
-    /** the configuration of pkg's processes: the global one with the app's own (WegcPackageConfigs) */
+    /** the configuration of pkg's processes: the global one with the app's own (AhlPackageConfigs) */
     static Configuration config(String pkg) {
         Configuration c = config();
-        com.android.server.wm.WegcPackageConfigs.apply(pkg, c);
+        com.android.server.wm.AhlPackageConfigs.apply(pkg, c);
         return c;
     }
     /** ... with assets: a new assets sequence first (ATMS.updateAssetConfiguration: CONFIG_ASSETS_PATHS). */
@@ -174,7 +174,7 @@ final class Am {
         for (IApplicationThread t : all) {
             ClientTransaction ct = new ClientTransaction(t);
             Configuration pc = new Configuration(c);
-            com.android.server.wm.WegcPackageConfigs.apply(pkgs.get(t), pc);
+            com.android.server.wm.AhlPackageConfigs.apply(pkgs.get(t), pc);
             ct.addTransactionItem(new android.app.servertransaction.ConfigurationChangeItem(pc, android.content.Context.DEVICE_ID_DEFAULT));
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
         }
@@ -260,12 +260,12 @@ final class Am {
     static Bundle coreSettings(String pkg) {
         Bundle b = new Bundle(), d = new Bundle();
         int[] size = AppConfig.size(pkg);   // for its window layer: the size of a new task, the mouse as a touchscreen
-        if (size != null) { d.putInt("wegc_task_w", size[0]); d.putInt("wegc_task_h", size[1]); }
-        if (AppConfig.get(pkg, "mouse") != null) d.putInt("wegc_mouse_touch", 1);
+        if (size != null) { d.putInt("ahl_task_w", size[0]); d.putInt("ahl_task_h", size[1]); }
+        if (AppConfig.get(pkg, "mouse") != null) d.putInt("ahl_mouse_touch", 1);
         String bar = AppConfig.get(pkg, "bar");   // its window bar (A3): 1 our header with Back, 2 the desktop's frame only, 3 + navigation bar
-        d.putInt("wegc_bar", bar == null || bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);   // none chosen: with Back, as 0.9.5
+        d.putInt("ahl_bar", bar == null || bar.equals("back") ? 1 : bar.equals("system") ? 2 : 3);   // none chosen: with Back, as 0.9.5
         String buttons = DesktopLook.buttonLayout();   // the order of our header's window buttons (9d)
-        if (buttons != null) d.putString("wegc_button_layout", buttons);
+        if (buttons != null) d.putString("ahl_button_layout", buttons);
         HeaderLook.put(d);   // "with Back" in the desktop's style (W2b); nothing given: WMShell's header
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
@@ -481,7 +481,7 @@ final class Am {
                 thread.bindApplication(s.procName != null ? s.procName : s.proc, app,
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
-                        0, false, false, false, false, cfg, com.android.server.wm.WegcPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
+                        0, false, false, false, false, cfg, com.android.server.wm.AhlPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
                         Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
@@ -1472,7 +1472,7 @@ final class Am {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode, source, null, null);
     }
     /** The options of a start by the command line: the desktop's activation token (XDG_ACTIVATION_TOKEN) for its window. */
-    static final String ACTIVATION = "wegc.activation";
+    static final String ACTIVATION = "ahl.activation";
     static Start newest(java.util.function.Predicate<Start> p) {
         Start n = null;
         for (Start x : TOKENS.values()) if (!x.died && p.test(x) && (n == null || x.resumedAt > n.resumedAt)) n = x;

@@ -1,4 +1,4 @@
-// seqecho SECONDS: (test, hw.sh) a program's MIDI port on the ALSA sequencer, "wegc-echo:echo": what comes to it goes back out to
+// seqecho SECONDS: (test, hw.sh) a program's MIDI port on the ALSA sequencer, "ahl-echo:echo": what comes to it goes back out to
 // whoever subscribed to it, a note one semitone higher (so an echo is told from what was sent). Prints "ready CLIENT:PORT",
 // then each event it echoes; ends after SECONDS.
 #include <alsa/asoundlib.h>
@@ -10,7 +10,7 @@
 int main(int argc, char** argv) {
     snd_seq_t* seq;
     if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK) < 0) { printf("no sequencer\n"); return 1; }
-    snd_seq_set_client_name(seq, "wegc-echo");
+    snd_seq_set_client_name(seq, "ahl-echo");
     int port = snd_seq_create_simple_port(seq, "echo",
             SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_READ | SND_SEQ_PORT_CAP_SUBS_WRITE,
             SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);

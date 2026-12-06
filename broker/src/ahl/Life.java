@@ -96,7 +96,7 @@ final class Life {
     /** Nothing left to do: a command (apk-starter, box.sh am) holds cmd.lock shared; one that comes now waits until the
      *  broker is gone and starts a new one. */
     private static void end() {
-        int l = nLock(System.getenv("WEGC_RUN") + "/cmd.lock");
+        int l = nLock(System.getenv("AHL_RUN") + "/cmd.lock");
         if (l < 0) return;   // again in a second
         if (!empty()) { Zygote.nClose(l); return; }
         Autostart.ending();

@@ -41,7 +41,7 @@ index 9003b76..eab54cb 100644
  }
  
 +#if defined(__linux__)
-+// Weg C: as ashmem-dev.cpp with memfd (without its ioctls, which only Android's kernels answer for a memfd)
++// AHL: as ashmem-dev.cpp with memfd (without its ioctls, which only Android's kernels answer for a memfd)
 +int ashmem_create_region(const char* name, size_t size) {
 +    unique_fd fd(syscall(__NR_memfd_create, name ? name : "none", MFD_CLOEXEC | MFD_ALLOW_SEALING));
 +    if (fd == -1 || ftruncate(fd, size) == -1) {

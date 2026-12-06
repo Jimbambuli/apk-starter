@@ -1,4 +1,4 @@
-// libiso: direct system calls (no libc in between) for org.wegc.isotest: call(nr, a..f) -> result or -errno. A String
+// libiso: direct system calls (no libc in between) for io.github.jimbambuli.ahl.isotest: call(nr, a..f) -> result or -errno. A String
 // argument is passed as its UTF-8 bytes, a byte[] as a pointer to a copy of it, a Number as it is.
 #include <jni.h>
 #include <stdint.h>
@@ -16,7 +16,7 @@ static int64_t sys(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_
 #endif
 }
 
-JNIEXPORT jlong JNICALL Java_org_wegc_isotest_Try_call(JNIEnv* env, jclass c, jlong nr, jobjectArray args) {
+JNIEXPORT jlong JNICALL Java_io_github_jimbambuli_ahl_isotest_Try_call(JNIEnv* env, jclass c, jlong nr, jobjectArray args) {
     jclass bytes = (*env)->FindClass(env, "[B"), num = (*env)->FindClass(env, "java/lang/Number"), str = (*env)->FindClass(env, "java/lang/String");
     jmethodID lv = (*env)->GetMethodID(env, num, "longValue", "()J");
     int64_t v[6] = {0, 0, 0, 0, 0, 0};

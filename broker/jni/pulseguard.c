@@ -1,5 +1,5 @@
 /*
- * libwegc_pulse.so: the sound server's socket as an app gets it (libaudioclient's side of AudioFlinger's checks). The
+ * libahl_pulse.so: the sound server's socket as an app gets it (libaudioclient's side of AudioFlinger's checks). The
  * PulseAudio protocol has no permissions: whoever has the socket records, loads modules into the server (files, network)
  * and moves other programs' streams. Each app therefore gets a socket of this library in the broker; frames pass
  * unchanged with their descriptors (memfd memory stays shared, only references pass here), control packets are let

@@ -6,7 +6,7 @@ index c8ef453..b66ce0e 100644
      defaults: ["libnativebridge-defaults"],
      visibility: [
          "//frameworks/base/cmds/app_process",
-+        "//frameworks/base/core/jni", // Weg C: NativeActivity on the host
++        "//frameworks/base/core/jni", // AHL: NativeActivity on the host
          // TODO(b/133140750): Clean this up.
          "//frameworks/base/native/webview/loader/libwebviewchromium_loader",
      ],
@@ -18,7 +18,7 @@ index 69a45a1..fa35c20 100644
      ],
      visibility: [
          "//art:__subpackages__",
-+        "//frameworks/base/core/jni", // Weg C: NativeActivity on the host
++        "//frameworks/base/core/jni", // AHL: NativeActivity on the host
          // TODO(b/133140750): Clean this up.
          "//frameworks/av/media/libstagefright",
          "//frameworks/native/libs/graphicsenv",
@@ -26,7 +26,7 @@ index 69a45a1..fa35c20 100644
      ],
      visibility: [
          "//frameworks/base/cmds/app_process",
-+        "//frameworks/base/core/jni", // Weg C: NativeActivity on the host
++        "//frameworks/base/core/jni", // AHL: NativeActivity on the host
          // TODO(b/133140750): Clean this up.
          "//frameworks/base/native/webview/loader",
      ],

@@ -4,7 +4,7 @@ the NetworkManager objects ConnectivityService reads (manager, active connection
 PropertiesChanged on the manager when the state named in the control file changes: ethernet | wifi-metered | both
 (ethernet the primary connection, wifi-metered active beside it) | none | wifi (the CTS setup's Wi-Fi alone). Its devices
 (GetDevices, GetDeviceByIpIface) with type and state; wlan0 a Wi-Fi device (WifiService: its wireless properties, an access
-point "wegc-test"); a saved connection for each device (Settings), ActivateConnection; the radio switch WirelessEnabled
+point "ahl-test"); a saved connection for each device (Settings), ActivateConnection; the radio switch WirelessEnabled
 (Set): off, the Wi-Fi connection ends, on again, it is active again.
 usage: nmfake.py CONTROLFILE [host]"""
 import os, socket, subprocess, sys
@@ -93,7 +93,7 @@ def props(path, iface):
                     'Nameservers': GLib.Variant('aay', [bytes([0x20, 0x01, 0x0d, 0xb8] + [0] * 11 + [0x53])] if s.get('dns6', True) else []),
                     'Domains': GLib.Variant('as', []), 'Searches': GLib.Variant('as', [])}
     if path == AP:
-        return {'Ssid': GLib.Variant('ay', b'wegc-test'), 'HwAddress': GLib.Variant('s', '02:00:00:00:01:01'), 'Strength': GLib.Variant('y', 80),
+        return {'Ssid': GLib.Variant('ay', b'ahl-test'), 'HwAddress': GLib.Variant('s', '02:00:00:00:01:01'), 'Strength': GLib.Variant('y', 80),
                 'Frequency': GLib.Variant('u', 5180), 'Flags': GLib.Variant('u', 1), 'WpaFlags': GLib.Variant('u', 0),
                 'RsnFlags': GLib.Variant('u', 0x188), 'LastSeen': GLib.Variant('i', 1000), 'Mode': GLib.Variant('u', 2), 'MaxBitrate': GLib.Variant('u', 866000)}
     return {}
@@ -165,7 +165,7 @@ def settings_call(c, sender, path, iface, method, params, inv):
     d = {'connection': {'id': GLib.Variant('s', s['iface'] + '-' + str(s['n'])), 'type': GLib.Variant('s', s['type']),
                         'uuid': GLib.Variant('s', '00000000-0000-4000-8000-%012d' % s['n']), 'interface-name': GLib.Variant('s', s['iface'])}}
     if s['type'] == '802-11-wireless':
-        d['802-11-wireless'] = {'ssid': GLib.Variant('ay', b'wegc-test'), 'mode': GLib.Variant('s', 'infrastructure')}
+        d['802-11-wireless'] = {'ssid': GLib.Variant('ay', b'ahl-test'), 'mode': GLib.Variant('s', 'infrastructure')}
         d['802-11-wireless-security'] = {'key-mgmt': GLib.Variant('s', 'wpa-psk')}
     inv.return_value(GLib.Variant('(a{sa{sv}})', (d,)))
 conn.register_object(P + '/Settings', SET_XML[0], settings_call, None, None)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# What native code of apps and the framework's native methods find, on an assembled tree (org.wegc.ndktest, data/*-exceptions.txt):
+# What native code of apps and the framework's native methods find, on an assembled tree (io.github.jimbambuli.ahl.ndktest, data/*-exceptions.txt):
 #   ndk       every public name of the NDK's libraries as the app's linker resolves it (x86_64)
 #   arm64     the same for arm64 code: names its libraries (Berberis' proxies) have; what the host lacks is the x86_64 list
 #   jni       native methods of the boot class path that nothing is registered for
@@ -9,11 +9,11 @@
 # usage: ndk.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; PARTS=${*:-ndk arm64 jni services works vsync hz}
 B=$(readlink -f $T/broker); X=$(dirname $(readlink -f $0)); D=$T/data
-export WEGC_HWUI_RENDERER=skiagl; : > $O/summary.txt
-P=org.wegc.ndktest
+export AHL_HWUI_RENDERER=skiagl; : > $O/summary.txt
+P=io.github.jimbambuli.ahl.ndktest
 # run NAME PART PERMS: the app's part
 run() {
-  WEGC_AM_URL=$2 timeout 120 bash $X/gui.sh $T $O/$1 $B/ndktest.apk $P 10150 "$3" "waitlog:NDKT (done|FAILED) $2" > $O/$1.txt 2>&1
+  AHL_AM_URL=$2 timeout 120 bash $X/gui.sh $T $O/$1 $B/ndktest.apk $P 10150 "$3" "waitlog:NDKT (done|FAILED) $2" > $O/$1.txt 2>&1
   grep -ao 'NDKT .*' $O/$1/app.log > $O/$1.lines
   grep -q "^NDKT done $2" $O/$1.lines || { echo "FAIL $1 did not finish: $(grep -a 'NDKT FAILED' $O/$1.lines)" >> $O/summary.txt; return 1; }
 }
@@ -75,7 +75,7 @@ for N in $PARTS; do case $N in
       chk works 'options panel: 85 rotation 0'   # landscape output, not turned: DisplayContent's RIGHT|BOTTOM
       chk works 'battery: true -1'   # no battery: on mains, no charge steps measured
       chk works 'tasks: 1 \.Main true, app tasks 1 \.Main true'
-      chk works 'pending tag: p:org\.wegc\.TAG'
+      chk works 'pending tag: p:io\.github\.jimbambuli\.ahl\.TAG'
       chk works 'network activity: true removed'   # no idle timers: always active
       chk works 'netstats: SecurityException, own 0 buckets, usage callback removed'   # no usage access; no counters per uid
       chk works 'net owner: -1, diagnostics removed'
@@ -100,7 +100,7 @@ for N in $PARTS; do case $N in
     run works64 works "abi=arm64-v8a" && { works works64
       chk works64 'libc: mutex 110 rwlock 16 110 sem 0 110 open 38 spawn 0 flags 8 exit 127 names SEGV RTMIN\+2 1 11 long 1 0 0 finite 1 funopen 3 abc winsize 9 quick 1 pwait2 -1 res 0'; };;
   vsync) run vsync vsync "" && vsync vsync 60.0;;
-  hz) WEGC_HZ=144000 run hz vsync "" && vsync hz 143.8;;
+  hz) AHL_HZ=144000 run hz vsync "" && vsync hz 143.8;;
   *) echo "part? $N"; exit 2;;
 esac; done
 ! grep -q '^FAIL' $O/summary.txt && grep -q '^ok' $O/summary.txt

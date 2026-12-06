@@ -104,7 +104,7 @@ final class VirtualDisplays {
         VDisplay d = new VDisplay();
         d.id = id; next++; d.cast = cast; d.name = c.getName(); d.pkg = pkg; d.width = c.getWidth(); d.height = c.getHeight(); d.dpi = c.getDensityDpi(); d.flags = flags;
         d.surface = copy(c.getSurface()); d.callback = cb;
-        d.root = new SurfaceControl.Builder().setName("virtual display " + d.id).setContainerLayer().setCallsite("wegc").build();
+        d.root = new SurfaceControl.Builder().setName("virtual display " + d.id).setContainerLayer().setCallsite("ahl").build();
         new SurfaceControl.Transaction().show(d.root).apply();
         d.task = new WindowLayer.Task(-d.id, null);
         d.task.display = d;

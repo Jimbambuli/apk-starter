@@ -7,7 +7,7 @@
 -#ifndef __ANDROID_NATIVE_BRIDGE__
 +#if !defined(__ANDROID__)
 +
-+// Weg C: on the host the runtime's libraries are at ART's root, which every process has
++// AHL: on the host the runtime's libraries are at ART's root, which every process has
 +#define SYSLIBPATH "/apex/com.android.art/lib64"
 +#define SYSLIBPATH_BC "/apex/com.android.art/lib64"
 +#define SYSLIBPATH_VENDOR "/system/vendor/lib64"
@@ -24,7 +24,7 @@
  
 +#ifdef __ANDROID__
  const char* SharedLibraryUtils::LD_EXE_PATH = "/system/bin/ld.mc";
-+#else  // Weg C: the host's, next to dalvikvm at ART's root
++#else  // AHL: the host's, next to dalvikvm at ART's root
 +const char* SharedLibraryUtils::LD_EXE_PATH = "/apex/com.android.art/bin/ld.mc";
 +#endif
  const char* SharedLibraryUtils::RS_CACHE_DIR = "com.android.renderscript.cache";
@@ -34,7 +34,7 @@
                                        vndkLibPath,
                                        libPath,
                                        linkDriverName.c_str(),
-+#ifdef __ANDROID__  // Weg C: glibc has no libc.so/libm.so to link against; the process has them loaded
++#ifdef __ANDROID__  // AHL: glibc has no libc.so/libm.so to link against; the process has them loaded
                                        "-lm",
                                        "-lc",
 +#endif

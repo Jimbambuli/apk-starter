@@ -26,7 +26,7 @@ import java.util.WeakHashMap;
  * Not built: SurfaceTexture previews (the host has no SurfaceTexture: only the callbacks run), GPS tags, thumbnails.
  */
 final class Camera1 {
-    static native void install();   // libwegc_app
+    static native void install();   // libahl_app
     static final int MSG_ERROR = 1, MSG_SHUTTER = 2, MSG_FOCUS = 4, MSG_PREVIEW_FRAME = 0x10, MSG_COMPRESSED = 0x100, MSG_RAW_NOTIFY = 0x200;
     static final int ERROR_UNKNOWN = 1, ERROR_EVICTED = 2, ERROR_DISABLED = 3;
     static final int NV21 = 17, YV12 = 0x32315659;
@@ -233,7 +233,7 @@ final class Camera1 {
             case "previewEnabled": return previewing;
             case "setHasPreviewCallback": synchronized (this) { oneShot = a != 0 && b == 0; manual = a != 0 && b != 0; if (!manual) buffers.clear(); } return null;
             case "_addCallbackBuffer": if (b == MSG_PREVIEW_FRAME) synchronized (this) { buffers.add((byte[]) o); } return null;
-            case "record": record((Surface) o, a, b); return null;   // MediaRecorder (vendor/weg-c/media/RecorderCamera.cpp)
+            case "record": record((Surface) o, a, b); return null;   // MediaRecorder (vendor/ahl/media/RecorderCamera.cpp)
             case "native_autoFocus":   // fixed focus: at once, and focused
                 if (!previewing) throw new RuntimeException("autoFocus failed");
                 event(MSG_FOCUS, 1, 0, null); return null;

@@ -1,6 +1,6 @@
 /*
  * Volume shapers and playback speed of AudioTrack and MediaPlayer, on a Stream (audio_stream.h): shapers are AOSP's
- * (libwegc_shaper, loaded with the first), their volume goes to the sound server with the app's own every 10 ms; speed and
+ * (libahl_shaper, loaded with the first), their volume goes to the sound server with the app's own every 10 ms; speed and
  * pitch are sonic's, as in AudioFlinger. Included once per library (static functions).
  */
 #include <dlfcn.h>
@@ -38,11 +38,11 @@ static void *shaper_run(void *u) {
 static jint shaper_apply(JNIEnv *e, Shapers *s, Stream *st, int32_t playing, jobject config, jobject op) {
     pthread_mutex_lock(&shaper_lock);
     if (!shaper_lib.create) {
-        void *h = dlopen("libwegc_shaper.so", RTLD_NOW);
+        void *h = dlopen("libahl_shaper.so", RTLD_NOW);
         if (!h) { pthread_mutex_unlock(&shaper_lock); LOG("%s", dlerror()); return -38; }
-        shaper_lib.delete = dlsym(h, "wegc_shaper_delete"); shaper_lib.apply = dlsym(h, "wegc_shaper_apply");
-        shaper_lib.state = dlsym(h, "wegc_shaper_state"); shaper_lib.volume = dlsym(h, "wegc_shaper_volume");
-        shaper_lib.create = dlsym(h, "wegc_shaper_new");
+        shaper_lib.delete = dlsym(h, "ahl_shaper_delete"); shaper_lib.apply = dlsym(h, "ahl_shaper_apply");
+        shaper_lib.state = dlsym(h, "ahl_shaper_state"); shaper_lib.volume = dlsym(h, "ahl_shaper_volume");
+        shaper_lib.create = dlsym(h, "ahl_shaper_new");
     }
     if (!s->h) { s->h = shaper_lib.create((uint32_t)(st ? st->rate : 48000)); }
     s->playing = playing;

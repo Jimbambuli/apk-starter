@@ -27,7 +27,7 @@ final class Preferred {
         return s;
     }
     static boolean matches(P p, Intent i, String type) {
-        return p.filter.match(i.getAction(), type, i.getScheme(), i.getData(), i.getCategories(), "wegc") >= 0;
+        return p.filter.match(i.getAction(), type, i.getScheme(), i.getData(), i.getCategories(), "ahl") >= 0;
     }
     synchronized void add(IntentFilter f, int match, ComponentName[] set, ComponentName a, boolean always) {
         P p = new P();

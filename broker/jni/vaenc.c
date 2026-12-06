@@ -1,4 +1,4 @@
-/* The app's side of vaenc.h: starts wegc-vaenc (beside this library), speaks to it and ends it. */
+/* The app's side of vaenc.h: starts ahl-vaenc (beside this library), speaks to it and ends it. */
 #define _GNU_SOURCE
 #include "vaenc.h"
 #include <dlfcn.h>
@@ -17,7 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define VLOG(...) do { fprintf(stderr, "wegc-media: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define VLOG(...) do { fprintf(stderr, "ahl-media: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define HELPERS 8   /* at the same time in a process */
 
 struct vaenc { int32_t sock, pidfd, dead; pid_t pid; uint8_t *map; vaenc_config c; vaenc_sink sink; void *u; };
@@ -29,7 +29,7 @@ static int32_t start(vaenc *v, int32_t sock) {
     char path[512];
     if (!dladdr((void *)vaenc_open, &me) || !me.dli_fname) return -1;
     const char *slash = strrchr(me.dli_fname, '/');
-    snprintf(path, sizeof path, "%.*swegc-vaenc", slash ? (int)(slash - me.dli_fname + 1) : 0, me.dli_fname);
+    snprintf(path, sizeof path, "%.*sahl-vaenc", slash ? (int)(slash - me.dli_fname + 1) : 0, me.dli_fname);
     int32_t n = 0;
     while (environ[n]) n++;
     char **env = calloc((size_t)n + 2, sizeof *env);
@@ -47,7 +47,7 @@ static int32_t start(vaenc *v, int32_t sock) {
     posix_spawn_file_actions_addclosefrom_np(&fa, 4);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
     posix_spawnattr_setsigmask(&at, &none); posix_spawnattr_setsigdefault(&at, &all);
-    int32_t r = posix_spawn(&v->pid, path, &fa, &at, (char *[]){"wegc-vaenc", NULL}, env);
+    int32_t r = posix_spawn(&v->pid, path, &fa, &at, (char *[]){"ahl-vaenc", NULL}, env);
     posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at);
     free(env);
     if (r != 0) { VLOG("%s: %s", path, strerror(r)); v->pid = 0; return -1; }
@@ -105,7 +105,7 @@ vaenc *vaenc_open(const vaenc_config *c, vaenc_sink sink, void *u) {
     if (!v) return NULL;
     *v = (vaenc){.sock = -1, .pidfd = -1, .c = *c, .sink = sink, .u = u, .map = MAP_FAILED};
     int32_t sv[2] = {-1, -1}, ok = 0, mem = -1;
-    if (atomic_fetch_add(&open_count, 1) < HELPERS && (mem = memfd_create("wegc-vaenc", MFD_CLOEXEC | MFD_ALLOW_SEALING)) >= 0
+    if (atomic_fetch_add(&open_count, 1) < HELPERS && (mem = memfd_create("ahl-vaenc", MFD_CLOEXEC | MFD_ALLOW_SEALING)) >= 0
         && ftruncate(mem, vaenc_size(c)) == 0 && fcntl(mem, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0
         && (v->map = mmap(NULL, vaenc_size(c), PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0)) != MAP_FAILED
         && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) == 0 && start(v, sv[1]) == 0) {

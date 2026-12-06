@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Second test app for the broker smoke test: content providers, a receiver and a service (classes from the hello dex). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.wegc.prov"
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.prov"
     android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <application android:label="Provider" android:hasCode="true">
-        <provider android:name="org.wegc.hello.Prov" android:authorities="org.wegc.prov" android:exported="true" />
-        <provider android:name="org.wegc.hello.Prov$Private" android:authorities="org.wegc.prov.private" android:exported="false" />
-        <receiver android:name="org.wegc.hello.Rcv" android:exported="true" />
-        <service android:name="org.wegc.hello.Svc" android:exported="true" />
+        <provider android:name="io.github.jimbambuli.ahl.hello.Prov" android:authorities="io.github.jimbambuli.ahl.prov" android:exported="true" />
+        <provider android:name="io.github.jimbambuli.ahl.hello.Prov$Private" android:authorities="io.github.jimbambuli.ahl.prov.private" android:exported="false" />
+        <receiver android:name="io.github.jimbambuli.ahl.hello.Rcv" android:exported="true" />
+        <service android:name="io.github.jimbambuli.ahl.hello.Svc" android:exported="true" />
     </application>
 </manifest>

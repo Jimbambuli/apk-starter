@@ -1,6 +1,6 @@
 /*
  * AAudio (NDK libaaudio, interface of Android 16) on the desktop's sound server (audio_stream.h, the same streams as
- * AudioTrack/AudioRecord of Weg C). Taken from the ATL fork (fix-r22 src/libaaudio/aaudio.c, Jimbambuli), its ALSA
+ * AudioTrack/AudioRecord of AHL). Taken from the ATL fork (fix-r22 src/libaaudio/aaudio.c, Jimbambuli), its ALSA
  * layer replaced by audio_stream.h; builder, validation, states and callbacks are unchanged.
  *
  * The behaviour follows AOSP's non-MMAP path in frameworks/av/media/libaaudio:

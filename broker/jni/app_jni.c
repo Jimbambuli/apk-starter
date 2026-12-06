@@ -19,10 +19,10 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <inttypes.h>
-struct wegc_log_message { size_t struct_size; int32_t buffer_id; int32_t priority; const char* tag; const char* file;
+struct ahl_log_message { size_t struct_size; int32_t buffer_id; int32_t priority; const char* tag; const char* file;
                           uint32_t line; const char* message; };   // struct __android_log_message (android/log.h)
 static FILE* log_stream;
-static void wegc_logger(const struct wegc_log_message* m) {
+static void ahl_logger(const struct ahl_log_message* m) {
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     struct tm now; localtime_r(&ts.tv_sec, &now);
     char t[32]; size_t n = strftime(t, sizeof t, "%m-%d %H:%M:%S", &now);
@@ -36,15 +36,15 @@ static void wegc_logger(const struct wegc_log_message* m) {
         fprintf(log_stream, "%s %5d %5" PRIu64 " %c %-8s: %s\n", t, getpid(), (uint64_t)syscall(SYS_gettid), pc[p], tag, m->message);
 }
 static void log_to_own_stderr(void) {
-    void (*set)(void (*)(const struct wegc_log_message*)) = (void (*)(void (*)(const struct wegc_log_message*)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
+    void (*set)(void (*)(const struct ahl_log_message*)) = (void (*)(void (*)(const struct ahl_log_message*)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
     int fd = fcntl(2, F_DUPFD_CLOEXEC, 3);
-    if (set == NULL || fd < 0 || (log_stream = fdopen(fd, "a")) == NULL) { fprintf(stderr, "wegc_app: liblog stays on stderr\n"); return; }
+    if (set == NULL || fd < 0 || (log_stream = fdopen(fd, "a")) == NULL) { fprintf(stderr, "ahl_app: liblog stays on stderr\n"); return; }
     setvbuf(log_stream, NULL, _IOLBF, 0);
-    set(wegc_logger);
+    set(ahl_logger);
 }
 // ahl.Zygote: a forked child logs to the file the broker sent (stdio too, zygote.c)
-int32_t wegc_log_fd(void) { return log_stream != NULL ? fileno(log_stream) : -1; }
-void wegc_log_redirect(int32_t fd) { if (log_stream != NULL) { fflush(log_stream); dup2(fd, fileno(log_stream)); } }
+int32_t ahl_log_fd(void) { return log_stream != NULL ? fileno(log_stream) : -1; }
+void ahl_log_redirect(int32_t fd) { if (log_stream != NULL) { fflush(log_stream); dup2(fd, fileno(log_stream)); } }
 
 // No linker namespaces on the host: success (null = no error message)
 JNIEXPORT jstring JNICALL Java_com_android_internal_os_ClassLoaderFactory_createClassloaderNamespace(
@@ -168,11 +168,11 @@ static jboolean nSetQuotaProjectId(JNIEnv* env, jobject self, jstring path, jlon
 // libraries of the declaring class loader, so register explicitly, method by method (a missing one is reported only).
 static void reg(JNIEnv* env, const char* cls, const char* name, const char* sig, void* fn) {
     jclass c = (*env)->FindClass(env, cls);
-    if (c == NULL) { (*env)->ExceptionClear(env); fprintf(stderr, "wegc_app: no class %s\n", cls); return; }
+    if (c == NULL) { (*env)->ExceptionClear(env); fprintf(stderr, "ahl_app: no class %s\n", cls); return; }
     JNINativeMethod m = {(char*)name, (char*)sig, fn};
     if ((*env)->RegisterNatives(env, c, &m, 1) != 0) {
         (*env)->ExceptionClear(env);
-        fprintf(stderr, "wegc_app: cannot register %s.%s%s\n", cls, name, sig);
+        fprintf(stderr, "ahl_app: cannot register %s.%s%s\n", cls, name, sig);
     }
     (*env)->DeleteLocalRef(env, c);
 }

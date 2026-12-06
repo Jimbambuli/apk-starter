@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor;
 
 /**
  * TestNetworkManager's service (ConnectivityManager.startOrGetTestNetworkService, as TestNetworkService): TUN/TAP
- * interfaces for the instrumentation of the shell (MANAGE_TEST_NETWORKS). Only in the CTS setup (WEGC_TEST_TAPS): it
+ * interfaces for the instrumentation of the shell (MANAGE_TEST_NETWORKS). Only in the CTS setup (AHL_TEST_TAPS): it
  * makes persistent devices testtapN/testtunN beforehand in a network namespace of its own, owned by the broker's uid,
  * which the broker attaches to without CAP_NET_ADMIN (the broker has no capabilities; creating a device, adding an
  * address or bringing it up would need it, so the devices come up and without addresses: IPv6 link-local only, as
@@ -17,7 +17,7 @@ import android.os.ParcelFileDescriptor;
  * Not here: addresses (createInterface with LinkAddresses), carrier control, setupTestNetwork (an agent in the system server).
  */
 final class TestNetworks extends android.net.connectivity.android.net.ITestNetworkManager.Stub {
-    static final String TAPS = System.getenv("WEGC_TEST_TAPS");   // the number of devices of each kind the setup made
+    static final String TAPS = System.getenv("AHL_TEST_TAPS");   // the number of devices of each kind the setup made
     private static native int nAttach(String name, boolean tun);
 
     static void enforce() {   // TestNetworkService.enforceTestNetworkPermissions
@@ -44,7 +44,7 @@ final class TestNetworks extends android.net.connectivity.android.net.ITestNetwo
             if (iface != null || fd != -16) break;   // EBUSY: attached, the next one
         }
         throw new IllegalStateException("no test interface (" + (iface != null ? iface : prefix + "N") + "): errno " + -err
-                + "; only persistent devices of the CTS setup (WEGC_TEST_TAPS) can be attached without CAP_NET_ADMIN");
+                + "; only persistent devices of the CTS setup (AHL_TEST_TAPS) can be attached without CAP_NET_ADMIN");
     }
     public void setCarrierEnabled(TestNetworkInterface iface, boolean enabled) {
         enforce(); throw new UnsupportedOperationException("carrier of a test interface: needs CAP_NET_ADMIN");

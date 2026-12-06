@@ -6,7 +6,7 @@ index 4d64b76..36e96a5 100644
  
  aidl_interface {
      name: "android.hardware.drm",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      vendor_available: true,
      srcs: ["android/hardware/drm/*.aidl"],
      stability: "vintf",
@@ -18,7 +18,7 @@ index b2d53ab..348347b 100644
  
  aidl_interface {
      name: "android.hardware.graphics.allocator",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      vendor_available: true,
      double_loadable: true,
      srcs: ["android/hardware/graphics/allocator/*.aidl"],
@@ -30,7 +30,7 @@ index f4196b9..35228f0 100644
  
  cc_library_headers {
      name: "libimapper_stablec",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      export_include_dirs: ["include"],
      vendor_available: true,
      header_libs: [
@@ -38,7 +38,7 @@ index f4196b9..35228f0 100644
  
  cc_library_headers {
      name: "libimapper_providerutils",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      vendor_available: true,
      export_include_dirs: ["implutils/include"],
      header_libs: [
@@ -50,7 +50,7 @@ index 829971d..5ad6bf7 100644
  aidl_interface {
      name: "android.hardware.media.bufferpool2",
      vendor_available: true,
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      double_loadable: true,
      srcs: ["android/hardware/media/bufferpool2/*.aidl"],
      headers: [
@@ -62,7 +62,7 @@ index c5ecacd..2fced8d 100644
      name: "android.hardware.media.c2",
      min_sdk_version: "30",
      vendor_available: true,
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      double_loadable: true,
      srcs: ["android/hardware/media/c2/*.aidl"],
      headers: [
@@ -74,7 +74,7 @@ index 03167fc..4b9e94e 100644
  
  aidl_interface {
      name: "android.hardware.tv.tuner",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      vendor_available: true,
      srcs: ["android/hardware/tv/tuner/*.aidl"],
      imports: [

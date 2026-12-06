@@ -127,7 +127,7 @@ index a9eaf07..a0b4d13 100644
 +            if (kernelFields->mObjects[i] >= offset && kernelFields->mObjects[i] < offset + len) dataOnly = false;
 +        }
 +    }
-+    // Weg C: a fresh Parcel that gets objects of an RPC Parcel (Bundle.readFromParcelInner copies a lazily unparcelled
++    // AHL: a fresh Parcel that gets objects of an RPC Parcel (Bundle.readFromParcelInner copies a lazily unparcelled
 +    // Bundle into Parcel.obtain(); a process serving several sessions has no default session) takes the source's session
 +    if (!dataOnly && !isForRpc() && parcel->isForRpc() && mData == nullptr) {
 +        markForRpc(parcel->maybeRpcFields()->mSession);
@@ -146,7 +146,7 @@ index a9eaf07..a0b4d13 100644
 +        }
 +    }
 +#ifdef BINDER_WITH_KERNEL_IPC
-+    // Weg C: an RPC Parcel that gets objects of a kernel-format Parcel (a call of this process on a binder it forwards
++    // AHL: an RPC Parcel that gets objects of a kernel-format Parcel (a call of this process on a binder it forwards
 +    // from another session, RpcForwarder::onTransact): data copied, objects written again for this session
 +    if (!dataOnly && isForRpc() && parcel->maybeKernelFields() != nullptr) {
 +        if (maybeRpcFields()->mSendState != RpcFields::RpcSendState::NOT_SENT) return BAD_TYPE;
@@ -240,7 +240,7 @@ index a9eaf07..a0b4d13 100644
 -                    sp<IBinder> binder = rpcFields->mSession->state()->lookupAddress(addr);
 +                    sp<IBinder> binder;
 +                    if (otherRpcFields->mSendState == RpcFields::RpcSendState::RECEIVED) {
-+                        // Weg C: lookupAddress only knows binders this process sent; a received Parcel holds its
++                        // AHL: lookupAddress only knows binders this process sent; a received Parcel holds its
 +                        // binders itself (acquired once, in rpcSetDataReference)
 +                        const size_t savedOtherPos = parcel->mDataPos;
 +                        parcel->mDataPos = objPos;
@@ -258,7 +258,7 @@ index a9eaf07..a0b4d13 100644
      } else if (const auto* rpcFields = maybeRpcFields()) {
          for (uint32_t pos : rpcFields->mObjectPositions) {
 -            if (offset <= pos && pos < limit) {
-+            // Weg C: the whole object (type, fd index) in the range, as for flat_binder_object above
++            // AHL: the whole object (type, fd index) in the range, as for flat_binder_object above
 +            if (offset <= pos && pos + 2 * sizeof(int32_t) <= limit) {
                  const auto* type = reinterpret_cast<const RpcFields::ObjectType*>(mData + pos);
                  if (*type == RpcFields::TYPE_NATIVE_FILE_DESCRIPTOR) {
@@ -267,7 +267,7 @@ index a9eaf07..a0b4d13 100644
      }
  }
  
-+// Weg C: see Parcel.h; set once by the process' RPC client before Parcels are used across processes
++// AHL: see Parcel.h; set once by the process' RPC client before Parcels are used across processes
 +// (never destroyed: no exit-time destructors in libbinder)
 +static std::mutex& defaultRpcSessionMutex() {
 +    static std::mutex* m = new std::mutex;
@@ -290,7 +290,7 @@ index a9eaf07..a0b4d13 100644
  
  #endif // BINDER_WITH_KERNEL_IPC
  
-+// Weg C (no kernel binder, all IPC of a process goes over RPC binder): writeInterfaceToken/enforceInterface use the
++// AHL (no kernel binder, all IPC of a process goes over RPC binder): writeInterfaceToken/enforceInterface use the
 +// StrictMode/WorkSource/vendor header over RPC binder as well, so that the Parcel layout and the propagation of the
 +// StrictMode policy are as over the kernel driver (upstream RPC binder writes the interface token only).
 +#ifdef BINDER_WITH_KERNEL_IPC
@@ -455,7 +455,7 @@ index 9574ea9..e11334d 100644
  
 +namespace {
 +// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, pid
-+constexpr uint32_t kForwardedCallerMagic = 0x63676577; // "wegc"
++constexpr uint32_t kForwardedCallerMagic = 0x63676577; // "ahl"
 +std::atomic<bool> gForwardForeignBinders = false;
 +// set by a forwarder for the one transaction it sends (taken by RpcState::transactAddress)
 +struct ForwardedCaller {
@@ -752,7 +752,7 @@ index 9574ea9..e11334d 100644
 +                            static_cast<uid_t>(transaction->reserved[1]),
 +                            static_cast<pid_t>(transaction->reserved[2]));
 +                }
-+                // Weg C, as IPCThreadState::executeCommand: the header read by enforceInterface sets the StrictMode
++                // AHL, as IPCThreadState::executeCommand: the header read by enforceInterface sets the StrictMode
 +                // policy and the WorkSource for this call only; one-way calls run without StrictMode
 +                IPCThreadState* ipc = IPCThreadState::self();
 +                const int32_t origStrictModePolicy = ipc->getStrictModePolicy();
@@ -908,7 +908,7 @@ index a9da8fd..05f45ec 100644
      // markForBinder or markForRpc).
      LIBBINDER_EXPORTED bool isForRpc() const;
  
-+    // Weg C (no kernel binder, one RPC session per process): Parcels created or recycled afterwards are crafted for
++    // AHL (no kernel binder, one RPC session per process): Parcels created or recycled afterwards are crafted for
 +    // this session (as if markForRpc had been called), so that code obtaining Parcels without a target binder
 +    // (AIDL proxies compiled into apps: Parcel.obtain()) can transact over RPC binder. nullptr: kernel format again.
 +    LIBBINDER_EXPORTED static void setDefaultRpcSession(const sp<RpcSession>& session);

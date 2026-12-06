@@ -1,6 +1,6 @@
 #!/bin/bash
 # Broker modules and life cycle on an assembled tree:
-#   loaded  org.wegc.mod with its window (a simple app): what the broker has loaded (modcheck.py), another installed package too
+#   loaded  io.github.jimbambuli.ahl.mod with its window (a simple app): what the broker has loaded (modcheck.py), another installed package too
 #   events  service manager answers, linkToDeath between apps, CONNECTIVITY_ACTION, BOOT_COMPLETED once per boot and not for
 #           a package never started, a process with an activity (and one it is bound to) stays
 #   end     processes without work end, an alarm keeps the broker and starts its app again, then the broker ends and leaves
@@ -17,19 +17,19 @@
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage}
-export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
+export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
-export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$B WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
-export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis)
+export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
+export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis)
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fi >> $O/summary.txt; }
-P=org.wegc.mod
+P=io.github.jimbambuli.ahl.mod
 
 loaded() {
   mkdir -p $O/noinput
   dbus-daemon --session --nofork --nopidfile --address=unix:path=$O/system_bus > /dev/null 2>&1 & local BUS=$!   # in the system bus' place: whether the broker stays connected
-  export WEGC_SYSTEM_BUS=unix:path=$O/system_bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$O/system_bus; sleep 0.3
-  WEGC_INPUT=$O/noinput WEGC_EXTRA="$B/mod2.apk org.wegc.mod2 10141" WEGC_GUI_DRIVE="python3 -I $B/modcheck.py" WEGC_HWUI_RENDERER=skiagl \
-    bash $B/gui.sh $T $O/loaded $B/mod.apk org.wegc.mod 10140 "" wait:3 > $O/loaded.txt 2>&1
+  export AHL_SYSTEM_BUS=unix:path=$O/system_bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$O/system_bus; sleep 0.3
+  AHL_INPUT=$O/noinput AHL_EXTRA="$B/mod2.apk io.github.jimbambuli.ahl.mod2 10141" AHL_GUI_DRIVE="python3 -I $B/modcheck.py" AHL_HWUI_RENDERER=skiagl \
+    bash $B/gui.sh $T $O/loaded $B/mod.apk io.github.jimbambuli.ahl.mod 10140 "" wait:3 > $O/loaded.txt 2>&1
   kill $BUS
   cat $O/loaded/drive-extra.txt >> $O/loaded.txt 2>/dev/null
   grep '^FAIL' $O/loaded/drive-extra.txt | sed 's/^FAIL/FAIL loaded:/' >> $O/summary.txt
@@ -46,17 +46,17 @@ run() {
   cp $B/mod.apk $D/reg/$P/base.apk; cp $B/mod2.apk $D/reg/${P}2/base.apk
   printf '%s\n' "$P 10140 started" "${P}2 10141" > $D/reg/packages.conf
   { cat <<IN
-D=$D; B=$B; export WEGC_RUN=$D/run WEGC_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
-unset PULSE_SERVER DISPLAY WEGC_PULSE WEGC_INPUT WEGC_PIPEWIRE WEGC_DESKTOP_DATA
-kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
-for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc WEGC_HWUI_RENDERER=skiagl
+D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+unset PULSE_SERVER DISPLAY AHL_PULSE AHL_INPUT AHL_PIPEWIRE AHL_DESKTOP_DATA
+kwin_wayland --virtual --no-lockscreen --socket ahl > $D/kwin.log 2>&1 & KP=\$!
+for i in \$(seq 50); do [ -S $D/xdg/ahl ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=ahl AHL_HWUI_RENDERER=skiagl
 python3 -I $B/nmfake.py $D/nm.ctl host > $D/nmfake.log 2>&1 & NM=\$!
 for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
-export WEGC_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
+export AHL_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
 L=$D/log/$P.log L2=$D/log/${P}2.log
 start() { bash $B/box.sh broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
   for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
-am() { WEGC_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
+am() { AHL_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 IN
     cat; echo 'kill $BP 2>/dev/null; wait $BP; kill $NM $KP 2>/dev/null; wait'; } > $D/inner.sh
@@ -66,12 +66,12 @@ IN
 events() {
   run events <<'IN'
 start broker
-am sm,net,rem; has 20 'MOD connected org.wegc.mod$' $L
-has 10 'manifest org.wegc.mod android.intent.action.BOOT' $L
+am sm,net,rem; has 20 'MOD connected io.github.jimbambuli.ahl.mod$' $L
+has 10 'manifest io.github.jimbambuli.ahl.mod android.intent.action.BOOT' $L
 echo none > $D/nm.ctl; has 8 'MOD net change .*DISCONNECTED' $L
 echo ethernet > $D/nm.ctl; has 8 'MOD net change .*[0-9] CONNECTED' $L
 am death; has 10 'MOD disconnected' $L
-echo none > $D/nm.ctl; has 8 'manifest org.wegc.mod2 android.net' $L2
+echo none > $D/nm.ctl; has 8 'manifest io.github.jimbambuli.ahl.mod2 android.net' $L2
 sleep 36
 kill $BP; wait $BP
 start broker2; am none; has 10 'cmd none' $L; sleep 3
@@ -82,15 +82,15 @@ IN
   chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
   chk "first use by many threads: one object" "grep -q 'MOD sm race objects 1$' $L"
   chk "linkToDeath between apps" "grep -q 'MOD binderDied alive false' $L"
-  chk "onServiceDisconnected" "grep -q 'MOD disconnected org.wegc.mod2' $L"
+  chk "onServiceDisconnected" "grep -q 'MOD disconnected io.github.jimbambuli.ahl.mod2' $L"
   chk "CONNECTIVITY_ACTION sticky" "grep -q 'MOD net sticky type 9 CONNECTED none false' $L"
   chk "CONNECTIVITY_ACTION lost" "grep -q 'MOD net change type 9 DISCONNECTED none true' $L"
   chk "CONNECTIVITY_ACTION back" "grep -q 'MOD net change type 9 CONNECTED none false' $L"
-  chk "CONNECTIVITY_ACTION in the manifest only up to API 23" "grep -q 'manifest org.wegc.mod2 android.net' $L2 && ! grep -q 'manifest org.wegc.mod android.net' $L"
-  chk "LOCKED_BOOT_COMPLETED, BOOT_COMPLETED" "grep -o 'manifest org.wegc.mod android.intent.action.*BOOT_COMPLETED' $L | head -2 | tr '\n' ' ' | grep -q 'LOCKED_BOOT_COMPLETED .*action.BOOT_COMPLETED'"
-  chk "once per boot" "[ \$(grep -c 'manifest org.wegc.mod android.intent.action.BOOT' $L) = 1 ]"
-  chk "not for a package never started" "! grep -q 'manifest org.wegc.mod2 .*BOOT' $L2"
-  chk "a process with an activity, and one bound by it, stay" "! grep -qE 'process org.wegc.mod(:rem)? pid .* ended' $BL"
+  chk "CONNECTIVITY_ACTION in the manifest only up to API 23" "grep -q 'manifest io.github.jimbambuli.ahl.mod2 android.net' $L2 && ! grep -q 'manifest io.github.jimbambuli.ahl.mod android.net' $L"
+  chk "LOCKED_BOOT_COMPLETED, BOOT_COMPLETED" "grep -o 'manifest io.github.jimbambuli.ahl.mod android.intent.action.*BOOT_COMPLETED' $L | head -2 | tr '\n' ' ' | grep -q 'LOCKED_BOOT_COMPLETED .*action.BOOT_COMPLETED'"
+  chk "once per boot" "[ \$(grep -c 'manifest io.github.jimbambuli.ahl.mod android.intent.action.BOOT' $L) = 1 ]"
+  chk "not for a package never started" "! grep -q 'manifest io.github.jimbambuli.ahl.mod2 .*BOOT' $L2"
+  chk "a process with an activity, and one bound by it, stay" "! grep -qE 'process io.github.jimbambuli.ahl.mod(:rem)? pid .* ended' $BL"
   chk "the broker survived" "! grep -qi 'FATAL\|abort' $BL && grep -q 'broker: serving /' $O/events/broker2.log && grep -c 'cmd ' $L | grep -q 3"
 }
 
@@ -102,14 +102,14 @@ has 60 'alarm fired rtc' $L; echo "alarm $?"
 for i in $(seq 700); do kill -0 $BP 2>/dev/null || break; sleep 0.1; done
 kill -0 $BP 2>/dev/null && echo "broker still runs" || { wait $BP; echo "broker ended rc $?"; }
 pgrep -af "$D/" | grep -v "inner.sh\|nmfake\|nm.ctl\|dbus\|pgrep\|kwin" | sed 's/^/left process /'
-find $D/run/sock $D/run/zyg $D/run/pulse $D/xdg -mindepth 1 2>/dev/null | grep -v '/xdg/wegc\(.lock\)\?$\|/dbus\|/bus$\|/xdg/[^/]*kwin\|ICE' | sed 's/^/left file /'
+find $D/run/sock $D/run/zyg $D/run/pulse $D/xdg -mindepth 1 2>/dev/null | grep -v '/xdg/ahl\(.lock\)\?$\|/dbus\|/bus$\|/xdg/[^/]*kwin\|ICE' | sed 's/^/left file /'
 grep -F "$D/" /proc/self/mountinfo | sed 's/^/left mount /'
 IN
   local BL=$O/end/broker.log L=$O/end/log/$P.log
-  chk "a process without work ends" "[ \$(grep -c 'process org.wegc.mod pid .* ended' $BL) = 2 ]"
-  chk "what only such a process is bound to ends" "grep -q 'process org.wegc.mod2 pid .* ended' $BL"
+  chk "a process without work ends" "[ \$(grep -c 'process io.github.jimbambuli.ahl.mod pid .* ended' $BL) = 2 ]"
+  chk "what only such a process is bound to ends" "grep -q 'process io.github.jimbambuli.ahl.mod2 pid .* ended' $BL"
   chk "the zygotes end" "[ \$(grep -c 'zygote of .* ended (exit 0)' $BL) -ge 3 ]"
-  chk "alarms keep the broker and start the app" "grep -q 'alarm fired null' $L && grep -q 'alarm fired rtc' $L && [ \$(grep -c 'zygote of org.wegc.mod uid .* launched' $BL) = 2 ]"
+  chk "alarms keep the broker and start the app" "grep -q 'alarm fired null' $L && grep -q 'alarm fired rtc' $L && [ \$(grep -c 'zygote of io.github.jimbambuli.ahl.mod uid .* launched' $BL) = 2 ]"
   chk "the broker ends" "grep -q 'broker ended rc 0' $O/end/out.txt"
   chk "nothing is left" "! grep -q '^left' $O/end/out.txt"
 }
@@ -117,7 +117,7 @@ IN
 cli() {
   local D=$O/cli; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
   cat > $D/inner.sh <<IN
-export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=/nonexistent
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c AHL_HOME=$D/w AHL_TREE=$T AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_STARTER_APK=/nonexistent
 unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER
 bash $B/apk-starter list > $D/list.txt 2>&1; t=\$(date +%s)
 while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done
@@ -133,14 +133,14 @@ IN
 stands() {
   local D=$O/stands; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
   cat > $D/inner.sh <<IN
-export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=/nonexistent LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
-unset DISPLAY PULSE_SERVER WEGC_AUTOSTART
-kwin_wayland --virtual --no-lockscreen --socket wegc > $D/kwin.log 2>&1 & KP=\$!
-for i in \$(seq 50); do [ -S $D/xdg/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k AHL_HOME=$D/w AHL_TREE=$T AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_STARTER_APK=/nonexistent LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
+unset DISPLAY PULSE_SERVER AHL_AUTOSTART
+kwin_wayland --virtual --no-lockscreen --socket ahl > $D/kwin.log 2>&1 & KP=\$!
+for i in \$(seq 50); do [ -S $D/xdg/ahl ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=ahl
 L=$D/w/log/$P.log E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
 bash $B/apk-starter install $B/mod.apk
-WEGC_AM_URL=alarm,job WEGC_RUN=$D/w/run WEGC_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
+AHL_AM_URL=alarm,job AHL_RUN=$D/w/run AHL_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
 for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E; sleep 5; cp \$L $D/app1.log
 V=\$(grep -o 'broker pid [0-9]*' $D/w/log/broker.log | grep -o '[0-9]*'); cp $D/w/log/broker.log $D/broker1.log
 kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
@@ -167,8 +167,8 @@ IN
 ready() {
   local D=$O/ready; mkdir -p $D/home $D/xdg $D/w; chmod 700 $D/xdg
   cat > $D/inner.sh <<IN
-export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k WEGC_HOME=$D/w WEGC_TREE=$T WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_STARTER_APK=$B/ststarter.apk LANG=C.UTF-8
-unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER WEGC_AUTOSTART
+export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k AHL_HOME=$D/w AHL_TREE=$T AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_STARTER_APK=$B/ststarter.apk LANG=C.UTF-8
+unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER AHL_AUTOSTART
 E=$D/home/c/autostart/io.github.Jimbambuli.ApkStarter.desktop S=io.github.jimbambuli.apkstarter
 CLI="bash $B/apk-starter"
 runs() { ! flock -n $D/w/broker.lock true; }
@@ -177,7 +177,7 @@ pid() { grep -o 'broker pid [0-9]*' $D/w/log/broker.log; }
 for i in \$(seq 600); do grep -q 'boot image .* made\|no boot image' $D/w/log/broker.log && break; runs || break; sleep 0.1; done; sleep 12
 echo "off: runs \$(runs && echo yes || echo no) entry \$(ls \$E 2>/dev/null | wc -l)"
 \$CLI shell config put \$S background 2; echo "wrong value rc \$?"
-\$CLI shell config put org.wegc.mod background 1; echo "another package rc \$?"
+\$CLI shell config put io.github.jimbambuli.ahl.mod background 1; echo "another package rc \$?"
 \$CLI shell config put \$S background 1; for i in \$(seq 30); do [ -f \$E ] && break; sleep 0.1; done
 echo "on: entry \$(grep -c 'apk-starter boot' \$E)"; sleep 14; echo "on: runs \$(runs && echo yes || echo no)"
 P=\$(pid); echo another > $D/w/run/version; \$CLI list > /dev/null; [ "\$P" != "\$(pid)" ] && echo "replaced: runs \$(runs && echo yes || echo no) entry \$(ls \$E | wc -l)"
@@ -197,11 +197,11 @@ IN
   chk "off: the entry goes, it ends after 10 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after ([89]|1[0-4]) s' $D/out.txt"
 }
 
-# thread priority (jni/wegcprio.c, jni/prio.c, ahl.Priority) at niceness 19: org.wegc.mod's prio command (PRIO_N=100:
+# thread priority (jni/ahlprio.c, jni/prio.c, ahl.Priority) at niceness 19: io.github.jimbambuli.ahl.mod's prio command (PRIO_N=100:
 # 100 timed raises); system bus: the fake NetworkManager's (no rtkit), PRIO_SYSTEM_BUS: another (a machine's rtkit)
 prio() {
   run prio <<'IN'
-[ -n "$PRIO_SYSTEM_BUS" ] && export WEGC_SYSTEM_BUS=$PRIO_SYSTEM_BUS
+[ -n "$PRIO_SYSTEM_BUS" ] && export AHL_SYSTEM_BUS=$PRIO_SYSTEM_BUS
 start broker
 am prio$PRIO_N; has 150 'MOD prio done' $L
 IN
@@ -215,7 +215,7 @@ IN
 }
 
 # a binder of one app handed to another through the broker (RpcForwarder): its death reaches the receiver as the kernel
-# binder delivers it (BC_REQUEST_DEATH_NOTIFICATION of a dead node: at once); org.wegc.mod's pass command, C = org.wegc.mod2
+# binder delivers it (BC_REQUEST_DEATH_NOTIFICATION of a dead node: at once); io.github.jimbambuli.ahl.mod's pass command, C = io.github.jimbambuli.ahl.mod2
 pass() {
   run pass <<'IN'
 start broker
@@ -227,7 +227,7 @@ IN
   chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "grep -q 'MOD pass own binderDied true' $L && grep -q 'MOD pass after alive false' $L2 && grep -q 'MOD pass after linkToDeath DeadObjectException' $L2"
 }
 
-# the shell's permissions (ahl.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command
+# the shell's permissions (ahl.Instrument.Delegate) only for the shell's instrumentations: io.github.jimbambuli.ahl.mod's shell command
 shell() {
   run shell <<'IN'
 start broker
@@ -240,18 +240,18 @@ IN
   chk "an app asking how many users could be added: SecurityException" "grep -q 'MOD shell users SecurityException' $L"
 }
 
-# LauncherApps (ahl.Launcher, started on first use): org.wegc.mod's launcher command
+# LauncherApps (ahl.Launcher, started on first use): io.github.jimbambuli.ahl.mod's launcher command
 launcher() {
   run launcher <<'IN'
 start broker
 am launcher; has 60 'MOD launcher shortcuts' $L
 IN
   local L=$O/launcher/log/$P.log
-  chk "launcher apps: its own launcher activity, package enabled, no shortcut host" "grep -q 'MOD launcher own 1 org.wegc.mod.Main enabled true host false' $L"
+  chk "launcher apps: its own launcher activity, package enabled, no shortcut host" "grep -q 'MOD launcher own 1 io.github.jimbambuli.ahl.mod.Main enabled true host false' $L"
   chk "... shortcuts without the host permission: SecurityException" "grep -q 'MOD launcher shortcuts SecurityException' $L"
 }
 
-# AccountManager (AOSP's AccountManagerService): org.wegc.mod has no authenticator; the secrets of another type are not its
+# AccountManager (AOSP's AccountManagerService): io.github.jimbambuli.ahl.mod has no authenticator; the secrets of another type are not its
 account() {
   run account <<'IN'
 start broker

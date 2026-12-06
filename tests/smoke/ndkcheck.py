@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What org.wegc.ndktest found missing (OUTDIR/*.log lines "NDKT missing ..."), compared with a list of known gaps with a reason
+"""What io.github.jimbambuli.ahl.ndktest found missing (OUTDIR/*.log lines "NDKT missing ..."), compared with a list of known gaps with a reason
 each. usage: ndkcheck.py LOG EXCEPTIONS [@EXPORTS] WORD... (the first words of the lines that count; EXPORTS: names of the form
 Java_class_method that libraries export: such a method is found at its first call). A gap without a reason and a listed one that is no
 gap (any more) fail.

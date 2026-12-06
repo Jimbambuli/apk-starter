@@ -1,4 +1,4 @@
-/* org.wegc.ndktest: what is there works (Works.java); NDK functions by dlopen/dlsym, so that a missing one is a failed check */
+/* io.github.jimbambuli.ahl.ndktest: what is there works (Works.java); NDK functions by dlopen/dlsym, so that a missing one is a failed check */
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -126,7 +126,7 @@ static const char *binder(JNIEnv *e, jobject jbinder, uid_t uid)
 	F("libandroid.so", int, AThermal_getCurrentThermalStatus, void *);
 	F("libandroid.so", void, AThermal_releaseManager, void *);
 	F("libandroid.so", int32_t, APermissionManager_checkPermission, const char *, pid_t, uid_t, int32_t *);
-	void *a = AServiceManager_checkService("activity"), *none = AServiceManager_checkService("org.wegc.none"), *w = AServiceManager_waitForService("package");
+	void *a = AServiceManager_checkService("activity"), *none = AServiceManager_checkService("io.github.jimbambuli.ahl.none"), *w = AServiceManager_waitForService("package");
 	void *j = AIBinder_fromJavaBinder(e, jbinder);
 	jobject back = j ? AIBinder_toJavaBinder(e, j) : NULL;
 	void *t = AThermal_acquireManager();
@@ -409,7 +409,7 @@ static const char *procnet(JNIEnv *e, jobject a)
 	return out;
 }
 
-JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jclass c, jstring what, jobject a, jobject b)
+JNIEXPORT jstring JNICALL Java_io_github_jimbambuli_ahl_ndktest_Works_nativeCheck(JNIEnv *e, jclass c, jstring what, jobject a, jobject b)
 {
 	const char *w = (*e)->GetStringUTFChars(e, what, NULL), *r = "?";
 	if (!strcmp(w, "fonts")) r = fonts();
@@ -429,7 +429,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_nativeCheck(JNIEnv *e, jcl
 }
 
 /* the process's shared memory descriptors whose name contains the given one: what a writer reaches through them */
-JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_writable(JNIEnv *e, jclass c, jint fd)
+JNIEXPORT jstring JNICALL Java_io_github_jimbambuli_ahl_ndktest_Works_writable(JNIEnv *e, jclass c, jint fd)
 {
 	char p[64];
 	snprintf(p, sizeof p, "/proc/self/fd/%d", fd);
@@ -446,7 +446,7 @@ JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_writable(JNIEnv *e, jclass
 	return (*e)->NewStringUTF(e, r);
 }
 /* a read-only mapping of it: made writable, or opened again */
-JNIEXPORT jstring JNICALL Java_org_wegc_ndktest_Works_mappedWritable(JNIEnv *e, jclass c, jlong from, jlong to, jstring file)
+JNIEXPORT jstring JNICALL Java_io_github_jimbambuli_ahl_ndktest_Works_mappedWritable(JNIEnv *e, jclass c, jlong from, jlong to, jstring file)
 {
 	const char *f = (*e)->GetStringUTFChars(e, file, NULL), *r = "refused";
 	int w = open(f, 2 /* O_RDWR */);
@@ -472,7 +472,7 @@ static void on_frame(int64_t t, void *chor)
 		postFrame(chor, on_frame, chor);
 }
 static void on_rate(int64_t period, void *d) { vsyncPeriod = period; }
-JNIEXPORT jlongArray JNICALL Java_org_wegc_ndktest_Vsync_frames(JNIEnv *e, jclass c, jint n)
+JNIEXPORT jlongArray JNICALL Java_io_github_jimbambuli_ahl_ndktest_Vsync_frames(JNIEnv *e, jclass c, jint n)
 {
 	void *lib = dlopen("libandroid.so", RTLD_NOW);
 	void *(*prepare)(int) = (void *(*)(int))dlsym(lib, "ALooper_prepare");

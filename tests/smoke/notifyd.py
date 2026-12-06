@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Test notification service on a private session bus (gui.sh): org.freedesktop.Notifications that logs every Notify /
-CloseNotification as one line to LOG ("NOTIFY id app|summary|body|icon|actions|hints"), plus org.wegc.TestNotify.Click(id)
+CloseNotification as one line to LOG ("NOTIFY id app|summary|body|icon|actions|hints"), plus io.github.jimbambuli.ahl.TestNotify.Click(id)
 which emits ActionInvoked(id, "default") as a click on the desktop would (appdrive.py notify-click).
 usage: notifyd.py LOG"""
 import sys
@@ -17,7 +17,7 @@ XML = """<node>
   <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
   <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
  </interface>
- <interface name="org.wegc.TestNotify"><method name="Click"><arg type="u" direction="in"/></method></interface>
+ <interface name="io.github.jimbambuli.ahl.TestNotify"><method name="Click"><arg type="u" direction="in"/></method></interface>
 </node>"""
 LOG = open(sys.argv[1], "a", buffering=1)
 state = {"next": 1}
@@ -33,7 +33,7 @@ def call(conn, sender, path, iface, method, args, inv):
         conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed", GLib.Variant("(uu)", (nid, 3)))
         inv.return_value(None)
     elif method == "GetCapabilities": inv.return_value(GLib.Variant("(as)", (["actions", "body", "icon-static"],)))
-    elif method == "GetServerInformation": inv.return_value(GLib.Variant("(ssss)", ("wegc-test", "wegc", "1", "1.2")))
+    elif method == "GetServerInformation": inv.return_value(GLib.Variant("(ssss)", ("ahl-test", "ahl", "1", "1.2")))
     elif method == "Click":
         nid = args.unpack()[0]; LOG.write("CLICK %d\n" % nid)
         conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", GLib.Variant("(us)", (nid, "default")))

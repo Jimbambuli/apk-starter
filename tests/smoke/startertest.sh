@@ -1,9 +1,9 @@
-# Smoke test "starter" (sourced by pkg.sh, WEGC_STARTER_APK: the starter's stand-in): what the starter app and the command line of
-# 0.9.5 need from the broker. Results in $O/summary.txt. WEGC_PORTAL=1: desktop entries through the (fake) portal.
+# Smoke test "starter" (sourced by pkg.sh, AHL_STARTER_APK: the starter's stand-in): what the starter app and the command line of
+# 0.9.5 need from the broker. Results in $O/summary.txt. AHL_PORTAL=1: desktop entries through the (fake) portal.
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi >> $O/summary.txt; }
 rm -f $O/summary.txt
-P=org.wegc.st S=io.github.jimbambuli.apkstarter B=$T/broker BL=$WEGC_HOME/log/broker.log L=$APPSLOG/org.wegc.st.log SL=$APPSLOG/io.github.jimbambuli.apkstarter.log
+P=io.github.jimbambuli.ahl.st S=io.github.jimbambuli.apkstarter B=$T/broker BL=$AHL_HOME/log/broker.log L=$APPSLOG/io.github.jimbambuli.ahl.st.log SL=$APPSLOG/io.github.jimbambuli.apkstarter.log
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.desktop
 python3 -I $B/portalfake.py $O/no > $O/portal.log 2>&1 & PP=$!
 rc() { "$@" > $O/last.txt 2>&1 < /dev/null; echo $?; }
@@ -22,30 +22,30 @@ chk "not installed: 2" '[ $(rc $CLI org.example.none) = 2 ] && grep -q "not inst
 chk "no such file: 3" '[ $(rc $CLI $O/none.apk) = 3 ]'
 echo text > $O/bad.apk
 chk "not an APK: 3" '[ $(rc $CLI $O/bad.apk) = 3 ] && [ $(rc $CLI --install $O/bad.apk) = 3 ]'
-chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.apk) = 7 ] && ! $CLI list | grep -q org.wegc.starm'
+chk "native code for other processors only: 7" '[ $(rc $CLI --install $B/st_arm.apk) = 7 ] && ! $CLI list | grep -q io.github.jimbambuli.ahl.starm'
 # built for an old Android version (target SDK 22): only when the user says so, asked at a terminal (a pty: python3 pty)
 ask() { echo $1 | python3 -I -c "import pty, sys; pty.spawn(sys.argv[1:])" bash $CLI $2 $B/st_old.apk > $O/ask-$1.txt 2>&1; }
-chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "app org.wegc.stold targets deprecated sdk version" $BL && ! $CLI list | grep -q org.wegc.stold'
-chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q org.wegc.stold'
-chk "... yes: installed and started" 'ask y; grep -q "installed org.wegc.stold uid .* by com.android.shell" $BL && swait $APPSLOG/org.wegc.stold.log 0 "ST create" 20'
-$CLI uninstall org.wegc.stold > /dev/null 2>&1
-chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q org.wegc.stold'
-$CLI uninstall org.wegc.stold > /dev/null 2>&1
+chk "old target SDK, no terminal: 8, the broker refused it" '[ $(rc $CLI --install $B/st_old.apk) = 8 ] && grep -q "old Android version (target SDK 22)" $O/last.txt && grep -q "app io.github.jimbambuli.ahl.stold targets deprecated sdk version" $BL && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
+chk "... asked at a terminal, no: not installed" 'ask n --install; grep -q "(target SDK 22).*Install it anyway? \[y/N\]" $O/ask-n.txt && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
+chk "... yes: installed and started" 'ask y; grep -q "installed io.github.jimbambuli.ahl.stold uid .* by com.android.shell" $BL && swait $APPSLOG/io.github.jimbambuli.ahl.stold.log 0 "ST create" 20'
+$CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
+chk "... --allow-old-target: installed without a question" '[ $(rc $CLI --allow-old-target --install $B/st_old.apk) = 0 ] && $CLI list | grep -q io.github.jimbambuli.ahl.stold'
+$CLI uninstall io.github.jimbambuli.ahl.stold > /dev/null 2>&1
 chk "a file is installed and started" '[ $(rc $CLI $B/st.apk) = 0 ] && grep -q "installed $P uid .* by com.android.shell" $BL && swait $L 0 "ST create sdk 36 release 16 marker false" 20'
 U1=$(grep -oE "installed $P uid [0-9]+" $BL | tail -1)
 swait $L 0 'TIME first_frame' 20
-chk "--list: package, label, version" '$CLI --list | grep -qP "^org.wegc.st\tStart test\t1.0$"'
-chk "desktop entry with its links and file types" 'grep -qx "MimeType=x-scheme-handler/wegcst;image/png;text/plain;" $E && grep -q "^Exec=.* --uri %u $P$" $E'
+chk "--list: package, label, version" '$CLI --list | grep -qP "^io.github.jimbambuli.ahl.st\tStart test\t1.0$"'
+chk "desktop entry with its links and file types" 'grep -qx "MimeType=x-scheme-handler/ahlst;image/png;text/plain;" $E && grep -q "^Exec=.* --uri %u $P$" $E'
 LONG=$O/$(printf 'x%.0s' $(seq 80))
-chk "a data path too long for sockets: said" '[ $(WEGC_HOME=$LONG rc $CLI --list) = 1 ] && grep -q "path of the data directory is too long" $O/last.txt'
+chk "a data path too long for sockets: said" '[ $(AHL_HOME=$LONG rc $CLI --list) = 1 ] && grep -q "path of the data directory is too long" $O/last.txt'
 weg $LONG > /dev/null
 # --- 5: links, onNewIntent, a start of what runs
-n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri wegcst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data wegcst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
+n=$(new $L); chk "--uri: the running activity gets it" '[ $(rc $CLI --uri ahlst://x/1 $P) = 0 ] && swait $L $n "ST intent android.intent.action.VIEW data ahlst://x/1" 10 && since $L $n | grep -q "ST newIntent"'
 chk "no link of the app: 1" '[ $(rc $CLI --uri nolink:x $P) = 1 ]'
 n=$(new $L); chk "a menu entry without a link starts it" '[ $(rc $CLI --uri $P) = 0 ] && swait $L $n "to the front" 10'
 w=$(since $L 0 | grep -c 'ST create'); chk "one window" '[ $w = 1 ]'
-n=$(new $L); desktop_link() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'wegcst://entry'|")"; }
-chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data wegcst://entry" 10'
+n=$(new $L); desktop_link() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'ahlst://entry'|")"; }
+chk "the desktop entry's link" 'desktop_link > /dev/null 2>&1; swait $L $n "data ahlst://entry" 10'
 # a file of the desktop outside its shared folders (the desktop's %u: file://), through the desktop entry: content:// read only
 mkdir -p "$O/else where"; echo "hallo datei" > "$O/else where/notiz.txt"; echo "PNGDATA" > "$O/else where/bild.png"
 desktop_file() { eval "$(sed -n 's/^Exec=//p' $E | sed "s|%u|'file://${O// /%20}/else%20where/$1'|")"; }
@@ -55,7 +55,7 @@ n=$(new $L); chk "a PNG: SEND (the app shares that type)" 'desktop_file bild.png
 chk "a file it takes no type of: 1" 'echo x > $O/x.bin; [ $(rc $CLI --uri file://$O/x.bin $P) = 1 ] && grep -q "takes no file of type" $O/last.txt'
 chk "no such file: 3" '[ $(rc $CLI --uri file://$O/none.txt $P) = 3 ]'
 n=$(new $L); chk "-- ARGS: an intent as am start" '[ $(rc $CLI $P -- --es cmd nothing) = 0 ] && swait $L $n "cmd nothing" 10'
-n=$(new $L); chk "an alias of the activity there is: the same one" '[ $(rc $CLI $P -- -n org.wegc.st/.Alias --es cmd nothing) = 0 ] && swait $L $n "ST newIntent" 10 && ! since $L $n | grep -q "ST create"'
+n=$(new $L); chk "an alias of the activity there is: the same one" '[ $(rc $CLI $P -- -n io.github.jimbambuli.ahl.st/.Alias --es cmd nothing) = 0 ] && swait $L $n "ST newIntent" 10 && ! since $L $n | grep -q "ST create"'
 n=$(new $L); chk "the same file again: not installed again" '[ $(rc $CLI $B/st.apk) = 0 ] && ! since $L $n | grep -q "ST create" && [ $(grep -c "installed $P uid .* by" $BL) = 1 ]'
 VM=$(grep -oE "broker pid [0-9]+" $BL | tail -1 | cut -d" " -f3); kill -STOP $VM
 $CLI start $P > $O/gone.txt 2>&1 < /dev/null & c=$!; sleep 1.5; kill -KILL $VM; wait $c; c=$?
@@ -83,14 +83,14 @@ starter --es cmd menu --es on 0; chk "menu entry removed" 'swait $SL $SN "ST men
 starter --es cmd menu --es on 1; chk "menu entry made" 'swait $SL $SN "ST menu true" 10 && grep -q "^Exec=" $E'
 $CLI $P -- --es cmd kill > /dev/null; sleep 2; $CLI $P > /dev/null; sleep 3
 SN=$(new $SL); $CLI $P -- --es cmd exit > /dev/null
-chk "APP_ENDED: exit code" 'swait $SL $SN "ST ended org.wegc.st code 3 signal -1 logs true" 15'
-starter --es cmd logs; chk "open_logs: its folder on the desktop" 'for i in $(seq 50); do grep -q "OpenDirectory .*/log/org.wegc.st.log same=True" $O/portal.log && break; sleep 0.1; done; grep -q "OpenDirectory .*/log/org.wegc.st.log same=True" $O/portal.log'
+chk "APP_ENDED: exit code" 'swait $SL $SN "ST ended io.github.jimbambuli.ahl.st code 3 signal -1 logs true" 15'
+starter --es cmd logs; chk "open_logs: its folder on the desktop" 'for i in $(seq 50); do grep -q "OpenDirectory .*/log/io.github.jimbambuli.ahl.st.log same=True" $O/portal.log && break; sleep 0.1; done; grep -q "OpenDirectory .*/log/io.github.jimbambuli.ahl.st.log same=True" $O/portal.log'
 $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd kill > /dev/null
-chk "APP_ENDED: signal" 'swait $SL $SN "ST ended org.wegc.st code 137 signal 9" 15'
+chk "APP_ENDED: signal" 'swait $SL $SN "ST ended io.github.jimbambuli.ahl.st code 137 signal 9" 15'
 $CLI $P > /dev/null; SN=$(new $SL); $CLI $P -- --es cmd crash > /dev/null
-chk "APP_ENDED: exception" 'swait $SL $SN "ST ended org.wegc.st code 10 signal -1" 15'
-for i in $(seq 100); do ls $WEGC_HOME/log/debug/*.zip > /dev/null 2>&1 && break; sleep 0.1; done
-for Z in $(ls $WEGC_HOME/log/debug/$P-*.zip 2> /dev/null); do unzip -l $Z | grep -q Main/activity && break; done
+chk "APP_ENDED: exception" 'swait $SL $SN "ST ended io.github.jimbambuli.ahl.st code 10 signal -1" 15'
+for i in $(seq 100); do ls $AHL_HOME/log/debug/*.zip > /dev/null 2>&1 && break; sleep 0.1; done
+for Z in $(ls $AHL_HOME/log/debug/$P-*.zip 2> /dev/null); do unzip -l $Z | grep -q Main/activity && break; done
 chk "debug: a recording of the start" '[ -n "$Z" ] && unzip -l $Z | grep -q manifest.json && unzip -l $Z | grep -qE "0[0-9]-Main/(activity.txt|views.zip)" && unzip -p $Z "*/log*.txt" | grep -q "ST intent" && unzip -p $Z "*Main/activity.txt" | grep -q "View Hierarchy"'
 chk "debug: personal data removed" '! unzip -p $Z "*/log*.txt" "*/activity.txt" | grep -qF "$HOME/" && unzip -p $Z "*/CONTENTS.txt" | grep -q Removed'
 chk "debug: listed" '$CLI debug $P | grep -q "$(basename "$Z")"'
@@ -119,29 +119,29 @@ chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
 # (the APK in its own directory of the shared storage: scoped storage shows it no file of others by path)
-D=$WEGC_HOME/storage/Android/data/org.wegc.st/files; mkdir -p $D && cp $B/mod.apk $D/
+D=$AHL_HOME/storage/Android/data/io.github.jimbambuli.ahl.st/files; mkdir -p $D && cp $B/mod.apk $D/
 $CLI $S > /dev/null 2>&1; sleep 1
 SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install > /dev/null
-chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 org.wegc.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm org.wegc.mod Mod 1.0 from org.wegc.st" 5 && $CLI --list | grep -q "^org.wegc.mod"'
+chk "another app installs: the starter asks, yes" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && since $L $n | grep -q "ST session -1 " && swait $SL $SN "ST confirm io.github.jimbambuli.ahl.mod Mod 1.0 from io.github.jimbambuli.ahl.st" 5 && $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
 n=$(new $L); $CLI $P -- --es cmd install > /dev/null
 chk "... no" 'swait $L $n "ST session 3 " 20'
 # an update of an app it installed, asked without user action (USER_ACTION_NOT_REQUIRED, UPDATE_PACKAGES_WITHOUT_USER_ACTION)
 SN=$(new $SL); n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
-chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 org.wegc.mod" 20 && ! since $L $n | grep -q "ST session -1 " && ! since $SL $SN | grep -q "ST confirm"'
+chk "its own installed app updated without asking the user" 'swait $L $n "ST session 0 io.github.jimbambuli.ahl.mod" 20 && ! since $L $n | grep -q "ST session -1 " && ! since $SL $SN | grep -q "ST confirm"'
 n=$(new $L); $CLI $P -- --es cmd install --ez silent true > /dev/null
 chk "... again within 30 s: the user is asked (here: no)" 'swait $L $n "ST session 3 " 20 && since $L $n | grep -q "ST session -1 "'
 cp $B/st_old.apk $D/
 n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
-chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "org.wegc.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q org.wegc.stold'
+chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "io.github.jimbambuli.ahl.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 n=$(new $L); chk "a web link of an app: the desktop's browser" '$CLI $P -- --es cmd web > /dev/null; for i in $(seq 50); do grep -q "OpenURI https://example.org/web" $O/portal.log && break; sleep 0.1; done; grep -q "OpenURI https://example.org/web" $O/portal.log'
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
 chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ]'
 SN=$(new $SL); chk "--setup-aurora: the starter" '[ $(rc $CLI --setup-aurora) = 0 ] && swait $SL $SN "ST setup aurora" 15'
 cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
-chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^org.wegc.mod"'
+chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'
 # --- the home screen: the starter takes the HOME role (default holder granted by the PermissionController, as RoleService has it) and `am start -c HOME` opens it
 SN=$(new $SL)
-chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $WEGC_HOME/broker/system/roles'
+chk "cmd activity start -c HOME: the starter, holder of the HOME role" '$CLI shell cmd activity start -W -c android.intent.category.HOME > $O/home.txt 2>&1 && swait $SL $SN "ST home" 20 && grep -qx "android.app.role.HOME $S" $AHL_HOME/broker/system/roles'
 kill $PP
 cat $O/summary.txt
 [ $ok = 0 ]

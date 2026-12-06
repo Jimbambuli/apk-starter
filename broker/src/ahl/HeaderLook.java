@@ -21,7 +21,7 @@ import java.util.Map;
  *   reads it in a GNOME session, from the Settings portal (gdksettings-wayland.c: org.gnome.desktop.wm.preferences).
  * Icons by the Freedesktop icon theme specification (16 px, symbolic first as GTK's header bar asks for them, then the
  * plain name; Inherits, hicolor last) in the desktop's data dirs (in a Flatpak also the host's, /run/host), drawn by
- * librsvg (libwegc_look) and handed to the app as pixels (tinted there with the header's text color, as GTK colors
+ * librsvg (libahl_look) and handed to the app as pixels (tinted there with the header's text color, as GTK colors
  * symbolic icons). Fonts by fontconfig. Neither KDE nor GNOME given out: none, the app keeps WMShell's header.
  */
 final class HeaderLook {
@@ -55,15 +55,15 @@ final class HeaderLook {
             if (bg == null || fg == null) { bg = rgb(wm.get("activeBackground")); fg = rgb(wm.get("activeForeground")); bg2 = fg2 = null; }
             if (bg2 == null || fg2 == null) { bg2 = rgb(wm.get("inactiveBackground")); fg2 = rgb(wm.get("inactiveForeground")); }
             if (bg == null || fg == null) { D.log("broker: header look: KDE without title bar colors, WMShell's header"); return null; }
-            b.putString("wegc_look", "kde");
-            b.putInt("wegc_look_bg", bg); b.putInt("wegc_look_fg", fg);
+            b.putString("ahl_look", "kde");
+            b.putInt("ahl_look_bg", bg); b.putInt("ahl_look_fg", fg);
             // unfocused: KWin's Breeze keeps title and symbols in the focused color (measured on KCalc, Breeze light and dark,
             // W2c), only the bar takes the inactive background
-            b.putInt("wegc_look_bg2", bg2 != null ? bg2 : bg); b.putInt("wegc_look_fg2", fg);
+            b.putInt("ahl_look_bg2", bg2 != null ? bg2 : bg); b.putInt("ahl_look_fg2", fg);
             // W2c: the window as KWin's Breeze shows KCalc (measured on white): corners of 6 px, a shadow 12 px down, blur
             // 43 px (a Gaussian of sigma 21.5), 79 % black focused and 42 % unfocused; a 1 px outline of the bar's color
             // with 20 % of the title color; the band to resize from 8 px (not measured)
-            b.putString("wegc_look_window", "6,8, 12,43,0,201, 0,0,0,0, 0,0,0,0, 12,43,0,107, 0,0,0,0, 0,0,0,0, "
+            b.putString("ahl_look_window", "6,8, 12,43,0,201, 0,0,0,0, 0,0,0,0, 12,43,0,107, 0,0,0,0, 0,0,0,0, "
                     + mix(bg, fg, 0.2f) + "," + mix(bg2 != null ? bg2 : bg, fg, 0.2f));
             String font = str(wm.get("activeFont"), str(general.get("font"), "Noto Sans,10"));
             family = font.split(",")[0]; pt = DesktopLook.kdePoints(font) > 0 ? DesktopLook.kdePoints(font) : 10f; bold = false;
@@ -72,31 +72,31 @@ final class HeaderLook {
             // portal) as GTK's gtk-decoration-layout and GSettings' button-layout; the latter the Settings portal gives out
             // (kde-portals.conf: Settings=kde;gtk). Not given: KWin's default
             String layout = DesktopLook.buttonLayout();
-            b.putString("wegc_look_buttons", layout != null ? layout : ":minimize,maximize,close");
+            b.putString("ahl_look_buttons", layout != null ? layout : ":minimize,maximize,close");
         } else if (!gnome.isEmpty()) {   // GNOME, and any desktop whose Settings portal is GTK's (Xfce, Cinnamon, ...): as GTK 4's windows look there
             // as GNOME's own programs: libadwaita's header bar (W2c; 0.9.5 had GTK 3's), measured on a libadwaita 1.10 window
             // (AdwHeaderBar) under mutter: flat, no line below it (AdwToolbarView's default), light #fafafb with the text
             // color rgb(0 0 6 / 80 %), dark #222226 with white; unfocused the same background, its contents at half opacity
-            b.putString("wegc_look", "gnome");
-            b.putInt("wegc_look_bg", night ? 0xff222226 : 0xfffafafb); b.putInt("wegc_look_fg", night ? 0xffffffff : 0xcc000006);
-            b.putInt("wegc_look_bg2", night ? 0xff222226 : 0xfffafafb); b.putInt("wegc_look_fg2", night ? 0x80ffffff : 0x66000006);
-            b.putInt("wegc_look_h", 47); b.putInt("wegc_look_back", 32);   // libadwaita's style sheet: 47 px; Back measured 32 px
+            b.putString("ahl_look", "gnome");
+            b.putInt("ahl_look_bg", night ? 0xff222226 : 0xfffafafb); b.putInt("ahl_look_fg", night ? 0xffffffff : 0xcc000006);
+            b.putInt("ahl_look_bg2", night ? 0xff222226 : 0xfffafafb); b.putInt("ahl_look_fg2", night ? 0x80ffffff : 0x66000006);
+            b.putInt("ahl_look_h", 47); b.putInt("ahl_look_back", 32);   // libadwaita's style sheet: 47 px; Back measured 32 px
             String font = str(gnome.get("font-name"), "Adwaita Sans 11");
             int sp = font.lastIndexOf(' ');
             family = sp > 0 ? font.substring(0, sp) : font; bold = true;
             try { pt = Float.parseFloat(font.substring(sp + 1)); } catch (NumberFormatException | StringIndexOutOfBoundsException e) { pt = 11f; }
             theme = str(gnome.get("icon-theme"), "Adwaita");
             String layout = DesktopLook.buttonLayout();
-            b.putString("wegc_look_buttons", layout != null ? layout : "appmenu:close");   // GNOME's default
+            b.putString("ahl_look_buttons", layout != null ? layout : "appmenu:close");   // GNOME's default
             // W2c: the window as libadwaita's window.csd (its style sheet, libadwaita 1.10): radius 15 px, box-shadows
             // 0 0 14px 5px 15 %, 0 0 5px 2px 10 %, 0 0 0 1px 5 % black; unfocused 0 0 10px 5px 8 %, 0 0 0 1px 5 %;
             // the band to resize from 12 px (GTK 4's resize handle, not looked up in its source)
-            b.putString("wegc_look_window", "15,12, 0,14,5,38, 0,5,2,26, 0,0,1,13, 0,10,5,20, 0,0,1,13, 0,0,0,0, 0,0");
+            b.putString("ahl_look_window", "15,12, 0,14,5,38, 0,5,2,26, 0,0,1,13, 0,10,5,20, 0,0,1,13, 0,0,0,0, 0,0");
         } else return null;
-        b.putInt("wegc_look_pt10", Math.round(pt * 10)); b.putInt("wegc_look_bold", bold ? 1 : 0);
-        if (!lib) { try { System.loadLibrary("wegc_look"); lib = true; } catch (Throwable e) { D.log("broker: header look: " + e); } }
+        b.putInt("ahl_look_pt10", Math.round(pt * 10)); b.putInt("ahl_look_bold", bold ? 1 : 0);
+        if (!lib) { try { System.loadLibrary("ahl_look"); lib = true; } catch (Throwable e) { D.log("broker: header look: " + e); } }
         String file = lib ? nFontFile(family, bold ? 700 : 400) : null;
-        if (file != null) b.putString("wegc_look_font", file);
+        if (file != null) b.putString("ahl_look_font", file);
         StringBuilder found = new StringBuilder();
         List<File> chain = themes(theme);
         for (String name : ICONS) {
@@ -105,11 +105,11 @@ final class HeaderLook {
             if (px == null) { found.append(' ').append(name).append(" -"); continue; }
             java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(px.length * 4);
             bb.asIntBuffer().put(px);
-            b.putString("wegc_icon_" + name, ICON_PX + ":" + java.util.Base64.getEncoder().encodeToString(bb.array()));
+            b.putString("ahl_icon_" + name, ICON_PX + ":" + java.util.Base64.getEncoder().encodeToString(bb.array()));
             found.append(' ').append(name).append(' ').append(path);
         }
-        D.log("broker: header look " + b.getString("wegc_look") + String.format(" bg #%08x fg #%08x, inactive #%08x #%08x", b.getInt("wegc_look_bg"),
-                b.getInt("wegc_look_fg"), b.getInt("wegc_look_bg2"), b.getInt("wegc_look_fg2")) + ", font " + family + " " + pt + (bold ? " bold" : "")
+        D.log("broker: header look " + b.getString("ahl_look") + String.format(" bg #%08x fg #%08x, inactive #%08x #%08x", b.getInt("ahl_look_bg"),
+                b.getInt("ahl_look_fg"), b.getInt("ahl_look_bg2"), b.getInt("ahl_look_fg2")) + ", font " + family + " " + pt + (bold ? " bold" : "")
                 + " (" + file + "), icon theme " + theme + " (" + chain + "):" + found);
         return b;
     }

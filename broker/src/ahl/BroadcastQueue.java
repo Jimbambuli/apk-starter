@@ -234,7 +234,7 @@ final class BroadcastQueue {
     }
 
     static boolean matches(IntentFilter f, Intent in, String type) {
-        return f.match(in.getAction(), type != null ? type : in.getType(), in.getScheme(), in.getData(), in.getCategories(), "wegc") >= 0;
+        return f.match(in.getAction(), type != null ? type : in.getType(), in.getScheme(), in.getData(), in.getCategories(), "ahl") >= 0;
     }
 
     /** BroadcastQueue skip checks: receiver permission, required/excluded permissions of the broadcast, exported. */

@@ -12,30 +12,30 @@
 #   (--no-netns-quit: it cannot watch the namespace from outside).
 # - persistent TAP devices testtap0-3 made beforehand for the broker's uid, which it attaches to without capabilities
 #   (ahl.TestNetworks: TestNetworkManager).
-# usage: WEGC_CTS=DIR cts.sh TREE OUTDIR    env ONLY="APK ...", CTSLIST, LIMIT (s for a class)
+# usage: AHL_CTS=DIR cts.sh TREE OUTDIR    env ONLY="APK ...", CTSLIST, LIMIT (s for a class)
 T=$(readlink -f $1); mkdir -p $2; O=$(readlink -f $2); export CTSD=$(cd "$(dirname "$0")" && pwd -P)
 # the starter app is the home screen (HOME role; tests go home with `am start -c HOME`): in a tree without it (no Flatpak) its stand-in
-export WEGC_STARTER_APK=${WEGC_STARTER_APK-$T/broker/ststarter.apk}
+export AHL_STARTER_APK=${AHL_STARTER_APK-$T/broker/ststarter.apk}
 if [ "$3" = netns ]; then   # inside: a user namespace of our own (our uid, its capabilities until setpriv below) with its network namespace
   ip link set lo up
   for i in 0 1 2 3; do ip tuntap add mode tap user $(id -u) group $(id -g) name testtap$i && ip link set testtap$i up || exit 1; done
-  export WEGC_TEST_TAPS=4
+  export AHL_TEST_TAPS=4
   for i in $(seq 100); do ip -4 addr show wlan0 2>/dev/null | grep -q 10.0.2.15 && break; sleep 0.1; done
   ip -4 addr show wlan0 | grep -q 10.0.2.15 || { echo "cts: no Wi-Fi (pasta)"; exit 1; }
   mkdir -p $O/sys/class/ieee80211/phy0
-  for f in /sys/*; do [ "$f" = /sys/class ] || ln -s /run/wegc/sys/${f#/sys/} $O/sys/; done
-  for f in /sys/class/*; do [ "$f" = /sys/class/ieee80211 ] || ln -s /run/wegc/sys/class/${f#/sys/class/} $O/sys/class/; done
-  export WEGC_SYSFS=$O/sys
+  for f in /sys/*; do [ "$f" = /sys/class ] || ln -s /run/ahl/sys/${f#/sys/} $O/sys/; done
+  for f in /sys/class/*; do [ "$f" = /sys/class/ieee80211 ] || ln -s /run/ahl/sys/class/${f#/sys/class/} $O/sys/class/; done
+  export AHL_SYSFS=$O/sys
   python3 -I $T/broker/nmfake.py $O/nm.ctl > $O/nmfake.txt 2>&1 & NM=$!
   for i in $(seq 50); do grep -q "^bus " $O/nmfake.txt && break; sleep 0.1; done
-  export WEGC_SYSTEM_BUS=$(sed -n "s/^bus //p" $O/nmfake.txt)
+  export AHL_SYSTEM_BUS=$(sed -n "s/^bus //p" $O/nmfake.txt)
   echo wifi > $O/nm.ctl
   for i in $(seq 50); do grep -q "^state wifi" $O/nmfake.txt && break; sleep 0.1; done
-  setpriv --inh-caps=-all --ambient-caps=-all bash -c 'WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl} bash $0/broker/pkg.sh $0 $1 $2/ctstest.sh' $T $O $CTSD; r=$?
+  setpriv --inh-caps=-all --ambient-caps=-all bash -c 'AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl} bash $0/broker/pkg.sh $0 $1 $2/ctstest.sh' $T $O $CTSD; r=$?
   kill $NM; wait $NM
   exit $r
 fi
-WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl} bash $T/broker/pkg.sh $T $O $CTSD/ctstest.sh > $O.txt 2>&1; r=$?
+AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl} bash $T/broker/pkg.sh $T $O $CTSD/ctstest.sh > $O.txt 2>&1; r=$?
 grep -E "^(FAIL|cts:)" $O.txt
 if grep -q '^netns ' ${CTSLIST:-$CTSD/../../data/cts.txt}; then
   unshare -n -U --map-user=$(id -u) --map-group=$(id -g) --keep-caps bash $0 $T $O-netns netns > $O-netns.txt 2>&1 & NS=$!

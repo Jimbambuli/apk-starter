@@ -1,11 +1,11 @@
-/* Native side of org.wegc.ndktest (bionic x86_64 and arm64). */
+/* Native side of io.github.jimbambuli.ahl.ndktest (bionic x86_64 and arm64). */
 #include <dlfcn.h>
 #include <jni.h>
 #include <stdint.h>
 #include <stdio.h>
 
 /* Table libraries (tools/ndk-symbols.py): NEEDED is the NDK library, every public name of it a weak reference */
-JNIEXPORT jobjectArray JNICALL Java_org_wegc_ndktest_Main_missing(JNIEnv *e, jclass c, jstring lib)
+JNIEXPORT jobjectArray JNICALL Java_io_github_jimbambuli_ahl_ndktest_Main_missing(JNIEnv *e, jclass c, jstring lib)
 {
 	const char *path = (*e)->GetStringUTFChars(e, lib, NULL);
 	void *h = dlopen(path, RTLD_NOW);
@@ -33,7 +33,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_wegc_ndktest_Main_missing(JNIEnv *e, jcl
 }
 
 /* ArtMethod (art_method.h, 64-bit): declaring class, access flags, dex method index, method index, hotness: 16 bytes, then data_ */
-JNIEXPORT jlong JNICALL Java_org_wegc_ndktest_Main_entry(JNIEnv *e, jclass c, jobject m)
+JNIEXPORT jlong JNICALL Java_io_github_jimbambuli_ahl_ndktest_Main_entry(JNIEnv *e, jclass c, jobject m)
 {
 	return *(jlong *)((char *)(*e)->FromReflectedMethod(e, m) + 16);
 }

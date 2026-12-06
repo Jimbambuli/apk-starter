@@ -1,11 +1,11 @@
 /*
- * The codec layer (wegc_codec.h): FFmpeg in the app process, video with VA-API when the process has the GPU (/dev/dri). On it
- * stand the Codec2 components of vendor/weg-c/media (MediaCodec, AMediaCodec) and the picture of MediaPlayer (media_render.c).
+ * The codec layer (ahl_codec.h): FFmpeg in the app process, video with VA-API when the process has the GPU (/dev/dri). On it
+ * stand the Codec2 components of vendor/ahl/media (MediaCodec, AMediaCodec) and the picture of MediaPlayer (media_render.c).
  * Names as Codec2's c2.android.* ones, own vendor part:
- *   c2.wegc.vaapi.<x>.decoder  VA-API (hardware, listed only for profiles the VA driver decodes)
- *   c2.wegc.<x>.decoder        FFmpeg software
- *   c2.wegc.vaapi.<x>.encoder  VA-API (avc, hevc: listed only if the VA driver encodes it; what it does not encode: software), in a process of its own (vaenc.h)
- *   c2.wegc.<x>.encoder        FFmpeg software (avc: libx264 or OpenH264, hevc: libx265 if FFmpeg has it, aac ...)
+ *   c2.ahl.vaapi.<x>.decoder  VA-API (hardware, listed only for profiles the VA driver decodes)
+ *   c2.ahl.<x>.decoder        FFmpeg software
+ *   c2.ahl.vaapi.<x>.encoder  VA-API (avc, hevc: listed only if the VA driver encodes it; what it does not encode: software), in a process of its own (vaenc.h)
+ *   c2.ahl.<x>.encoder        FFmpeg software (avc: libx264 or OpenH264, hevc: libx265 if FFmpeg has it, aac ...)
  * Decoders take Android's bitstream forms: H.264/HEVC Annex B with SPS/PPS as csd or BUFFER_FLAG_CODEC_CONFIG buffers,
  * AAC raw with the AudioSpecificConfig as csd-0, Opus with OpusHead.
  */
@@ -54,7 +54,7 @@ static pthread_once_t va_once = PTHREAD_ONCE_INIT;
 static VAProfile va_profiles[64]; static int va_nprofiles, va_avc_enc, va_hevc_enc;
 static VADisplay va_display(void) { return ((AVVAAPIDeviceContext *)((AVHWDeviceContext *)va_dev->data)->hwctx)->display; }
 static void va_probe(void) {
-    if (getenv("WEGC_MEDIA_NO_VAAPI")) return;
+    if (getenv("AHL_MEDIA_NO_VAAPI")) return;
     if (av_hwdevice_ctx_create(&va_dev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) < 0) { va_dev = NULL; MLOG("VA-API: no device"); return; }
     VADisplay dpy = va_display();
     VAProfile all[64]; int n = 0;
@@ -75,11 +75,11 @@ static int va_decodes(VAProfile p) {
     return 0;
 }
 
-static wegc_codec_desc descs[96]; static int ndescs;
+static ahl_codec_desc descs[96]; static int ndescs;
 static pthread_once_t list_once = PTHREAD_ONCE_INIT;
 static void add(const char *a, int kind, const char *b, int encoder, int hw) {
     char s[96]; snprintf(s, sizeof s, "%s%s%s", a, kinds[kind].tag, b);
-    descs[ndescs++] = (wegc_codec_desc){strdup(s), kinds[kind].mime, kind, encoder, kinds[kind].video, hw};
+    descs[ndescs++] = (ahl_codec_desc){strdup(s), kinds[kind].mime, kind, encoder, kinds[kind].video, hw};
 }
 static const AVCodec *find_encoder(enum AVCodecID id) {
     const AVCodec *c = NULL;
@@ -112,22 +112,22 @@ static const AVCodec *find_decoder(enum AVCodecID id, int hw) {
 static void build_list(void) {
     pthread_once(&va_once, va_probe);
     for (int i = 0; i < KINDS; i++)
-        if (va_dev && kinds[i].va != VAProfileNone && va_decodes(kinds[i].va) && find_decoder(kinds[i].id, 1)) add("c2.wegc.vaapi.", i, ".decoder", 0, 1);
-    for (int i = 0; i < KINDS; i++) if (avcodec_find_decoder(kinds[i].id)) add("c2.wegc.", i, ".decoder", 0, 0);
-    if (va_avc_enc && avcodec_find_encoder_by_name("h264_vaapi")) add("c2.wegc.vaapi.", 0, ".encoder", 1, 1);
-    if (va_hevc_enc && avcodec_find_encoder_by_name("hevc_vaapi")) add("c2.wegc.vaapi.", 1, ".encoder", 1, 1);
-    for (int i = 0; i < KINDS; i++) if (find_encoder(kinds[i].id)) add("c2.wegc.", i, ".encoder", 1, 0);
+        if (va_dev && kinds[i].va != VAProfileNone && va_decodes(kinds[i].va) && find_decoder(kinds[i].id, 1)) add("c2.ahl.vaapi.", i, ".decoder", 0, 1);
+    for (int i = 0; i < KINDS; i++) if (avcodec_find_decoder(kinds[i].id)) add("c2.ahl.", i, ".decoder", 0, 0);
+    if (va_avc_enc && avcodec_find_encoder_by_name("h264_vaapi")) add("c2.ahl.vaapi.", 0, ".encoder", 1, 1);
+    if (va_hevc_enc && avcodec_find_encoder_by_name("hevc_vaapi")) add("c2.ahl.vaapi.", 1, ".encoder", 1, 1);
+    for (int i = 0; i < KINDS; i++) if (find_encoder(kinds[i].id)) add("c2.ahl.", i, ".encoder", 1, 0);
 }
-int wegc_codec_list(const wegc_codec_desc **out) { pthread_once(&list_once, build_list); *out = descs; return ndescs; }
-const wegc_codec_desc *codec_desc_of(int av_id) {   /* decoder of an FFmpeg codec, VA-API first */
-    const wegc_codec_desc *d; int n = wegc_codec_list(&d);
+int ahl_codec_list(const ahl_codec_desc **out) { pthread_once(&list_once, build_list); *out = descs; return ndescs; }
+const ahl_codec_desc *codec_desc_of(int av_id) {   /* decoder of an FFmpeg codec, VA-API first */
+    const ahl_codec_desc *d; int n = ahl_codec_list(&d);
     for (int i = 0; i < n; i++) if (!d[i].encoder && (int)kinds[d[i].id].id == av_id) return &d[i];
     return NULL;
 }
 
 /* ---------------- a codec ---------------- */
-struct wegc_codec {
-    const wegc_codec_desc *d; wegc_codec_config c; wegc_codec_sink s;
+struct ahl_codec {
+    const ahl_codec_desc *d; ahl_codec_config c; ahl_codec_sink s;
     AVCodecContext *ctx; int opened;
     vaenc *va; vaenc_config vc;   /* VA-API encoder, instead of ctx */
     uint8_t *extra; int extra_len;   /* decoder: csd collected until the decoder opens */
@@ -137,9 +137,9 @@ struct wegc_codec {
     uint8_t *pcm; int pcm_len; int64_t enc_samples; uint64_t enc_tag;   /* audio encoder: PCM until a full frame */
     int force_key, fed, headers;
 };
-static enum AVCodecID id_of(const wegc_codec *k) { return kinds[k->d->id].id; }
+static enum AVCodecID id_of(const ahl_codec *k) { return kinds[k->d->id].id; }
 
-static int extra_add(wegc_codec *k, const uint8_t *p, int n) {
+static int extra_add(ahl_codec *k, const uint8_t *p, int n) {
     if (n <= 0 || k->extra_len + n > 1 << 20) return -1;
     uint8_t *e = av_realloc(k->extra, k->extra_len + n + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!e) return -1;
@@ -158,7 +158,7 @@ static enum AVPixelFormat pick_vaapi(AVCodecContext *ctx, const enum AVPixelForm
     return AV_PIX_FMT_NONE;
 }
 
-static int open_decoder(wegc_codec *k) {
+static int open_decoder(ahl_codec *k) {
     const AVCodec *codec = find_decoder(id_of(k), k->d->hw && va_dev);
     if (!codec) return -1;
     AVCodecContext *x = k->ctx = avcodec_alloc_context3(codec);
@@ -191,10 +191,10 @@ static int open_decoder(wegc_codec *k) {
     return 0;
 }
 
-static int gop_of(const wegc_codec_config *c, double fps) { return c->intra_refresh > 0 ? c->intra_refresh : c->key_interval_s < 0 ? 1 << 20 : c->key_interval_s == 0 ? 1 : FFMAX(1, (int)FFMIN(1 << 20, c->key_interval_s * fps + 0.5)); }
+static int gop_of(const ahl_codec_config *c, double fps) { return c->intra_refresh > 0 ? c->intra_refresh : c->key_interval_s < 0 ? 1 << 20 : c->key_interval_s == 0 ? 1 : FFMAX(1, (int)FFMIN(1 << 20, c->key_interval_s * fps + 0.5)); }
 static void va_packet(void *u, const uint8_t *data, int32_t size, int64_t tag, int32_t flags);
-static int open_va_encoder(wegc_codec *k) {
-    const wegc_codec_config *c = &k->c;
+static int open_va_encoder(ahl_codec *k) {
+    const ahl_codec_config *c = &k->c;
     const double fps = c->fps > 0 ? c->fps : 30;
     const int hevc = id_of(k) == AV_CODEC_ID_HEVC;
     k->vc = (vaenc_config){.hevc = hevc, .width = c->width, .height = c->height, .bitrate = c->bitrate, .fps_milli = (int32_t)(fps * 1000), .gop = gop_of(c, fps),
@@ -206,8 +206,8 @@ static int open_va_encoder(wegc_codec *k) {
     MLOG("%s: encoder %s_vaapi open %dx%d %d bit/s", k->d->name, hevc ? "hevc" : "h264", c->width, c->height, c->bitrate);
     return 0;
 }
-static int open_encoder(wegc_codec *k) {
-    const wegc_codec_config *c = &k->c;
+static int open_encoder(ahl_codec *k) {
+    const ahl_codec_config *c = &k->c;
     const AVCodec *codec = find_encoder(id_of(k));
     if (!codec) return -1;
     AVCodecContext *x = k->ctx = avcodec_alloc_context3(codec);
@@ -268,15 +268,15 @@ static int open_encoder(wegc_codec *k) {
     return 0;
 }
 
-wegc_codec *wegc_codec_open(const wegc_codec_desc *d, const wegc_codec_config *c, const wegc_codec_sink *s) {
-    wegc_codec *k = calloc(1, sizeof *k);
+ahl_codec *ahl_codec_open(const ahl_codec_desc *d, const ahl_codec_config *c, const ahl_codec_sink *s) {
+    ahl_codec *k = calloc(1, sizeof *k);
     if (!k) return NULL;
     k->d = d; k->c = *c; k->s = *s;
     k->pkt = av_packet_alloc(); k->fr = av_frame_alloc();
-    if (!k->pkt || !k->fr || (d->encoder && (!d->hw || open_va_encoder(k) < 0) && open_encoder(k) < 0)) { wegc_codec_close(k); return NULL; }
+    if (!k->pkt || !k->fr || (d->encoder && (!d->hw || open_va_encoder(k) < 0) && open_encoder(k) < 0)) { ahl_codec_close(k); return NULL; }
     return k;
 }
-void wegc_codec_close(wegc_codec *k) {
+void ahl_codec_close(ahl_codec *k) {
     vaenc_close(k->va);
     avcodec_free_context(&k->ctx);
     swr_free(&k->swr); sws_freeContext(k->sws);
@@ -284,7 +284,7 @@ void wegc_codec_close(wegc_codec *k) {
     av_free(k->extra); free(k->pcm);
     free(k);
 }
-void wegc_codec_flush(wegc_codec *k) {
+void ahl_codec_flush(ahl_codec *k) {
     if (k->va) vaenc_flush(k->va);
     if (!k->opened) return;
     if (k->d->encoder && !(k->ctx->codec->capabilities & AV_CODEC_CAP_ENCODER_FLUSH)) {   /* opened again for what follows */
@@ -294,7 +294,7 @@ void wegc_codec_flush(wegc_codec *k) {
     } else avcodec_flush_buffers(k->ctx);
     k->pcm_len = 0; k->enc_samples = 0; k->fed = 0;
 }
-void wegc_codec_request_key(wegc_codec *k) { k->force_key = 1; }
+void ahl_codec_request_key(ahl_codec *k) { k->force_key = 1; }
 
 /* ---------------- decoding ---------------- */
 static int bits10(const AVFrame *f) {
@@ -303,7 +303,7 @@ static int bits10(const AVFrame *f) {
     const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(p);
     return d && d->comp[0].depth > 8;
 }
-static void pcm_out(wegc_codec *k, AVFrame *f) {
+static void pcm_out(ahl_codec *k, AVFrame *f) {
     int ch = f->ch_layout.nb_channels;
     if (ch <= 0 || f->nb_samples <= 0) return;
     if (!k->swr || k->o_rate != f->sample_rate || k->o_ch != ch || k->o_fmt != f->format) {
@@ -319,11 +319,11 @@ static void pcm_out(wegc_codec *k, AVFrame *f) {
     if (got > 0) k->s.pcm(k->s.u, b, got * ch * bps, f->sample_rate, ch, (uint64_t)(uintptr_t)f->opaque);
     free(b);
 }
-static void receive_frames(wegc_codec *k) {
+static void receive_frames(ahl_codec *k) {
     while (avcodec_receive_frame(k->ctx, k->fr) == 0) {
         AVFrame *f = k->fr;
         if (!k->d->video) { pcm_out(k, f); av_frame_unref(f); continue; }
-        wegc_frame w = {f, f->width, f->height, bits10(f), !!(f->flags & AV_FRAME_FLAG_KEY), f->format == AV_PIX_FMT_VAAPI, (uint64_t)(uintptr_t)f->opaque,
+        ahl_frame w = {f, f->width, f->height, bits10(f), !!(f->flags & AV_FRAME_FLAG_KEY), f->format == AV_PIX_FMT_VAAPI, (uint64_t)(uintptr_t)f->opaque,
                         f->color_range == AVCOL_RANGE_JPEG, f->color_primaries, f->color_trc, f->colorspace};
         k->s.picture(k->s.u, &w);
         av_frame_unref(f);
@@ -343,7 +343,7 @@ static int annexb4(const uint8_t *p, int n, uint8_t **out) {
     }
     return o;
 }
-static void send_packet(wegc_codec *k, const uint8_t *data, int size, uint64_t tag, int flags) {
+static void send_packet(ahl_codec *k, const uint8_t *data, int size, uint64_t tag, int flags) {
     uint8_t *b = NULL;
     if (k->d->video && (id_of(k) == AV_CODEC_ID_H264 || id_of(k) == AV_CODEC_ID_HEVC) && (size = annexb4(data, size, &b)) <= 0) { av_free(b); return; }
     k->s.packet(k->s.u, b ? b : data, size, tag, flags);
@@ -352,26 +352,26 @@ static void send_packet(wegc_codec *k, const uint8_t *data, int size, uint64_t t
 static void va_packet(void *u, const uint8_t *data, int32_t size, int64_t tag, int32_t flags) {
     send_packet(u, data, size, (uint64_t)tag, flags);
 }
-static void headers(wegc_codec *k) {   /* once, before the first packet */
+static void headers(ahl_codec *k) {   /* once, before the first packet */
     if (k->headers || !k->opened) return;
     k->headers = 1;
     if (id_of(k) == AV_CODEC_ID_FLAC && k->ctx->extradata_size == 34) {   /* Android's: the stream's beginning */
         uint8_t b[42] = {'f', 'L', 'a', 'C', 0x80, 0, 0, 34};
         memcpy(b + 8, k->ctx->extradata, 34);
-        send_packet(k, b, sizeof b, 0, WEGC_CODEC_CONFIG);
-    } else if (k->ctx->extradata_size > 0) send_packet(k, k->ctx->extradata, k->ctx->extradata_size, 0, WEGC_CODEC_CONFIG);
+        send_packet(k, b, sizeof b, 0, AHL_CODEC_CONFIG);
+    } else if (k->ctx->extradata_size > 0) send_packet(k, k->ctx->extradata, k->ctx->extradata_size, 0, AHL_CODEC_CONFIG);
 }
-static void receive_packets(wegc_codec *k) {
+static void receive_packets(ahl_codec *k) {
     headers(k);
     while (avcodec_receive_packet(k->ctx, k->pkt) == 0) {
         AVPacket *p = k->pkt;
         uint64_t tag = !k->d->video ? (uint64_t)FFMAX(0, p->pts) : k->ctx->flags & AV_CODEC_FLAG_COPY_OPAQUE ? (uint64_t)(uintptr_t)p->opaque : k->enc_tag;
-        send_packet(k, p->data, p->size, tag, p->flags & AV_PKT_FLAG_KEY ? WEGC_CODEC_KEY : 0);
+        send_packet(k, p->data, p->size, tag, p->flags & AV_PKT_FLAG_KEY ? AHL_CODEC_KEY : 0);
         av_packet_unref(p);
     }
 }
 /* p as a picture of want, w x h, into dst */
-static int convert(wegc_codec *k, const wegc_picture *p, enum AVPixelFormat want, int w, int h, uint8_t *const dst[4], const int dls[4], int range, int matrix) {
+static int convert(ahl_codec *k, const ahl_picture *p, enum AVPixelFormat want, int w, int h, uint8_t *const dst[4], const int dls[4], int range, int matrix) {
     enum AVPixelFormat in;
     const uint8_t *src[4] = {p->y, p->u, p->v, NULL}; int ls[4] = {p->y_stride, p->uv_stride, p->uv_stride, 0};
     if (!p->u) in = p->ten_bit ? AV_PIX_FMT_X2BGR10LE : AV_PIX_FMT_RGBA;
@@ -395,7 +395,7 @@ static int convert(wegc_codec *k, const wegc_picture *p, enum AVPixelFormat want
     av_frame_free(&pad);
     return 0;
 }
-int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_t time_us) {
+int ahl_codec_encode(ahl_codec *k, const ahl_picture *p, uint64_t tag, int64_t time_us) {
     if (p->width <= 0 || p->height <= 0) return -1;
     if (k->va) {
         uint8_t *y = vaenc_picture(k->va); const int pitch = (int)vaenc_pitch(&k->vc);
@@ -422,7 +422,7 @@ int wegc_codec_encode(wegc_codec *k, const wegc_picture *p, uint64_t tag, int64_
     receive_packets(k);
     return 0;
 }
-void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) {
+void ahl_codec_set_bitrate(ahl_codec *k, int bitrate) {
     k->c.bitrate = bitrate;
     if (k->va) vaenc_bitrate(k->va, bitrate);
     if (!k->opened) return;
@@ -435,7 +435,7 @@ void wegc_codec_set_bitrate(wegc_codec *k, int bitrate) {
     open_encoder(k);
 }
 /* PCM (16 bit, or float) interleaved, in frames of frame_size samples */
-static int encode_pcm(wegc_codec *k, const uint8_t *data, int size, uint64_t tag, int last) {
+static int encode_pcm(ahl_codec *k, const uint8_t *data, int size, uint64_t tag, int last) {
     AVCodecContext *x = k->ctx;
     int ch = x->ch_layout.nb_channels, fs = x->frame_size > 0 ? x->frame_size : 1024, bpf = (k->c.pcm_float ? 4 : 2) * ch;
     if (size > 0) {
@@ -461,9 +461,9 @@ static int encode_pcm(wegc_codec *k, const uint8_t *data, int size, uint64_t tag
     return 0;
 }
 
-int wegc_codec_process(wegc_codec *k, const uint8_t *data, int size, uint64_t tag, int flags) {
+int ahl_codec_process(ahl_codec *k, const uint8_t *data, int size, uint64_t tag, int flags) {
     if (k->d->encoder) { headers(k); k->enc_tag = tag; return k->d->video ? -1 : encode_pcm(k, data, size, tag, 0); }
-    if (flags & WEGC_CODEC_CONFIG) {   /* codec-specific data: extradata before the decoder opens, in-band afterwards */
+    if (flags & AHL_CODEC_CONFIG) {   /* codec-specific data: extradata before the decoder opens, in-band afterwards */
         if (!k->opened) return extra_add(k, data, size);
         if (id_of(k) != AV_CODEC_ID_H264 && id_of(k) != AV_CODEC_ID_HEVC) return 0;
     }
@@ -473,21 +473,21 @@ int wegc_codec_process(wegc_codec *k, const uint8_t *data, int size, uint64_t ta
     if (av_new_packet(k->pkt, size) < 0) return -1;
     memcpy(k->pkt->data, data, size);
     k->pkt->pts = k->pkt->dts = AV_NOPTS_VALUE; k->pkt->opaque = (void *)(uintptr_t)tag;
-    if (flags & WEGC_CODEC_KEY) k->pkt->flags |= AV_PKT_FLAG_KEY;
+    if (flags & AHL_CODEC_KEY) k->pkt->flags |= AV_PKT_FLAG_KEY;
     int r = avcodec_send_packet(k->ctx, k->pkt);
     for (int i = 0; r == AVERROR(EAGAIN) && i < 64; i++) { receive_frames(k); r = avcodec_send_packet(k->ctx, k->pkt); }
     av_packet_unref(k->pkt);
     receive_frames(k);
     return r == AVERROR(ENOMEM) ? -1 : 0;
 }
-int wegc_codec_drain(wegc_codec *k) {
+int ahl_codec_drain(ahl_codec *k) {
     if (k->va) return vaenc_drain(k->va);
     if (!k->opened) return 0;
     if (k->d->encoder) {
         if (!k->d->video) encode_pcm(k, NULL, 0, k->enc_tag, 1);
         headers(k);
         if (k->fed) { avcodec_send_frame(k->ctx, NULL); receive_packets(k); }
-        wegc_codec_flush(k);   /* ready for more input */
+        ahl_codec_flush(k);   /* ready for more input */
         return 0;
     }
     avcodec_send_packet(k->ctx, NULL);
@@ -497,7 +497,7 @@ int wegc_codec_drain(wegc_codec *k) {
 }
 
 /* ---------------- pictures ---------------- */
-int wegc_frame_copy(const wegc_frame *w, uint8_t *y, uint8_t *uv, int ys, int uvs, int ten_bit) {
+int ahl_frame_copy(const ahl_frame *w, uint8_t *y, uint8_t *uv, int ys, int uvs, int ten_bit) {
     AVFrame *f = w->frame, *sw = NULL;
     static __thread struct SwsContext *sws;
     int r = -1;
@@ -529,7 +529,7 @@ out:
 
 static pthread_mutex_t vpp_m = PTHREAD_MUTEX_INITIALIZER;
 static VAConfigID vpp_cfg = VA_INVALID_ID; static VAContextID vpp_ctx = VA_INVALID_ID; static int vpp_bad;
-int wegc_frame_blit(const wegc_frame *w, int fd, uint32_t fourcc, uint32_t size, const uint32_t off[2], const uint32_t pitch[2], int width, int height) {
+int ahl_frame_blit(const ahl_frame *w, int fd, uint32_t fourcc, uint32_t size, const uint32_t off[2], const uint32_t pitch[2], int width, int height) {
     AVFrame *f = w->frame;
     if (f->format != AV_PIX_FMT_VAAPI || !va_dev || vpp_bad) return -1;
     VADisplay dpy = va_display();

@@ -29,7 +29,7 @@ def kwin_js(js):
     p = "%s/kwin-script-%d.js" % (O, nscript[0])
     open(p, "w").write(js)
     out = subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting",
-                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:wegc%d" % nscript[0]],
+                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:ahl%d" % nscript[0]],
                          capture_output=True, text=True).stdout
     m = re.search(r"int32 (-?\d+)", out)
     if not m or int(m.group(1)) < 0: print("kwin script not loaded:", out); return
@@ -40,10 +40,10 @@ def kwin_js(js):
 MON = O + "/kwin-dbus.log"
 def geometry():
     """client geometry (logical) of our toplevels by caption: a KWin script sends it by callDBus (seen by dbus-monitor)"""
-    tag = "WEGCGEO%d" % (nscript[0] + 1)
-    kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.resourceClass == "org.example.wegc.demo") '
+    tag = "AHLGEO%d" % (nscript[0] + 1)
+    kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.resourceClass == "org.example.ahl.demo") '
             's += "|" + w.caption + "|" + w.clientGeometry.x + "|" + w.clientGeometry.y + "|" + w.clientGeometry.width + "|" + w.clientGeometry.height; '
-            'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % tag)
+            'callDBus("io.github.jimbambuli.ahl.drive", "/drive", "io.github.jimbambuli.ahl.Drive", "geo", s);' % tag)
     for _ in range(60):
         for l in open(MON, errors="replace"):
             if '"' + tag in l:
@@ -107,7 +107,7 @@ def shot(name):
     subprocess.run(["spectacle", "-b", "-n", "-f", "-o", O + "/" + name], capture_output=True)
 
 def main():
-    mon = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='org.wegc.Drive'"], stdout=open(MON, "w"), stderr=subprocess.DEVNULL)
+    mon = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='io.github.jimbambuli.ahl.Drive'"], stdout=open(MON, "w"), stderr=subprocess.DEVNULL)
     time.sleep(0.3)
     try: return steps()
     finally: mon.terminate()
@@ -115,7 +115,7 @@ def main():
 def steps():
     wins, views = dump(); geo = geometry()
     main_win = [k for k, w in wins.items() if w["role"] == "toplevel"]
-    step("toplevel title", geo.get("Weg C demo") is not None, str(geo))
+    step("toplevel title", geo.get("AHL demo") is not None, str(geo))
     step("server-side decoration", log_has(r"WIN 1 decoration server_side"))
     s = log_len(); click("Show dialog")
     step("dialog as layer", wait_log(r"DEMO dialog shown", s) and wait_log(r"as wl_subsurface", s), "")
@@ -137,7 +137,7 @@ def steps():
     s = log_len(); click("Middle click pastes here", btn=0x112)
     step("middle click paste", wait_log(r"DEMO dst text \"Primary selection text\"", s))
     s = log_len()
-    kwin_js('for (const w of workspace.windowList()) if (w.caption == "Weg C demo") '
+    kwin_js('for (const w of workspace.windowList()) if (w.caption == "AHL demo") '
             '{ const g = w.frameGeometry; w.frameGeometry = {x: g.x, y: g.y, width: g.width + 200, height: g.height - 100}; }')
     step("resize -> configuration change", wait_log(r"DEMO config changed 680x5\d\d dp", s) and wait_log(r"WIN 1 buffer 680x", s))
     time.sleep(0.5); shot("shot-resized.png")
@@ -145,9 +145,9 @@ def steps():
     step("second activity toplevel", wait_log(r"DEMO resumed second", s) and wait_log(r"WIN \d+\(toplevel type=1 \S+SecondActivity\) first frame", s))
     time.sleep(0.8); shot("shot-two.png")
     g = geometry()
-    step("two toplevels", "Weg C demo" in g and "Weg C second" in g, str(g))
+    step("two toplevels", "AHL demo" in g and "AHL second" in g, str(g))
     s = log_len()
-    kwin_js('for (const w of workspace.windowList()) if (w.caption == "Weg C second") w.closeWindow();')
+    kwin_js('for (const w of workspace.windowList()) if (w.caption == "AHL second") w.closeWindow();')
     step("desktop close -> finish", wait_log(r"DEMO second destroyed", s) and wait_log(r"WIN remove", s))
     s = log_len()   # desktop scale 1.5 at runtime: preferred fractional scale -> density 240, buffer in device pixels
     r = subprocess.run(["kscreen-doctor", "output.1.scale.1.5"], capture_output=True, text=True, timeout=20)

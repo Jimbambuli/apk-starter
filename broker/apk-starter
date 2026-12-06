@@ -1,5 +1,5 @@
 #!/bin/bash
-# apk-starter: the command line of APK Starter (Weg C), the way in without the Android UI. It starts the broker
+# apk-starter: the command line of APK Starter (AOSP Host Layer, AHL), the way in without the Android UI. It starts the broker
 # (Vermittler) when none runs and talks to it as the shell does on Android (box.sh am cmd: ahl.Shell, the public
 # PackageInstaller/PackageManager/ActivityTaskManager APIs, the broker checks them as for every caller).
 # usage: apk-starter                     the starter app
@@ -22,31 +22,31 @@
 #        apk-starter boot                with the desktop session (ahl.Autostart): the broker, without a window
 # The broker is never part of the command that starts it: natively a session of its own, in a Flatpak an instance of its
 # own (flatpak-spawn), which outlives the command's instance.
-# Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), apps/ (their data), broker/ (the broker's),
+# Data: AHL_HOME (default $XDG_DATA_HOME/ahl): reg/ (installed packages), apps/ (their data), broker/ (the broker's),
 # storage/ (shared storage), log/ (broker.log, PACKAGE.log ...), run/ (sockets, locks: nothing to keep); layout.sh.
-# The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (WEGC_PULSE:
-# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (WEGC_INPUT: /dev/input), MIDI (WEGC_MIDI: /dev/snd/seq), the camera (WEGC_PIPEWIRE:
-# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (WEGC_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal"), the entry that starts it with the
-# desktop session (WEGC_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or WEGC_TREE.
+# The broker gets from here what its apps may use, never more (box.sh): the desktop's sound socket (AHL_PULSE:
+# PULSE_SERVER or $XDG_RUNTIME_DIR/pulse/native), game controllers (AHL_INPUT: /dev/input), MIDI (AHL_MIDI: /dev/snd/seq), the camera (AHL_PIPEWIRE:
+# $XDG_RUNTIME_DIR/pipewire-0), desktop entries (AHL_DESKTOP_DATA: $XDG_DATA_HOME, in a Flatpak "portal"), the entry that starts it with the
+# desktop session (AHL_AUTOSTART: a directory, or "portal"); each can be set beforehand (empty: not given). Tree: the directory above this script (bau's tree), or AHL_TREE.
 set -e
-T=${WEGC_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export WEGC_TREE=$T   # for the broker command, which runs the resolved $WEGC_B/apk-starter
+T=${AHL_TREE:-$(cd "$(dirname "$0")/.." && pwd)}; export AHL_TREE=$T   # for the broker command, which runs the resolved $AHL_B/apk-starter
 D=${XDG_DATA_HOME:-$HOME/.local/share}
-W=${WEGC_HOME:-$D/wegc}; . $T/broker/layout.sh; wegc_layout $W
-export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
-export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own) WEGC_WV=$(readlink -f $T/webview)
-[ -f $T/data/build.prop ] && export WEGC_BUILD_PROPS="$(grep "^ro\.wegc\.build\.[a-z_]*=[^ ]*$" $T/data/build.prop | tr '\n' ' ')"   # what the tree is built from (bau)
+W=${AHL_HOME:-$D/ahl}; . $T/broker/layout.sh; ahl_layout $W
+export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$(readlink -f $T/broker)
+export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis) AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) AHL_WV=$(readlink -f $T/webview)
+[ -f $T/data/build.prop ] && export AHL_BUILD_PROPS="$(grep "^ro\.ahl\.build\.[a-z_]*=[^ ]*$" $T/data/build.prop | tr '\n' ' ')"   # what the tree is built from (bau)
 STARTER=io.github.jimbambuli.apkstarter VERSION=0.9.9 ALLOW_OLD=
-mkdir -p $WEGC_REG $WEGC_RUN $WEGC_LOG
+mkdir -p $AHL_REG $AHL_RUN $AHL_LOG
 
 running() { ! flock -n $W/broker.lock true; }
 
-# the system image's apps in the registry (as /system/priv-app): the starter (WEGC_STARTER_APK or the tree's), file
+# the system image's apps in the registry (as /system/priv-app): the starter (AHL_STARTER_APK or the tree's), file
 # picker and storage provider, permission dialogs, the SMS database (android.uid.phone), the shell's package (android.uid.shell), MediaStore
 # (MediaProvider), DownloadManager (DownloadProvider), the WebView provider; privileged, fixed uids
 seed() {
   local conf=$W/reg/packages.conf line pkg apk uid list l=() stamp old=
   touch $conf
-  list=("$STARTER ${WEGC_STARTER_APK:-$T/starter/apk-starter.apk} 10070"
+  list=("$STARTER ${AHL_STARTER_APK:-$T/starter/apk-starter.apk} 10070"
       "com.android.documentsui $T/system/priv-app/DocumentsUI.apk 10060"
       "com.android.externalstorage $T/system/priv-app/ExternalStorageProvider.apk 10061"
       "com.android.permissioncontroller $T/system/priv-app/PermissionController.apk 10062"
@@ -67,7 +67,7 @@ seed() {
     if [ "$stamp" != "$old" ]; then
       mkdir -p $W/reg/$pkg
       case $apk in
-        # 330 MB: not copied (box.sh WEGC_WV: the tree's directory at this path in the sandboxes)
+        # 330 MB: not copied (box.sh AHL_WV: the tree's directory at this path in the sandboxes)
         */webview.apk) [ -L $W/reg/$pkg/base.apk ] || { rm -f $W/reg/$pkg/base.apk; ln -s /system/webview/webview.apk $W/reg/$pkg/base.apk; };;
         *) cmp -s "$apk" $W/reg/$pkg/base.apk || cp "$apk" $W/reg/$pkg/base.apk;;
       esac
@@ -81,7 +81,7 @@ seed() {
 }
 
 # the installed version: the Flatpak's commit, natively the tree's components
-version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-info; else echo $WEGC_A $WEGC_S $WEGC_B $WEGC_J $WEGC_N; fi; }
+version() { if [ -f /.flatpak-info ]; then sed -n 's/^app-commit=//p' /.flatpak-info; else echo $AHL_A $AHL_S $AHL_B $AHL_J $AHL_N; fi; }
 # is this the pid namespace of a Flatpak instance other than the caller's (its pid namespace: $1)?
 own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [ -n "$1" ] && [ "$(readlink /proc/self/ns/pid)" != "$1" ]; }
 
@@ -89,17 +89,17 @@ own_instance() { [ -f /.flatpak-info ] && [ "$(cat /proc/1/comm)" = bwrap ] && [
 # WAITER sees that it comes up
 WAITER=
 # a Unix socket's path has at most 107 bytes; the longest here: /run/zyg/UID/iso/UID.sock
-short_enough() { local LC_ALL=C; [ ${#W} -le 78 ] || failed 1 "the path of the data directory is too long (${#W} bytes, at most 78): $W (WEGC_HOME names another one)"; }
+short_enough() { local LC_ALL=C; [ ${#W} -le 78 ] || failed 1 "the path of the data directory is too long (${#W} bytes, at most 78): $W (AHL_HOME names another one)"; }
 start_broker() { short_enough; exec 8> $W/start.lock; flock 8; start_broker_locked; exec 8>&-; }
 started() { [ -z "$WAITER" ] || wait $WAITER || exit 1; }   # the broker came up
 start_broker_locked() {
   exec 9> $W/run/cmd.lock; flock -s 9   # held until this command ends: the broker stays; one that is ending ends first
   for i in $(seq 300); do running || break; [ -S $W/run/sock/shell.sock ] && { current && return 0; break; }; sleep 0.1; done   # starting, or ending
   rm -f $W/run/sock/shell.sock $W/run/shell/broker.sock $W/run/shell/failed   # of a broker that was killed
-  wegc_rotate $WEGC_LOG/dexopt.log
-  : > $WEGC_LOG/broker.log
+  ahl_rotate $AHL_LOG/dexopt.log
+  : > $AHL_LOG/broker.log
   local bp; launch
-  export WEGC_WAIT=1
+  export AHL_WAIT=1
   ( serving_or_failed $bp ) & WAITER=$!   # holds the locks
 }
 # bp: the process whose end is the broker's end (natively), the instance's (in a Flatpak)
@@ -111,30 +111,30 @@ launch() {
     fs=(--directory=/)
     for v in $(compgen -e); do case $v in
       XDG_ACTIVATION_TOKEN) fs+=("--unset-env=$v");;   # this command's
-      WEGC_*) fs+=("--env=$v=${!v}");;
+      AHL_*) fs+=("--env=$v=${!v}");;
       HOME|PATH|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_*|TZ|WAYLAND_DISPLAY|XDG_*|HOST_XDG_*|FLATPAK_*|DBUS_*|PULSE_SERVER|LD_LIBRARY_PATH|container) ;;
       ALSA_*|GST_*|GI_*|PYTHONUSERBASE|MESA_*|LIBGL_*|GALLIUM_*|LIBVA_*|VK_*|DRI_PRIME|__EGL_*|__GL*|__NV*|__VK_*) ;;
       *) fs+=("--unset-env=$v");; esac; done
-    setsid flatpak-spawn "${fs[@]}" bash $WEGC_B/apk-starter broker "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $WEGC_LOG/broker.log < /dev/null 8>&- 9>&- &
-  else env -u XDG_ACTIVATION_TOKEN setsid bash $WEGC_B/apk-starter broker > /dev/null 2>> $WEGC_LOG/broker.log < /dev/null 8>&- 9>&- &
+    setsid flatpak-spawn "${fs[@]}" bash $AHL_B/apk-starter broker "$(readlink /proc/self/ns/pid)" > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
+  else env -u XDG_ACTIVATION_TOKEN setsid bash $AHL_B/apk-starter broker > /dev/null 2>> $AHL_LOG/broker.log < /dev/null 8>&- 9>&- &
   fi
   bp=$!; disown
 }
-no_broker() { (failed 1 "$1") || true; tail -5 $WEGC_LOG/broker.log >&2; touch $W/run/shell/failed; exit 1; }   # said before the client ends (D.await)
+no_broker() { (failed 1 "$1") || true; tail -5 $AHL_LOG/broker.log >&2; touch $W/run/shell/failed; exit 1; }   # said before the client ends (D.await)
 serving_or_failed() {
   local bp=$1 again=0
   mkdir -p $W/run/shell
   for i in $(seq 300); do
     # flatpak-spawn only waits for the instance and holds this one open; KILL is not passed on
-    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $WEGC_LOG/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
+    [ -S $W/run/sock/shell.sock ] && grep -q 'broker: serving /' $AHL_LOG/broker.log 2>/dev/null && { [ ! -f /.flatpak-info ] || kill -9 $bp 2>/dev/null || true; return 0; }
     # the instance was not even set up (jni/spawn.c --retry): again
-    if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $WEGC_LOG/broker.log && ! grep -q dalvikvm64 $WEGC_LOG/broker.log; then
-      again=$((again+1)); sleep 0.2; echo "apk-starter: again" >> $WEGC_LOG/broker.log; launch; fi
-    kill -0 $bp 2>/dev/null || no_broker "the Android services did not start, see $WEGC_LOG/broker.log"
+    if [ -f /.flatpak-info ] && ! kill -0 $bp 2>/dev/null && [ $again -lt 4 ] && grep -q '^error: ' $AHL_LOG/broker.log && ! grep -q dalvikvm64 $AHL_LOG/broker.log; then
+      again=$((again+1)); sleep 0.2; echo "apk-starter: again" >> $AHL_LOG/broker.log; launch; fi
+    kill -0 $bp 2>/dev/null || no_broker "the Android services did not start, see $AHL_LOG/broker.log"
     sleep 0.1
   done
   [ ! -f /.flatpak-info ] || kill -9 $bp
-  no_broker "the Android services did not answer within 30 s, see $WEGC_LOG/broker.log"
+  no_broker "the Android services did not answer within 30 s, see $AHL_LOG/broker.log"
 }
 
 # The running broker is of this version. One from before an update ends now if no app has work, else with the last one
@@ -152,21 +152,21 @@ current() {
 run_broker() {
   seed
   local p=${PULSE_SERVER#unix:} v; [ -S "$p" ] || p=$XDG_RUNTIME_DIR/pulse/native
-  [ -S "$p" ] && export WEGC_PULSE=${WEGC_PULSE-$p}
-  [ -d /dev/input ] && export WEGC_INPUT=${WEGC_INPUT-/dev/input}
-  [ -c /dev/snd/seq ] && export WEGC_MIDI=${WEGC_MIDI-/dev/snd/seq}
-  [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export WEGC_PIPEWIRE=${WEGC_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
+  [ -S "$p" ] && export AHL_PULSE=${AHL_PULSE-$p}
+  [ -d /dev/input ] && export AHL_INPUT=${AHL_INPUT-/dev/input}
+  [ -c /dev/snd/seq ] && export AHL_MIDI=${AHL_MIDI-/dev/snd/seq}
+  [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && export AHL_PIPEWIRE=${AHL_PIPEWIRE-$XDG_RUNTIME_DIR/pipewire-0}
   if [ -f /.flatpak-info ]; then v=portal; else v=$D; fi
-  export WEGC_DESKTOP_DATA=${WEGC_DESKTOP_DATA-$v} WEGC_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
+  export AHL_DESKTOP_DATA=${AHL_DESKTOP_DATA-$v} AHL_CLI=$T/broker/apk-starter   # the tree's path (its store dir changes with each build)
   if [ -f /.flatpak-info ]; then v=portal; else v=${XDG_CONFIG_HOME:-$HOME/.config}/autostart; fi
-  export WEGC_AUTOSTART=${WEGC_AUTOSTART-$v}
-  [ "${WEGC_AUTOSTART#/}" = "$WEGC_AUTOSTART" ] || mkdir -p "$WEGC_AUTOSTART"
-  [ -e /dev/dri ] && export WEGC_HWUI_RENDERER=${WEGC_HWUI_RENDERER-skiagl}
-  for v in WEGC_PULSE WEGC_INPUT WEGC_MIDI WEGC_PIPEWIRE WEGC_DESKTOP_DATA WEGC_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
+  export AHL_AUTOSTART=${AHL_AUTOSTART-$v}
+  [ "${AHL_AUTOSTART#/}" = "$AHL_AUTOSTART" ] || mkdir -p "$AHL_AUTOSTART"
+  [ -e /dev/dri ] && export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
+  for v in AHL_PULSE AHL_INPUT AHL_MIDI AHL_PIPEWIRE AHL_DESKTOP_DATA AHL_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
-  bash $WEGC_B/box.sh broker || true   # waited for: its sandbox ends with this process
+  bash $AHL_B/box.sh broker || true   # waited for: its sandbox ends with this process
   # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
-  grep -q 'broker: serving /' $WEGC_LOG/broker.log || { v=${WEGC_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
+  grep -q 'broker: serving /' $AHL_LOG/broker.log || { v=${AHL_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
 }
 
 # one that hangs: the processes that hold its lock (fd 7), and all in its sandbox with them. In a Flatpak they are in another
@@ -177,15 +177,15 @@ kill_broker() {
 }
 
 cmd() {   # its log: the last run of each command; 69: the broker ended meanwhile (ahl.D)
-  local rc=0; env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $WEGC_LOG/shell-$1.log || rc=$?
-  [ $rc != 69 ] || failed 1 "the Android services ended unexpectedly, see $WEGC_LOG/broker.log"
+  local rc=0; env -u WAYLAND_DISPLAY bash $AHL_B/box.sh am cmd "$@" 2> $AHL_LOG/shell-$1.log || rc=$?
+  [ $rc != 69 ] || failed 1 "the Android services ended unexpectedly, see $AHL_LOG/broker.log"
   return $rc
 }
 
 usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
 wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
 # a start, with what this command says about it (ahl.Shell.launch)
-start_cmd() { WEGC_ACTIVATION=$XDG_ACTIVATION_TOKEN WEGC_START_SDK=$SDK WEGC_START_SIZE=$SIZE WEGC_START_DEBUG=$DEBUG cmd "$@"; }
+start_cmd() { AHL_ACTIVATION=$XDG_ACTIVATION_TOKEN AHL_START_SDK=$SDK AHL_START_SIZE=$SIZE AHL_START_DEBUG=$DEBUG cmd "$@"; }
 
 # install_files install|open FILE... [-- ARGS]: APK, its split APKs, or a bundle; the exit status says what failed
 install_files() {
@@ -280,7 +280,7 @@ options() {
           # --file-forwarding names the document portal's mount on the host; in the sandbox it is /run/flatpak/doc as well
           [ -e "$f" ] || [ ! -f /.flatpak-info ] || [[ ! $f =~ /doc/([^/]+/[^/]+)$ ]] || f=/run/flatpak/doc/${BASH_REMATCH[1]}
           [ -f "$f" ] && [ -r "$f" ] || TELL=1 failed 3 "$f: no such file (in a Flatpak: flatpak run --file-forwarding ... @@u URI @@)"; fi
-        export WEGC_START=$t; start_broker
+        export AHL_START=$t; start_broker
         if [ -n "$f" ]; then start_cmd start "$t" "$uri" -- "$@" < "$f"; else start_cmd start "$t" $uri -- "$@"; fi
       else wrong "not installed: $t" short; fi;;
   esac
@@ -292,8 +292,8 @@ case $1 in
     run_broker
     # whatever the broker left (sub-sandboxes it lost track of) ends with it: everything in this pid namespace
     if own_instance "$2"; then kill -9 -1; fi;;
-  boot) WEGC_BOOT=1 start_broker; started;;
-  ""|start) TELL=1; export WEGC_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
+  boot) AHL_BOOT=1 start_broker; started;;
+  ""|start) TELL=1; export AHL_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
   install) shift; [ "$1" != --allow-old-target ] || { ALLOW_OLD=1; shift; }; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;
@@ -306,10 +306,10 @@ case $1 in
       kill $c 2> /dev/null || true; fi
     running && { echo "apk-starter: the broker still runs" >&2; exit 1; } || echo "stopped";;
   debug)
-    echo "broker: $(running && echo running || echo 'not running'); log $WEGC_LOG/broker.log"
-    echo "apps: logs in $WEGC_LOG/PACKAGE.log; data in $WEGC_APPS/PACKAGE/"
-    [ -n "$2" ] && [ -f $WEGC_LOG/$2.log ] && { echo "--- $WEGC_LOG/$2.log (end)"; tail -20 $WEGC_LOG/$2.log; }
-    echo "recordings (Debug in the starter app's settings of the app, or --debug): $WEGC_LOG/debug"; ls $WEGC_LOG/debug 2> /dev/null || true
+    echo "broker: $(running && echo running || echo 'not running'); log $AHL_LOG/broker.log"
+    echo "apps: logs in $AHL_LOG/PACKAGE.log; data in $AHL_APPS/PACKAGE/"
+    [ -n "$2" ] && [ -f $AHL_LOG/$2.log ] && { echo "--- $AHL_LOG/$2.log (end)"; tail -20 $AHL_LOG/$2.log; }
+    echo "recordings (Debug in the starter app's settings of the app, or --debug): $AHL_LOG/debug"; ls $AHL_LOG/debug 2> /dev/null || true
     echo "recordings with steps, and comparing them: apk-starter-debug";;
   *) options "$@";;
 esac

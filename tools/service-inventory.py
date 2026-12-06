@@ -1,12 +1,12 @@
 # service-inventory.py AOSP TREE JDK OUT: which AIDL methods the public API of the framework calls (statically: the bytecode of
 # the public methods and of the hidden code they reach), against what this runtime answers: the broker's and the app side's
-# Stub subclasses (TREE/broker/broker.dex, TREE/java/wegc.dex), AOSP services it hosts unchanged, the app-local stand-ins
+# Stub subclasses (TREE/broker/broker.dex, TREE/java/ahl.dex), AOSP services it hosts unchanged, the app-local stand-ins
 # (java/src/ahl/A3.java). Only the difference is what apps can meet. Nothing is called. Writes OUT (data/service-inventory.txt).
 import collections, glob, os, re, subprocess, sys, zipfile
 
 X, T, JDK, OUT = sys.argv[1:5]
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, WegcLocation): every method answered
+# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation): every method answered
 HOSTED = {'android.media.midi.IMidiManager': 'midi', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location'}
@@ -86,7 +86,7 @@ def implemented():
     """interface -> method names answered by our dex classes (Stub subclasses, also through our own superclasses)"""
     dd = (glob.glob(X + '/out/host/linux-x86/bin/dexdump') + glob.glob(X + '/prebuilts/sdk/tools/linux/bin/dexdump'))[0]
     sup, meths = {}, collections.defaultdict(set)
-    for dex in (T + '/broker/broker.dex', T + '/java/wegc.dex'):
+    for dex in (T + '/broker/broker.dex', T + '/java/ahl.dex'):
         cur = None; virt = False
         for l in subprocess.run([dd, dex], capture_output=True, text=True, errors='replace').stdout.splitlines():
             m = re.match(r"\s*Class descriptor\s*: 'L(.*);'", l)

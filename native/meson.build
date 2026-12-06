@@ -1,4 +1,4 @@
-project('weg-c-native', 'c', default_options: ['buildtype=release', 'warning_level=1'])
+project('ahl-native', 'c', default_options: ['buildtype=release', 'warning_level=1'])
 # Own C code of the runtime: window layer (libwlwin), stand-ins, native bridge shim, test tools.
 # JNI headers come from a JDK (option jdk_include); nothing here links against the JVM.
 
@@ -39,17 +39,17 @@ endforeach
 shared_library('wlwin', 'wlwin.c', 'wlcomp.c', 'vsync.c', proto['linux-dmabuf-v1'], proto['alpha-modifier-v1'], proto['color-representation-v1'], proto['presentation-time'], proto['xdg-shell'], proto['text-input-unstable-v3'], proto['xdg-decoration-unstable-v1'],
   proto['fractional-scale-v1'], proto['xdg-output-unstable-v1'], proto['viewporter'], proto['primary-selection-unstable-v1'], proto['xdg-foreign-unstable-v2'], proto['xdg-dialog-v1'], proto['xdg-activation-v1'], proto['cursor-shape-v1'], proto['tablet-v2'],
   proto['pointer-constraints-unstable-v1'], proto['relative-pointer-unstable-v1'], proto['xdg-toplevel-icon-v1'],
-  include_directories: [jni, include_directories('../aosp/vendor/weg-c/composer/include')], dependencies: [wl, xkb, dependency('threads'), cc.find_library('m')], install: true)
+  include_directories: [jni, include_directories('../aosp/vendor/ahl/composer/include')], dependencies: [wl, xkb, dependency('threads'), cc.find_library('m')], install: true)
 wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/linux-dmabuf-v1.xml', output: 'linux-dmabuf-v1-server-protocol.h', command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
-shared_library('wegc_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/weg-c/composer/include'),
+shared_library('ahl_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/ahl/composer/include'),
   dependencies: [wl, dependency('wayland-server'), dependency('threads')], install: true)
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
 shared_library('mediaparser-jni', 'mediaparser_jni.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
 shared_library('media_jni', 'empty.c', install: true)
-# NDK libraries of apps without a Weg C implementation yet (data/bionic-wegc.cfg maps their names here)
-shared_library('wegc_ndk_stub', 'empty.c', install: true)
-shared_library('wegc_maxal', 'maxal.c', install: true)   # libOpenMAXAL: no engine
+# NDK libraries of apps without a AHL implementation yet (data/bionic-ahl.cfg maps their names here)
+shared_library('ahl_ndk_stub', 'empty.c', install: true)
+shared_library('ahl_maxal', 'maxal.c', install: true)   # libOpenMAXAL: no engine
 # libvulkan.so of apps: the system loader + Android's WSI (VK_KHR_android_surface on Wayland, vulkan_android.c); needs the
 # ANativeWindow headers of the AOSP tree (option aosp)
 vulkan = dependency('vulkan')
@@ -57,7 +57,7 @@ aosp = get_option('aosp')
 if aosp != ''
   aosp_inc = include_directories(aosp / 'frameworks/native/libs/nativewindow/include', aosp / 'frameworks/native/libs/nativebase/include',
     aosp / 'frameworks/native/libs/arect/include', aosp / 'system/core/libcutils/include', aosp / 'system/core/libsystem/include', is_system: true)
-  shared_library('wegc_vulkan', 'vulkan_android.c', 'vulkan_ahb.c', include_directories: [aosp_inc, include_directories('../aosp/vendor/weg-c/gralloc/include')], dependencies: vulkan,
+  shared_library('ahl_vulkan', 'vulkan_android.c', 'vulkan_ahb.c', include_directories: [aosp_inc, include_directories('../aosp/vendor/ahl/gralloc/include')], dependencies: vulkan,
     c_args: ['-D_Nonnull=', '-D_Nullable=', '-D_Null_unspecified='],   # clang nullability in the NDK headers (gcc here)
     link_args: ['-Wl,--no-as-needed', '-ldl'], install: true)
 endif
@@ -76,20 +76,20 @@ if dlbio.found()
 endif
 
 # NDK pieces with real behaviour for bionic code (first user: the WebView provider's libwebviewchromium.so);
-# data/bionic-wegc.cfg maps libandroid/libjnigraphics/libmediandk/libaaudio to it
+# data/bionic-ahl.cfg maps libandroid/libjnigraphics/libmediandk/libaaudio to it
 # (it links the host libandroid_runtime, which has the ANativeWindow_* part of libandroid: one name, both libraries)
 cbio = cc.find_library('c_bio', dirs: get_option('biolib'), required: false)
 art = get_option('android_runtime')
 if cbio.found() and art.length() > 0
   # libc of bionic code: what libc_bio and glibc lack, and the calls with a sigset_t
-  shared_library('wegc_c', 'bionic_c.c', dependencies: cbio, install: true)
+  shared_library('ahl_c', 'bionic_c.c', dependencies: cbio, install: true)
   netc = []
   netinc = []
   if aosp != ''
-    netinc = [include_directories(aosp / 'vendor/weg-c/net/netd', is_system: true)]
-    netc = [aosp / 'frameworks/base/native/android/net.c', aosp / 'vendor/weg-c/net/netd_shim.c']   # android/multinetwork.h of AOSP, unchanged
+    netinc = [include_directories(aosp / 'vendor/ahl/net/netd', is_system: true)]
+    netc = [aosp / 'frameworks/base/native/android/net.c', aosp / 'vendor/ahl/net/netd_shim.c']   # android/multinetwork.h of AOSP, unchanged
   endif
   shared_library('wvndk', 'wvndk.c', netc, include_directories: [jni, netinc, include_directories(aosp / 'frameworks/native/include', is_system: true)],
-    c_args: ['-D__INTRODUCED_IN(x)=', '-DWEGC_NETD_OF_PROCESS'], dependencies: [cbio, cc.find_library('resolv'), cc.find_library('dl')], install: true,
+    c_args: ['-D__INTRODUCED_IN(x)=', '-DAHL_NETD_OF_PROCESS'], dependencies: [cbio, cc.find_library('resolv'), cc.find_library('dl')], install: true,
     link_args: ['-L' + art[0], '-Wl,--push-state,--no-as-needed', '-landroid_runtime', '-Wl,--pop-state'])
 endif

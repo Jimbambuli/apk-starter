@@ -1,11 +1,11 @@
-/* libvulkan.so of apps (data/bionic-wegc.cfg): the system Vulkan loader with Android's WSI on top.
+/* libvulkan.so of apps (data/bionic-ahl.cfg): the system Vulkan loader with Android's WSI on top.
  * Android apps create their surface with VK_KHR_android_surface from an ANativeWindow. The Linux loader rejects that
  * extension outright (unsupported platform WSI, even if a layer offers it), so this library, which apps link instead of
  * Android's libvulkan, does it in front of the loader:
  *   vkEnumerateInstanceExtensionProperties  adds VK_KHR_android_surface (when the driver has VK_KHR_wayland_surface)
  *   vkCreateInstance                        asks the loader for VK_KHR_wayland_surface (+ VK_KHR_surface) instead
  *   vkCreateAndroidSurfaceKHR               the wl_surface of the layer that shows the window (a SurfaceView's, an
- *                                           activity's own surface: vendor/weg-c/composer); the display is libwlwin's
+ *                                           activity's own surface: vendor/ahl/composer); the display is libwlwin's
  *   vkGetPhysicalDeviceSurfaceCapabilitiesKHR  currentExtent = the window size, as Android's WSI reports it (Wayland
  *                                           leaves it to the client: 0xFFFFFFFF)
  *   vkGetInstanceProcAddr                   these functions by name
@@ -20,16 +20,16 @@
 #include <system/window.h>
 #include <vulkan/vulkan.h>
 
-PFN_vkVoidFunction wegc_vk_ahb_proc(const char *n, int device);   /* vulkan_ahb.c */
+PFN_vkVoidFunction ahl_vk_ahb_proc(const char *n, int device);   /* vulkan_ahb.c */
 #define API __attribute__((visibility("default")))
 
-void *wegc_vk_loader(const char *name)
+void *ahl_vk_loader(const char *name)
 {
 	static void *h;
 	if (!h) h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_GLOBAL);
 	return h ? dlsym(h, name) : NULL;
 }
-#define REAL(T, n) static T real_##n; if (!real_##n) real_##n = (T)wegc_vk_loader(#n)
+#define REAL(T, n) static T real_##n; if (!real_##n) real_##n = (T)ahl_vk_loader(#n)
 
 /* our surfaces and their windows */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -85,10 +85,10 @@ API VkResult vkCreateAndroidSurfaceKHR(VkInstance inst, const VkAndroidSurfaceCr
 	REAL(PFN_vkGetInstanceProcAddr, vkGetInstanceProcAddr);
 	ANativeWindow *w = ci->window;
 	void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
-	struct wl_surface *(*surface_of)(ANativeWindow *) = rt ? (struct wl_surface *(*)(ANativeWindow *))dlsym(rt, "wegc_window_surface") : NULL;
+	struct wl_surface *(*surface_of)(ANativeWindow *) = rt ? (struct wl_surface *(*)(ANativeWindow *))dlsym(rt, "ahl_window_surface") : NULL;
 	struct wl_surface *wls = w && w->common.magic == ANDROID_NATIVE_WINDOW_MAGIC && surface_of ? surface_of(w) : NULL;
 	if (!wls) {
-		fprintf(stderr, "wegc vulkan: vkCreateAndroidSurfaceKHR: window %p is no layer of this process\n", (void *)w);
+		fprintf(stderr, "ahl vulkan: vkCreateAndroidSurfaceKHR: window %p is no layer of this process\n", (void *)w);
 		return VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
 	}
 	void *wlwin = dlopen("libwlwin.so", RTLD_NOW | RTLD_NOLOAD);
@@ -103,7 +103,7 @@ API VkResult vkCreateAndroidSurfaceKHR(VkInstance inst, const VkAndroidSurfaceCr
 		pthread_mutex_lock(&mu);
 		for (int i = 0; i < 64; i++) if (!surf[i].s) { surf[i].s = *out; surf[i].w = w; break; }
 		pthread_mutex_unlock(&mu);
-		fprintf(stderr, "wegc vulkan: Android surface %p -> wl_surface %p\n", (void *)w, (void *)wci.surface);
+		fprintf(stderr, "ahl vulkan: Android surface %p -> wl_surface %p\n", (void *)w, (void *)wci.surface);
 	} else native_window_api_disconnect(w, NATIVE_WINDOW_API_EGL);
 	return r;
 }
@@ -150,6 +150,6 @@ API PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance inst, const char *n)
 #define OWN(f) if (!strcmp(n, #f)) return (PFN_vkVoidFunction)f
 	OWN(vkEnumerateInstanceExtensionProperties); OWN(vkCreateInstance); OWN(vkCreateAndroidSurfaceKHR);
 	OWN(vkGetDeviceProcAddr); OWN(vkDestroySurfaceKHR); OWN(vkGetPhysicalDeviceSurfaceCapabilitiesKHR); OWN(vkGetInstanceProcAddr);
-	PFN_vkVoidFunction f = wegc_vk_ahb_proc(n, 0);
+	PFN_vkVoidFunction f = ahl_vk_ahb_proc(n, 0);
 	return f ? f : real_vkGetInstanceProcAddr(inst, n);
 }

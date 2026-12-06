@@ -1,10 +1,10 @@
 """Test tool of net2.sh, in its router namespace: an mDNS responder on one interface (argv: INTERFACE ADDRESS NAME) that
-answers a query for _wegctest._tcp.local with the service NAME (PTR, SRV port 7000, TXT, A of ADDRESS), as a device in
+answers a query for _ahltest._tcp.local with the service NAME (PTR, SRV port 7000, TXT, A of ADDRESS), as a device in
 that network would."""
 import socket, struct, sys
 
 ifname, addr, name = sys.argv[1:4]
-TYPE = '_wegctest._tcp.local'
+TYPE = '_ahltest._tcp.local'
 INST = name + '.' + TYPE
 HOST = name + '.local'
 

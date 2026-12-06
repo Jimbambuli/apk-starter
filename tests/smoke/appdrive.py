@@ -23,7 +23,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   dragcolor:C1,C2[=>PAT]   a drag with the left button from the middle of color C1 (RRGGBB) to that of C2
   tdragcolor:C1,C2[=>PAT]  the same with a finger
   dragin:RC,X,Y[=>PAT]     a drag from the window of the other client RC (e.g. testdnd) to X, Y of the app's window (as fake's at)
-  output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh WEGC_OUTPUT2)
+  output:N[=>LOGPATTERN]   the desktop moves the app's windows to its output N (KWin scripting, virtual output Virtual-(N-1); gui.sh AHL_OUTPUT2)
   close:[=>LOGPATTERN]     the desktop closes the app's windows
   quiet:SECONDS,CPU,WAKES  PASS if the app uses at most CPU ms and its vsync thread wakes at most WAKES times meanwhile
   fake:STEP,...[=>LOGPATTERN]  fakein steps at the window centre: btn CODE 1|0, key CODE 1|0, axis V, haxis V, sleep MS
@@ -49,7 +49,7 @@ def kwin_js(js):
           ' || (p.startsWith("io.github.jimbambuli.apkstarter") && w.resourceClass == f); }\n') + js
     p = "%s/kwin-script-%d.js" % (O, nscript[0]); open(p, "w").write(js)
     out = subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting",
-                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:wegc%d_%d" % (os.getpid(), nscript[0])], capture_output=True, text=True).stdout
+                          "org.kde.kwin.Scripting.loadScript", "string:" + p, "string:ahl%d_%d" % (os.getpid(), nscript[0])], capture_output=True, text=True).stdout
     m = re.search(r"int32 (-?\d+)", out)
     if m and int(m.group(1)) >= 0:
         subprocess.run(["dbus-send", "--session", "--print-reply", "--dest=org.kde.KWin", "/Scripting/Script" + m.group(1),
@@ -74,10 +74,10 @@ def usage():   # CPU time (ms) of the app processes with a window (thread "vsync
     return cpu * 1000 // os.sysconf("SC_CLK_TCK"), wakes
 MON = O + "/kwin-dbus.log"
 def geometry(rc=None):
-    tag = "WEGCGEO%d" % (nscript[0] + 1)
+    tag = "AHLGEO%d" % (nscript[0] + 1)
     kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (ours(w, "%s")) '
             's += "|" + w.caption + "|" + w.clientGeometry.x + "|" + w.clientGeometry.y + "|" + w.clientGeometry.width + "|" + w.clientGeometry.height; '
-            'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % (tag, rc or RC))
+            'callDBus("io.github.jimbambuli.ahl.drive", "/drive", "io.github.jimbambuli.ahl.Drive", "geo", s);' % (tag, rc or RC))
     for _ in range(60):
         for l in open(MON, errors="replace"):
             if '"' + tag in l:
@@ -137,7 +137,7 @@ res = []
 def step(name, ok): res.append(ok); print(("PASS " if ok else "FAIL ") + name, flush=True)
 def main():
     global RC, LOG
-    mon = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='org.wegc.Drive'"], stdout=open(MON, "w"), stderr=subprocess.DEVNULL)
+    mon = subprocess.Popen(["dbus-monitor", "--session", "type='method_call',interface='io.github.jimbambuli.ahl.Drive'"], stdout=open(MON, "w"), stderr=subprocess.DEVNULL)
     time.sleep(0.3)
     for a in sys.argv[6:]:
         kind, _, arg = a.partition(":")
@@ -207,7 +207,7 @@ def main():
         elif kind == "maximize":   # 0|1: the desktop maximizes the app's windows (1) or restores them
             kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) w.setMaximize(%s, %s);' % (RC, *(["true" if arg == "1" else "false"] * 2)))
             step(a, True)
-        elif kind == "output":   # N: the desktop moves the app's windows to its output N (1, 2: gui.sh WEGC_OUTPUT2)
+        elif kind == "output":   # N: the desktop moves the app's windows to its output N (1, 2: gui.sh AHL_OUTPUT2)
             kwin_js('for (const w of workspace.windowList()) if (ours(w, "%s")) workspace.sendClientToScreen(w, workspace.screens.find(s => s.name == "Virtual-%d"));' % (RC, int(arg) - 1))
             step(a, not pat or wait_log(pat, since))
         elif kind == "close":
@@ -240,7 +240,7 @@ def main():
                 if ids: nid = ids[-1]; break
                 time.sleep(0.2)
             if nid: subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path",
-                                    "/org/freedesktop/Notifications", "--method", "org.wegc.TestNotify.Click", nid], capture_output=True)
+                                    "/org/freedesktop/Notifications", "--method", "io.github.jimbambuli.ahl.TestNotify.Click", nid], capture_output=True)
             step(a, nid is not None and (not pat or wait_log(pat, since)))
         elif kind == "waitlog":
             step(a, wait_log(arg, 0, 60.0))
@@ -303,7 +303,7 @@ def main():
                 try:
                     cmd = vm_cmd(pid)
                     if not any(c.endswith(b"dalvikvm64") for c in cmd) or b"ahl.D" not in cmd: continue
-                    if ("WEGC_RUN=%s/run/b" % O).encode() not in open("/proc/%s/environ" % pid, "rb").read().split(b"\0"): continue   # this run only
+                    if ("AHL_RUN=%s/run/b" % O).encode() not in open("/proc/%s/environ" % pid, "rb").read().split(b"\0"): continue   # this run only
                     st = dict(l.split(":", 1) for l in open("/proc/%s/status" % pid) if ":" in l)
                     nspid = st.get("NSpid", "").split()[-1] if st.get("NSpid") else pid
                     print("RSS pid %s (ns %s) uid %s rss %s hwm %s args %s" % (pid, nspid, st["Uid"].split()[0], st["VmRSS"].strip(),
@@ -325,9 +325,9 @@ def main():
                 time.sleep(0.3)
             step(a, ok)
         elif kind == "classes":   # every window of the desktop: resource class and desktop file name (the task bar's entry)
-            tag = "WEGCCLS%d" % (nscript[0] + 1)
+            tag = "AHLCLS%d" % (nscript[0] + 1)
             kwin_js('let s = "%s"; for (const w of workspace.windowList()) if (w.caption) s += "|" + w.resourceClass + " " + w.desktopFileName; '
-                    'callDBus("org.wegc.drive", "/drive", "org.wegc.Drive", "geo", s);' % tag)
+                    'callDBus("io.github.jimbambuli.ahl.drive", "/drive", "io.github.jimbambuli.ahl.Drive", "geo", s);' % tag)
             got = None
             for _ in range(60):
                 got = next((l.strip()[len('string "'):-1].split("|")[1:] for l in open(MON, errors="replace") if '"' + tag in l), None)

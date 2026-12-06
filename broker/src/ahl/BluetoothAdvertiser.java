@@ -104,7 +104,7 @@ final class BluetoothAdvertiser extends IBluetoothAdvertise.Stub implements Blue
         }
     }
     private void register(Adv a, Done done) {
-        String ad = bt.bz.adapter(), path = "/org/wegc/advertisement" + ++next;
+        String ad = bt.bz.adapter(), path = "/io/github/jimbambuli/ahl/advertisement" + ++next;
         if (!bt.on() || !bt.bz.has(ad, Bluez.ADVERTISING)) { tell(done, AdvertisingSetCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED); return; }
         try { a.unexport = bt.bz.export(b -> b.export(path, XML, (p, i, m, args) -> call(a, p, i, m, args))); }
         catch (Dbus.Error e) { tell(done, status(e)); return; }

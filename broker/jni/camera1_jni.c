@@ -1,5 +1,5 @@
 /*
- * Natives of the unchanged android.hardware.Camera, CamcorderProfile and CameraProfile (in libwegc_app: app processes have them from the start, nothing else
+ * Natives of the unchanged android.hardware.Camera, CamcorderProfile and CameraProfile (in libahl_app: app processes have them from the start, nothing else
  * is loaded for them): the camera's go to ahl.Camera1.call(camera, name, int a, int b, Object o, Object p), the profiles'
  * to ahl.Profiles.call(name, camera, quality).
  */

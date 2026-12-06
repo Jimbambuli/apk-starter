@@ -1,0 +1,8 @@
+// libblas (RenderScript's BLAS intrinsics) on the host: external/cblas's sources and module defaults ("src", "include" are links)
+cc_library_host_shared {
+    name: "libahl_blas",
+    stem: "libblas",
+    defaults: ["cblas-defaults"],
+    static_libs: ["libF77blas"],
+    compile_multilib: "64",
+}

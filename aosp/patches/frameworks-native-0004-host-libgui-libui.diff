@@ -6,7 +6,7 @@ index bf898253d..fad08e321 100644
  
  cc_library_headers {
      name: "libgui_headers",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      vendor_available: true,
      export_include_dirs: ["include"],
  
@@ -14,7 +14,7 @@ index bf898253d..fad08e321 100644
  cc_library_static {
      name: "libgui_aidl_static",
      vendor_available: true,
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
  
      shared_libs: [
          "libbinder",
@@ -26,8 +26,8 @@ index 8546b0c36..fce81b28a 100644
  #define BUFFER_CACHE_MAX_SIZE 4096
  
  namespace android {
-+#ifdef WEGC_HOST_COMPOSER
-+sp<IBinder> wegcComposer(const String16& name); // vendor/weg-c/composer
++#ifdef AHL_HOST_COMPOSER
++sp<IBinder> ahlComposer(const String16& name); // vendor/ahl/composer
 +#endif
  
  using aidl::android::hardware::graphics::common::DisplayDecorationSupport;
@@ -36,8 +36,8 @@ index 8546b0c36..fce81b28a 100644
  
  bool ComposerService::connectLocked() {
      const String16 name("SurfaceFlinger");
-+#ifdef WEGC_HOST_COMPOSER // the composer is in the process, no service of another one
-+    mComposerService = interface_cast<ISurfaceComposer>(wegcComposer(name));
++#ifdef AHL_HOST_COMPOSER // the composer is in the process, no service of another one
++    mComposerService = interface_cast<ISurfaceComposer>(ahlComposer(name));
 +#else
      mComposerService = waitForService<ISurfaceComposer>(name);
 +#endif
@@ -48,8 +48,8 @@ index 8546b0c36..fce81b28a 100644
  
  bool ComposerServiceAIDL::connectLocked() {
      const String16 name("SurfaceFlingerAIDL");
-+#ifdef WEGC_HOST_COMPOSER // the composer is in the process, no service of another one
-+    mComposerService = interface_cast<gui::ISurfaceComposer>(wegcComposer(name));
++#ifdef AHL_HOST_COMPOSER // the composer is in the process, no service of another one
++    mComposerService = interface_cast<gui::ISurfaceComposer>(ahlComposer(name));
 +#else
      mComposerService = waitForService<gui::ISurfaceComposer>(name);
 +#endif
@@ -64,7 +64,7 @@ index 386767ba9..323e46233 100644
  
  sysprop_library {
      name: "LibGuiProperties",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      srcs: ["*.sysprop"],
      api_packages: ["android.sysprop"],
      property_owner: "Platform",
@@ -77,7 +77,7 @@ index 03f4f399d..8ceb59881 100644
      ],
  }
 +
-+// Weg C: SurfaceTexture on the host (libgui_host)
++// AHL: SurfaceTexture on the host (libgui_host)
 +filegroup {
 +    name: "libnativedisplay_surfacetexture_srcs",
 +    srcs: [
@@ -88,7 +88,7 @@ index 03f4f399d..8ceb59881 100644
 +    ],
 +}
 +
-+// Weg C: AChoreographer and ADisplay on the host (frameworks/native/libs/gui)
++// AHL: AChoreographer and ADisplay on the host (frameworks/native/libs/gui)
 +filegroup {
 +    name: "libnativedisplay_choreographer_srcs",
 +    srcs: [
@@ -104,7 +104,7 @@ index a8a86ba1a..8a36c2f4f 100644
  
  cc_library {
      name: "libnativewindow",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      llndk: {
          symbol_file: "libnativewindow.map.txt",
          unversioned: true,
@@ -116,8 +116,8 @@ index a8a86ba1a..8a36c2f4f 100644
 +    target: {
 +        host: {
 +            cflags: ["-D__INTRODUCED_IN(x)="],
-+            header_libs: ["libwegc_api_level_headers"],
-+            export_header_lib_headers: ["libwegc_api_level_headers"],
++            header_libs: ["libahl_api_level_headers"],
++            export_header_lib_headers: ["libahl_api_level_headers"],
 +        },
 +        darwin: {
 +            enabled: false,
@@ -138,7 +138,7 @@ index cb2e23297..8f9a58ccb 100644
 +cc_library {
      name: "libui",
      vendor_available: true,
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      double_loadable: true,
  
      cflags: [
@@ -162,10 +162,10 @@ index cb2e23297..8f9a58ccb 100644
 +                "-D__ANDROID_API_V__=35",
 +                "-D__INTRODUCED_IN(x)=",
 +                // Gralloc5.cpp finds IAllocator and the mapper through the service manager, which the host has not: the
-+                // hooks of vendor/weg-c/gralloc answer as it would for the allocator and mapper in this process
-+                "-DAServiceManager_isDeclared=wegc_gralloc_isDeclared",
-+                "-DAServiceManager_waitForService=wegc_gralloc_waitForService",
-+                "-DAServiceManager_openDeclaredPassthroughHal=wegc_gralloc_openPassthroughHal",
++                // hooks of vendor/ahl/gralloc answer as it would for the allocator and mapper in this process
++                "-DAServiceManager_isDeclared=ahl_gralloc_isDeclared",
++                "-DAServiceManager_waitForService=ahl_gralloc_waitForService",
++                "-DAServiceManager_openDeclaredPassthroughHal=ahl_gralloc_openPassthroughHal",
 +            ],
 +            include_dirs: ["system/core/libvndksupport/include"],
 +        },
@@ -179,7 +179,7 @@ index cb2e23297..8f9a58ccb 100644
  
  cc_library_headers {
      name: "libui_headers",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      export_include_dirs: ["include"],
      vendor_available: true,
      target: {
@@ -191,7 +191,7 @@ index ece10331a..dd2e769b2 100644
      name: "libsurfaceflingerflags",
      aconfig_declarations: "surfaceflinger_flags",
      vendor_available: true,
-+    host_supported: true, // Weg C: DisplayEventDispatcher
++    host_supported: true, // AHL: DisplayEventDispatcher
  }
  
  cc_defaults {
@@ -203,7 +203,7 @@ index 4ea00ccc9..21ac91d57 100644
  
  sysprop_library {
      name: "SurfaceFlingerProperties",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
      srcs: ["*.sysprop"],
      api_packages: ["android.sysprop"],
      property_owner: "Platform",

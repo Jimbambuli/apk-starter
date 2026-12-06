@@ -5,7 +5,7 @@ import android.os.IBinder;
 import android.os.PermissionEnforcer;
 import android.os.Process;
 import android.os.UserHandle;
-import com.android.server.location.WegcLocation;
+import com.android.server.location.AhlLocation;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
@@ -114,7 +114,7 @@ final class Broker {
         catch (ReflectiveOperationException e) { n = String.valueOf(code); }
         String what = stub.getClass().getSuperclass().getEnclosingClass().getSimpleName() + "." + n;
         if (SEEN.add("unimpl/" + what)) D.log("broker: UNIMPLEMENTED " + what);
-        return new UnsupportedOperationException("wegc broker: " + what + " not implemented");
+        return new UnsupportedOperationException("ahl broker: " + what + " not implemented");
     }
 
     static final class Sm extends android.os.IServiceManager.Stub {
@@ -497,10 +497,10 @@ final class Broker {
 
     static Sm sm; static String sockDir;
     /** The shell's socket where its client sees it (box.sh am: its /data), so that a client can wait for it (D.await). */
-    static final String SHELL = System.getenv("WEGC_RUN") + "/shell/broker.sock";
+    static final String SHELL = System.getenv("AHL_RUN") + "/shell/broker.sock";
     static android.content.Context context;   // the system's
-    /** what services of services.jar ask of PackageManagerInternal (WegcAccounts.Pmi) */
-    static final com.android.server.accounts.WegcAccounts.Host PMI = new com.android.server.accounts.WegcAccounts.Host() {
+    /** what services of services.jar ask of PackageManagerInternal (AhlAccounts.Pmi) */
+    static final com.android.server.accounts.AhlAccounts.Host PMI = new com.android.server.accounts.AhlAccounts.Host() {
         public boolean hasSignatureCapability(int a, int b, int cap) { return pm.checkUidSignatures(a, b) == android.content.pm.PackageManager.SIGNATURE_MATCH; }
         public int getPackageUid(String p, long flags, int user) { return pm.getPackageUid(p, flags, user); }
         public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
@@ -594,7 +594,7 @@ final class Broker {
         LAZY.put("usb", Usb::new);
         EVENTS.put(android.net.ConnectivityManager.CONNECTIVITY_ACTION, new Event("connectivity", null, android.os.Build.VERSION_CODES.M));   // setMaxManifestReceiverApiLevel
         LAZY.put("platform_compat", Services.Compat::new);
-        LAZY.put("wegc.thread_priority", Priority::new);   // raising a thread priority of an app (jni/wegcprio.c)
+        LAZY.put("ahl.thread_priority", Priority::new);   // raising a thread priority of an app (jni/ahlprio.c)
         LAZY.put("media.camera", Camera.Service::new);
         LAZY.put("media_projection", () -> ScreenCapture.service(context));   // its consent is the desktop's ScreenCast dialog
         LAZY.put("usagestats", Usage::new);
@@ -632,13 +632,13 @@ final class Broker {
         LAZY.put("telecom", Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> {   // LocalServices for ServiceWatcher; published before the wait for the providers' apps
-            IBinder b = SystemServices.binder(() -> WegcLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
+            IBinder b = SystemServices.binder(() -> AhlLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));
             SERVICES.put("location", b);
-            WegcLocation.awaitAppProviders();
+            AhlLocation.awaitAppProviders();
             return b;
         });
-        // AccountManager: AOSP's AccountManagerService (WegcAccounts), on first use
-        LAZY.put("account", () -> com.android.server.accounts.WegcAccounts.start(new Midi.Ctx(context), PMI));
+        // AccountManager: AOSP's AccountManagerService (AhlAccounts), on first use
+        LAZY.put("account", () -> com.android.server.accounts.AhlAccounts.start(new Midi.Ctx(context), PMI));
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
@@ -647,7 +647,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
-        Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("WEGC_START")));   // what the command that started this broker starts
+        Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("AHL_START")));   // what the command that started this broker starts
         if (first != null) Zygote.expect(first);
         pm.preferred.load();
         Am.settings = SettingsStore.create(ctx);

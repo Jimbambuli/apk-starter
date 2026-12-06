@@ -1,5 +1,5 @@
 package com.android.server.wm;
-/** Compile-time stub of services.jar's ActivityTaskManagerInternal: the part the broker implements (WegcPackageConfigs). */
+/** Compile-time stub of services.jar's ActivityTaskManagerInternal: the part the broker implements (AhlPackageConfigs). */
 public abstract class ActivityTaskManagerInternal {
     public abstract PackageConfigurationUpdater createPackageConfigurationUpdater();
     public abstract PackageConfigurationUpdater createPackageConfigurationUpdater(String packageName, int userId);

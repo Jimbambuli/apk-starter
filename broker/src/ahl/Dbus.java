@@ -42,7 +42,7 @@ final class Dbus {
 
     /** A new connection; throws if there is no such bus (no socket in the sandbox, no daemon). */
     static synchronized Dbus open(boolean system) throws Error {
-        if (!loaded) { System.loadLibrary("wegc_dbus"); loaded = true; }
+        if (!loaded) { System.loadLibrary("ahl_dbus"); loaded = true; }
         return new Dbus(nConnect(system));
     }
     void close() {
@@ -51,7 +51,7 @@ final class Dbus {
     }
     /** A connection to the bus at an address (AT-SPI's own bus). */
     static synchronized Dbus open(String address) throws Error {
-        if (!loaded) { System.loadLibrary("wegc_dbus"); loaded = true; }
+        if (!loaded) { System.loadLibrary("ahl_dbus"); loaded = true; }
         return new Dbus(nConnectAddress(address));
     }
     static Dbus system() throws Error { return open(true); }
@@ -128,7 +128,7 @@ final class Dbus {
     }
     void release(String name) throws Error { call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName", "s", name); }
 
-    // ---- from libwegc_dbus (its GLib thread)
+    // ---- from libahl_dbus (its GLib thread)
     static void onSignal(int id, String path, String itf, String member, Object args) {
         EXEC.execute(() -> {
             Signal h = (Signal) HANDLERS.get(id);

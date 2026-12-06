@@ -138,7 +138,7 @@ final class Mpris {
             File f = new File(dir, r.pkg + "-" + r.pid + "-" + (track & 1) + ".png");   // two in turn: a new address for a new cover
             try (java.io.FileOutputStream s = new java.io.FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 100, s); }
             catch (java.io.IOException e) { return null; }
-            String run = System.getenv("WEGC_SYS");   // /data
+            String run = System.getenv("AHL_SYS");   // /data
             return run == null ? null : "file://" + android.net.Uri.encode(run + "/mpris/" + f.getName(), "/");
         }
         return null;

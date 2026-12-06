@@ -1,5 +1,5 @@
 #!/bin/bash
-# Media smoke test on an assembled tree: org.wegc.mediatest in a private headless KWin (SurfaceView on the GPU path)
+# Media smoke test on an assembled tree: io.github.jimbambuli.ahl.mediatest in a private headless KWin (SurfaceView on the GPU path)
 # with a private PipeWire (as sys.sh: null sink recorded with parec). Test media come from the host's ffmpeg (testsrc
 # pattern: four colored quadrants red/green/blue/white around a moving testsrc box; sine tones) in the app's shared
 # storage. Checks: decoded frames bit-exact against ffmpeg (SHA-256 of all I420 frames: H.264 with B-frames, VP9;
@@ -9,16 +9,16 @@
 # usage: media.sh TREE OUTDIR    exit 0 if the checks pass; OUTDIR/{app.log,summary.txt,shot.png,out.raw}
 #   MEDIA_PERF=1: also 1080p60 files (10 s H.264 and VP9) for the VA-API vs software measurement (perf lines in app.log)
 T=$(readlink -f $1); O=$2
-export WEGC_SYSTEM_BUS=${WEGC_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
+export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null
 mkdir -p $O; O=$(readlink -f $O)
-export WEGC_A=$(readlink -f $T/art) WEGC_S=$(readlink -f $T/system) WEGC_B=$(readlink -f $T/broker)
-export WEGC_BIO=$(readlink -f $T/bionic) WEGC_DGT=$(readlink -f $T/digitalis) WEGC_J=$(readlink -f $T/java) WEGC_N=$(readlink -f $T/own)
-export WEGC_RUN=$O/run WEGC_REG=$O/reg WEGC_OUT=$O/hooks WEGC_HWUI_RENDERER=skiagl LANG=C.UTF-8
-B=$WEGC_B P=org.wegc.mediatest M=${WEGC_RUN%/*}/storage/Android/media/org.wegc.mediatest   # its own media directory (scoped storage)
-mkdir -p $WEGC_REG/$P $WEGC_OUT $M $O/xdg $O/home/.config $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
-cp $B/mediatest.apk $WEGC_REG/$P/base.apk
-echo "$P 10140" > $WEGC_REG/packages.conf
+export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$(readlink -f $T/broker)
+export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis) AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
+export AHL_RUN=$O/run AHL_REG=$O/reg AHL_OUT=$O/hooks AHL_HWUI_RENDERER=skiagl LANG=C.UTF-8
+B=$AHL_B P=io.github.jimbambuli.ahl.mediatest M=${AHL_RUN%/*}/storage/Android/media/io.github.jimbambuli.ahl.mediatest   # its own media directory (scoped storage)
+mkdir -p $AHL_REG/$P $AHL_OUT $M $O/xdg $O/home/.config $O/cfg/wireplumber/wireplumber.conf.d; chmod 700 $O/xdg
+cp $B/mediatest.apk $AHL_REG/$P/base.apk
+echo "$P 10140" > $AHL_REG/packages.conf
 # test media
 F="ffmpeg -hide_banner -loglevel error -y"
 Q="color=black:s=640x480:r=30:d=3,drawbox=x=0:y=0:w=320:h=240:color=red:t=fill,drawbox=x=320:y=0:w=320:h=240:color=lime:t=fill"
@@ -41,20 +41,20 @@ export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg XDG_CONFIG_HOME=$O/cfg XDG_DATA_HOME=
 export PIPEWIRE_RUNTIME_DIR=$O/xdg PULSE_RUNTIME_PATH=$O/xdg/pulse QT_QPA_PLATFORM=wayland
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY
 echo 'wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled,
-  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-wegc.conf
+  monitor.bluez-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled } }' > $O/cfg/wireplumber/wireplumber.conf.d/90-ahl.conf
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus   # never the machine's system bus (PipeWire's Avahi modules)
 pipewire > $O/pipewire.log 2>&1 & PW1=\$!; for i in \$(seq 100); do [ -S \$XDG_RUNTIME_DIR/pipewire-0 ] && break; sleep 0.1; done; wireplumber > $O/wireplumber.log 2>&1 & PW2=\$!; pipewire-pulse > $O/pipewire-pulse.log 2>&1 & PW3=\$!
 for i in \$(seq 100); do [ -S $O/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=out rate=48000 channels=1 > /dev/null; pactl set-default-sink out
 parec -d out.monitor --format=s16le --rate=48000 --channels=1 --raw > $O/out.raw & REC=\$!
-export WEGC_PULSE=$O/xdg/pulse/native
-KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=\$!
-for i in \$(seq 50); do [ -S $O/xdg/wegc ] && break; sleep 0.2; done
-export WAYLAND_DISPLAY=wegc
+export AHL_PULSE=$O/xdg/pulse/native
+KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahl --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=\$!
+for i in \$(seq 50); do [ -S $O/xdg/ahl ] && break; sleep 0.2; done
+export WAYLAND_DISPLAY=ahl
 bash $B/box.sh broker 2> $O/broker.log & BP=\$!
-for i in \$(seq 300); do [ -S $WEGC_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 bash $B/box.sh am $P 1 2> $O/am.log
-AL=${WEGC_RUN%/*}/log/$P.log
+AL=${AHL_RUN%/*}/log/$P.log
 for i in \$(seq 1200); do grep -q 'MEDIA avplayer shown' \$AL 2>/dev/null && break; grep -q 'MEDIA done' \$AL 2>/dev/null && break; sleep 0.1; done
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
 for i in \$(seq 3000); do grep -q 'MEDIA done' \$AL 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
@@ -63,7 +63,7 @@ kill \$BP 2>/dev/null; wait \$BP 2>/dev/null
 kill \$KP \$REC \$PW3 \$PW2 \$PW1 2>/dev/null; wait 2>/dev/null
 IN
 nice -n 19 ionice -c3 timeout ${MEDIA_TIMEOUT:-240} dbus-run-session --config-file=$T/data/bus.conf -- bash $O/inner.sh
-cp ${WEGC_RUN%/*}/log/$P.log $O/app.log 2>/dev/null
+cp ${AHL_RUN%/*}/log/$P.log $O/app.log 2>/dev/null
 # remuxed / encoded files
 probe() { ffprobe -v error -count_frames -show_entries stream=codec_name,nb_read_frames -of csv=p=0 $1 2>&1 | tr '\n' ' '; }
 { echo "REF avc $REF_AVC vp9 $REF_VP9"
@@ -109,32 +109,32 @@ for l in open(O + '/app.log', errors='replace'):
     ok += good; bad += not good
 print('READBACK ok %d bad %d' % (ok, bad))
 PY
-{ grep -E 'MEDIA |wegc-media|FATAL|UnsatisfiedLink|Caused by|SIGSEGV' $O/app.log | grep -v 'MEDIA codec ' | head -80; cat $O/files.txt $O/check.txt; } | cut -c1-300 > $O/summary.txt
+{ grep -E 'MEDIA |ahl-media|FATAL|UnsatisfiedLink|Caused by|SIGSEGV' $O/app.log | grep -v 'MEDIA codec ' | head -80; cat $O/files.txt $O/check.txt; } | cut -c1-300 > $O/summary.txt
 AL=$O/app.log
 # without the SurfaceView path (the composer) the picture checks are skipped, the rest still runs
 if grep -q 'MEDIA surface created' $AL; then SURF=1; else SURF=0; echo "SKIP picture checks: no SurfaceView Surface" >> $O/summary.txt; fi
 pic() { [ $SURF = 0 ] || grep -q "$@"; }
-grep -q "MEDIA bytes c2.wegc.avc.decoder frames 90 ordered true sha256 $REF_AVC" $AL \
-  && grep -q "MEDIA bytes c2.wegc.vp9.decoder frames 90 ordered true sha256 $REF_VP9" $AL \
-  && { ! grep -q 'codec c2.wegc.vaapi.avc.decoder' $AL || grep -q "MEDIA bytes c2.wegc.vaapi.avc.decoder frames 90 ordered true sha256 $REF_AVC" $AL; } \
-  && { ! grep -q 'codec c2.wegc.vaapi.vp9.decoder' $AL || grep -q "MEDIA bytes c2.wegc.vaapi.vp9.decoder frames 90 ordered true sha256 $REF_VP9" $AL; } \
-  && grep -q "MEDIA async c2.wegc.avc.decoder frames 90 eos true sha256 $REF_AVC" $AL \
-  && grep -q 'MEDIA audio c2.wegc.aac.decoder rate 48000 channels 1 samples 1[45][0-9][0-9][0-9][0-9] zero-crossings/s 10[0-9][0-9]' $AL \
+grep -q "MEDIA bytes c2.ahl.avc.decoder frames 90 ordered true sha256 $REF_AVC" $AL \
+  && grep -q "MEDIA bytes c2.ahl.vp9.decoder frames 90 ordered true sha256 $REF_VP9" $AL \
+  && { ! grep -q 'codec c2.ahl.vaapi.avc.decoder' $AL || grep -q "MEDIA bytes c2.ahl.vaapi.avc.decoder frames 90 ordered true sha256 $REF_AVC" $AL; } \
+  && { ! grep -q 'codec c2.ahl.vaapi.vp9.decoder' $AL || grep -q "MEDIA bytes c2.ahl.vaapi.vp9.decoder frames 90 ordered true sha256 $REF_VP9" $AL; } \
+  && grep -q "MEDIA async c2.ahl.avc.decoder frames 90 eos true sha256 $REF_AVC" $AL \
+  && grep -q 'MEDIA audio c2.ahl.aac.decoder rate 48000 channels 1 samples 1[45][0-9][0-9][0-9][0-9] zero-crossings/s 10[0-9][0-9]' $AL \
   && grep -q "REMUX h264,90,* aac,[0-9]*,* *sha $REF_AVC" $O/files.txt \
   && grep -q "ENC .*h264,30" $O/files.txt && grep -q "ENC .*aac,[0-9]" $O/files.txt \
   && grep -q 'IN sw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt \
-  && { ! grep -q 'codec c2.wegc.hevc.encoder' $AL || grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
-  && { ! grep -q 'codec c2.wegc.vaapi.hevc.encoder' $AL || grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
-  && { ! grep -q 'codec c2.wegc.vaapi.avc.encoder' $AL || grep -q 'IN hw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
+  && { ! grep -q 'codec c2.ahl.hevc.encoder' $AL || grep -q 'IN hevc-sw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
+  && { ! grep -q 'codec c2.ahl.vaapi.hevc.encoder' $AL || grep -q 'IN hevc-hw hevc,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
+  && { ! grep -q 'codec c2.ahl.vaapi.avc.encoder' $AL || grep -q 'IN hw h264,\(29\|30\),* *colors 100 010 001' $O/files.txt; } \
   && grep -q '^NOEOS' $O/files.txt && ! grep '^NOEOS' $O/files.txt | grep -qvE ' 5 [0-9]$' \
   && ! grep -E 'MEDIA noeos' $AL | grep -qvE 'packets 5' \
-  && { ! grep -q 'codec c2.wegc.vaapi.avc.encoder' $AL || { grep -qE 'MEDIA died c2.wegc.vaapi.avc.encoder helpers 0 then 1 error (CodecException|IllegalStateException) left 0' $AL \
-       && grep -q 'MEDIA died then helpers 0' $AL && grep -q '^NOEOS noeos-c2.wegc.vaapi.avc.encoder-died 5 ' $O/files.txt && [ $(grep -c '^NOEOS noeos-c2.wegc.vaapi.avc.encoder-t' $O/files.txt) = 20 ]; }; } \
+  && { ! grep -q 'codec c2.ahl.vaapi.avc.encoder' $AL || { grep -qE 'MEDIA died c2.ahl.vaapi.avc.encoder helpers 0 then 1 error (CodecException|IllegalStateException) left 0' $AL \
+       && grep -q 'MEDIA died then helpers 0' $AL && grep -q '^NOEOS noeos-c2.ahl.vaapi.avc.encoder-died 5 ' $O/files.txt && [ $(grep -c '^NOEOS noeos-c2.ahl.vaapi.avc.encoder-t' $O/files.txt) = 20 ]; }; } \
   && grep -q '^ROT -90' $O/files.txt \
   && grep -q 'MEDIA broken files 48 opened' $AL \
-  && pic 'MEDIA surface c2.wegc.[a-z.]*avc.decoder frames 90' $AL \
-  && pic 'MEDIA surface c2.wegc.avc.decoder frames 90' $AL \
-  && pic 'MEDIA surface c2.wegc.[a-z.]*vp9.decoder frames 90' $AL \
+  && pic 'MEDIA surface c2.ahl.[a-z.]*avc.decoder frames 90' $AL \
+  && pic 'MEDIA surface c2.ahl.avc.decoder frames 90' $AL \
+  && pic 'MEDIA surface c2.ahl.[a-z.]*vp9.decoder frames 90' $AL \
   && grep -q 'MEDIA player completed true' $AL \
   && grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL \
   && pic 'READBACK ok [1-9][0-9]* bad 0' $O/check.txt \

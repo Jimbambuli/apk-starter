@@ -1,0 +1,17 @@
+// The compositor as libgui sees it (whole in the host libandroid_runtime): ISurfaceComposer on the window layer's Wayland
+// connection, under AOSP's SurfaceControl, BLASTBufferQueue, DisplayEventReceiver and Choreographer.
+cc_library_headers {
+    name: "libahl_wl_headers",
+    host_supported: true,
+    export_include_dirs: ["include"],
+}
+
+cc_library_host_static {
+    name: "libahl_composer",
+    srcs: ["Capture.cpp", "Composer.cpp", "Layers.cpp"],
+    defaults: ["libgui_host_defaults"],
+    header_libs: ["libahl_gralloc_headers", "libahl_wl_headers"],
+    include_dirs: ["frameworks/base/core/jni/include"],
+    export_include_dirs: ["."],
+    static_libs: ["libgui_host"],
+}

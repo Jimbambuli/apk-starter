@@ -1,5 +1,5 @@
 /*
- * A VA-API encoder (H.264, HEVC) in a process of its own, one for each session: wegc-vaenc (vaenc_main.c), started by the app
+ * A VA-API encoder (H.264, HEVC) in a process of its own, one for each session: ahl-vaenc (vaenc_main.c), started by the app
  * process when it opens such an encoder (vaenc.c) and gone with it. Several VA-API sessions that come and go in one process
  * hung the video unit of a Radeon (radeonsi, VCN 4); in processes of their own they did not. Why is not known.
  *
@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 enum { VAENC_OPEN = 1, VAENC_FRAME, VAENC_DRAIN, VAENC_FLUSH, VAENC_BITRATE, VAENC_PACKET = 16, VAENC_DONE };
-enum { VAENC_KEY = 1, VAENC_CONFIG = 2 };   /* flags of PACKET (as WEGC_CODEC_*); FRAME: VAENC_KEY asks for a key picture */
+enum { VAENC_KEY = 1, VAENC_CONFIG = 2 };   /* flags of PACKET (as AHL_CODEC_*); FRAME: VAENC_KEY asks for a key picture */
 #define VAENC_MAX 8192                      /* width, height */
 
 typedef struct vaenc_config {

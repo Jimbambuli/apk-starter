@@ -1,5 +1,5 @@
 /*
- * libwegc_wlfocus.so: the broker's own view of which app has the desktop's keyboard focus (InputDispatcher's focused
+ * libahl_wlfocus.so: the broker's own view of which app has the desktop's keyboard focus (InputDispatcher's focused
  * window), without believing the app. Each app process gets its Wayland connection through this proxy in the broker
  * (Zygote.forkNow: WAYLAND_DISPLAY = a socket of this library next to the compositor's). Bytes and file descriptors
  * pass unchanged in both directions (one thread per direction, so a slow side never blocks the other); the proxy only
@@ -39,7 +39,7 @@ static JavaVM *jvm;
 static jclass cls;
 static jmethodID m_focus, m_output, m_preferred, m_offered;
 static int own_drags;   /* drags with a source of one of the apps now on (atomic) */
-static int trace;   /* WEGC_WLFOCUS_TRACE: every forwarded chunk on stderr */
+static int trace;   /* AHL_WLFOCUS_TRACE: every forwarded chunk on stderr */
 
 enum { MAXFD = 28, BUF = 4096, KIND_REGISTRY = 1, KIND_SEAT = 2, KIND_KEYBOARD = 3, KIND_OUTPUT = 4, KIND_XDG_OUTPUTS = 5,
 	KIND_XDG_OUTPUT = 6, KIND_SCALES = 7, KIND_SCALE = 8, KIND_WM = 9, KIND_XDG_SURFACE = 10, KIND_TOPLEVEL = 11,
@@ -543,7 +543,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r)
 {
 	(void)r;
 	jvm = vm;
-	trace = getenv("WEGC_WLFOCUS_TRACE") != NULL;
+	trace = getenv("AHL_WLFOCUS_TRACE") != NULL;
 	JNIEnv *e;
 	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
 		return -1;

@@ -309,7 +309,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     final Map<String, Set<String>> privapp = new HashMap<>();
     void privappAllowlist() {
         List<File> l = new ArrayList<>();
-        for (String d : new String[] {"/system/etc/permissions", System.getenv("WEGC_B") + "/etc/permissions"}) {
+        for (String d : new String[] {"/system/etc/permissions", System.getenv("AHL_B") + "/etc/permissions"}) {
             File[] fs = new File(d).listFiles();
             if (fs != null) l.addAll(Arrays.asList(fs));
         }
@@ -363,7 +363,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (t == null || !o.mOverlayIsStatic) continue;
                 String idmap = "/data/resource-cache/" + f.getPath().substring(1).replace('/', '@') + "@idmap";
                 new File("/data/resource-cache").mkdirs();
-                Process p = new ProcessBuilder(System.getenv("WEGC_A") + "/bin/idmap2", "create", "--target-apk-path",
+                Process p = new ProcessBuilder(System.getenv("AHL_A") + "/bin/idmap2", "create", "--target-apk-path",
                         t.p.applicationInfo.sourceDir, "--overlay-apk-path", f.getPath(), "--idmap-path", idmap,
                         "--policy", "public", "--policy", "product").redirectErrorStream(true).start();
                 String out = new String(p.getInputStream().readAllBytes()).trim();
@@ -461,7 +461,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
                 // LineageOS for microG: microG Services is a privileged app holding INSTALL_LOCATION_PROVIDER, the system's network
-                // and fused provider (WegcLocation); here no app is privileged, so microG itself only (isMicrogSigned)
+                // and fused provider (AhlLocation); here no app is privileged, so microG itself only (isMicrogSigned)
                 if (perm.equals(android.Manifest.permission.INSTALL_LOCATION_PROVIDER) && isMicrogSigned(k)) return true;
                 if (platformSigner != null && k.p.mSigningDetails.signatures != null
                         && new android.util.ArraySet<>(k.p.mSigningDetails.signatures).equals(new android.util.ArraySet<>(platformSigner.getSignatures())))
@@ -783,7 +783,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
-    /** PMS: the package holding the permission controller role; AOSP's PermissionController (Weg C plan) by its AOSP name */
+    /** PMS: the package holding the permission controller role; AOSP's PermissionController (AHL plan) by its AOSP name */
     public String getPermissionControllerPackageName() { return "com.android.permissioncontroller"; }
     /** PMS: no instant apps are installed here (every package is a full app) */
     public boolean isInstantApp(String pkg, int userId) { return false; }
@@ -915,7 +915,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         a.userDataFragile = String.valueOf((ai.privateFlags & ApplicationInfo.PRIVATE_FLAG_HAS_FRAGILE_USER_DATA) != 0);
         android.content.Context c;
         try { c = D.systemContext(); } catch (Throwable e) { throw new IllegalStateException(e); }
-        a.archivedActivities = com.android.server.pm.WegcArchive.activities(c, pkg, android.os.UserHandle.of(userId));
+        a.archivedActivities = com.android.server.pm.AhlArchive.activities(c, pkg, android.os.UserHandle.of(userId));
         return a;
     }
     public String getInstallerPackageName(String pkg) {
@@ -959,7 +959,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
-        if (System.getenv("WEGC_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
+        if (System.getenv("AHL_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (ahl.Midi)
         // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
         for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
@@ -1417,7 +1417,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 }
                 for (PackageParser.IntentInfo fi : c.intents) {
                     if (fi.match(intent.getAction(), type != null ? type : intent.getType(), intent.getScheme(), intent.getData(),
-                            intent.getCategories(), "wegc") < 0) continue;
+                            intent.getCategories(), "ahl") < 0) continue;
                     out.add(info.apply(c, fi));
                     break;
                 }
@@ -1441,7 +1441,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 }
                 for (PackageParser.ActivityIntentInfo f : a.intents) {
                     if ((flags & PackageManager.MATCH_DEFAULT_ONLY) != 0 && !f.hasCategory(Intent.CATEGORY_DEFAULT)) continue;
-                    int m = f.match(intent.getAction(), type, intent.getScheme(), intent.getData(), intent.getCategories(), "wegc");
+                    int m = f.match(intent.getAction(), type, intent.getScheme(), intent.getData(), intent.getCategories(), "ahl");
                     if (m < 0) continue;
                     ResolveInfo ri = resolveInfo(a, f, flags, userId);
                     ri.match = m;

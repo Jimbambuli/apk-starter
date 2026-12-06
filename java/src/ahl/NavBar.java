@@ -27,7 +27,7 @@ import android.widget.LinearLayout;
  * mandatorySystemGestures over the bar (no gesture handler: no systemGestures at the sides). The bar's window is
  * transparent; the app draws the bar's background itself (its navigationBarColor, the contrast scrim), as on Android.
  * Buttons in config_navBarLayout's order (left[.5W],back[1WC];home;recent[1WC],right[.5W]), navigation_key_width wide,
- * SystemUI's ic_sysbar_* icons (in wmshell-res, org.wegc.wmshell), tinted as LightBarController does: the single-tone
+ * SystemUI's ic_sysbar_* icons (in wmshell-res, io.github.jimbambuli.ahl.wmshell), tinted as LightBarController does: the single-tone
  * colors (SettingsLib), dark when the app asks for APPEARANCE_LIGHT_NAVIGATION_BARS. Back is KeyButtonView's
  * KEYCODE_BACK (as our header's Back). Home: the home screen (the HOME role's holder, the starter app) comes in front; without
  * one the task goes to the back of the desktop as when a launcher comes in front of it (minimized: onStop); where the desktop offers no minimize (phoc, W4) Home is invisible, as
@@ -87,8 +87,8 @@ final class NavBar extends Caption {
         bar.addView(new View(ctx), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, .5f));
         view = bar;
         colors();
-        SurfaceControl root = new SurfaceControl.Builder().setName("wegc navigation bar " + task.id).setContainerLayer().setCallsite("wegc").build();
-        host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "wegc navigation bar");
+        SurfaceControl root = new SurfaceControl.Builder().setName("ahl navigation bar " + task.id).setContainerLayer().setCallsite("ahl").build();
+        host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "ahl navigation bar");
         LayoutParams lp = new LayoutParams(task.pw(), height(task), LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSPARENT);
         lp.setTitle("NavigationBar of Task=" + task.id);
         lp.setTrustedOverlay();
@@ -103,7 +103,7 @@ final class NavBar extends Caption {
 
     private static ImageButton key(Context ctx, String icon, String what, View.OnClickListener l) {
         ImageButton b = new ImageButton(ctx);
-        b.setImageDrawable(ctx.getDrawable(res.getIdentifier(icon, "drawable", "org.wegc.wmshell")));
+        b.setImageDrawable(ctx.getDrawable(res.getIdentifier(icon, "drawable", "io.github.jimbambuli.ahl.wmshell")));
         b.setScaleType(android.widget.ImageView.ScaleType.CENTER);
         b.setBackground(null);
         b.setPadding(0, 0, 0, 0);   // navigation_key_padding 0dp

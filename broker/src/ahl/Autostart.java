@@ -18,19 +18,19 @@ import java.util.concurrent.TimeUnit;
  * The broker starts with the desktop session (apk-starter boot) while something stands that comes back after a boot: an
  * alarm or a job of a package that gets BOOT_COMPLETED, where Android's apps set theirs again, or an app waits for SMS; it has to stand for DELAY_MS
  * (a job that runs at once needs no session start). Or while the user wants the services kept ready (AppConfig "background"). The entry goes when the broker ends because nothing is left.
- * WEGC_AUTOSTART: the desktop's autostart directory, or "portal" (a Flatpak: the Background portal, first asked when the
+ * AHL_AUTOSTART: the desktop's autostart directory, or "portal" (a Flatpak: the Background portal, first asked when the
  * first reason is there, never again after a no); unset: none. Persisted jobs come back by themselves (Schedule).
  */
 final class Autostart {
     static final long DELAY_MS = 10000;
     static final String ITF = "org.freedesktop.portal.Background";
-    private static final String MODE = System.getenv("WEGC_AUTOSTART");
+    private static final String MODE = System.getenv("AHL_AUTOSTART");
     private static final boolean PORTAL = "portal".equals(MODE);
     private static final Path SYS = Paths.get("/data/system"), ENTRY = SYS.resolve("autostart-entry"), REFUSED = SYS.resolve("autostart-refused");
     private static boolean checking, asked;   // this class; asked: by this broker
 
     static void start() {
-        if (Files.exists(ENTRY) || System.getenv("WEGC_BOOT") != null) BroadcastQueue.bootCompleted();   // perhaps no window will be idle
+        if (Files.exists(ENTRY) || System.getenv("AHL_BOOT") != null) BroadcastQueue.bootCompleted();   // perhaps no window will be idle
         if (AppConfig.background()) changed();   // the entry may have gone (the user's own session settings)
     }
 
@@ -86,7 +86,7 @@ final class Autostart {
             if (PORTAL) { portal(v); return; }
             if (MODE == null) return;
             Path f = Paths.get(MODE, "io.github.Jimbambuli.ApkStarter.desktop");
-            if (v) Files.write(f, ("[Desktop Entry]\nType=Application\nName=APK Starter\nExec=" + DesktopEntries.quote(System.getenv("WEGC_CLI"))
+            if (v) Files.write(f, ("[Desktop Entry]\nType=Application\nName=APK Starter\nExec=" + DesktopEntries.quote(System.getenv("AHL_CLI"))
                     + " boot\nNoDisplay=true\nTerminal=false\n").getBytes(StandardCharsets.UTF_8));
             else Files.deleteIfExists(f);
             mark(ENTRY, v);

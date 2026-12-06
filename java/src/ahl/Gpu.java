@@ -1,8 +1,8 @@
 package ahl;
 
-/** The window layer's side of the composer (vendor/weg-c/gpu, composer): layers of windows on their wl_surfaces. */
+/** The window layer's side of the composer (vendor/ahl/gpu, composer): layers of windows on their wl_surfaces. */
 public final class Gpu {
-    static final boolean ON = "skiagl".equals(System.getenv("WEGC_HWUI_RENDERER"));   // hwui draws with GL (else SkiaCpuPipeline)
+    static final boolean ON = "skiagl".equals(System.getenv("AHL_HWUI_RENDERER"));   // hwui draws with GL (else SkiaCpuPipeline)
     static boolean loaded;
 
     static native boolean nBind(long surfaceControl, int id, int scale120);
@@ -14,7 +14,7 @@ public final class Gpu {
     static native boolean nVirtual(long surfaceControl, android.view.Surface target, int width, int height);
 
     static void load() {
-        if (!loaded) { System.loadLibrary("wegc_gpu"); loaded = true; }
+        if (!loaded) { System.loadLibrary("ahl_gpu"); loaded = true; }
     }
     static boolean bind(android.view.SurfaceControl sc, int id, int scale120) {
         load();

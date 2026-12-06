@@ -318,7 +318,7 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
             android.os.ShellCallback cb, android.os.ResultReceiver rr) {
         ShellCmd.shellOnly();
-        com.android.server.appop.WegcAppOpsShell.exec(this, this, in, out, err, a, cb, rr);
+        com.android.server.appop.AhlAppOpsShell.exec(this, this, in, out, err, a, cb, rr);
     }
 
     public void startWatchingMode(int op, String pkg, IAppOpsCallback cb) { startWatchingModeWithFlags(op, pkg, 0, cb); }

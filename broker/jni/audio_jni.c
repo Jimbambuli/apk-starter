@@ -48,7 +48,7 @@ static jboolean st_set_device(Stream *st, jint id) {
     pa_threaded_mainloop_unlock(ml);
     return JNI_TRUE;
 }
-/* for libwegc_player (wegc_audiosys_ports) */
+/* for libahl_player (ahl_audiosys_ports) */
 static int st_port_of_index(int out, uint32_t index) {
     if (!ap_start()) return 0;
     pa_threaded_mainloop_lock(ml);
@@ -367,7 +367,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     for (int i = 0; i < n; i++)   /* one by one: a method missing in this framework version does not stop the rest */
         if ((*e)->RegisterNatives(e, c, &m[i], 1) != 0) { (*e)->ExceptionClear(e); LOG("%s.%s%s not registered", cls, m[i].name, m[i].signature); }
 }JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
-    wegc_audiosys_ports(st_port_of_index, st_index_of_port);
+    ahl_audiosys_ports(st_port_of_index, st_index_of_port);
     (void)r; jvm = vm; JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);

@@ -55,10 +55,10 @@ class Caption {
         s.getOrCreateSource(InsetsSource.createId(OWNER, 0, WindowInsets.Type.mandatorySystemGestures()), WindowInsets.Type.mandatorySystemGestures()).setFrame(f);
     }
 
-    /** WMShell's dex and resources next to wegc.dex (the java component, on the class path: box.sh). */
+    /** WMShell's dex and resources next to ahl.dex (the java component, on the class path: box.sh). */
     private static String dir() {
-        for (String p : System.getProperty("java.class.path", "").split(":")) if (p.endsWith("/wegc.dex")) return p.substring(0, p.length() - 9);
-        throw new IllegalStateException("wegc.dex not on the class path");
+        for (String p : System.getProperty("java.class.path", "").split(":")) if (p.endsWith("/ahl.dex")) return p.substring(0, p.length() - "/ahl.dex".length());
+        throw new IllegalStateException("ahl.dex not on the class path");
     }
 
     /** A context that inflates WMShell's layout: its resources over the framework's, its classes. */
@@ -103,13 +103,13 @@ class Caption {
             descriptions(label);
             buttons();
             tall();
-            if (WindowLayer.setting("wegc_bar", 0) == 1) backButton(ctx);
-            order(WindowLayer.stringSetting("wegc_button_layout"));
+            if (WindowLayer.setting("ahl_bar", 0) == 1) backButton(ctx);
+            order(WindowLayer.stringSetting("ahl_button_layout"));
         }
         base = app;
         colors();
-        SurfaceControl root = new SurfaceControl.Builder().setName("wegc caption " + task.id).setContainerLayer().setCallsite("wegc").build();
-        host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "wegc caption");
+        SurfaceControl root = new SurfaceControl.Builder().setName("ahl caption " + task.id).setContainerLayer().setCallsite("ahl").build();
+        host = new SurfaceControlViewHost(ctx, display, new WindowlessWindowManager(c, root, null), "ahl caption");
         LayoutParams lp = new LayoutParams(task.pw(), height(task), LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSPARENT);
         lp.setTitle("Caption of Task=" + task.id);
         lp.setTrustedOverlay();
@@ -170,7 +170,7 @@ class Caption {
         android.widget.ImageButton min = view.findViewById(id("id", "minimize_window"));
         android.widget.ImageButton b = new android.widget.ImageButton(ctx);
         // (our own resource of that package, not in WMShell's R class)
-        b.setImageDrawable(ctx.getDrawable(res.getIdentifier("ic_sysbar_back", "drawable", "org.wegc.wmshell")));
+        b.setImageDrawable(ctx.getDrawable(res.getIdentifier("ic_sysbar_back", "drawable", "io.github.jimbambuli.ahl.wmshell")));
         if (min != null) {
             b.setScaleType(min.getScaleType());
             b.setPadding(min.getPaddingLeft(), min.getPaddingTop(), min.getPaddingRight(), min.getPaddingBottom());
@@ -311,7 +311,7 @@ class Caption {
     /** The broker gave the desktop's style and every icon of it. */
     static boolean desk() {
         if (desk == null) {
-            boolean ok = WindowLayer.stringSetting("wegc_look") != null;
+            boolean ok = WindowLayer.stringSetting("ahl_look") != null;
             for (String n : new String[] {"go-previous", "window-minimize", "window-maximize", "window-restore", "window-close"}) ok &= deskIcon(n) != null;
             desk = ok;
         }
@@ -321,7 +321,7 @@ class Caption {
     /** An icon as the broker drew it ("SIZE:" + base64 of SIZE x SIZE ARGB), null: none. */
     static android.graphics.Bitmap deskIcon(String name) {
         return ICONS.computeIfAbsent(name, n -> {
-            String v = WindowLayer.stringSetting("wegc_icon_" + n);
+            String v = WindowLayer.stringSetting("ahl_icon_" + n);
             if (v == null || v.indexOf(':') < 0) return null;
             int size = Integer.parseInt(v.substring(0, v.indexOf(':')));
             int[] px = new int[size * size];
@@ -333,11 +333,11 @@ class Caption {
     private static float deskPx;   // the title's size in logical px (points at 96 dpi, as GTK and Qt on Wayland)
     static android.graphics.Typeface deskFont() {
         if (deskFont == null) {
-            String f = WindowLayer.stringSetting("wegc_look_font");
+            String f = WindowLayer.stringSetting("ahl_look_font");
             android.graphics.Typeface t = android.graphics.Typeface.DEFAULT;
             try { if (f != null) t = android.graphics.Typeface.createFromFile(f); } catch (RuntimeException e) { A3.log("header: font " + f + ": " + e); }
-            deskFont = android.graphics.Typeface.create(t, WindowLayer.setting("wegc_look_bold", 0) == 1 ? 700 : 400, false);
-            deskPx = WindowLayer.setting("wegc_look_pt10", 100) / 10f * 96f / 72f;
+            deskFont = android.graphics.Typeface.create(t, WindowLayer.setting("ahl_look_bold", 0) == 1 ? 700 : 400, false);
+            deskPx = WindowLayer.setting("ahl_look_pt10", 100) / 10f * 96f / 72f;
         }
         return deskFont;
     }
@@ -355,7 +355,7 @@ class Caption {
         if (deskMetrics == null) {
             android.graphics.Paint p = new android.graphics.Paint();
             p.setTypeface(deskFont()); p.setTextSize(deskPx);
-            int fixed = WindowLayer.setting("wegc_look_h", 0);
+            int fixed = WindowLayer.setting("ahl_look_h", 0);
             if (fixed > 0) deskMetrics = new float[] {fixed, 34, 3, 7};
             else {
                 android.graphics.Path path = new android.graphics.Path();
@@ -385,10 +385,10 @@ class Caption {
         android.widget.LinearLayout start = new android.widget.LinearLayout(ctx), end = new android.widget.LinearLayout(ctx);
         for (android.widget.LinearLayout l : new android.widget.LinearLayout[] {start, end}) { l.setGravity(android.view.Gravity.CENTER_VERTICAL); l.setPadding(edge, 0, edge, 0); }
         a11yName = label.toString();
-        boolean back = WindowLayer.setting("wegc_bar", 0) == 1;
-        if (back) deskButton(ctx, start, "go-previous", Math.round(WindowLayer.setting("wegc_look_back", Math.round(m[1])) * s), sp, res.getString(id("string", "back_button_text")),
+        boolean back = WindowLayer.setting("ahl_bar", 0) == 1;
+        if (back) deskButton(ctx, start, "go-previous", Math.round(WindowLayer.setting("ahl_look_back", Math.round(m[1])) * s), sp, res.getString(id("string", "back_button_text")),
                 v -> { A3.log("WIN " + task.topId() + " header: back"); WindowLayer.headerBack(task); });
-        String layout = WindowLayer.stringSetting("wegc_look_buttons");
+        String layout = WindowLayer.stringSetting("ahl_look_buttons");
         String[] sides = (layout != null ? layout : ":minimize,maximize,close").split(":", -1);
         StringBuilder shown = new StringBuilder();
         for (int i = 0; i < Math.min(2, sides.length); i++)
@@ -428,9 +428,9 @@ class Caption {
                 if (e.getValue() == now) A3.log("WIN " + task.topId() + " header: focus " + e.getKey());
         });
         deskMaximized();
-        A3.log("WIN " + task.topId() + " header in the desktop's style (" + WindowLayer.stringSetting("wegc_look") + "): " + height(task) + " px high, buttons "
-                + b + " px" + (back ? ", Back" : "") + shown + ", title " + deskPx + " px" + (WindowLayer.setting("wegc_look_bold", 0) == 1 ? " bold" : "")
-                + " " + WindowLayer.stringSetting("wegc_look_font"));
+        A3.log("WIN " + task.topId() + " header in the desktop's style (" + WindowLayer.stringSetting("ahl_look") + "): " + height(task) + " px high, buttons "
+                + b + " px" + (back ? ", Back" : "") + shown + ", title " + deskPx + " px" + (WindowLayer.setting("ahl_look_bold", 0) == 1 ? " bold" : "")
+                + " " + WindowLayer.stringSetting("ahl_look_font"));
         if (back) A3.log("WIN " + task.topId() + " header with Back (A3)");
         return root;
     }
@@ -463,8 +463,8 @@ class Caption {
     /** Active and inactive colors of the desktop's title bar; icons tinted with its text color (GTK: symbolic icons). */
     private void deskColors() {
         boolean focused = (task.states & 8) != 0;
-        int bg = WindowLayer.setting(focused ? "wegc_look_bg" : "wegc_look_bg2", 0), fg = WindowLayer.setting(focused ? "wegc_look_fg" : "wegc_look_fg2", 0);
-        int bgb = focused ? WindowLayer.setting("wegc_look_bgb", bg) : bg, line = WindowLayer.setting("wegc_look_line", 0);
+        int bg = WindowLayer.setting(focused ? "ahl_look_bg" : "ahl_look_bg2", 0), fg = WindowLayer.setting(focused ? "ahl_look_fg" : "ahl_look_fg2", 0);
+        int bgb = focused ? WindowLayer.setting("ahl_look_bgb", bg) : bg, line = WindowLayer.setting("ahl_look_line", 0);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] {bg, bgb});
         float rr = deskRadius() * task.scale120 / 120f;   // the window's round top corners (W2c)
@@ -480,7 +480,7 @@ class Caption {
         }
         deskCorners();
         deskTitle.setTextColor(fg);
-        boolean kde = "kde".equals(WindowLayer.stringSetting("wegc_look"));
+        boolean kde = "kde".equals(WindowLayer.stringSetting("ahl_look"));
         int[][] hotStates = {{android.R.attr.state_pressed}, {android.R.attr.state_hovered}, {}};
         int px1 = Math.max(1, Math.round(task.scale120 / 120f));
         for (java.util.Map.Entry<String, android.widget.ImageButton> e : deskButtons.entrySet()) {
@@ -511,7 +511,7 @@ class Caption {
                 b.setBackground(new android.graphics.drawable.InsetDrawable(o, Math.round((b.getLayoutParams().height - 24 * task.scale120 / 120f) / 2)));
             }
         }
-        String key = String.format("desktop %s, %s background #%08x foreground #%08x", WindowLayer.stringSetting("wegc_look"), focused ? "focused" : "unfocused", bg, fg);
+        String key = String.format("desktop %s, %s background #%08x foreground #%08x", WindowLayer.stringSetting("ahl_look"), focused ? "focused" : "unfocused", bg, fg);
         if (!key.equals(shownColors)) { shownColors = key; A3.log("WIN " + task.topId() + " header colors " + key); }
     }
 
@@ -521,7 +521,7 @@ class Caption {
      * below the toplevel; "radius, band, 2 x 3 shadows, 2 outline colors" in logical px, none where the desktop gives none.
      */
     static int[] deskFrame() {
-        String v = desk() ? WindowLayer.stringSetting("wegc_look_window") : null;
+        String v = desk() ? WindowLayer.stringSetting("ahl_look_window") : null;
         if (v == null) return null;
         String[] p = v.split(",");
         if (p.length != 28) return null;

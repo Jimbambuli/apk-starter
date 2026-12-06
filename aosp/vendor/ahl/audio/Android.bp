@@ -1,0 +1,19 @@
+// VolumeShapers as AudioFlinger has them (AOSP's VolumeHandler), for the sound of the app's process (broker/jni/audio_shaper.h)
+cc_library_host_shared {
+    name: "libahl_shaper",
+    srcs: ["Shaper.cpp"],
+    include_dirs: [
+        "frameworks/av/include",
+        "frameworks/base/media/jni",
+    ],
+    header_libs: ["libmedia_helper_headers"],
+    static_libs: ["av-types-aidl-cpp"],
+    shared_libs: [
+        "libandroid_runtime",
+        "liblog",
+        "libnativehelper",
+    ],
+    cflags: ["-Wno-error"],
+    compile_multilib: "64",
+    stl: "libc++_static",
+}

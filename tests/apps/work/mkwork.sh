@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the WorkManager test app org.wegc.work without Gradle/soong from the AOSP prebuilts.
+# Builds the WorkManager test app io.github.jimbambuli.ahl.work without Gradle/soong from the AOSP prebuilts.
 # usage: mkwork.sh X JDK SDKDIR OUTAPK   (X = AOSP tree, JDK = JDK 21 home, SDKDIR = dir with android.jar + r8.jar)
 set -e
 [ $# = 4 ] || { echo "usage: $0 X JDK SDKDIR OUTAPK" >&2; exit 2; }
@@ -8,7 +8,7 @@ OUT=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 H=$(cd "$(dirname "$0")" && pwd)
 AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey
-APP=org.wegc.work
+APP=io.github.jimbambuli.ahl.work
 W=$(dirname "$OUT")/.mkwork
 cleanup() { [ -d "$W" ] || return 0
   if command -v weg > /dev/null; then weg "$W" > /dev/null

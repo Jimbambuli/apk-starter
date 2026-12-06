@@ -1,0 +1,16 @@
+// WMShell's resources as a loadable package with final ids (W2, the app header), linked the way AOSP links them into
+// SystemUI: an android_app with WindowManager-Shell (and so its androidx resources) in static_libs. Only its
+// package-res.apk and the R classes of that link are taken (components/aosp.sh); the app itself is never installed.
+android_app {
+    name: "AhlWMShellRes",
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    static_libs: ["WindowManager-Shell"],
+    optimize: {
+        enabled: false,
+    },
+    dex_preopt: {
+        enabled: false,
+    },
+}

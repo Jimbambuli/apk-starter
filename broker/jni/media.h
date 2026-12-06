@@ -1,8 +1,8 @@
 /*
- * libwegc_media: FFmpeg and VA-API in an app process (Weg C layer 4 "Video: FFmpeg/VA-API as the codec layer"), loaded when the
+ * libahl_media: FFmpeg and VA-API in an app process (AHL layer 4 "Video: FFmpeg/VA-API as the codec layer"), loaded when the
  * app first uses a codec or plays a video (audio_sys.c).
- *   media_codec.c  the codecs (wegc_codec.h), under the Codec2 components of vendor/weg-c/media
- *   media_render.c the picture of MediaPlayer (libwegc_player): the Surface's native EGL window (host android::Surface of the
+ *   media_codec.c  the codecs (ahl_codec.h), under the Codec2 components of vendor/ahl/media
+ *   media_render.c the picture of MediaPlayer (libahl_player): the Surface's native EGL window (host android::Surface of the
  *                  window layer) with GLES; VA-API frames as dmabuf EGLImages (no CPU copy), software frames as plane textures
  */
 #pragma once
@@ -12,12 +12,12 @@
 #include <stdio.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include "wegc_codec.h"
+#include "ahl_codec.h"
 
-#define MLOG(...) do { fprintf(stderr, "wegc-media: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define MLOG(...) do { fprintf(stderr, "ahl-media: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 extern JavaVM *media_jvm;
-const wegc_codec_desc *codec_desc_of(int av_id);   /* decoder of an FFmpeg codec, VA-API first; NULL: none */
+const ahl_codec_desc *codec_desc_of(int av_id);   /* decoder of an FFmpeg codec, VA-API first; NULL: none */
 
 /* ---- output to a Surface ---- */
 typedef struct Renderer Renderer;
@@ -29,7 +29,7 @@ void rn_close(Renderer *r);
 void *surface_window(JNIEnv *e, jobject surface);   /* ANativeWindow* of an android.view.Surface (referenced), or NULL */
 void window_unref(void *anw);
 
-/* ---- video sink of MediaPlayer (libwegc_player): decodes a stream's packets and shows them on its clock ---- */
+/* ---- video sink of MediaPlayer (libahl_player): decodes a stream's packets and shows them on its clock ---- */
 typedef struct VideoSink VideoSink;
 typedef int64_t (*clock_fn)(void *u);   /* media time in us of the player's clock */
 VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock_fn clock, void *clock_u);

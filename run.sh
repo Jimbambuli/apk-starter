@@ -15,21 +15,21 @@ GFX=$(cat $T/data/graphics_classes.txt)
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(ls $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar | tr '\n' ':')
 L=$(readlink -f $T/own)/lib
-# step 2: GPU pipeline (WEGC_HWUI_RENDERER=skiagl) needs the render node and sysfs for Mesa
-GPU=""; [ "$WEGC_HWUI_RENDERER" = skiagl ] && GPU="--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys"
+# step 2: GPU pipeline (AHL_HWUI_RENDERER=skiagl) needs the render node and sysfs for Mesa
+GPU=""; [ "$AHL_HWUI_RENDERER" = skiagl ] && GPU="--dev-bind /dev/dri /dev/dri --ro-bind /sys /sys"
 BINDS=""; for d in $(readlink -f $T/art $T/own $T/java $T/data) $O; do BINDS="$BINDS --bind $d $d"; done
 cat > $RUN/inner.sh <<IN
-KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 QT_LOGGING_RULES=kwin_scripting.debug=true kwin_wayland --virtual --no-lockscreen --socket wegc --width $W --height $H --scale $SC > $O/kwin.log 2>&1 &
-KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
-export WAYLAND_DISPLAY=wegc
+KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 QT_LOGGING_RULES=kwin_scripting.debug=true kwin_wayland --virtual --no-lockscreen --socket ahl --width $W --height $H --scale $SC > $O/kwin.log 2>&1 &
+KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/ahl ] && break; sleep 0.2; done
+export WAYLAND_DISPLAY=ahl
 bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc --dev /dev $GPU --tmpfs /tmp $BINDS --ro-bind $S /system \
   --setenv ANDROID_DATA $RUN/data --setenv LD_LIBRARY_PATH $L:$A/lib64 \
   --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A \
-  $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:${BCP}/system/framework/framework.jar:/system/framework/ext.jar$XCP:$(readlink -f $T/java)/wegc.dex \
+  $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:${BCP}/system/framework/framework.jar:/system/framework/ext.jar$XCP:$(readlink -f $T/java)/ahl.dex \
   -Djava.library.path=$L:$A/lib64 -Dcore_native_classes=$CORE -Dgraphics_native_classes=$GFX \
   -Duse_base_native_hostruntime=false -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US \
-  ahl.A3 $O $(readlink -f $T/java)/demo.apk org.example.wegc.demo org.example.wegc.demo.MainActivity > $O/art.log 2>&1 &
+  ahl.A3 $O $(readlink -f $T/java)/demo.apk org.example.ahl.demo org.example.ahl.demo.MainActivity > $O/art.log 2>&1 &
 VP=\$!
 for i in \$(seq 300); do [ -f $O/ready ] && break; kill -0 \$VP 2>/dev/null || break; sleep 0.2; done
 sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1

@@ -1,8 +1,8 @@
 #!/bin/bash
-# build.sh OUTDIR: the stylus test compositor (comp.c) against the machine's wlroots 0.18 to 0.20. Env WEGC_WLR_ROOT: wlroots'
+# build.sh OUTDIR: the stylus test compositor (comp.c) against the machine's wlroots 0.18 to 0.20. Env AHL_WLR_ROOT: wlroots'
 # headers unpacked into that directory (packages extracted without installing), the library from there or the machine's.
 # The protocol headers wlroots includes are generated from wayland-protocols. Prints the binary's path; exit 1 with the reason.
-O=$1; D=$(cd "$(dirname "$0")" && pwd); R=$WEGC_WLR_ROOT; mkdir -p $O/gen
+O=$1; D=$(cd "$(dirname "$0")" && pwd); R=$AHL_WLR_ROOT; mkdir -p $O/gen
 # (wlroots.pc is not asked: its Requires.private name every backend's development package)
 WLR=$(for v in 0.20 0.19 0.18; do [ -d $R/usr/include/wlroots-$v ] && { echo wlroots-$v; break; }; done)
 [ -n "$WLR" ] || { echo "no wlroots headers (include/wlroots-0.18..0.20)"; exit 1; }

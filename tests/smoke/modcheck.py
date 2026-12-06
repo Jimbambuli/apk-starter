@@ -1,16 +1,16 @@
 #!/usr/bin/python3 -I
 """What the broker has loaded while a simple app runs, against the list below (modules.sh, run on the app's session bus).
-usage: modcheck.py OUTDIR APPLOG   (gui.sh's WEGC_GUI_DRIVE); prints FAIL lines for anything not listed
+usage: modcheck.py OUTDIR APPLOG   (gui.sh's AHL_GUI_DRIVE); prints FAIL lines for anything not listed
 A module of the broker opens nothing before it is used: no library, thread, process or D-Bus connection."""
 import os, re, sys, time
 from gi.repository import Gio, GLib
 
 out = sys.argv[1]
-SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'wegc.thread_priority', 'network_management'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/wegcprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
-LIBS = {'libwegc_app', 'libwegc_strictjar', 'libwegc_wlfocus', 'libahl_d_rt', 'libwegc_gl', 'libwegcprio', 'libwegc_audiosys', 'libwegc_hosthw'}   # our own libraries in the broker (libwegcprio: preloaded;
-# libwegc_hosthw: the Vulkan and seat features at the start (HostHardware, as a device's permission files)
-# libwegc_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)
-NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libwegc_dbus', 'libwegc_camsvc')
+SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'ahl.thread_priority', 'network_management'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/ahlprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
+LIBS = {'libahl_app', 'libahl_strictjar', 'libahl_wlfocus', 'libahl_d_rt', 'libahl_gl', 'libahlprio', 'libahl_audiosys', 'libahl_hosthw'}   # our own libraries in the broker (libahlprio: preloaded;
+# libahl_hosthw: the Vulkan and seat features at the start (HostHardware, as a device's permission files)
+# libahl_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)
+NOLIBS = ('libgio', 'libpipewire', 'libav', 'libpulse', 'libahl_dbus', 'libahl_camsvc')
 THREADS = {'main', 'Signal Catcher', 'HeapTaskDaemon', 'ReferenceQueueD', 'FinalizerDaemon', 'FinalizerWatchd', 'Jit thread pool', 'socket_writer_q',
            'FileObserver', 'process reaper', 'process-launche', 'zygote-cmd', 'zygote-10140', 'zygote-idle', 'broadcast'}
 # what still starts with the broker and is to become a module
@@ -24,14 +24,14 @@ bad = []
 made = set(re.findall(r'broker: service (\S+) created', run))
 print('services', sorted(made))
 # accessibility: every app's AccessibilityManager asks for it (addClient); from then on the broker watches the desktop's
-# AT-SPI bus for an assistive technology (W13; as GTK and Qt do), over the session bus: libwegc_dbus with GIO, their threads
+# AT-SPI bus for an assistive technology (W13; as GTK and Qt do), over the session bus: libahl_dbus with GIO, their threads
 ATSPI = 'accessibility' in made
 if ATSPI:
-    SERVICES.add('accessibility'); LIBS.add('libwegc_dbus'); NOLIBS = tuple(l for l in NOLIBS if l not in ('libgio', 'libwegc_dbus'))
+    SERVICES.add('accessibility'); LIBS.add('libahl_dbus'); NOLIBS = tuple(l for l in NOLIBS if l not in ('libgio', 'libahl_dbus'))
     THREADS |= {'dbus', 'dbus-signals', 'gdbus', 'gmain', 'pool-spawner'}
 bad += ['service ' + s for s in sorted(made - SERVICES)]
 libs = {os.path.basename(l.split()[-1]) for l in open('/proc/%d/maps' % vm) if '.so' in l}
-own = {l.split('.so')[0] for l in libs if l.startswith(('libwegc', 'libprobe'))}
+own = {l.split('.so')[0] for l in libs if l.startswith(('libahl', 'libprobe'))}
 print('own libraries', sorted(own), 'all', len(libs))
 bad += ['library ' + l for l in sorted(own - LIBS)] + ['library ' + l for l in sorted(libs) if l.startswith(NOLIBS)]
 th = [open('/proc/%d/task/%s/comm' % (vm, t)).read().strip() for t in os.listdir('/proc/%d/task' % vm)]

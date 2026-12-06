@@ -6,12 +6,12 @@ index 326b0f7..c8013c7 100644
              srcs: [
                  "platform/host/HostRuntime.cpp",
                  "android_media_ImageWriter.cpp",
-+                // Weg C: self-targeting fabricated overlays of apps (OverlayManagerImpl), libidmap2 loaded on use as on a
-+                // device (dlopen; vendor/weg-c/idmap2 builds it for the host)
++                // AHL: self-targeting fabricated overlays of apps (OverlayManagerImpl), libidmap2 loaded on use as on a
++                // device (dlopen; vendor/ahl/idmap2 builds it for the host)
 +                "com_android_internal_content_om_OverlayManagerImpl.cpp",
-                 // Weg C: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
+                 // AHL: the NDK's libandroid for apps (bionic libandroid.so -> this library): AOSP's own ALooper,
                  // AAsset*, AConfiguration on this library's Looper/androidfw (ASharedMemory: libwvndk's memfd), sensors on libsensor; choreographer and
-                 // performance hints without their device services (vendor/weg-c/hostndk)
+                 // performance hints without their device services (vendor/ahl/hostndk)
 diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
 index 52c8b95..3a6090d 100644
 --- a/core/jni/platform/host/HostRuntime.cpp

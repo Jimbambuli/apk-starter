@@ -1,14 +1,14 @@
 #!/bin/bash
 # Smoke test "share": the "open with" chooser (framework ResolverActivity), the share sheet (AOSP IntentResolver) and the desktop
-# targets (ahl.DesktopOpen, a fake portal on the session bus: portalfake.py) with org.wegc.share in gui.sh.
+# targets (ahl.DesktopOpen, a fake portal on the session bus: portalfake.py) with io.github.jimbambuli.ahl.share in gui.sh.
 # usage: share.sh TREE OUTDIR    exit 0 if every action passed and the portal got what it should (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
 rm -f $O/portal.log $O/summary.txt
-D=io.github.jimbambuli.apkstarter.desktop; C=com.android.intentresolver; A=org.wegc.share
-export WEGC_SYSAPPS=1 WEGC_GUI_HELPER="python3 -I $B/portalfake.py"
+D=io.github.jimbambuli.apkstarter.desktop; C=com.android.intentresolver; A=io.github.jimbambuli.ahl.share
+export AHL_SYSAPPS=1 AHL_GUI_HELPER="python3 -I $B/portalfake.py"
 # SHARE_PORTAL=impl: a real xdg-desktop-portal on the test's session bus (portalimpl.sh) instead of the fake; what the
 # desktop opens is the test desktop's default program (OUTDIR/opened.log)
-[ "$SHARE_PORTAL" = impl ] && export WEGC_GUI_HELPER="env WEGC_IMPL_OPENED=$O/opened.log bash $B/portalimpl.sh $O/impl" && rm -f $O/opened.log
+[ "$SHARE_PORTAL" = impl ] && export AHL_GUI_HELPER="env AHL_IMPL_OPENED=$O/opened.log bash $B/portalimpl.sh $O/impl" && rm -f $O/opened.log
 bash $B/gui.sh $T $O/gui $B/sharetest.apk $A 10160 "" \
   "click:Open link=>SH started Open link" wait:4 app:$D "see:Share viewer" "see:Desktop application" shot:resolver "click:Desktop application" wait:1 shot:selected "click:Just once" wait:2 app:$A \
   "click:Open link" wait:4 app:$D shot:second "see:Use a different app" "click:Always" wait:2 app:$A \
@@ -27,7 +27,7 @@ if [ "$SHARE_PORTAL" = impl ]; then   # what the real portal gave the test deskt
 I=$O/impl/impl.log; P=$O/opened.log
 chk "link to the desktop (real portal)" "OPENED https://example.org/a\\?b=c" $P
 chk "file to the desktop (real portal)" "OPENED (file://)?/.*/desktop-open/[a-z0-9]+/bild.png" $P
-chk "no file without a grant" "desktop open .*no access to content://org.wegc.share.files/bild.png" $O/gui/broker.log
+chk "no file without a grant" "desktop open .*no access to content://io.github.jimbambuli.ahl.share.files/bild.png" $O/gui/broker.log
 chk "mail (real portal)" "ComposeEmail .*'addresses': .'a@example.org'.*'body': 'Text'.*'subject': 'Gruss'" $I
 chk "shared text as mail (real portal)" "ComposeEmail .*'body': 'Hallo Welt'" $I
 n=$(grep -c "OPENED https" $P)
@@ -36,7 +36,7 @@ chk "shared file (real portal)" "ComposeEmail .*'attachments': \[.*/desktop-open
 else
 chk "link to the desktop" 'OpenURI https://example.org/a\?b=c' $O/portal.log
 chk "file to the desktop" "OpenFile .*/desktop-open/[a-z0-9]+/bild.png same=True bytes=b.*PNG.* .'ask': True" $O/portal.log
-chk "no file without a grant" 'desktop open .*no access to content://org.wegc.share.files/bild.png' $O/gui/broker.log
+chk "no file without a grant" 'desktop open .*no access to content://io.github.jimbambuli.ahl.share.files/bild.png' $O/gui/broker.log
 chk "mail" "ComposeEmail .*'addresses': .'a@example.org'.*'body': 'Text'.*'subject': 'Gruss'" $O/portal.log
 chk "shared text as mail" "ComposeEmail .*'body': 'Hallo Welt'.*'subject': 'Betreff'" $O/portal.log
 n=$(grep -c 'OpenURI https' $O/portal.log)

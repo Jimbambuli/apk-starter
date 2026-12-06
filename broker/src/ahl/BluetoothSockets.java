@@ -86,7 +86,7 @@ final class BluetoothSockets extends IBluetoothSocketManager.Stub implements Blu
     }
 
     private final class Profile {
-        final String path = "/org/wegc/profile" + next.incrementAndGet(), uuid, address;   // address: a client's device
+        final String path = "/io/github/jimbambuli/ahl/profile" + next.incrementAndGet(), uuid, address;   // address: a client's device
         final Link link;
         private Runnable unexport;
         Profile(ParcelUuid uuid, String address, ParcelFileDescriptor ours) { this.uuid = uuid.toString(); this.address = address; link = new Link(ours); }

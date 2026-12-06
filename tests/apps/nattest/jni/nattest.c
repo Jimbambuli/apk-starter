@@ -1,4 +1,4 @@
-/* org.wegc.nattest: NativeActivity with the NDK's android_native_app_glue: life cycle, window (EGL), input queue, choreographer,
+/* io.github.jimbambuli.ahl.nattest: NativeActivity with the NDK's android_native_app_glue: life cycle, window (EGL), input queue, choreographer,
  * configuration and assets of a native app, x86_64 and arm64 (tests/smoke/native.sh). Output on stderr, "NAT ...". */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>

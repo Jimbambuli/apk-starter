@@ -158,8 +158,8 @@ int main(int argc, char **argv) {
     new_toplevel_l.notify = new_toplevel; wl_signal_add(&xs->events.new_toplevel, &new_toplevel_l);
     seat = wlr_seat_create(dpy, "seat0");
     wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER);
-    static const struct wlr_tablet_impl impl = {.name = "wegc-test-tablet"};
-    wlr_tablet_init(&tablet, &impl, "wegc test stylus");
+    static const struct wlr_tablet_impl impl = {.name = "ahl-test-tablet"};
+    wlr_tablet_init(&tablet, &impl, "ahl test stylus");
     tablet.width_mm = 300; tablet.height_mm = 200;
     tabman = wlr_tablet_v2_create(dpy);
     tab2 = wlr_tablet_create(tabman, seat, &tablet.base);
@@ -167,7 +167,7 @@ int main(int argc, char **argv) {
     pen2 = wlr_tablet_tool_create(tabman, seat, &pen);
     eraser2 = wlr_tablet_tool_create(tabman, seat, &eraser);
     wlr_headless_add_output(backend, W, H);
-    const char *sock = getenv("COMP_SOCKET") ? getenv("COMP_SOCKET") : "wegc";
+    const char *sock = getenv("COMP_SOCKET") ? getenv("COMP_SOCKET") : "ahl";
     if (wl_display_add_socket(dpy, sock) != 0 || !wlr_backend_start(backend)) { fprintf(stderr, "comp: no socket/start\n"); return 1; }
     wl_event_loop_add_fd(loop, 0, WL_EVENT_READABLE, on_stdin, NULL);
     fprintf(stderr, "comp: running on %s, tablet-v2 with pen and eraser\n", sock);

@@ -23,7 +23,7 @@ final class Instrument {
     Instrument(ComponentName name, Bundle args, IInstrumentationWatcher watcher, android.app.IUiAutomationConnection ui) { this.name = name; this.args = args; this.watcher = watcher; this.ui = ui; }
     private static final Map<Am.Start, Instrument> ACTIVE = new ConcurrentHashMap<>();   // attached
     private boolean done;
-    /** Packages instrumented by another one (with their signature): they read its APK (Zygote: WEGC_ALL_APKS). */
+    /** Packages instrumented by another one (with their signature): they read its APK (Zygote: AHL_ALL_APKS). */
     static final java.util.Set<String> OF_OTHERS = ConcurrentHashMap.newKeySet();
 
     static InstrumentationInfo info(ComponentName c, int flags) {
@@ -321,7 +321,7 @@ final class Instrument {
         public boolean takeScreenshot(android.graphics.Rect crop, android.window.ScreenCaptureInternal.ScreenCaptureListener l, int displayId) {
             return false;
         }
-        /** The app whose layer it is draws the picture (vendor/weg-c/composer: for the shell). */
+        /** The app whose layer it is draws the picture (vendor/ahl/composer: for the shell). */
         public boolean takeSurfaceControlScreenshot(android.view.SurfaceControl sc, android.window.ScreenCaptureInternal.ScreenCaptureListener l) {
             return android.window.ScreenCaptureInternal.captureLayers(new android.window.ScreenCaptureInternal.LayerCaptureArgs.Builder(sc).setChildrenOnly(false).build(), l) == 0;
         }

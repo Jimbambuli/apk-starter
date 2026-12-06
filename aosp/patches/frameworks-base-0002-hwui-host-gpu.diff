@@ -6,8 +6,8 @@ index d84325c60..637bd35d3 100644
                  "platform/host/HostRuntime.cpp",
                  "platform/host/native_window_jni.cpp",
              ],
-+            // Weg C: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/weg-c/gl)
-+            shared_libs: ["libwegc_gl"],
++            // AHL: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/ahl/gl)
++            shared_libs: ["libahl_gl"],
              include_dirs: [
                  "external/vulkan-headers/include",
                  "frameworks/native/libs/math/include",
@@ -19,8 +19,8 @@ index 3fc969c63..c3319a0c5 100644
              ],
          },
          host: {
-+            // Weg C: EGL/GLES of the host GPU pipeline, resolved from the system Mesa (vendor/weg-c/gl)
-+            shared_libs: ["libwegc_gl"],
++            // AHL: EGL/GLES of the host GPU pipeline, resolved from the system Mesa (vendor/ahl/gl)
++            shared_libs: ["libahl_gl"],
              static_libs: [
                  "libandroidfw",
                  "libhostgraphics",
@@ -28,7 +28,7 @@ index 3fc969c63..c3319a0c5 100644
                  "platform/host/ProfileDataContainer.cpp",
                  "platform/host/Readback.cpp",
                  "platform/host/WebViewFunctorManager.cpp",
-+                // Weg C: SkiaOpenGLPipeline on the host (Mesa EGL), selected with WEGC_HWUI_RENDERER=skiagl
++                // AHL: SkiaOpenGLPipeline on the host (Mesa EGL), selected with AHL_HWUI_RENDERER=skiagl
 +                "pipeline/skia/SkiaGpuPipeline.cpp",
 +                "pipeline/skia/SkiaOpenGLPipeline.cpp",
 +                "pipeline/skia/SkiaProfileRenderer.cpp",
@@ -51,9 +51,9 @@ index 72a09d687..540a13bfc 100644
  
  void init_android_graphics() {
 +#ifdef HWUI_HOST_GPU
-+    // Weg C: the GPU pipeline (Mesa EGL) only on request, like debug.hwui.renderer=skiagl on a device.
++    // AHL: the GPU pipeline (Mesa EGL) only on request, like debug.hwui.renderer=skiagl on a device.
 +    // Runs in the AndroidRuntime constructor, before any system property is set: read from the environment.
-+    const char* renderer = getenv("WEGC_HWUI_RENDERER");
++    const char* renderer = getenv("AHL_HWUI_RENDERER");
 +    if (renderer && !strcmp(renderer, "skiagl")) {
 +        Properties::overrideRenderPipelineType(RenderPipelineType::SkiaGL);
 +    } else {
@@ -74,7 +74,7 @@ index a71726585..ca35f56b4 100644
  #pragma once
  
 +#ifdef HWUI_HOST_GPU
-+// Weg C: the real GPU pipeline on the host (Mesa EGL)
++// AHL: the real GPU pipeline on the host (Mesa EGL)
 +#include "../../../android/pipeline/skia/SkiaGpuPipeline.h"
 +#else
 +
@@ -96,7 +96,7 @@ index 4fafbcc47..05eee6f0c 100644
  #pragma once
  
 +#ifdef HWUI_HOST_GPU
-+// Weg C: the real GPU pipeline on the host (Mesa EGL)
++// AHL: the real GPU pipeline on the host (Mesa EGL)
 +#include "../../../android/pipeline/skia/SkiaOpenGLPipeline.h"
 +#else
 +
@@ -139,7 +139,7 @@ index ece45304e..5b83210f2 100644
  }
  
 +#ifdef HWUI_HOST_GPU
-+// Weg C: SkiaGL on the host (Mesa EGL), as renderthread/RenderThread.cpp; without the shader/pipeline caches
++// AHL: SkiaGL on the host (Mesa EGL), as renderthread/RenderThread.cpp; without the shader/pipeline caches
 +// (the host CacheManager has none) and without Vulkan.
 +void RenderThread::requireGlContext() {
 +    if (mEglManager->hasEglContext()) {
@@ -223,7 +223,7 @@ index b24c2cc65..c90ae9a8e 100644
              return new CanvasContext(thread, translucent, rootRenderNode, contextFactory,
                                       std::make_unique<skiapipeline::SkiaOpenGLPipeline>(thread),
                                       uiThreadId, renderThreadId);
-+#ifndef HWUI_HOST_GPU // Weg C: no Vulkan pipeline on the host
++#ifndef HWUI_HOST_GPU // AHL: no Vulkan pipeline on the host
          case RenderPipelineType::SkiaVulkan:
              return new CanvasContext(thread, translucent, rootRenderNode, contextFactory,
                                       std::make_unique<skiapipeline::SkiaVulkanPipeline>(thread),

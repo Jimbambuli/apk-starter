@@ -40,14 +40,14 @@ public final class D {
         // device configuration of a device without it (else it waits 20 s for the daemon at each volume attach)
         for (String p : new String[] {"internal_db_backup", "external_volume_backup", "public_db_backup"}) own.put("persist.sys.fuse.backup." + p, "false");
         // the Android version the app sees (Build.VERSION, before its <clinit>; AppConfig "sdk")
-        String sdk = System.getenv("WEGC_SDK");
+        String sdk = System.getenv("AHL_SDK");
         if (sdk != null) {
             own.put("ro.build.version.sdk", sdk);
             for (String p : new String[] {"ro.build.version.release", "ro.build.version.release_or_codename"}) own.put(p, AppConfig.release(Integer.parseInt(sdk)));
         }
         // what the tree is built from (bau: data/build.prop, "KEY=VALUE ..." through apk-starter)
-        String built = System.getenv("WEGC_BUILD_PROPS");
-        if (built != null) for (String kv : built.trim().split("\\s+")) { int e = kv.indexOf('='); if (kv.startsWith("ro.wegc.build.") && e > 0) own.put(kv.substring(0, e), kv.substring(e + 1)); }
+        String built = System.getenv("AHL_BUILD_PROPS");
+        if (built != null) for (String kv : built.trim().split("\\s+")) { int e = kv.indexOf('='); if (kv.startsWith("ro.ahl.build.") && e > 0) own.put(kv.substring(0, e), kv.substring(e + 1)); }
         java.util.Map<String, String> bp = new java.util.HashMap<>();
         try {
             for (String l : Files.readAllLines(Paths.get("/system/build.prop"))) {
@@ -57,7 +57,7 @@ public final class D {
             }
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
         // the product's first API level (PRODUCT_SHIPPING_API_LEVEL, Build.VERSION.DEVICE_INITIAL_SDK_INT): this release,
-        // the one the product ships with (the build's SDK, not an app's WEGC_SDK)
+        // the one the product ships with (the build's SDK, not an app's AHL_SDK)
         if (!bp.containsKey("ro.product.first_api_level") && bp.containsKey("ro.build.version.sdk")) set.invoke(null, "ro.product.first_api_level", bp.get("ro.build.version.sdk"));
         if (!bp.containsKey("ro.vendor.api_level")) set.invoke(null, "ro.vendor.api_level", String.valueOf(vendorApiLevel(bp)));
         for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
@@ -124,10 +124,10 @@ public final class D {
         for (String n : jni) try { Class.forName(n, false, D.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
         System.loadLibrary("android_runtime");
         System.loadLibrary("ahl_d_rt");
-        System.loadLibrary("wegc_app");
-        System.loadLibrary("wegc_strictjar");   // StrictJarFile: v1 (JAR) signatures of APKs (PackageParser.collectCertificates)
-        // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: WEGC_BIONIC)
-        if (System.getenv("WEGC_BIONIC") != null) System.loadLibrary("wvndk");
+        System.loadLibrary("ahl_app");
+        System.loadLibrary("ahl_strictjar");   // StrictJarFile: v1 (JAR) signatures of APKs (PackageParser.collectCertificates)
+        // NDK pieces of bionic code (WebView provider), before the provider's libraries are loaded (box.sh: AHL_BIONIC)
+        if (System.getenv("AHL_BIONIC") != null) System.loadLibrary("wvndk");
         for (String n : jni) {
             // in a zygote not FileObserver: its <clinit> starts the ObserverThread (a zygote forks single-threaded); its
             // processes initialise it on first use
@@ -141,11 +141,11 @@ public final class D {
     }
 
     /** The broker's socket inside every app/shell sandbox (broker/box.sh). */
-    static final String SOCK = "/run/wegc/broker.sock";
+    static final String SOCK = "/run/ahl/broker.sock";
 
     /** The shell client of the command that started the broker (apk-starter): until that one listens, or failed. */
     static void await() throws InterruptedException {
-        if (System.getenv("WEGC_WAIT") == null) return;
+        if (System.getenv("AHL_WAIT") == null) return;
         for (int i = 0; i < 6000 && !new java.io.File(SOCK).exists(); i++) {
             if (new java.io.File("/data/failed").exists()) System.exit(1);
             Thread.sleep(5);
@@ -197,32 +197,32 @@ public final class D {
     /** What every app process loads before it connects: in the app's zygote, before the fork, as ZygoteInit.preload. */
     static void appPreload() {
         // AudioSystem's natives, and what loads those of AudioTrack/AudioRecord, MediaPlayer and the codecs on first use (audio_sys.c)
-        try { System.loadLibrary("wegc_audiosys"); } catch (Throwable e) { log("app: no audio: " + e); }
+        try { System.loadLibrary("ahl_audiosys"); } catch (Throwable e) { log("app: no audio: " + e); }
         Camera1.install();   // android.hardware.Camera's natives
         // as ZygoteInit.warmUpJcaProviders: the AndroidKeyStore JCA provider (keystore2 = the broker's Keystore)
         android.security.keystore2.AndroidKeyStoreProvider.install();
     }
 
-    /** Sound, player and codec natives (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright), when an app first uses one (called by audio_sys.c). */
+    /** Sound, player and codec natives (libahl_audio, libahl_player, libahl_media, libahl_stagefright), when an app first uses one (called by audio_sys.c). */
     static void load(String lib) {
         long t = System.nanoTime();
         System.loadLibrary(lib);
-        if (lib.equals("wegc_stagefright")) Camera1.install();   // it has MediaProfiles' natives too: the camera's are ours (Profiles)
+        if (lib.equals("ahl_stagefright")) Camera1.install();   // it has MediaProfiles' natives too: the camera's are ours (Profiles)
         log("app: lib" + lib + " on first use (" + (System.nanoTime() - t) / 1000 + " us)");
     }
 
     private static boolean camera;
-    /** Camera stream (libwegc_camera), when an app first uses one. */
+    /** Camera stream (libahl_camera), when an app first uses one. */
     static synchronized void camera() {
         if (camera) return;
         camera = true;
-        try { System.loadLibrary("wegc_camera"); } catch (Throwable e) { log("app: no camera: " + e); }
+        try { System.loadLibrary("ahl_camera"); } catch (Throwable e) { log("app: no camera: " + e); }
     }
 
     /** A new app process (forked from the app's zygote after appPreload): broker as ServiceManager, then
      *  the unchanged ActivityThread.main (attachApplication ...). */
     static void app(String seq, long t0) throws Throwable {
-        if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (wegc.dex, box.sh)
+        if (System.getenv("WAYLAND_DISPLAY") != null) {   // window layer in this process (ahl.dex, box.sh)
             Class<?> ui = Class.forName("ahl.AppUi");
             ui.getMethod("setup").invoke(null);
             Local.uiLocal = ui.getMethod("local", String.class);
@@ -243,7 +243,7 @@ public final class D {
         ci.setAccessible(true); ci.invoke(null);
         // ... and the app's target SDK version (zygote arguments on Android)
         Class<?> vm = Class.forName("dalvik.system.VMRuntime");
-        vm.getMethod("setTargetSdkVersion", int.class).invoke(vm.getMethod("getRuntime").invoke(null), Integer.parseInt(System.getenv("WEGC_TARGET_SDK")));
+        vm.getMethod("setTargetSdkVersion", int.class).invoke(vm.getMethod("getRuntime").invoke(null), Integer.parseInt(System.getenv("AHL_TARGET_SDK")));
         Zygote.preload();
         log("app: ActivityThread.main seq " + seq + " after " + ms(t0) + " ms");
         Class.forName("android.app.ActivityThread").getMethod("main", String[].class).invoke(null, (Object) new String[] {"seq=" + seq});
@@ -259,7 +259,7 @@ public final class D {
             init(true);
             // AudioSystem's natives, as libandroid_runtime registers them in system_server too: AudioService's parcels
             // (AudioFormat, AudioMixerAttributes) and its calls into the audio policy need them
-            try { System.loadLibrary("wegc_audiosys"); } catch (Throwable e) { log("broker: no audio: " + e); }
+            try { System.loadLibrary("ahl_audiosys"); } catch (Throwable e) { log("broker: no audio: " + e); }
             Broker.run(a[1], a[2], t0);
             return;
         }
@@ -306,11 +306,11 @@ public final class D {
         for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(main, 0)) q.append(ri.activityInfo.packageName).append('/').append(ri.activityInfo.name).append(' ');
         log("am: queryIntentActivities(MAIN/LAUNCHER) -> " + q.toString().trim());
         android.content.Intent launch = pm.getLaunchIntentForPackage(pkg);
-        if (a.length > 3 && a[3].equals("headless")) launch.putExtra("org.wegc.headless", true); // test app: no views without a desktop
-        String url = System.getenv("WEGC_AM_URL");   // as `am start --es url ...` (WebView test app)
+        if (a.length > 3 && a[3].equals("headless")) launch.putExtra("io.github.jimbambuli.ahl.headless", true); // test app: no views without a desktop
+        String url = System.getenv("AHL_AM_URL");   // as `am start --es url ...` (WebView test app)
         if (url != null) launch.putExtra("url", url);
-        String steps = System.getenv("WEGC_AM_STEPS");   // test apps: which of their steps
-        if (steps != null) launch.putExtra("org.wegc.steps", steps);
+        String steps = System.getenv("AHL_AM_STEPS");   // test apps: which of their steps
+        if (steps != null) launch.putExtra("io.github.jimbambuli.ahl.steps", steps);
         android.content.pm.ResolveInfo ri = pm.resolveActivity(launch, 0);
         log("am: getLaunchIntentForPackage -> " + launch + ", resolveActivity -> " + (ri == null ? null : ri.activityInfo.name));
         for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.INTERNET", "android.permission.READ_CONTACTS"})

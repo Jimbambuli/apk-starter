@@ -41,7 +41,7 @@ import java.util.function.Consumer;
  * Wayland with the desktop as the only window manager. The framework is unchanged: WindowManagerGlobal.addView creates
  * a real ViewRootImpl, which talks to IWindowSession (this class answers it in-process), lays out with the frames and
  * configuration answered here, and draws with hwui into the Surface of its BLASTBufferQueue. Its SurfaceControl is a layer of
- * the composer in this process (vendor/weg-c/composer), which shows it, and the layers below it (SurfaceViews, the app's own
+ * the composer in this process (vendor/ahl/composer), which shows it, and the layers below it (SurfaceViews, the app's own
  * SurfaceControls), on the wl_surface this class gives the window (Gpu.nBind).
  *
  * Android window -> Wayland role (AOSP semantics, as ATL a30af9e20: activity dialogs stay in the app window):
@@ -56,7 +56,7 @@ import java.util.function.Consumer;
  * Scale: device pixels = logical (Wayland) pixels * fractional scale; density = 160 * scale (1 dp = 1 logical px).
  */
 final class WindowLayer {
-    static final int DEFAULT_W = Integer.getInteger("wegc.task.w", 480), DEFAULT_H = Integer.getInteger("wegc.task.h", 640);
+    static final int DEFAULT_W = Integer.getInteger("ahl.task.w", 480), DEFAULT_H = Integer.getInteger("ahl.task.h", 640);
     static final int TOPLEVEL = 1, POPUP = 2, LAYER = 3, VIRTUAL = 4;
     static final WindowLayout LAYOUT = new WindowLayout();
     static int nextId = 1;
@@ -92,7 +92,7 @@ final class WindowLayer {
         Task top() { return host != null ? host : this; }
         boolean through;          // in the host's toplevel: translucent or floating (theme or setTranslucent), the one below shows
         int topId() { Task t = top(); return t.root != null ? t.root.id : t.keptId; }   // the toplevel, 0: none yet
-        int lw = setting("wegc_task_w", DEFAULT_W), lh = setting("wegc_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
+        int lw = setting("ahl_task_w", DEFAULT_W), lh = setting("ahl_task_h", DEFAULT_H), scale120 = 120, decoMode, states;
         boolean configured;
         boolean held;             // a relaunch waits for the end of the desktop's resizing
         boolean stopped;          // minimized: its activities were paused and stopped (W1), until the desktop shows it again
@@ -371,7 +371,7 @@ final class WindowLayer {
                 Win.nSetTitle(w.id, w.title);
                 A3.log("WIN " + w.id + " is the relaunched activity's window again");
             } else {
-                Win.nDecorationMode(setting("wegc_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
+                Win.nDecorationMode(setting("ahl_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
                 Win.nToplevel(w.id, w.title, appId(w), 160, 120);   // returns after the first configure (onConfigure: size, decoration)
                 icon(w);
                 w.created = true;
@@ -458,7 +458,7 @@ final class WindowLayer {
             A3.log("WIN " + r.id + " gets a toplevel: the activity below is gone");
             r.role = TOPLEVEL;
             r.title = title(r);
-            Win.nDecorationMode(setting("wegc_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
+            Win.nDecorationMode(setting("ahl_bar", 0) == 1);   // A3: Back in our own header, also where the desktop would draw the frame
             Win.nToplevel(r.id, r.title, appId(r), 160, 120);
             icon(r);
             r.created = true;
@@ -522,10 +522,10 @@ final class WindowLayer {
         int res = 0;
         if (w.visible) {
             if (w.sc == null) {
-                w.sc = new SurfaceControl.Builder().setName(w.name()).setBLASTLayer().setHidden(false).setCallsite("wegc").build();
+                w.sc = new SurfaceControl.Builder().setName(w.name()).setBLASTLayer().setHidden(false).setCallsite("ahl").build();
                 res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED;
             }
-            if (outSc != null) outSc.copyFrom(w.sc, "wegc");
+            if (outSc != null) outSc.copyFrom(w.sc, "ahl");
             hookDraw(w);
             inputInfo(w.sc, w.input, c.asBinder(), attrs != null ? attrs : w.attrs, w.frame, title(w));
             place(w);
@@ -782,7 +782,7 @@ final class WindowLayer {
     /** IWindowSession.grantInputChannel: embedded views (SurfaceControlViewHost's WindowlessWindowManager). No events come to
      *  them yet: pointer input goes to the window they are in. */
     static final Map<IBinder, Input> granted = new HashMap<>();
-    /** What WMS tells InputFlinger of a window (here: WindowInfosListener, vendor/weg-c/composer). */
+    /** What WMS tells InputFlinger of a window (here: WindowInfosListener, vendor/ahl/composer). */
     static void inputInfo(SurfaceControl sc, Input in, IBinder client, LayoutParams attrs, Rect frame, String name) {
         android.view.InputWindowHandle h = new android.view.InputWindowHandle(null, 0);
         h.token = in != null ? in.server.getToken() : null;
@@ -961,8 +961,8 @@ final class WindowLayer {
         if (deco != t.decoMode || first) A3.log("WIN " + id + " decoration " + (deco == 2 ? "server_side" : deco == 1 ? "client_side (own header)" : "none (no xdg-decoration)"));
         t.decoMode = deco;
         if (first) phone(t, id, states);
-        if (first) t.ownCaption = !t.phone && deco != 2 && setting("wegc_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
-        if (first) t.ownNav = (t.phone || setting("wegc_bar", 0) == 3) && t.token != null && Apps.isActivity(t.token);   // A3 "+ navigation bar"
+        if (first) t.ownCaption = !t.phone && deco != 2 && setting("ahl_bar", 0) != 2 && t.token != null && Apps.isActivity(t.token);   // A3: "from the system": no header of ours
+        if (first) t.ownNav = (t.phone || setting("ahl_bar", 0) == 3) && t.token != null && Apps.isActivity(t.token);   // A3 "+ navigation bar"
         boolean resized = lw > 0 && lh > 0 && (lw != t.lw || lh != t.lh);
         // a floating activity window (dialog theme) smaller than its task makes the toplevel that size; the desktop then
         // configures the toplevel with it: that is the window's size, not a new task size (Android keeps the task)
@@ -1373,7 +1373,7 @@ final class WindowLayer {
         long t = tNs / 1000000;
         if (type == 0) ptrTarget = w;
         if (type == 3 && arg == BTN_MIDDLE && pastePrimary(w, wx, wy)) return;
-        if (setting("wegc_mouse_touch", 0) != 0 && touch(w, type, wx, wy, arg, t)) return;
+        if (setting("ahl_mouse_touch", 0) != 0 && touch(w, type, wx, wy, arg, t)) return;
         int bit = arg == BTN_LEFT ? MotionEvent.BUTTON_PRIMARY : arg == BTN_RIGHT ? MotionEvent.BUTTON_SECONDARY : arg == BTN_MIDDLE ? MotionEvent.BUTTON_TERTIARY : 0;
         // as CursorButtonAccumulator: side/back = BUTTON_BACK, extra/forward = BUTTON_FORWARD; InputReader synthesizes their keys
         // (synthesizeButtonKeys: KEYCODE_BACK/FORWARD down before the motion, up after it); they do not make the pointer "down"

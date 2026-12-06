@@ -558,7 +558,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         delete(new File(pm.reg, name));
         delete(new File("/data/app-lib/" + name));
         Signers.forget(name);
-        delete(new File(System.getenv("WEGC_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
+        delete(new File(System.getenv("AHL_RUN") + "/view/" + name));   // Flatpak: the package dirs it reads (box-flatpak.sh)
         Zygote.viewUpdate(name);
         if (!keep) deleteData(k);
         DesktopEntries.removed(name);
@@ -584,7 +584,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     }
 
     /** Where the package's data is (box.sh zygote), its shared storage directories (AOSP: Android/data, media, obb). */
-    static File data(String pkg) { return new File(System.getenv("WEGC_APPS"), pkg); }
+    static File data(String pkg) { return new File(System.getenv("AHL_APPS"), pkg); }
     static List<File> external(String pkg) {
         List<File> l = new ArrayList<>();
         for (String d : new String[] {"data", "media", "obb"}) l.add(new File("/storage/emulated/0/Android/" + d + "/" + pkg));
