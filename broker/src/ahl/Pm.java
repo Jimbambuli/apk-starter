@@ -284,11 +284,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
     }
-    /** The install-time grants of every package again (restorePermissionState of all packages), as permission definitions changed */
+    /** The install-time grants of every package again (restorePermissionState of all packages), as permission definitions
+     *  changed; a runtime permission that is still defined keeps its state (the user's decision), one whose definition
+     *  went is no longer held */
     void regrant() {
         for (Pkg o : byName.values()) {
             Set<String> g = new HashSet<>();
-            for (String r : o.p.requestedPermissions) if (grantedAtInstall(o, r, o.runtime)) g.add(r);
+            for (String r : o.p.requestedPermissions)
+                if (RuntimePermissions.isRuntime(permissionInfo(r, 0)) ? o.granted.contains(r) : grantedAtInstall(o, r, o.runtime)) g.add(r);
             o.granted.retainAll(g); o.granted.addAll(g);
         }
     }
