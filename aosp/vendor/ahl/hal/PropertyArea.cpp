@@ -4,7 +4,10 @@
 // properties come as NAME=VALUE lines on stdin (build.prop syntax: comments, blank lines and import lines skipped; a
 // later value of a name replaces an earlier one, as init's load order does).
 // Without SELinux there is one property context; property_service (setting properties at run time) is not part of it.
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <sys/system_properties.h>
 
 #include <cstdint>
@@ -27,10 +30,17 @@ int32_t fail(const std::string& what) {
 int main() {
     std::string trie, error;
     if (!android::properties::BuildTrie({}, kContext, "string", &trie, &error)) return fail("property info: " + error);
+    // anew each time: the area files are made exclusively (prop_area.cpp: O_EXCL)
+    if (DIR* d = opendir(PROP_DIRNAME)) {
+        while (const dirent* e = readdir(d)) if (e->d_name[0] != '.') unlinkat(dirfd(d), e->d_name, 0);
+        closedir(d);
+    }
     mkdir(PROP_DIRNAME, 0711);
     const std::string info = std::string(PROP_DIRNAME) + "/property_info";
     if (!android::base::WriteStringToFile(trie, info) || chmod(info.c_str(), 0444) != 0) return fail("cannot write " + info);
-    if (__system_property_area_init() != 0) return fail("cannot make the property area");
+    // its result is also -1 when only the SELinux labels of the files could not be set (system_property_api.cpp); without
+    // SELinux that is always so. Whether the area is there shows the first property added below.
+    __system_property_area_init();
 
     uint32_t added = 0;
     for (std::string line; std::getline(std::cin, line);) {
