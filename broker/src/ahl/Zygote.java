@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * Control socket (SOCK_SEQPACKET; the zygote's fd 6, connected by jni/spawn.c), the broker its only peer:
  *   broker -> zygote  "fork SEQ app|isolated ISOUID CODEPKG WAYLAND PRELOAD" + the process' log file, an isolated process' broker socket (SCM_RIGHTS)
- *                     "go" / "no": answer to "pid" (no: another app's process has that pid; the zygote forks again)
+ *                     "go" / "no": answer to "pid" (no: a process of this zygote that has not yet ended had that pid; the zygote forks again)
  *                     "kill PID", "quit"
  *   zygote -> broker  "pid SEQ PID": forked, waits for the answer
  *                     "exit PID CODE" (PID 0: the fork was refused)
@@ -424,11 +424,11 @@ final class Zygote {
         }
     }
 
-    /** The pid is the process' if no other process of the apps (nor the broker) has it. */
+    /** The pid (in the app's pid namespace) is the process' if no process of this zygote whose end is not yet handled has it. */
     static boolean claim(Z z, Am.Start s, int pid, long[] wl) {
         synchronized (BY_UID) {
-            if (pid == android.os.Process.myPid() || Am.ATTACHED.containsKey(pid) || BY_UID.values().stream().anyMatch(x -> x.children.containsKey(pid))) return false;
-            s.pid = pid; z.wl.put(pid, wl); z.children.put(pid, s);
+            if (z.children.containsKey(pid)) return false;
+            s.innerPid = pid; z.wl.put(pid, wl); z.children.put(pid, s);
             return true;
         }
     }
@@ -437,6 +437,6 @@ final class Zygote {
     static void kill(Am.Start s) {
         Z z = s.zygote;
         if (z == null) { s.killed = true; return; }
-        synchronized (z) { s.killed = true; if (s.pid > 0 && z.fd >= 0) nSend(z.fd, "kill " + s.pid, -1, -1); }
+        synchronized (z) { s.killed = true; if (s.innerPid > 0 && z.fd >= 0) nSend(z.fd, "kill " + s.innerPid, -1, -1); }
     }
 }

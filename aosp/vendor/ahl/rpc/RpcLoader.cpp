@@ -5,11 +5,13 @@
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
 //   boolean serve(String socketPath, IBinder root, int maxThreads, int uid)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
-//       caller identity (SO_PEERCRED pid mapped to the app's own pid namespace, uid): the socket is bound into one app
-//       sandbox only, whose user namespace uid the kernel reports as our own uid. Binders of one session handed to
-//       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
+//       caller identity (SO_PEERCRED pid as this process sees it, uid): the socket is bound into one app sandbox only,
+//       whose user namespace uid the kernel reports as our own uid. The pid is never the app's pid in its own pid
+//       namespace: every sandbox counts from 1 there, so that pid may be this process' own (ActivityManagerService
+//       grants MY_PID everything) or another app's. Binders of one session handed to another are forwarded
+//       (RpcSession::setForwardForeignBinders) with the original caller's uid. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
-//   int outerPid(int uid, int pid)   the pid as this process (the broker) sees it of the caller with that uid and pid (0: none)
+//   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
 // and, once connected (an app process), the thread priority request to the broker for setpriority() of libahluid.so
 // (jni/ahlprio.c): service "ahl.thread_priority" (ahl.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
@@ -97,7 +99,7 @@ jobject rpcConnect(JNIEnv* env, jclass, jstring path, jint peerUid, jint incomin
 }
 
 // The pid a process has in its own (innermost) pid namespace, from /proc/PID/status "NSpid:" (pid as seen here first):
-// apps run in their own pid namespace, and Binder.getCallingPid() must be the app's Process.myPid() (AttributionSource).
+// apps run in their own pid namespace and know themselves by that pid (Process.myPid()).
 pid_t innermostPid(pid_t pid) {
     char name[64];
     snprintf(name, sizeof name, "/proc/%d/status", pid);
@@ -117,13 +119,8 @@ pid_t innermostPid(pid_t pid) {
 
 std::mutex gServersMutex;
 std::map<std::string, sp<RpcServer>> gServers;   // by socket path
-std::map<std::pair<uid_t, pid_t>, pid_t> gOuter;   // (uid, pid in its namespace) -> pid here, of the newest session (gServersMutex)
 
-jint rpcOuterPid(JNIEnv*, jclass, jint uid, jint pid) {
-    std::lock_guard<std::mutex> l(gServersMutex);
-    auto it = gOuter.find({static_cast<uid_t>(uid), static_cast<pid_t>(pid)});
-    return it == gOuter.end() ? 0 : it->second;
-}
+jint rpcInnerPid(JNIEnv*, jclass, jint pid) { return innermostPid(static_cast<pid_t>(pid)); }
 
 jstring rpcRaise(JNIEnv* env, jclass, jint pid, jint tid, jint prio) {
     static const auto raise = reinterpret_cast<int32_t (*)(pid_t, pid_t, int32_t, char*, size_t)>(dlsym(RTLD_DEFAULT, "ahl_raise"));
@@ -151,12 +148,7 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
         pid_t pid = 0;
         uid_t peerUid = 0;
         if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
-        pid_t inner = innermostPid(pid);
-        {
-            std::lock_guard<std::mutex> l(gServersMutex);
-            gOuter[{static_cast<uid_t>(uid), inner}] = pid;
-        }
-        session->setCallerIdentity(inner, uid);
+        session->setCallerIdentity(pid, uid);
         return rootBinder;
     });
     std::lock_guard<std::mutex> l(gServersMutex);
@@ -181,7 +173,7 @@ const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
-        {"outerPid", "(II)I", (void*)rpcOuterPid},
+        {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
 } // namespace

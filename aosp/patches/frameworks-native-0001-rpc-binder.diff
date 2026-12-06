@@ -454,7 +454,7 @@ index 9574ea9..e11334d 100644
  }
  
 +namespace {
-+// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, pid
++// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, pid (0)
 +constexpr uint32_t kForwardedCallerMagic = 0x63676577; // "ahl"
 +std::atomic<bool> gForwardForeignBinders = false;
 +// set by a forwarder for the one transaction it sends (taken by RpcState::transactAddress)
@@ -528,7 +528,7 @@ index 9574ea9..e11334d 100644
 +        if (status_t st = d.appendFrom(&data, 0, data.dataSize()); st != OK) return st;
 +        IPCThreadState* ipc = IPCThreadState::self();
 +        const ForwardedCaller saved = tForwardedCaller;
-+        tForwardedCaller = {true, ipc->getCallingUid(), ipc->getCallingPid()};
++        tForwardedCaller = {true, ipc->getCallingUid(), 0}; // pid: not one of the receiver's pid namespace (0, as one-way)
 +        Parcel r;
 +        status_t st = mTarget->transact(code, d, &r, flags);
 +        tForwardedCaller = saved;

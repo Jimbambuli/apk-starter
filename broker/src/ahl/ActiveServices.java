@@ -124,7 +124,7 @@ final class ActiveServices {
                 i.service = r.name; i.uid = r.pkg.uid; i.process = r.proc; i.foreground = r.foreground; i.started = r.startRequested;
                 i.activeSince = r.activeSince; i.lastActivityTime = r.lastActivity;
                 for (Bind b : r.bindings.values()) i.clientCount += b.conns.size();
-                for (Am.Start s : Am.ATTACHED.values()) if (r.app != null && s.thread == r.app.asBinder()) i.pid = s.pid;
+                for (Am.Start s : Am.ATTACHED.values()) if (r.app != null && s.thread == r.app.asBinder()) i.pid = s.innerPid;   // as the app sees it
                 if (r.foreground) i.flags |= android.app.ActivityManager.RunningServiceInfo.FLAG_FOREGROUND;
                 if (r.startRequested) i.flags |= android.app.ActivityManager.RunningServiceInfo.FLAG_STARTED;
                 l.add(i);

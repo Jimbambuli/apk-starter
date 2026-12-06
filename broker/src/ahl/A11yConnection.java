@@ -156,43 +156,48 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
             public void sendAttachOverlayResult(int result, int id) throws RemoteException { to.sendAttachOverlayResult(result, id); }
         };
     }
+    /** The service's pid as the window's process sees it (AccessibilityInteractionController: the same process and thread
+     *  answer at once): in the app's own pid namespace if it is the same app (uid), else none (0) of that namespace. */
+    private static int interrogatingPid(Accessibility.Conn c) {
+        return c.uid == Binder.getCallingUid() ? Rpc.innerPid(Binder.getCallingPid()) : 0;
+    }
     /** The window of a query, when the service may see its content (canGetAccessibilityNodeInfoLocked). */
     private Accessibility.Conn target(int window) { return canRetrieveContent() && access() ? Accessibility.service().window(window) : null; }
     public String[] findAccessibilityNodeInfoByAccessibilityId(int window, long node, int id, IAccessibilityInteractionConnectionCallback cb,
             int flags, long tid, Bundle args) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return null;
-        c.remote.findAccessibilityNodeInfoByAccessibilityId(node, null, id, relay(cb), fetchFlags() | flags, Binder.getCallingPid(), tid, null, IDENTITY, args);
+        c.remote.findAccessibilityNodeInfoByAccessibilityId(node, null, id, relay(cb), fetchFlags() | flags, interrogatingPid(c), tid, null, IDENTITY, args);
         return new String[] { c.pkg };
     }
     public String[] findAccessibilityNodeInfosByText(int window, long node, String text, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return null;
-        c.remote.findAccessibilityNodeInfosByText(node, text, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        c.remote.findAccessibilityNodeInfosByText(node, text, null, id, relay(cb), fetchFlags(), interrogatingPid(c), tid, null, IDENTITY);
         return new String[] { c.pkg };
     }
     public String[] findAccessibilityNodeInfosByViewId(int window, long node, String view, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return null;
-        c.remote.findAccessibilityNodeInfosByViewId(node, view, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        c.remote.findAccessibilityNodeInfosByViewId(node, view, null, id, relay(cb), fetchFlags(), interrogatingPid(c), tid, null, IDENTITY);
         return new String[] { c.pkg };
     }
     public String[] findFocus(int window, long node, int type, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return null;
-        c.remote.findFocus(node, type, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        c.remote.findFocus(node, type, null, id, relay(cb), fetchFlags(), interrogatingPid(c), tid, null, IDENTITY);
         return new String[] { c.pkg };
     }
     public String[] focusSearch(int window, long node, int dir, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return null;
-        c.remote.focusSearch(node, dir, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        c.remote.focusSearch(node, dir, null, id, relay(cb), fetchFlags(), interrogatingPid(c), tid, null, IDENTITY);
         return new String[] { c.pkg };
     }
     public boolean performAccessibilityAction(int window, long node, int action, Bundle args, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
         Accessibility.Conn c = target(window);
         if (c == null) return false;
-        c.remote.performAccessibilityAction(node, action, args, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid);
+        c.remote.performAccessibilityAction(node, action, args, id, relay(cb), fetchFlags(), interrogatingPid(c), tid);
         return true;
     }
     public AccessibilityWindowInfo.WindowListSparseArray getWindows() {
