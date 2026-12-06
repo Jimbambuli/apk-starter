@@ -521,6 +521,8 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         inCall.update(c);
         if (managed(c)) managedChanged(c);
         if (s == Connection.STATE_DISCONNECTED && c.cb != null) try { c.cb.removeCallFromTransactionalServiceWrapper(c.id); } catch (RemoteException e) { }
+        // ServiceBinder.decrementAssociatedCallCount: the ConnectionService is unbound when its last call is gone
+        if (s == Connection.STATE_DISCONNECTED && c.cs != null && c.cs.mine().isEmpty()) c.cs.unbind();
     }
     private interface Ask { void to(ResultReceiver rr) throws RemoteException; }
     /** One CallControlCallback of a transactional call's app (TransactionalServiceWrapper): its result code, an error
