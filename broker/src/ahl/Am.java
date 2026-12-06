@@ -108,9 +108,9 @@ final class Am {
      *  (Services.Compat), and for every app text toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM), which
      *  need SystemUI, which the desktop does not have: apps show their toasts themselves (Toast.TN,
      *  ITransientNotification) in their own window, as before Android 11. */
-    static long[] disabledCompatChanges(int targetSdk) {
+    static long[] disabledCompatChanges(String pkg, int targetSdk) {
         return java.util.stream.LongStream.concat(java.util.stream.LongStream.of(147798919L),
-                java.util.Arrays.stream(Services.Compat.disabled(targetSdk))).distinct().sorted().toArray();
+                java.util.Arrays.stream(Services.Compat.disabled(pkg, targetSdk))).distinct().sorted().toArray();
     }
 
     /** As ActivityManagerService at start: ApplicationSharedMemory with the system features cache, read-only fd for apps. */
@@ -227,7 +227,7 @@ final class Am {
         c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
-        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (Services.UiMode.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
         android.os.LocaleList set = systemLocales;
@@ -527,7 +527,7 @@ final class Am {
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
                         0, false, false, false, false, cfg, com.android.server.wm.AhlPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
-                        Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
+                        Build.UNKNOWN, null, null, disabledCompatChanges(app.packageName, app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();
@@ -848,6 +848,12 @@ final class Am {
             return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
         }
         public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** AMS.addStartInfoTimestamp: an app's own timestamp for its start record (AppStartInfoTracker.addTimestampToStart),
+         *  for its own user only; none is kept */
+        public void addStartInfoTimestamp(int key, long timestampNs, int userId) {
+            if (userId == android.os.UserHandle.USER_ALL || userId == android.os.UserHandle.USER_CURRENT) throw new IllegalArgumentException("Unsupported userId");
+            Atm.ownUser(userId, "addStartInfoTimestamp");
+        }
         /** the first frame's times for the start record (AppStartInfoTracker.addTimestampToStart): none is kept */
         public void reportStartInfoViewTimestamps(long renderThreadDrawStartTimeNs, long framePresentedTimeNs) {}
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
@@ -1656,6 +1662,13 @@ final class Am {
     /** ActivityStarter for caller uid/pid (an app, or the creator of a PendingIntent): resolve, permission, launch. */
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1, null);
+    }
+    /** ActivityTaskManagerInternal.startActivitiesAsPackage: the intents as the package's uid, one after the other (the last on
+     *  top); the first that fails ends it */
+    static int startActivitiesAs(int uid, String pkg, String featureId, Intent[] intents, String[] resolvedTypes) {
+        int r = ActivityManager.START_SUCCESS;
+        for (int i = 0; i < intents.length && r >= 0; i++) r = startActivityAs(uid, -1, pkg, intents[i], resolvedTypes[i]);
+        return r;
     }
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source) {

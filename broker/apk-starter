@@ -16,6 +16,7 @@
 #          8 built for an old Android version, not confirmed
 #        apk-starter install [--allow-old-target] FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
+#        apk-starter shortcut PACKAGE ID   start a shortcut of the app (the entries of pinned shortcuts call this)
 #        (the broker ends by itself when nothing is left to do, ahl.Life)
 #        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
@@ -308,6 +309,7 @@ case $1 in
     if own_instance "$2"; then kill -9 -1; fi;;
   boot) AHL_BOOT=1 start_broker; started;;
   ""|start) TELL=1; export AHL_START=${2:-$STARTER}; start_broker; start_cmd start ${2:-$STARTER};;
+  shortcut) [ $# = 3 ] || wrong "shortcut PACKAGE ID"; start_broker; start_cmd shortcut "$2" "$3";;
   install) shift; [ "$1" != --allow-old-target ] || { ALLOW_OLD=1; shift; }; start_broker; install_files install "$@";;
   uninstall) start_broker; cmd uninstall "$2";;
   shell) start_broker; shift; cmd "$@";;

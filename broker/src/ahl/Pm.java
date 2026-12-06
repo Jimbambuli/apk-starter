@@ -806,9 +806,22 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return null;
     }
     /** android:enabled with the package's own setting (setComponentEnabledSetting), as PackageUserState.isEnabled. */
-    boolean enabled(PackageParser.Provider x) {
-        int st = enabledStates.getOrDefault(new ComponentName(x.info.packageName, x.className), PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
-        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && x.info.enabled);
+    boolean enabled(PackageParser.Provider x) { return enabled(x.info); }
+    /** PackageUserStateUtils.isEnabled: the app's setting (setApplicationEnabledSetting) first, then the component's, else
+     *  android:enabled of both */
+    boolean enabled(android.content.pm.ComponentInfo c) {
+        switch (appEnabledStates.getOrDefault(c.packageName, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)) {
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED: case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER:
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED: return false;
+            case PackageManager.COMPONENT_ENABLED_STATE_DEFAULT: if (!c.applicationInfo.enabled) return false; break;
+            default: break;
+        }
+        int st = enabledStates.getOrDefault(new ComponentName(c.packageName, c.name), PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && c.enabled);
+    }
+    /** PackageStateUtils.isMatch for queries: a disabled component only with MATCH_DISABLED_COMPONENTS */
+    boolean matches(ResolveInfo r, long flags) {
+        return (flags & PackageManager.MATCH_DISABLED_COMPONENTS) != 0 || enabled(r.getComponentInfo());
     }
     /** As ComponentResolver.queryProvider: the provider whose android:authorities list contains the authority. */
     public android.content.pm.ProviderInfo resolveContentProvider(String auth, long flags, int userId) {
@@ -1796,13 +1809,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
             for (C c : kind.apply(k)) {
                 if (cn != null) {
-                    if (c.className.equals(cn.getClassName())) out.add(info.apply(c, null));
+                    if (c.className.equals(cn.getClassName())) { ResolveInfo r = info.apply(c, null); if (matches(r, flags)) out.add(r); }
                     continue;
                 }
                 for (PackageParser.IntentInfo fi : c.intents) {
                     if (fi.match(intent.getAction(), type != null ? type : intent.getType(), intent.getScheme(), intent.getData(),
                             intent.getCategories(), "ahl") < 0) continue;
-                    out.add(info.apply(c, fi));
+                    ResolveInfo r = info.apply(c, fi);
+                    if (matches(r, flags)) out.add(r);
                     break;
                 }
             }
@@ -1820,7 +1834,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
             for (PackageParser.Activity a : k.p.activities) {
                 if (cn != null) {
-                    if (a.className.equals(cn.getClassName())) out.add(resolveInfo(a, null, flags, userId));
+                    if (a.className.equals(cn.getClassName())) { ResolveInfo r = resolveInfo(a, null, flags, userId); if (matches(r, flags)) out.add(r); }
                     continue;
                 }
                 for (PackageParser.ActivityIntentInfo f : a.intents) {
@@ -1829,7 +1843,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     if (m < 0) continue;
                     ResolveInfo ri = resolveInfo(a, f, flags, userId);
                     ri.match = m;
-                    out.add(ri);
+                    if (matches(ri, flags)) out.add(ri);
                     break;
                 }
             }

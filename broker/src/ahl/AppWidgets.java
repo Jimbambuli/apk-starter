@@ -11,6 +11,9 @@ import com.android.server.LocalServices;
  */
 final class AppWidgets {
     static IBinder start() {
+        // its pin requests (requestPinAppWidget) go through ShortcutService's ShortcutServiceInternal (ahl.Shortcuts), made
+        // first: on this thread, not inside the start on the services' thread
+        Broker.service("shortcut");
         return SystemServices.start(() -> {
             local();
             return new com.android.server.appwidget.AppWidgetService(SystemServices.onMain(Broker.context));
@@ -60,12 +63,6 @@ final class AppWidgets {
 
     private static void local() {
         if (LocalServices.getService(android.app.AppOpsManagerInternal.class) == null) LocalServices.addService(android.app.AppOpsManagerInternal.class, new AppOps());
-        if (LocalServices.getService(android.app.usage.UsageStatsManagerInternal.class) == null)
-            LocalServices.addService(android.app.usage.UsageStatsManagerInternal.class, new UsageEvents());
-        if (LocalServices.getService(android.content.pm.ShortcutServiceInternal.class) == null)
-            LocalServices.addService(android.content.pm.ShortcutServiceInternal.class, new Pins());
-        if (LocalServices.getService(com.android.server.uri.UriGrantsManagerInternal.class) == null)
-            LocalServices.addService(com.android.server.uri.UriGrantsManagerInternal.class, new Uris());
     }
 
     /** AppOpsService.updateAppWidgetVisibility makes a provider's uid count as visible (foreground ops); every running
@@ -78,83 +75,7 @@ final class AppWidgets {
     static final class UsageEvents extends android.app.usage.UsageStatsManagerInternal {
         @Override public void reportUserInteractionEvent(String pkg, int userId, android.os.PersistableBundle extras) { }
         @Override public android.app.usage.UsageEvents queryEventsForUser(int userId, long begin, long end, int flags) { return null; }
-    }
-
-    /**
-     * ShortcutService's pin requests of app widgets (ShortcutRequestPinProcessor): the default launcher's activity for
-     * LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET gets the request (LauncherApps.PinItemRequest); when the launcher accepts it
-     * (only the launcher's uid may), the configuration of the widget id in the options is complete and the app's result
-     * intent is sent with the options as extras. Pinned shortcuts (REQUEST_TYPE_SHORTCUT) are not built: Services.Shortcuts.
-     */
-    static final class Pins extends android.content.pm.ShortcutServiceInternal {
-        @Override public boolean isRequestPinItemSupported(int user, int type) {
-            return type == android.content.pm.LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET && confirmActivity(type) != null;
-        }
-        @Override public boolean requestPinAppWidget(String pkg, android.appwidget.AppWidgetProviderInfo info, android.os.Bundle extras,
-                android.content.IntentSender result, int userId) {
-            int type = android.content.pm.LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET;
-            android.content.ComponentName c = confirmActivity(type);
-            if (c == null) { D.log("broker: launcher doesn't support requestPinAppWidget"); return false; }
-            Pm.Pkg launcher = Broker.pm.byName.get(c.getPackageName());
-            if (launcher == null) return false;
-            android.content.pm.LauncherApps.PinItemRequest r = new android.content.pm.LauncherApps.PinItemRequest(
-                    new Request(launcher.uid, result, info, extras), type);
-            android.content.Intent i = new android.content.Intent(android.content.pm.LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET).setComponent(c)
-                    .putExtra(android.content.pm.LauncherApps.EXTRA_PIN_ITEM_REQUEST, r)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            long t = android.os.Binder.clearCallingIdentity();
-            try { return Am.startActivityAs(android.os.Process.SYSTEM_UID, -1, "android", i, null) >= 0; }
-            catch (RuntimeException e) { D.log("broker: unable to start " + c + ": " + e); return false; }
-            finally { android.os.Binder.restoreCallingIdentity(t); }
-        }
-        /** getRequestPinConfirmationActivity: the default launcher's activity for the request type */
-        static android.content.ComponentName confirmActivity(int type) {
-            String launcher = ((Roles) Broker.service("role")).first(Roles.HOME);
-            if (launcher == null) return null;
-            String action = type == android.content.pm.LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT
-                    ? android.content.pm.LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT : android.content.pm.LauncherApps.ACTION_CONFIRM_PIN_APPWIDGET;
-            long t = android.os.Binder.clearCallingIdentity();
-            try {
-                java.util.List<android.content.pm.ResolveInfo> l = Broker.context.getPackageManager().queryIntentActivities(
-                        new android.content.Intent(action).setPackage(launcher), android.content.pm.PackageManager.MATCH_DIRECT_BOOT_AWARE
-                                | android.content.pm.PackageManager.MATCH_DIRECT_BOOT_UNAWARE);
-                return l.isEmpty() ? null : l.get(0).activityInfo.getComponentName();
-            } finally { android.os.Binder.restoreCallingIdentity(t); }
-        }
-    }
-
-    /** PinAppWidgetRequestInner: the launcher's side of one request. */
-    static final class Request extends android.content.pm.IPinItemRequest.Stub {
-        private final int launcherUid; private final android.content.IntentSender result;
-        private final android.appwidget.AppWidgetProviderInfo info; private final android.os.Bundle extras;
-        private boolean accepted;
-        Request(int launcherUid, android.content.IntentSender result, android.appwidget.AppWidgetProviderInfo info, android.os.Bundle extras) {
-            this.launcherUid = launcherUid; this.result = result; this.info = info; this.extras = extras;
-        }
-        @Override public android.content.pm.ShortcutInfo getShortcutInfo() { return null; }
-        @Override public android.appwidget.AppWidgetProviderInfo getAppWidgetProviderInfo() { return info; }
-        @Override public android.os.Bundle getExtras() { return extras; }
-        @Override public synchronized boolean isValid() { return android.os.Binder.getCallingUid() == launcherUid && !accepted; }
-        @Override public boolean accept(android.os.Bundle options) {
-            if (android.os.Binder.getCallingUid() != launcherUid) throw new SecurityException("Calling uid mismatch");
-            android.content.Intent x = null;
-            if (options != null) {
-                try { options.size(); x = new android.content.Intent().putExtras(options); }
-                catch (RuntimeException e) { throw new IllegalArgumentException("options cannot be unparceled", e); }
-            }
-            synchronized (this) {
-                if (accepted) throw new IllegalStateException("accept() called already");
-                accepted = true;
-            }
-            long t = android.os.Binder.clearCallingIdentity();
-            try {
-                if (options != null) android.appwidget.AppWidgetManager.getInstance(Broker.context).setConfigActivityComplete(
-                        options.getInt(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID));
-                if (result != null) result.sendIntent(Broker.context, 0, x, null, null);   // injectSendIntentSender
-            } catch (android.content.IntentSender.SendIntentException e) { D.log("broker: pin result: " + e); }
-            finally { android.os.Binder.restoreCallingIdentity(t); }
-            return true;
-        }
+        @Override public void reportShortcutUsage(String pkg, String shortcutId, int userId) { }
     }
 
     /** UriGrantsManagerService.checkUriPermission (Am.Caller.access): the provider's own rules or a grant, for the caller's user only */
@@ -164,5 +85,10 @@ final class AppWidgets {
             if (u.sourceUserId != android.os.UserHandle.getUserId(uid)) return false;
             return Am.Caller.access(u.uri, uid, mode);
         }
+        @Override public int checkGrantUriPermission(int callingUid, String targetPkg, android.net.Uri uri, int modeFlags, int userId) {
+            return UriGrants.checkGrant(callingUid, targetPkg, uri, modeFlags);
+        }
+        @Override public IBinder newUriPermissionOwner(String name) { return UriGrants.newOwner(name); }
+        @Override public void revokeUriPermissionFromOwner(IBinder token, android.net.Uri uri, int mode, int userId) { UriGrants.revokeOwner(token, uri, mode); }
     }
 }

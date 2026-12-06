@@ -9,4 +9,5 @@ public abstract class PackageManagerInternal {
     public abstract java.util.List<ApplicationInfo> getInstalledApplications(long flags, int userId, int callingUid);
     public abstract boolean isInstantApp(String packageName, int userId);
     public abstract int checkUidSignaturesForAllUsers(int uid1, int uid2);
+    public abstract android.content.ComponentName getHomeActivitiesAsUser(java.util.List<ResolveInfo> allHomeCandidates, int userId);
 }

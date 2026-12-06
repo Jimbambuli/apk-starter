@@ -548,6 +548,7 @@ final class Broker {
         public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
         public java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int user) { return pm.getInstalledApplications(flags, user).getList(); }
         public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
+        public android.content.ComponentName getHomeActivities(java.util.List<android.content.pm.ResolveInfo> out) { return pm.getHomeActivities(out); }
     };
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
@@ -620,7 +621,7 @@ final class Broker {
         SERVICES.put("uri_grants", new UriGrants());
         LAZY.put("overlay", Services.Overlays::new);
         SERVICES.put("appops", appOps = new AppOps());
-        LAZY.put("shortcut", Services.Shortcuts::new);
+        LAZY.put("shortcut", Shortcuts::start);         // AOSP's ShortcutService
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
         for (String a : TimeEvents.ACTIONS) EVENTS.put(a, new Event("alarm", null, a.equals(android.content.Intent.ACTION_TIME_TICK) ? 0   // registered only

@@ -7,6 +7,7 @@ import android.content.pm.ParceledListSlice;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
 import android.os.Binder;
+import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 
@@ -26,6 +27,7 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
     static final int RW = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     static final class Grant {
         int uid; String pkg; Uri uri; boolean prefix; int modes, persistable, persisted; long time;
+        IBinder owner;   // UriPermissionOwner of the grant (newUriPermissionOwner), null: from an intent
         boolean covers(Uri u) {
             if (uri.equals(u)) return true;
             if (!prefix || !java.util.Objects.equals(uri.getAuthority(), u.getAuthority())) return false;
@@ -102,23 +104,76 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
         if (intent.getData() != null) uris.add(intent.getData());
         android.content.ClipData c = intent.getClipData();
         if (c != null) for (int i = 0; i < c.getItemCount(); i++) if (c.getItemAt(i).getUri() != null) uris.add(c.getItemAt(i).getUri());
-        for (Uri u : uris) {
-            if (!"content".equals(u.getScheme())) continue;
-            ProviderInfo pi = Am.pm.resolveContentProvider(u.getAuthority(), PackageManager.GET_URI_PERMISSION_PATTERNS, 0);
-            if (pi == null) { D.log("broker: uri grant " + u + ": no provider"); continue; }
-            if (pi.applicationInfo.uid == toUid) continue;   // the owner has access anyway
-            boolean allowed = pi.grantUriPermissions;
-            if (!allowed && pi.uriPermissionPatterns != null)
-                for (android.os.PatternMatcher p : pi.uriPermissionPatterns) if (p.match(u.getPath())) { allowed = true; break; }
-            if (!allowed) { D.log("broker: uri grant " + u + " refused: provider " + pi.name + " does not allow grants"); continue; }
-            if (!hasAccess(pi, u, fromUid, mode)) { D.log("broker: uri grant " + u + " refused: uid " + fromUid + " has no access"); continue; }
-            synchronized (GRANTS) {
-                Grant g = find(toUid, u, (intent.getFlags() & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION) != 0);
-                if (g == null) { g = new Grant(); g.uid = toUid; g.pkg = toPkg; g.uri = u; g.prefix = (intent.getFlags() & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION) != 0; GRANTS.add(g); }
-                g.modes |= mode;
-                if ((intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) g.persistable |= mode;
+        for (Uri u : uris) if ("content".equals(u.getScheme())) grant(fromUid, u, intent.getFlags(), toUid, toPkg, null);
+    }
+
+    /** One content Uri from fromUid to the target (checkGrantUriPermissionUnlocked + grantUriPermissionUnchecked), with the
+     *  owner of the grant (null: none); false if refused. */
+    static boolean grant(int fromUid, Uri u, int flags, int toUid, String toPkg, IBinder owner) {
+        int mode = flags & RW;
+        ProviderInfo pi = Am.pm.resolveContentProvider(u.getAuthority(), PackageManager.GET_URI_PERMISSION_PATTERNS, 0);
+        if (pi == null) { D.log("broker: uri grant " + u + ": no provider"); return false; }
+        if (pi.applicationInfo.uid == toUid) return true;   // the owner has access anyway
+        if (!allowsGrants(pi, u)) { D.log("broker: uri grant " + u + " refused: provider " + pi.name + " does not allow grants"); return false; }
+        if (!hasAccess(pi, u, fromUid, mode)) { D.log("broker: uri grant " + u + " refused: uid " + fromUid + " has no access"); return false; }
+        synchronized (GRANTS) {
+            boolean prefix = (flags & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION) != 0;
+            Grant g = find(toUid, u, prefix, owner);
+            if (g == null) { g = new Grant(); g.uid = toUid; g.pkg = toPkg; g.uri = u; g.prefix = prefix; g.owner = owner; GRANTS.add(g); }
+            g.modes |= mode;
+            if ((flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) g.persistable |= mode;
+        }
+        D.log("broker: uri grant " + u + " mode " + mode + " from uid " + fromUid + " to " + toPkg + " (uid " + toUid + ")");
+        return true;
+    }
+    /** grantUriPermissions of the provider, or one of its grant-uri-permission patterns matches */
+    static boolean allowsGrants(ProviderInfo pi, Uri u) {
+        if (pi.grantUriPermissions) return true;
+        if (pi.uriPermissionPatterns != null) for (android.os.PatternMatcher p : pi.uriPermissionPatterns) if (p.match(u.getPath())) return true;
+        return false;
+    }
+
+    /** UriGrantsManagerInternal.checkGrantUriPermission: the uid of targetPkg if it needs a grant that callingUid may give,
+     *  -1 if it needs none (a non-content Uri, or it has access itself); SecurityException if callingUid may not grant it. */
+    static int checkGrant(int callingUid, String targetPkg, Uri u, int mode) {
+        if (!"content".equals(u.getScheme())) return -1;
+        Pm.Pkg k = targetPkg == null ? null : Am.pm.byName.get(targetPkg);
+        int target = k == null ? -1 : k.uid;
+        ProviderInfo pi = Am.pm.resolveContentProvider(u.getAuthority(), PackageManager.GET_URI_PERMISSION_PATTERNS, 0);
+        if (pi == null) return -1;   // as there: no provider, nothing to grant
+        if (target >= 0 && (holds(pi, u, target, mode) || check(u, target, mode) == PackageManager.PERMISSION_GRANTED)) return -1;
+        if (!allowsGrants(pi, u) && pi.applicationInfo.uid != callingUid)
+            throw new SecurityException("Provider " + pi.packageName + "/" + pi.name + " does not allow granting of Uri permissions (uri " + u.toSafeString() + ")");
+        if (!hasAccess(pi, u, callingUid, mode))
+            throw new SecurityException("UID " + callingUid + " does not have permission to " + u.toSafeString());
+        return target;
+    }
+
+    /** The owners newUriPermissionOwner made (UriPermissionOwner's external tokens). */
+    static final java.util.Set<IBinder> OWNERS = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    static IBinder newOwner(String name) {
+        IBinder t = new Binder(name);
+        synchronized (OWNERS) { OWNERS.add(t); }
+        return t;
+    }
+    /** IUriGrantsManager.grantUriPermissionFromOwner (system only): a grant held by owner, ended with its revocation. */
+    public void grantUriPermissionFromOwner(IBinder owner, int fromUid, String targetPkg, Uri uri, int mode, int sourceUserId, int targetUserId) {
+        if (android.os.UserHandle.getAppId(Binder.getCallingUid()) != android.os.Process.SYSTEM_UID) throw new SecurityException("system only");
+        synchronized (OWNERS) { if (!OWNERS.contains(owner)) throw new IllegalArgumentException("Unknown owner: " + owner); }
+        Pm.Pkg k = Am.pm.byName.get(targetPkg);
+        if (k == null || !"content".equals(uri.getScheme())) return;
+        grant(fromUid, uri, mode, k.uid, targetPkg, owner);
+    }
+    /** UriGrantsManagerInternal.revokeUriPermissionFromOwner: the owner's grants of uri (null: all of them), for every target. */
+    static void revokeOwner(IBinder owner, Uri uri, int mode) {
+        int m = mode & RW;
+        synchronized (GRANTS) {
+            for (java.util.Iterator<Grant> i = GRANTS.iterator(); i.hasNext(); ) {
+                Grant g = i.next();
+                if (g.owner != owner || uri != null && !g.uri.equals(uri)) continue;
+                g.modes &= ~m;
+                if (g.modes == 0) i.remove();
             }
-            D.log("broker: uri grant " + u + " mode " + mode + " from uid " + fromUid + " to " + toPkg + " (uid " + toUid + ")");
         }
     }
 
@@ -150,8 +205,8 @@ final class UriGrants extends android.app.IUriGrantsManager.Stub {
     static void end(int uid, Uri u) {
         synchronized (GRANTS) { GRANTS.removeIf(g -> g.uid == uid && g.uri.equals(u) && g.persistable == 0); }
     }
-    static Grant find(int uid, Uri u, boolean prefix) {
-        for (Grant g : GRANTS) if (g.uid == uid && g.uri.equals(u) && g.prefix == prefix) return g;
+    static Grant find(int uid, Uri u, boolean prefix, IBinder owner) {
+        for (Grant g : GRANTS) if (g.uid == uid && g.uri.equals(u) && g.prefix == prefix && g.owner == owner) return g;
         return null;
     }
 

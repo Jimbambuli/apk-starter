@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
  *   remove-all [-k]   every app the user installed
  *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
  *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
+ *   shortcut PACKAGE ID   starts a shortcut of the app (the desktop entry of one the starter pinned)
  *   grant|revoke PACKAGE PERMISSION | grant|revoke --all-permissions PACKAGE
  *   setup aurora|microg   the starter app, to set it up
  *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
@@ -220,6 +221,12 @@ final class Shell {
             case "start": {
                 int d = java.util.Arrays.asList(a).indexOf("--");
                 return start(pm, a[1], d != 2 && a.length > 2 ? a[2] : null, d > 0 ? java.util.Arrays.copyOfRange(a, d + 1, a.length) : new String[0]);
+            }
+            case "shortcut": {   // a desktop entry of a pinned shortcut (ahl.Shortcuts): started as LauncherApps.startShortcut does
+                if (a.length != 3) { log("usage: shortcut PACKAGE ID"); return 2; }
+                android.content.pm.ILauncherApps l = android.content.pm.ILauncherApps.Stub.asInterface(D.brokerSm.checkService("launcherapps"));
+                if (l.startShortcut("com.android.shell", a[1], null, a[2], null, null, 0)) return 0;
+                log("Error: shortcut " + a[2] + " of " + a[1] + " not started"); return 1;
             }
             case "instrument": return Instrument.shell(a);
             case "shutdown":

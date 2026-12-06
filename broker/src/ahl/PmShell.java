@@ -99,7 +99,8 @@ final class PmShell extends ShellCmd {
             android.content.pm.IPackageInstallerSession s = in.openSession(id);
             if (paths.isEmpty()) write(s, "base.apk", new java.io.FileInputStream(getInFileDescriptor()), size);
             else for (int i = 0; i < paths.size(); i++) {
-                java.io.File f = new java.io.File(paths.get(i));
+                // ShellCommand.openFileForSystem: a relative path is the shell's, whose working directory is / (adb shell, UiAutomation)
+                java.io.File f = new java.io.File("/", paths.get(i));
                 if (!f.isFile()) { getErrPrintWriter().println("Error: Can't open file: " + paths.get(i)); pw.println("Failure [INSTALL_FAILED_INVALID_APK: Can't open file]"); return 1; }
                 try (java.io.FileInputStream fi = new java.io.FileInputStream(f)) { write(s, i == 0 ? "base.apk" : "split" + i + ".apk", fi, f.length()); }
             }
