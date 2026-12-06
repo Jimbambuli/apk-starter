@@ -44,7 +44,7 @@ ip addr add 10.66.0.2/32 dev tun0; ip link set tun0 up
 ip route add default dev tun0 table 51820; ip rule add not fwmark 0xca6c table 51820 priority 100
 { ip -br addr; ip route; ip rule; ip route show table 51820; } > $O/net.txt
 bash $B/box.sh broker 2> $O/broker.log & BP=$!
-for i in $(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
+for i in $(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
 bash $B/box.sh am $P 1 headless 2> $O/am.log
 for i in $(seq 300); do grep -q 'SYS done' ${AHL_RUN%/*}/log/$P.log 2>/dev/null && break; sleep 0.1; done
 kill $BP 2>/dev/null; wait $BP 2>/dev/null
