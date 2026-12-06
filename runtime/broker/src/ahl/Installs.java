@@ -95,7 +95,9 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     }
 
     final class Session extends IPackageInstallerSession.Stub {
-        final int id; final PackageInstaller.SessionParams params; final int installerUid; final String installer;
+        final int id; final PackageInstaller.SessionParams params; int installerUid; String installer;   // transfer() changes the owner
+        int parent = PackageInstaller.SessionInfo.INVALID_ID; final List<Integer> children = new ArrayList<>();   // multi-package sessions
+        volatile boolean stagedReady;   // a staged session, verified, installed at the next start of the broker
         final File dir; final long created = System.currentTimeMillis();
         final List<FileBridge> bridges = new ArrayList<>();
         volatile boolean sealed, committed, destroyed, permissionsAccepted;
@@ -154,13 +156,126 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         public void close() { caller(); }
         public void seal() { caller(); sealed = true; }
         public java.util.List<String> fetchPackageNames() { return pkgName == null ? List.of() : List.of(pkgName); }
-        public boolean isMultiPackage() { return false; }
-        public int[] getChildSessionIds() { return new int[0]; }
-        public int getParentSessionId() { return PackageInstaller.SessionInfo.INVALID_ID; }
-        public boolean isStaged() { return false; }
+        public boolean isMultiPackage() { return params.isMultiPackage; }
+        public synchronized int[] getChildSessionIds() { return children.stream().mapToInt(Integer::intValue).toArray(); }
+        public int getParentSessionId() { return parent; }
+        public boolean isStaged() { return params.isStaged; }
+        public boolean isApplicationEnabledSettingPersistent() { return params.applicationEnabledSettingPersistent; }
+        public boolean isRequestUpdateOwnership() { return (params.installFlags & PackageManager.INSTALL_REQUEST_UPDATE_OWNERSHIP) != 0; }
+        /** PackageInstallerSession.addChildSessionId: a multi-package session takes single sessions of the same owner and
+         *  the same staging, each in one parent only */
+        public void addChildSessionId(int childId) {
+            if (!params.isMultiPackage) throw new IllegalStateException("Single-session " + id + " can't have child.");
+            Session c = sessions.get(childId);
+            if (c == null) throw new IllegalStateException("Unable to add child session " + childId + " as it does not exist.");
+            if (c.params.isMultiPackage) throw new IllegalStateException("Multi-session " + childId + " can't be a child.");
+            if (params.isStaged != c.params.isStaged) throw new IllegalStateException("Multipackage Inconsistency: session " + childId + " and session " + id + " have inconsistent staged settings");
+            caller(); c.caller();
+            synchronized (this) {
+                open();
+                if (children.contains(childId)) return;
+                if (c.parent != PackageInstaller.SessionInfo.INVALID_ID && c.parent != id)
+                    throw new IllegalStateException("Session " + childId + " is already a child of session " + c.parent);
+                c.parent = id; children.add(childId);
+            }
+        }
+        public void removeChildSessionId(int childId) {
+            caller();
+            synchronized (this) {
+                open();
+                if (!children.remove((Integer) childId)) return;
+                Session c = sessions.get(childId);
+                if (c != null) c.parent = PackageInstaller.SessionInfo.INVALID_ID;
+            }
+        }
+        /** removeSplit: a marker in the session, the split is left out when the existing package's files are inherited */
+        public void removeSplit(String split) {
+            if (android.text.TextUtils.isEmpty(params.appPackageName)) throw new IllegalStateException("Must specify package name to remove a split");
+            caller();
+            synchronized (this) {
+                if (committed || destroyed) throw new SecurityException("Session " + id + " is " + (destroyed ? "destroyed" : "committed"));
+                if (!android.os.FileUtils.isValidExtFilename(split)) throw new IllegalArgumentException("Invalid name: " + split);
+                dir.mkdirs();
+                try { new File(dir, split + REMOVED).createNewFile(); } catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+            }
+        }
+        /** setChecksums: the installer's checksums of a written file (ApkChecksums.writeChecksums), beside it in the session */
+        public void setChecksums(String name, android.content.pm.Checksum[] checksums, byte[] signature) {
+            if (checksums.length == 0) return;
+            if (android.text.TextUtils.isEmpty(installer)) throw new IllegalStateException("Installer package is empty.");
+            caller();
+            synchronized (this) {
+                open();
+                if (!new File(dir, name).exists()) throw new IllegalStateException("Can't set checksums for nonexistent file: " + name);
+                try (java.io.OutputStream o = new java.io.FileOutputStream(new File(dir, name + DIGESTS))) {
+                    com.android.server.pm.ApkChecksums.writeChecksums(o, checksums);
+                    if (signature != null && signature.length > 0) Files.write(new File(dir, name + DIGESTS + ".signature").toPath(), signature);
+                } catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+            }
+        }
+        /** transfer: the session goes to another installer holding INSTALL_PACKAGES (sealed, as AOSP) */
+        public void transfer(String to) {
+            com.android.internal.util.Preconditions.checkArgument(!android.text.TextUtils.isEmpty(to));
+            Pm.Pkg k = pm.byName.get(to);
+            if (k == null || k.p == null) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException(to));
+            if (!k.granted.contains(android.Manifest.permission.INSTALL_PACKAGES))
+                throw new SecurityException("Destination package " + to + " does not have the " + android.Manifest.permission.INSTALL_PACKAGES + " permission");
+            caller();
+            synchronized (this) {
+                if (committed || destroyed) throw new SecurityException("Session " + id + " is " + (destroyed ? "destroyed" : "committed"));
+                for (FileBridge b : bridges) if (!b.isClosed()) throw new SecurityException("Files still open");
+                sealed = true; installer = to; installerUid = k.uid;
+            }
+        }
+        /** openRead: a file written to the session so far */
+        public ParcelFileDescriptor openRead(String name) {
+            caller();
+            if (!android.os.FileUtils.isValidExtFilename(name)) throw new IllegalArgumentException("Invalid name: " + name);
+            synchronized (this) {
+                if (committed || destroyed) throw new SecurityException("Session " + id + " is " + (destroyed ? "destroyed" : "committed"));
+                try { return ParcelFileDescriptor.open(new File(dir, name), ParcelFileDescriptor.MODE_READ_ONLY); }
+                catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+            }
+        }
+        /** The app metadata (PackageInstaller.Session.setAppMetadata): a file of the session (APP_METADATA_FILE_NAME) */
+        static final String APP_METADATA = "app.metadata";
+        /** a split removed by removeSplit (REMOVE_MARKER_EXTENSION), the installer's checksums of a file (ApkChecksums) */
+        static final String REMOVED = ".removed", DIGESTS = ".digests";
+        /** the session's files that are not APKs */
+        boolean extra(String name) { return name.equals(APP_METADATA) || name.endsWith(REMOVED) || name.contains(DIGESTS); }
+        public ParcelFileDescriptor openWriteAppMetadata() { return openWrite(APP_METADATA, 0, -1); }
+        public ParcelFileDescriptor getAppMetadataFd() {
+            caller();
+            File f = new File(dir, APP_METADATA);
+            if (committed || destroyed || !f.exists()) return null;
+            try { return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY); } catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+        }
+        public void removeAppMetadata() { new File(dir, APP_METADATA).delete(); }
+        /** requestChecksums of a file written to the session: ApkChecksums as for an installed package */
+        public void requestChecksums(String name, int optional, int required, List trusted, android.content.pm.IOnChecksumsReadyListener l) {
+            caller();
+            File f = new File(dir, name);
+            if (!f.exists()) throw new android.os.ParcelableException(new java.io.FileNotFoundException(f.getPath()));
+            android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo(); ai.sourceDir = f.getPath();
+            android.content.Context c;
+            try { c = D.systemContext(); } catch (Throwable e) { throw new IllegalStateException(e); }
+            com.android.server.pm.AhlChecksums.request(c, ai, null, false, optional, required, trusted, l);
+        }
+        /** requestUserPreapproval: pre-approval needs the installer app's support (isPreapprovalRequestAvailable); not here */
+        public void requestUserPreapproval(PackageInstaller.PreapprovalDetails details, IntentSender receiver) {
+            caller();
+            java.util.Objects.requireNonNull(details); java.util.Objects.requireNonNull(receiver);
+            send(receiver, new Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, id).putExtra(PackageInstaller.EXTRA_PRE_APPROVAL, true)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.installStatusToPublicStatus(PackageManager.INSTALL_FAILED_PRE_APPROVAL_NOT_AVAILABLE))
+                    .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "Request user pre-approval is currently not available.")
+                    .putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, PackageManager.INSTALL_FAILED_PRE_APPROVAL_NOT_AVAILABLE));
+        }
         public int getInstallFlags() { return params.installFlags; }
         public void abandon() {
             caller();
+            List<Session> cs = new ArrayList<>();
+            synchronized (this) { for (int c : children) { Session x = sessions.get(c); if (x != null) cs.add(x); } }
+            for (Session c : cs) c.destroy();   // abandoning a multi-package session abandons its children
             destroy();
             if (committed) result(PackageManager.INSTALL_FAILED_ABORTED, "Session was abandoned", null);
         }
@@ -174,13 +289,24 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         /** commit: sealed; every write stream closed; then the install (or the user's confirmation first). */
         public void commit(IntentSender statusReceiver, boolean forTransfer) {
             caller();
+            if (parent != PackageInstaller.SessionInfo.INVALID_ID)
+                throw new IllegalStateException("Session " + id + " is a child of multi-package session " + parent + " and may not be committed directly.");
+            List<Session> cs = new ArrayList<>();
+            synchronized (this) {
+                for (int c : children) { Session x = sessions.get(c); if (x == null) throw new IllegalStateException("Child session " + c + " does not exist"); cs.add(x); }
+            }
+            for (Session c : cs) synchronized (c) {   // the parent commits its children (sealed with it)
+                for (FileBridge b : c.bridges) if (!b.isClosed()) throw new SecurityException("Files still open");
+                c.sealed = c.committed = true;
+            }
             synchronized (this) {
                 if (committed) throw new IllegalStateException("Session " + id + " already committed");
                 for (FileBridge b : bridges) if (!b.isClosed()) throw new SecurityException("Files still open");
                 sealed = committed = true; receiver = statusReceiver;
             }
             int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
-            if (!permissionsAccepted && userActionRequired(uid, pid)) {
+            boolean ask = params.isMultiPackage ? cs.stream().anyMatch(c -> c.userActionRequired(uid, pid)) : userActionRequired(uid, pid);
+            if (!permissionsAccepted && ask) {
                 Intent confirm = new Intent(PackageInstaller.ACTION_CONFIRM_INSTALL).setPackage(AppConfig.STARTER).putExtra(PackageInstaller.EXTRA_SESSION_ID, id);
                 confirm.setIdentifier(String.valueOf(id));   // one task for each (filterEquals)
                 Intent fillIn = new Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
@@ -223,6 +349,8 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         }
 
         void install() {
+            if (params.isMultiPackage) { installChildren(); return; }
+            if (params.isStaged && !stagedReady) { stage(); return; }
             int[] code = {PackageManager.INSTALL_SUCCEEDED}; String[] msg = {null}; Bundle extras = new Bundle();
             long t0 = System.nanoTime();
             try {
@@ -249,8 +377,88 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             send(receiver, fillIn);
         }
 
+        /** A multi-package session: every child validated first (parsed, a base each), then installed one after the other;
+         *  the result goes to the parent's receiver. AOSP installs them atomically; here a child that fails after others
+         *  were installed leaves those installed (logged). */
+        void installChildren() {
+            List<Session> cs = new ArrayList<>();
+            synchronized (this) { for (int c : children) cs.add(sessions.get(c)); }
+            int code = PackageManager.INSTALL_SUCCEEDED; String msg = null; Bundle extras = new Bundle();
+            synchronized (INSTALL_LOCK) {
+                try {
+                    for (Session c : cs) c.validate();
+                    for (Session c : cs) {
+                        c.installLocked(extras);
+                        D.log("broker: session " + id + ": child " + c.id + " installed " + c.pkgName);
+                        if (pkgName == null) pkgName = c.pkgName;
+                    }
+                } catch (PackageManagerException e) { code = e.code; msg = e.getMessage(); }
+                catch (PackageParser.PackageParserException e) { code = e.error; msg = e.getMessage(); }
+                catch (Exception | Error e) { code = PackageManager.INSTALL_FAILED_INTERNAL_ERROR; msg = String.valueOf(e); D.log("broker: install: " + android.util.Log.getStackTraceString(e)); }
+            }
+            for (Session c : cs) { if (c.pkgName != null && pm.byName.get(c.pkgName) != null) Dexopt.installed(pm.byName.get(c.pkgName)); c.destroyed = true; sessions.remove(c.id); delete(c.dir); }
+            D.log("broker: session " + id + " (multi-package) of " + installer + " -> " + PackageManager.installStatusToString(code, msg));
+            destroyed = true; sessions.remove(id); delete(dir);
+            finished(id, code == PackageManager.INSTALL_SUCCEEDED);
+            result(code, msg, extras);
+        }
+        /** the session's APKs parse and have one base (the first checks of installLocked) */
+        void validate() throws PackageManagerException {
+            if (params.mode == PackageInstaller.SessionParams.MODE_INHERIT_EXISTING) return;   // inherit() completes it
+            File[] files = dir.listFiles(f -> !extra(f.getName()));
+            int bases = 0;
+            for (File f : files == null ? new File[0] : files) {
+                ParseResult<ApkLite> r = ApkLiteParseUtils.parseApkLite(ParseTypeImpl.forDefaultParsing().reset(), f, 0);
+                if (r.isError()) throw new PackageManagerException(r.getErrorCode(), "Failed to parse " + f.getName() + ": " + r.getErrorMessage());
+                if (r.getResult().getSplitName() == null) bases++;
+            }
+            if (bases != 1) throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK, "Full install must include a base package");
+        }
+        /** A staged session (StagingManager): verified now, kept in the registry's "staged" directory with what installs it,
+         *  installed when the broker starts the next time (the device's reboot); the receiver hears of the verification. */
+        void stage() {
+            int code = PackageManager.INSTALL_SUCCEEDED; String msg = null;
+            try {
+                validate();
+                File to = new File(STAGED, String.valueOf(id));
+                to.getParentFile().mkdirs();
+                Files.move(dir.toPath(), to.toPath());
+                Files.write(new File(to, STAGED_INFO).toPath(), List.of(installer, String.valueOf(installerUid), String.valueOf(params.installFlags), String.valueOf(params.mode),
+                        String.valueOf(params.appPackageName)));
+                stagedReady = true;
+            } catch (PackageManagerException e) { code = e.code; msg = e.getMessage(); }
+            catch (IOException e) { code = PackageManager.INSTALL_FAILED_INTERNAL_ERROR; msg = String.valueOf(e); }
+            D.log("broker: staged session " + id + " of " + installer + " -> " + (stagedReady ? "ready, installed at the next start" : PackageManager.installStatusToString(code, msg)));
+            if (!stagedReady) { destroyed = true; sessions.remove(id); delete(dir); finished(id, false); }
+            result(code, msg, null);
+        }
+
+        /** MODE_INHERIT_EXISTING: the installed package's base and splits that the session neither replaces nor removes
+         *  join the session's files (PackageInstallerSession.validateApkInstallLocked) */
+        void inherit() throws Exception {
+            String name = params.appPackageName;
+            Pm.Pkg k = name == null ? null : pm.byName.get(name);
+            if (k == null || k.p == null) throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK, "Missing existing base package");
+            Set<String> staged = new HashSet<>(); boolean base = false;
+            File[] fs = dir.listFiles(f -> !extra(f.getName()));
+            for (File f : fs == null ? new File[0] : fs) {
+                ParseResult<ApkLite> r = ApkLiteParseUtils.parseApkLite(ParseTypeImpl.forDefaultParsing().reset(), f, 0);
+                if (r.isError()) continue;   // reported by installLocked
+                if (r.getResult().getSplitName() == null) base = true; else staged.add(r.getResult().getSplitName());
+            }
+            File code = new File(pm.reg, name);
+            dir.mkdirs();
+            if (!base) Files.copy(new File(code, "base.apk").toPath(), new File(dir, "inherited-base.apk").toPath());
+            File[] old = code.listFiles((d, n) -> n.startsWith("split_") && n.endsWith(".apk"));
+            for (File f : old == null ? new File[0] : old) {
+                String split = f.getName().substring("split_".length(), f.getName().length() - ".apk".length());
+                if (!staged.contains(split) && !new File(dir, split + REMOVED).exists()) Files.copy(f.toPath(), new File(dir, "inherited-" + f.getName()).toPath());
+            }
+        }
+
         void installLocked(Bundle extras) throws Exception {
-            File[] files = dir.listFiles();
+            if (params.mode == PackageInstaller.SessionParams.MODE_INHERIT_EXISTING) inherit();
+            File[] files = dir.listFiles(f -> !extra(f.getName()));
             if (files == null || files.length == 0) throw new PackageManagerException(PackageManager.INSTALL_FAILED_INVALID_APK, "No packages staged in " + dir);
             // validateApkInstallLocked: parse every staged file (certificates verified)
             ApkLite base = null; Map<String, ApkLite> splits = new TreeMap<>(); Map<ApkLite, File> fileOf = new HashMap<>();
@@ -348,6 +556,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             if (old != null) packageBroadcast(Intent.ACTION_PACKAGE_REMOVED, pkgName, b);
             packageBroadcast(Intent.ACTION_PACKAGE_ADDED, pkgName, b);
             if (old != null) packageBroadcast(Intent.ACTION_PACKAGE_REPLACED, pkgName, b);
+            if (old != null) myPackageReplaced(pkgName);
             DesktopEntries.installed(k);
             Pm.collectGarbage();
         }
@@ -388,6 +597,14 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         finally { Binder.restoreCallingIdentity(id); }
     }
 
+    /** BroadcastHelper.sendPostInstallBroadcasts: ACTION_MY_PACKAGE_REPLACED to the updated package itself (also to its
+     *  manifest receivers, as it names the package). */
+    static void myPackageReplaced(String pkg) {
+        long id = Binder.clearCallingIdentity();
+        try { BroadcastQueue.broadcast(null, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(pkg), null, null, 0, null, null, null, null, null, false, false, Process.myUid(), Process.myPid(), 0); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+
     // --- IPackageInstaller ---
 
     public int createSession(PackageInstaller.SessionParams params, String installerPackageName, String attributionTag, int userId) {
@@ -402,9 +619,11 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             params.installFlags &= ~PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK;
             D.log("broker: " + installer + " uid " + uid + " may not bypass the low target SDK block: dropped");
         }
-        if (params.mode != PackageInstaller.SessionParams.MODE_FULL_INSTALL)   // MODE_INHERIT_EXISTING (add splits): not built
+        if (params.mode != PackageInstaller.SessionParams.MODE_FULL_INSTALL && params.mode != PackageInstaller.SessionParams.MODE_INHERIT_EXISTING)
             throw new IllegalArgumentException("Invalid install mode: " + params.mode);
-        if (params.isMultiPackage || params.isStaged) throw new IllegalArgumentException("multi-package and staged sessions are not supported");
+        // createSessionInternal: staged installs need INSTALL_PACKAGES (no APEX here)
+        if (params.isStaged && !holds(android.Manifest.permission.INSTALL_PACKAGES, uid, Binder.getCallingPid()))
+            throw new SecurityException("Session is not allowed to be staged");
         int id;
         do id = RNG.nextInt(Integer.MAX_VALUE - 1) + 1; while (sessions.containsKey(id));
         Session s = new Session(id, params, uid, installer);
@@ -448,12 +667,125 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         i.sealed = s.sealed; i.isCommitted = s.committed; i.active = !s.destroyed; i.mode = s.params.mode; i.sizeBytes = s.params.sizeBytes;
         i.appPackageName = s.pkgName != null ? s.pkgName : s.params.appPackageName; i.installFlags = s.params.installFlags;
         i.createdMillis = s.created; i.updatedMillis = s.created;
+        i.isStaged = s.params.isStaged; i.isSessionReady = s.stagedReady; i.isMultiPackage = s.params.isMultiPackage;
+        i.parentSessionId = s.parent; i.childSessionIds = s.getChildSessionIds();
         return i;
     }
     public ParceledListSlice<PackageInstaller.SessionInfo> getAllSessions(int userId) {
         List<PackageInstaller.SessionInfo> l = new ArrayList<>();
         for (Session s : sessions.values()) l.add(info(s));
         return new ParceledListSlice<>(l);
+    }
+    /** PackageInstallerService.installExistingPackage: PMS.installExistingPackageAsUser, its code to the receiver */
+    public void installExistingPackage(String pkg, int installFlags, int installReason, IntentSender receiver, int userId, List<String> allowlisted) {
+        int code = pm.installExistingPackageAsUser(pkg, userId, installFlags, installReason, allowlisted);
+        if (receiver != null) send(receiver, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, pkg)
+                .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.installStatusToPublicStatus(code))
+                .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, PackageManager.installStatusToString(code, null))
+                .putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, code));
+    }
+    /** uninstallExistingPackage (DELETE_PACKAGES): the package is removed for this user only if another user keeps it
+     *  (PMS.deleteExistingPackageAsUser); there is one user, so it is refused as there (DELETE_FAILED_INTERNAL_ERROR) */
+    public void uninstallExistingPackage(VersionedPackage vp, String callerPackageName, IntentSender receiver, int userId) {
+        int uid = Binder.getCallingUid();
+        Broker.context.enforceCallingOrSelfPermission(android.Manifest.permission.DELETE_PACKAGES, null);
+        RuntimePermissions.user(userId);
+        if (uid != Process.ROOT_UID && UserHandle.getAppId(uid) != Process.SHELL_UID) callerPackage(uid, callerPackageName);
+        String name = vp.getPackageName();
+        int code = PackageManager.DELETE_FAILED_INTERNAL_ERROR;
+        send(receiver, new Intent().putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, name)
+                .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.deleteStatusToPublicStatus(code))
+                .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, PackageManager.deleteStatusToString(code, null))
+                .putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, code));
+    }
+    /** no developer verification service (no verifier is configured) */
+    public android.content.ComponentName getDeveloperVerificationServiceProvider() { return null; }
+    /** Install constraints (GentleUpdateHelper): the caller's own name, packages it installed (or itself with
+     *  INSTALL_SELF_UPDATES); device idle never comes (no idle maintenance window on the desktop); an app counts as in the
+     *  foreground, interacting and top visible while it runs in the foreground (Am.uidForeground); a call by Telecom. */
+    private void constraints(String installerPkg, List<String> pkgs,
+            PackageInstaller.InstallConstraints c) {
+        Objects.requireNonNull(pkgs); Objects.requireNonNull(c);
+        int uid = Binder.getCallingUid();
+        Pm.Pkg me = pm.forUid(uid);
+        if (me == null || !me.name.equals(installerPkg)) throw new SecurityException("The installerPackageName set by the caller doesn't match the caller's own package name.");
+        for (String p : pkgs) {
+            Pm.Pkg k = pm.byName.get(p);
+            boolean self = p.equals(installerPkg) && me.granted.contains(android.Manifest.permission.INSTALL_SELF_UPDATES);
+            if (k == null || !(installerPkg.equals(k.installer) || self)) throw new SecurityException("Caller has no access to package " + p);
+        }
+    }
+    private boolean satisfied(List<String> pkgs, PackageInstaller.InstallConstraints c) {
+        boolean fg = false;
+        for (String p : pkgs) { Pm.Pkg k = pm.byName.get(p); fg |= k != null && Am.uidForeground(k.uid); }
+        boolean call = false;
+        long id = Binder.clearCallingIdentity();
+        try { android.telecom.TelecomManager t = Broker.context.getSystemService(android.telecom.TelecomManager.class); call = t != null && t.isInCall(); }
+        catch (RuntimeException e) { }
+        finally { Binder.restoreCallingIdentity(id); }
+        return !c.isDeviceIdleRequired() && !((c.isAppNotForegroundRequired() || c.isAppNotInteractingRequired() || c.isAppNotTopVisibleRequired()) && fg)
+                && !(c.isNotInCallRequired() && call);
+    }
+    public void checkInstallConstraints(String installerPkg, List<String> pkgs, PackageInstaller.InstallConstraints c, android.os.RemoteCallback cb) {
+        Objects.requireNonNull(cb);
+        constraints(installerPkg, pkgs, c);
+        WORK.execute(() -> {
+            Bundle b = new Bundle();
+            b.putParcelable("result", new PackageInstaller.InstallConstraintsResult(satisfied(pkgs, c)));
+            cb.sendResult(b);
+        });
+    }
+    /** waitForInstallConstraints: checked again each second until they are met or the time is up */
+    public void waitForInstallConstraints(String installerPkg, List<String> pkgs, PackageInstaller.InstallConstraints c, IntentSender cb, long timeoutMillis) {
+        Objects.requireNonNull(cb);
+        if (timeoutMillis < 0 || timeoutMillis > java.util.concurrent.TimeUnit.DAYS.toMillis(7)) throw new IllegalArgumentException("Invalid timeoutMillis=" + timeoutMillis);
+        constraints(installerPkg, pkgs, c);
+        long end = android.os.SystemClock.uptimeMillis() + timeoutMillis;
+        new Thread(() -> {
+            boolean ok;
+            while (!(ok = satisfied(pkgs, c)) && android.os.SystemClock.uptimeMillis() < end)
+                try { Thread.sleep(Math.min(1000, Math.max(1, end - android.os.SystemClock.uptimeMillis()))); } catch (InterruptedException e) { break; }
+            send(cb, new Intent().putExtra(Intent.EXTRA_PACKAGES, pkgs.toArray(new String[0])).putExtra(PackageInstaller.EXTRA_INSTALL_CONSTRAINTS, c)
+                    .putExtra(PackageInstaller.EXTRA_INSTALL_CONSTRAINTS_RESULT, new PackageInstaller.InstallConstraintsResult(ok)));
+        }, "install-constraints").start();
+    }
+    /** staged sessions that are ready and wait for the next start */
+    public ParceledListSlice<PackageInstaller.SessionInfo> getStagedSessions() {
+        List<PackageInstaller.SessionInfo> l = new ArrayList<>();
+        for (Session s : sessions.values()) if (s.params.isStaged && !s.params.isMultiPackage) l.add(info(s));
+        return new ParceledListSlice<>(l);
+    }
+    static final File STAGED = new File("/data/app-staging");   // AOSP: /data/app-staging
+    static final String STAGED_INFO = "session.info";
+    /** At the broker's start (the device's boot): the staged sessions are installed (StagingManager.restoreSessions) */
+    void applyStaged() {
+        File[] l = STAGED.listFiles();
+        for (File d : l == null ? new File[0] : l) {
+            try {
+                List<String> i = Files.readAllLines(new File(d, STAGED_INFO).toPath());
+                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(Integer.parseInt(i.get(3)));
+                p.installFlags = Integer.parseInt(i.get(2));
+                if (!"null".equals(i.get(4))) p.appPackageName = i.get(4);
+                Session s = new Session(Integer.parseInt(d.getName()), p, Integer.parseInt(i.get(1)), i.get(0));
+                new File(d, STAGED_INFO).delete();
+                Files.move(d.toPath(), s.dir.toPath());
+                Bundle extras = new Bundle();
+                synchronized (INSTALL_LOCK) { s.installLocked(extras); }
+                D.log("broker: staged session " + d.getName() + " installed " + s.pkgName);
+            } catch (Exception | Error e) { D.log("broker: staged session " + d.getName() + " not installed: " + e); delete(d); }
+            delete(new File(pm.reg, "vmdl" + d.getName() + ".tmp"));
+        }
+    }
+    /** PackageInstallerService.updateSessionAppIcon/Label: the installer's own session, not yet sealed */
+    public void updateSessionAppIcon(int sid, android.graphics.Bitmap icon) {
+        Session s = session(sid);
+        if (s.installerUid != Binder.getCallingUid()) throw new SecurityException("Caller has no access to session " + sid);
+        s.params.appIcon = icon; s.params.appIconLastModified = -1;
+    }
+    public void updateSessionAppLabel(int sid, String label) {
+        Session s = session(sid);
+        if (s.installerUid != Binder.getCallingUid()) throw new SecurityException("Caller has no access to session " + sid);
+        s.params.appLabel = label;
     }
     public ParceledListSlice<PackageInstaller.SessionInfo> getMySessions(String installerPackageName, int userId) {
         String me = callerPackage(Binder.getCallingUid(), installerPackageName);
@@ -589,6 +921,16 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         List<File> l = new ArrayList<>();
         for (String d : new String[] {"data", "media", "obb"}) l.add(new File("/storage/emulated/0/Android/" + d + "/" + pkg));
         return l;
+    }
+    /** installd deleteAppCacheFiles: what is in its cache and code_cache directories (credential and device protected)
+     *  and in its external cache directory; the directories stay */
+    void deleteCaches(Pm.Pkg k) {
+        File d = data(k.name);
+        for (File c : new File[] {new File(d, "ce/cache"), new File(d, "ce/code_cache"), new File(d, "de/cache"), new File(d, "de/code_cache"),
+                new File(external(k.name).get(0), "cache")}) {
+            File[] l = c.listFiles();
+            if (l != null) for (File f : l) delete(f);
+        }
     }
     void deleteData(Pm.Pkg k) {
         delete(data(k.name));

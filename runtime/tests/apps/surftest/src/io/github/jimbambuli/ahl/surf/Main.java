@@ -131,6 +131,35 @@ public final class Main extends Activity {
         return not + " of " + n;
     }
 
+    /** Input and focus of the embedded views (the driver taps them and types when asked): what they got, whether the host window
+     *  has the window focus. */
+    void input(Peer own) throws Exception {
+        SurfaceView v = views[3];
+        int[] at = new int[2];
+        v.getLocationInWindow(at);
+        float dp = getResources().getDisplayMetrics().density;
+        own.result(Draw.EVENTS);
+        log("embed at " + Math.round((at[0] + v.getWidth() / 2f) / dp) + " " + Math.round((at[1] + v.getHeight() / 2f) / dp));
+        log("embedded tap: " + until(own, "ACTION_UP", 30) + " host " + v.hasWindowFocus());
+        // as CtsSurfaceControlTestCases testFocusable: the SurfaceView focused (SurfaceView.requestEmbeddedFocus(true)), then
+        // not focusable (... false): the window focus goes back to the host; focused again: to the embedded window
+        runOnUiThread(() -> { v.setFocusable(true); v.requestFocus(); });
+        Thread.sleep(500);
+        runOnUiThread(() -> v.setFocusable(false));
+        log("focus back: " + until(own, "focus", 5) + " host " + v.hasWindowFocus());
+        runOnUiThread(() -> { v.setFocusable(true); v.requestFocus(); });
+        log("focus granted: " + until(own, "focus", 5) + " host " + v.hasWindowFocus());
+        log("type now");
+        log("keys: " + until(own, "key 30 up", 30));
+    }
+    /** The embedded view's events until one has WHAT (at most SECONDS), half a second after it. */
+    String until(Peer own, String what, int seconds) throws Exception {
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < seconds * 10 && all.indexOf(what) < 0; i++) { all.append(' ').append(own.result(Draw.EVENTS)); Thread.sleep(100); }
+        Thread.sleep(500);
+        return all.append(' ').append(own.result(Draw.EVENTS)).toString().replaceAll("\\s+", " ").trim();
+    }
+
     /** The middle of the view in the window's own picture (UI thread: PixelCopy of the window sees only its Surface). */
     void test() {
         try {
@@ -146,6 +175,19 @@ public final class Main extends Activity {
             pkg[0] = e == null ? null : e.getParcelable("package");
             log("embed " + (e == null ? "FAILED no answer" : e.getString("result")) + " package " + (pkg[0] != null));
             if (pkg[0] != null) runOnUiThread(() -> views[3].setChildSurfacePackage(pkg[0]));
+            if (pkg[0] != null) {   // a SurfaceSyncGroup across processes (the window manager's group: the broker's)
+                Thread.sleep(500);
+                android.window.SurfaceSyncGroup g = new android.window.SurfaceSyncGroup("surf test");
+                java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                SurfaceControl.Transaction t = new SurfaceControl.Transaction();   // applied with the group's: committed when it is
+                t.addTransactionCommittedListener(Runnable::run, done::countDown);
+                g.addTransaction(t);
+                long t0 = android.os.SystemClock.uptimeMillis();
+                boolean added = g.add(pkg[0], () -> { try { own.result(Draw.RECOLOR, "color", 0xff7733ee); } catch (Exception x) { log("FAILED recolor " + x); } });
+                g.markSyncReady();
+                boolean complete = done.await(5, TimeUnit.SECONDS);
+                log("sync group added " + added + " complete " + complete + " in " + (android.os.SystemClock.uptimeMillis() - t0) + " ms");
+            }
             Peer other = new Peer("io.github.jimbambuli.ahl.surf2");
             SurfaceControl b = layer(views[2], "other");
             new SurfaceControl.Transaction().setLayer(b, 6).setPosition(b, 64, 0).apply();
@@ -159,6 +201,7 @@ public final class Main extends Activity {
             try { other.ask(Draw.VANISH); } catch (Throwable t) { }
             Thread.sleep(2000);
             log("after " + own.result(Draw.LAYER, "layer", a, "color", 0xff445566) + " pixel " + pixel(views[0]));
+            if (pkg[0] != null) input(own);
             log("done");
         } catch (Throwable t) { log("FAILED " + t); t.printStackTrace(); }
     }

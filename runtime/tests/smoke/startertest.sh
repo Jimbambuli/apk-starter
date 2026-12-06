@@ -96,6 +96,12 @@ chk "debug: personal data removed" '! unzip -p $Z "*/log*.txt" "*/activity.txt" 
 chk "debug: listed" '$CLI debug $P | grep -q "$(basename "$Z")"'
 $CLI shell config put $P debug > /dev/null
 $CLI shell grant $P android.permission.CAMERA; n=$(new $L); $CLI $P > /dev/null; swait $L $n 'camera true' 15; SN=$(new $SL)
+# an app with permission definitions of its own comes and goes (PermissionManagerServiceImpl: onPackageInstalled and
+# onPackageRemoved restore every package's permission state): the decisions of the other apps stay
+$CLI --install $B/work.apk > $O/work.txt 2>&1; $CLI --remove io.github.jimbambuli.ahl.work --purge >> $O/work.txt 2>&1; n=$(new $SL); $CLI $P -- --es cmd exit > /dev/null; swait $SL $n "ST ended $P" 15
+n=$(new $L); $CLI $P > /dev/null
+chk "a granted permission stays while an app with own permissions is installed and removed" 'swait $L $n "ST create .*camera true" 15'
+SN=$(new $SL)
 n=$(new $BL); $CLI shell revoke $P android.permission.CAMERA
 chk "a revoked permission ends the process" 'swait $BL $n "process $P pid .* ended" 10; sleep 1; n=$(new $L); $CLI $P > /dev/null; swait $L $n "ST create .*camera false" 15; ! since $SL $SN | grep -q "ST ended"'
 $CLI shell grant $P android.permission.CAMERA

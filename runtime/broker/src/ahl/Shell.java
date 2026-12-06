@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  *   remove-all [-k]   every app the user installed
  *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
  *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
- *   grant|revoke PACKAGE PERMISSION
+ *   grant|revoke PACKAGE PERMISSION | grant|revoke --all-permissions PACKAGE
  *   setup aurora|microg   the starter app, to set it up
  *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
  *   shutdown [idle]   IPowerManager.shutdown, as `svc power shutdown`: the broker and its apps end; idle: fails if one has work
@@ -54,6 +54,31 @@ final class Shell {
         if (st == PackageInstaller.STATUS_SUCCESS) { log("Success"); return 0; }
         log("Failure [" + r.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + "]");
         return 1;
+    }
+
+    /** frameworks/base/cmds/appwidget: grantbind|revokebind --package PACKAGE [--user USER_ID|current] (setBindAppWidgetPermission) */
+    static int appWidget(String[] a, java.io.PrintStream out) throws android.os.RemoteException {
+        String op = a.length > 1 ? a[1] : null, pkg = null;
+        int user = android.os.UserHandle.USER_SYSTEM;
+        try {
+            if (!"grantbind".equals(op) && !"revokebind".equals(op)) throw new IllegalArgumentException("Unsupported operation: " + op);
+            for (int i = 2; i < a.length; i++) {
+                String v = i + 1 < a.length && !a[i + 1].isEmpty() && !a[i + 1].startsWith("--") ? a[i + 1] : null;
+                if (!a[i].equals("--package") && !a[i].equals("--user")) throw new IllegalArgumentException("Unsupported argument: " + a[i]);
+                if (v == null) throw new IllegalArgumentException("No value for argument: " + a[i]);
+                if (a[i].equals("--package")) pkg = v;
+                else user = v.equals("current") ? android.os.UserHandle.USER_CURRENT : Integer.parseInt(v);
+                i++;
+            }
+            if (pkg == null) throw new IllegalArgumentException("Package name not specified. Did you specify --package argument?");
+        } catch (IllegalArgumentException e) {
+            out.println("usage: appwidget grantbind|revokebind --package <PACKAGE> [--user <USER_ID> | current]");
+            out.println("[ERROR] " + e.getMessage());
+            return 0;   // as the command, which prints its usage and ends normally
+        }
+        com.android.internal.appwidget.IAppWidgetService.Stub.asInterface(D.brokerSm.checkService("appwidget"))
+                .setBindAppWidgetPermission(pkg, user, op.equals("grantbind"));
+        return 0;
     }
 
     static Context ctx;
@@ -149,8 +174,23 @@ final class Shell {
                 return ok[0] == 0 ? 0 : 1;
             }
             case "grant": case "revoke": {
-                if (a[0].equals("grant")) pm.grantRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
-                else pm.revokeRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
+                // --all-permissions PACKAGE: every runtime permission the package requests (pm grant --all-permissions)
+                java.util.List<String> perms = new java.util.ArrayList<>();
+                String p = a[1];
+                if (a[1].equals("--all-permissions")) {
+                    p = a[2];
+                    PackageInfo i = pm.getPackageInfo(p, PackageManager.GET_PERMISSIONS);
+                    for (String r : i.requestedPermissions == null ? new String[0] : i.requestedPermissions) {
+                        try { if (pm.getPermissionInfo(r, 0).getProtection() == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS) perms.add(r); }
+                        catch (PackageManager.NameNotFoundException e) { /* not defined here */ }
+                    }
+                } else perms.add(a[2]);
+                for (String r : perms) {
+                    try {
+                        if (a[0].equals("grant")) pm.grantRuntimePermission(p, r, android.os.Process.myUserHandle());
+                        else pm.revokeRuntimePermission(p, r, android.os.Process.myUserHandle());
+                    } catch (RuntimeException e) { if (perms.size() == 1) throw e; }   // as pm: the others go on
+                }
                 return 0;
             }
             case "config": {
@@ -199,6 +239,7 @@ final class Shell {
                 done.await(60, TimeUnit.SECONDS);
                 return res[0];
             }
+            case "appwidget": return appWidget(a, System.out);
             case "input": return input(android.hardware.input.IInputManager.Stub.asInterface(D.brokerSm.checkService("input")), a);
             default:
                 log("usage: install SIZE... (APKs on stdin) | uninstall [-k] PACKAGE | clear PACKAGE | list | start PACKAGE | config ... | shutdown [idle] | dumpsys SERVICE [ARGS] | cmd SERVICE ARGS | input ...");

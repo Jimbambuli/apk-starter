@@ -157,6 +157,37 @@ final class Broker {
     static final class Perm extends android.permission.IPermissionManager.Stub {
         final RuntimePermissions rt;
         Perm(RuntimePermissions rt) { super(ENF); this.rt = rt; }
+        /** PermissionManagerService.checkAutoRevokeAccess: WHITELIST_AUTO_REVOKE_PERMISSIONS or the installer of record;
+         *  null for an unknown package */
+        private static Pm.Pkg autoRevokeAccess(String pkg) {
+            java.util.Objects.requireNonNull(pkg);
+            Pm.Pkg k = pm.byName.get(pkg), me = pm.forUid(Binder.getCallingUid());
+            boolean installer = k != null && me != null && me.name.equals(k.installer);
+            if (!installer && context.checkCallingOrSelfPermission(android.Manifest.permission.WHITELIST_AUTO_REVOKE_PERMISSIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Caller must either hold " + android.Manifest.permission.WHITELIST_AUTO_REVOKE_PERMISSIONS + " or be the installer on record");
+            return k == null || k.p == null ? null : k;
+        }
+        /** the exemption from auto revoke is the app op AUTO_REVOKE_PERMISSIONS_IF_UNUSED set to ignored */
+        public boolean isAutoRevokeExempted(String pkg, int userId) {
+            Pm.Pkg k = autoRevokeAccess(pkg);
+            if (k == null) return false;
+            long id = Binder.clearCallingIdentity();
+            try { return ((AppOps) service("appops")).checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, UserHandle.getUid(userId, k.uid), pkg) == android.app.AppOpsManager.MODE_IGNORED; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** setAutoRevokeExemptedInternal: not over the user's choice (AUTO_REVOKE_MANAGED_BY_INSTALLER no longer allowed) */
+        public boolean setAutoRevokeExempted(String pkg, boolean exempted, int userId) {
+            Pm.Pkg k = autoRevokeAccess(pkg);
+            if (k == null) return false;
+            AppOps a = (AppOps) service("appops");
+            int uid = UserHandle.getUid(userId, k.uid);
+            long id = Binder.clearCallingIdentity();
+            try {
+                if (a.checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_MANAGED_BY_INSTALLER, uid, pkg) != android.app.AppOpsManager.MODE_ALLOWED) return false;
+                a.setMode(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, uid, pkg, exempted ? android.app.AppOpsManager.MODE_IGNORED : android.app.AppOpsManager.MODE_ALLOWED);
+                return true;
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws android.os.RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw unimplemented(this, code); }
         }
@@ -456,6 +487,11 @@ final class Broker {
                 throw new SecurityException("userId can only be the calling user or a profile associated with this user");
             return getUserInfo(u).creationTime;
         }
+        /** UserManagerService.getUserStartRealtime/getUserUnlockRealtime of the caller's user: user 0 starts and unlocks
+         *  with the broker (the device's boot) */
+        static final long STARTED = android.os.SystemClock.elapsedRealtime();
+        public long getUserStartRealtime() { return UserHandle.getCallingUserId() == 0 ? STARTED : 0; }
+        public long getUserUnlockRealtime() { return UserHandle.getCallingUserId() == 0 ? STARTED : 0; }
         public int getMainDisplayIdAssignedToUser() { return android.view.Display.DEFAULT_DISPLAY; }   // UserVisibilityMediator: the main user's
         // badges: only profiles have them (UserTypeDetails.hasBadge), user 0 none: Resources.ID_NULL
         public int getUserBadgeResId(int u) { return android.content.res.Resources.ID_NULL; }
@@ -556,9 +592,11 @@ final class Broker {
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
         LAZY.put("statusbar", StatusBar::new);
-        LAZY.put("accessibility", Accessibility::service);   // on while a test's UiAutomation is connected (Instrument.A11y)
+        LAZY.put("accessibility", Accessibility::service);   // the apps' accessibility services, a test's UiAutomation (A11yConnection)
+        LAZY.put("sensitive_content_protection_service", SensitiveContent::start);   // AOSP's SensitiveContentProtectionManagerService
         LAZY.put("uimode", Services.UiMode::new);
         LAZY.put("textservices", Services.TextServices::new);
+        LAZY.put("voiceinteraction", VoiceInteraction::new);   // no voice interaction service runs: no assistant role holder
         LAZY.put("media_metrics", Services.MediaMetrics::new);
         LAZY.put("midi", Midi::start);
         SERVICES.put("mount", new Services.Storage());
@@ -568,8 +606,10 @@ final class Broker {
         LAZY.put("shortcut", Services.Shortcuts::new);
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
+        for (String a : TimeEvents.ACTIONS) EVENTS.put(a, new Event("alarm", null, a.equals(android.content.Intent.ACTION_TIME_TICK) ? 0   // registered only
+                : a.equals(android.content.Intent.ACTION_DATE_CHANGED) ? android.os.Build.VERSION_CODES.N_MR1 : Integer.MAX_VALUE));   // implicit; the others include the background
         SERVICES.put("jobscheduler", new Jobs());
-        LAZY.put("appwidget", Scheduling.Widgets::new);
+        LAZY.put("appwidget", AppWidgets::start);   // AOSP's AppWidgetService (FEATURE_APP_WIDGETS)
         LAZY.put("search", Services.Search::new);
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
         LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
@@ -577,13 +617,17 @@ final class Broker {
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);
+        for (String a : Screen.ACTIONS) EVENTS.put(a, new Event("power", null, a.equals(android.content.Intent.ACTION_USER_PRESENT) ? android.os.Build.VERSION_CODES.N_MR1 : 0));
         LAZY.put("deviceidle", Services.DeviceIdle::new);
         LAZY.put("netpolicy", Services.NetPolicy::new);   // listeners only (DownloadProvider)
         LAZY.put("domain_verification", Services.DomainVerification::new);
         LAZY.put("thermalservice", Services.Thermal::new);
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
+        for (String a : Battery.ACTIONS) EVENTS.put(a, new Event("batteryproperties", null, a.equals(android.content.Intent.ACTION_BATTERY_CHANGED) ? 0 : android.os.Build.VERSION_CODES.N_MR1));   // manifest receivers: before O only (implicit broadcasts)
         LAZY.put("batterystats", Services.BatteryStats::new);
+        LAZY.put("devicestoragemonitor", StorageMonitor::new);
+        for (String a : StorageMonitor.ACTIONS) EVENTS.put(a, new Event("devicestoragemonitor", null, Integer.MAX_VALUE));
         LAZY.put("device_identifiers", Services.DeviceIdentifiers::new);   // Build.getSerial
         LAZY.put("connectivity", Connectivity::new);
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
@@ -608,6 +652,11 @@ final class Broker {
         LAZY.put("file_integrity", () -> SystemServices.start(() -> new com.android.server.security.FileIntegrityService(context), "file_integrity"));   // no fs-verity setup (installd)
         LAZY.put("crossprofileapps", () -> SystemServices.start(() -> new com.android.server.pm.CrossProfileAppsService(context), "crossprofileapps"));   // one user, no profiles
         LAZY.put("sensor_privacy", SensorPrivacy::new);
+        // SystemServer's AutofillManagerService (FEATURE_AUTOFILL), CredentialManagerService (FEATURE_CREDENTIALS) and
+        // SelectionToolbarManagerService (not TV, not watch): unchanged; autofill services and credential providers are apps
+        LAZY.put("autofill", () -> SystemServices.start(() -> new com.android.server.autofill.AutofillManagerService(SystemWindows.ready(SystemServices.onMain(context))), "autofill"));   // its dropdown and dialogs: SystemWindows
+        LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
+        LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
@@ -627,7 +676,7 @@ final class Broker {
         LAZY.put("auth", Biometrics.Auth::new);
         LAZY.put("fingerprint", () -> HostHardware.fingerprint() ? new Biometrics.Fingerprints() : null);
         LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
-        for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry"}) LAZY.put(n, () -> Telephony.service(n));
+        for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry", "imms", "ions", "telephony_ims"}) LAZY.put(n, () -> Telephony.service(n));
         for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
         LAZY.put("telecom", Telecom::new);
         LAZY.put("trust", Biometrics.Trust::new);
@@ -647,6 +696,7 @@ final class Broker {
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
         pm.load(reg);
         rt.load();
+        pm.installs.applyStaged();   // as the boot applies staged sessions
         Pm.Pkg first = pm.byName.get(String.valueOf(System.getenv("AHL_START")));   // what the command that started this broker starts
         if (first != null) Zygote.expect(first);
         pm.preferred.load();
@@ -655,12 +705,14 @@ final class Broker {
         boolean boot = Schedule.restore();
         Dexopt.start();
         BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
+        Am.localesChanged(Am.config().getLocales());   // the desktop's language changed since the last run
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         Files.deleteIfExists(Paths.get(SHELL));
         Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
+        Telephony.startCalls();   // with a modem that makes calls: the persistent phone process and Telecom
         if (boot) BroadcastQueue.bootCompleted();
         Roles.maybeGrantDefaultRoles();   // RoleService.onUserStarting
         PENDING.add(AppConfig::background);

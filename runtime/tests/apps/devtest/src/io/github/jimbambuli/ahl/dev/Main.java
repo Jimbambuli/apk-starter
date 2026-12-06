@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Process;
 
-/** Fingerprint, NFC and telephony as apps see them (public SDK only); extra "url": commands, run one after the other. Results as "DEV ..." lines. */
+/** Fingerprint, NFC, telephony and Telecom as apps see them (public SDK only); extra "url": commands, run one after the other. Results as "DEV ..." lines. */
 public class Main extends Activity {
     static void log(String s) { System.err.println("DEV " + s); }
     interface Cmd { void run(String c) throws Exception; }
@@ -15,13 +15,14 @@ public class Main extends Activity {
         super.onCreate(b);
         String cmd = getIntent().getStringExtra("url");
         log(getPackageName() + " pid " + Process.myPid() + " cmd " + cmd);
-        Cmd bio = new Bio(this), nfc = new Nfc(this), tel = new Tel(this);
+        Cmd bio = new Bio(this), nfc = new Nfc(this), tel = new Tel(this), tc = new Tc(this);
         new Thread(() -> {
             for (String c : cmd == null ? new String[0] : cmd.split(",")) {
                 try {
                     if (c.startsWith("bio")) bio.run(c.substring(3));
                     else if (c.startsWith("nfc")) nfc.run(c.substring(3));
                     else if (c.startsWith("tel")) tel.run(c.substring(3));
+                    else if (c.startsWith("tc")) tc.run(c.substring(2));
                     else if (c.equals("finish")) runOnUiThread(this::finish);
                     else if (c.equals("reach")) for (String f : new String[] {"/run/ahl/system_bus_socket", "/run/dbus/system_bus_socket"}) log("reach " + f + " " + new java.io.File(f).exists());
                     else if (c.equals("kill")) Process.killProcess(Process.myPid());

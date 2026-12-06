@@ -15,8 +15,8 @@ import java.nio.file.Paths;
 import java.util.*;
 
 /**
- * RoleManager ("role", RoleService of the permission module). Of the roles SMS and HOME have a counterpart here: the default
- * SMS app, if the desktop's modem has messaging; the home screen (the starter app: Home, `am start -c HOME`, Pm.home), whose
+ * RoleManager ("role", RoleService of the permission module). Of the roles SMS, DIALER and HOME have a counterpart here: the default
+ * SMS app, if the desktop's modem has messaging; the default dialer, if it makes calls (Telecom's in-call UI); the home screen (the starter app: Home, `am start -c HOME`, Pm.home), whose
  * default holder the PermissionController grants as RoleService has it do (grantDefaultRoles, maybeGrantDefaultRoles:
  * HomeRoleBehavior's fallback, the home activity of highest priority). Who holds it is the user's choice in the unchanged PermissionController
  * (RequestRoleActivity); its RoleControllerService checks the app, grants permissions and app ops and says so through the
@@ -36,6 +36,7 @@ final class Roles extends android.app.role.IRoleManager.Stub {
 
     Roles() {
         if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING, 0)) names.add(SMS);
+        if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_CALLING, 0)) names.add(android.app.role.RoleManager.ROLE_DIALER);   // DialerRoleBehavior: voice capable
         names.add(HOME);
         try { if (Files.exists(FILE)) for (String l : Files.readAllLines(FILE)) { String[] f = l.split(" "); if (names.contains(f[0])) holders.computeIfAbsent(f[0], x -> new LinkedHashSet<>()).add(f[1]); } }
         catch (IOException e) { D.log("broker: " + FILE + ": " + e); }

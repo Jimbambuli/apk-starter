@@ -190,6 +190,32 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
     public boolean hasShortcutHostPermission(String callingPkg) { caller(callingPkg); return false; }
     private static SecurityException noHost() { return new SecurityException("Caller can't access shortcut information"); }
     public ParceledListSlice getShortcuts(String callingPkg, android.content.pm.ShortcutQueryWrapper q, UserHandle u) { caller(callingPkg); throw noHost(); }
+    public android.app.PendingIntent getShortcutIntent(String callingPkg, String pkg, String id, Bundle opts, UserHandle u) {
+        java.util.Objects.requireNonNull(callingPkg); java.util.Objects.requireNonNull(pkg); java.util.Objects.requireNonNull(id); java.util.Objects.requireNonNull(u);
+        caller(callingPkg); throw noHost();
+    }
+
+    // installer sessions as a launcher sees them (one user, no hidden profile, every package visible here)
+    public ParceledListSlice getAllSessions(String callingPkg) {
+        caller(callingPkg);
+        long id = Binder.clearCallingIdentity();
+        try { return Broker.pm.installs.getAllSessions(0); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public void registerPackageInstallerCallback(String callingPkg, android.content.pm.IPackageInstallerCallback cb) {
+        caller(callingPkg);
+        Broker.pm.installs.registerCallback(cb, 0);
+    }
+    /** LauncherAppsService.startSessionDetailsActivityAsUser: the app store's page of the session's app (market://details) */
+    public void startSessionDetailsActivityAsUser(android.app.IApplicationThread t, String callingPkg, String featureId,
+            android.content.pm.PackageInstaller.SessionInfo info, android.graphics.Rect bounds, Bundle opts, UserHandle u) {
+        if (!user(u)) return;
+        Intent i = new Intent(Intent.ACTION_VIEW)
+                .setData(new android.net.Uri.Builder().scheme("market").authority("details").appendQueryParameter("id", info.appPackageName).build())
+                .putExtra(Intent.EXTRA_REFERRER, new android.net.Uri.Builder().scheme("android-app").authority(callingPkg).build())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.setSourceBounds(bounds);
+        Am.startActivityAs(Binder.getCallingUid(), Binder.getCallingPid(), callingPkg, i, null);
+    }
     public void pinShortcuts(String callingPkg, String pkg, List<String> ids, UserHandle u) { caller(callingPkg); throw noHost(); }
     public boolean startShortcut(String callingPkg, String pkg, String featureId, String id, android.graphics.Rect bounds, Bundle opts, int userId) {
         caller(callingPkg); throw noHost();

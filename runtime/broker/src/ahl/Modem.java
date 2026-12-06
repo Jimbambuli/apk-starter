@@ -1,5 +1,6 @@
 package ahl;
 
+import android.telephony.NetworkRegistrationInfo;
 import android.telephony.ServiceState;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
@@ -21,14 +22,19 @@ import java.util.concurrent.*;
  */
 final class Modem {
     static final String MM = "org.freedesktop.ModemManager1", PATH = "/org/freedesktop/ModemManager1", MODEM = MM + ".Modem", GPP = MODEM + ".Modem3gpp",
-            MESSAGING = MODEM + ".Messaging", VOICE = MODEM + ".Voice", SIM = MM + ".Sim", SMS = MM + ".Sms", OM = "org.freedesktop.DBus.ObjectManager";
+            MESSAGING = MODEM + ".Messaging", VOICE = MODEM + ".Voice", SIM = MM + ".Sim", SMS = MM + ".Sms", OM = "org.freedesktop.DBus.ObjectManager",
+            CALL = MM + ".Call", SIGNAL = MODEM + ".Signal", LOCATION = MODEM + ".Location", USSD = GPP + ".Ussd";
     static final int SUB = 1, SLOT = 0;   // SubscriptionManagerService numbers subscriptions from 1
-    interface Observer { void changed(); void sms(Map<String, Object> sms); }
+    interface Observer {
+        void changed(); void sms(Map<String, Object> sms);
+        /** A signal of Modem.Voice (CallAdded, CallDeleted) or of a call (StateChanged, DtmfReceived), on the observers' thread. */
+        void call(String path, String member, Object[] args);
+    }
 
     private static ThreadFactory named(String n) { return r -> { Thread t = new Thread(r, n); t.setDaemon(true); return t; }; }
     private static final ThreadPoolExecutor EXEC = new ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), named("phone"));
     static { EXEC.allowCoreThreadTimeOut(true); }
-    private static final ExecutorService CALLS = new ThreadPoolExecutor(0, 16, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), named("phone-call"));
+    static final ExecutorService CALLS = new ThreadPoolExecutor(0, 16, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), named("phone-call"));
     static void post(Runnable r) { EXEC.execute(() -> { try { r.run(); } catch (RuntimeException e) { D.log("broker: phone: " + android.util.Log.getStackTraceString(e)); } }); }
 
     private final Observer observer;
@@ -47,11 +53,13 @@ final class Modem {
             Dbus b = Dbus.system();
             b.subscribe(MM, null, null, null, (p, i, m, a) -> {
                 if (m.equals("Added") && i.equals(MESSAGING) && Boolean.TRUE.equals(a[1])) { post(() -> { if (!done.contains(a[0])) pending.add((String) a[0]); }); }
+                if (i.equals(VOICE) || i.equals(CALL)) post(() -> observer.call(p, m, a));
                 changed();
             });
             bus = b;
             state = read();
             b.watch(MM, false, there -> changed());
+            measure();
         } catch (Dbus.Error e) { D.log("broker: phone: " + e.getMessage()); }
         if (state.path != null) D.log("broker: phone: modem " + state.path);
     }
@@ -79,9 +87,7 @@ final class Modem {
             }
         }), 50, TimeUnit.MILLISECONDS);
     }
-    private synchronized Map<String, Object> sms(String p) {
-        try { return bus == null ? null : bus.getAll(MM, p, SMS); } catch (Dbus.Error e) { return null; }
-    }
+    private Map<String, Object> sms(String p) { return properties(p, SMS); }
     @SuppressWarnings("unchecked") private State read() {
         try {
             Map<String, Map<String, Map<String, Object>>> o = new TreeMap<>((Map<String, Map<String, Map<String, Object>>>) bus.call(MM, PATH, OM, "GetManagedObjects", "")[0]);
@@ -96,23 +102,62 @@ final class Modem {
         return new State(null, Map.of(), Map.of());
     }
 
+    /** The radio's measurements as a phone's modem reports them unasked: Modem.Signal refreshed every 5 s (Setup, if it is
+     *  off), the serving cell's 3GPP LAC/CI from Modem.Location (Setup with that source added; not signalled on the bus). */
+    private void measure() {
+        State s = state;
+        if (s.path == null) return;
+        if (s.m.containsKey(SIGNAL) && Integer.valueOf(0).equals(num(s.get(SIGNAL, "Rate")))) invokeLater(s.path, SIGNAL, "Setup", "u", null, 5);
+        Integer on = num(s.get(LOCATION, "Enabled")), can = num(s.get(LOCATION, "Capabilities"));
+        if (on != null && can != null && (can & 1) != 0 && (on & 1) == 0)
+            invokeLater(s.path, LOCATION, "Setup", "ub", null, on | 1, Boolean.TRUE.equals(s.get(LOCATION, "SignalsLocation")));
+    }
+    /** Modem.Location.GetLocation's 3GPP source: "MCC,MNC,LAC,CI,TAC" (hexadecimal LAC, CI, TAC), or "". */
+    String lacci() {
+        State s = state;
+        if (s.path == null || !s.m.containsKey(LOCATION)) return "";
+        try {
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) invoke(s.path, LOCATION, "GetLocation", "")[0]).entrySet())
+                if (Integer.valueOf(1).equals(num(e.getKey())) && e.getValue() instanceof String) return (String) e.getValue();   // MM_MODEM_LOCATION_SOURCE_3GPP_LAC_CI
+            return "";
+        } catch (Dbus.Error | RuntimeException e) { return ""; }
+    }
+
     /** Messaging.Create and Sms.Send (ModemManager splits a long text); r: the error, or null. Off the caller's thread. */
     void send(String number, String text, java.util.function.Consumer<String> r) {
         CALLS.execute(() -> {
             String err = null;
-            Dbus b;
-            synchronized (this) { b = bus; if (b != null) calls++; }
             try {
-                if (b == null) throw new Dbus.Error("no modem", "");
                 Map<String, Object> p = new HashMap<>();
                 p.put("number", number); p.put("text", text);
-                String path = (String) b.call(MM, state.path, MESSAGING, "Create", "a{sv}", p)[0];
-                b.callLong(MM, path, SMS, "Send", "");
+                String path = (String) invoke(state.path, MESSAGING, "Create", "a{sv}", p)[0];
+                invoke(path, SMS, "Send", "");
             } catch (Dbus.Error e) { err = e.getMessage(); D.log("broker: phone: SMS not sent: " + err); }
-            finally { synchronized (this) { if (b != null && --calls == 0) { for (Dbus x : leaving) x.close(); leaving.clear(); } } }
             String f = err;
             post(() -> r.accept(f));
         });
+    }
+    /** One method of ModemManager, waiting as long as the network takes; the bus stays open while it runs. */
+    Object[] invoke(String path, String itf, String method, String sig, Object... args) throws Dbus.Error {
+        Dbus b;
+        synchronized (this) { b = bus; if (b != null) calls++; }
+        try {
+            if (b == null || path == null) throw new Dbus.Error("no modem", "");
+            return b.callLong(MM, path, itf, method, sig, args);
+        } finally { synchronized (this) { if (b != null && --calls == 0) { for (Dbus x : leaving) x.close(); leaving.clear(); } } }
+    }
+    /** invoke off the caller's thread; r gets the error (null: done) on the observers' thread. */
+    void invokeLater(String path, String itf, String method, String sig, java.util.function.Consumer<String> r, Object... args) {
+        CALLS.execute(() -> {
+            String err = null;
+            try { invoke(path, itf, method, sig, args); } catch (Dbus.Error e) { err = e.getMessage(); D.log("broker: phone: " + method + ": " + err); }
+            String f = err;
+            if (r != null) post(() -> r.accept(f));
+        });
+    }
+    /** The properties of an object of ModemManager (a call, a bearer), or null. */
+    synchronized Map<String, Object> properties(String path, String itf) {
+        try { return bus == null ? null : bus.getAll(MM, path, itf); } catch (Dbus.Error e) { return null; }
     }
 
     static Integer num(Object o) { return o instanceof Number ? ((Number) o).intValue() : null; }
@@ -120,9 +165,9 @@ final class Modem {
     /** What ModemManager says (MM enums of ModemManager-enums.h), as Android says it. */
     static final class State {
         final String path;   // null: no modem
-        private final Map<String, Map<String, Object>> m; private final Map<String, Object> sim;
+        final Map<String, Map<String, Object>> m; private final Map<String, Object> sim;
         State(String path, Map<String, Map<String, Object>> m, Map<String, Object> sim) { this.path = path; this.m = m; this.sim = sim; }
-        private Object get(String itf, String p) { Map<String, Object> x = m.get(itf); return x == null ? null : x.get(p); }
+        Object get(String itf, String p) { Map<String, Object> x = m.get(itf); return x == null ? null : x.get(p); }
         private String str(String itf, String p) { Object o = get(itf, p); return o instanceof String ? (String) o : ""; }
         private int n(String itf, String p, int def) { Integer i = num(get(itf, p)); return i == null ? def : i; }
         private String sim(String p) { Object o = sim.get(p); return o instanceof String ? (String) o : ""; }
@@ -162,6 +207,8 @@ final class Modem {
         String imsi() { return loaded() ? sim("Imsi") : ""; }
         String imei() { String i = str(GPP, "Imei"); return i.isEmpty() ? str(MODEM, "EquipmentIdentifier") : i; }
         String baseband() { return str(MODEM, "Revision"); }
+        /** The modem's device in sysfs (its USB device). */
+        String device() { return str(MODEM, "Device"); }
         String line1() { Object l = get(MODEM, "OwnNumbers"); return l instanceof List && !((List<?>) l).isEmpty() ? (String) ((List<?>) l).get(0) : ""; }
         /** number, ids: what the caller may see */
         SubscriptionInfo info(boolean number, boolean ids) {
@@ -185,6 +232,8 @@ final class Modem {
             return new EmergencyNumber(n, country, "", EmergencyNumber.EMERGENCY_SERVICE_CATEGORY_UNSPECIFIED, new ArrayList<>(), source, EmergencyNumber.EMERGENCY_CALL_ROUTING_UNKNOWN);
         }
         private int registration() { return n(GPP, "RegistrationState", 0); }
+        /** a modem that has not failed (the radio is available) */
+        boolean available() { return path != null && modem() != -1; }
         boolean radioOff() { int s = modem(); return path == null || s == -1 || s >= 2 && s <= 5; }   // FAILED, LOCKED, DISABLED, DISABLING, ENABLING
         /** HOME, ROAMING, their SMS-only and CSFB variants */
         boolean registered() { return !radioOff() && List.of(1, 5, 6, 7, 9, 10).contains(registration()); }
@@ -198,6 +247,72 @@ final class Modem {
             }
         }
         String operatorNumeric() { return registered() ? str(GPP, "OperatorCode") : ""; }
+        /** SignalQuality's percent, or -1. */
+        int quality() {
+            Object q = get(MODEM, "SignalQuality");
+            Object v = q instanceof Object[] && ((Object[]) q).length > 0 ? ((Object[]) q)[0] : q instanceof List && !((List<?>) q).isEmpty() ? ((List<?>) q).get(0) : null;
+            Integer i = num(v);
+            return i == null ? -1 : i;
+        }
+        /** A value of Modem.Signal's technology (dBm or dB), rounded; else def. */
+        private int signal(String tech, String key, int def) {
+            Object t = get(SIGNAL, tech), v = t instanceof Map ? ((Map<?, ?>) t).get(key) : null;
+            return v instanceof Number && !Double.isNaN(((Number) v).doubleValue()) ? (int) Math.round(((Number) v).doubleValue()) : def;
+        }
+        /** SignalStrength (SignalStrengthController) for the access technology: Modem.Signal's values; without them an RSSI
+         *  from the quality, as ModemManager's percent is the CSQ RSSI from -113 to -51 dBm. Empty without service. */
+        android.telephony.SignalStrength signalStrength() {
+            if (!registered()) return new android.telephony.SignalStrength();
+            final int U = android.telephony.CellInfo.UNAVAILABLE;
+            int q = quality(), rssi = q < 0 ? U : -113 + q * 62 / 100, t = networkType();
+            android.telephony.CellSignalStrengthGsm g = new android.telephony.CellSignalStrengthGsm();
+            android.telephony.CellSignalStrengthWcdma w = new android.telephony.CellSignalStrengthWcdma();
+            android.telephony.CellSignalStrengthLte l = new android.telephony.CellSignalStrengthLte();
+            android.telephony.CellSignalStrengthNr n = new android.telephony.CellSignalStrengthNr();
+            switch (generation(t)) {
+                case 5: n = new android.telephony.CellSignalStrengthNr(U, U, U, signal("Nr5g", "rsrp", U), signal("Nr5g", "rsrq", U), signal("Nr5g", "snr", U)); break;
+                case 4: l = new android.telephony.CellSignalStrengthLte(signal("Lte", "rssi", rssi), signal("Lte", "rsrp", U), signal("Lte", "rsrq", U), signal("Lte", "snr", U), U, U); break;
+                case 3: w = new android.telephony.CellSignalStrengthWcdma(signal("Umts", "rssi", rssi), U, signal("Umts", "rscp", U), signal("Umts", "ecio", U)); break;
+                default: g = new android.telephony.CellSignalStrengthGsm(signal("Gsm", "rssi", rssi), U, U);
+            }
+            return new android.telephony.SignalStrength(new android.telephony.CellSignalStrengthCdma(), g, w, new android.telephony.CellSignalStrengthTdscdma(), l, n);
+        }
+        /** The serving cell (CellInfo of ServiceStateTracker/NetworkRegistrationInfo) from Modem.Location's "MCC,MNC,LAC,CI,TAC", or null. */
+        android.telephony.CellInfo cell(String lacci) {
+            String[] f = lacci.split(",");
+            if (!registered() || f.length < 4) return null;
+            final int U = android.telephony.CellInfo.UNAVAILABLE;
+            int lac = hex(f[2]), ci = hex(f[3]), tac = f.length > 4 ? hex(f[4]) : U;
+            String mcc = f[0], mnc = f[1], name = operatorName();
+            long now = android.os.SystemClock.elapsedRealtimeNanos();
+            android.telephony.SignalStrength s = signalStrength();
+            int c = android.telephony.CellInfo.CONNECTION_PRIMARY_SERVING;
+            switch (generation(networkType())) {
+                case 5: return new android.telephony.CellInfoNr(c, true, now, new android.telephony.CellIdentityNr(U, tac, U, new int[0], mcc, mnc, ci, name, name, List.of()),
+                        (android.telephony.CellSignalStrengthNr) first(s, android.telephony.CellSignalStrengthNr.class));
+                case 4: return new android.telephony.CellInfoLte(c, true, now, new android.telephony.CellIdentityLte(ci, U, tac, U, new int[0], U, mcc, mnc, name, name, List.of(), null),
+                        (android.telephony.CellSignalStrengthLte) first(s, android.telephony.CellSignalStrengthLte.class), new android.telephony.CellConfigLte());
+                case 3: return new android.telephony.CellInfoWcdma(c, true, now, new android.telephony.CellIdentityWcdma(lac, ci, U, U, mcc, mnc, name, name, List.of(), null),
+                        (android.telephony.CellSignalStrengthWcdma) first(s, android.telephony.CellSignalStrengthWcdma.class));
+                default: return new android.telephony.CellInfoGsm(c, true, now, new android.telephony.CellIdentityGsm(lac, ci, U, U, mcc, mnc, name, name, List.of()),
+                        (android.telephony.CellSignalStrengthGsm) first(s, android.telephony.CellSignalStrengthGsm.class));
+            }
+        }
+        private static android.telephony.CellSignalStrength first(android.telephony.SignalStrength s, Class<? extends android.telephony.CellSignalStrength> c) {
+            List<? extends android.telephony.CellSignalStrength> l = s.getCellSignalStrengths(c);
+            try { return l.isEmpty() ? c.getConstructor().newInstance() : l.get(0); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        }
+        /** The generation of a network type (TelephonyManager's network classes). */
+        private static int generation(int t) {
+            switch (t) {
+                case TelephonyManager.NETWORK_TYPE_NR: return 5;
+                case TelephonyManager.NETWORK_TYPE_LTE: return 4;
+                case TelephonyManager.NETWORK_TYPE_UMTS: case TelephonyManager.NETWORK_TYPE_HSDPA: case TelephonyManager.NETWORK_TYPE_HSUPA: case TelephonyManager.NETWORK_TYPE_HSPA:
+                case TelephonyManager.NETWORK_TYPE_HSPAP: case TelephonyManager.NETWORK_TYPE_EVDO_0: case TelephonyManager.NETWORK_TYPE_EVDO_A: case TelephonyManager.NETWORK_TYPE_EVDO_B: return 3;
+                default: return 2;
+            }
+        }
+        private static int hex(String v) { try { return Integer.parseInt(v.trim(), 16); } catch (NumberFormatException e) { return android.telephony.CellInfo.UNAVAILABLE; } }
         String operatorName() { return registered() ? str(GPP, "OperatorName") : ""; }
         /** The best of MMModemAccessTechnology; LTE with NR is NR NSA, which Android reports as LTE */
         private static final int[][] TECH = {{1 << 14 | 1 << 16 | 1 << 17, TelephonyManager.NETWORK_TYPE_LTE}, {1 << 15, TelephonyManager.NETWORK_TYPE_NR}, {1 << 9, TelephonyManager.NETWORK_TYPE_HSPAP},
@@ -223,6 +338,19 @@ final class Modem {
             s.setRoaming(roaming());
             if (registered()) s.setOperatorName(operatorName(), operatorName(), operatorNumeric());
             s.setIsManualSelection(false);
+            // ServiceStateTracker: the registration of the circuit and the packet switched domain on the cellular transport
+            int reg = registered() ? (roaming() ? NetworkRegistrationInfo.REGISTRATION_STATE_ROAMING : NetworkRegistrationInfo.REGISTRATION_STATE_HOME)
+                    : radioOff() ? NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_OR_SEARCHING
+                    : registration() == 2 ? NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_SEARCHING
+                    : registration() == 3 ? NetworkRegistrationInfo.REGISTRATION_STATE_DENIED : NetworkRegistrationInfo.REGISTRATION_STATE_NOT_REGISTERED_OR_SEARCHING;
+            int tech = networkType();
+            for (int domain : new int[] {NetworkRegistrationInfo.DOMAIN_CS, NetworkRegistrationInfo.DOMAIN_PS}) {
+                List<Integer> services = !registered() ? List.of() : domain == NetworkRegistrationInfo.DOMAIN_CS
+                        ? List.of(NetworkRegistrationInfo.SERVICE_TYPE_VOICE, NetworkRegistrationInfo.SERVICE_TYPE_SMS) : List.of(NetworkRegistrationInfo.SERVICE_TYPE_DATA);
+                s.addNetworkRegistrationInfo(new NetworkRegistrationInfo.Builder().setDomain(domain)
+                        .setTransportType(android.telephony.AccessNetworkConstants.TRANSPORT_TYPE_WWAN).setRegistrationState(reg)
+                        .setAccessNetworkTechnology(tech).setAvailableServices(services).setRegisteredPlmn(registered() ? operatorNumeric() : null).build());
+            }
             return s;
         }
         int phoneType() { return gsm() ? TelephonyManager.PHONE_TYPE_GSM : cdma() ? TelephonyManager.PHONE_TYPE_CDMA : TelephonyManager.PHONE_TYPE_NONE; }

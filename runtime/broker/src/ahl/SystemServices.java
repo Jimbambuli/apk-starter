@@ -94,18 +94,43 @@ final class SystemServices {
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.AhlPackageConfigs());
+        // SystemService.isSafeMode asks the manager: no safe mode here (PackageManager.isSafeMode, ahl.Pm)
+        if (LocalServices.getService(com.android.server.SystemServiceManager.class) == null)
+            LocalServices.addService(com.android.server.SystemServiceManager.class, new com.android.server.SystemServiceManager(Broker.context));
         if (LocalServices.getService(android.os.PowerManagerInternal.class) == null) LocalServices.addService(android.os.PowerManagerInternal.class, new Services.PowerInternal());
+        if (LocalServices.getService(com.android.server.inputmethod.InputMethodManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.inputmethod.InputMethodManagerInternal.class, new com.android.server.inputmethod.AhlInputMethods());
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
         com.android.server.wm.AhlPackageConfigs.host = Am::packageConfigurationChanged;
+        com.android.server.wm.AhlPackageConfigs.activities = t -> { Am.Start s = Am.TOKENS.get(t); return s == null || s.ai == null ? null : s.ai.getComponentName(); };
+        if (LocalServices.getService(com.android.server.UiModeManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.UiModeManagerInternal.class, new UiModeInternal());
         if (com.android.server.LocalManagerRegistry.getManager(com.android.server.usage.StorageStatsManagerLocal.class) == null)
             com.android.server.LocalManagerRegistry.addManager(com.android.server.usage.StorageStatsManagerLocal.class, StorageStatsService.LOCAL);
+    }
+
+    /** UiModeManagerService's local service: the desktop's night mode and contrast, as the configuration has them (Am.config) */
+    static final class UiModeInternal extends com.android.server.UiModeManagerInternal {
+        @Override public boolean isNightMode(int displayId) {
+            return (getDisplayUiMode(displayId) & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+        @Override public int getDisplayUiMode(int displayId) { return Am.config().uiMode; }
+        /** a display's own mode is for virtual devices; the desktop's display follows the desktop */
+        @Override public void setDisplayUiMode(int displayId, int uiMode) { }
+        @Override public float getContrast(int userId) { return DesktopLook.contrast(); }
+        @Override public void addContrastListener(ContrastListenerInternal l, java.util.concurrent.Executor e) { }
     }
 
     /** ActivityManagerInternal as far as the services here use it (one user; ahl.Am) */
     static final class Ami extends android.app.ActivityManagerInternal {
         @Override public int handleIncomingUser(int pid, int uid, int userId, boolean allowAll, int allowMode, String name, String pkg) {
             return ((Am.Ams) Broker.SERVICES.get("activity")).handleIncomingUser(pid, uid, userId, allowAll, allowMode == 2 /* ALLOW_FULL_ONLY */, name, pkg);
+        }
+        /** ActivityTaskManagerService.getTaskForActivity, as the activity client controller answers it (Am.Acc) */
+        @Override public int getTaskIdForActivity(IBinder token, boolean onlyRoot) {
+            Am.Start s = Am.TOKENS.get(token);
+            return s == null || s.task == null || (onlyRoot && !Tasks.isRoot(s)) ? -1 : s.task.id;
         }
         /** the one user, always in the foreground (CurrentUserServiceSupplier) */
         @Override public int getCurrentUserId() { return 0; }
@@ -117,6 +142,10 @@ final class SystemServices {
         @Override public boolean isAppForeground(int uid) {
             for (Am.Start s : Am.ATTACHED.values()) if (s.uid == uid) return true;
             return false;
+        }
+        /** ProcessList: a running process is TOP here (see isAppForeground), else the uid has none */
+        @Override public int getUidProcessState(int uid) {
+            return isAppForeground(uid) ? android.app.ActivityManager.PROCESS_STATE_TOP : android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
         }
         /** AMS only logs the foreground service API use (statsd) */
         @Override public void logFgsApiBegin(int apiType, int uid, int pid) { }

@@ -78,7 +78,9 @@ final class BluetoothGatts extends IBluetoothGatt.Stub implements Bluetooth.Part
     }
     public void unregisterClient(IBluetoothGattCallback cb, AttributionSource s) {
         Client c = may(s, "unregisterClient") ? client(cb) : null;
-        if (c != null) Bluez.post(() -> drop(c));
+        // out of the map at once: an app that disconnected unregisters and registers the same callback again with its next
+        // connect(); a removal posted to the module's thread could overtake that registration and take it away again
+        if (c != null) { clients.remove(c.cb.asBinder(), c); Bluez.post(() -> unlink(c)); }
     }
     private void drop(Client c) { clients.remove(c.cb.asBinder()); unlink(c); }
 

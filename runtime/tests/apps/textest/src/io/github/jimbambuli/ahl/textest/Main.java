@@ -523,9 +523,13 @@ public class Main extends Activity {
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/maps"))) { while (r.readLine() != null) n++; }
         return n;
     }
+    /** the process's proportional share of anonymous and shmem pages (kB): its heaps and buffers. Not the file-backed part
+     *  (Pss_File): the share of a library or boot image page falls and rises as other processes of the machine map it and exit */
     static long pss() throws IOException {
         long kb = 0;
-        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/smaps_rollup"))) { for (String l; (l = r.readLine()) != null; ) if (l.startsWith("Pss:")) kb = Long.parseLong(l.replaceAll("\\D", "")); }
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/smaps_rollup"))) {
+            for (String l; (l = r.readLine()) != null; ) if (l.startsWith("Pss_Anon:") || l.startsWith("Pss_Shmem:")) kb += Long.parseLong(l.replaceAll("\\D", ""));
+        }
         return kb;
     }
     static String settle() throws Exception {
@@ -542,7 +546,7 @@ public class Main extends Activity {
         settle();
         int f1 = fds(), m1 = maps();
         long p1 = pss();
-        String s = n + " cycles: fds " + f0 + " -> " + f1 + ", maps " + m0 + " -> " + m1 + ", PSS " + p0 + " -> " + p1 + " kB";
+        String s = n + " cycles: fds " + f0 + " -> " + f1 + ", maps " + m0 + " -> " + m1 + ", PSS anon+shmem " + p0 + " -> " + p1 + " kB";
         if (f1 - f0 > fdMore || p1 - p0 > kbMore) throw new IllegalStateException(s);
         return s;
     }

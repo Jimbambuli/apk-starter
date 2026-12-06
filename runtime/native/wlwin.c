@@ -1044,6 +1044,8 @@ static void nToplevelOp(JNIEnv *env, jclass c, jint id, jint op, jint arg) {
         case 3: xdg_toplevel_set_maximized(w->tl); break;
         case 4: xdg_toplevel_unset_maximized(w->tl); break;
         case 5: if (seat) xdg_toplevel_show_window_menu(w->tl, seat, last_serial, (arg >> 16) & 0xffff, arg & 0xffff); break;
+        case 6: xdg_toplevel_set_fullscreen(w->tl, NULL); break;   // Activity.requestFullscreenMode: on the output the desktop picks
+        case 7: xdg_toplevel_unset_fullscreen(w->tl); break;
     }
     wl_display_flush(dpy);
 }

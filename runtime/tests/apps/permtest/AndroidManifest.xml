@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_PASSWORD_COMPLEXITY" />
     <!-- no framework action bar: edge-to-edge (targetSdk 36) would lay the content out under it -->
     <application android:label="Permtest" android:hasCode="true" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <!-- handles no configuration change itself: relaunched on a density or size-bucket change -->
@@ -16,6 +17,13 @@
         </activity>
         <!-- handles size and density changes itself: onConfigurationChanged, no relaunch -->
         <activity android:name=".Handles" android:exported="false"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density" />
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density">
+            <!-- MIME group "pt" (Api): its types are set at run time -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeGroup="pt" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

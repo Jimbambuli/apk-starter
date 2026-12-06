@@ -182,8 +182,20 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
     public void startWatchingAsyncNoted(String pkg, com.android.internal.app.IAppOpsAsyncNotedCallback cb) { ownPackage(pkg); Objects.requireNonNull(cb); }
     public void stopWatchingAsyncNoted(String pkg, com.android.internal.app.IAppOpsAsyncNotedCallback cb) { ownPackage(pkg); Objects.requireNonNull(cb); }
     public List<android.app.AsyncNotedAppOp> extractAsyncOps(String pkg) { ownPackage(pkg); return new ArrayList<>(); }
-    /** the op history is not kept here (see above) */
-    public void noteOperationsInBatch(Map batched) {}
+    /** AppOpsService.noteOperationsInBatch: each op noted as by noteOperation (its count only feeds the history, which is
+     *  not kept here, see above) */
+    public void noteOperationsInBatch(Map batched) {
+        for (Object o : batched.keySet()) {
+            AppOpsManager.NotedOp n = (AppOpsManager.NotedOp) o;
+            noteOperation(n.getOp(), n.getUid(), n.getPackageName(), n.getAttributionTag(), n.getShouldCollectAsyncNotedOp(), n.getMessage(), n.getShouldCollectMessage());
+        }
+    }
+    /** AppOpsService.reportRuntimeAppOpAccessMessageAndGetConfig: messages are sampled for one package at a time; no
+     *  package is sampled here (nothing reads the messages back), so the answer for any other package: no op, for an hour */
+    public com.android.internal.app.MessageSamplingConfig reportRuntimeAppOpAccessMessageAndGetConfig(String pkg, SyncNotedAppOp op, String message) {
+        Objects.requireNonNull(pkg);
+        return new com.android.internal.app.MessageSamplingConfig(AppOpsManager.OP_NONE, 0, System.currentTimeMillis() + 3600_000L);
+    }
 
     // Proxy ops (AppOpsService.noteProxyOperationImpl): the proxy (the caller, or one with UPDATE_APP_OPS_STATS) first,
     // unless it is trusted and asks to be skipped, then the app it acts for.
@@ -216,7 +228,18 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
         if (next != null) active(op, next.getUid(), next.getPackageName(), next.getAttributionTag(), false);
     }
     public int permissionToOpCode(String perm) { return AppOpsManager.permissionToOpCode(perm); }
-    public boolean shouldCollectNotes(int op) { return false; }   // no op history kept
+    /** AppOpsService.shouldCollectNotes: ops forced to be collected, else those of a dangerous or app-op permission */
+    public boolean shouldCollectNotes(int op) {
+        com.android.internal.util.Preconditions.checkArgumentInRange(op, 0, AppOpsManager._NUM_OP - 1, "opCode");
+        if (AppOpsManager.shouldForceCollectNoteForOp(op)) return true;
+        String perm = AppOpsManager.opToPermission(op);
+        if (perm == null) return false;
+        try {
+            android.content.pm.PermissionInfo pi = Broker.context.getPackageManager().getPermissionInfo(perm, 0);
+            return pi.getProtection() == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+                    || (pi.getProtectionFlags() & android.content.pm.PermissionInfo.PROTECTION_FLAG_APPOP) != 0;
+        } catch (PackageManager.NameNotFoundException e) { return false; }
+    }
 
     static void enforceManage() {
         if (Am.checkComponentPermission(Manifest.permission.MANAGE_APP_OPS_MODES, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)

@@ -70,6 +70,13 @@ public interface ITelephony extends android.os.IInterface {
     boolean isRadioInterfaceCapabilitySupported(String capability) throws android.os.RemoteException;
     java.util.List<android.telephony.UiccCardInfo> getUiccCardsInfo(String pkg) throws android.os.RemoteException;
     java.util.List<String> getEquivalentHomePlmns(int sub, String pkg, String feature) throws android.os.RemoteException;
+    boolean supplyPinForSubscriber(int subId, String pin) throws android.os.RemoteException;
+    boolean supplyPukForSubscriber(int subId, String puk, String pin) throws android.os.RemoteException;
+    int[] supplyPinReportResultForSubscriber(int subId, String pin) throws android.os.RemoteException;
+    int[] supplyPukReportResultForSubscriber(int subId, String puk, String pin) throws android.os.RemoteException;
+    boolean isIccLockEnabled(int subId) throws android.os.RemoteException;
+    int setIccLockEnabled(int subId, boolean enabled, String password) throws android.os.RemoteException;
+    int changeIccLockPassword(int subId, String oldPassword, String newPassword) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements ITelephony {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }

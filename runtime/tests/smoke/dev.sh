@@ -6,9 +6,12 @@
 #   nfc     state, reader mode, foreground dispatch, start by the manifest (a package without NFC too), NDEF, polling only with a window
 #   tel     SIM, network, permissions, SMS sent and received (also without a process), calls to the desktop's dialer; telnosim, telnone
 #   telrole the SMS database (AOSP's TelephonyProvider), the default SMS app
+#   telecom a VoIP app's self-managed calls (ConnectionService, conference, transactional) and the default dialer's InCallService
+#   call    the SIM's calls over ModemManager's Modem.Voice: PSTN account, dialing, DTMF, waiting call, hold, conference, call
+#           state, call log, a missed call without a dialer
 #   none    nothing of it on the bus
 # usage: dev.sh TREE OUTDIR [PART...]   env AHL_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telrole telnosim telnone none}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-bio bioui nfc tel telrole telnosim telnone telecom call none}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
 export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis)
@@ -21,8 +24,8 @@ run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg/$DESK $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2; do mkdir -p $D/reg/io.github.jimbambuli.ahl.dev$n; cp $B/dev$n.apk $D/reg/io.github.jimbambuli.ahl.dev$n/base.apk; done
   cp $B/desktop.apk $D/reg/$DESK/base.apk
-  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
-  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" > $D/reg/packages.conf
+  for n in "com.android.permissioncontroller PermissionController" "com.android.providers.telephony TelephonyProvider" "com.android.carrierconfig CarrierConfig"; do mkdir -p $D/reg/${n% *}; cp $T/system/priv-app/${n#* }.apk $D/reg/${n% *}/base.apk; done
+  printf '%s\n' "io.github.jimbambuli.ahl.dev 10170 started $3" "io.github.jimbambuli.ahl.dev2 10171 started $4" "$DESK 10064" "com.android.permissioncontroller 10062 priv" "com.android.providers.telephony 1001 priv" "com.android.carrierconfig 10072 priv" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -147,12 +150,13 @@ tel() {
   run tel mm "$TEL" "" <<'IN'
 sleep 2; c sms +41790000009 vorher; has 10 'received io.github.jimbambuli.ahl.dev pid' $L
 am "" telstate; has 20 'done telstate' $L; am 2 telstate; has 20 'done telstate' $L2
-am "" telwatch; has 8 'subs changed' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
+am "" telwatch; has 8 'subs changed' $L; has 8 'cb signal 3' $L; c rsrp -120; has 5 'cb signal 0' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
 c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
 c modem State 11; c gpp RegistrationState 1; has 5 'cb data 2' $L; sleep 0.3; mark $L; am "" telsend,telmulti,teldatasms; more 8 'answer data' $L; more 8 'answer teil1' $L; more 8 'answer eins' $L
 c fail 1; mark $L; am "" telsend; more 8 'answer eins' $L; c fail 0
 am 2 telsend,telcall,telaction,telwatch,telrecv; has 8 'done telrecv' $L2
-am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:117' $D/portal.log; has 8 'tel:.41791111111' $D/portal.log
+am "" telussd,telpin; has 8 'ussd ok' $L
+am "" telcall,teldial,telaction,telincall; has 8 'done telincall' $L; has 8 'tel:117' $D/portal.log; has 8 'tel:.41791111111' $D/portal.log; has 8 'Call Start' $F; c far hangup
 mark $L; c sms +41790000009 "$(printf 'lang%.0s' $(seq 60))"; more 5 'received' $L; mark $L; c sms Absender "Ελλάδα 😀 $(printf 'ж%.0s' $(seq 80))"; more 5 'received' $L
 am "" kill; am 2 kill; sleep 2; mark $L; c sms +41790000009 nachher; more 10 'received io.github.jimbambuli.ahl.dev pid .*nachher' $L; sleep 1; echo "stays $(grep -c 'phone: no users' $BL)"
 c modem State 2; c modem UnlockRequired 2; sleep 0.5; mark $L; am "" telstate; more 8 'tel sim =' $L; [ -d $D/autostart ] && has 12 Exec $D/autostart/io.github.Jimbambuli.ApkStarter.desktop
@@ -165,11 +169,18 @@ IN
   for x in 'sim = 5' 'simop = 22801' 'datatype = SecurityException' 'service = SecurityException' 'line1 = SecurityException' 'imei = SecurityException' 'emergency = SecurityException' 'subs = SecurityException' 'number = SecurityException' 'cells = SecurityException' 'send = SecurityException' 'call = SecurityException' 'action = SecurityException' 'watchcall = SecurityException'; do chk $L2 "tel $x" "without permission: $x"; done
   no $L2 'tel (received|cb call)' "... no SMS, no call state"; no $L2 'cb service . Anderes' "... the operator in the service state needs the location"
   chk $L 'cb service 0 Testnetz, Schweiz roaming true manager Testnetz, Schweiz' "callback: roaming"; chk $L 'cb service 0 Anderes roaming true manager Anderes' "callback: operator, the manager's name too"
+  chk $L 'tel signal = 3 .*CellSignalStrengthLte: rssi=-70 rsrp=-95 rsrq=-10 rssnr=12' "signal strength: Modem.Signal's LTE values, level"; chk $F 'Signal Setup 5' "... refreshed (Signal.Setup)"
+  chk $F "Ussd Initiate \*130#" "USSD: Modem3gpp.Ussd.Initiate"; chk $L 'tel ussd ok \*130# Guthaben: CHF 12.50' "... the network's answer"; chk $F 'Ussd Cancel' "... a session that asks for more is ended"
+  chk $L 'tel pin = .*SecurityException|tel pin = InvocationTargetException' "SIM PIN: only with MODIFY_PHONE_STATE"
+  chk $L 'tel carrier = 2366 Swisscom 2366 Swisscom 2366' "carrier id: AOSP's carrier list (CarrierResolver: MCC/MNC 22801, the SPN of the SIM is not Swisscom's)"
+  chk $O/tel/broker.log 'carrier config [0-9]+ keys for 22801' "carrier config: the CarrierService of AOSP's CarrierConfig app for the SIM"
+  chk $L 'tel cells = CellInfoLte true ci 1752286 tac 12345 22801' "cell info: the serving cell of Modem.Location (3GPP LAC/CI)"; chk $F 'Location Setup 1 False' "... the 3GPP source on, not signalled"
+  chk $L 'cb signal 3 ' "callback: signal strength"; chk $L 'cb signal 0 .*rsrp=-120' "... its change"; chk $L 'cb cells \[CellInfoLte' "callback: cell info"
   chk $L 'tel netop = 22801/Anderes/ch' "... and from another activity"; chk $L 'cb call 0' "callback: call state"; chk $L 'cb data 2 13' "callback: data"; chk $L 'listener service 0' "PhoneStateListener"; chk $L 'subs changed 1' "subscriptions listener"
   chk $L 'answer eins result 4 3gpp' "SMS without a network"; chk $L 'answer eins result 2 3gpp' "SMS without the radio"
   chk $F "sms Send .* \+41791234567 'Grüezi €'" "SMS sent"; chk $L 'answer eins result -1 3gpp next false' "... answer"; chk $F "sms Send .* '(x{200})'" "long SMS sent"; chk $L 'answer teil0 result -1 3gpp next false' "... answer of the first part"; chk $L 'answer teil1 result -1 3gpp next true' "... and the last"
   chk $L 'answer data result 1' "data SMS: not with ModemManager"; chk $L 'answer eins result 1 ' "ModemManager fails"
-  chk $O/tel/portal.log 'OpenURI tel:\+41791234567 ' "placeCall: the desktop's dialer"; chk $O/tel/portal.log 'OpenURI tel:\+41791111111 ' "ACTION_DIAL"; chk $O/tel/portal.log 'OpenURI tel:117 ' "ACTION_CALL"; chk $L 'incall = false null' "no calls here"
+  chk $F "Voice CreateCall .*'\+41791234567'" "placeCall: the SIM dials (Modem.Voice)"; chk $O/tel/portal.log 'OpenURI tel:\+41791111111 ' "ACTION_DIAL"; chk $O/tel/portal.log 'OpenURI tel:117 ' "ACTION_CALL"; chk $L 'incall = (true|false) null' "isInCall, no default dialer"
   chk $L 'received .* parts 2 from \+41790000009 .* length 240' "long SMS received (7 bit)"; chk $L 'received .* parts 2 from Absender .* text Ελλάδα 😀 (ж){80}' "long SMS received (UCS-2, alphanumeric sender)"
   chk $L 'received io.github.jimbambuli.ahl.dev pid .* text nachher' "after the processes ended"; chk $U 'stays 0' "the connection stays for it"
   [ -n "$AHL_BOX" ] || chk $O/tel/autostart/io.github.Jimbambuli.ApkStarter.desktop 'Exec=.*boot' "the broker starts with the session"
@@ -227,6 +238,61 @@ IN
   local L=$O/telnone/log/io.github.jimbambuli.ahl.dev.log
   chk $L 'tel features false false false false false' "no modem: no features"; chk $L 'tel sim = 0' "... SIM unknown"
   no $O/telnone/broker.log 'phone: first user' "... nothing connected"; no $L 'FATAL|FAILED' "no failure"
+}
+
+telecom() {
+  run telecom "" "" "" <<'IN'
+kill $BP; wait $BP; : > $BL; : > $D/pulse; export AHL_PULSE=$D/pulse; broker   # a sound server named: microphone, and with it android.software.telecom
+${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
+am "" tcacct; has 20 'done tcacct' $L
+am "" tcin; has 15 'incall state 4 .*app in' $L; has 8 'cs in extras hallo' $L; has 8 'incall rtt failed' $L
+am "" tcout; has 10 'incall added 4 sip:bert' $L
+am "" tcconf; has 10 'incall added 4 .*conference true children 2' $L
+am "" tcend; has 10 'incall removed 7 .*conference true' $L; sleep 3
+am "" tctx; has 10 'tx disconnect ok' $L; sleep 1
+IN
+  local L=$O/telecom/log/io.github.jimbambuli.ahl.dev.log
+  chk $O/telecom/dialer.txt 'Success' "telecom set-default-dialer"
+  chk $L 'tc feature true' "android.software.telecom with a microphone"
+  chk $L 'tc register = 2 true' "self-managed account registered, enabled"; chk $L 'tc permitted = true true' "... calls permitted"
+  chk $L 'tc cs incoming' "incoming call: the app's ConnectionService"
+  chk $L 'tc incall added 2 sip:anna@example.org self true' "... in the default dialer's InCallService, ringing"
+  chk $L 'tc cs in answer' "... answered there"; chk $L 'tc incall state 4 .*hold true app in' "... active, capabilities and extras of the connection"
+  chk $L 'tc cs in audio route 8' "... audio: the speaker"; chk $L 'tc incall audio 8' "... the in-call service too"
+  chk $L 'tc cs in extras hallo' "extras from the in-call service"; chk $L 'tc incall rtt failed' "RTT request, the connection refuses"
+  chk $L 'tc incall added 4 sip:bert@example.org' "outgoing call"
+  chk $L 'tc conference = 2 calls' "conference of both calls"; chk $L 'tc incall added 4 .*conference true children 2' "... in the in-call service with its children"
+  chk $L 'tc incall parent true' "... the calls know their conference"
+  chk $L 'tc incall removed 7 .*conference true' "... disconnected"
+  for x in 'tx control' 'tx endpoint Speaker' 'tx active ok' 'tx disconnect ok'; do chk $L "tc $x" "transactional call: $x"; done
+  no $L 'FATAL|FAILED' "no failure"; no $O/telecom/broker.log 'UNIMPLEMENTED|FATAL' "no unimplemented call"
+}
+
+call() {
+  run call mm "$TEL $P.READ_CALL_LOG=granted $P.ANSWER_PHONE_CALLS=granted" "" <<'IN'
+sleep 2; ${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
+am "" tcpstn,telwatch; has 10 'done telwatch' $L
+am "" telcall; has 10 'Call Start' $F; has 10 'incall added 1 tel:' $L
+c far answer; has 10 'incall state 4 tel:' $L; am "" tcdtmf,tcstate; has 10 'Call SendDtmf' $F; has 10 'tc state' $L
+c ring +41790000077; has 10 'Voice HoldAndAccept' $F; has 10 'incall state 3 tel:' $L
+am "" tcmerge; has 10 'Call JoinMultiparty' $F; has 10 'incall added 4 .*conference true children 2' $L
+c far hangup; has 10 'incall removed 7 tel:.*41790000077' $L; sleep 1; c calls; mark $L; am "" tcstate; more 8 'tc state' $L
+${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer com.example.none > /dev/null 2>&1; sleep 3   # the in-call service is unbound 2 s after the last call
+c ring +41790000088; has 10 'telecom: call .* RINGING' $BL; sleep 1; c far hangup; has 10 'call log type 3' $BL; sleep 1
+IN
+  local L=$O/call/log/io.github.jimbambuli.ahl.dev.log F=$O/call/fake.log BL=$O/call/broker.log
+  chk $L 'tc pstn = 1 com.android.phone/com.android.services.telephony.TelephonyConnectionService 1 sim true default .*TelephonyConnectionService.* role true' "PSTN account of the SIM, default for tel:, dialer role available"
+  chk $F "Voice CreateCall .*'\+41791234567'" "placeCall: Modem.Voice.CreateCall"; chk $F 'Call Start' "... Call.Start"
+  chk $L 'incall added 1 tel:.*41791234567 self false' "... dialing, a managed call in the default dialer's InCallService"; chk $L 'incall state 4 tel:.*41791234567 self false .* hold true' "... active when the other end answers, can hold"
+  chk $F 'Call SendDtmf .* 5' "DTMF"; chk $L 'tc state = true 2 1' "call state off hook (Telecom, TelephonyManager)"
+  chk $L 'incall added 2 tel:.*41790000077' "waiting call rings"; chk $F 'Voice HoldAndAccept' "... answered: the active call is held (HoldAndAccept)"; chk $L 'incall state 3 tel:.*41791234567' "... held"
+  chk $F 'Call JoinMultiparty' "merge: multiparty"; chk $L 'incall added 4 .*conference true children 2' "... a conference with both calls"
+  chk $L 'incall removed 7 tel:.*41790000077' "the other end hangs up: removed"; chk $F 'calls *$' "... deleted from ModemManager"; chk $L 'tc state = false 0 0' "... idle again"
+  chk $L 'cb call 2' "call state callback: off hook"; chk $L 'cb call 1' "... ringing"; chk $L 'cb call 0' "... idle"
+  chk $BL 'call log type 2' "outgoing call logged"; chk $BL 'call log type 3' "missed call logged"
+  chk $BL 'telecom: desktop notification "Missed call" \+41790000088|telecom: no desktop notification' "missed call: desktop notification"
+  chk $BL 'call audio: the modem has no audio port or sound card' "audio: the modem's way (none on the fake modem)"
+  no $L 'FATAL|FAILED' "no failure"; no $O/call/out.txt 'timeout' "nothing missing"; no $BL 'UNIMPLEMENTED|FATAL|phone: .*Exception|telecom: .*Exception' "no unimplemented call"
 }
 
 none() {

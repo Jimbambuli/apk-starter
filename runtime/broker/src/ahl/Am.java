@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        android.content.LocusId locusId;   // Activity.setLocusContext (ActivityRecord.mLocusId)
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
         int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
         // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
@@ -53,6 +54,13 @@ final class Am {
         IBinder taskParent;   // activity of another process this one was started over in the same task (no NEW_TASK)
         Start below;          // activity it is over in its task
         String affinity;      // of its task
+        final java.util.Set<IBinder> captureObservers = new java.util.HashSet<>();   // registerScreenCaptureObserver
+        Caller caller;        // who started it, for Activity.getInitialCaller (ActivityCallerState)
+        Bundle savedState; android.os.PersistableBundle persistentState;   // what it saved when it stopped last
+        volatile boolean released;   // releaseActivityInstance destroyed its instance; launched anew when uncovered
+        java.util.List<android.app.ResultInfo> pendingResults;   // results that came while released
+        Boolean immersive;    // setImmersive; null: the manifest's (FLAG_IMMERSIVE)
+        boolean handoff, handoffFullTask, dockBigOverlays;   // setHandoffEnabled, setShouldDockBigOverlays: only kept
         String wlHandle;      // xdg-foreign handle of this activity's toplevel (its window layer exports it)
         volatile boolean paused;   // activityPaused was the last word (not before its first resume)
         volatile boolean stopped;  // activityStopped since its last resume (ActivityRecord.State STOPPED)
@@ -179,6 +187,28 @@ final class Am {
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
         }
         D.log("broker: configuration to " + all.size() + " processes: uiMode 0x" + Integer.toHexString(c.uiMode) + " fontScale " + c.fontScale);
+        // AMS.updateGlobalConfigurationLocked: the change to registered receivers, a new locale list to all
+        BroadcastQueue.system(new Intent(Intent.ACTION_CONFIGURATION_CHANGED).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY
+                | Intent.FLAG_RECEIVER_REPLACE_PENDING | Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS), false, Integer.MAX_VALUE);
+        localesChanged(c.getLocales());
+    }
+
+    /** The system locales as last told to apps (/data/system/locales: also across broker runs, as persist.sys.locale). */
+    private static final java.nio.file.Path LOCALES = java.nio.file.Paths.get("/data/system/locales");
+    /** ACTION_LOCALE_CHANGED when the system locales differ from those apps last heard of: changed while the broker runs
+     *  (updatePersistentConfiguration), or the desktop's language changed since its last run (checked at its start). */
+    static synchronized void localesChanged(android.os.LocaleList now) {
+        String tags = now.toLanguageTags(), was = null;
+        try {
+            if (java.nio.file.Files.exists(LOCALES)) was = java.nio.file.Files.readString(LOCALES);
+            if (tags.equals(was)) return;
+            java.nio.file.Files.createDirectories(LOCALES.getParent());
+            java.nio.file.Files.writeString(LOCALES, tags);
+        } catch (java.io.IOException e) { D.log("broker: locales: " + e); }
+        if (was == null) return;   // the first start: nothing changed
+        D.log("broker: locales " + was + " -> " + tags);
+        BroadcastQueue.system(new Intent(Intent.ACTION_LOCALE_CHANGED).addFlags(Intent.FLAG_RECEIVER_OFFLOAD_FOREGROUND
+                | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS), false, Integer.MAX_VALUE);
     }
 
     /** The process-global configuration (bindApplication, LaunchActivityItem): the display, as WMS has it. With a desktop
@@ -256,6 +286,20 @@ final class Am {
         return c;
     }
 
+    /** The desktop's time zone as persist.sys.timezone (D.setSystemProperties at start); changed by TimeEvents. */
+    static volatile String timeZone = D.desktopTimeZone();
+    /** AMS UPDATE_TIME_ZONE: every process takes the new zone (its core settings first: D.app's time zone supplier reads
+     *  "ahl_time_zone" there, the process' own persist.sys.timezone is the one of its start). */
+    static void timeZoneChanged() {
+        android.os.SystemProperties.set("persist.sys.timezone", timeZone);
+        java.util.TimeZone.setDefault(null);
+        for (Start s : new ArrayList<>(ATTACHED.values())) {
+            IApplicationThread t = s.pkg == null ? null : PROCS.get(s.proc);
+            if (t == null) continue;
+            try { t.setCoreSettings(coreSettings(s.pkg.name)); t.updateTimeZone(); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
+        }
+    }
+
     /** As CoreSettingsObserver: per-device bundles keyed by device id (deviceAwareSettingsOverride); only settings of ours. */
     static Bundle coreSettings(String pkg) {
         Bundle b = new Bundle(), d = new Bundle();
@@ -267,6 +311,7 @@ final class Am {
         String buttons = DesktopLook.buttonLayout();   // the order of our header's window buttons (9d)
         if (buttons != null) d.putString("ahl_button_layout", buttons);
         HeaderLook.put(d);   // "with Back" in the desktop's style (W2b); nothing given: WMShell's header
+        d.putString("ahl_time_zone", timeZone);   // the desktop's, also after a change (D.app)
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
     }
@@ -725,8 +770,18 @@ final class Am {
         public void unregisterUidObserver(android.app.IUidObserver o) { UidObservers.unregister(o); }
         public void addUidToObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, true); }
         public void removeUidFromObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, false); }
-        /** ActivityManagerService.isUserAMonkey: no monkey runs and there is no activity controller. */
-        public boolean isUserAMonkey() { return false; }
+        /** ActivityManagerService.isUserAMonkey: as an instrumentation's UiAutomation set it (setRunAsMonkey); there is no
+         *  activity controller (IActivityController) here */
+        public boolean isUserAMonkey() { return userIsMonkey; }
+        private volatile boolean userIsMonkey;
+        public void setUserIsMonkey(boolean monkey) {
+            int pid = Binder.getCallingPid();
+            Start s = ATTACHED.get(pid);
+            if (s == null) throw new SecurityException("Unknown process: " + pid);
+            if (s.instrument == null || s.instrument.ui == null)
+                throw new SecurityException("Only an instrumentation process with a UiAutomation can call setUserIsMonkey");
+            userIsMonkey = monkey;
+        }
         /** ProcessList.getMemoryInfo: the kernel's figures (Process natives: /proc/meminfo) and the thresholds of the
          *  OOM levels as ProcessList.updateOomLevels computes them for a 64-bit device with more than 700 MB (the top
          *  values mOomMinFreeHigh, cached levels raised; no minfree overlay configured): FOREGROUND 72 MB, VISIBLE 90 MB,
@@ -798,8 +853,17 @@ final class Am {
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
         /** ProcessList.getProcessesInErrorState: a crashing process ends at once here and none is "not responding": null. */
         public java.util.List<ActivityManager.ProcessErrorStateInfo> getProcessesInErrorState() { return null; }
-        /** No app ops service: RUN_ANY_IN_BACKGROUND is in its default mode (allowed), so no app is restricted. */
-        public boolean isBackgroundRestricted(String pkg) { return false; }
+        /** AMS.isBackgroundRestricted: of the caller's own package only; restricted unless its RUN_ANY_IN_BACKGROUND app op
+         *  is allowed (the default; `cmd appops set PKG RUN_ANY_IN_BACKGROUND ignore` restricts it, as there) */
+        public boolean isBackgroundRestricted(String pkg) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pm.byName.get(pkg);
+            if (k == null || k.uid != uid) throw new IllegalArgumentException("Uid " + uid + " cannot query restriction state for package " + pkg);
+            if (Broker.appOps == null) return false;
+            long id = Binder.clearCallingIdentity();
+            try { return Broker.appOps.checkOperation(android.app.AppOpsManager.OP_RUN_ANY_IN_BACKGROUND, uid, pkg) != android.app.AppOpsManager.MODE_ALLOWED; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
         /** One user (0), always running. */
         public boolean isUserRunning(int userId, int flags) { return userId == 0; }
         /** Report of a transaction to a frozen process (AMS logs it); no process is frozen here. */
@@ -921,6 +985,27 @@ final class Am {
                         + " is not allowed to cancel package " + r.key.pkg);
             PendingIntents.cancel(r);
         }
+        /** AMS.getIntentForIntentSender: GET_INTENT_SENDER_INTENT (signature|privileged), then a copy of its first intent */
+        public Intent getIntentForIntentSender(android.content.IIntentSender sender) {
+            enforce(android.Manifest.permission.GET_INTENT_SENDER_INTENT, "getIntentForIntentSender()");
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            return r == null || r.key.intent == null ? null : new Intent(r.key.intent);
+        }
+        /** AMS.setActivityLocusContext: the package must be the caller's; the locus goes to the activity (ATMS.setLocusId).
+         *  UsageStatsService.reportLocusUpdate has no counterpart: ahl.Usage keeps no event log. */
+        public void setActivityLocusContext(android.content.ComponentName activity, android.content.LocusId locusId, IBinder appToken) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pm.byName.get(activity.getPackageName());
+            if (k == null || k.uid != uid)   // (AOSP's message, as it reads)
+                throw new SecurityException("Calling uid " + uid + " cannot set locusIdfor package " + activity.getPackageName());
+            Start s = TOKENS.get(appToken);
+            if (s != null && s.uid == uid) s.locusId = locusId;
+        }
+        /** AMS.waitForNetworkStateUpdate: returns at once when there is nothing to wait for. Here no uid's network waits for a
+         *  process state change (no NetworkPolicyManager uid rules), so no process is sent a procStateSeq (setNetworkBlockSeq). */
+        public void waitForNetworkStateUpdate(long procStateSeq) {}
+        /** AMS.isVrModePackageEnabled: enforceSystemHasVrFeature first; no FEATURE_VR_MODE_HIGH_PERFORMANCE here */
+        public boolean isVrModePackageEnabled(android.content.ComponentName pkg) { throw new UnsupportedOperationException("VR mode not supported on this device!"); }
         public ActivityManager.PendingIntentInfo getInfoForIntentSender(android.content.IIntentSender sender) {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             return r == null ? new ActivityManager.PendingIntentInfo(null, -1, false, ActivityManager.INTENT_SENDER_UNKNOWN)
@@ -971,6 +1056,11 @@ final class Am {
                 != android.content.pm.PackageManager.PERMISSION_GRANTED)
             throw new SecurityException("Permission Denial: " + what + "() from pid=" + Binder.getCallingPid()
                     + ", uid=" + Binder.getCallingUid() + " requires " + android.Manifest.permission.MANAGE_ACTIVITY_TASKS);
+    }
+    /** ActivityManagerInternal.enforceCallingPermission */
+    static void enforce(String permission, String what) {
+        if (checkComponentPermission(permission, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("Permission Denial: " + what + " from pid=" + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid() + " requires " + permission);
     }
     static boolean isHome(Start s) {
         Intent i = s.intent;
@@ -1234,6 +1324,15 @@ final class Am {
         s.thread = thread.asBinder();
         s.token = token;
         TOKENS.put(token, s);
+        s.caller = new Caller(s.intent, s.callingUid);
+        schedule(thread, s);
+    }
+    /** LaunchActivityItem and ResumeActivityItem of the record (ActivityTaskSupervisor.realStartActivityLocked): new, or
+     *  again after releaseActivityInstance with the state it saved and the results that came meanwhile */
+    static void schedule(IApplicationThread thread, Start s) throws RemoteException {
+        IBinder token = s.token;
+        java.util.List<android.app.ResultInfo> results = s.pendingResults;
+        s.pendingResults = null;
         ClientTransaction t = new ClientTransaction(thread);
         // the process' configuration follows its top activity, the one launched now (WindowProcessController,
         // ActivityTaskSupervisor.realStartActivityLocked: prepareConfigurationForLaunchingActivity)
@@ -1241,8 +1340,8 @@ final class Am {
         if (s.ai != null && s.ai.applicationInfo != null && s.appInfo == null) s.ai.applicationInfo.overlayPaths = Pm.overlayPaths(s.pkg);   // the overlays now (ATMS.updateActivityApplicationInfo)
         proc.updateFrom(over);
         t.addTransactionItem(new LaunchActivityItem(token, s.intent, 0, s.ai, proc, over, 0, s.callingPackage,
-                null, ActivityManager.PROCESS_STATE_TOP, null, null, null, null, null, true, null, new Binder(), ACC,
-                new Binder(), false, null, new Binder(), new android.window.ActivityWindowInfo(), 0));
+                null, ActivityManager.PROCESS_STATE_TOP, s.savedState, s.persistentState, results, null, null, true, null, new Binder(), ACC,
+                new Binder(), false, null, s.caller.token, new android.window.ActivityWindowInfo(), 0));
         t.addTransactionItem(new ResumeActivityItem(token, true, false));
         thread.scheduleTransaction(t);
         Tasks.settle(s.task);   // what it covers in its task stops
@@ -1254,6 +1353,46 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
+        // ---- assist data for the autofill service (ActivityTaskManagerService.enqueueAssistContext, reportAssistContextExtras)
+        /** a request: its token (PendingAssistExtras) goes to the activity's process and comes back with the data */
+        static final class PendingAssist extends Binder {
+            final Start activity; final android.app.IAssistDataReceiver receiver; final Bundle receiverExtras;
+            PendingAssist(Start activity, android.app.IAssistDataReceiver receiver, Bundle receiverExtras) {
+                this.activity = activity; this.receiver = receiver; this.receiverExtras = receiverExtras;
+            }
+        }
+        private static final Map<IBinder, PendingAssist> ASSIST = new ConcurrentHashMap<>();
+        /** ASSIST_CONTEXT_AUTOFILL: the activity's process builds its AssistStructure (ActivityThread.handleRequestAssistContextExtras)
+         *  and reports it; without an answer in PENDING_AUTOFILL_ASSIST_STRUCTURE_TIMEOUT (2 s) the request is dropped, as there */
+        public boolean requestAutofillData(android.app.IAssistDataReceiver receiver, Bundle receiverExtras, IBinder activityToken, int flags) throws RemoteException {
+            Start s = TOKENS.get(activityToken);
+            if (s == null || s.thread == null) return false;
+            PendingAssist p = new PendingAssist(s, receiver, receiverExtras);
+            ASSIST.put(p, p);
+            IApplicationThread.Stub.asInterface(s.thread).requestAssistContextExtras(activityToken, p, android.app.ActivityManager.ASSIST_CONTEXT_AUTOFILL, 0, flags);
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> ASSIST.remove(p), 2000);
+            return true;
+        }
+        /** the activity's answer: the structure with its task and component, to the receiver as ATMS bundles it */
+        public void reportAssistContextExtras(IBinder assistToken, Bundle extras, android.app.assist.AssistStructure structure,
+                android.app.assist.AssistContent content, android.net.Uri referrer) throws RemoteException {
+            PendingAssist p = ASSIST.remove(assistToken);
+            if (p == null) return;   // too late, or not a request of this broker
+            Bundle data = new Bundle();
+            if (extras != null) data.putBundle(Intent.EXTRA_ASSIST_CONTEXT, extras);
+            if (referrer != null) data.putParcelable(Intent.EXTRA_REFERRER, referrer);
+            if (structure != null && p.activity.task != null) {
+                structure.setTaskId(p.activity.task.id);
+                structure.setActivityComponent(p.activity.ai.getComponentName());
+            }
+            Bundle b = new Bundle();   // the keys of ActivityTaskManagerInternal.ASSIST_* (VoiceInteractionSession.KEY_*)
+            if (p.activity.task != null) b.putInt("taskId", p.activity.task.id);   // ActivityTaskManagerInternal.ASSIST_TASK_ID
+            b.putBundle("data", data);
+            b.putParcelable("structure", structure);
+            b.putParcelable("content", content);
+            b.putBundle("receiverExtras", p.receiverExtras);
+            p.receiver.onHandleAssistData(b);
+        }
         /** ATMS.clearLaunchParamsForPackages (MANAGE_ACTIVITY_TASKS): LaunchParamsPersister.removeRecordForPackage, here the
          *  size the desktop gave a window of the package last (AppConfig.sized) */
         public void clearLaunchParamsForPackages(java.util.List<String> pkgs) {
@@ -1304,6 +1443,28 @@ final class Am {
                 l.add(t);
             }
             return l;
+        }
+        /** ATMS.getRecentTasks (RecentTasks.getRecentTasksImpl): without GET_TASKS a caller sees only its own; excluded from
+         *  recents (excludeFromRecents, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) only with RECENT_WITH_EXCLUDED, except the newest
+         *  (isInVisibleRange). The recents here are the living tasks: a finished task is not kept. */
+        public android.content.pm.ParceledListSlice<ActivityManager.RecentTaskInfo> getRecentTasks(int maxNum, int flags, int userId) {
+            int uid = Binder.getCallingUid();
+            boolean allowed = checkComponentPermission(android.Manifest.permission.GET_TASKS, Binder.getCallingPid(), uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+            boolean withExcluded = (flags & ActivityManager.RECENT_WITH_EXCLUDED) != 0;
+            java.util.List<ActivityManager.RecentTaskInfo> l = new java.util.ArrayList<>();
+            int i = 0;
+            for (Start s : tasks()) {
+                boolean excluded = s.ai != null && (s.ai.flags & ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0
+                        || s.intent != null && (s.intent.getFlags() & Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) != 0;
+                if (excluded && !withExcluded && i > 0) { i++; continue; }
+                i++;
+                if (l.size() >= maxNum) break;
+                if (!allowed && s.uid != uid) continue;
+                ActivityManager.RecentTaskInfo t = taskInfo(s, new ActivityManager.RecentTaskInfo(), true);
+                t.id = t.persistentId = t.taskId;
+                l.add(t);
+            }
+            return new android.content.pm.ParceledListSlice<>(l);
         }
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
@@ -1381,6 +1542,19 @@ final class Am {
         public android.graphics.Point getAppTaskThumbnailSize() {
             android.content.res.Resources r = android.content.res.Resources.getSystem();
             return new android.graphics.Point(r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_width), r.getDimensionPixelSize(com.android.internal.R.dimen.thumbnail_height));
+        }
+        /** ATMS.registerScreenCaptureObserver (Activity.registerScreenCaptureCallback): kept per activity as ActivityRecord
+         *  does. AOSP tells them when the system UI takes a screenshot (WMS.notifyScreenshotListeners); screenshots here are
+         *  the desktop's, which tells no one, so they are kept and not called. */
+        public void registerScreenCaptureObserver(IBinder token, android.app.IScreenCaptureObserver observer) {
+            enforce(android.Manifest.permission.DETECT_SCREEN_CAPTURE, "registerScreenCaptureObserver");
+            Start s = TOKENS.get(token);
+            if (s != null) synchronized (s.captureObservers) { s.captureObservers.add(observer.asBinder()); }
+        }
+        public void unregisterScreenCaptureObserver(IBinder token, android.app.IScreenCaptureObserver observer) {
+            enforce(android.Manifest.permission.DETECT_SCREEN_CAPTURE, "unregisterScreenCaptureObserver");
+            Start s = TOKENS.get(token);
+            if (s != null) synchronized (s.captureObservers) { s.captureObservers.remove(observer.asBinder()); }
         }
         /** no voice interaction session here */
         public String getVoiceInteractorPackageName(IBinder interactor) { return null; }
@@ -1505,6 +1679,7 @@ final class Am {
     }
     /** ActivityStarter.sendNewTaskResultRequestIfNeeded and the other cancelled results: RESULT_CANCELED to the caller now */
     static void cancelResult(IBinder resultTo, String resultWho, int requestCode) {
+        AppWidgets.resultSent(resultTo, resultWho, requestCode);
         Start to = resultTo == null ? null : TOKENS.get(resultTo);
         IApplicationThread t = to == null ? null : PROCS.get(to.proc);
         if (t == null) return;
@@ -1533,6 +1708,8 @@ final class Am {
         long t0 = System.nanoTime();
         // SystemUI's MediaProjectionPermissionActivity: the desktop's screen cast dialog (ScreenCapture)
         if (ScreenCapture.consent(uid, callingPackage, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
+        // the system's AppWidgetConfigActivityProxy (package android): a widget's configuration activity for its host (AppWidgets)
+        if (AppWidgets.configProxy(uid, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
         if (ri == null) return ActivityManager.START_INTENT_NOT_RESOLVED;
@@ -1832,7 +2009,26 @@ final class Am {
          *  only the window manager's count of relaunches in flight, which has no counterpart here) */
         public void activityLocalRelaunch(IBinder token) { report("activityLocalRelaunch", token); }
         public void activityRelaunched(IBinder token) { report("activityRelaunched", token); }
-        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) { report("activityStopped", token); Start s = TOKENS.get(token); if (s != null) s.stopped = true; }
+        /** ActivityRecord.activityStopped: stopped, with the state it saved (setSavedState: what a relaunch gets) */
+        public void activityStopped(IBinder token, Bundle b, android.os.PersistableBundle p, android.app.HandoffActivityData h, CharSequence d) {
+            report("activityStopped", token);
+            Start s = TOKENS.get(token);
+            if (s != null) { s.stopped = true; s.savedState = b; s.persistentState = p; }
+        }
+        /** ActivityRecord.isDestroyable, destroyImmediately: an activity that is stopped, covered in its task and has saved its
+         *  state is destroyed (not finished); uncovered again it is launched anew with that state (Tasks.lifecycle). */
+        public boolean releaseActivityInstance(IBinder token) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.finishing || s.died || s.released || s.task == null || Tasks.top(s.task) == s || !s.hidden || !s.stopped || s.savedState == null) return false;
+            IApplicationThread t = PROCS.get(s.proc);
+            if (t == null) return false;
+            report("releaseActivityInstance", token);
+            s.released = true;
+            ClientTransaction ct = new ClientTransaction(t);
+            ct.addTransactionItem(new android.app.servertransaction.DestroyActivityItem(token, false));
+            try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
+            return true;
+        }
         public void reportSizeConfigurations(IBinder token, android.window.SizeConfigurationBuckets b) {}
         public boolean willActivityBeVisible(IBinder token) { return true; }
         /** ActivityRecord.isTopOfTask: the top activity of its task (Tasks) */
@@ -1897,6 +2093,7 @@ final class Am {
         }
         /** the result of from (uid) to the activity resultTo */
         static void sendResult(IBinder resultTo, String resultWho, int requestCode, int uid, String from, int code, Intent data) {
+            AppWidgets.resultSent(resultTo, resultWho, requestCode);
             Start to = TOKENS.get(resultTo);
             IApplicationThread t = to == null ? null : PROCS.get(to.proc);
             if (t == null) return;
@@ -1904,6 +2101,12 @@ final class Am {
             java.util.List<android.app.ResultInfo> r = new java.util.ArrayList<>();
             UriGrants.grantFromIntent(uid, data, to.uid, to.pkg.name);   // ActivityRecord.sendResult: the result's Uri grants
             r.add(new android.app.ResultInfo(resultWho, requestCode, code, data));
+            if (to.released) {   // ActivityRecord.addResultLocked: delivered with its launch
+                if (to.pendingResults == null) to.pendingResults = new java.util.ArrayList<>();
+                to.pendingResults.addAll(r);
+                D.log("broker: result " + code + " of " + from + " to " + to.ai.name + " kept for its relaunch");
+                return;
+            }
             ct.addTransactionItem(new android.app.servertransaction.ActivityResultItem(resultTo, r));
             try { t.scheduleTransaction(ct); D.log("broker: result " + code + " of " + from + " to " + to.ai.name + " (request " + requestCode + ")"); }
             catch (RemoteException e) { D.log("broker: result not delivered: " + e); }
@@ -1923,6 +2126,219 @@ final class Am {
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { return false; }
             sendResult(s, code, data);
             return true;
+        }
+
+        /** ActivityClientController.onBackPressed (Activity.onBackPressed of a task's root): AOSP moves the task to the
+         *  back instead only for a main activity the home screen launched; no process is the home here (the desktop's
+         *  launcher starts apps through the shell), so as for any other launch source the activity is asked to finish. */
+        public void onBackPressed(IBinder token, android.app.IRequestFinishCallback cb) {
+            if (TOKENS.get(token) == null) return;
+            try { cb.requestFinish(); } catch (RemoteException e) { D.log("broker: onBackPressed: " + e); }
+        }
+        /** Task.shouldUpRecreateTaskLocked: another affinity needs a new task; so does the root of a document task unless the
+         *  task below it (the next one in front order) has the same affinity. */
+        public boolean shouldUpRecreateTask(IBinder token, String destAffinity) {
+            Start s = TOKENS.get(token);
+            if (s == null) return false;
+            Tasks.Task t = s.task;
+            if (t == null || t.affinity == null || !t.affinity.equals(destAffinity)) return true;
+            if (Tasks.isRoot(s) && t.intent != null && t.intent.isDocument()) {
+                java.util.List<Tasks.Task> l = Tasks.ordered();
+                int i = l.indexOf(t);
+                Tasks.Task below = i >= 0 && i + 1 < l.size() ? l.get(i + 1) : null;
+                if (below == null) return true;   // finishing does not return to an app
+                return !t.affinity.equals(below.affinity);
+            }
+            return false;
+        }
+        /** Task.navigateUpTo: the activities from this one down to its parent finish (the first with the result); the
+         *  parent is the nearest activity of destIntent's component below it in the task, else the one right below. A parent
+         *  found that way is started again with destIntent from itself and, if that started a new instance, finishes too. */
+        public boolean navigateUpTo(IBinder token, Intent destIntent, String resolvedType, int resultCode, Intent resultData) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.died || s.task == null || s.uid != Binder.getCallingUid()) return false;
+            java.util.List<Start> acts;
+            synchronized (Tasks.LOCK) { acts = new java.util.ArrayList<>(s.task.acts); }
+            int i = acts.indexOf(s);
+            Start parent = s.below;
+            boolean found = false;
+            ComponentName dest = destIntent.getComponent();
+            if (i > 0 && dest != null)
+                for (int j = i - 1; j >= 0 && !found; j--) {
+                    Start x = acts.get(j);
+                    if (Tasks.live(x) && x.ai.packageName.equals(dest.getPackageName()) && x.ai.name.equals(dest.getClassName())) { parent = x; found = true; }
+                }
+            java.util.List<Start> fin = new java.util.ArrayList<>();
+            for (int j = i; j >= 0 && acts.get(j) != parent; j--) if (Tasks.live(acts.get(j))) fin.add(acts.get(j));
+            for (Start x : fin) x.finishing = true;
+            for (Start x : fin) {
+                D.log("broker: navigate-up: " + x.ai.name + " finishes");
+                if (x.token != null) finishActivity(x.token, resultCode, resultData, 0);
+                resultCode = android.app.Activity.RESULT_CANCELED; resultData = null;   // the result goes to the first only
+            }
+            if (!found) return false;
+            long id = Binder.clearCallingIdentity();
+            try {
+                int rc = startActivityAs(s.uid, -1, s.pkg.name, destIntent, resolvedType, null, null, -1, parent.token);
+                if (rc == ActivityManager.START_SUCCESS) Tasks.finish(java.util.List.of(parent), "navigate-top");
+                return ActivityManager.isStartResultSuccessful(rc);
+            } finally { Binder.restoreCallingIdentity(id); }
+        }
+        /** ActivityRecord.finishIfSameAffinity from this activity down: they finish until one of another affinity. As there is
+         *  no lock task mode here, nothing keeps the last task from finishing. */
+        public boolean finishActivityAffinity(IBinder token) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.task == null) return false;
+            java.util.List<Start> acts, fin = new java.util.ArrayList<>();
+            synchronized (Tasks.LOCK) { acts = new java.util.ArrayList<>(s.task.acts); }
+            for (int j = acts.indexOf(s); j >= 0; j--) {
+                Start x = acts.get(j);
+                if (!java.util.Objects.equals(x.ai.taskAffinity, s.ai.taskAffinity)) break;
+                if (Tasks.live(x)) fin.add(x);
+            }
+            Tasks.finish(fin, "request-affinity");
+            return true;
+        }
+        /** ActivityRecord.finishIfSubActivity: Activity.finishActivity(requestCode) ends what this one started for that result. */
+        public void finishSubActivity(IBinder token, String resultWho, int requestCode) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.task == null) return;
+            java.util.List<Start> fin = new java.util.ArrayList<>();
+            synchronized (Tasks.LOCK) {
+                for (Start x : s.task.acts)
+                    if (Tasks.live(x) && x.resultTo == token && x.requestCode == requestCode && java.util.Objects.equals(x.resultWho, resultWho)) fin.add(x);
+            }
+            Tasks.finish(fin, "request-sub");
+        }
+        /** ActivityClientController.getCallingActivity: the component of the activity the result goes to */
+        public ComponentName getCallingActivity(IBinder token) {
+            Start s = TOKENS.get(token), to = s == null || s.resultTo == null ? null : TOKENS.get(s.resultTo);
+            return to == null ? null : to.intent.getComponent();
+        }
+        /** ActivityRecord.immersive: from the manifest (FLAG_IMMERSIVE) until the app sets it; it only matters for the
+         *  system's update lock, which a desktop does not have */
+        public boolean isImmersive(IBinder token) {
+            Start s = TOKENS.get(token);
+            if (s == null) throw new IllegalArgumentException();
+            return s.immersive != null ? s.immersive : (s.ai.flags & ActivityInfo.FLAG_IMMERSIVE) != 0;
+        }
+        public void setImmersive(IBinder token, boolean immersive) {
+            Start s = TOKENS.get(token);
+            if (s == null) throw new IllegalArgumentException();
+            s.immersive = immersive;
+        }
+        /** Handoff of an activity to another device: kept per activity as ActivityRecord does; nothing hands it off here */
+        public void setHandoffEnabled(IBinder token, boolean enabled, boolean allowFullTaskRecreation) {
+            Start s = TOKENS.get(token);
+            if (s != null) { s.handoff = enabled; s.handoffFullTask = allowFullTaskRecreation; }
+        }
+        public boolean isHandoffEnabled(IBinder token) { Start s = TOKENS.get(token); return s != null && s.handoff; }
+        public boolean isHandoffFullTaskRecreationAllowed(IBinder token) { Start s = TOKENS.get(token); return s != null && s.handoffFullTask; }
+        /** Activity.setShouldDockBigOverlays: kept per activity (ActivityRecord); it only matters next to picture-in-picture */
+        public void setShouldDockBigOverlays(IBinder token, boolean dock) { Start s = TOKENS.get(token); if (s != null) s.dockBigOverlays = dock; }
+        /** ensureValidPictureInPictureActivityParams: the device has no FEATURE_PICTURE_IN_PICTURE (Pm.systemFeatures) */
+        public boolean enterPictureInPictureMode(IBinder token, android.app.PictureInPictureParams params) {
+            throw new IllegalStateException("enterPictureInPictureMode: Device doesn't support picture-in-picture mode.");
+        }
+        public void setPictureInPictureParams(IBinder token, android.app.PictureInPictureParams params) {
+            throw new IllegalStateException("setPictureInPictureParams: Device doesn't support picture-in-picture mode.");
+        }
+        /** enforceSystemHasVrFeature: no FEATURE_VR_MODE_HIGH_PERFORMANCE here */
+        public int setVrMode(IBinder token, boolean enabled, ComponentName packageName) {
+            throw new UnsupportedOperationException("VR mode not supported on this device!");
+        }
+        /** ATMS.startLockTaskMode for an app no device policy allows: the system UI asks the user to pin the screen. A
+         *  desktop has no screen pinning (no system UI that asks), so no lock task mode starts (getLockTaskModeState stays
+         *  NONE); stopping one or its escape message then has nothing to act on, as there. */
+        public void startLockTaskModeByToken(IBinder token) {}
+        public void stopLockTaskModeByToken(IBinder token) {}
+        public void showLockTaskEscapeMessage(IBinder token) {}
+        /** showAssistFromActivity: only from the visible top activity, then to the active voice interaction service; there
+         *  is none (no assistant role holder), so AssistUtils shows no session */
+        public boolean showAssistFromActivity(IBinder token, Bundle args) { return false; }
+        /** Activity.requestFullscreenMode of a freeform task (ActivityClientController.validateMultiwindowFullscreenRequestLocked,
+         *  executeMultiWindowFullscreenRequest): the top activity of its task may take the screen (the desktop's fullscreen
+         *  state of its toplevel) and return to its window from there; the result goes back first. */
+        public void requestMultiwindowFullscreen(IBinder token, int request, android.os.IRemoteCallback callback) {
+            Start s = TOKENS.get(token);
+            if (s == null || s.task == null) return;
+            boolean enter = request == android.app.Activity.FULLSCREEN_MODE_REQUEST_ENTER;
+            int rc = Tasks.top(s.task) != s ? android.app.FullscreenRequestHandler.RESULT_FAILED_NOT_TOP_FOCUSED
+                    : enter == s.task.fullscreen ? (enter ? android.app.FullscreenRequestHandler.RESULT_FAILED_ALREADY_FULLY_EXPANDED
+                            : android.app.FullscreenRequestHandler.RESULT_FAILED_NOT_IN_FULLSCREEN_WITH_HISTORY)
+                    : android.app.FullscreenRequestHandler.RESULT_APPROVED;
+            if (callback != null) {
+                Bundle b = new Bundle();
+                b.putInt(android.app.FullscreenRequestHandler.REMOTE_CALLBACK_RESULT_KEY, rc);
+                try { callback.sendResult(b); } catch (RemoteException e) { /* the client went */ }
+            }
+            if (rc != android.app.FullscreenRequestHandler.RESULT_APPROVED) return;
+            s.task.fullscreen = enter;
+            report(enter ? "requestFullscreenMode enter" : "requestFullscreenMode exit", token);
+            Windows.fullscreen(pid(s), token, enter);
+        }
+        /** ActivityCallerState: who started the activity (the caller token of its launch, Activity.getInitialCaller), to the
+         *  system, the caller itself (ACCESS_SHARED_IDENTITY, apps from 34 on) or before 34 nobody */
+        public int getActivityCallerUid(IBinder activityToken, IBinder callerToken) {
+            Start s = callerOf(activityToken, callerToken);
+            return s == null ? android.os.Process.INVALID_UID : s.callingUid;
+        }
+        public String getActivityCallerPackage(IBinder activityToken, IBinder callerToken) {
+            Start s = callerOf(activityToken, callerToken);
+            return s == null ? null : s.callingPackage;
+        }
+        private Start callerOf(IBinder activityToken, IBinder callerToken) {
+            Start s = TOKENS.get(activityToken);
+            if (s == null || s.caller == null || s.caller.token != callerToken) return null;
+            int uid = Binder.getCallingUid();
+            if (android.os.UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return s;
+            Pm.Pkg p = pm.forUid(uid);
+            boolean shared = p != null && p.p.applicationInfo.targetSdkVersion >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+            return shared && s.callingUid == uid ? s : null;
+        }
+        /** ActivityCallerState.checkContentUriPermission: the caller must have the Uri itself; then whether the activity's
+         *  caller could use it when it started the activity (as recorded at its launch) */
+        public int checkActivityCallerContentUriPermission(IBinder activityToken, IBinder callerToken, android.net.Uri uri, int modeFlags, int userId) {
+            if (!Caller.access(uri, Binder.getCallingUid(), modeFlags))
+                throw new SecurityException("You don't have access to the content URI, hence can't check if the caller has access to it: " + uri);
+            if (!Intent.isAccessUriMode(modeFlags)) throw new IllegalArgumentException("Mode flags are not access URI mode flags: " + modeFlags);
+            Start s = TOKENS.get(activityToken);
+            Caller c = s == null ? null : s.caller;
+            if (c == null || c.token != callerToken) return PackageManager.PERMISSION_DENIED;
+            boolean ok = ((modeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0 || c.readable.contains(uri))
+                    && ((modeFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == 0 || c.writable.contains(uri));
+            return ok ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        }
+    }
+
+    /** ActivityCallerState.CallerInfo of an activity's launch: the caller token the activity got (LaunchActivityItem
+     *  initialCallerInfoAccessToken) and the content Uris of the intent the caller could read or write then. */
+    static final class Caller {
+        final IBinder token = new Binder();
+        final java.util.Set<android.net.Uri> readable = new java.util.HashSet<>(), writable = new java.util.HashSet<>();
+        Caller(Intent intent, int uid) {
+            java.util.Set<android.net.Uri> uris = new java.util.LinkedHashSet<>();
+            if (intent.getData() != null) uris.add(intent.getData());
+            android.content.ClipData c = intent.getClipData();
+            if (c != null) for (int i = 0; i < c.getItemCount(); i++) if (c.getItemAt(i).getUri() != null) uris.add(c.getItemAt(i).getUri());
+            try {
+                if (Intent.ACTION_SEND.equals(intent.getAction())) { android.net.Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri.class); if (u != null) uris.add(u); }
+                if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) { java.util.List<android.net.Uri> l = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri.class); if (l != null) uris.addAll(l); }
+            } catch (RuntimeException e) { /* extras of an unknown class: none of them counts */ }
+            for (android.net.Uri u : uris) {
+                if (!"content".equals(u.getScheme())) continue;
+                if (access(u, uid, Intent.FLAG_GRANT_READ_URI_PERMISSION)) readable.add(u);
+                if (access(u, uid, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) writable.add(u);
+            }
+        }
+        /** UriGrantsManagerService.checkUriPermission with full access for content Uris: the provider's own rules or a grant */
+        static boolean access(android.net.Uri u, int uid, int mode) {
+            long id = Binder.clearCallingIdentity();
+            try {
+                android.content.pm.ProviderInfo pi = u.getAuthority() == null ? null : pm.resolveContentProvider(u.getAuthority(), PackageManager.GET_URI_PERMISSION_PATTERNS, 0);
+                return pi != null ? UriGrants.hasAccess(pi, u, uid, mode & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                        : UriGrants.check(u, uid, mode) == PackageManager.PERMISSION_GRANTED;
+            } finally { Binder.restoreCallingIdentity(id); }
         }
     }
 }

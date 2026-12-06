@@ -88,7 +88,7 @@ final class BroadcastQueue {
         for (int i = 0; i < filter.countActions(); i++) Broker.receiver(filter.getAction(i), uid);   // the module that sends it (sticky state first)
         List<Intent> sticky = new ArrayList<>();
         synchronized (LOCK) {
-            if (filter.hasAction(Intent.ACTION_BATTERY_CHANGED)) STICKY.put(Intent.ACTION_BATTERY_CHANGED, List.of(Services.BatteryProperties.changed()));
+            if (filter.hasAction(Intent.ACTION_BATTERY_CHANGED)) STICKY.put(Intent.ACTION_BATTERY_CHANGED, new ArrayList<>(List.of(Services.BatteryProperties.changed())));
             for (int i = 0; i < filter.countActions(); i++)
                 for (Intent in : STICKY.getOrDefault(filter.getAction(i), List.of()))
                     if (matches(filter, in, null) && !sticky.contains(in)) sticky.add(in);

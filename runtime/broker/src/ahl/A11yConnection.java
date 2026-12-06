@@ -1,0 +1,284 @@
+package ahl;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.IAccessibilityServiceClient;
+import android.content.ComponentName;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Message;
+import android.os.RemoteException;
+import android.util.SparseArray;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.accessibility.IAccessibilityInteractionConnectionCallback;
+import java.util.List;
+
+/**
+ * The connection of one accessibility service in the broker (AccessibilityManagerService's AbstractAccessibilityServiceConnection):
+ * a test's UiAutomation (UiAutomationManager, Accessibility.registerUiTestAutomationService) or an app's enabled
+ * AccessibilityService (AccessibilityServiceConnection, App). Its service info, of which the service may change the dynamic
+ * part (setServiceInfo); its events (notifyAccessibilityEvent: event types, packages, notification timeout); its window and
+ * node queries, which go to the window's interaction connection (Accessibility) with a callback of the broker that hands the
+ * answer on (replaceCallbackIfNeeded's place), as far as its capabilities allow (AccessibilitySecurityPolicy); global
+ * actions (SystemActionPerformer). There is no magnification, no touch exploration (AccessibilityInputFilter) and no
+ * accessibility overlay or braille display: those calls stay unimplemented.
+ */
+class A11yConnection extends android.accessibilityservice.IAccessibilityServiceConnection.Stub {
+    static final int UI_ID = 1;   // the connection id of the UiAutomation
+    private static final float[] IDENTITY = new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1};   // no magnification, no transform
+    final int id;
+    final IAccessibilityServiceClient client;
+    final IBinder overlayToken = new Binder();   // mOverlayWindowTokens: the token of the service's accessibility overlays
+    private AccessibilityServiceInfo info;
+    private boolean usesCache;
+    private final SparseArray<AccessibilityEvent> pending = new SparseArray<>();   // mPendingEvents (notification timeout)
+
+    A11yConnection(IAccessibilityServiceClient client, AccessibilityServiceInfo info, int id) {
+        super(new android.os.PermissionEnforcer() {});   // its two enforced methods (braille displays) are not answered here
+        this.client = client; this.info = info; this.id = id;
+    }
+    /** UiAutomationConnection.registerUiTestAutomationServiceLocked: the service info of a test's UiAutomation. */
+    static AccessibilityServiceInfo uiInfo(int flags) {
+        AccessibilityServiceInfo info = new AccessibilityServiceInfo();
+        info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
+        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+        info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_FORCE_DIRECT_BOOT_AWARE;
+        info.setCapabilities(AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT
+                | AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION
+                | AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS);
+        if ((flags & android.app.UiAutomation.FLAG_NOT_ACCESSIBILITY_TOOL) == 0) info.setAccessibilityTool(true);
+        return info;
+    }
+    @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
+        try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+    }
+
+    ComponentName component() { return null; }   // the UiAutomation has none
+    public synchronized AccessibilityServiceInfo getServiceInfo() { return info; }
+    /** The dynamic part of the info (AccessibilityServiceInfo.updateDynamicallyConfigurableProperties); not the capabilities. */
+    public void setServiceInfo(AccessibilityServiceInfo i) {
+        if (i == null) return;
+        if (!i.isWithinParcelableSize()) throw new IllegalStateException("Cannot update service info: size is larger than safe parcelable limits.");
+        synchronized (this) { info.updateDynamicallyConfigurableProperties(null, i); }
+        Accessibility.service().changed();   // the clients' relevant event types
+    }
+    private String attributionTag;
+    public synchronized void setAttributionTag(String tag) { attributionTag = tag; }   // the tag of its app op notes
+    /**
+     * AccessibilitySecurityPolicy.checkAccessibilityAccess: an app's service notes OP_ACCESS_ACCESSIBILITY for each event and
+     * query (allowed: it may have them); the UiAutomation (no resolve info) always may.
+     */
+    boolean access() {
+        AccessibilityServiceInfo i = getServiceInfo();
+        if (i.getResolveInfo() == null) return true;
+        int uid = i.getResolveInfo().serviceInfo.applicationInfo.uid; String pkg = i.getResolveInfo().serviceInfo.packageName, tag;
+        synchronized (this) { tag = attributionTag; }
+        boolean own = Binder.getCallingPid() == android.os.Process.myPid();
+        long t = Binder.clearCallingIdentity();
+        try {
+            android.app.AppOpsManager ops = Broker.context.getSystemService(android.app.AppOpsManager.class);
+            return (own ? ops.noteOpNoThrow(android.app.AppOpsManager.OPSTR_ACCESS_ACCESSIBILITY, uid, pkg, tag, null)
+                    : ops.noteOp(android.app.AppOpsManager.OPSTR_ACCESS_ACCESSIBILITY, uid, pkg, tag, null)) == android.app.AppOpsManager.MODE_ALLOWED;
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
+    public void setCacheEnabled(boolean enabled) { synchronized (this) { usesCache = enabled; } Accessibility.service().changed(); }
+    synchronized boolean usesCache() { return usesCache; }
+    private boolean can(int capability) { return (getServiceInfo().getCapabilities() & capability) != 0; }
+    /** AccessibilitySecurityPolicy.canRetrieveWindowContentLocked */
+    boolean canRetrieveContent() { return can(AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT); }
+    /** canRetrieveWindowsLocked: content, and the service asked for the windows. */
+    private boolean windowsAllowed() {
+        return canRetrieveContent() && (getServiceInfo().flags & AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0 && access();
+    }
+
+    /** notifyAccessibilityEvent: the events the service wants (clientWantsEventLocked), the last of a type after the
+     *  notification timeout; WINDOW_CONTENT_CHANGED events and those without a timeout at once. */
+    void event(AccessibilityEvent e) {
+        int type = e.getEventType();
+        boolean wants = wants(e), cache = usesCache() && (android.view.accessibility.AccessibilityCache.CACHE_CRITICAL_EVENTS_MASK & type) != 0;
+        if (!wants && !cache || !access()) return;
+        AccessibilityEvent copy = new AccessibilityEvent(e);
+        long timeout = getServiceInfo().notificationTimeout;
+        android.os.Handler h = Accessibility.service().handler();
+        if (timeout > 0 && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            synchronized (pending) { pending.put(type, copy); }
+            Message m = Message.obtain(h, () -> { AccessibilityEvent p; synchronized (pending) { p = pending.get(type); pending.remove(type); } if (p != null) deliver(p, wants); });
+            m.what = type; m.obj = this;
+            h.removeMessages(type, this);
+            h.sendMessageDelayed(m, timeout);
+            return;
+        }
+        deliver(copy, wants);
+    }
+    private boolean wants(AccessibilityEvent e) {
+        AccessibilityServiceInfo i = getServiceInfo();
+        int f = fetchFlags();
+        if (e.getWindowId() != AccessibilityWindowInfo.UNDEFINED_WINDOW_ID && !e.isImportantForAccessibility()
+                && (f & AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_INCLUDE_NOT_IMPORTANT_VIEWS) == 0) return false;
+        if (e.isAccessibilityDataSensitive() && (f & AccessibilityNodeInfo.FLAG_SERVICE_IS_ACCESSIBILITY_TOOL) == 0) return false;
+        if ((i.eventTypes & e.getEventType()) != e.getEventType()) return false;
+        return i.packageNames == null || i.packageNames.length == 0 || (e.getPackageName() != null && java.util.Arrays.asList(i.packageNames).contains(e.getPackageName().toString()));
+    }
+    /** notifyAccessibilityEventInternal: the source only for a service that may retrieve the window content. */
+    private void deliver(AccessibilityEvent e, boolean wants) {
+        if (canRetrieveContent()) e.setConnectionId(id); else e.setSource((android.view.View) null);
+        e.setSealed(true);
+        try { client.onAccessibilityEvent(e, wants); } catch (RemoteException x) { }
+    }
+    /** mFetchFlags (setDynamicallyConfigurableProperties) */
+    private int fetchFlags() {
+        AccessibilityServiceInfo i = getServiceInfo();
+        int f = 0;
+        if ((i.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0) f |= AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_INCLUDE_NOT_IMPORTANT_VIEWS;
+        if ((i.flags & AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) != 0) f |= AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_REPORT_VIEW_IDS;
+        if (i.isAccessibilityTool()) f |= AccessibilityNodeInfo.FLAG_SERVICE_IS_ACCESSIBILITY_TOOL;
+        return f;
+    }
+
+    /** The answers of the window to the service (replaceCallbackIfNeeded's place). */
+    private static IAccessibilityInteractionConnectionCallback relay(IAccessibilityInteractionConnectionCallback to) {
+        return new IAccessibilityInteractionConnectionCallback.Stub() {
+            public void setFindAccessibilityNodeInfoResult(AccessibilityNodeInfo i, int id) throws RemoteException { to.setFindAccessibilityNodeInfoResult(i, id); }
+            public void setFindAccessibilityNodeInfosResult(List<AccessibilityNodeInfo> l, int id) throws RemoteException { to.setFindAccessibilityNodeInfosResult(l, id); }
+            public void setPrefetchAccessibilityNodeInfoResult(List<AccessibilityNodeInfo> l, int id) throws RemoteException { to.setPrefetchAccessibilityNodeInfoResult(l, id); }
+            public void setPerformAccessibilityActionResult(boolean ok, int id) throws RemoteException { to.setPerformAccessibilityActionResult(ok, id); }
+            public void sendTakeScreenshotOfWindowError(int code, int id) throws RemoteException { to.sendTakeScreenshotOfWindowError(code, id); }
+            public void sendAttachOverlayResult(int result, int id) throws RemoteException { to.sendAttachOverlayResult(result, id); }
+        };
+    }
+    /** The window of a query, when the service may see its content (canGetAccessibilityNodeInfoLocked). */
+    private Accessibility.Conn target(int window) { return canRetrieveContent() && access() ? Accessibility.service().window(window) : null; }
+    public String[] findAccessibilityNodeInfoByAccessibilityId(int window, long node, int id, IAccessibilityInteractionConnectionCallback cb,
+            int flags, long tid, Bundle args) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return null;
+        c.remote.findAccessibilityNodeInfoByAccessibilityId(node, null, id, relay(cb), fetchFlags() | flags, Binder.getCallingPid(), tid, null, IDENTITY, args);
+        return new String[] { c.pkg };
+    }
+    public String[] findAccessibilityNodeInfosByText(int window, long node, String text, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return null;
+        c.remote.findAccessibilityNodeInfosByText(node, text, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        return new String[] { c.pkg };
+    }
+    public String[] findAccessibilityNodeInfosByViewId(int window, long node, String view, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return null;
+        c.remote.findAccessibilityNodeInfosByViewId(node, view, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        return new String[] { c.pkg };
+    }
+    public String[] findFocus(int window, long node, int type, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return null;
+        c.remote.findFocus(node, type, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        return new String[] { c.pkg };
+    }
+    public String[] focusSearch(int window, long node, int dir, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return null;
+        c.remote.focusSearch(node, dir, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
+        return new String[] { c.pkg };
+    }
+    public boolean performAccessibilityAction(int window, long node, int action, Bundle args, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
+        Accessibility.Conn c = target(window);
+        if (c == null) return false;
+        c.remote.performAccessibilityAction(node, action, args, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid);
+        return true;
+    }
+    public AccessibilityWindowInfo.WindowListSparseArray getWindows() {
+        if (!windowsAllowed()) return null;
+        AccessibilityWindowInfo.WindowListSparseArray a = new AccessibilityWindowInfo.WindowListSparseArray();
+        a.put(android.view.Display.DEFAULT_DISPLAY, Accessibility.service().windows(id));
+        return a;
+    }
+    public AccessibilityWindowInfo getWindow(int window) {
+        if (!windowsAllowed()) return null;
+        for (AccessibilityWindowInfo w : Accessibility.service().windows(id)) if (w.getId() == window) return w;
+        return null;
+    }
+    /** AccessibilityWindowManager.getWindowIdLocked: the window of an embedded hierarchy's leash token (none here: -1). */
+    public int getWindowIdForLeashToken(IBinder token) { return Accessibility.service().windowOfLeash(token); }
+    public IBinder getOverlayWindowToken(int displayId) { return displayId == android.view.Display.DEFAULT_DISPLAY ? overlayToken : null; }
+
+    /** SystemActionPerformer of the broker. */
+    public boolean performGlobalAction(int action) {
+        long t = Binder.clearCallingIdentity();
+        try { return Accessibility.service().actions().performSystemAction(action); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    public List<AccessibilityNodeInfo.AccessibilityAction> getSystemActions() {
+        long t = Binder.clearCallingIdentity();
+        try { return Accessibility.service().actions().getSystemActions(); } finally { Binder.restoreCallingIdentity(t); }
+    }
+    public void sendGesture(int sequence, android.content.pm.ParceledListSlice steps) {}   // deprecated, does nothing there either
+    /** The base connection injects no gestures (the UiAutomation injects input itself). */
+    public void dispatchGesture(int sequence, android.content.pm.ParceledListSlice steps, int displayId) {}
+    public void setOnKeyEventResult(boolean handled, int sequence) {}   // no key events are sent to services (KeyEventDispatcher)
+    public boolean isFingerprintGestureDetectionAvailable() { return false; }   // no fingerprint gesture sensor (FEATURE_FINGERPRINT gestures)
+    public void setFocusAppearance(int strokeWidth, int color) {}   // only an app's service changes it (AccessibilityServiceConnection)
+    /** Window, transition and animator scale together (Settings.Global). */
+    public void setAnimationScale(float scale) {
+        long t = Binder.clearCallingIdentity();
+        try {
+            android.content.ContentResolver r = Broker.context.getContentResolver();
+            android.provider.Settings.Global.putFloat(r, android.provider.Settings.Global.WINDOW_ANIMATION_SCALE, scale);
+            android.provider.Settings.Global.putFloat(r, android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE, scale);
+            android.provider.Settings.Global.putFloat(r, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, scale);
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
+    public void setInstalledAndEnabledServices(List<AccessibilityServiceInfo> infos) {}   // a proxy's (ProxyAccessibilityServiceConnection) only
+    public List<AccessibilityServiceInfo> getInstalledAndEnabledServices() { return null; }
+    public boolean isAccessibilityButtonAvailable() { return false; }
+    public boolean setSoftKeyboardShowMode(int mode) { return false; }
+    public int getSoftKeyboardShowMode() { return Accessibility.service().softKeyboardShowMode(); }
+    public void setSoftKeyboardCallbackEnabled(boolean enabled) {}
+    /**
+     * The soft keyboard's input methods (InputMethodManagerInternal): there are no Android input methods here (the
+     * desktop's input method types, InputMethodManager lists none), so no id names an installed one: false, and for
+     * enabling the SecurityException of AccessibilitySecurityPolicy.canEnableDisableInputMethod for an id not in the list.
+     */
+    public boolean switchToInputMethod(String imeId) { return false; }
+    public int setInputMethodEnabled(String imeId, boolean enabled) {
+        throw new SecurityException("The input method is in a different package with the accessibility service");
+    }
+    public void disableSelf() {}
+
+    /**
+     * An app's enabled AccessibilityService (AccessibilityServiceConnection): bound by Accessibility with
+     * BIND_ACCESSIBILITY_SERVICE, initialised with its connection id and overlay token once connected; it may disable itself,
+     * dispatch gestures (MotionEventInjector, CAPABILITY_CAN_PERFORM_GESTURES), change the focus appearance and the soft
+     * keyboard's show mode.
+     */
+    static final class App extends A11yConnection {
+        final ComponentName component;
+        boolean softKeyboardCallback;
+        App(IAccessibilityServiceClient client, AccessibilityServiceInfo info, int id, ComponentName component) { super(client, info, id); this.component = component; }
+        @Override ComponentName component() { return component; }
+        @Override public void disableSelf() {
+            long t = Binder.clearCallingIdentity();
+            try { Accessibility.service().disable(component); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        @Override public void dispatchGesture(int sequence, android.content.pm.ParceledListSlice steps, int displayId) {
+            if ((getServiceInfo().getCapabilities() & AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES) == 0) return;
+            long t = Binder.clearCallingIdentity();
+            try { Accessibility.service().gestures().inject(steps.getList(), client, sequence, displayId, getServiceInfo().isAccessibilityTool()); }
+            finally { Binder.restoreCallingIdentity(t); }
+        }
+        @Override public void setFocusAppearance(int strokeWidth, int color) { Accessibility.service().setFocusAppearance(strokeWidth, color); }
+        /** isAccessibilityButtonAvailableLocked: requested, and SystemUI shows the button */
+        @Override public boolean isAccessibilityButtonAvailable() {
+            return (getServiceInfo().flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) != 0 && Accessibility.service().buttonShown();
+        }
+        /** AccessibilityUserState.setSoftKeyboardModeLocked: the mode in Settings.Secure, the services told. */
+        @Override public boolean setSoftKeyboardShowMode(int mode) {
+            long t = Binder.clearCallingIdentity();
+            try { return Accessibility.service().setSoftKeyboardShowMode(mode, component); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        @Override public void setSoftKeyboardCallbackEnabled(boolean enabled) { synchronized (this) { softKeyboardCallback = enabled; } }
+        synchronized boolean softKeyboardCallback() { return softKeyboardCallback; }
+    }
+}

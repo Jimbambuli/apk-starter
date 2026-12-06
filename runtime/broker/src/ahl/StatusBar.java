@@ -4,7 +4,7 @@ import android.os.Parcel;
 import android.os.RemoteException;
 
 /**
- * StatusBarManagerService ("statusbar"), first method only. The desktop has no Android status bar or quick settings,
+ * StatusBarManagerService ("statusbar"), the methods apps reach. The desktop has no Android status bar or quick settings,
  * so a tile's listening request has no receiver (accepted, logged). Caller checks of the real service: not rebuilt.
  */
 final class StatusBar extends com.android.internal.statusbar.IStatusBarService.Stub {
@@ -17,9 +17,45 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
         D.log("broker: tile listening request " + cn.flattenToShortString() + " (no quick settings on the desktop)");
     }
 
+    /** StatusBarManagerService's panels (the notification shade, quick settings) with no status bar registered (mBar null):
+     *  EXPAND_STATUS_BAR checked, nothing opens (the desktop's own notification list has no call to open it) */
+    public void expandNotificationsPanel() { expand(); }
+    public void expandSettingsPanel(String subPanel) { expand(); }
+    public void collapsePanels() { expand(); }
+    private static void expand() {
+        if (Am.checkComponentPermission(android.Manifest.permission.EXPAND_STATUS_BAR, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), -1, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("StatusBarManagerService: Neither user " + android.os.Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.EXPAND_STATUS_BAR + ".");
+    }
+
+    /** StatusBarManagerService.requestAddTile with no status bar registered (mBar null): the caller's own exported tile
+     *  service is checked (every running process is in the foreground here, Am), then the request ends with
+     *  TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE, as there. */
+    public void requestAddTile(android.content.ComponentName cn, CharSequence label, android.graphics.drawable.Icon icon, int user,
+            com.android.internal.statusbar.IAddTileResultCallback cb) throws RemoteException {
+        Pm.Pkg k = Broker.pm.forUid(android.os.Binder.getCallingUid());
+        if (k == null || !k.name.equals(cn.getPackageName()))   // checkCallingUidPackage
+            throw new SecurityException("Package " + cn.getPackageName() + " does not belong to the calling uid " + android.os.Binder.getCallingUid());
+        if (user != 0) { cb.onTileRequest(android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_NOT_CURRENT_USER); return; }
+        android.content.pm.ResolveInfo r;
+        long id = android.os.Binder.clearCallingIdentity();
+        try { r = Broker.pm.resolveService(new android.content.Intent(android.service.quicksettings.TileService.ACTION_QS_TILE).setComponent(cn), null, 0, 0); }
+        finally { android.os.Binder.restoreCallingIdentity(id); }
+        boolean valid = r != null && r.serviceInfo.exported && android.Manifest.permission.BIND_QUICK_SETTINGS_TILE.equals(r.serviceInfo.permission);   // isComponentValidTileService
+        D.log("broker: tile add request " + cn.flattenToShortString() + (valid ? " (no status bar)" : " (not a tile service)"));
+        cb.onTileRequest(valid ? android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE : android.app.StatusBarManager.TILE_ADD_REQUEST_ERROR_BAD_COMPONENT);
+    }
+
     /** StatusBarManagerService's LocalServices side, as with no status bar registered (mBar null): MediaRouter2's
      *  showSystemOutputSwitcher reaches it and nothing is shown. */
     static final class Internal implements com.android.server.statusbar.StatusBarManagerInternal {
+        /** The recent apps (SystemUI's Recents): the desktop's overview of its windows, KWin's or GNOME Shell's. */
+        @Override public void toggleRecentApps() {
+            try { Dbus.session().call("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", "Overview"); return; }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+            try { Dbus.session().set("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive", "b", true); }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+        }
         @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
     }
 }

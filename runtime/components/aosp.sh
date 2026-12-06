@@ -10,7 +10,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -103,7 +103,9 @@ build() {
   echo ${KEY[aosp]} > $OUT/art/key
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
-  mkdir -p $OUT/system/etc/permissions; { echo "<permissions>"; sed -n '/<library/,/\/>/p' $X/frameworks/base/data/etc/platform.xml; echo "</permissions>"; } > $OUT/system/etc/permissions/platform.xml
+  # of platform.xml the shared libraries and the system's power save allowlist (AlarmManagerService's exemption from the exact alarm permission)
+  mkdir -p $OUT/system/etc/permissions; { echo "<permissions>"; sed -n -e '/<library/,/\/>/p' -e '/<allow-in-power-save/p' $X/frameworks/base/data/etc/platform.xml; echo "</permissions>"; } > $OUT/system/etc/permissions/platform.xml
+  grep -q '<allow-in-power-save package="com.android.providers.calendar"' $OUT/system/etc/permissions/platform.xml
   # NsdService (ahl.Nsd) as the Tethering APEX has it: its code, and its resources app (ahl.Pm: an app of the APEX)
   $cp $I/packages/modules/Connectivity/service/service-connectivity/android_common_apex31/dex/service-connectivity.jar $OUT/system/framework/
   mkdir -p $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources
@@ -135,7 +137,28 @@ build() {
   $cp $PO/system/priv-app/DownloadProvider/DownloadProvider.apk $OUT/system/priv-app/
   { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.providers.downloads">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
     > $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
+  # the carrier configurations by carrier (CarrierConfigLoader binds its CarrierService): AOSP's default carrier config app
+  $cp $PO/system/system_ext/priv-app/CarrierConfig/CarrierConfig.apk $OUT/system/priv-app/
+  $cp $X/frameworks/base/data/etc/com.android.carrierconfig.xml $OUT/system/etc/permissions/privapp-permissions-com.android.carrierconfig.xml
   grep -q WRITE_MEDIA_STORAGE $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
+  # contacts and call log (ContactsProvider, android.uid.shared, the build's shared key) and calendar (CalendarProvider,
+  # android.uid.calendar) as base_system.mk/handheld_system.mk have them, with their entries of the platform's privapp
+  # allowlist; the apps that answer INSERT/EDIT/PICK for contacts and events, as handheld_product.mk: Contacts (privileged,
+  # shared key, its own allowlist file) and Calendar
+  local p; for p in ContactsProvider CalendarProvider; do $cp $PO/system/priv-app/$p/$p.apk $OUT/system/priv-app/; done
+  for p in contacts calendar; do
+    { echo "<permissions>"; sed -n "/<privapp-permissions package=\"com.android.providers.$p\">/,/<\/privapp-permissions>/p" $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
+      > $OUT/system/etc/permissions/privapp-permissions-com.android.providers.$p.xml
+    grep -q GET_ACCOUNTS_PRIVILEGED $OUT/system/etc/permissions/privapp-permissions-com.android.providers.$p.xml
+  done
+  $cp $PO/system/product/priv-app/Contacts/Contacts.apk $OUT/system/priv-app/; $cp $X/frameworks/base/data/etc/com.android.contacts.xml $OUT/system/etc/permissions/privapp-permissions-com.android.contacts.xml
+  mkdir -p $OUT/system/app; $cp $PO/system/product/app/Calendar/Calendar.apk $OUT/system/app/
+  # Credential Manager's selector (CredentialManagerUi: config_credentialManagerDialogComponent), privileged and
+  # platform-signed as handheld_system.mk has it, with its entry of the platform's privapp allowlist
+  $cp $PO/system/priv-app/CredentialManager/CredentialManager.apk $OUT/system/priv-app/
+  { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.credentialmanager">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
+    > $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
+  grep -q SET_BIOMETRIC_DIALOG_ADVANCED $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
   # device configuration of DocumentsUI (static resource overlay, vendor/ahl/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/AhlDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)

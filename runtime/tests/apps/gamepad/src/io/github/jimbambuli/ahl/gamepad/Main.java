@@ -24,6 +24,7 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
         im.registerInputDeviceListener(this, new Handler(getMainLooper()));
         for (int id : im.getInputDeviceIds()) describe("list", InputDevice.getDevice(id));
         for (int id : im.getInputDeviceIds()) if (InputDevice.getDevice(id) != null && InputDevice.getDevice(id).supportsSource(InputDevice.SOURCE_GAMEPAD)) outputs(InputDevice.getDevice(id));
+        for (int id : im.getInputDeviceIds()) if (InputDevice.getDevice(id) != null) sensors(InputDevice.getDevice(id));
         Vibrator v = getSystemService(Vibrator.class);
         log("system vibrator " + v.hasVibrator() + " amplitude " + v.hasAmplitudeControl());
         v.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE));
@@ -50,6 +51,19 @@ public class Main extends Activity implements InputManager.InputDeviceListener {
             d.getVibrator().vibrate(VibrationEffect.createWaveform(new long[] {500, 100}, 0));   // repeats until cancelled
             new Handler().postDelayed(() -> { d.getVibrator().cancel(); log("cancelled"); }, 700);
         }, 600);
+    }
+
+    /** the motion sensors of a controller (InputDevice.getSensorManager): listed, the accelerometer's events */
+    static void sensors(InputDevice d) {
+        android.hardware.SensorManager sm = d.getSensorManager();
+        for (android.hardware.Sensor s : sm.getSensorList(android.hardware.Sensor.TYPE_ALL)) {
+            log("sensor id " + d.getId() + " \"" + s.getName() + "\" type " + s.getType());
+            if (s.getType() != android.hardware.Sensor.TYPE_ACCELEROMETER) continue;
+            log("sensor listening " + sm.registerListener(new android.hardware.SensorEventListener() {
+                @Override public void onSensorChanged(android.hardware.SensorEvent e) { log(String.format("sensor event type %d x %.1f y %.1f z %.1f", e.sensor.getType(), e.values[0], e.values[1], e.values[2])); }
+                @Override public void onAccuracyChanged(android.hardware.Sensor s, int a) {}
+            }, s, android.hardware.SensorManager.SENSOR_DELAY_GAME));
+        }
     }
 
     static void describe(String what, InputDevice d) {

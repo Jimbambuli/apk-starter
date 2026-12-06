@@ -87,4 +87,8 @@ final class Content extends android.content.IContentService.Stub {
     public boolean isSyncActive(android.accounts.Account account, String authority, android.content.ComponentName cn) { need(android.Manifest.permission.READ_SYNC_STATS); return false; }
     public boolean isSyncPending(android.accounts.Account account, String authority, android.content.ComponentName cn) { need(android.Manifest.permission.READ_SYNC_STATS); return false; }
     public void requestSync(android.accounts.Account account, String authority, android.os.Bundle extras, String callingPackage) {}   // no adapter
+    // ContentService.sync/syncAsUser -> SyncManager.scheduleSync: no adapter for any (account, authority), nothing is
+    // scheduled (ContactsProvider asks for a sync of its authority when it creates its database)
+    public void sync(android.content.SyncRequest request, String callingPackage) {}
+    public void syncAsUser(android.content.SyncRequest request, int userId, String callingPackage) {}
 }

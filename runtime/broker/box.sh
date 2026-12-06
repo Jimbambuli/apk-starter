@@ -157,6 +157,8 @@ fi
 # HIDL as on a device without hwservicemanager (MediaCas looks for it)
 [ "$role" = zygote ] && CORE=$CORE,android.os.HwBinder,android.os.HwParcel,android.os.HwBlob,android.os.HwRemoteBinder,android.os.HidlSupport,android.os.HidlMemory
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
+# the broker: its system windows' ViewRootImpls (ahl.SystemWindows: autofill's dropdown and dialogs) make SurfaceControls
+[ "$role" = broker ] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder,android.window.InputTransferToken,android.view.PointerIcon,android.hardware.SyncFence,android.hardware.OverlayProperties,android.view.CompositionSamplingListener,android.graphics.BLASTBufferQueue,android.view.InputApplicationHandle,android.view.InputWindowHandle,android.view.SurfaceSession,android.view.InputChannel,android.view.InputEventReceiver,android.view.InputEventSender,android.view.WindowManagerGlobal,android.view.MotionPredictor
 # am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (ahl.Instrument)
 [[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.database.CursorWindow
 [ "$role" = zygote ] && ulimit -Sn 32768 2>/dev/null   # as init gives apps: surfaces and buffers are descriptors
@@ -226,9 +228,11 @@ case $role in
     # (AHL_PIPEWIRE); apps get a connection restricted to the camera node from the broker (ahl.Camera), not this socket
     [ -n "$AHL_PIPEWIRE" ] && ex+=(--bind $AHL_PIPEWIRE /run/ahl/pipewire-0 --setenv PIPEWIRE_REMOTE /run/ahl/pipewire-0)
     # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
-    # (AHL_INPUT: /dev/input, or a test directory), never guessed; AHL_INPUT_NODES (tests): evdev nodes the test made
-    # (uinput) at /run/ahl/evdev/NAME, the targets of the symlinks in its AHL_INPUT directory
-    [ -n "$AHL_INPUT" ] && ex+=(--dev-bind $AHL_INPUT /dev/input)
+    # (AHL_INPUT: /dev/input, or a test directory), never guessed, at /run/ahl/input; the reader's /dev/input is the
+    # broker's own directory with links to just the game controllers among them (ahl.Input: the desktop's keyboards and
+    # pointers are not opened); AHL_INPUT_NODES (tests): evdev nodes the test made (uinput) at /run/ahl/evdev/NAME, the
+    # targets of the symlinks in its AHL_INPUT directory
+    [ -n "$AHL_INPUT" ] && ex+=(--dev-bind $AHL_INPUT /run/ahl/input --dir /dev/input)
     for n in $AHL_INPUT_NODES; do ex+=(--dev-bind $n /run/ahl/evdev/${n##*/}); done
     # MIDI (ahl.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (AHL_MIDI)
     [ -n "$AHL_MIDI" ] && ex+=(--dev-bind $AHL_MIDI /dev/snd/seq)

@@ -30,4 +30,25 @@ public interface IConnectionServiceAdapter extends android.os.IInterface {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
     }
+    void addConferenceCall(String callId, ParcelableConference conference, Session.Info sessionInfo) throws android.os.RemoteException;
+    void addConferenceCallFromConnection(String callId, ParcelableConference conference, Session.Info sessionInfo) throws android.os.RemoteException;
+    void addExistingConnection(String callId, ParcelableConnection connection, Session.Info sessionInfo) throws android.os.RemoteException;
+    void handleCreateConferenceComplete( String callId, ConnectionRequest request, ParcelableConference connection, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onPhoneAccountChanged(String callId, PhoneAccountHandle pHandle, Session.Info sessionInfo) throws android.os.RemoteException;
+    void queryRemoteConnectionServices(com.android.internal.telecom.RemoteServiceCallback callback, String callingPackage, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setAudioProcessing(String callId, Session.Info sessionInfo, int useCase) throws android.os.RemoteException;
+    void setAudioRoute(String callId, int audioRoute, String bluetoothAddress, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setConferenceState(String callId, boolean isConference, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setIsConferenced(String callId, String conferenceCallId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setPulling(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setSimulatedRinging(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void setConferenceMergeFailed(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onPostDialWait(String callId, String remaining, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onPostDialChar(String callId, char nextChar, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onRttInitiationSuccess(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onRttInitiationFailure(String callId, int reason, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onRttSessionRemotelyTerminated(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void onRemoteRttRequest(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void resetConnectionTime(String callId, Session.Info sessionInfo) throws android.os.RemoteException;
+    void queryLocation(String callId, long timeoutMillis, String provider, android.os.ResultReceiver callback, Session.Info sessionInfo) throws android.os.RemoteException;
 }

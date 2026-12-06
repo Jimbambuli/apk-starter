@@ -43,6 +43,7 @@ public class Main extends Activity {
     }
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if ("widget".equals(getIntent().getStringExtra("io.github.jimbambuli.ahl.steps"))) startActivity(new Intent(this, WidgetHost.class));   // W3
         log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
         log("mode " + getClass().getSimpleName() + (isInMultiWindowMode() ? " multi-window" : " fullscreen"));   // freeform task or a phone's (W4)
         look();
@@ -138,7 +139,8 @@ public class Main extends Activity {
                 block(0xff557733, "later", () -> { start(Over.class); new Handler().postDelayed(this::finish, 4000); }),
                 block(0xff224466, "back", () -> log("moveTaskToBack " + moveTaskToBack(true))), capture(),
                 block(0xff996633, "icon", this::icon), block(0xff6633cc, "clear", () -> { Step.phase = 0; start(StepB.class); }),
-                row(block(0xff339966, "glass", () -> start(Glass.class)), block(0xffcc9900, "coords", () -> start(Coords.class))), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0)), text());
+                row(block(0xff339966, "glass", () -> start(Glass.class)), block(0xffcc9900, "coords", () -> start(Coords.class)),
+                        block(0xff5599dd, "client", () -> { Up.phase = 0; startActivityForResult(new Intent(this, Up.class), 7); })), block(0xff66ccaa, "watch", this::watch), row(carry(), carry(0xffcc3366, "fling", "flung-W10", View.DRAG_FLAG_GLOBAL), carry(0xff6699ff, "drop", "dropped", 0)), text());
         root.setOnTouchListener((v, e) -> pen(e)); root.setOnHoverListener((v, e) -> pen(e));   // a stylus beside the blocks (W15)
         setContentView(root);
     }
@@ -197,7 +199,7 @@ public class Main extends Activity {
         if ("task".equals(i.getStringExtra("clear"))) new Handler(getMainLooper()).postDelayed(() -> { log("start Main clearing the task");
             startActivity(new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)); }, 1000);
     }
-    @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); }
+    @Override protected void onResume() { super.onResume(); log("resume " + getClass().getSimpleName()); if (getClass() == Main.class) Up.mainResumed(this); }
     Dialog ask(int color, String name, Runnable r) {
         Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
         d.setContentView(column(Color.WHITE, block(color, name, () -> { d.dismiss(); r.run(); })), new ViewGroup.LayoutParams(dp(200), dp(120)));

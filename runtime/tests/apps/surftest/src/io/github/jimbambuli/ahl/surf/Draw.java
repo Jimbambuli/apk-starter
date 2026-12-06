@@ -28,7 +28,10 @@ import android.view.SurfaceControlViewHost;
  * io.github.jimbambuli.ahl.surf2 as another app, which also tries what a holder of a layer must not.
  */
 public final class Draw extends Service {
-    static final int CANVAS = 1, GL = 2, LAYER = 3, ATTACK = 4, EMBED = 5, VANISH = 6;
+    static final int CANVAS = 1, GL = 2, LAYER = 3, ATTACK = 4, EMBED = 5, VANISH = 6, RECOLOR = 7, EVENTS = 8;
+    android.view.View embedded;   // EMBED's view
+    final StringBuilder events = new StringBuilder();   // what EMBED's view got, until EVENTS takes it
+    void event(String e) { synchronized (events) { events.append(' ').append(e); } }
     SurfaceControl kept;
     SurfaceControlViewHost host;
 
@@ -75,7 +78,13 @@ public final class Draw extends Service {
                         host = new SurfaceControlViewHost(this, getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0), (IBinder) d.getBinder("token"));
                         android.view.View v = new android.view.View(this);
                         v.setBackgroundColor(d.getInt("color"));
+                        v.setFocusable(true); v.setFocusableInTouchMode(true);
+                        v.setOnTouchListener((x, e) -> { event(android.view.MotionEvent.actionToString(e.getActionMasked())); return true; });
+                        v.setOnKeyListener((x, code, e) -> { event("key " + code + (e.getAction() == android.view.KeyEvent.ACTION_DOWN ? " down" : " up")); return true; });
+                        v.getViewTreeObserver().addOnWindowFocusChangeListener(has -> event("focus " + has));
                         host.setView(v, 100, 60);
+                        v.requestFocus();   // its keys, once its window has the focus
+                        embedded = v;
                         synchronized (got) { got[0] = host.getSurfacePackage(); got.notify(); }
                     } catch (Throwable e) { android.util.Log.e("surf", "embed", e); synchronized (got) { got[0] = e; got.notify(); } }
                 });
@@ -84,6 +93,12 @@ public final class Draw extends Service {
                 out.putParcelable("package", (SurfaceControlViewHost.SurfacePackage) got[0]);
                 return "ok";
             }
+            case RECOLOR: {   // the embedded view draws anew (its next frame joins the SurfaceSyncGroup of the host's process)
+                int color = d.getInt("color");
+                new Handler(getMainLooper()).post(() -> embedded.setBackgroundColor(color));
+                return "ok";
+            }
+            case EVENTS: synchronized (events) { String e = events.toString().trim(); events.setLength(0); return e; }
             case ATTACK: return attack(sc);
             case VANISH: Process.killProcess(Process.myPid());
         }

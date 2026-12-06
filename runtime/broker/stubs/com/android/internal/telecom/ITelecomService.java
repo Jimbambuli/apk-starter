@@ -54,4 +54,14 @@ public interface ITelecomService extends android.os.IInterface {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
     }
+    void acceptHandover(android.net.Uri srcAddr, int videoState, PhoneAccountHandle destAcct, String callingPackage) throws android.os.RemoteException;
+    void acceptRingingCallWithVideoState(String callingPackage, int videoState) throws android.os.RemoteException;
+    void addNewIncomingConference(PhoneAccountHandle phoneAccount, Bundle extras, String callingPackage) throws android.os.RemoteException;
+    android.content.Intent createManageBlockedNumbersIntent(String callingPackage) throws android.os.RemoteException;
+    android.net.Uri getAdnUriForPhoneAccount(PhoneAccountHandle accountHandle, String callingPackage) throws android.os.RemoteException;
+    PhoneAccountHandle getSimCallManagerForUser(int userId, String callingPackage) throws android.os.RemoteException;
+    boolean handlePinMmiForPhoneAccount(PhoneAccountHandle accountHandle, String dialString, String callingPackage) throws android.os.RemoteException;
+    boolean hasManageOngoingCallsPermission(String callingPackage) throws android.os.RemoteException;
+    boolean isInExternalCall(String callingPackage, String callingFeatureId) throws android.os.RemoteException;
+    void startConference(java.util.List<android.net.Uri> participants, Bundle extras, String callingPackage) throws android.os.RemoteException;
 }

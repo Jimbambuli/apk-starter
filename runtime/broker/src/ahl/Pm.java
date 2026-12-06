@@ -284,11 +284,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
     }
-    /** The install-time grants of every package again (restorePermissionState of all packages), as permission definitions changed */
+    /** The install-time grants of every package again (restorePermissionState of all packages), as permission definitions
+     *  changed; a runtime permission that is still defined keeps its state (the user's decision), one whose definition
+     *  went is no longer held */
     void regrant() {
         for (Pkg o : byName.values()) {
             Set<String> g = new HashSet<>();
-            for (String r : o.p.requestedPermissions) if (grantedAtInstall(o, r, o.runtime)) g.add(r);
+            for (String r : o.p.requestedPermissions)
+                if (RuntimePermissions.isRuntime(permissionInfo(r, 0)) ? o.granted.contains(r) : grantedAtInstall(o, r, o.runtime)) g.add(r);
             o.granted.retainAll(g); o.granted.addAll(g);
         }
     }
@@ -432,6 +435,43 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.ACCESS_MEDIA_LOCATION, android.Manifest.permission.READ_MEDIA_AUDIO,
             android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
             android.Manifest.permission.POST_NOTIFICATIONS));
+    /** DefaultPermissionGrantPolicy.STORAGE_PERMISSIONS */
+    static final List<String> DEFAULT_GRANTS_STORAGE = List.of(android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.ACCESS_MEDIA_LOCATION, android.Manifest.permission.READ_MEDIA_AUDIO,
+            android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
+    // DefaultPermissionGrantPolicy's groups and what grantDefaultSystemHandlerPermissions gives the contacts and calendar
+    // providers (system fixed, or granted: the user may revoke) and the system apps of CATEGORY_APP_CONTACTS/_CALENDAR
+    static final List<String> CONTACTS = List.of(android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS,
+            android.Manifest.permission.GET_ACCOUNTS);
+    static final List<String> CALENDAR = List.of(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR);
+    static final List<String> CALL_LOG = List.of(android.Manifest.permission.READ_CALL_LOG, android.Manifest.permission.WRITE_CALL_LOG);
+    static final List<String> PHONE = List.of(android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.READ_CALL_LOG, android.Manifest.permission.WRITE_CALL_LOG, android.Manifest.permission.ADD_VOICEMAIL,
+            android.Manifest.permission.USE_SIP, android.Manifest.permission.PROCESS_OUTGOING_CALLS, android.Manifest.permission.ANSWER_PHONE_CALLS);
+    @SafeVarargs static Set<String> union(List<String>... groups) {
+        Set<String> s = new HashSet<>(); for (List<String> g : groups) s.addAll(g); return s;
+    }
+    static final Map<String, Set<String>> SYSTEM_FIXED = Map.of(
+            "contacts-provider", union(CONTACTS, PHONE, CALL_LOG),
+            "calendar-provider", union(CALENDAR));
+    static final Map<String, Set<String>> SYSTEM_DEFAULT = Map.of(
+            "contacts-provider", union(DEFAULT_GRANTS_STORAGE),
+            "calendar-provider", union(CONTACTS, DEFAULT_GRANTS_STORAGE),
+            "contacts-app", union(CONTACTS, PHONE),
+            "calendar-app", union(CALENDAR, CONTACTS, List.of(android.Manifest.permission.POST_NOTIFICATIONS)));
+    /** Which of the default handlers above the package is: getDefaultProviderAuthorityPackage(ContactsContract/CalendarContract
+     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR); else "". */
+    static String defaultHandler(Pkg k) {
+        if (hostsAuthority(k, android.provider.ContactsContract.AUTHORITY)) return "contacts-provider";
+        if (hostsAuthority(k, android.provider.CalendarContract.AUTHORITY)) return "calendar-provider";
+        for (PackageParser.Activity a : k.p.activities)
+            for (PackageParser.ActivityIntentInfo f : a.intents) {
+                if (!f.hasAction(android.content.Intent.ACTION_MAIN)) continue;
+                if (f.hasCategory(android.content.Intent.CATEGORY_APP_CONTACTS)) return "contacts-app";
+                if (f.hasCategory(android.content.Intent.CATEGORY_APP_CALENDAR)) return "calendar-app";
+            }
+        return "";
+    }
     /** getDefaultProviderAuthorityPackage: the package has a provider of one of these authorities. */
     static boolean hostsAuthority(Pkg k, String... auths) {
         for (PackageParser.Provider p : k.p.providers)
@@ -458,6 +498,11 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 if (perm.startsWith("android.permission.BLUETOOTH_") && k.p.implicitPermissions.contains(perm) && !runtime.containsKey(perm)) return true;
                 // DefaultPermissionGrantPolicy: the system packages of the "media" and "downloads" providers, system fixed
                 if (k.priv && DEFAULT_GRANTS.contains(perm) && hostsAuthority(k, "media", "downloads")) return true;
+                // ... of the contacts and calendar providers and the default contacts and calendar apps
+                if (k.priv) {
+                    if (SYSTEM_FIXED.getOrDefault(defaultHandler(k), Collections.emptySet()).contains(perm)) return true;
+                    if (SYSTEM_DEFAULT.getOrDefault(defaultHandler(k), Collections.emptySet()).contains(perm)) return !Boolean.FALSE.equals(runtime.get(perm));
+                }
                 return Boolean.TRUE.equals(runtime.get(perm));
             case PermissionInfo.PROTECTION_SIGNATURE:   // PermissionManagerServiceImpl.shouldGrantPermissionBySignature
                 // LineageOS for microG: microG Services is a privileged app holding INSTALL_LOCATION_PROVIDER, the system's network
@@ -553,7 +598,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public ParceledListSlice<PackageInfo> getInstalledPackages(long flags, int userId) {
         Broker.who("package.getInstalledPackages");
         List<PackageInfo> l = new ArrayList<>();
-        for (Pkg k : byName.values()) l.add(packageInfo(k, flags, userId));
+        // ComputerEngine.getInstalledPackagesBody: the packages the flags exclude (no PackageInfo for them) are left out
+        for (Pkg k : byName.values()) { PackageInfo i = packageInfo(k, flags, userId); if (i != null) l.add(i); }
         return new ParceledListSlice<>(l);
     }
     public ParceledListSlice<ApplicationInfo> getInstalledApplications(long flags, int userId) {
@@ -693,6 +739,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     public int getPackageUid(String pkg, long flags, int userId) {
         Pkg k = byName.get(pkg);
         if (k == null && "android".equals(pkg)) return UserHandle.getUid(userId, android.os.Process.SYSTEM_UID);   // the platform package (framework-res)
+        if (k != null && (flags & PackageManager.MATCH_SYSTEM_ONLY) != 0 && !k.priv) return -1;   // ComputerEngine: MATCH_SYSTEM_ONLY, system apps only
         return k == null ? -1 : UserHandle.getUid(userId, k.uid);
     }
     public ApplicationInfo getApplicationInfo(String pkg, long flags, int userId) {
@@ -959,8 +1006,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (HostHardware.fingerprint()) Sensors.feature(f, PackageManager.FEATURE_FINGERPRINT);
         if (HostHardware.location) for (String n : new String[] {PackageManager.FEATURE_LOCATION, PackageManager.FEATURE_LOCATION_NETWORK}) Sensors.feature(f, n);
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
-        if (System.getenv("AHL_PULSE") != null) Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
+        if (System.getenv("AHL_PULSE") != null) {
+            Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
+            Sensors.feature(f, PackageManager.FEATURE_TELECOM);      // CDD 7.4.1.2: microphone and audio output, so VoIP calls through Telecom (ahl.Telecom)
+        }
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (ahl.Midi)
+        Sensors.feature(f, PackageManager.FEATURE_APP_WIDGETS);   // AppWidgetService (ahl.AppWidgets) with the starter app as host
+        // handheld_core_hardware.xml: autofill and credentials; AOSP's services (Broker: "autofill", "credential"), the providers are apps
+        for (String n : new String[] {PackageManager.FEATURE_AUTOFILL, PackageManager.FEATURE_CREDENTIALS}) Sensors.feature(f, n);
         // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
         for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
@@ -1009,6 +1062,309 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return fi != null && fi.version >= version;
     }
     public void notifyPackageUse(String pkg, int reason) {}
+
+    // The rest of IPackageManager as PMS answers it (IPackageManagerImpl, ComputerEngine): mostly the holders of a system
+    // permission; for an app its own package (enforceOwnerRights).
+    private static boolean holds(String p) { return Broker.context.checkCallingOrSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+    private static void enforce(String p, String msg) { Broker.context.enforceCallingOrSelfPermission(p, msg); }
+    /** PMS.enforceOwnerRights: the system, or the uid of the package itself */
+    private Pkg owner(String pkg) {
+        int uid = android.os.Binder.getCallingUid();
+        Pkg k = byName.get(pkg);
+        if (UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return k;
+        Pkg me = forUid(uid);
+        if (me == null || !me.name.equals(pkg)) throw new SecurityException("Calling uid " + uid + " does not own package " + pkg);
+        return me;
+    }
+    /** PackageArchiver.getArchivedAppIcon: the icon of an archived package; none is archived here, so null */
+    public android.graphics.Bitmap getArchivedAppIcon(String pkg, UserHandle user, String callingPkg) {
+        Objects.requireNonNull(pkg); Objects.requireNonNull(user);
+        return null;
+    }
+    /** PMS.requestChecksumsInternal: the files' checksums from ApkChecksums (com.android.server.pm.AhlChecksums) */
+    public void requestPackageChecksums(String pkg, boolean includeSplits, int optional, int required, List trustedInstallers,
+            android.content.pm.IOnChecksumsReadyListener listener, int userId) {
+        Objects.requireNonNull(pkg); Objects.requireNonNull(listener);
+        ApplicationInfo ai = getApplicationInfo(pkg, 0, userId);
+        if (ai == null) throw new android.os.ParcelableException(new PackageManager.NameNotFoundException(pkg));
+        android.content.Context c;
+        try { c = D.systemContext(); } catch (Throwable e) { throw new IllegalStateException(e); }
+        com.android.server.pm.AhlChecksums.request(c, ai, getInstallSourceInfo(pkg, userId), includeSplits, optional, required, trustedInstallers, listener);
+    }
+    /** PMS.setSplashScreenTheme: the caller's own package; kept for its next start (ActivityStarter asks getSplashScreenTheme) */
+    final Map<String, String> splashThemes = new java.util.concurrent.ConcurrentHashMap<>();
+    public void setSplashScreenTheme(String pkg, String themeId, int userId) {
+        RuntimePermissions.user(userId);
+        if (owner(pkg) == null) return;
+        if (themeId == null) splashThemes.remove(pkg); else splashThemes.put(pkg, themeId);
+    }
+    public String getSplashScreenTheme(String pkg, int userId) { RuntimePermissions.user(userId); owner(pkg); return splashThemes.get(pkg); }
+    /** ComputerEngine.isPackageAvailable: installed for the user (not hidden, none is here) */
+    public boolean isPackageAvailable(String pkg, int userId) {
+        if (userId != 0) return false;
+        Pkg k = byName.get(pkg);
+        return k != null && k.p != null;
+    }
+    /** PMS: only package verification agents (PACKAGE_VERIFICATION_AGENT); there is no verifier here, so no pending
+     *  verification the ids could name */
+    public void extendVerificationTimeout(int id, int codeAtTimeout, long delay) {
+        if (id >= 0) enforce(android.Manifest.permission.PACKAGE_VERIFICATION_AGENT, "Only package verification agents can extend verification timeouts");
+    }
+    public void verifyPendingInstall(int id, int code) {
+        if (id >= 0) enforce(android.Manifest.permission.PACKAGE_VERIFICATION_AGENT, "Only package verification agents can verify applications");
+    }
+    /** MIME groups (PMS.setMimeGroup/getMimeGroup): the groups the package's intent filters declare; setting one gives
+     *  those filters its types (IntentFilter's dynamic data types), as PackageSetting.mimeGroups. In memory. */
+    private final Map<String, Map<String, Set<String>>> mimeGroups = new HashMap<>();
+    private static List<android.content.IntentFilter> filters(Pkg k) {
+        List<android.content.IntentFilter> l = new ArrayList<>();
+        for (List<? extends PackageParser.Component<? extends PackageParser.IntentInfo>> cs : List.of(k.p.activities, k.p.receivers, k.p.services, k.p.providers))
+            for (PackageParser.Component<? extends PackageParser.IntentInfo> c : cs) l.addAll(c.intents);
+        return l;
+    }
+    /** PackageParser does not read android:mimeGroup; as for the properties, the current parser's filters give their
+     *  groups to PackageParser's ones (component by component, filter by filter), on first use */
+    private synchronized Map<String, Set<String>> mimeGroups(Pkg k) {
+        Map<String, Set<String>> m = mimeGroups.get(k.name);
+        if (m != null) return m;
+        m = new HashMap<>();
+        long id = android.os.Binder.clearCallingIdentity();
+        try {
+            android.content.pm.parsing.result.ParseResult<com.android.internal.pm.parsing.pkg.ParsedPackage> r =
+                    com.android.internal.pm.pkg.parsing.ParsingPackageUtils.parseDefault(android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing(),
+                            new File(k.p.applicationInfo.getCodePath()), 0, Collections.emptyList(), false, new ParseCallback());
+            if (r.isError()) throw new IllegalStateException(r.getErrorMessage());
+            com.android.server.pm.pkg.AndroidPackage a = r.getResult();
+            Map<String, List<com.android.internal.pm.pkg.component.ParsedIntentInfo>> parsed = new HashMap<>();
+            for (List<? extends com.android.internal.pm.pkg.component.ParsedComponent> cs : List.of(a.getActivities(), a.getReceivers(), a.getServices(), a.getProviders()))
+                for (com.android.internal.pm.pkg.component.ParsedComponent c : cs) parsed.put(c.getName(), c.getIntents());
+            for (List<? extends PackageParser.Component<? extends PackageParser.IntentInfo>> cs : List.of(k.p.activities, k.p.receivers, k.p.services, k.p.providers))
+                for (PackageParser.Component<? extends PackageParser.IntentInfo> c : cs) {
+                    List<com.android.internal.pm.pkg.component.ParsedIntentInfo> l = parsed.getOrDefault(c.className, List.of());
+                    for (int i = 0; i < Math.min(l.size(), c.intents.size()); i++) {
+                        android.content.IntentFilter f = l.get(i).getIntentFilter();
+                        for (int j = 0; j < f.countMimeGroups(); j++) { c.intents.get(i).addMimeGroup(f.getMimeGroup(j)); m.put(f.getMimeGroup(j), new HashSet<>()); }
+                    }
+                }
+        } catch (Exception e) { D.log("broker: MIME groups of " + k.name + " not read: " + e); }
+        finally { android.os.Binder.restoreCallingIdentity(id); }
+        mimeGroups.put(k.name, m);
+        return m;
+    }
+    public List<String> getMimeGroup(String pkg, String group) {
+        Pkg k = owner(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown package " + pkg);
+        Set<String> t;
+        synchronized (this) { t = mimeGroups(k).get(group); }
+        if (t == null) throw new IllegalArgumentException("Unknown MIME group " + group + " for package " + pkg);
+        return new ArrayList<>(t);
+    }
+    public void setMimeGroup(String pkg, String group, List<String> types) {
+        Pkg k = owner(pkg);
+        if (k == null) throw new IllegalArgumentException("Unknown package " + pkg);
+        List<String> l = types == null ? List.of() : types;
+        for (String t : l) if (t.length() > 255) throw new IllegalArgumentException("MIME type length exceeds 255 characters");
+        synchronized (this) {
+            Map<String, Set<String>> m = mimeGroups(k);
+            if (!m.containsKey(group)) throw new IllegalArgumentException("Unknown MIME group " + group + " for package " + pkg);
+            m.put(group, new HashSet<>(l));
+            for (android.content.IntentFilter f : filters(k)) {
+                if (f.countMimeGroups() == 0) continue;
+                f.clearDynamicDataTypes();
+                for (int i = 0; i < f.countMimeGroups(); i++)
+                    for (String t : m.get(f.getMimeGroup(i)))
+                        try { f.addDynamicDataType(t); } catch (android.content.IntentFilter.MalformedMimeTypeException e) { D.log("broker: mime group " + group + ": " + e); }
+            }
+        }
+    }
+    /** PMS.getSuspendedPackageAppExtras: the caller's own package; no package is suspended here, so no extras */
+    public Bundle getSuspendedPackageAppExtras(String pkg, int userId) {
+        int uid = android.os.Binder.getCallingUid();
+        if (getPackageUid(pkg, 0, userId) != uid) throw new SecurityException("Calling package " + pkg + " does not belong to calling uid " + uid);
+        return null;
+    }
+    /** ComputerEngine.isPackageQuarantinedForUser: quarantine comes from suspending with a quarantine flag; none here */
+    public boolean isPackageQuarantinedForUser(String pkg, int userId) {
+        if (byName.get(pkg) == null) throw new IllegalArgumentException("Unknown target package: " + pkg);
+        return false;
+    }
+    /** PMS.relinquishUpdateOwnership: only the update owner gives it up; no installer here asks for update ownership */
+    public void relinquishUpdateOwnership(String target) {
+        if (byName.get(target) == null) throw new IllegalArgumentException("Unknown target package: " + target);
+        throw new SecurityException("Caller is not the current update owner.");
+    }
+    /** ComputerEngine.getUidForSharedUser: the app id of the shared user a package declares, else INVALID_UID */
+    public int getUidForSharedUser(String name) {
+        if (name == null) return android.os.Process.INVALID_UID;
+        for (Pkg k : byName.values()) if (k.p != null && name.equals(k.p.mSharedUserId)) return k.uid;
+        return android.os.Process.INVALID_UID;
+    }
+    /** Key sets (KeySetManagerService): one token per set of public keys, the package's signing keys and the sets its
+     *  manifest names (<key-sets>) */
+    private final Map<Set<java.security.PublicKey>, android.os.Binder> keySets = new HashMap<>();
+    private synchronized android.os.IBinder keySet(Set<java.security.PublicKey> keys) {
+        return keys == null ? null : keySets.computeIfAbsent(keys, x -> new android.os.Binder());
+    }
+    private synchronized Set<java.security.PublicKey> keysOf(android.os.IBinder token) {
+        for (Map.Entry<Set<java.security.PublicKey>, android.os.Binder> e : keySets.entrySet()) if (e.getValue() == token) return e.getKey();
+        return null;
+    }
+    private Pkg keyPackage(String pkg) {
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) throw new IllegalArgumentException("Unknown package: " + pkg);
+        return k;
+    }
+    private static Set<java.security.PublicKey> signingKeys(Pkg k) {
+        Set<java.security.PublicKey> s = new HashSet<>();
+        if (k.p.mSigningDetails.publicKeys != null) s.addAll(k.p.mSigningDetails.publicKeys);
+        return s;
+    }
+    public android.content.pm.KeySet getKeySetByAlias(String pkg, String alias) {
+        if (pkg == null || alias == null) return null;
+        Pkg k = keyPackage(pkg);
+        android.util.ArraySet<java.security.PublicKey> keys = k.p.mKeySetMapping == null ? null : k.p.mKeySetMapping.get(alias);
+        return new android.content.pm.KeySet(keySet(keys == null ? null : new HashSet<>(keys)));
+    }
+    public android.content.pm.KeySet getSigningKeySet(String pkg) {
+        if (pkg == null) return null;
+        Pkg k = keyPackage(pkg);
+        int uid = android.os.Binder.getCallingUid();
+        if (UserHandle.getAppId(uid) != k.uid && uid != android.os.Process.SYSTEM_UID) throw new SecurityException("May not access signing KeySet of other apps.");
+        return new android.content.pm.KeySet(keySet(signingKeys(k)));
+    }
+    public boolean isPackageSignedByKeySet(String pkg, android.content.pm.KeySet ks) {
+        if (pkg == null || ks == null) return false;
+        Set<java.security.PublicKey> keys = keysOf(ks.getToken());
+        return keys != null && signingKeys(keyPackage(pkg)).containsAll(keys);
+    }
+    public boolean isPackageSignedByKeySetExactly(String pkg, android.content.pm.KeySet ks) {
+        if (pkg == null || ks == null) return false;
+        Set<java.security.PublicKey> keys = keysOf(ks.getToken());
+        return keys != null && signingKeys(keyPackage(pkg)).equals(keys);
+    }
+    /** ComputerEngine.getApplicationHiddenSettingAsUser (MANAGE_USERS): an unknown package counts as hidden */
+    public boolean getApplicationHiddenSettingAsUser(String pkg, int userId) {
+        enforce(android.Manifest.permission.MANAGE_USERS, null);
+        Pkg k = byName.get(pkg);
+        return k == null || k.p == null || hidden.contains(pkg);
+    }
+    /** PMS.setApplicationHiddenSettingAsUser (MANAGE_USERS): a hidden package stays installed but is left out like an
+     *  uninstalled one; here it is only recorded (in memory), the queries do not leave it out (see the round's report) */
+    final Set<String> hidden = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public boolean setApplicationHiddenSettingAsUser(String pkg, boolean hide, int userId) {
+        enforce(android.Manifest.permission.MANAGE_USERS, null);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) return false;
+        return hide ? hidden.add(pkg) : hidden.remove(pkg);
+    }
+    /** ComputerEngine.getAllIntentFilters: the intent filters of the package's activities */
+    public ParceledListSlice<android.content.IntentFilter> getAllIntentFilters(String pkg) {
+        Pkg k = TextUtils.isEmpty(pkg) ? null : byName.get(pkg);
+        if (k == null || k.p == null || k.p.activities.isEmpty()) return ParceledListSlice.emptyList();
+        List<android.content.IntentFilter> l = new ArrayList<>();
+        for (PackageParser.Activity a : k.p.activities) l.addAll(a.intents);
+        return new ParceledListSlice<>(l);
+    }
+    /** The pre-Android 12 domain verification (DomainVerificationLegacySettings): no verifier, no user state set, so
+     *  undefined; updating it needs SET_PREFERRED_APPLICATIONS (DomainVerificationService.setLegacyUserState) */
+    public int getIntentVerificationStatus(String pkg, int userId) { return PackageManager.INTENT_FILTER_DOMAIN_VERIFICATION_STATUS_UNDEFINED; }
+    public boolean updateIntentVerificationStatus(String pkg, int status, int userId) {
+        enforce(android.Manifest.permission.SET_PREFERRED_APPLICATIONS, "Caller " + android.os.Binder.getCallingUid() + " does not hold " + android.Manifest.permission.SET_PREFERRED_APPLICATIONS);
+        return byName.containsKey(pkg);
+    }
+    /** DomainVerificationProxyV1.queueLegacyVerifyResult: only the verification agent (INTENT_FILTER_VERIFICATION_AGENT) */
+    public void verifyIntentFilter(int id, int code, List<String> failedDomains) {
+        enforce(android.Manifest.permission.INTENT_FILTER_VERIFICATION_AGENT, "Caller " + android.os.Binder.getCallingUid() + " is not allowed to change verification status");
+    }
+    /** Moving packages between volumes (MOUNT_UNMOUNT_FILESYSTEMS): there is one volume, no move ever runs */
+    public int getMoveStatus(int moveId) { enforce(android.Manifest.permission.MOUNT_UNMOUNT_FILESYSTEMS, null); return PackageManager.MOVE_FAILED_INTERNAL_ERROR; }
+    public void registerMoveCallback(android.content.pm.IPackageMoveObserver cb) { enforce(android.Manifest.permission.MOUNT_UNMOUNT_FILESYSTEMS, null); }
+    public void unregisterMoveCallback(android.content.pm.IPackageMoveObserver cb) { enforce(android.Manifest.permission.MOUNT_UNMOUNT_FILESYSTEMS, null); }
+    /** PMS.freeStorage (ALLOCATE_AGGRESSIVE etc.): the apps' caches are what installd frees first; the caller needs
+     *  CLEAR_APP_CACHE */
+    public void freeStorage(String volumeUuid, long bytes, int flags, android.content.IntentSender pi) {
+        enforce(android.Manifest.permission.CLEAR_APP_CACHE, null);
+        boolean ok = freeCaches(bytes);
+        if (pi != null) try { pi.sendIntent(null, ok ? 1 : 0, null, null, null); } catch (android.content.IntentSender.SendIntentException e) { }
+    }
+    public void freeStorageAndNotify(String volumeUuid, long bytes, int flags, android.content.pm.IPackageDataObserver observer) {
+        enforce(android.Manifest.permission.CLEAR_APP_CACHE, null);
+        boolean ok = freeCaches(bytes);
+        if (observer != null) try { observer.onRemoveCompleted(null, ok); } catch (android.os.RemoteException e) { }
+    }
+    /** installd freeCache: the apps' caches, one app after the other, until enough is free; true if it is */
+    private boolean freeCaches(long bytes) {
+        File d = new File(System.getenv("AHL_APPS"));
+        for (Pkg k : new ArrayList<>(byName.values())) {
+            if (d.getUsableSpace() >= bytes) return true;
+            if (k.p != null) installs.deleteCaches(k);
+        }
+        return d.getUsableSpace() >= bytes;
+    }
+    /** PMS.deleteApplicationCacheFilesAsUser: INTERNAL_DELETE_CACHE_FILES, or DELETE_CACHE_FILES for the own package
+     *  (else, as AOSP, only a warning and nothing is deleted) */
+    public void deleteApplicationCacheFiles(String pkg, android.content.pm.IPackageDataObserver observer) { deleteApplicationCacheFilesAsUser(pkg, UserHandle.getCallingUserId(), observer); }
+    public void deleteApplicationCacheFilesAsUser(String pkg, int userId, android.content.pm.IPackageDataObserver observer) {
+        int uid = android.os.Binder.getCallingUid();
+        if (!holds(android.Manifest.permission.INTERNAL_DELETE_CACHE_FILES)) {
+            if (holds(android.Manifest.permission.DELETE_CACHE_FILES)) {
+                D.log("broker: calling uid " + uid + " does not have " + android.Manifest.permission.INTERNAL_DELETE_CACHE_FILES + ", silently ignoring");
+                return;
+            }
+            enforce(android.Manifest.permission.INTERNAL_DELETE_CACHE_FILES, null);
+        }
+        RuntimePermissions.user(userId);
+        Pkg k = byName.get(pkg);
+        if (k != null && k.p != null) installs.deleteCaches(k);
+        if (observer != null) try { observer.onRemoveCompleted(pkg, true); } catch (android.os.RemoteException e) { }
+    }
+    /** PMS.clearApplicationUserData (CLEAR_APP_USER_DATA): as ActivityManager's, without ending the app first */
+    public void clearApplicationUserData(String pkg, android.content.pm.IPackageDataObserver observer, int userId) {
+        enforce(android.Manifest.permission.CLEAR_APP_USER_DATA, null);
+        RuntimePermissions.user(userId);
+        Pkg k = byName.get(pkg);
+        if (k == null || k.p == null) {
+            if (observer != null) try { observer.onRemoveCompleted(pkg, false); } catch (android.os.RemoteException e) { }
+            return;
+        }
+        installs.clearData(k, observer);
+    }
+    /** IPackageManagerBase.deletePackageAsUser: deletePackageVersioned (DELETE_PACKAGES), the result to the legacy observer */
+    public void deletePackageAsUser(String pkg, int versionCode, android.content.pm.IPackageDeleteObserver observer, int userId, int flags) {
+        enforce(android.Manifest.permission.DELETE_PACKAGES, null);
+        RuntimePermissions.user(userId);
+        Installs.WORK.execute(() -> {
+            int code;
+            try { synchronized (Installs.INSTALL_LOCK) { code = installs.deleteLocked(pkg, versionCode, (flags & PackageManager.DELETE_KEEP_DATA) != 0); } }
+            catch (Exception | Error e) { code = PackageManager.DELETE_FAILED_INTERNAL_ERROR; D.log("broker: delete " + pkg + ": " + android.util.Log.getStackTraceString(e)); }
+            D.log("broker: delete " + pkg + " -> " + PackageManager.deleteStatusToString(code, null));
+            if (observer != null) try { observer.packageDeleted(pkg, code); } catch (android.os.RemoteException e) { }
+        });
+    }
+    /** PMS.flushPackageRestrictionsAsUser: the per-user package state is written as it changes here */
+    public void flushPackageRestrictionsAsUser(int userId) { RuntimePermissions.user(userId); }
+    /** PMS.installExistingPackageAsUser (INSTALL_PACKAGES or INSTALL_EXISTING_PACKAGES): one user, so a package is
+     *  either installed for it already (INSTALL_SUCCEEDED) or not there at all */
+    public int installExistingPackageAsUser(String pkg, int userId, int installFlags, int installReason, List<String> allowlisted) {
+        if (!holds(android.Manifest.permission.INSTALL_PACKAGES)) enforce(android.Manifest.permission.INSTALL_EXISTING_PACKAGES, null);
+        RuntimePermissions.user(userId);
+        Pkg k = byName.get(pkg);
+        return k != null && k.p != null ? PackageManager.INSTALL_SUCCEEDED : PackageManager.INSTALL_FAILED_INVALID_URI;
+    }
+    /** Cross profile intent filters (INTERACT_ACROSS_USERS_FULL, MANAGE_PROFILE_AND_DEVICE_OWNERS to clear them): there is
+     *  no other profile, so there is nothing a filter could forward to */
+    public void addCrossProfileIntentFilter(android.content.IntentFilter filter, String owner, int sourceUserId, int targetUserId, int flags) {
+        enforce(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL, null);
+        owner(owner);
+    }
+    public void clearCrossProfileIntentFilters(int sourceUserId, String owner) {
+        enforce(android.Manifest.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS, null);
+        owner(owner);
+    }
+    /** The packages of the shared libraries "android.ext.services" and "android.ext.shared" (ComputerEngine
+     *  getRequiredSharedLibrary): neither is declared on this system */
+    public String getServicesSystemSharedLibraryPackageName() { return null; }
+    public String getSharedSystemSharedLibraryPackageName() { return null; }
     public int checkPermission(String perm, String pkg, int userId) {
         Broker.who("package.checkPermission");
         if ("com.android.shell".equals(pkg) || Instrument.Delegate.forPackage(pkg, perm))   // AccessCheckDelegate.checkPermission
@@ -1256,7 +1612,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** PMS.getAppMetadataFd: no app metadata file is kept (see getAppMetadataSource): null. */
     public android.os.ParcelFileDescriptor getAppMetadataFd(String pkg, int userId) { getAppMetadataSource(pkg, userId); return null; }
     /** Auto revoke of unused permissions is not built: no package is exempt (allowlisted) from it either. */
-    public boolean isAutoRevokeWhitelisted(String pkg) { return false; }
+    /** PMS.isAutoRevokeWhitelisted: the caller's own package, exempted by the app op AUTO_REVOKE_PERMISSIONS_IF_UNUSED */
+    public boolean isAutoRevokeWhitelisted(String pkg) {
+        int uid = android.os.Binder.getCallingUid();
+        long id = android.os.Binder.clearCallingIdentity();
+        try { return ((AppOps) Broker.service("appops")).checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, uid, pkg) == android.app.AppOpsManager.MODE_IGNORED; }
+        finally { android.os.Binder.restoreCallingIdentity(id); }
+    }
     /** InstallSource reason: unknown (the user's own install), as for `pm install` and installers without a reason. */
     public int getInstallReason(String pkg, int userId) { return PackageManager.INSTALL_REASON_UNKNOWN; }
 

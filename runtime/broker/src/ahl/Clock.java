@@ -22,6 +22,8 @@ final class Clock {
     private static final List<Timer> TIMERS = new ArrayList<>();
     private static ParcelFileDescriptor[] fds;   // elapsed, RTC
     private static Thread thread;
+    /** Runs when the wall clock was set (the RTC timerfd is cancelled; only while a wall clock timer is armed). */
+    static volatile Runnable onSet;
 
     /** timerfd of CLOCK_BOOTTIME or CLOCK_REALTIME; armed at an absolute time in ms (also woken when the clock is set), 0: not */
     private static native int nTimer(boolean rtc);
@@ -59,7 +61,9 @@ final class Clock {
         while (true) {
             try { Os.poll(p, -1); } catch (ErrnoException e) { if (e.errno != OsConstants.EINTR) D.log("broker: clock: " + e); }
             synchronized (TIMERS) {
-                for (int c = 0; c < 2; c++) try { Os.read(fds[c].getFileDescriptor(), new byte[8], 0, 8); } catch (ErrnoException | java.io.IOException e) { /* not due, or the clock was set */ }
+                for (int c = 0; c < 2; c++) try { Os.read(fds[c].getFileDescriptor(), new byte[8], 0, 8); }
+                catch (ErrnoException e) { if (e.errno == OsConstants.ECANCELED && onSet != null) Scheduling.TIMER.execute(onSet); }   // else not due
+                catch (java.io.IOException e) { /* not due */ }
                 for (Timer t : new ArrayList<>(TIMERS)) if (now(t.rtc) >= t.at) { TIMERS.remove(t); Scheduling.TIMER.execute(t.r); }
                 if (TIMERS.isEmpty()) { thread = null; return; }
                 arm();

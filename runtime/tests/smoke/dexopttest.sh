@@ -5,7 +5,7 @@ DX=$AHL_DEXOPT P=io.github.jimbambuli.ahl.split PD=$AHL_HOME/reg/$P BL=$AHL_HOME
 end() { $CLI stop > /dev/null 2>&1; cp $BL $O/broker-$1.log; }
 # the broker's own mappings (its apps' are theirs: SPLIT maps)
 maps() { local p=$(grep -o 'broker pid [0-9]*' $BL | grep -o '[0-9]*'); cat /proc/$p/maps > $O/maps-$1.txt; }
-procs() { pgrep -fc "dex2oat64.*$1" || true; }
+procs() { pgrep -fc "dex2oat64.*$DX.*$1" || true; }   # of this run only: the image dir is below $DX (others may build at the same time)
 run() { for f in $APPSLOG/$P*.log; do [ -f $f ] && : > $f; done; $CLI start $P > $O/start-$1.txt 2>&1; waitlog $L 'SPLIT maps app' 60
   for i in $(seq 100); do cat $APPSLOG/$P.*.log 2>/dev/null | grep -qa 'SPLIT maps iso' && break; sleep 0.1; done; cat $APPSLOG/$P*.log > $O/app-$1.log; }
 

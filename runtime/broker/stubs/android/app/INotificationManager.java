@@ -24,6 +24,8 @@ public interface INotificationManager extends android.os.IInterface {
     boolean isNotificationPolicyAccessGranted(String pkg) throws android.os.RemoteException;
     android.content.pm.ParceledListSlice getAppActiveNotifications(String callingPkg, int userId) throws android.os.RemoteException;
     boolean canNotifyAsPackage(String callingPkg, String targetPkg, int userId) throws android.os.RemoteException;
+    void registerListener(android.service.notification.INotificationListener listener, android.content.ComponentName component, int userid) throws android.os.RemoteException;
+    void unregisterListener(android.service.notification.INotificationListener listener, int userid) throws android.os.RemoteException;
     abstract class Stub extends android.os.Binder implements INotificationManager {
         public Stub() {}
         public Stub(android.os.PermissionEnforcer e) {}

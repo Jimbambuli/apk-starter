@@ -47,11 +47,16 @@ if [ -n "$AHL_EXTRA" ]; then
   read -r xa xp xu xr <<< "$AHL_EXTRA"; mkdir -p $AHL_REG/$xp; cp $xa $AHL_REG/$xp/base.apk; echo "$xp $xu $xr" >> $AHL_REG/packages.conf
 fi
 # AHL_SYSAPPS=1: the AOSP system apps of the tree too (file picker: DocumentsUI + ExternalStorageProvider; permission
-# dialogs: PermissionController; the SMS database: TelephonyProvider; MediaStore: MediaProvider), platform-signed as framework-res, privileged as apk-starter seeds them
+# dialogs: PermissionController; the SMS database: TelephonyProvider; the carrier configurations: CarrierConfig; MediaStore: MediaProvider; contacts and calendar: ContactsProvider,
+# CalendarProvider and the apps Contacts, Calendar; Credential Manager's selector: CredentialManager), signed as on a device, privileged as apk-starter seeds them
 if [ "$AHL_SYSAPPS" = 1 ]; then
   for e in "com.android.documentsui DocumentsUI 10060" "com.android.externalstorage ExternalStorageProvider 10061" \
            "com.android.permissioncontroller PermissionController 10062" "com.android.intentresolver IntentResolver 10063" "com.android.providers.telephony TelephonyProvider 1001" \
-           "com.android.providers.media.module MediaProvider 10065" "com.android.providers.downloads DownloadProvider 10066"; do
+           "com.android.carrierconfig CarrierConfig 10072" \
+           "com.android.providers.media.module MediaProvider 10065" "com.android.providers.downloads DownloadProvider 10066" \
+           "com.android.providers.contacts ContactsProvider 10067" "com.android.providers.calendar CalendarProvider 10068" \
+           "com.android.contacts Contacts 10069" "com.android.calendar ../app/Calendar 10071" \
+           "com.android.credentialmanager CredentialManager 10072"; do
     read -r sp sa su <<< "$e"; mkdir -p $AHL_REG/$sp; cp -a --reflink=auto $T/system/priv-app/$sa.apk $AHL_REG/$sp/base.apk; echo "$sp $su priv" >> $AHL_REG/packages.conf
   done
   mkdir -p $AHL_REG/io.github.jimbambuli.apkstarter.desktop; cp -a --reflink=auto $T/broker/desktop.apk $AHL_REG/io.github.jimbambuli.apkstarter.desktop/base.apk
@@ -87,7 +92,7 @@ NP=\$!
 [ -n "$AHL_GUI_HELPER" ] && { $AHL_GUI_HELPER > $O/helper.log 2>&1 & HP=\$!; }   # a desktop service of the test
 ${AHL_BOX:-bash $AHL_B/box.sh} broker 2> $O/broker.log &
 BP=\$!
-for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 [ -n "$AHL_GUI_HELPER_READY" ] && for i in \$(seq 150); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner $AHL_GUI_HELPER_READY 2>/dev/null | grep -q true && break; sleep 0.1; done
 ${AHL_BOX:-bash $AHL_B/box.sh} am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $AHL_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done

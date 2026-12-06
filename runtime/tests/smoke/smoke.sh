@@ -21,7 +21,7 @@ io.github.jimbambuli.ahl.prov 10124" > $AHL_REG/packages.conf
 B=$AHL_B
 bash $B/box.sh broker 2> $O/broker.log &
 BP=$!
-for i in $(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
+for i in $(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BP 2>/dev/null || break; sleep 0.1; done
 [ -S $AHL_RUN/sock/shell.sock ] && bash $B/box.sh am io.github.jimbambuli.ahl.hello $L headless 2> $O/am.log
 AL=${AHL_RUN%/*}/log/io.github.jimbambuli.ahl.hello.log
 for i in $(seq 300); do grep -q 'HELLO onResume wall' $AL 2>/dev/null && break; sleep 0.1; done

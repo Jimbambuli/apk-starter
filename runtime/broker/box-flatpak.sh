@@ -78,31 +78,33 @@ case $role in
     if [ -z "$IN" ]; then ARGV=("$@")
       mkdir -p $d/root/user/0 $d/root/user_de/0 $d/ce $d/de $AHL_SYS/app-lib
       ln -sfn $d/ce $d/root/user/0/$pkg; ln -sfn $d/de $d/root/user_de/0/$pkg
-      storage_view ${AHL_STORAGE:-own} $pkg; fs=(--sandbox-expose-path=$d "${SV[@]}" --sandbox-expose-path-ro=$R/ro);
-      [ -n "$IMG" ] && [ $DX != $R/ro/dexopt ] && fs+=(--sandbox-expose-path-ro=$DX/$KEY)   # tests
+      storage_view ${AHL_STORAGE:-own} $pkg; fs=(--sandbox-expose-path=$d "${SV[@]}")
       gpu=; [ "$AHL_HWUI_RENDERER" = skiagl ] && gpu=1
       [ -d $AHL_REG/$WV ] && gpu=1   # Chromium's GPU thread needs EGL/GLES
       # /data/app and /data/app-lib, read only: a directory with the app's own and the system packages (WebView provider,
       # AOSP system apps, as box.sh binds them), or every package for apps that see them all (AHL_ALL_APKS from the
       # broker: QUERY_ALL_PACKAGES), as hard links, one path: a portal call passes a descriptor per path, the standard
-      # session bus takes 16 per message (with stdin/out/err and the forwarded ones: about 10 paths)
+      # session bus takes 16 per message (with stdin/out/err and the forwarded ones: 10 paths). The boot image and the
+      # overlays' idmaps (ro) join that view as hard links too, so that the media folders an app may read still fit.
       app=$v/app lib=$v/app-lib dirs=(); cd $AHL_REG
       if [ -n "$AHL_ALL_APKS" ]; then list=$(find . -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
       else list="$pkg $WV com.android.documentsui com.android.externalstorage com.android.permissioncontroller com.android.providers.media.module com.android.providers.downloads io.github.jimbambuli.apkstarter.desktop"; fi
       for s in $(printf '%s\n' $list | sort -u); do
         [ -d $s ] && dirs+=($s); [ -d $AHL_SYS/app-lib/$s ] && dirs+=($AHL_SYS/app-lib/$s); done
-      stamp=$(find "${dirs[@]}" -printf '%i %s %T@ '); old=
+      ro=($R/ro/resource-cache); [ -d $DX/$KEY ] && ro+=($DX/$KEY)
+      stamp=$(find "${dirs[@]}" "${ro[@]}" -printf '%i %s %T@ '); old=
       [ -f $v/stamp ] && IFS= read -r old < $v/stamp || true
       if [ "$stamp" != "$old" ]; then   # first start, or a package changed
         [ -d $v ] && find $v -xdev -depth -delete
-        mkdir -p $app $lib; for s in "${dirs[@]}"; do case $s in /*) cp -al $s $lib/;; *) cp -al $s $app/;; esac; done
+        mkdir -p $app $lib $v/ro; for s in "${dirs[@]}"; do case $s in /*) cp -al $s $lib/;; *) cp -al $s $app/;; esac; done
+        cp -al $R/ro/resource-cache $v/ro/; [ -d $DX/$KEY ] && { cp -al $DX/$KEY $v/ro/boot 2>/dev/null || cp -a $DX/$KEY $v/ro/boot; }
         printf '%s\n' "$stamp" > $v/stamp
       fi
       cd /
       for s in app app-lib; do [ -d $d/root/$s ] && [ ! -L $d/root/$s ] && find $d/root/$s -depth -delete; done   # an earlier version's
       ln -sfn $app $d/root/app; ln -sfn $lib $d/root/app-lib
       if [ $app = $v/app ]; then fs+=(--sandbox-expose-path-ro=$v); else fs+=(--sandbox-expose-path-ro=$app --sandbox-expose-path-ro=$lib); fi
-      ln -sfn $R/ro/resource-cache $d/root/resource-cache   # idmaps of the static resource overlays
+      ln -sfn $v/ro/resource-cache $d/root/resource-cache   # idmaps of the static resource overlays
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
       # the broker's proxies (ahl.WlFocus), not the compositor's socket; in its data directory (exposed above)
       [ ${#gui[@]} -gt 0 ] && [ "${WAYLAND_DISPLAY#$d/}" = "$WAYLAND_DISPLAY" ] && fs+=(--sandbox-expose-path=$WAYLAND_DISPLAY)
@@ -113,7 +115,7 @@ case $role in
       [ "$AHL_APP_NET" = 1 ] && mkdir -p $R/net && fs+=(--sandbox-expose-path-ro=$R/net "--env=AHL_NET=$R/net")
       spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock "${fs[@]}"
     fi
-    mkdir -p /run/ahl /storage/emulated; ln -sfn $DX/$KEY $BI; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/ahl/broker.sock
+    mkdir -p /run/ahl /storage/emulated; ln -sfn $v/ro/boot $BI; ln -sfn $d/root /data; ln -sfn /proc/self/fd/5 /run/ahl/broker.sock
     # /data and the app's data directories are symlinks here, bind mounts natively and on Android: canonical paths under
     # them as there (StorageManager.getUuidForPath: under /data, else no volume). After store_map, which set AHL_PATHS anew
     export AHL_PATHS="$AHL_PATHS:/data=$d/root:/data/user/0/$pkg=$d/ce:/data/user_de/0/$pkg=$d/de"

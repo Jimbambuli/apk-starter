@@ -12,7 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** AlarmManager ("alarm") and AppWidgetService ("appwidget") of the broker (JobScheduler: Jobs). */
+/** AlarmManager ("alarm") of the broker (JobScheduler: Jobs; AppWidgetService: AppWidgets). */
 final class Scheduling {
     static final java.util.concurrent.ScheduledExecutorService TIMER =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "alarm"));
@@ -32,7 +32,9 @@ final class Scheduling {
      * doze and wake-ups are not modelled (an alarm due while the desktop was suspended fires when it resumes, Clock); exact alarms need USE_EXACT_ALARM or a
      * requested SCHEDULE_EXACT_ALARM (its app op is taken as allowed).
      */
-    static final class Alarms extends android.app.IAlarmManager.Stub {
+    static final class Alarms extends android.app.IAlarmManager.Stub implements Broker.Receives {
+        /** A receiver of the clock broadcasts (TimeEvents). */
+        public void receiver(String action, int uid) { TimeEvents.start(action); }
         static final class Alarm {
             String pkg; int type; long when, interval; PendingIntent op; android.app.IAlarmListener listener;
             AlarmManager.AlarmClockInfo clock; Clock.Timer f; int count, pid;   // pid: the listener's process
@@ -47,9 +49,12 @@ final class Scheduling {
         @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
+        /** ... or isExemptFromExactAlarmPermissionNoLock: a core uid or a package of the system's power save allowlist
+         *  (SystemConfig allow-in-power-save, e.g. the calendar provider) */
         boolean exactAllowed(Pm.Pkg k) {
             return k != null && (k.granted.contains(android.Manifest.permission.USE_EXACT_ALARM)
-                    || k.p.requestedPermissions.contains(android.Manifest.permission.SCHEDULE_EXACT_ALARM));
+                    || k.p.requestedPermissions.contains(android.Manifest.permission.SCHEDULE_EXACT_ALARM)
+                    || android.os.UserHandle.isCore(k.uid) || com.android.server.SystemConfig.getInstance().getAllowInPowerSave().contains(k.name));
         }
         public void set(String pkg, int type, long when, long window, long interval, int flags, PendingIntent op,
                 android.app.IAlarmListener listener, String tag, android.os.WorkSource ws, AlarmManager.AlarmClockInfo clock) {
@@ -145,35 +150,5 @@ final class Scheduling {
         public int getConfigVersion() { return 0; }
         public boolean setTime(long millis) { throw new SecurityException("setTime: neither user " + Binder.getCallingUid() + " nor current process has android.permission.SET_TIME."); }
         public void setTimeZone(String z) { throw new SecurityException("setTimeZone: neither user " + Binder.getCallingUid() + " nor current process has android.permission.SET_TIME_ZONE."); }
-    }
-
-    /**
-     * AppWidgetService without a widget host: the desktop places no widgets, so every provider has no widget ids and
-     * updates for unknown ids are ignored (as AppWidgetServiceImpl does for ids that are not the caller's).
-     */
-    static final class Widgets extends com.android.internal.appwidget.IAppWidgetService.Stub {
-        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        public int[] getAppWidgetIds(android.content.ComponentName provider) { Broker.who("appwidget.getAppWidgetIds"); return new int[0]; }
-        public int[] getAppWidgetIdsForHost(String pkg, int hostId) { return new int[0]; }
-        public void updateAppWidgetIds(String pkg, int[] ids, android.widget.RemoteViews v) {}
-        public void partiallyUpdateAppWidgetIds(String pkg, int[] ids, android.widget.RemoteViews v) {}
-        public void updateAppWidgetProvider(android.content.ComponentName provider, android.widget.RemoteViews v) {}
-        public void notifyAppWidgetViewDataChanged(String pkg, int[] ids, int viewId) {}
-        public android.os.Bundle getAppWidgetOptions(String pkg, int id) { return android.os.Bundle.EMPTY; }
-        public android.content.pm.ParceledListSlice getInstalledProvidersForProfile(int cat, int profile, String pkg) {
-            return new android.content.pm.ParceledListSlice<>(new ArrayList<android.appwidget.AppWidgetProviderInfo>());
-        }
-        public android.appwidget.AppWidgetProviderInfo getAppWidgetInfo(String pkg, int id) { return null; }
-        public boolean isRequestPinAppWidgetSupported() { return false; }
-        /** AppWidgetServiceImpl.computeMaximumWidgetBitmapMemory: 1.5 screens of 4 bytes per pixel (the display stand-in of
-         *  Am.config, the desktop's output). */
-        public int getMaxBitmapMemory() {
-            android.graphics.Rect b = Am.config().windowConfiguration.getBounds();
-            return 6 * b.width() * b.height();
-        }
-        /** No widget providers are bound here (no host), so there is no provider state to keep. */
-        public void notifyProviderInheritance(android.content.ComponentName[] names) {}
     }
 }

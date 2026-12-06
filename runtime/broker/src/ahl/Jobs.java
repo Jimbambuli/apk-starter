@@ -43,6 +43,8 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         long earliest, latest, backoffs;       // elapsed realtime ms; latest Long.MAX_VALUE: no deadline
         long waits;                            // ready since then, batched
         android.app.Service local;            // a job service of the system, made here
+        final List<android.app.job.JobWorkItem> pendingWork = new ArrayList<>(), executingWork = new ArrayList<>();   // JobStatus
+        int nextWorkId = 1;
         boolean running; Callback cb; android.app.job.IJobService service; JobParameters params; android.app.IServiceConnection conn; Clock.Timer timer; ScheduledFuture<?> limit;
         String key() { return Jobs.key(uid, ns, id); }
     }
@@ -145,7 +147,20 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         Schedule.changed();
         return JobScheduler.RESULT_SUCCESS;
     }
-    public int enqueue(String ns, JobInfo job, android.app.job.JobWorkItem work) { return schedule(ns, job); }   // work items: not queued
+    /** As JobSchedulerService.scheduleAsPackage with work: added to the job of that id if its JobInfo is the same (also
+     *  while it runs: dequeueWork hands it out), else a new job replacing it, with the work (JobStatus.enqueueWorkLocked;
+     *  Uri grants of the work's intent: not built). */
+    public int enqueue(String ns, JobInfo job, android.app.job.JobWorkItem work) {
+        if (work == null) throw new NullPointerException("work is null");
+        synchronized (this) {
+            Job old = jobs.get(key(Binder.getCallingUid(), ns, job.getId()));
+            if (old != null && old.info.equals(job)) { enqueueWork(old, work); return JobScheduler.RESULT_SUCCESS; }
+            int r = schedule(ns, job);
+            enqueueWork(jobs.get(key(Binder.getCallingUid(), ns, job.getId())), work);
+            return r;
+        }
+    }
+    static void enqueueWork(Job j, android.app.job.JobWorkItem work) { work.setWorkId(j.nextWorkId++); j.pendingWork.add(work); }
     /** JobSchedulerService.scheduleAsPackage: only with UPDATE_DEVICE_STATS (DownloadProvider for the app of a download); the
      *  job is the caller's; it is for the other package (JobStatus.sourceUid): batched as that one's (its window), quotas not modelled. */
     public int scheduleAsPackage(String ns, JobInfo job, String pkg, int userId, String tag) {
@@ -292,6 +307,9 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
             j.earliest = j.latest - j.info.getFlexMillis();
             check(j);
             Schedule.changed();
+        } else if (!j.pendingWork.isEmpty()) {   // JobServiceContext.doDequeueWork: remaining work is picked up when it starts again
+            j.executingWork.clear();
+            check(j);
         } else { jobs.remove(j.key()); changed(); }
     }
 
@@ -310,8 +328,27 @@ final class Jobs extends android.app.job.IJobScheduler.Stub {
         public void acknowledgeStopMessage(int jobId, boolean reschedule) { own(); }
         /** its JobParameters were collected while it ran (JobServiceContext.doHandleAbandonedJob: only marked, for traces) */
         public void handleAbandonedJob(int jobId) { own(); D.log("broker: job " + jobId + " of " + j.pkg + " abandoned"); }
-        public android.app.job.JobWorkItem dequeueWork(int jobId) { own(); return null; }
-        public boolean completeWork(int jobId, int workId) { own(); return false; }
+        /** JobServiceContext.doDequeueWork, JobStatus.dequeueWorkLocked: the next work item; none left and none executing
+         *  finishes the job ("last work dequeued") */
+        public android.app.job.JobWorkItem dequeueWork(int jobId) {
+            own();
+            synchronized (Jobs.this) {
+                if (!j.running) return null;
+                if (j.pendingWork.isEmpty()) {
+                    if (j.executingWork.isEmpty()) { D.log("broker: job " + jobId + " of " + j.pkg + " finished (last work dequeued)"); finished(j, false); }
+                    return null;
+                }
+                android.app.job.JobWorkItem w = j.pendingWork.remove(0);
+                j.executingWork.add(w);
+                w.bumpDeliveryCount();
+                return w;
+            }
+        }
+        /** JobStatus.completeWorkLocked */
+        public boolean completeWork(int jobId, int workId) {
+            own();
+            synchronized (Jobs.this) { return j.executingWork.removeIf(w -> w.getWorkId() == workId); }
+        }
         public void jobFinished(int jobId, boolean reschedule) {
             own();
             D.log("broker: job " + jobId + " of " + j.pkg + " finished" + (reschedule ? " (reschedule)" : ""));

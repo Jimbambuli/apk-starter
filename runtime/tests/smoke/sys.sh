@@ -53,7 +53,7 @@ if [ "$SYS_NM" != host ]; then
   export AHL_SYSTEM_BUS=\$(sed -n 's/^bus //p' $O/nmfake.log)
 fi
 ${AHL_BOX:-bash $B/box.sh} broker 2> $O/broker.log & BP=\$!
-for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 AL=${AHL_RUN%/*}/log/$P.log
 # a device plugged in and out while the app has an AudioDeviceCallback: a USB headset (as the server describes one)
 ( for i in \$(seq 600); do grep -q 'SYS audio devcb registered' \$AL 2>/dev/null && break; sleep 0.1; done
