@@ -1,0 +1,39 @@
+diff --git a/core/java/android/content/AttributionSource.java b/core/java/android/content/AttributionSource.java
+--- a/core/java/android/content/AttributionSource.java
++++ b/core/java/android/content/AttributionSource.java
+@@ -203,11 +203,35 @@
+         final int callingPid = Binder.getCallingPid();
+         if (callingPid == 0) {
+             mAttributionSourceState.pid = Process.INVALID_PID;
++        } else if (mAttributionSourceState.pid != callingPid
++                && mAttributionSourceState.pid == pidInOwnNamespace(callingPid)) {
++            // AHL: an app runs in a pid namespace of its own and knows itself by its pid there
++            // (Process.myPid()); its calls have the pid this process sees. The same process: that one.
++            mAttributionSourceState.pid = callingPid;
+         }
+ 
+         enforceCallingPid();
+     }
+ 
++    // AHL: the pid that process pid (as this process sees it) has in its own, innermost pid namespace
++    // (/proc/PID/status "NSpid:", the last one), Process.INVALID_PID if unknown.
++    private static int pidInOwnNamespace(int pid) {
++        final android.os.StrictMode.ThreadPolicy policy = android.os.StrictMode.allowThreadDiskReads();
++        try (java.io.BufferedReader r = new java.io.BufferedReader(
++                new java.io.FileReader("/proc/" + pid + "/status"))) {
++            for (String l = r.readLine(); l != null; l = r.readLine()) {
++                if (!l.startsWith("NSpid:")) continue;
++                final String[] f = l.substring(6).trim().split("\\s+");
++                return Integer.parseInt(f[f.length - 1]);
++            }
++        } catch (java.io.IOException | NumberFormatException e) {
++            // gone, or not in a pid namespace this process sees
++        } finally {
++            android.os.StrictMode.setThreadPolicy(policy);
++        }
++        return Process.INVALID_PID;
++    }
++
+     /** @hide */
+     public AttributionSource(@NonNull AttributionSourceState attributionSourceState) {
+         mAttributionSourceState = attributionSourceState;
