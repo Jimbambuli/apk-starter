@@ -157,7 +157,8 @@ public class Main extends Activity {
     }
 
     /** The system's ringtone player (AudioManager.getRingtonePlayer, SystemUI's RingtonePlayer): another process, the
-     *  title of a URI without a provider, nothing playing for a new token, asynchronous playback for the system only. */
+     *  title of a URI without a provider, nothing playing for a new token, asynchronous playback for the system only (stopAsync
+     *  is oneway: the player refuses it, the caller sees no exception). */
     static void ringtonePlayer(Context c) throws Exception {
         Object p = AudioManager.class.getMethod("getRingtonePlayer").invoke(c.getSystemService(AudioManager.class));
         if (p == null) { log("ringtone player null"); return; }
