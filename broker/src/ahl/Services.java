@@ -798,7 +798,10 @@ final class Services {
         /** DPMS.hasDeviceOwner: MANAGE_USERS or MANAGE_PROFILE_AND_DEVICE_OWNERS (DevicePolicyManager.isDeviceManaged is a
          *  system API); there is no device owner. */
         public boolean hasDeviceOwner() {
-            if (!holds(android.Manifest.permission.MANAGE_USERS) && !holds(android.Manifest.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS))
+            // the phone uid: in AOSP it holds MANAGE_USERS through TeleService (com.android.phone), for which the broker
+            // stands in; its TelephonyProvider asks (Telephony.Sms.isOtpRedactionEnabled)
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) != android.os.Process.PHONE_UID
+                    && !holds(android.Manifest.permission.MANAGE_USERS) && !holds(android.Manifest.permission.MANAGE_PROFILE_AND_DEVICE_OWNERS))
                 throw new SecurityException("Calling identity is not authorized");
             return false;
         }
