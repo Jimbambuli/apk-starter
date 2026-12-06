@@ -160,9 +160,31 @@ final class Broker {
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
-        public boolean isDeclared(String n) { return Hals.declared(n); }
-        public void registerForNotifications(String n, android.os.IServiceCallback c) { Hals.registerForNotifications(n, c); }
-        public void unregisterForNotifications(String n, android.os.IServiceCallback c) { Hals.unregisterForNotifications(n, c); }
+        // as servicemanager (ServiceManager.cpp): what the caller may not find is refused (there: SELinux), a null callback too
+        private static void mayFind(String n) { if (!canFind(n)) throw new SecurityException("SELinux"); }
+        public boolean isDeclared(String n) { mayFind(n); return Hals.declared(n); }
+        public String[] getDeclaredInstances(String iface) {
+            return Hals.declaredInstances(iface).stream().filter(i -> canFind(iface + "/" + i)).toArray(String[]::new);
+        }
+        /** no instance of the VINTF fragments is updatable via an APEX, none is reached over a network (no accessor) */
+        public String updatableViaApex(String n) { mayFind(n); return null; }
+        public String[] getUpdatableNames(String apex) { return new String[0]; }
+        public android.os.ConnectionInfo getConnectionInfo(String n) { mayFind(n); return null; }
+        public void registerForNotifications(String n, android.os.IServiceCallback c) {
+            mayFind(n); Objects.requireNonNull(c, "Null callback"); Hals.registerForNotifications(n, c);
+        }
+        public void unregisterForNotifications(String n, android.os.IServiceCallback c) {
+            mayFind(n); Objects.requireNonNull(c, "Null callback"); Hals.unregisterForNotifications(n, c);
+        }
+        /** the services the caller may find, with the pid that serves them: this process, or the HAL process that added it */
+        public android.os.ServiceDebugInfo[] getServiceDebugInfo() {
+            List<android.os.ServiceDebugInfo> r = new ArrayList<>();
+            for (String n : listServices(0)) {
+                android.os.ServiceDebugInfo i = new android.os.ServiceDebugInfo();
+                i.name = n; i.debugPid = Hals.pid(n, Process.myPid()); r.add(i);
+            }
+            return r.toArray(new android.os.ServiceDebugInfo[0]);
+        }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {

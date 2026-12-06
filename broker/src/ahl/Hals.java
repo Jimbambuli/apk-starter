@@ -43,6 +43,18 @@ final class Hals {
         return declared.contains(name);
     }
 
+    /** servicemanager's getDeclaredInstances: the instances of the manifest fragments for the interface */
+    static synchronized List<String> declaredInstances(String iface) {
+        declared("");
+        List<String> r = new ArrayList<>();
+        for (String d : declared) if (d.startsWith(iface + "/")) r.add(d.substring(iface.length() + 1));
+        return r;
+    }
+
+    private static final Map<String, Integer> PIDS = new ConcurrentHashMap<>();
+    /** the pid of the HAL process that added the instance, else orElse (servicemanager's debugPid) */
+    static int pid(String name, int orElse) { return PIDS.getOrDefault(name, orElse); }
+
     /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
     static synchronized void start(String name) {
         if (!declared(name)) return;
@@ -62,8 +74,9 @@ final class Hals {
             if (refused != null) { D.log("hals: " + name + " not added from uid " + uid + ": " + refused); return false; }
         }
         Broker.SERVICES.put(name, b);
+        PIDS.put(name, Binder.getCallingPid());
         try {
-            b.linkToDeath(() -> { Broker.SERVICES.remove(name, b); D.log("hals: " + name + " died"); }, 0);
+            b.linkToDeath(() -> { Broker.SERVICES.remove(name, b); PIDS.remove(name); D.log("hals: " + name + " died"); }, 0);
         } catch (android.os.RemoteException e) { Broker.SERVICES.remove(name, b); return true; }
         D.log("hals: " + name + " added by uid " + uid);
         for (IServiceCallback c : CALLBACKS.getOrDefault(name, List.of())) {

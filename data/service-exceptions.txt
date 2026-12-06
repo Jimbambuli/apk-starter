@@ -6,8 +6,8 @@ no-manager: fingerprint permission_controller
 no-service: bluetooth_manager fingerprint
 
 [no such hardware, or no host side for it]
-no-manager: adb broadcastradio color_display consumer_ir contexthub device_state dream ethernet face hdmi_control iris lights media_quality nearby ranging rttmanager serial soundtrigger thread_network tv_ad tv_input tv_interactive_app tv_tuner_resource_mgr uwb virtualization vrmanager wearable_sensing wifi_usd wifiaware wifip2p wifirtt wifiscanner
-no-service: adb broadcastradio color_display consumer_ir contexthub device_state dreams ethernet face graphicsstats hdmi_control iris lights media_quality nearby powerstats ranging serial soundtrigger thread_network tv_ad tv_input tv_interactive_app tv_tuner_resource_mgr uwb vrmanager wearable_sensing wifi_usd wifiaware wifip2p wifirtt wifiscanner
+no-manager: adb broadcastradio color_display consumer_ir contexthub device_state dream ethernet face hdmi_control iris media_quality nearby ranging rttmanager serial soundtrigger thread_network tv_ad tv_input tv_interactive_app tv_tuner_resource_mgr uwb virtualization vrmanager wearable_sensing wifi_usd wifiaware wifip2p wifirtt wifiscanner
+no-service: adb broadcastradio color_display consumer_ir contexthub device_state dreams ethernet face graphicsstats hdmi_control iris media_quality nearby powerstats ranging serial soundtrigger thread_network tv_ad tv_input tv_interactive_app tv_tuner_resource_mgr uwb vrmanager wearable_sensing wifi_usd wifiaware wifip2p wifirtt wifiscanner
 
 [no modem in the test: without FEATURE_TELEPHONY_SUBSCRIPTION, _EUICC, _IMS, _MESSAGING and _SATELLITE TelephonyFrameworkInitializer gives no manager for targetSdk 35+ on a vendor API level from 202404 on (ro.vendor.api_level as init derives it), as AOSP]
 no-manager: carrier_config euicc euicc_card satellite sms telephony_ims

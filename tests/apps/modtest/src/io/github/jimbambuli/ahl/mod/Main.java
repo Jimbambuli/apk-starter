@@ -197,7 +197,7 @@ public class Main extends Activity {
         d.recycle();
     }
 
-    /** Calls the service manager and the system does not implement: an answer, and the system survives. */
+    /** Service manager calls without their arguments: an answer as servicemanager gives it, and the system survives. */
     void sm() {
         try {
             Class<?> c = Class.forName("android.os.ServiceManager");

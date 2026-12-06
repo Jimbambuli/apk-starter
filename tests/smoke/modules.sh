@@ -79,7 +79,7 @@ kill $BP; wait $BP
 start broker2; am none; has 10 'cmd none' $L; sleep 3
 IN
   local L=$O/events/log/$P.log L2=$O/events/log/${P}2.log BL=$O/events/broker.log
-  chk "unimplemented service manager calls are answered" "[ \$(grep -c 'MOD sm .*UnsupportedOperationException' $L) -ge 4 ]"
+  chk "service manager calls without arguments are answered, all implemented" "[ \$(grep -c 'MOD sm [a-zA-Z]* -> ' $L) -ge 5 ] && ! grep -q 'MOD sm .*UnsupportedOperationException' $L"
   chk "no such service: null" "grep -q 'MOD sm none null' $L"
   chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
   chk "first use by many threads: one object" "grep -q 'MOD sm race objects 1$' $L"
@@ -285,15 +285,15 @@ IN
 hal() {
   run hal <<'IN'
 start broker
-sleep 2; pgrep -f lights-service.example > /dev/null && echo "HAL before its lookup"
+sleep 2; grep -q 'hals: started' $D/broker.log && echo "HAL before its lookup"
 ${AHL_BOX:-bash $B/box.sh} am cmd dumpsys lights > $D/dumpsys.txt 2>&1
-pgrep -f lights-service.example > /dev/null && echo "HAL running"
+sleep 1; grep -q 'ILights/default died' $D/broker.log || echo "HAL running"
 IN
   local D=$O/hal
   chk "hal: not started before its instance is looked up" "! grep -q 'HAL before' $D/out.txt"
   chk "... its instance declared, added by its init user's uid" "grep -q 'hals: android.hardware.light.ILights/default added by uid 9999' $D/broker.log"
   chk "... LightsService on it" "grep -q '^Service: aidl' $D/dumpsys.txt && [ \$(grep -c '^  Light id=[123] ordinal=[123] color=00000000' $D/dumpsys.txt) = 3 ]"
-  chk "... the HAL process stays" "grep -q 'HAL running' $D/out.txt"
+  chk "... the HAL process stays" "grep -q 'HAL running' $D/out.txt && [ \$(grep -c 'hals: started' $D/broker.log) = 1 ]"
 }
 
 for p in $PARTS; do $p & done; wait
