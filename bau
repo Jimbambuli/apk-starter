@@ -12,7 +12,8 @@
 # Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
 set -eo pipefail
 R=$(cd "$(dirname "$0")" && pwd -P)
-C=${AHL_WORK:-$HOME/claude-arbeit/c099}       # work dir on the build machine (AOSP tree, ccache, build dirs)
+BASE=${AHL_BASE:-$HOME/ahl-build}               # base dir on the build machine: helper programs (bin), run slots (lauf.lock.N)
+C=${AHL_WORK:-$BASE/work}                       # work dir on the build machine (AOSP tree, ccache, build dirs)
 X=${AHL_AOSP:-$C/aosp}
 JDK=${AHL_JDK:-$C/src/jdk21}
 STORE=${AHL_STORE:-$C/store}
@@ -22,7 +23,7 @@ ARCH=x86_64; SMOKE=1; CTS=0
 while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; --cts) CTS=1;; *) echo "unknown: $1"; exit 2;; esac; shift; done
 TREE=${AHL_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
-export PATH=$HOME/claude-arbeit/bin:$PATH        # weg
+export PATH=$BASE/bin:$PATH                      # weg
 case $ARCH in
   x86_64) COMPONENTS="aosp webview bionic digitalis native java broker";;
   aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
@@ -39,7 +40,7 @@ take_slots() {
   while [ ${#HELD[@]} -lt $1 ]; do
     for n in 1 2 3 4; do
       [ ${#HELD[@]} -ge $1 ] && break
-      local fd; exec {fd}>$HOME/claude-arbeit/lauf.lock.$n
+      local fd; exec {fd}>$BASE/lauf.lock.$n
       if flock -n $fd; then HELD+=($fd); else exec {fd}>&-; fi
     done
     [ ${#HELD[@]} -ge $1 ] || sleep 20

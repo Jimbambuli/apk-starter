@@ -12,7 +12,6 @@ APP=io.github.jimbambuli.ahl.work
 W=$(dirname "$OUT")/.mkwork
 cleanup() { [ -d "$W" ] || return 0
   if command -v weg > /dev/null; then weg "$W" > /dev/null
-  elif [ -x "$HOME/claude-arbeit/bin/weg" ]; then "$HOME/claude-arbeit/bin/weg" "$W" > /dev/null
   else rm -r "$W"; fi; }
 cleanup
 trap cleanup EXIT
