@@ -551,7 +551,7 @@ android.app.blob.IBlobStoreSession none called 12 missing 12
   isSameSignatureAccessAllowed <- BlobStoreManager$Session.isSameSignatureAccessAllowed
   openRead <- BlobStoreManager$Session.openRead
   openWrite <- BlobStoreManager$Session.openWrite
-android.content.IContentService broker called 23 missing 12
+android.content.IContentService broker called 23 missing 10
   addPeriodicSync <- ContentResolver.addPeriodicSync
   cancelRequest <- ContentResolver.cancelSync
   cancelSync <- ContentResolver.cancelSync
@@ -562,8 +562,6 @@ android.content.IContentService broker called 23 missing 12
   setIsSyncable <- ContentResolver.setIsSyncable
   setMasterSyncAutomaticallyAsUser <- ContentResolver.setMasterSyncAutomatically
   setSyncAutomaticallyAsUser <- ContentResolver.setSyncAutomatically
-  sync <- ContentResolver.requestSync
-  syncAsUser <- ContentResolver.requestSync
 android.content.pm.IPackageInstaller broker called 21 missing 12
   checkInstallConstraints <- PackageInstaller.checkInstallConstraints
   getDeveloperVerificationServiceProvider <- PackageInstaller.getDeveloperVerificationServiceProvider

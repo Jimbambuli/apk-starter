@@ -17,6 +17,7 @@
 #   native   a native app (NativeActivity) x86_64 and arm64, vsync at rest (tests/smoke/native.sh)
 #   texture  TextureView/SurfaceTexture without its camera checks (tests/smoke/texture.sh)
 #   files    MediaStore (MediaProvider): own files, what another app sees of them (tests/smoke/files.sh)
+#   pim      contacts, call log, calendar (ContactsProvider, CalendarProvider), PICK in the Contacts app (tests/smoke/pim.sh)
 #   win      windows of an app (tests/smoke/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2, minimize
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   docportal the desktop's document portal (a real one, private) outlives an app, sys.sh beside it and stop (docportal.sh)
@@ -53,6 +54,7 @@ for c in "$@"; do case $c in
   native) bash $G/native.sh $T $O/native > $O/native.txt 2>&1; res $? native;;
   texture) bash $G/texture.sh $T $O/texture > $O/texture.txt 2>&1; res $? texture;;
   files) bash $G/files.sh $T $O/files > $O/files.txt 2>&1; res $? files;;
+  pim) bash $G/pim.sh $T $O/pim > $O/pim.txt 2>&1; res $? pim;;
   win) bash $G/win.sh $T $O/win > $O/win.txt 2>&1; res $? win;;
   docportal) bash $F/docportal.sh $T $O/docportal > $O/docportal.txt 2>&1; res $? docportal;;
   starter) AHL_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
