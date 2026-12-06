@@ -46,7 +46,19 @@ public class Main extends Activity {
             for (Map.Entry<String, String> e : System.getenv().entrySet()) envp.add(e.getKey() + "=" + e.getValue());
             String[] a = argv.toArray(new String[0]), e = envp.toArray(new String[0]);
             log("own pid " + Process.myPid() + " broker pid " + broker + " granted " + granted());
+            // what the app is told about its own process: the pid it knows itself by (Process.myPid())
+            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.RunningAppProcessInfo mine = new android.app.ActivityManager.RunningAppProcessInfo();
+            android.app.ActivityManager.getMyMemoryState(mine);
+            boolean listed = false;
+            for (android.app.ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses()) listed |= p.pid == Process.myPid();
+            log("own process: in getRunningAppProcesses " + listed + ", getMyMemoryState pid " + mine.pid);
             log("control rc " + spawnAt(0, a, e) + " granted " + granted());
+            if (new File("/proc/" + broker).exists()) {   // a process of this sandbox has it (in a Flatpak the zygote: both are 2)
+                log("same pid taken by " + new String(Files.readAllBytes(new File("/proc/" + broker + "/comm").toPath()), StandardCharsets.UTF_8).trim());
+                log("done");
+                return;
+            }
             long t0 = System.nanoTime();
             int rc = spawnAt(broker, a, e);
             log("same pid rc " + rc + " granted " + granted() + " (" + (System.nanoTime() - t0) / 1000000 + " ms)");
