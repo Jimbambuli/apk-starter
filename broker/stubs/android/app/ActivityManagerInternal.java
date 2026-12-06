@@ -10,5 +10,6 @@ public abstract class ActivityManagerInternal {
     public abstract boolean hasRunningForegroundService(int uid, int foregroundServiceType);
     public abstract void registerProcessObserver(IProcessObserver processObserver);
     public abstract void unregisterProcessObserver(IProcessObserver processObserver);
+    public abstract int getTaskIdForActivity(android.os.IBinder token, boolean onlyRoot);
     public abstract void notifyMediaProjectionEvent(int uid, android.os.IBinder projectionToken, int event);
 }

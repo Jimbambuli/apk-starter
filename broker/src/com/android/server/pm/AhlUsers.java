@@ -71,12 +71,13 @@ public final class AhlUsers extends UserManagerInternal {
     @Override public boolean isHeadlessSystemUserMode() { return false; }
     @Override public int[] getUserTypesForStatsd(int[] userIds) { throw notBuilt("getUserTypesForStatsd"); }
 
-    // listeners: the one user never starts, stops or changes visibility
+    // listeners: the one user never starts, stops or changes visibility; its restrictions are not changed from inside
+    // the system (setUserRestriction, setDevicePolicyUserRestrictions below), so a restrictions listener is never called
     @Override public void addUserLifecycleListener(UserLifecycleListener l) { }
     @Override public void removeUserLifecycleListener(UserLifecycleListener l) { }
     @Override public void addUserVisibilityListener(UserVisibilityListener l) { }
     @Override public void removeUserVisibilityListener(UserVisibilityListener l) { }
-    @Override public void addUserRestrictionsListener(UserRestrictionsListener l) { throw notBuilt("addUserRestrictionsListener"); }
+    @Override public void addUserRestrictionsListener(UserRestrictionsListener l) { }
     @Override public void removeUserRestrictionsListener(UserRestrictionsListener l) { }
 
     @Override public void setDevicePolicyUserRestrictions(int u, Bundle global, RestrictionsSet local, boolean isDeviceOwner) { throw notBuilt("setDevicePolicyUserRestrictions"); }

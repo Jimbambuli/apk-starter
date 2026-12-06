@@ -651,6 +651,11 @@ final class Broker {
         LAZY.put("file_integrity", () -> SystemServices.start(() -> new com.android.server.security.FileIntegrityService(context), "file_integrity"));   // no fs-verity setup (installd)
         LAZY.put("crossprofileapps", () -> SystemServices.start(() -> new com.android.server.pm.CrossProfileAppsService(context), "crossprofileapps"));   // one user, no profiles
         LAZY.put("sensor_privacy", SensorPrivacy::new);
+        // SystemServer's AutofillManagerService (FEATURE_AUTOFILL), CredentialManagerService (FEATURE_CREDENTIALS) and
+        // SelectionToolbarManagerService (not TV, not watch): unchanged; autofill services and credential providers are apps
+        LAZY.put("autofill", () -> SystemServices.start(() -> new com.android.server.autofill.AutofillManagerService(SystemServices.onMain(context)), "autofill"));
+        LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
+        LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL

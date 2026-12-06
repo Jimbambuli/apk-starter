@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SystemConfig privapp-permissions (AOSP /system/etc/permissions): the privileged permissions of the starter app, the
-     system's installer and launcher (a priv-app as a store or a device's own installer is) -->
+     system's installer, launcher and settings for autofill and credential providers (a priv-app as a store or a device's own installer is) -->
 <permissions>
     <privapp-permissions package="io.github.jimbambuli.apkstarter">
         <permission name="android.permission.INSTALL_PACKAGES"/>
         <permission name="android.permission.DELETE_PACKAGES"/>
         <permission name="android.permission.CLEAR_APP_USER_DATA"/>
         <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
     </privapp-permissions>
 </permissions>

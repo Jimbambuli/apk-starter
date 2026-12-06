@@ -1353,6 +1353,46 @@ final class Am {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public android.app.IActivityClientController getActivityClientController() { return ACC; }
+        // ---- assist data for the autofill service (ActivityTaskManagerService.enqueueAssistContext, reportAssistContextExtras)
+        /** a request: its token (PendingAssistExtras) goes to the activity's process and comes back with the data */
+        static final class PendingAssist extends Binder {
+            final Start activity; final android.app.IAssistDataReceiver receiver; final Bundle receiverExtras;
+            PendingAssist(Start activity, android.app.IAssistDataReceiver receiver, Bundle receiverExtras) {
+                this.activity = activity; this.receiver = receiver; this.receiverExtras = receiverExtras;
+            }
+        }
+        private static final Map<IBinder, PendingAssist> ASSIST = new ConcurrentHashMap<>();
+        /** ASSIST_CONTEXT_AUTOFILL: the activity's process builds its AssistStructure (ActivityThread.handleRequestAssistContextExtras)
+         *  and reports it; without an answer in PENDING_AUTOFILL_ASSIST_STRUCTURE_TIMEOUT (2 s) the request is dropped, as there */
+        public boolean requestAutofillData(android.app.IAssistDataReceiver receiver, Bundle receiverExtras, IBinder activityToken, int flags) throws RemoteException {
+            Start s = TOKENS.get(activityToken);
+            if (s == null || s.thread == null) return false;
+            PendingAssist p = new PendingAssist(s, receiver, receiverExtras);
+            ASSIST.put(p, p);
+            IApplicationThread.Stub.asInterface(s.thread).requestAssistContextExtras(activityToken, p, android.app.ActivityManager.ASSIST_CONTEXT_AUTOFILL, 0, flags);
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> ASSIST.remove(p), 2000);
+            return true;
+        }
+        /** the activity's answer: the structure with its task and component, to the receiver as ATMS bundles it */
+        public void reportAssistContextExtras(IBinder assistToken, Bundle extras, android.app.assist.AssistStructure structure,
+                android.app.assist.AssistContent content, android.net.Uri referrer) throws RemoteException {
+            PendingAssist p = ASSIST.remove(assistToken);
+            if (p == null) return;   // too late, or not a request of this broker
+            Bundle data = new Bundle();
+            if (extras != null) data.putBundle(Intent.EXTRA_ASSIST_CONTEXT, extras);
+            if (referrer != null) data.putParcelable(Intent.EXTRA_REFERRER, referrer);
+            if (structure != null && p.activity.task != null) {
+                structure.setTaskId(p.activity.task.id);
+                structure.setActivityComponent(p.activity.ai.getComponentName());
+            }
+            Bundle b = new Bundle();   // the keys of ActivityTaskManagerInternal.ASSIST_* (VoiceInteractionSession.KEY_*)
+            if (p.activity.task != null) b.putInt("taskId", p.activity.task.id);   // ActivityTaskManagerInternal.ASSIST_TASK_ID
+            b.putBundle("data", data);
+            b.putParcelable("structure", structure);
+            b.putParcelable("content", content);
+            b.putBundle("receiverExtras", p.receiverExtras);
+            p.receiver.onHandleAssistData(b);
+        }
         /** ATMS.clearLaunchParamsForPackages (MANAGE_ACTIVITY_TASKS): LaunchParamsPersister.removeRecordForPackage, here the
          *  size the desktop gave a window of the package last (AppConfig.sized) */
         public void clearLaunchParamsForPackages(java.util.List<String> pkgs) {

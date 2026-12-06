@@ -10,7 +10,7 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
 TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -150,6 +150,12 @@ build() {
   done
   $cp $PO/system/product/priv-app/Contacts/Contacts.apk $OUT/system/priv-app/; $cp $X/frameworks/base/data/etc/com.android.contacts.xml $OUT/system/etc/permissions/privapp-permissions-com.android.contacts.xml
   mkdir -p $OUT/system/app; $cp $PO/system/product/app/Calendar/Calendar.apk $OUT/system/app/
+  # Credential Manager's selector (CredentialManagerUi: config_credentialManagerDialogComponent), privileged and
+  # platform-signed as handheld_system.mk has it, with its entry of the platform's privapp allowlist
+  $cp $PO/system/priv-app/CredentialManager/CredentialManager.apk $OUT/system/priv-app/
+  { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.credentialmanager">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
+    > $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
+  grep -q SET_BIOMETRIC_DIALOG_ADVANCED $OUT/system/etc/permissions/privapp-permissions-com.android.credentialmanager.xml
   # device configuration of DocumentsUI (static resource overlay, vendor/ahl/overlay) and the idmap2 that enables it
   mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/AhlDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)

@@ -75,6 +75,12 @@ public final class AhlPackageConfigs extends ActivityTaskManagerInternal {
     @Override public PackageConfigurationUpdater createPackageConfigurationUpdater(String pkg, int userId) { return new Updater(pkg); }
     @Override public PackageConfig getApplicationConfig(String pkg, int userId) { return ALL.get(pkg); }
 
+    /** the broker's activities (ahl.Am): the activity of a token, or null once it is gone */
+    public static volatile java.util.function.Function<android.os.IBinder, android.content.ComponentName> activities;
+    /** ActivityRecord.getDisplayId: the desktop's windows are on the default display */
+    @Override public int getDisplayId(android.os.IBinder token) { return android.view.Display.DEFAULT_DISPLAY; }
+    @Override public android.content.ComponentName getActivityName(android.os.IBinder activityToken) { return activities.apply(activityToken); }
+
     private static final class Updater implements PackageConfigurationUpdater {
         final String pkg; Integer night, gender; LocaleList locales; boolean setLocales, setGender;
         Updater(String pkg) { this.pkg = pkg; }
