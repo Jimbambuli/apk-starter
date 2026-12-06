@@ -82,8 +82,9 @@ final class SystemServices {
         s.onUserStarting(user);
         s.onUserUnlocking(user);
         s.onUserUnlocked(user);
-        IBinder b = published.get(name);
+        IBinder b = published.remove(name);
         if (b == null) throw new IllegalStateException(s + " published " + published.keySet() + ", not " + name);
+        published.forEach(Broker.SERVICES::putIfAbsent);   // its other binder services
         return b;
     }
 

@@ -658,6 +658,10 @@ final class Broker {
         LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
         LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
+        // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager), unchanged; it also publishes
+        // "virtualdevice_native"
+        LAZY.put("virtualdevice", () -> SystemServices.start(() -> new com.android.server.companion.virtual.VirtualDeviceManagerService(context), "virtualdevice"));
+        LAZY.put("virtualdevice_native", () -> { service("virtualdevice"); return SERVICES.get("virtualdevice_native"); });
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
