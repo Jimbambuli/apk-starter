@@ -1063,6 +1063,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_INPUT_METHODS);   // InputMethodManagerService (ahl.InputMethods): installable input methods
         // handheld_core_hardware.xml: autofill and credentials; AOSP's services (Broker: "autofill", "credential"), the providers are apps
         for (String n : new String[] {PackageManager.FEATURE_AUTOFILL, PackageManager.FEATURE_CREDENTIALS}) Sensors.feature(f, n);
+        Sensors.feature(f, PackageManager.FEATURE_COMPANION_DEVICE_SETUP);   // handheld_core_hardware.xml: CompanionDeviceManagerService (Broker)
         // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
         for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
