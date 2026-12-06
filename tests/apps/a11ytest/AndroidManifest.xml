@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Accessibility service test app (tests/smoke/a11y.sh): Main shows a text and a button; Svc, an AccessibilityService
+     that may retrieve window content and perform gestures, is enabled by the test as a user enables one (Settings.Secure
+     enabled_accessibility_services) and then reads, clicks, taps and goes back in Main's window. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.a11y"
+    android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="A11ytest" android:hasCode="true">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".Svc" android:exported="true" android:label="A11y test service"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/svc" />
+        </service>
+        <!-- not protected by BIND_ACCESSIBILITY_SERVICE: never listed nor bound -->
+        <service android:name=".Unprotected" android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/svc" />
+        </service>
+    </application>
+</manifest>

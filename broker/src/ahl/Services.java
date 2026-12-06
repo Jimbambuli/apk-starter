@@ -619,6 +619,13 @@ final class Services {
             return Am.checkComponentPermission(android.Manifest.permission.POST_PROMOTED_NOTIFICATIONS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     == PackageManager.PERMISSION_GRANTED;
         }
+        /** NMS.registerListener: a listener of the system itself (registerAsSystemService, e.g. the sensitive content protection) */
+        public void registerListener(android.service.notification.INotificationListener l, android.content.ComponentName c, int userId) {
+            if (android.os.UserHandle.getAppId(Binder.getCallingUid()) != android.os.Process.SYSTEM_UID)
+                throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());   // enforceSystemOrSystemUI
+            NotificationListeners.system(l, c, Binder.getCallingUid());
+        }
+        public void unregisterListener(android.service.notification.INotificationListener l, int userId) { NotificationListeners.systemGone(l); }
         /** ManagedServices.setComponentState for an own listener component: bound again if it has listener access */
         public void requestBindListener(android.content.ComponentName c) { own(c.getPackageName()); NotificationListeners.bind(c); }
         public void requestUnbindListener(android.service.notification.INotificationListener token) {

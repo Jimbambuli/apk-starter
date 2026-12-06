@@ -87,6 +87,15 @@ final class NotificationListeners {
         } finally { Binder.restoreCallingIdentity(id); }
     }
 
+    /** ManagedServices.registerSystemService: a listener in the system's own process, connected at once (not bound). */
+    static void system(INotificationListener l, ComponentName cn, int uid) {
+        Info i = new Info(cn, uid);
+        synchronized (LOCK) { i.listener = l; BOUND.put(cn, i); BY_TOKEN.put(l.asBinder(), i); }
+        Scheduling.TIMER.execute(() -> { try { l.onListenerConnected(ranking(), null, 0); } catch (RemoteException e) { i.gone(); } });
+    }
+    static void systemGone(INotificationListener l) {
+        synchronized (LOCK) { Info i = BY_TOKEN.remove(l.asBinder()); if (i != null) BOUND.remove(i.cn); }
+    }
     static void unbind(ComponentName cn) {
         Info i;
         synchronized (LOCK) { i = BOUND.remove(cn); }

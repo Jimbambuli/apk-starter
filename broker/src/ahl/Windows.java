@@ -68,10 +68,10 @@ final class Windows extends Binder {
         }
         synchronized (ALL) {
             W w = ALL.get(c);
-            if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) ALL.remove(c); Life.changed(); return true; }
+            if (code == REMOVE) { if (w != null && w.uid == Binder.getCallingUid()) { ALL.remove(c); SensitiveContent.windowRemoved(c); } Life.changed(); return true; }
             if (w == null) {
                 w = new W(); w.client = c; w.uid = Binder.getCallingUid(); w.pid = Binder.getCallingPid();
-                try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } }, 0); } catch (android.os.RemoteException e) { return true; }
+                try { c.linkToDeath(() -> { synchronized (ALL) { ALL.remove(c); } SensitiveContent.windowRemoved(c); }, 0); } catch (android.os.RemoteException e) { return true; }
                 ALL.put(c, w);
             } else if (w.uid != Binder.getCallingUid()) return true;   // only the owner's process changes its window
             w.title = d.readString(); w.visible = d.readInt() != 0; w.ops = d.readStrongBinder(); w.focusable = d.readInt() != 0;
@@ -163,6 +163,8 @@ final class Windows extends Binder {
     /** Life: the process shows a window (one without an activity, too). */
     /** Whether the window of client can have the focus: one of the list (a window layer's, not a windowless one of a
      *  SurfaceControlViewHost, as our header, Caption) without FLAG_NOT_FOCUSABLE. */
+    /** WindowManagerInternal.getWindowName: the title of a window that is there, by its client token; null otherwise. */
+    static String title(IBinder client) { synchronized (ALL) { W w = ALL.get(client); return w == null ? null : w.title != null ? w.title : ""; } }
     static boolean focusable(IBinder client) { synchronized (ALL) { W w = ALL.get(client); return w != null && w.focusable; } }
     static boolean shown(int pid) { synchronized (ALL) { return ALL.values().stream().anyMatch(w -> w.visible && w.pid == pid); } }
 

@@ -592,7 +592,8 @@ final class Broker {
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
         LAZY.put("statusbar", StatusBar::new);
-        LAZY.put("accessibility", Accessibility::service);   // on while a test's UiAutomation is connected (Instrument.A11y)
+        LAZY.put("accessibility", Accessibility::service);   // the apps' accessibility services, a test's UiAutomation (A11yConnection)
+        LAZY.put("sensitive_content_protection_service", SensitiveContent::start);   // AOSP's SensitiveContentProtectionManagerService
         LAZY.put("uimode", Services.UiMode::new);
         LAZY.put("textservices", Services.TextServices::new);
         LAZY.put("voiceinteraction", VoiceInteraction::new);   // no voice interaction service runs: no assistant role holder

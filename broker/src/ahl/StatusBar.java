@@ -17,6 +17,17 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
         D.log("broker: tile listening request " + cn.flattenToShortString() + " (no quick settings on the desktop)");
     }
 
+    /** StatusBarManagerService's panels (the notification shade, quick settings) with no status bar registered (mBar null):
+     *  EXPAND_STATUS_BAR checked, nothing opens (the desktop's own notification list has no call to open it) */
+    public void expandNotificationsPanel() { expand(); }
+    public void expandSettingsPanel(String subPanel) { expand(); }
+    public void collapsePanels() { expand(); }
+    private static void expand() {
+        if (Am.checkComponentPermission(android.Manifest.permission.EXPAND_STATUS_BAR, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), -1, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("StatusBarManagerService: Neither user " + android.os.Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.EXPAND_STATUS_BAR + ".");
+    }
+
     /** StatusBarManagerService.requestAddTile with no status bar registered (mBar null): the caller's own exported tile
      *  service is checked (every running process is in the foreground here, Am), then the request ends with
      *  TILE_ADD_REQUEST_ERROR_NO_STATUS_BAR_SERVICE, as there. */
@@ -38,6 +49,13 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
     /** StatusBarManagerService's LocalServices side, as with no status bar registered (mBar null): MediaRouter2's
      *  showSystemOutputSwitcher reaches it and nothing is shown. */
     static final class Internal implements com.android.server.statusbar.StatusBarManagerInternal {
+        /** The recent apps (SystemUI's Recents): the desktop's overview of its windows, KWin's or GNOME Shell's. */
+        @Override public void toggleRecentApps() {
+            try { Dbus.session().call("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s", "Overview"); return; }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+            try { Dbus.session().set("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive", "b", true); }
+            catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
+        }
         @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
     }
 }

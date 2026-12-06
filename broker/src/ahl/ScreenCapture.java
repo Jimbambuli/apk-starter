@@ -43,6 +43,8 @@ final class ScreenCapture {
             return new com.android.server.media.projection.MediaProjectionManagerService(ctx);
         }, "media_projection");
         mpm = IMediaProjectionManager.Stub.asInterface(aosp);
+        // projections can start now: the sensitive content protection follows them (after this service is registered)
+        new Thread(() -> SensitiveContent.projections(ctx), "sensitive-content").start();
         // WM's ContentRecordingController: every session can be recorded, the desktop's stream is the content
         com.android.server.wm.AhlContentRecording.host = s -> true;
         return new Binder() {
