@@ -460,17 +460,27 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     @SafeVarargs static Set<String> union(List<String>... groups) {
         Set<String> s = new HashSet<>(); for (List<String> g : groups) s.addAll(g); return s;
     }
+    /** DefaultPermissionGrantPolicy's ALWAYS_LOCATION_PERMISSIONS and NEARBY_DEVICES_PERMISSIONS (without ACCESS_LOCAL_NETWORK,
+     *  which only comes with the flag access_local_network_permission_enabled) */
+    static final List<String> ALWAYS_LOCATION = List.of(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+    static final List<String> NEARBY_DEVICES = List.of(android.Manifest.permission.BLUETOOTH_ADVERTISE, android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.UWB_RANGING, android.Manifest.permission.NEARBY_WIFI_DEVICES,
+            android.Manifest.permission.RANGING);
     static final Map<String, Set<String>> SYSTEM_FIXED = Map.of(
             "contacts-provider", union(CONTACTS, PHONE, CALL_LOG),
-            "calendar-provider", union(CALENDAR));
+            "calendar-provider", union(CALENDAR),
+            "companion-devices", union(ALWAYS_LOCATION, NEARBY_DEVICES));
     static final Map<String, Set<String>> SYSTEM_DEFAULT = Map.of(
             "contacts-provider", union(DEFAULT_GRANTS_STORAGE),
             "calendar-provider", union(CONTACTS, DEFAULT_GRANTS_STORAGE),
             "contacts-app", union(CONTACTS, PHONE),
             "calendar-app", union(CALENDAR, CONTACTS, List.of(android.Manifest.permission.POST_NOTIFICATIONS)));
     /** Which of the default handlers above the package is: getDefaultProviderAuthorityPackage(ContactsContract/CalendarContract
-     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR); else "". */
+     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR), the companion device
+     *  dialogs (config_companionDeviceManagerPackage); else "". */
     static String defaultHandler(Pkg k) {
+        if (k.name.equals(android.content.res.Resources.getSystem().getString(com.android.internal.R.string.config_companionDeviceManagerPackage))) return "companion-devices";
         if (hostsAuthority(k, android.provider.ContactsContract.AUTHORITY)) return "contacts-provider";
         if (hostsAuthority(k, android.provider.CalendarContract.AUTHORITY)) return "calendar-provider";
         for (PackageParser.Activity a : k.p.activities)
