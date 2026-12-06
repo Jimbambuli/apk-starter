@@ -118,6 +118,9 @@
     <string name="widget_none">Жоден застосунок не пропонує віджети.</string>
     <string name="widget_bind_q">Дозволити застосунку %1$s створювати віджети й отримувати доступ до їхніх даних?</string>
     <string name="widget_bind_create">Створити</string>
+    <string name="pin_shortcut_q">Додати «%1$s» з %2$s до меню?</string>
+    <string name="pin_widget_q">Додати віджет «%1$s» з %2$s?</string>
+    <string name="pin_add">Додати</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app" msgid="7595308061826307921">"Автозаповнення"</string>
     <string name="app_list_preference_none" msgid="1635406344616653756">"Немає"</string>

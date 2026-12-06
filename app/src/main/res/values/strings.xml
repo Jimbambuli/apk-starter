@@ -118,6 +118,9 @@
     <string name="widget_none">No app offers widgets.</string>
     <string name="widget_bind_q">Allow %1$s to create widgets and access their data?</string>
     <string name="widget_bind_create">Create</string>
+    <string name="pin_shortcut_q">Add «%1$s» of %2$s to the menu?</string>
+    <string name="pin_widget_q">Add the widget «%1$s» of %2$s?</string>
+    <string name="pin_add">Add</string>
     <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
     <string name="autofill_app">Autofill service</string>
     <string name="app_list_preference_none">None</string>
