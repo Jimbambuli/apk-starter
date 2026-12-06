@@ -58,7 +58,9 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     private String testDialer;            // DefaultDialerCache's override (`telecom set-default-dialer`)
     private ComponentName systemDialer;   // TelecomServiceImpl.setSystemDialer's override
     private PhoneAccountHandle userSelected;   // PhoneAccountRegistrar's default outgoing account (not kept on disk)
-    private final InCall inCall = new InCall();
+    private final InCalls inCall = new InCalls();
+    private final TreeMap<Integer, String> carMode = new TreeMap<>();   // CarModeTracker: the packages in car mode by priority
+    private final Set<String> testCompanions = new HashSet<>();         // `telecom add-or-remove-call-companion-app`
 
     private final Pstn pstn = Telephony.pstn();   // null: no modem that makes calls
     private Cs pstnCs;
@@ -304,8 +306,35 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             if (c.cs != null) c.cs.unbind();
         }
     }
-    /** UiModeManager.disableCarMode: car mode is never entered here (UiMode has none). */
-    public void resetCarMode() { ShellCmd.shellOnly(); }
+    /** UiModeManager.disableCarMode at all priorities. */
+    public void resetCarMode() {
+        ShellCmd.shellOnly();
+        long t = Binder.clearCallingIdentity();
+        try { ((Services.UiMode) Broker.service("uimode")).disableCarMode(android.app.UiModeManager.DISABLE_CAR_MODE_ALL_PRIORITIES); }
+        finally { Binder.restoreCallingIdentity(t); }
+    }
+    /** CarModeTracker.handleEnterCarMode/handleExitCarMode (from UiMode): the in-call UI follows the package with the highest
+     *  priority (InCallController.handleCarModeChange). */
+    void carMode(boolean on, int priority, String pkg) {
+        String before, now;
+        synchronized (this) {
+            before = carMode.isEmpty() ? null : carMode.lastEntry().getValue();
+            if (on && !carMode.containsKey(priority) && !carMode.containsValue(pkg)) carMode.put(priority, pkg);
+            else if (!on) carMode.remove(priority);
+            now = carMode.isEmpty() ? null : carMode.lastEntry().getValue();
+        }
+        if (!Objects.equals(before, now)) inCall.ui.rebind();
+    }
+    public void addOrRemoveTestCallCompanionApp(String pkg, boolean add) {
+        enforce(Manifest.permission.MODIFY_PHONE_STATE, null);
+        ShellCmd.shellOnly();
+        synchronized (this) { if (add) testCompanions.add(pkg); else testCompanions.remove(pkg); }
+    }
+    /** isNonUiInCallServiceBound: a bound non-UI or companion in-call service of a package whose name contains pkg. */
+    public boolean isNonUiInCallServiceBound(String pkg) {
+        ShellCmd.shellOnly();
+        return inCall.nonUiBound(pkg);
+    }
     /** CallsManager.waitOnHandlers: calls are handled as they come, there is no handler queue to wait for. */
     public void waitOnHandlers() { enforce(Manifest.permission.MODIFY_PHONE_STATE, null); }
     @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
@@ -351,9 +380,20 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                     case "get-system-dialer": pw.println(getSystemDialerPackage(SHELL)); return 0;
                     case "cleanup-stuck-calls": cleanupStuckCalls(); return 0;
                     case "reset-car-mode": resetCarMode(); return 0;
+                    case "add-or-remove-call-companion-app": {
+                        String p = getNextArgRequired();
+                        addOrRemoveTestCallCompanionApp(p, "1".equals(getNextArgRequired()));
+                        return 0;
+                    }
+                    case "is-non-ui-in-call-service-bound": {
+                        String p = getNextArg();
+                        if (p == null || p.isEmpty()) { pw.println("No Argument passed. Please pass a <PACKAGE_NAME> to lookup."); return 0; }
+                        pw.println(isNonUiInCallServiceBound(p));
+                        return 0;
+                    }
                     case "wait-on-handlers": waitOnHandlers(); return 0;
                     default: return unknown(cmd, "set-phone-account-enabled, set-phone-account-disabled, unregister-phone-account, set-user-selected-outgoing-phone-account, "
-                            + "set-default-dialer, get-default-dialer, set-system-dialer, get-system-dialer, cleanup-stuck-calls, reset-car-mode, wait-on-handlers");
+                            + "set-default-dialer, get-default-dialer, set-system-dialer, get-system-dialer, cleanup-stuck-calls, reset-car-mode, add-or-remove-call-companion-app, is-non-ui-in-call-service-bound, wait-on-handlers");
                 }
             }
             /** COMPONENT ID USER_SERIAL; user 0 (serial 0) is the only user here. */
@@ -1020,12 +1060,92 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 .setAssociatedUser(UserHandle.getUserHandleForUid(c.uid)).createParcelableCall();
     }
     /**
-     * InCallController for the default dialer: its InCallService (BIND_INCALL_SERVICE, IN_CALL_SERVICE_UI; the calls here are
-     * self-managed, so only with INCLUDE_SELF_MANAGED_CALLS) is bound with the first call, gets the calls (addCall,
-     * updateCall), the audio state, the endpoint and the mute state, and is unbound 2 s after the last call is gone
-     * (getCallRemoveUnbindInCallServicesDelay). No dialer or none that wants self-managed calls: nothing is bound.
+     * InCallController: the UI (the car mode app's while one is in car mode, else the default dialer's) and the non-UI
+     * in-call services (CONTROL_INCALL_EXPERIENCE or MANAGE_ONGOING_CALLS, and the call companion apps), each an InCall.
+     */
+    final class InCalls {
+        final InCall ui = new InCall(null);
+        private final Map<ComponentName, InCall> others = new LinkedHashMap<>();
+        private final Set<String> seen = new HashSet<>();
+        /** A call new to them: the non-UI services as they are now (updateNonUiInCallServices); ones that do not qualify
+         *  any more are dropped when they are not bound. */
+        void update(Call c) {
+            List<InCall> l;
+            synchronized (this) {
+                if (c.state != Connection.STATE_NEW && seen.add(c.id)) {
+                    Set<ComponentName> want = nonUi();
+                    others.values().removeIf(i -> !want.contains(i.fixed) && !i.bound);
+                    for (ComponentName cn : want) others.computeIfAbsent(cn, InCall::new);
+                }
+                if (c.state == Connection.STATE_DISCONNECTED) seen.remove(c.id);
+                l = new ArrayList<>(others.values());
+            }
+            ui.update(c);
+            for (InCall i : l) i.update(c);
+        }
+        private synchronized List<InCall> all() { List<InCall> l = new ArrayList<>(others.values()); l.add(0, ui); return l; }
+        synchronized boolean nonUiBound(String pkg) {
+            for (InCall i : others.values()) if (i.bound && i.fixed.getPackageName().contains(pkg)) return true;
+            return false;
+        }
+        void muted(boolean m) { for (InCall i : all()) i.muted(m); }
+        void foreground(boolean pad) { ui.foreground(pad); }
+        void postDialWait(Call c, String remaining) { for (InCall i : all()) i.postDialWait(c, remaining); }
+        void rttFailed(Call c, int reason) { for (InCall i : all()) i.rttFailed(c, reason); }
+        void rttRequest(Call c) { for (InCall i : all()) i.rttRequest(c); }
+        void handoverFailed(Call c) { for (InCall i : all()) i.handoverFailed(c); }
+        void event(Call c, String event, Bundle extras) { for (InCall i : all()) i.event(c, event, extras); }
+    }
+    /** InCallController.getInCallServiceType's non-UI services (NON_UI and COMPANION: RoleManagerAdapterImpl's call
+     *  companion apps are only the shell's test overrides). */
+    private Set<ComponentName> nonUi() {
+        Set<ComponentName> r = new LinkedHashSet<>();
+        long t = Binder.clearCallingIdentity();
+        try {
+            Set<String> companions;
+            synchronized (this) { companions = new HashSet<>(testCompanions); }
+            Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE);
+            for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
+                android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
+                if (!Manifest.permission.BIND_INCALL_SERVICE.equals(si.permission)) continue;
+                Bundle m = si.metaData;
+                boolean ui = m != null && m.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_UI), car = m != null && m.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_CAR_MODE_UI);
+                if (companions.contains(si.packageName) || !ui && !car && (controls(si) || managesOngoingCalls(si))) r.add(new ComponentName(si.packageName, si.name));
+            }
+        } finally { Binder.restoreCallingIdentity(t); }
+        return r;
+    }
+    private static boolean controls(android.content.pm.ServiceInfo si) {
+        return Am.checkComponentPermission(Manifest.permission.CONTROL_INCALL_EXPERIENCE, -1, si.applicationInfo.uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+    }
+    /** isAppOpsPermittedManageOngoingCalls */
+    private static boolean managesOngoingCalls(android.content.pm.ServiceInfo si) {
+        return Am.checkComponentPermission(Manifest.permission.MANAGE_ONGOING_CALLS, -1, si.applicationInfo.uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED
+                && Broker.appOps.checkOperation(AppOpsManager.OP_MANAGE_ONGOING_CALLS, si.applicationInfo.uid, si.packageName) == AppOpsManager.MODE_ALLOWED;
+    }
+    /** The car mode UI: the in-call service of the package in car mode with the highest priority that claims
+     *  IN_CALL_SERVICE_CAR_MODE_UI and holds CONTROL_INCALL_EXPERIENCE, or null. */
+    private android.content.pm.ServiceInfo carModeUi() {
+        String pkg;
+        synchronized (this) { pkg = carMode.isEmpty() ? null : carMode.lastEntry().getValue(); }
+        if (pkg == null) return null;
+        Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE).setPackage(pkg);
+        for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
+            android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
+            if (Manifest.permission.BIND_INCALL_SERVICE.equals(si.permission) && si.metaData != null
+                    && si.metaData.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_CAR_MODE_UI) && controls(si)) return si;
+        }
+        return null;
+    }
+    /**
+     * One in-call service (InCallServiceBindingConnection): fixed, a non-UI one; null, the UI (the car mode UI, else the
+     * default dialer's InCallService with IN_CALL_SERVICE_UI). BIND_INCALL_SERVICE; self-managed calls only with
+     * INCLUDE_SELF_MANAGED_CALLS. It is bound with the first call, gets the calls (addCall, updateCall), the audio state,
+     * the endpoint and the mute state, and is unbound 2 s after the last call is gone (getCallRemoveUnbindInCallServicesDelay).
      */
     final class InCall extends android.app.IServiceConnection.Stub {
+        final ComponentName fixed;
+        InCall(ComponentName fixed) { this.fixed = fixed; }
         private com.android.internal.telecom.IInCallService s;
         private boolean bound, self;   // self: the service asks for self-managed calls too
         private final Set<String> shown = new HashSet<>();
@@ -1051,24 +1171,49 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         /** managed: for a managed call, else only a service that asks for self-managed calls. */
         private boolean bind(boolean managed) {
-            String pkg = dialer();
-            if (pkg == null) return false;
             long t = Binder.clearCallingIdentity();
             try {
-                Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE).setPackage(pkg);
-                for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
-                    android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
-                    if (!Manifest.permission.BIND_INCALL_SERVICE.equals(si.permission) || si.metaData == null
-                            || !si.metaData.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_UI) || !managed && !si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS)) continue;
-                    self = si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS);
-                    int b = ActiveServices.bind(i.setPackage(null).setComponent(new ComponentName(si.packageName, si.name)), null, this,
-                            Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE | Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS, null, "android",
-                            android.os.Process.SYSTEM_UID, android.os.Process.myPid());
+                for (android.content.pm.ServiceInfo si : candidates()) {
+                    boolean wantsSelf = si.metaData != null && si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS);
+                    if (!managed && !wantsSelf) continue;
+                    self = wantsSelf;
+                    Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE).setComponent(new ComponentName(si.packageName, si.name));
+                    int b = ActiveServices.bind(i, null, this, Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE | Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS,
+                            null, "android", android.os.Process.SYSTEM_UID, android.os.Process.myPid());
                     D.log("broker: telecom: in-call service " + si.packageName + "/" + si.name + (b == 1 ? " bound" : " not bound (" + b + ")"));
                     return b == 1;
                 }
                 return false;
             } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** The service to bind: the fixed one, the car mode UI, else the default dialer's UI services. */
+        private List<android.content.pm.ServiceInfo> candidates() {
+            List<android.content.pm.ServiceInfo> l = new ArrayList<>();
+            android.content.pm.ServiceInfo car = fixed == null ? carModeUi() : null;
+            if (car != null) return List.of(car);
+            String pkg = fixed != null ? fixed.getPackageName() : dialer();
+            if (pkg == null) return l;
+            Intent i = new Intent(android.telecom.InCallService.SERVICE_INTERFACE).setPackage(pkg);
+            for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
+                android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
+                if (!Manifest.permission.BIND_INCALL_SERVICE.equals(si.permission)) continue;
+                if (fixed != null ? fixed.getClassName().equals(si.name) : si.metaData != null && si.metaData.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_UI)) l.add(si);
+            }
+            return l;
+        }
+        /** Another UI (car mode changed): the old one is unbound, the new one bound with the calls there are. */
+        void rebind() {
+            List<Call> l;
+            synchronized (this) {
+                if (unbinding != null) { unbinding.cancel(false); unbinding = null; }
+                if (bound) {
+                    bound = false; s = null; shown.clear();
+                    long t = Binder.clearCallingIdentity();
+                    try { ActiveServices.unbind(this); } finally { Binder.restoreCallingIdentity(t); }
+                }
+                synchronized (Telecom.this) { l = new ArrayList<>(calls.values()); }
+            }
+            for (Call c : l) update(c);
         }
         /** onConnected: the adapter, then the calls and the state of the audio. */
         public synchronized void connected(ComponentName name, IBinder service, android.app.IBinderSession session, boolean dead) {

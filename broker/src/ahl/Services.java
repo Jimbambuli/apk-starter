@@ -13,7 +13,8 @@ import android.os.RemoteException;
  */
 final class Services {
     /** UiModeManagerService: normal mode type, night mode and contrast of the desktop (DesktopLook), config_lockDayNightMode
-     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), force invert off. No car mode, no projection. */
+     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), force invert off, car mode by priority (for Telecom's car mode
+     *  in-call UI; configurations do not change). No projection. */
     static final class UiMode extends android.app.IUiModeManager.Stub {
         static final android.os.RemoteCallbackList<android.app.IUiModeManagerCallback> CALLBACKS = new android.os.RemoteCallbackList<>();
         int night = -1;   // set with MODIFY_DAY_NIGHT_MODE, else the desktop's
@@ -28,7 +29,47 @@ final class Services {
             for (int i = CALLBACKS.beginBroadcast() - 1; i >= 0; i--) try { CALLBACKS.getBroadcastItem(i).notifyContrastChanged(c); } catch (RemoteException e) { }
             CALLBACKS.finishBroadcast();
         }
-        public int getCurrentModeType(int displayId) { return android.content.res.Configuration.UI_MODE_TYPE_NORMAL; }
+        public synchronized int getCurrentModeType(int displayId) { return car.isEmpty() ? android.content.res.Configuration.UI_MODE_TYPE_NORMAL : android.content.res.Configuration.UI_MODE_TYPE_CAR; }
+        private final java.util.TreeMap<Integer, String> car = new java.util.TreeMap<>();   // mCarModePackagePriority
+        public void enableCarMode(int flags, int priority, String pkg) {
+            if (priority != android.app.UiModeManager.DEFAULT_PRIORITY && Am.checkComponentPermission(android.Manifest.permission.ENTER_CAR_MODE_PRIORITIZED,
+                    Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Enabling car mode with a priority requires permission ENTER_CAR_MODE_PRIORITIZED");
+            if (Binder.getCallingUid() != android.os.Process.SHELL_UID) legit(pkg);
+            synchronized (this) { if (car.containsKey(priority)) return; car.put(priority, pkg); }
+            carMode(true, priority, pkg);
+        }
+        public void disableCarMode(int flags) { disableCarModeByCallingPackage(flags, null); }
+        /** Allowed at the default priority, at the caller's own priority, or (only the system) at all of them. */
+        public void disableCarModeByCallingPackage(int flags, String pkg) {
+            int uid = Binder.getCallingUid();
+            boolean system = uid == android.os.Process.SYSTEM_UID || uid == android.os.Process.myUid();
+            if (!system && uid != android.os.Process.SHELL_UID) legit(pkg);
+            boolean all = system && (flags & android.app.UiModeManager.DISABLE_CAR_MODE_ALL_PRIORITIES) != 0;
+            java.util.Map<Integer, String> gone = new java.util.TreeMap<>();
+            synchronized (this) {
+                int priority = android.app.UiModeManager.DEFAULT_PRIORITY;
+                for (java.util.Map.Entry<Integer, String> e : car.entrySet()) if (e.getValue().equals(pkg)) { priority = e.getKey(); break; }
+                if (all) { gone.putAll(car); car.clear(); }
+                else if (priority == android.app.UiModeManager.DEFAULT_PRIORITY || pkg != null && pkg.equals(car.get(priority))) { car.remove(priority); gone.put(priority, pkg); }
+            }
+            gone.forEach((priority, p) -> carMode(false, priority, p));
+        }
+        private static void legit(String pkg) {
+            Pm.Pkg k = pkg == null ? null : Am.pm.byName.get(pkg);
+            if (k == null || k.uid != Binder.getCallingUid()) throw new SecurityException("Caller claimed bogus packageName: " + pkg + ".");
+        }
+        /** notifyCarModeEnabled/Disabled (HANDLE_CAR_MODE_CHANGES), and Telecom's CarModeTracker. */
+        private static void carMode(boolean on, int priority, String pkg) {
+            android.content.Intent i = new android.content.Intent(on ? android.app.UiModeManager.ACTION_ENTER_CAR_MODE_PRIORITIZED : android.app.UiModeManager.ACTION_EXIT_CAR_MODE_PRIORITIZED)
+                    .putExtra(android.app.UiModeManager.EXTRA_CALLING_PACKAGE, pkg).putExtra(android.app.UiModeManager.EXTRA_PRIORITY, priority);
+            long t = Binder.clearCallingIdentity();
+            try {
+                BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {android.Manifest.permission.HANDLE_CAR_MODE_CHANGES}, null, null, false, false,
+                        android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0);
+                ((Telecom) Broker.service("telecom")).carMode(on, priority, pkg);
+            } finally { Binder.restoreCallingIdentity(t); }
+        }
         public synchronized void setNightMode(int mode) {
             if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_DAY_NIGHT_MODE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) { D.log("broker: uimode: Night mode locked, requires MODIFY_DAY_NIGHT_MODE permission"); return; }
