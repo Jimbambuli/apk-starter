@@ -5,4 +5,7 @@ cc_binary {
     srcs: ["PropertyArea.cpp"],
     static_libs: ["libpropertyinfoserializer", "libpropertyinfoparser"],
     shared_libs: ["libbase"],
+    // libc's own (bootstrap) variant, as init has it: the property area writers (__system_property_area_init, _add,
+    // _update) are not in libc's stubs
+    bootstrap: true,
 }
