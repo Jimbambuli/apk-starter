@@ -151,7 +151,8 @@ final class Broker {
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
-        public boolean isDeclared(String n) { return false; }
+        /** The VINTF manifest: of the HALs only the CAS one is declared (base_vendor.mk's com.android.hardware.cas). */
+        public boolean isDeclared(String n) { return Cas.NAME.equals(n); }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
@@ -609,6 +610,7 @@ final class Broker {
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
+        LAZY.put(Cas.NAME, Cas::service);         // the CAS HAL (MediaCas)
         LAZY.put("statusbar", StatusBar::new);
         LAZY.put("accessibility", Accessibility::service);   // the apps' accessibility services, a test's UiAutomation (A11yConnection)
         LAZY.put("sensitive_content_protection_service", SensitiveContent::start);   // AOSP's SensitiveContentProtectionManagerService
