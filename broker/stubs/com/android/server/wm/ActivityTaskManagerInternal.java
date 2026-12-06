@@ -8,6 +8,7 @@ public abstract class ActivityTaskManagerInternal {
     public abstract void unregisterCompatScaleProvider(int id);
     public abstract int getDisplayId(android.os.IBinder token);
     public abstract android.content.ComponentName getActivityName(android.os.IBinder activityToken);
+    public abstract void registerActivityStartInterceptor(int id, ActivityInterceptorCallback callback);
     public static class PackageConfig {
         public final Integer mNightMode;
         public final android.os.LocaleList mLocales;

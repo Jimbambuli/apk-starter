@@ -3,7 +3,8 @@
 bonded LE device C0:..:01 (heart rate and an own service), a classic device 00:..:02 (SPP, A2DP sink; seen by discovery with
 transport auto), one and an iBeacon that appear in the scan (C0:..:03, :04). Every call is printed with its client's number. Commands on stdin:
 "set PATH IFACE PROP GVARIANT"; "link PATH true|false"; "reject" (the next pairing); "incoming UUID TEXT" (a peer connects to
-an app's RFCOMM server); "central read|write|notify|desc|offset" (a central uses an app's GATT server); "state" (what
+an app's RFCOMM server); "central read|write|notify|desc|offset" (a central uses an app's GATT server); "hid" (a host connects
+to an app's HID device: control and interrupt channel, then SET_PROTOCOL, GET_REPORT and an output report); "hidunplug"; "state" (what
 clients have: discovery, notifications, advertisements, profiles, applications); "die", "back" (the name). usage: btfake.py SOCKET"""
 import os, socket, subprocess, sys, threading
 from gi.repository import Gio, GLib
@@ -15,6 +16,7 @@ conn = Gio.DBusConnection.new_for_address_sync(bus.stdout.readline().strip(), Gi
 def out(*a): print(*a, flush=True)
 B, A, PROPS, OM = 'org.bluez', '/org/bluez/hci0', 'org.freedesktop.DBus.Properties', 'org.freedesktop.DBus.ObjectManager'
 LE, CL, NEW, BEACON = (A + '/dev_' + x for x in ('C0_00_00_00_00_01', '00_00_00_00_00_02', 'C0_00_00_00_00_03', 'C0_00_00_00_00_04'))
+EAR, AID, SET = A + '/dev_C0_00_00_00_00_05', A + '/dev_C0_00_00_00_00_06', A + '/set_1'   # an LE audio earbud of a set of two, a hearing aid (ASHA)
 def uuid(x): return '%08x-0000-1000-8000-00805f9b34fb' % x
 OWN = '12345678-0000-4000-8000-00000000000%d'
 def s(x): return GLib.Variant('s', x)
@@ -23,11 +25,15 @@ def device(addr, name, **k): return dict({'Address': s(addr), 'Name': s(name), '
 OBJ = {
     '/org/bluez': {B + '.ProfileManager1': {}},
     A: {B + '.Adapter1': {'Address': s('00:00:00:00:00:FF'), 'Name': s('rechner'), 'Alias': s('Rechner'), 'Powered': b(True), 'Discoverable': b(False), 'DiscoverableTimeout': V('uint32 180'),
-            'Discovering': b(False), 'UUIDs': GLib.Variant('as', [uuid(0x110a)])},
+            'Discovering': b(False), 'UUIDs': GLib.Variant('as', [uuid(0x110a)]), 'Roles': V("['central', 'peripheral']")},
+        B + '.Media1': {'SupportedUUIDs': GLib.Variant('as', [uuid(x) for x in (0x110a, 0x110b, 0x2bc9, 0x2bcb)])},
         B + '.LEAdvertisingManager1': {'ActiveInstances': V('byte 0'), 'SupportedInstances': V('byte 5'), 'SupportedSecondaryChannels': V("['1M', '2M']"), 'SupportedCapabilities': V("{'MaxAdvLen': <byte 251>}")},
         B + '.GattManager1': {}},
     LE: {B + '.Device1': device('C0:00:00:00:00:01', 'Puls', AddressType=s('random'), Paired=b(True), Bonded=b(True), UUIDs=GLib.Variant('as', [uuid(0x180d)]),
             ManufacturerData=V("{uint16 0x1234: <[byte 1, 2, 3]>}"), ServiceData=GLib.Variant('a{sv}', {uuid(0x180d): V('[byte 9]')}))},
+    EAR: {B + '.Device1': device('C0:00:00:00:00:05', 'Ohrhörer', AddressType=s('random'), UUIDs=GLib.Variant('as', [uuid(0x1850), uuid(0x1846)]), Sets=V("{objectpath '%s': {'Rank': <byte 1>}}" % SET))},
+    AID: {B + '.Device1': device('C0:00:00:00:00:06', 'Hörgerät', AddressType=s('random'), UUIDs=GLib.Variant('as', [uuid(0xfdf0)]))},
+    SET: {B + '.DeviceSet1': {'Adapter': GLib.Variant('o', A), 'AutoConnect': b(True), 'Devices': GLib.Variant('ao', [EAR]), 'Size': V('byte 2')}},
     CL: {B + '.Device1': device('00:00:00:00:00:02', 'Kopfhörer', AddressType=s('public'), Class=V('uint32 0x240404'), UUIDs=GLib.Variant('as', [uuid(0x1101), uuid(0x110b), uuid(0x111e)]))},
 }
 GATT = {
@@ -44,7 +50,7 @@ AV = '<arg type="%s" direction="%s"/>'
 def m(n, i='', o=''): return '<method name="%s">%s%s</method>' % (n, ''.join(AV % (x, 'in') for x in i.split()), AV % (o, 'out') if o else '')
 METHODS = {'Adapter1': m('StartDiscovery') + m('StopDiscovery') + m('SetDiscoveryFilter', 'a{sv}') + m('RemoveDevice', 'o'),
            'Device1': m('Connect') + m('Disconnect') + m('Pair') + m('CancelPairing') + m('ConnectProfile', 's'),
-           'GattService1': '', 'MediaTransport1': '', 'GattCharacteristic1': m('ReadValue', 'a{sv}', 'ay') + m('WriteValue', 'ay a{sv}') + m('StartNotify') + m('StopNotify'),
+           'GattService1': '', 'MediaTransport1': '', 'Media1': '', 'DeviceSet1': '', 'GattCharacteristic1': m('ReadValue', 'a{sv}', 'ay') + m('WriteValue', 'ay a{sv}') + m('StartNotify') + m('StopNotify'),
            'GattDescriptor1': m('ReadValue', 'a{sv}', 'ay') + m('WriteValue', 'ay a{sv}'),
            'ProfileManager1': m('RegisterProfile', 'o s a{sv}') + m('UnregisterProfile', 'o'), 'GattManager1': m('RegisterApplication', 'o a{sv}') + m('UnregisterApplication', 'o'),
            'LEAdvertisingManager1': m('RegisterAdvertisement', 'o a{sv}') + m('UnregisterAdvertisement', 'o')}
@@ -203,6 +209,30 @@ def central(what):
         try: x = c.call_finish(r).unpack(); out('central', what, bytes(x[0]) if x else 'ok')
         except GLib.Error as e: out('central', what, e.message)
     conn.call(sender, ch, itf, meth, arg, None, 0, 8000, None, done)
+hidsock = []
+def hid():   # the host: both channels of the app's HID device, then its requests; prints what comes back
+    def chan(psm):
+        k = [k for k, v in profiles.items() if v[1].get('PSM') == psm and v[1].get('Role') == 'server']
+        if not k: out('hid no server', psm); return None
+        x, y = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        conn.call_with_unix_fd_list(k[0][0], k[0][1], B + '.Profile1', 'NewConnection', GLib.Variant('(oha{sv})', (CL, 0, {})), None, 0, 5000, Gio.UnixFDList.new_from_array([os.dup(x.fileno())]), None,
+            lambda c, r: (out('hid connected', psm), x.close()))
+        def read():
+            try:
+                while True:
+                    d = y.recv(100)
+                    if not d: break
+                    GLib.idle_add(out, 'hid got', psm, d.hex())
+            except OSError: pass
+            GLib.idle_add(out, 'hid closed', psm)
+        threading.Thread(target=read, daemon=True).start()
+        return y
+    c, i = chan(17), chan(19)
+    if not c or not i: return
+    hidsock[:] = [c, i]
+    def requests():
+        c.sendall(bytes([0x70])); c.sendall(bytes([0x49, 8, 0])); i.sendall(bytes([0xa2, 0x02])); return False
+    GLib.timeout_add(1500, requests)
 loop = GLib.MainLoop()
 def cmd(fd, cond):
     l = sys.stdin.readline()
@@ -220,6 +250,8 @@ def cmd(fd, cond):
         if k: newconn(k[0], CL, a[2])
         else: out('no server')
     elif a[0] == 'central': central(a[1])
+    elif a[0] == 'hid': hid()
+    elif a[0] == 'hidunplug': hidsock[0].sendall(bytes([0x15]))
     elif a[0] == 'state': out('state discovery', len(discovery), 'notify', sum(map(len, notify.values())), 'adverts', len(adverts), 'profiles', len(profiles), 'apps', len(apps), 'connected', sorted(p[-2:] for p in OBJ if OBJ[p].get(B + '.Device1', {}).get('Connected', b(False)).unpack()))
     elif a[0] == 'die': name('ReleaseName'); [d.clear() for d in (adverts, profiles, apps, notify, filters)]; discovery.clear()
     elif a[0] == 'back': name('RequestName')

@@ -162,13 +162,16 @@ final class Broker {
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
         // as servicemanager (ServiceManager.cpp): what the caller may not find is refused (there: SELinux), a null callback too
         private static void mayFind(String n) { if (!canFind(n)) throw new SecurityException("SELinux"); }
-        public boolean isDeclared(String n) { mayFind(n); return Hals.declared(n); }
+        /** the VINTF manifest: the device's fragments (Hals) and the CAS HAL's APEX fragment (base_vendor.mk's com.android.hardware.cas) */
+        public boolean isDeclared(String n) { mayFind(n); return Hals.declared(n) || Cas.NAME.equals(n); }
         public String[] getDeclaredInstances(String iface) {
-            return Hals.declaredInstances(iface).stream().filter(i -> canFind(iface + "/" + i)).toArray(String[]::new);
+            List<String> r = new ArrayList<>(Hals.declaredInstances(iface));
+            if (Cas.NAME.startsWith(iface + "/")) r.add(Cas.NAME.substring(iface.length() + 1));
+            return r.stream().filter(i -> canFind(iface + "/" + i)).toArray(String[]::new);
         }
-        /** no instance of the VINTF fragments is updatable via an APEX, none is reached over a network (no accessor) */
-        public String updatableViaApex(String n) { mayFind(n); return null; }
-        public String[] getUpdatableNames(String apex) { return new String[0]; }
+        /** only the CAS HAL comes from an APEX; no instance is reached over a network (no accessor) */
+        public String updatableViaApex(String n) { mayFind(n); return Cas.NAME.equals(n) ? Cas.APEX : null; }
+        public String[] getUpdatableNames(String apex) { return Cas.APEX.equals(apex) && canFind(Cas.NAME) ? new String[] {Cas.NAME} : new String[0]; }
         public android.os.ConnectionInfo getConnectionInfo(String n) { mayFind(n); return null; }
         public void registerForNotifications(String n, android.os.IServiceCallback c) {
             mayFind(n); Objects.requireNonNull(c, "Null callback"); Hals.registerForNotifications(n, c);
@@ -268,7 +271,7 @@ final class Broker {
             if (UserHandle.getAppId(uid) == Process.SHELL_UID || Instrument.Delegate.forUid(uid, p))   // AccessCheckDelegate.checkUidPermission
                 return Pm.shellHolds(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
             Pm.Pkg k = pm.forUid(uid);
-            return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
+            return k != null && pm.holds(k, p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
         }
         /** SystemConfig split permissions (permission added for old targetSdk, etc/permissions/platform.xml): Bluetooth's. */
@@ -643,6 +646,7 @@ final class Broker {
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
+        LAZY.put(Cas.NAME, Cas::service);         // the CAS HAL (MediaCas)
         LAZY.put("statusbar", StatusBar::new);
         LAZY.put("accessibility", Accessibility::service);   // the apps' accessibility services, a test's UiAutomation (A11yConnection)
         LAZY.put("sensitive_content_protection_service", SensitiveContent::start);   // AOSP's SensitiveContentProtectionManagerService
@@ -666,6 +670,7 @@ final class Broker {
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
         LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
         LAZY.put("input", Input::start);
+        LAZY.put("input_method", InputMethods::start);   // AOSP's InputMethodManagerService (FEATURE_INPUT_METHODS)
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);
@@ -711,6 +716,11 @@ final class Broker {
         LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
         LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
+        // SystemServer's CompanionDeviceManagerService (FEATURE_COMPANION_DEVICE_SETUP), unchanged; its dialogs are the
+        // CompanionDeviceManager app's
+        LAZY.put("companiondevice", () -> SystemServices.start(() -> new com.android.server.companion.CompanionDeviceManagerService(SystemServices.onMain(context)), "companiondevice"));
+        // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager) is not made: at its start it registers a
+        // strong auth tracker with LockSettingsService (flag device_aware_display_power), and the broker has no "lock_settings"
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo

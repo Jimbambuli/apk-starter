@@ -12,14 +12,25 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwidget.IAppWidgetService': 'appwidget', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location',
-          'android.hardware.lights.ILightsManager': 'lights'}   # SystemLightsManager fetches it in its constructor (LightsService on the light HAL)
+          'android.hardware.lights.ILightsManager': 'lights',   # SystemLightsManager fetches it in its constructor (LightsService on the light HAL)
+          'android.companion.virtual.IVirtualDevice': 'virtualdevice',   # a device of VirtualDeviceManagerService (VirtualDeviceImpl)
+          'android.companion.ICompanionDeviceService': 'companiondevice',   # apps' CompanionDeviceServices, bound by CompanionDeviceManagerService
+          # Stubs in the services.jar code of hosted AOSP services: MediaProjectionManagerService's projections (ahl.ScreenCapture),
+          # MediaRouterService's MediaRoute2ProviderServiceProxy callbacks
+          'android.media.projection.IMediaProjection': 'media_projection',
+          'android.media.IMediaRoute2ProviderServiceCallback': 'media_router',
+          'android.media.IMediaRouterService': 'media_router'}   # MediaRouter fetches it itself (Context.MEDIA_ROUTER_SERVICE)
 # AOSP's Telecom app in the system process (ahl.TelecomLoader): its service and the adapters it gives the apps' services
 HOSTED.update({'com.android.internal.telecom.' + i: 'telecom' for i in ('ITelecomService', 'ICallControl', 'ICallDiagnosticServiceAdapter',
                'ICallRedirectionAdapter', 'ICallScreeningAdapter', 'IConnectionServiceAdapter', 'IInCallAdapter', 'IPhoneAccountSuggestionCallback',
                'ILocalVoicemailServiceAdapter', 'IStreamingCallAdapter', 'IVideoCallback')})
+# AOSP's InputMethodManagerService (ahl.InputMethods; the app processes' "input_method" forwards to it, ahl.WlIme): its
+# service and the interfaces it gives the clients and the input methods
+HOSTED.update({'com.android.internal.view.IInputMethodManager': 'input_method', 'com.android.internal.inputmethod.IImeTracker': 'input_method',
+               'com.android.internal.inputmethod.IInputMethodPrivilegedOperations': 'input_method'})
 # app process stand-ins (A3.StandIn): service name -> interface; their answers come from the sources below
 LOCAL = {'window': 'android.view.IWindowManager', 'display': 'android.hardware.display.IDisplayManager',
-         'input': 'android.hardware.input.IInputManager', 'input_method': 'com.android.internal.view.IInputMethodManager',
+         'input': 'android.hardware.input.IInputManager',
          'clipboard': 'android.content.IClipboard', 'session': 'android.view.IWindowSession'}
 LOCAL_SRC = ['java/src/ahl/A3.java', 'java/src/ahl/WindowLayer.java', 'java/src/ahl/Apps.java', 'java/src/ahl/WlClipboard.java', 'java/src/ahl/VirtualDisplays.java',
              'java/src/ahl/BrokerInput.java']
@@ -28,9 +39,13 @@ LOCAL_SRC = ['java/src/ahl/A3.java', 'java/src/ahl/WindowLayer.java', 'java/src/
 def broker_services():
     """service name -> 'aosp' (a service class of services.jar, com.android.server.*, hosted unchanged) or 'broker', from Broker.java"""
     names = {}
-    for l in open(R + '/broker/src/ahl/Broker.java'):
+    lines = open(R + '/broker/src/ahl/Broker.java').read().split('\n')
+    for i, l in enumerate(lines):
         m = re.search(r'(?:SERVICES|LAZY)\.put\("([\w.]+)"', l)
-        if m: names[m[1]] = 'aosp' if 'com.android.server.' in l else names.get(m[1], 'broker')
+        if not m: continue
+        j = i   # a put whose lambda block goes on (the line ends with "{"): its lines up to the closing "}));"
+        while re.sub(r'\s*//.*', '', lines[j]).rstrip().endswith('{') or (j > i and not lines[j].lstrip().startswith('}')): j += 1
+        names[m[1]] = 'aosp' if 'com.android.server.' in '\n'.join(lines[i:j + 1]) else names.get(m[1], 'broker')
     return names
 
 
@@ -177,7 +192,7 @@ RET = {}   # (class, method) -> return type (javap)
 
 def local_subs():
     """AIDL sub-interfaces of the app-local stand-ins: A3.StandIn answers a method returning one with a stand-in of it named
-    'service/method' (input_method/getImeTrackerService -> IImeTracker), whose methods StandInDefaults names that way"""
+    'service/method', whose methods StandInDefaults names that way"""
     return {RET[(itf, m)]: n + '/' + m for n, itf in LOCAL.items() for (c, m) in list(RET) if c == itf
             and RET[(c, m)] in IFACE and RET[(c, m)] != itf}
 

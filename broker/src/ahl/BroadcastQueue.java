@@ -74,7 +74,7 @@ final class BroadcastQueue {
     static Intent register(IApplicationThread caller, String callerPackage, IIntentReceiver receiver, IntentFilter filter,
             String permission, int flags, int uid, int pid) {
         Pm.Pkg k = Am.pm.forUid(uid);
-        if (k == null || !k.name.equals(callerPackage)) {
+        if (!Am.pm.ofUid(uid, callerPackage)) {
             if (uid >= Process.FIRST_APPLICATION_UID) throw new SecurityException("Given caller package " + callerPackage + " is not running in process " + pid);
         }
         boolean exported = (flags & Context.RECEIVER_EXPORTED) != 0, notExported = (flags & Context.RECEIVER_NOT_EXPORTED) != 0;

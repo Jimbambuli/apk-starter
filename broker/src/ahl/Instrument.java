@@ -233,6 +233,7 @@ final class Instrument {
                 a.clear();
                 a.addAll(java.util.List.of("cmd", "wifi", "set-wifi-enabled", on));
             }
+            if (!a.isEmpty() && a.get(0).equals("ime")) a.addAll(0, java.util.List.of("cmd", "input_method"));   // AOSP's ime script: `cmd input_method ime ARGS`
             String prog = a.isEmpty() ? "" : a.remove(0);
             D.log("shell: command " + c);
             if (FILE_PROGRAMS.contains(prog)) {
