@@ -55,13 +55,6 @@
                 <data android:mimeType="application/*" /><data android:mimeType="font/*" />
             </intent-filter>
         </activity>
-        <activity android:name=".Call" android:label="@string/desktop" android:permission="android.permission.CALL_PHONE" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.CALL" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="tel" />
-            </intent-filter>
-        </activity>
         <activity android:name=".Mail" android:label="@string/mail" android:icon="@drawable/mail" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SENDTO" />

@@ -78,6 +78,9 @@ public final class AhlPackageConfigs extends ActivityTaskManagerInternal {
     /** the broker's activities (ahl.Am): the activity of a token, or null once it is gone */
     public static volatile java.util.function.Function<android.os.IBinder, android.content.ComponentName> activities;
     /** ActivityRecord.getDisplayId: the desktop's windows are on the default display */
+    /** ActivityStartInterceptor's callbacks (VirtualDeviceManagerService): they act on the displays of virtual devices, and
+     *  activities start only on the desktop's display here */
+    @Override public void registerActivityStartInterceptor(int id, com.android.server.wm.ActivityInterceptorCallback callback) { }
     @Override public int getDisplayId(android.os.IBinder token) { return android.view.Display.DEFAULT_DISPLAY; }
     @Override public android.content.ComponentName getActivityName(android.os.IBinder activityToken) { return activities.apply(activityToken); }
 

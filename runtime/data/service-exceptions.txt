@@ -2,7 +2,7 @@
 # and why. Compared on every run: a new gap fails, an entry that is no gap any more too.
 
 [only with the desktop's service or hardware, which the test does not have]
-no-manager: fingerprint permission_controller
+no-manager: fingerprint
 no-service: bluetooth_manager fingerprint
 
 [no such hardware, or no host side for it]
@@ -13,8 +13,16 @@ no-service: adb broadcastradio color_display consumer_ir contexthub device_state
 no-manager: carrier_config euicc euicc_card satellite sms telephony_ims
 
 [administration, updates and internals of the system; not for apps]
-no-manager: adservices_manager advanced_protection ambient_context app_function app_hibernation app_prediction app_search attestation_verification authentication_policy bugreport content_capture contextual_search country_detector dataloader_manager device_lock dnsresolver dynamic_system font healthconnect incremental intrusion_detection legacy_permission netd network_score network_watchlist oem_lock on_device_intelligence ondevicepersonalization_system_service people persistent_data_block reboot_readiness recovery rollback sdk_sandbox sdk_sandbox_controller_service search_ui shared_connectivity smartspace system_update test_network theme time_detector time_manager time_zone_detector translation transparency ui_translation vcn_management virtualdevice wallpaper_effects_generation
-no-service: adservices_manager advanced_protection ambient_context app_function app_hibernation app_prediction app_search attestation_verification authentication_policy bugreport content_capture content_suggestions contextual_search country_detector dataloader_manager device_lock dnsresolver dynamic_system font healthconnect incremental intrusion_detection legacy_permission music_recognition netd network_score network_watchlist oem_lock on_device_intelligence ondevicepersonalization_system_service people persistent_data_block protolog_configuration reboot_readiness recovery rollback sdk_sandbox search_ui smartspace system_config system_update theme time_detector time_zone_detector translation transparency vcn_management virtualdevice wallpaper_effects_generation
+no-manager: adservices_manager advanced_protection ambient_context app_function app_hibernation app_prediction app_search attestation_verification authentication_policy bugreport content_capture contextual_search country_detector dataloader_manager device_lock dnsresolver dynamic_system font healthconnect incremental intrusion_detection legacy_permission netd network_score network_watchlist oem_lock on_device_intelligence ondevicepersonalization_system_service people persistent_data_block reboot_readiness recovery rollback sdk_sandbox sdk_sandbox_controller_service search_ui shared_connectivity smartspace system_update test_network theme time_detector time_manager time_zone_detector transparency vcn_management wallpaper_effects_generation
+no-service: adservices_manager advanced_protection ambient_context app_function app_hibernation app_prediction app_search attestation_verification authentication_policy bugreport content_capture content_suggestions contextual_search country_detector dataloader_manager device_lock dnsresolver dynamic_system font healthconnect incremental intrusion_detection legacy_permission music_recognition netd network_score network_watchlist oem_lock on_device_intelligence ondevicepersonalization_system_service people persistent_data_block protolog_configuration reboot_readiness recovery rollback sdk_sandbox search_ui smartspace system_config system_update theme time_detector time_zone_detector transparency vcn_management wallpaper_effects_generation
+
+[not started by AOSP without a vendor's service: SystemServer starts TranslationManagerService only when config_defaultTranslationService names one, empty in AOSP's config.xml; SystemServiceRegistry then gives no manager]
+no-manager: translation ui_translation
+no-service: translation
+
+[not there yet: VirtualDeviceManagerService needs LockSettingsService ("lock_settings": strong auth tracker at its start, flag device_aware_display_power)]
+no-manager: virtualdevice
+no-service: virtualdevice
 
 [not there yet: candidates for the next services (F2g)]
 no-manager: ipsec

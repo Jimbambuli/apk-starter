@@ -23,8 +23,8 @@ import java.util.List;
  * part (setServiceInfo); its events (notifyAccessibilityEvent: event types, packages, notification timeout); its window and
  * node queries, which go to the window's interaction connection (Accessibility) with a callback of the broker that hands the
  * answer on (replaceCallbackIfNeeded's place), as far as its capabilities allow (AccessibilitySecurityPolicy); global
- * actions (SystemActionPerformer). There is no magnification, no touch exploration (AccessibilityInputFilter) and no
- * accessibility overlay or braille display: those calls stay unimplemented.
+ * actions (SystemActionPerformer); screenshots of a window (its own layer). There is no magnification, no touch exploration
+ * (AccessibilityInputFilter) and no accessibility overlay or braille display: those calls stay unimplemented.
  */
 class A11yConnection extends android.accessibilityservice.IAccessibilityServiceConnection.Stub {
     static final int UI_ID = 1;   // the connection id of the UiAutomation
@@ -64,6 +64,11 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public void setServiceInfo(AccessibilityServiceInfo i) {
         if (i == null) return;
         if (!i.isWithinParcelableSize()) throw new IllegalStateException("Cannot update service info: size is larger than safe parcelable limits.");
+        if (i.getObservedMotionEventSources() != 0 && Am.checkComponentPermission(android.Manifest.permission.ACCESSIBILITY_MOTION_EVENT_OBSERVING,
+                Binder.getCallingPid(), Binder.getCallingUid(), -1, -1, true) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            D.log("broker: observing motion events requires permission " + android.Manifest.permission.ACCESSIBILITY_MOTION_EVENT_OBSERVING);
+            i.setObservedMotionEventSources(0);
+        }
         synchronized (this) { info.updateDynamicallyConfigurableProperties(null, i); }
         Accessibility.service().changed();   // the clients' relevant event types
     }
@@ -205,6 +210,75 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public int getWindowIdForLeashToken(IBinder token) { return Accessibility.service().windowOfLeash(token); }
     public IBinder getOverlayWindowToken(int displayId) { return displayId == android.view.Display.DEFAULT_DISPLAY ? overlayToken : null; }
 
+    // ---- screenshots (AbstractAccessibilityServiceConnection.takeScreenshot, takeScreenshotOfWindow)
+    private long screenshotAt;
+    private final android.util.SparseLongArray windowScreenshotAt = new android.util.SparseLongArray();
+    private boolean canTakeScreenshot() { return can(AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT); }
+    /**
+     * The display's picture is the desktop's, which a Wayland client does not read (the Screenshot portal asks the user):
+     * after the checks of AOSP (interval, capability, access, a display that exists), the failure of a capture that cannot
+     * be done, as UiAutomation.takeScreenshot here.
+     */
+    public void takeScreenshot(int displayId, android.os.RemoteCallback cb) {
+        long now = android.os.SystemClock.uptimeMillis();
+        synchronized (this) {
+            if (screenshotAt != 0 && now - screenshotAt <= AccessibilityService.ACCESSIBILITY_TAKE_SCREENSHOT_REQUEST_INTERVAL_TIMES_MS) {
+                screenshotFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT, cb);
+                return;
+            }
+            screenshotAt = now;
+        }
+        if (!canTakeScreenshot()) throw new SecurityException("Services don't have the capability of taking the screenshot.");
+        if (!access()) { screenshotFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS, cb); return; }
+        if (displayId != android.view.Display.DEFAULT_DISPLAY) { screenshotFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY, cb); return; }
+        screenshotFailure(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR, cb);
+    }
+    private static void screenshotFailure(int code, android.os.RemoteCallback cb) {
+        Accessibility.service().handler().post(() -> {
+            Bundle b = new Bundle();
+            b.putInt(AccessibilityService.KEY_ACCESSIBILITY_SCREENSHOT_STATUS, code);
+            cb.sendResult(b);
+        });
+    }
+    /**
+     * The window draws the picture of its own layer: its interaction connection names its surface
+     * (getWindowSurfaceInfo), which is captured as a layer; a secure window only for a system app's accessibility tool.
+     */
+    public void takeScreenshotOfWindow(int window, int interactionId, android.window.ScreenCaptureInternal.ScreenCaptureListener l,
+            IAccessibilityInteractionConnectionCallback cb) throws RemoteException {
+        long now = android.os.SystemClock.uptimeMillis();
+        synchronized (this) {
+            if (now - windowScreenshotAt.get(window, 0L) <= AccessibilityService.ACCESSIBILITY_TAKE_SCREENSHOT_REQUEST_INTERVAL_TIMES_MS) {
+                cb.sendTakeScreenshotOfWindowError(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT, interactionId);
+                return;
+            }
+            windowScreenshotAt.put(window, now);
+        }
+        if (!canTakeScreenshot() || !access()) {
+            cb.sendTakeScreenshotOfWindowError(AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS, interactionId);
+            return;
+        }
+        Accessibility.Conn c = Accessibility.service().window(window);
+        if (c == null) { cb.sendTakeScreenshotOfWindowError(AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW, interactionId); return; }
+        AccessibilityServiceInfo i = getServiceInfo();
+        boolean secure = i.isAccessibilityTool() && i.getResolveInfo() != null && i.getResolveInfo().serviceInfo.applicationInfo.isSystemApp();
+        long t = Binder.clearCallingIdentity();
+        try {
+            c.remote.getWindowSurfaceInfo(new android.view.accessibility.IWindowSurfaceInfoCallback.Stub() {
+                @Override public void provideWindowSurfaceInfo(int flags, int uid, android.view.SurfaceControl sc) {
+                    try {
+                        if (!secure && (flags & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0)
+                            cb.sendTakeScreenshotOfWindowError(AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW, interactionId);
+                        else if (android.window.ScreenCaptureInternal.captureLayers(new android.window.ScreenCaptureInternal.LayerCaptureArgs.Builder(sc)
+                                .setChildrenOnly(false).setUid(uid).build(), l) != 0)
+                            cb.sendTakeScreenshotOfWindowError(AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR, interactionId);
+                    } catch (RemoteException e) { /* the service times out */ }
+                    finally { sc.release(); }
+                }
+            });
+        } finally { Binder.restoreCallingIdentity(t); }
+    }
+
     /** SystemActionPerformer of the broker. */
     public boolean performGlobalAction(int action) {
         long t = Binder.clearCallingIdentity();
@@ -237,13 +311,28 @@ class A11yConnection extends android.accessibilityservice.IAccessibilityServiceC
     public int getSoftKeyboardShowMode() { return Accessibility.service().softKeyboardShowMode(); }
     public void setSoftKeyboardCallbackEnabled(boolean enabled) {}
     /**
-     * The soft keyboard's input methods (InputMethodManagerInternal): there are no Android input methods here (the
-     * desktop's input method types, InputMethodManager lists none), so no id names an installed one: false, and for
-     * enabling the SecurityException of AccessibilitySecurityPolicy.canEnableDisableInputMethod for an id not in the list.
+     * The input methods of InputMethodManagerService (ahl.InputMethods), as AbstractAccessibilityServiceConnection: switch to
+     * one, or enable one of the service's own package (AccessibilitySecurityPolicy.canEnableDisableInputMethod).
      */
-    public boolean switchToInputMethod(String imeId) { return false; }
+    public boolean switchToInputMethod(String imeId) {
+        int user = android.os.UserHandle.getCallingUserId();
+        long t = Binder.clearCallingIdentity();
+        try { return com.android.server.inputmethod.InputMethodManagerInternal.get().switchToInputMethod(imeId, -1 /* NOT_A_SUBTYPE_ID */, user); }
+        finally { Binder.restoreCallingIdentity(t); }
+    }
     public int setInputMethodEnabled(String imeId, boolean enabled) {
-        throw new SecurityException("The input method is in a different package with the accessibility service");
+        int user = android.os.UserHandle.getCallingUserId();
+        long t = Binder.clearCallingIdentity();
+        try {
+            com.android.server.inputmethod.InputMethodManagerInternal imm = com.android.server.inputmethod.InputMethodManagerInternal.get();
+            String pkg = info.getResolveInfo() != null ? info.getResolveInfo().serviceInfo.packageName : null;
+            boolean own = false;
+            for (android.view.inputmethod.InputMethodInfo i : imm.getInputMethodListAsUser(user))
+                if (i.getId().equals(imeId)) own = i.getPackageName().equals(pkg);
+            if (!own) throw new SecurityException("The input method is in a different package with the accessibility service");
+            return imm.setInputMethodEnabled(imeId, enabled, user) ? android.accessibilityservice.AccessibilityService.SoftKeyboardController.ENABLE_IME_SUCCESS
+                    : android.accessibilityservice.AccessibilityService.SoftKeyboardController.ENABLE_IME_FAIL_UNKNOWN;
+        } finally { Binder.restoreCallingIdentity(t); }
     }
     public void disableSelf() {}
 

@@ -109,7 +109,7 @@ chk $A 'HW usb 1 devices' "USB device of /sys"
 chk $A 'HW usb first /dev/bus/usb/001/002 4660:22136 class 0 AHL Testgerät 1.00 config 1 \[0 255 Daten 129/2/512 2/2/512\] same true' "USB device as UsbHostManager has it"
 chk $A 'HW usb permission false open gave null serial refused' "USB: no permission, openDevice null (UsbManager catches the SecurityException), no serial"
 chk $A 'HW usb answer granted false device true' "USB permission request answered: not granted"
-chk $A 'HW cas plugins null supported false new UnsupportedCasException' "MediaCas as on a device without a CAS service (HIDL: NoSuchElementException)"
+chk $A 'HW cas plugins 1 f6d8 Clear Key CAS supported true session true other UnsupportedCasException' "MediaCas with the ClearKey plugin of the CAS HAL"
 if [ -n "$SE" ]; then
 chk $A 'HW midi device ahl-echo type 2 in 1 out 1 port echo' "MIDI: a program's ALSA sequencer port as a device"
 chk $O/seqecho.txt 'got type 6 from' "MIDI: an app's note on the port"

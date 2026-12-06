@@ -13,7 +13,8 @@ import android.os.RemoteException;
  */
 final class Services {
     /** UiModeManagerService: normal mode type, night mode and contrast of the desktop (DesktopLook), config_lockDayNightMode
-     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE), force invert off. No car mode, no projection. */
+     *  true (setNightMode needs MODIFY_DAY_NIGHT_MODE; its yes or no then holds), force invert off, car mode by priority (for Telecom's car mode
+     *  in-call UI; configurations do not change). No projection. */
     static final class UiMode extends android.app.IUiModeManager.Stub {
         static final android.os.RemoteCallbackList<android.app.IUiModeManagerCallback> CALLBACKS = new android.os.RemoteCallbackList<>();
         int night = -1;   // set with MODIFY_DAY_NIGHT_MODE, else the desktop's
@@ -28,18 +29,180 @@ final class Services {
             for (int i = CALLBACKS.beginBroadcast() - 1; i >= 0; i--) try { CALLBACKS.getBroadcastItem(i).notifyContrastChanged(c); } catch (RemoteException e) { }
             CALLBACKS.finishBroadcast();
         }
-        public int getCurrentModeType(int displayId) { return android.content.res.Configuration.UI_MODE_TYPE_NORMAL; }
-        public synchronized void setNightMode(int mode) {
+        public synchronized int getCurrentModeType(int displayId) { return car.isEmpty() ? android.content.res.Configuration.UI_MODE_TYPE_NORMAL : android.content.res.Configuration.UI_MODE_TYPE_CAR; }
+        private final java.util.TreeMap<Integer, String> car = new java.util.TreeMap<>();   // mCarModePackagePriority
+        public void enableCarMode(int flags, int priority, String pkg) {
+            if (priority != android.app.UiModeManager.DEFAULT_PRIORITY && Am.checkComponentPermission(android.Manifest.permission.ENTER_CAR_MODE_PRIORITIZED,
+                    Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Enabling car mode with a priority requires permission ENTER_CAR_MODE_PRIORITIZED");
+            if (Binder.getCallingUid() != android.os.Process.SHELL_UID) legit(pkg);
+            synchronized (this) { if (car.containsKey(priority)) return; car.put(priority, pkg); }
+            carMode(true, priority, pkg);
+        }
+        public void disableCarMode(int flags) { disableCarModeByCallingPackage(flags, null); }
+        /** Allowed at the default priority, at the caller's own priority, or (only the system) at all of them. */
+        public void disableCarModeByCallingPackage(int flags, String pkg) {
+            int uid = Binder.getCallingUid();
+            boolean system = uid == android.os.Process.SYSTEM_UID || uid == android.os.Process.myUid();
+            if (!system && uid != android.os.Process.SHELL_UID) legit(pkg);
+            boolean all = system && (flags & android.app.UiModeManager.DISABLE_CAR_MODE_ALL_PRIORITIES) != 0;
+            java.util.Map<Integer, String> gone = new java.util.TreeMap<>();
+            synchronized (this) {
+                int priority = android.app.UiModeManager.DEFAULT_PRIORITY;
+                for (java.util.Map.Entry<Integer, String> e : car.entrySet()) if (e.getValue().equals(pkg)) { priority = e.getKey(); break; }
+                if (all) { gone.putAll(car); car.clear(); }
+                else if (priority == android.app.UiModeManager.DEFAULT_PRIORITY || pkg != null && pkg.equals(car.get(priority))) { car.remove(priority); gone.put(priority, pkg); }
+            }
+            gone.forEach((priority, p) -> carMode(false, priority, p));
+        }
+        private static void legit(String pkg) {
+            Pm.Pkg k = pkg == null ? null : Am.pm.byName.get(pkg);
+            if (k == null || k.uid != Binder.getCallingUid()) throw new SecurityException("Caller claimed bogus packageName: " + pkg + ".");
+        }
+        /** notifyCarModeEnabled/Disabled (HANDLE_CAR_MODE_CHANGES): Telecom's CarModeTracker hears them (SystemStateHelper). */
+        private static void carMode(boolean on, int priority, String pkg) {
+            android.content.Intent i = new android.content.Intent(on ? android.app.UiModeManager.ACTION_ENTER_CAR_MODE_PRIORITIZED : android.app.UiModeManager.ACTION_EXIT_CAR_MODE_PRIORITIZED)
+                    .putExtra(android.app.UiModeManager.EXTRA_CALLING_PACKAGE, pkg).putExtra(android.app.UiModeManager.EXTRA_PRIORITY, priority);
+            long t = Binder.clearCallingIdentity();
+            try {
+                BroadcastQueue.broadcast(null, i, null, null, 0, null, null, new String[] {android.Manifest.permission.HANDLE_CAR_MODE_CHANGES}, null, null, false, false,
+                        android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0);
+            } finally { Binder.restoreCallingIdentity(t); }
+        }
+        /** setNightMode with MODIFY_DAY_NIGHT_MODE: yes and no hold for the configuration (updateLocked), auto follows the
+         *  desktop (its own schedule); a custom schedule is kept, the desktop's mode holds for it (no twilight here) */
+        public void setNightMode(int mode) {
             if (Am.checkComponentPermission(android.Manifest.permission.MODIFY_DAY_NIGHT_MODE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     != PackageManager.PERMISSION_GRANTED) { D.log("broker: uimode: Night mode locked, requires MODIFY_DAY_NIGHT_MODE permission"); return; }
-            night = mode;   // not applied to running configurations (not built)
+            if (mode < android.app.UiModeManager.MODE_NIGHT_AUTO || mode > android.app.UiModeManager.MODE_NIGHT_CUSTOM) throw new IllegalArgumentException("Unknown mode: " + mode);
+            boolean before = night();
+            synchronized (this) { night = mode; }
+            if (night() != before) {
+                long t = Binder.clearCallingIdentity();
+                try { Am.configurationChanged(); } finally { Binder.restoreCallingIdentity(t); }
+            }
         }
         public synchronized int getNightMode(int displayId) { return night >= 0 ? night : DesktopLook.night() ? android.app.UiModeManager.MODE_NIGHT_YES : android.app.UiModeManager.MODE_NIGHT_NO; }
+        /** whether the configuration is night (Am.config): the mode set, else the desktop's */
+        static boolean night() {
+            UiMode u = (UiMode) Broker.SERVICES.get("uimode");
+            int n;
+            synchronized (u == null ? UiMode.class : u) { n = u == null ? -1 : u.night; }
+            return n == android.app.UiModeManager.MODE_NIGHT_YES || n != android.app.UiModeManager.MODE_NIGHT_NO && DesktopLook.night();
+        }
+        /** UiModeManagerService.Shell: `night [yes|no|auto]` sets and prints the night mode, for the shell (and root) */
+        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
+                android.os.ShellCallback sc, android.os.ResultReceiver rr) {
+            new ShellCmd() {
+                @Override public int onCommand(String cmd) {
+                    if (cmd == null) return handleDefaultCommands(cmd);
+                    if (!cmd.equals("night")) return unknown(cmd, "night");
+                    String m = getNextArg();
+                    if (m != null) {
+                        int mode = m.equals("yes") ? android.app.UiModeManager.MODE_NIGHT_YES : m.equals("no") ? android.app.UiModeManager.MODE_NIGHT_NO
+                                : m.equals("auto") ? android.app.UiModeManager.MODE_NIGHT_AUTO : -1;
+                        if (mode < 0) { getErrPrintWriter().println("Error: mode must be 'yes', 'no', 'auto'"); return -1; }
+                        setNightMode(mode);
+                    }
+                    int n = getNightMode(0);
+                    getOutPrintWriter().println("Night mode: " + (n == android.app.UiModeManager.MODE_NIGHT_YES ? "yes" : n == android.app.UiModeManager.MODE_NIGHT_NO ? "no"
+                            : n == android.app.UiModeManager.MODE_NIGHT_AUTO ? "auto" : n == android.app.UiModeManager.MODE_NIGHT_CUSTOM ? "custom_schedule" : "unknown"));
+                    return 0;
+                }
+            }.run(this, in, out, err, a, sc, rr);
+        }
         public void setApplicationNightMode(int mode) { Broker.who("uimode.setApplicationNightMode"); }   // per-app override: not applied yet
         public boolean isUiModeLocked() { return false; }
         public boolean isNightModeLocked() { return true; }
-        public int getActiveProjectionTypes() { return 0; }
-        public java.util.List<String> getProjectingPackages(int type) { return new java.util.ArrayList<>(); }
+        /** UiModeManagerService's projection: per type the packages that hold it (automotive: one), each until it releases
+         *  it or its binder dies; TOGGLE_AUTOMOTIVE_PROJECTION for the automotive type; listeners per type; the
+         *  automotive listener of Telecom's SystemStateHelper tells its CarModeTracker. */
+        private final java.util.Map<Integer, java.util.Map<String, IBinder>> projections = new java.util.HashMap<>();
+        private final java.util.Map<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>> projectionListeners = new java.util.HashMap<>();
+        private static void projectionType(int type) {
+            if (type == 0 || Integer.bitCount(type) != 1) throw new IllegalArgumentException("Must specify exactly one projection type.");
+            if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE && Am.checkComponentPermission(android.Manifest.permission.TOGGLE_AUTOMOTIVE_PROJECTION,
+                    Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Requires TOGGLE_AUTOMOTIVE_PROJECTION");
+        }
+        public boolean requestProjection(IBinder binder, int type, String pkg) {
+            legit(pkg);
+            projectionType(type);
+            synchronized (this) {
+                java.util.Map<String, IBinder> h = projections.computeIfAbsent(type, t -> new java.util.LinkedHashMap<>());
+                if (h.containsKey(pkg)) return true;
+                if (type == android.app.UiModeManager.PROJECTION_TYPE_AUTOMOTIVE && !h.isEmpty()) return false;
+                try { binder.linkToDeath(() -> releaseProjectionUnchecked(type, pkg), 0); } catch (RemoteException e) { return false; }
+                h.put(pkg, binder);
+            }
+            projectionChanged(type);
+            return true;
+        }
+        public boolean releaseProjection(int type, String pkg) {
+            legit(pkg);
+            projectionType(type);
+            return releaseProjectionUnchecked(type, pkg);
+        }
+        private boolean releaseProjectionUnchecked(int type, String pkg) {
+            synchronized (this) {
+                java.util.Map<String, IBinder> h = projections.get(type);
+                if (h == null || h.remove(pkg) == null) return false;
+            }
+            projectionChanged(type);
+            return true;
+        }
+        private static void readProjectionState() {
+            if (Am.checkComponentPermission(android.Manifest.permission.READ_PROJECTION_STATE, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Requires READ_PROJECTION_STATE");
+        }
+        public synchronized int getActiveProjectionTypes() {
+            readProjectionState();
+            int r = 0;
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if (!e.getValue().isEmpty()) r |= e.getKey();
+            return r;
+        }
+        public synchronized java.util.List<String> getProjectingPackages(int type) { readProjectionState(); return projecting(type); }
+        /** populateWithRelevantActivePackageNames */
+        private java.util.List<String> projecting(int type) {
+            java.util.List<String> l = new java.util.ArrayList<>();
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if ((e.getKey() & type) != 0) l.addAll(e.getValue().keySet());
+            return l;
+        }
+        private synchronized int active(int type) {
+            int r = 0;
+            for (java.util.Map.Entry<Integer, java.util.Map<String, IBinder>> e : projections.entrySet()) if ((e.getKey() & type) != 0 && !e.getValue().isEmpty()) r |= e.getKey();
+            return r;
+        }
+        public void addOnProjectionStateChangedListener(android.app.IOnProjectionStateChangedListener l, int type) {
+            readProjectionState();
+            if (type == 0) return;
+            java.util.List<String> now;
+            synchronized (this) {
+                if (!projectionListeners.computeIfAbsent(type, t -> new android.os.RemoteCallbackList<>()).register(l)) return;
+                now = projecting(type);
+            }
+            if (!now.isEmpty()) try { l.onProjectionStateChanged(active(type), now); } catch (RemoteException e) { }
+        }
+        public synchronized void removeOnProjectionStateChangedListener(android.app.IOnProjectionStateChangedListener l) {
+            readProjectionState();
+            for (android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener> c : projectionListeners.values()) c.unregister(l);
+        }
+        /** onProjectionStateChangedLocked. */
+        private void projectionChanged(int type) {
+            java.util.List<java.util.Map.Entry<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>>> ls;
+            synchronized (this) { ls = new java.util.ArrayList<>(projectionListeners.entrySet()); }
+            for (java.util.Map.Entry<Integer, android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener>> e : ls) {
+                if ((e.getKey() & type) == 0) continue;
+                java.util.List<String> names;
+                synchronized (this) { names = projecting(e.getKey()); }
+                int act = active(e.getKey());
+                android.os.RemoteCallbackList<android.app.IOnProjectionStateChangedListener> c = e.getValue();
+                synchronized (c) {
+                    for (int i = c.beginBroadcast() - 1; i >= 0; i--) try { c.getBroadcastItem(i).onProjectionStateChanged(act, names); } catch (RemoteException x) { }
+                    c.finishBroadcast();
+                }
+            }
+        }
         public float getContrast(int userId) { return DesktopLook.contrast(); }
         public int getForceInvertState(int userId) { return android.app.UiModeManager.FORCE_INVERT_TYPE_OFF; }
         public int getForceInvertOverrideState(int userId, String pkg) { return 0; }
@@ -268,7 +431,7 @@ final class Services {
         public void mkdirs(String pkg, String appPath) {
             int uid = Binder.getCallingUid();
             Pm.Pkg k = Broker.pm.forUid(uid);
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
+            if (!Broker.pm.ofUid(uid, pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + uid);
             String p = new java.io.File(appPath).getAbsolutePath();   // as AOSP getCanonicalFile (no symlinks here)
             if (!p.endsWith("/")) p += "/";
             java.util.regex.Matcher m = KNOWN_APP_DIR_PATHS.matcher(p);
@@ -292,100 +455,6 @@ final class Services {
         public android.content.om.OverlayInfo getOverlayInfo(String pkg, int userId) { return null; }
     }
 
-    /** ShortcutService without a launcher that supports pinning: dynamic shortcuts kept per package (memory only),
-     *  AOSP default limits (15 per activity, 10 updates per 24 h interval, icons 96 dp). */
-    static final class Shortcuts extends android.content.pm.IShortcutService.Stub {
-        final java.util.Map<String, java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo>> dyn = new java.util.HashMap<>();
-        /** ShortcutService.getShareTargets: no share targets (sharing shortcuts) published */
-        public android.content.pm.ParceledListSlice getShareTargets(String pkg, android.content.IntentFilter filter, int userId) { return android.content.pm.ParceledListSlice.emptyList(); }
-        public boolean hasShareTargets(String pkg, String checked, int userId) { return false; }
-        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
-        }
-        /** ShortcutService's shell (`cmd shortcut`): who has the shortcut host permission (the default launcher: the HOME
-         *  role's holder, hasShortcutHostPermissionInner); "Success" after it, as there. */
-        @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
-                android.os.ShellCallback sc, android.os.ResultReceiver rr) {
-            new ShellCmd() {
-                @Override public int onCommand(String cmd) {
-                    if (cmd == null) return handleDefaultCommands(cmd);
-                    java.io.PrintWriter pw = getOutPrintWriter();
-                    for (String o; (o = getNextOption()) != null; ) if (o.equals("--user")) Roles.user(user(o)); else { pw.println("Error: Unknown option: " + o); return 1; }
-                    String launcher = ((Roles) Broker.service("role")).first(Roles.HOME);
-                    switch (cmd) {
-                        case "has-shortcut-access": pw.println(getNextArgRequired().equals(launcher)); break;
-                        default: return unknown(cmd, "has-shortcut-access");
-                    }
-                    pw.println("Success");
-                    return 0;
-                }
-            }.run(this, in, out, err, a, sc, rr);
-        }
-        synchronized java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> of(String pkg) {
-            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Calling package name mismatch");
-            return dyn.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>());
-        }
-        @SuppressWarnings("unchecked")
-        static java.util.List<android.content.pm.ShortcutInfo> list(android.content.pm.ParceledListSlice l) { return l == null ? new java.util.ArrayList<>() : l.getList(); }
-        public boolean setDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
-            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
-            synchronized (this) { m.clear(); for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
-            return true;
-        }
-        public boolean addDynamicShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
-            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
-            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) m.put(si.getId(), si); }
-            return true;
-        }
-        public void pushDynamicShortcut(String pkg, android.content.pm.ShortcutInfo si, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.put(si.getId(), si); } }
-        public void removeDynamicShortcuts(String pkg, java.util.List<String> ids, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.keySet().removeAll(ids); } }
-        public void removeLongLivedShortcuts(String pkg, java.util.List<String> ids, int u) { removeDynamicShortcuts(pkg, ids, u); }
-        public void removeAllDynamicShortcuts(String pkg, int u) { java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg); synchronized (this) { m.clear(); } }
-        public boolean updateShortcuts(String pkg, android.content.pm.ParceledListSlice l, int u) {
-            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
-            synchronized (this) { for (android.content.pm.ShortcutInfo si : list(l)) if (m.containsKey(si.getId())) m.put(si.getId(), si); }
-            return true;
-        }
-        public android.content.pm.ParceledListSlice getShortcuts(String pkg, int matchFlags, int u) {
-            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
-            synchronized (this) {
-                return new android.content.pm.ParceledListSlice<>((matchFlags & android.content.pm.ShortcutManager.FLAG_MATCH_DYNAMIC) != 0
-                        ? new java.util.ArrayList<>(m.values()) : new java.util.ArrayList<android.content.pm.ShortcutInfo>());
-            }
-        }
-        public boolean requestPinShortcut(String pkg, android.content.pm.ShortcutInfo si, android.content.IntentSender r, int u) { return false; }
-        public boolean isRequestPinItemSupported(int user, int type) { return false; }
-        public int getMaxShortcutCountPerActivity(String pkg, int u) { return 15; }
-        public int getRemainingCallCount(String pkg, int u) { return 10; }
-        public long getRateLimitResetTime(String pkg, int u) { return System.currentTimeMillis() + 24L * 3600 * 1000; }
-        public int getIconMaxDimensions(String pkg, int u) { return 96 * 320 / 160; }   // 96 dp at the broker's 320 dpi
-        /** ShortcutService.reportShortcutUsed: the caller's own package and an id; the usage goes to UsageStats there, which
-         *  keeps no shortcut usage here */
-        public void reportShortcutUsed(String pkg, String id, int u) { of(pkg); java.util.Objects.requireNonNull(id, "shortcutId"); }
-        /** ShortcutService.disableShortcuts: a dynamic shortcut that is not pinned (none is pinned here) is removed */
-        public void disableShortcuts(String pkg, java.util.List<String> ids, CharSequence msg, int msgResId, int u) {
-            java.util.LinkedHashMap<String, android.content.pm.ShortcutInfo> m = of(pkg);
-            java.util.Objects.requireNonNull(ids, "shortcutIds must be provided");
-            synchronized (this) { for (String id : ids) m.remove(com.android.internal.util.Preconditions.checkStringNotEmpty(id)); }
-        }
-        /** ShortcutService.enableShortcuts: only a disabled pinned shortcut changes; dynamic ones are enabled, none is pinned */
-        public void enableShortcuts(String pkg, java.util.List<String> ids, int u) {
-            of(pkg);
-            java.util.Objects.requireNonNull(ids, "shortcutIds must be provided");
-            for (String id : ids) com.android.internal.util.Preconditions.checkStringNotEmpty(id);
-        }
-        /** ShortcutService.createShortcutResultIntent: the request goes to the default launcher (ShortcutRequestPinProcessor);
-         *  there is none (no HOME role holder, the desktop starts the apps), so null as there */
-        public android.content.Intent createShortcutResultIntent(String pkg, android.content.pm.ShortcutInfo si, int u) {
-            java.util.Objects.requireNonNull(si);
-            com.android.internal.util.Preconditions.checkArgument(si.isEnabled(), "Shortcut must be enabled");
-            of(pkg);
-            if (!pkg.equals(si.getPackage())) throw new SecurityException("Shortcut package name mismatch");
-            return null;
-        }
-    }
-
     /** NotificationManagerService without a notification shade: channels and groups per package (memory only), posted
      *  notifications are kept as active (getAppActiveNotifications) and logged, not shown (desktop bridge not built).
      *  Posting needs POST_NOTIFICATIONS for targetSdk 33+ (otherwise dropped, as AOSP). No zen mode, no bubbles. */
@@ -400,7 +469,7 @@ final class Services {
         public boolean enqueueTextToast(String pkg, android.os.IBinder token, CharSequence text, int duration, boolean isUiContext,
                 int displayId, android.app.ITransientNotificationCallback cb) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             D.log("broker: text toast from " + pkg + " (not shown): " + text);
             if (cb != null) {
                 try { cb.onToastShown(); } catch (RemoteException e) { return true; }
@@ -414,24 +483,68 @@ final class Services {
          *  window of its own (TYPE_TOAST with the window token given here; the window layer puts it into the app's
          *  task) and hides it after its duration; at most 5 queued per package (MAX_PACKAGE_TOASTS). */
         static final class ToastRecord {
-            String pkg; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+            String pkg; int uid; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+        }
+        /** NMS.TOAST_RATE_LIMITS (MultiRateLimiter): toasts of a package not in the foreground, at most 3 in 20 s, 5 in 42 s,
+         *  6 in 68 s; a uid with MANAGE_TOAST_RATE_LIMITING can turn it off for itself (setToastRateLimitingEnabled) */
+        private static final long[][] TOAST_RATE_LIMITS = {{3, 20000}, {5, 42000}, {6, 68000}};
+        private final java.util.Map<String, java.util.ArrayDeque<Long>> toastTimes = new java.util.HashMap<>();
+        private final java.util.Set<Integer> toastRateLimitingDisabledUids = new java.util.HashSet<>();
+        public void setToastRateLimitingEnabled(boolean enable) {
+            if (Am.checkComponentPermission(android.Manifest.permission.MANAGE_TOAST_RATE_LIMITING, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) throw new SecurityException("App doesn't have the permission to enable/disable toast rate limiting");
+            int uid = Binder.getCallingUid();
+            synchronized (toasts) {
+                if (!enable) { toastRateLimitingDisabledUids.add(uid); return; }
+                toastRateLimitingDisabledUids.remove(uid);
+                for (Pm.Pkg k : Broker.pm.byName.values()) if (k.uid == uid) toastTimes.remove(k.name);   // mToastRateLimiter.clear
+            }
+        }
+        /** caller holds toasts: within the package's quota (MultiRateLimiter.isWithinQuota) */
+        private boolean withinToastQuota(String pkg, long now) {
+            java.util.ArrayDeque<Long> t = toastTimes.get(pkg);
+            if (t == null) return true;
+            for (long[] l : TOAST_RATE_LIMITS) {
+                long n = 0;
+                for (long x : t) if (now - x < l[1]) n++;
+                if (n >= l[0]) return false;
+            }
+            return true;
+        }
+        /** ActivityTaskManagerInternal.hasResumedActivity (isPackageInForegroundForToast): a shown activity of the uid */
+        private static boolean foreground(int uid) {
+            for (Am.Start x : Am.TOKENS.values()) if (x.uid == uid && Tasks.live(x) && !x.hidden && !x.stopped && !x.released) return true;
+            return false;
         }
         final java.util.List<ToastRecord> toasts = new java.util.ArrayList<>();
         public boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification cb, int duration, boolean isUiContext, int displayId) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (k == null || !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             if (token == null || cb == null) return false;
             synchronized (toasts) {
                 for (ToastRecord r : toasts) if (r.token == token) { r.duration = duration; return true; }   // update in place
                 if (toasts.stream().filter(r -> r.pkg.equals(pkg)).count() >= 5) { D.log("broker: toast from " + pkg + " dropped (5 queued)"); return false; }
-                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.token = token; r.cb = cb; r.duration = duration;
+                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.uid = Binder.getCallingUid(); r.token = token; r.cb = cb; r.duration = duration;
                 toasts.add(r);
                 if (toasts.size() == 1) showToast(r);
             }
             return true;
         }
-        /** caller holds toasts */
+        /** caller holds toasts; showNextToastLocked: one above its package's quota is discarded (tryShowToast) */
         void showToast(ToastRecord r) {
+            boolean limited = !toastRateLimitingDisabledUids.contains(r.uid), fg = foreground(r.uid);
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (limited && !fg && !withinToastQuota(r.pkg, now)) {
+                D.log("broker: package " + r.pkg + " is above allowed toast quota, the toast was blocked and discarded");
+                toasts.remove(r);
+                if (!toasts.isEmpty()) showToast(toasts.get(0));
+                return;
+            }
+            if (limited && !fg) {   // noteEvent; what is older than the longest window no longer counts
+                java.util.ArrayDeque<Long> t = toastTimes.computeIfAbsent(r.pkg, x -> new java.util.ArrayDeque<>());
+                t.removeIf(x -> now - x >= TOAST_RATE_LIMITS[TOAST_RATE_LIMITS.length - 1][1]);
+                t.add(now);
+            }
             try { r.cb.show(r.windowToken); D.log("broker: toast of " + r.pkg + " shown for " + toastMs(r.duration) + " ms"); }
             catch (RemoteException e) { toasts.remove(r); if (!toasts.isEmpty()) showToast(toasts.get(0)); return; }
             DesktopNotifications.HANDLER.postDelayed(() -> cancel(r), toastMs(r.duration));
@@ -467,7 +580,7 @@ final class Services {
         }
         static Pm.Pkg own(String pkg) {   // NotificationManagerService.checkCallerIsSystemOrSameApp
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (k == null || !k.name.equals(pkg)))
+            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (!Broker.pm.ofUid(Binder.getCallingUid(), pkg)))
                 throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid());
             return k != null && k.name.equals(pkg) ? k : Broker.pm.byName.get(pkg);
         }
@@ -1012,7 +1125,7 @@ final class Services {
         /** The caller's own package (DPMS.getCallerIdentity(packageName)): the package must be the calling uid's. */
         private static void ownPackage(String pkg) {
             Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
-            if (pkg != null && (k == null || !k.name.equals(pkg))) throw new SecurityException("Caller with uid " + Binder.getCallingUid() + " is not " + pkg);
+            if (pkg != null && (!Broker.pm.ofUid(Binder.getCallingUid(), pkg))) throw new SecurityException("Caller with uid " + Binder.getCallingUid() + " is not " + pkg);
         }
         // DevicePolicyManagerService without FEATURE_DEVICE_ADMIN (mHasFeature false, isDeviceAdminFeatureDisabled): the
         // methods that begin with that check answer with its default; no admin can be active, no owner set.
@@ -1578,7 +1691,8 @@ final class Services {
     /**
      * PlatformCompat ("platform_compat"), as system services here ask it (CompatChanges), and the changes off for an app
      * (bindApplication, Am): the build's compat changes (system/etc/compatconfig) as CompatChange.isEnabled decides
-     * them without overrides: off when disabled by default or gated by a target SDK above the app's.
+     * them: a package's override (`am compat`, setOverrides) first, else off when disabled by default or gated by a
+     * target SDK above the app's. Overrides are kept for the broker's lifetime (not in compat overrides XML).
      */
     static final class Compat extends com.android.internal.compat.IPlatformCompat.Stub {
         /** id -> the target SDK from which it is on (enableSinceTargetSdk; enableAfterTargetSdk + 1), MAX_VALUE: disabled */
@@ -1593,6 +1707,7 @@ final class Services {
                     if (e != org.xmlpull.v1.XmlPullParser.START_TAG || !"compat-change".equals(x.getName())) continue;
                     String since = x.getAttributeValue(null, "enableSinceTargetSdk"), after = x.getAttributeValue(null, "enableAfterTargetSdk");
                     long id = Long.parseLong(x.getAttributeValue(null, "id"));
+                    if (x.getAttributeValue(null, "name") != null) NAMES.put(x.getAttributeValue(null, "name"), id);
                     if ("true".equals(x.getAttributeValue(null, "disabled"))) m.put(id, Integer.MAX_VALUE);
                     else if (since != null) m.put(id, Integer.parseInt(since));
                     else if (after != null) m.put(id, Integer.parseInt(after) + 1);
@@ -1600,9 +1715,51 @@ final class Services {
             } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) { throw new RuntimeException(e); }
             return gated = m;
         }
-        /** the changes off for an app with this target SDK (CompatConfig.getDisabledChanges) */
-        static long[] disabled(int targetSdk) {
-            return gated().keySet().stream().filter(id -> !enabled(id, targetSdk)).mapToLong(Long::longValue).sorted().toArray();
+        private static final java.util.Map<String, Long> NAMES = new java.util.HashMap<>();   // CompatConfig.lookupChangeId
+        /** per package: change id -> on (CompatChange's package overrides) */
+        private static final java.util.Map<String, java.util.Map<Long, Boolean>> OVERRIDES = new java.util.concurrent.ConcurrentHashMap<>();
+        /** the changes off for package pkg with this target SDK (CompatConfig.getDisabledChanges) */
+        static long[] disabled(String pkg, int targetSdk) {
+            java.util.Set<Long> ids = new java.util.HashSet<>(gated().keySet());
+            ids.addAll(OVERRIDES.getOrDefault(pkg, java.util.Map.of()).keySet());
+            return ids.stream().filter(id -> !enabled(id, pkg, targetSdk)).mapToLong(Long::longValue).sorted().toArray();
+        }
+        static boolean enabled(long id, String pkg, int targetSdk) {
+            Boolean o = pkg == null ? null : OVERRIDES.getOrDefault(pkg, java.util.Map.of()).get(id);
+            return o != null ? o : enabled(id, targetSdk);
+        }
+        /** ActivityManagerShellCommand.runCompat: enable|disable|reset [--no-kill] CHANGE PACKAGE, reset-all [--no-kill]
+         *  PACKAGE; the package's processes end unless --no-kill (setOverrides / setOverridesForTest) */
+        static int shell(android.os.ShellCommand sh, java.io.PrintWriter pw) {
+            if (Am.checkComponentPermission(android.Manifest.permission.OVERRIDE_COMPAT_CHANGE_CONFIG, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) { pw.println("Cannot override compat change config, requires OVERRIDE_COMPAT_CHANGE_CONFIG"); return -1; }
+            String toggle = sh.getNextArgRequired();
+            boolean kill = !"--no-kill".equals(sh.getNextOption());
+            long id = -1;
+            if (!toggle.equals("reset-all")) {
+                if (toggle.endsWith("-all")) { pw.println("Invalid toggle value: '" + toggle + "'."); return -1; }   // by target SDK: not here
+                String c = sh.getNextArgRequired();
+                try { id = Long.parseLong(c); } catch (NumberFormatException e) { gated(); id = NAMES.getOrDefault(c, -1L); }
+                if (id == -1) { pw.println("Unknown or invalid change: '" + c + "'."); return -1; }
+            }
+            String pkg = sh.getNextArgRequired();
+            if (id != -1 && !gated().containsKey(id)) pw.println("Warning! Change " + id + " is not known yet. Enabling/disabling it could have no effect.");
+            switch (toggle) {
+                case "enable": case "disable":
+                    OVERRIDES.computeIfAbsent(pkg, x -> new java.util.concurrent.ConcurrentHashMap<>()).put(id, toggle.equals("enable"));
+                    pw.println((toggle.equals("enable") ? "Enabled" : "Disabled") + " change " + id + " for " + pkg + ".");
+                    break;
+                case "reset": {
+                    java.util.Map<Long, Boolean> m = OVERRIDES.get(pkg);
+                    if (m != null && m.remove(id) != null) pw.println("Reset change " + id + " for " + pkg + " to default value.");
+                    else { pw.println("No override exists for changeId " + id + "."); return 0; }
+                    break;
+                }
+                case "reset-all": OVERRIDES.remove(pkg); pw.println("Reset all changes for " + pkg + " to default value."); break;
+                default: pw.println("Invalid toggle value: '" + toggle + "'."); return -1;
+            }
+            if (kill) { long t = Binder.clearCallingIdentity(); try { Am.forceStop(pkg, "compat change"); } finally { Binder.restoreCallingIdentity(t); } }
+            return 0;
         }
         Compat() { super(Broker.ENF); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -1619,16 +1776,16 @@ final class Services {
         @Override public boolean isChangeEnabledByUid(long id, int uid) {
             enforce();
             Pm.Pkg k = Broker.pm.forUid(uid);
-            return k == null || enabled(id, k.p.applicationInfo.targetSdkVersion);
+            return k == null || enabled(id, k.name, k.p.applicationInfo.targetSdkVersion);
         }
-        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.targetSdkVersion); }
+        @Override public boolean isChangeEnabled(long id, android.content.pm.ApplicationInfo ai) { enforce(); return enabled(id, ai.packageName, ai.targetSdkVersion); }
         /** PlatformCompat.isChangeEnabledByPackageName: the installed package's target SDK; for an unknown package
          *  CompatConfig.willChangeBeEnabled (on unless disabled by default; no overrides here). */
         @Override public boolean isChangeEnabledByPackageName(long id, String pkg, int userId) {
             enforce();
             Pm.Pkg k = Broker.pm.byName.get(pkg);
             if (k == null || k.p == null) { Integer since = gated().get(id); return since == null || since != Integer.MAX_VALUE; }   // CompatChange.defaultValue: not disabled
-            return enabled(id, k.p.applicationInfo.targetSdkVersion);
+            return enabled(id, pkg, k.p.applicationInfo.targetSdkVersion);
         }
         @Override public void reportChangeByUid(long id, int uid) { enforce(); }
         @Override public void reportChange(long id, android.content.pm.ApplicationInfo ai) { enforce(); }

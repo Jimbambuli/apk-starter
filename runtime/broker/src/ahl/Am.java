@@ -108,9 +108,9 @@ final class Am {
      *  (Services.Compat), and for every app text toasts in the system (Toast.CHANGE_TEXT_TOASTS_IN_THE_SYSTEM), which
      *  need SystemUI, which the desktop does not have: apps show their toasts themselves (Toast.TN,
      *  ITransientNotification) in their own window, as before Android 11. */
-    static long[] disabledCompatChanges(int targetSdk) {
+    static long[] disabledCompatChanges(String pkg, int targetSdk) {
         return java.util.stream.LongStream.concat(java.util.stream.LongStream.of(147798919L),
-                java.util.Arrays.stream(Services.Compat.disabled(targetSdk))).distinct().sorted().toArray();
+                java.util.Arrays.stream(Services.Compat.disabled(pkg, targetSdk))).distinct().sorted().toArray();
     }
 
     /** As ActivityManagerService at start: ApplicationSharedMemory with the system features cache, read-only fd for apps. */
@@ -227,7 +227,7 @@ final class Am {
         c.touchscreen = Configuration.TOUCHSCREEN_FINGER;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.SCREENLAYOUT_SIZE_XLARGE | Configuration.SCREENLAYOUT_LONG_YES,
                 Math.max(c.screenWidthDp, c.screenHeightDp), c.smallestScreenWidthDp) | Configuration.SCREENLAYOUT_LAYOUTDIR_LTR;
-        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (DesktopLook.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        c.uiMode = Configuration.UI_MODE_TYPE_NORMAL | (Services.UiMode.night() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.fontScale = DesktopLook.fontScale();   // Settings.System.FONT_SCALE
         c.assetsSeq = assetsSeq;
         android.os.LocaleList set = systemLocales;
@@ -527,7 +527,7 @@ final class Am {
                         null, null, false, ProviderInfoList.fromList(providers), s.instrument != null ? s.instrument.name : null, null,
                         s.instrument != null ? s.instrument.args : null, s.instrument != null ? s.instrument.watcher : null, s.instrument != null ? s.instrument.ui : null,
                         0, false, false, false, false, cfg, com.android.server.wm.AhlPackageConfigs.compatibilityInfo(app, cfg), null, coreSettings(s.pkg.name),
-                        Build.UNKNOWN, null, null, disabledCompatChanges(app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
+                        Build.UNKNOWN, null, null, disabledCompatChanges(app.packageName, app.targetSdkVersion), new long[0], false, FontMap.get(), sharedMemoryFd,
                         SystemClock.elapsedRealtime(), SystemClock.uptimeMillis());
                 java.util.List<ProcAction> work;
                 s.thread = thread.asBinder();
@@ -848,6 +848,12 @@ final class Am {
             return new android.content.pm.ParceledListSlice<>(new ArrayList<>());
         }
         public void addApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
+        /** AMS.addStartInfoTimestamp: an app's own timestamp for its start record (AppStartInfoTracker.addTimestampToStart),
+         *  for its own user only; none is kept */
+        public void addStartInfoTimestamp(int key, long timestampNs, int userId) {
+            if (userId == android.os.UserHandle.USER_ALL || userId == android.os.UserHandle.USER_CURRENT) throw new IllegalArgumentException("Unsupported userId");
+            Atm.ownUser(userId, "addStartInfoTimestamp");
+        }
         /** the first frame's times for the start record (AppStartInfoTracker.addTimestampToStart): none is kept */
         public void reportStartInfoViewTimestamps(long renderThreadDrawStartTimeNs, long framePresentedTimeNs) {}
         public void removeApplicationStartInfoCompleteListener(android.app.IApplicationStartInfoCompleteListener l, int userId) {}
@@ -964,6 +970,9 @@ final class Am {
         // PendingIntents (PendingIntentController)
         public android.content.IIntentSender getIntentSenderWithFeature(int type, String pkg, String featureId, IBinder token,
                 String who, int requestCode, Intent[] intents, String[] types, int flags, Bundle options, int userId) {
+            // AMS.getIntentSenderWithFeatureAsApp: the user through handleIncomingUser (USER_CURRENT: the current one, as the
+            // system makes them, e.g. CompanionDeviceManagerService's association dialog)
+            userId = handleIncomingUser(Binder.getCallingPid(), Binder.getCallingUid(), userId, type == ActivityManager.INTENT_SENDER_BROADCAST, false, "getIntentSender", null);
             return PendingIntents.get(type, pkg, token, who, requestCode, intents, types, flags, options, userId, Binder.getCallingUid());
         }
         public android.content.IIntentSender getIntentSender(int type, String pkg, IBinder token, String who, int requestCode,
@@ -1163,10 +1172,26 @@ final class Am {
     }
 
     /**
+     * A component of a package of android.uid.system in the process "system" (Telecom's TelecomService): it runs in
+     * system_server, here the broker, whose ActivityThread creates and binds it (AMS: the system ProcessRecord).
+     */
+    static boolean inSystemProcess(Pm.Pkg pkg, String proc) {
+        return pkg != null && pkg.uid == android.os.Process.SYSTEM_UID && "system".equals(proc);
+    }
+
+    /**
      * Runs a with the thread of process proc of pkg: at once if it runs, else after its attachApplication (the process is
      * started if needed), as ActiveServices.bringUpServiceLocked / BroadcastQueue do with ProcessRecords.
      */
     static void withProcess(Pm.Pkg pkg, String proc, ProcAction a) {
+        if (inSystemProcess(pkg, proc)) {
+            // its data directories in the broker's /data, as installd makes them for a package (createAppData)
+            try { for (String d : new String[] {pkg.p.applicationInfo.credentialProtectedDataDir, pkg.p.applicationInfo.deviceProtectedDataDir}) java.nio.file.Files.createDirectories(java.nio.file.Paths.get(d)); }
+            catch (java.io.IOException e) { D.log("broker: " + pkg.name + ": " + e); }
+            try { a.run(android.app.ActivityThread.currentActivityThread().getApplicationThread()); }
+            catch (RemoteException e) { throw new IllegalStateException(e); }   // in-process: not thrown
+            return;
+        }
         IApplicationThread t;
         synchronized (PROCS) {
             t = PROCS.get(proc);
@@ -1268,6 +1293,7 @@ final class Am {
         }
         int n = 0;
         if (l != null) for (Process p : l) if (p.isAlive()) { p.destroyForcibly(); n++; }
+        ActiveServices.forceStopPackage(pkg);
         D.log("broker: force stop " + pkg + " (" + reason + "): " + n + " process(es) ended");
     }
 
@@ -1495,7 +1521,7 @@ final class Am {
         }
         static void ownPackage(String pkg) {   // assertPackageMatchesCallingUid
             Pm.Pkg k = pm.forUid(Binder.getCallingUid());
-            if (k != null && pkg != null && !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (pkg != null && k != null && !Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
         }
         public int startActivityAsUser(IApplicationThread caller, String callingPackage, String featureId, Intent intent, String resolvedType, IBinder resultTo,
                 String resultWho, int requestCode, int flags, android.app.ProfilerInfo profilerInfo, Bundle options, int userId) {
@@ -1641,6 +1667,13 @@ final class Am {
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1, null);
     }
+    /** ActivityTaskManagerInternal.startActivitiesAsPackage: the intents as the package's uid, one after the other (the last on
+     *  top); the first that fails ends it */
+    static int startActivitiesAs(int uid, String pkg, String featureId, Intent[] intents, String[] resolvedTypes) {
+        int r = ActivityManager.START_SUCCESS;
+        for (int i = 0; i < intents.length && r >= 0; i++) r = startActivityAs(uid, -1, pkg, intents[i], resolvedTypes[i]);
+        return r;
+    }
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source) {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode, source, null, null);
@@ -1718,6 +1751,16 @@ final class Am {
         if (checkComponentPermission(ai.permission, pid, uid, 0, ai.applicationInfo.uid, ai.exported) != PackageManager.PERMISSION_GRANTED) {
             D.log("broker: startActivity " + ai.name + " denied for uid " + uid);
             return ActivityManager.START_PERMISSION_DENIED;
+        }
+        // ActivityTaskSupervisor.getActionRestrictionForCallingPackage, its CALL entry (Telecom's UserCallActivity has no
+        // permission of its own): a caller that asks for CALL_PHONE and does not hold it may not start a call
+        if (Intent.ACTION_CALL.equals(intent.getAction())) {
+            Pm.Pkg k = callingPackage != null ? pm.byName.get(callingPackage) : pm.forUid(uid);
+            if (k != null && k.p != null && k.p.requestedPermissions.contains(android.Manifest.permission.CALL_PHONE)
+                    && checkComponentPermission(android.Manifest.permission.CALL_PHONE, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED) {
+                D.log("broker: startActivity " + intent + " denied for uid " + uid + ": revoked permission " + android.Manifest.permission.CALL_PHONE);
+                return ActivityManager.START_PERMISSION_DENIED;
+            }
         }
         if (DesktopOpen.target(ai)) {   // the desktop's own programs: no activity here
             UriGrants.grantFromIntent(uid, intent, ai.applicationInfo.uid, ai.packageName);

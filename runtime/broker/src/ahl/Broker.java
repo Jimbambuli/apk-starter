@@ -151,7 +151,8 @@ final class Broker {
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
-        public boolean isDeclared(String n) { return false; }
+        /** The VINTF manifest: of the HALs only the CAS one is declared (base_vendor.mk's com.android.hardware.cas). */
+        public boolean isDeclared(String n) { return Cas.NAME.equals(n); }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
@@ -235,7 +236,7 @@ final class Broker {
             if (UserHandle.getAppId(uid) == Process.SHELL_UID || Instrument.Delegate.forUid(uid, p))   // AccessCheckDelegate.checkUidPermission
                 return Pm.shellHolds(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED : android.content.pm.PackageManager.PERMISSION_DENIED;
             Pm.Pkg k = pm.forUid(uid);
-            return k != null && k.granted.contains(p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
+            return k != null && pm.holds(k, p) ? android.content.pm.PackageManager.PERMISSION_GRANTED
                     : android.content.pm.PackageManager.PERMISSION_DENIED;
         }
         /** SystemConfig split permissions (permission added for old targetSdk, etc/permissions/platform.xml): Bluetooth's. */
@@ -440,9 +441,15 @@ final class Broker {
                     android.os.UserManager.USER_TYPE_FULL_SYSTEM);
         }
         public android.content.pm.UserInfo getProfileParent(int u) { return null; }
+        /** UserManagerService.isSameProfileGroup: no profiles, every user is its own group */
+        public boolean isSameProfileGroup(int u, int other) { return u == other; }
         // restrictions: none by default; holders of MANAGE_USERS set them (UserManagerService.setUserRestriction), for the broker's lifetime
         final java.util.Set<String> restrictions = java.util.concurrent.ConcurrentHashMap.newKeySet();
         public boolean hasUserRestriction(String key, int u) { return u == 0 && restrictions.contains(key); }
+        /** UserManagerService.hasBaseUserRestriction: those set for the user (no device owner adds others here) */
+        public boolean hasBaseUserRestriction(String key, int u) { return hasUserRestriction(key, u); }
+        /** the one user: the system user is the primary one */
+        public android.content.pm.UserInfo getPrimaryUser() { return getUserInfo(0); }
         public android.os.Bundle getUserRestrictions(int u) { android.os.Bundle b = new android.os.Bundle(); if (u == 0) for (String r : restrictions) b.putBoolean(r, true); return b; }
         // application restrictions (device policy / managed configurations): none set
         public android.os.Bundle getApplicationRestrictions(String pkg) { return new android.os.Bundle(); }
@@ -542,6 +549,7 @@ final class Broker {
         public boolean filterAppAccess(String p, int uid, int user) { return pm.byName.get(p) == null; }
         public java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int user) { return pm.getInstalledApplications(flags, user).getList(); }
         public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
+        public android.content.ComponentName getHomeActivities(java.util.List<android.content.pm.ResolveInfo> out) { return pm.getHomeActivities(out); }
     };
     /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
     static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
@@ -561,6 +569,12 @@ final class Broker {
         m.setAccessible(true); m.invoke(a, ctx);
         java.lang.reflect.Field f = Class.forName("android.app.ActivityThread").getDeclaredField("mInitialApplication");
         f.setAccessible(true); f.set(android.app.ActivityThread.currentActivityThread(), a);
+        // its Instrumentation, which makes the applications of packages in the system process (Am.inSystemProcess: Telecom)
+        android.app.Instrumentation in = new android.app.Instrumentation();
+        m = android.app.Instrumentation.class.getDeclaredMethod("basicInit", Class.forName("android.app.ActivityThread"));
+        m.setAccessible(true); m.invoke(in, android.app.ActivityThread.currentActivityThread());
+        f = Class.forName("android.app.ActivityThread").getDeclaredField("mInstrumentation");
+        f.setAccessible(true); f.set(android.app.ActivityThread.currentActivityThread(), in);
         // and the system package's (LoadedApk.makeApplicationInner keeps it): getApplicationContext() of the system context, as in system_server
         f = Class.forName("android.app.ContextImpl").getDeclaredField("mPackageInfo"); f.setAccessible(true);
         Object apk = f.get(ctx);
@@ -573,6 +587,11 @@ final class Broker {
         android.app.PropertyInvalidatedCache.disableForTestMode();
         // ActivityThread.initializeMainlineModules (SystemServer.run), its telephony part: TelephonyManager of system services finds "phone"
         android.telephony.TelephonyFrameworkInitializer.setTelephonyServiceManager(new android.os.TelephonyServiceManager());
+        // ... and its media part: MediaSessionManager of system services finds "media_session" (Telecom's HeadsetMediaButton);
+        // the module's initializer (updatable-media) is not on the broker's compile classpath
+        android.media.MediaFrameworkPlatformInitializer.setMediaServiceManager(new android.media.MediaServiceManager());
+        Class.forName("android.media.MediaFrameworkInitializer").getMethod("setMediaServiceManager", android.media.MediaServiceManager.class)
+                .invoke(null, new android.media.MediaServiceManager());
         // ... and its statsd part: StatsManager of system services finds "statsmanager"
         android.os.StatsFrameworkInitializer.setStatsServiceManager(new android.os.StatsServiceManager());
         pm = new Pm(); Am.pm = pm;
@@ -591,6 +610,7 @@ final class Broker {
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
+        LAZY.put(Cas.NAME, Cas::service);         // the CAS HAL (MediaCas)
         LAZY.put("statusbar", StatusBar::new);
         LAZY.put("accessibility", Accessibility::service);   // the apps' accessibility services, a test's UiAutomation (A11yConnection)
         LAZY.put("sensitive_content_protection_service", SensitiveContent::start);   // AOSP's SensitiveContentProtectionManagerService
@@ -603,7 +623,7 @@ final class Broker {
         SERVICES.put("uri_grants", new UriGrants());
         LAZY.put("overlay", Services.Overlays::new);
         SERVICES.put("appops", appOps = new AppOps());
-        LAZY.put("shortcut", Services.Shortcuts::new);
+        LAZY.put("shortcut", Shortcuts::start);         // AOSP's ShortcutService
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
         for (String a : TimeEvents.ACTIONS) EVENTS.put(a, new Event("alarm", null, a.equals(android.content.Intent.ACTION_TIME_TICK) ? 0   // registered only
@@ -614,6 +634,7 @@ final class Broker {
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
         LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
         LAZY.put("input", Input::start);
+        LAZY.put("input_method", InputMethods::start);   // AOSP's InputMethodManagerService (FEATURE_INPUT_METHODS)
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);
@@ -658,6 +679,11 @@ final class Broker {
         LAZY.put("credential", () -> SystemServices.start(() -> new com.android.server.credentials.CredentialManagerService(SystemServices.onMain(context)), "credential"));
         LAZY.put("selection_toolbar", () -> SystemServices.start(() -> new com.android.server.selectiontoolbar.SelectionToolbarManagerService(SystemServices.onMain(context)), "selection_toolbar"));
         LAZY.put("restrictions", () -> SystemServices.start(() -> new com.android.server.restrictions.RestrictionsManagerService(context), "restrictions"));   // no profile owner
+        // SystemServer's CompanionDeviceManagerService (FEATURE_COMPANION_DEVICE_SETUP), unchanged; its dialogs are the
+        // CompanionDeviceManager app's
+        LAZY.put("companiondevice", () -> SystemServices.start(() -> new com.android.server.companion.CompanionDeviceManagerService(SystemServices.onMain(context)), "companiondevice"));
+        // SystemServer's VirtualDeviceManagerService (config_enableVirtualDeviceManager) is not made: at its start it registers a
+        // strong auth tracker with LockSettingsService (flag device_aware_display_power), and the broker has no "lock_settings"
         LAZY.put("slice", () -> SystemServices.start(() -> new com.android.server.slice.SliceManagerService.Lifecycle(context), "slice"));
         LAZY.put("hardware_properties", () -> SystemServices.binder(() -> new com.android.server.HardwarePropertiesManagerService(context)));   // no thermal HAL
         LAZY.put("security_state", () -> SystemServices.binder(() -> new com.android.server.SecurityStateManagerService(context)));   // kernel: VintfRuntimeInfo
@@ -678,7 +704,8 @@ final class Broker {
         LAZY.put("nfc", () -> HostHardware.nfc() ? new Nfc() : null);
         for (String n : new String[] {"phone", "isub", "iphonesubinfo", "isms", "carrier_config", "telephony.registry", "imms", "ions", "telephony_ims"}) LAZY.put(n, () -> Telephony.service(n));
         for (String a : new String[] {android.provider.Telephony.Sms.Intents.SMS_RECEIVED_ACTION, android.provider.Telephony.Sms.Intents.SMS_DELIVER_ACTION}) EVENTS.put(a, new Event("isms", android.Manifest.permission.RECEIVE_SMS, Integer.MAX_VALUE));
-        LAZY.put("telecom", Telecom::new);
+        LAZY.put("telecom", TelecomLoader::service);   // AOSP's Telecom (TelecomLoader)
+        ActiveServices.IN_BROKER.put(Pstn.SERVICE, Telephony::pstn);   // the phone package's TelephonyConnectionService
         LAZY.put("trust", Biometrics.Trust::new);
         LAZY.put("location", () -> {   // LocalServices for ServiceWatcher; published before the wait for the providers' apps
             IBinder b = SystemServices.binder(() -> AhlLocation.start(android.app.ActivityThread.currentApplication(), new DesktopLocation()));

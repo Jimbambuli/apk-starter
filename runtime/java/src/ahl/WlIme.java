@@ -10,11 +10,14 @@ import com.android.internal.inputmethod.InputConnectionCommandHeader;
 import java.nio.charset.StandardCharsets;
 
 /**
- * The input method side of Android's InputMethodManager, played by the desktop input method over zwp_text_input_v3.
+ * This process's IInputMethodManager ("input_method"). InputMethodManagerService in the broker (ahl.InputMethods) answers
+ * every call: the clients, the Android input methods, their subtypes and the picker. While it has no Android input method
+ * selected, the desktop's input method types into the editor as well, over zwp_text_input_v3 (Grenze: the desktop's input
+ * is the default, Android input methods can be chosen).
  * The unchanged IMM calls IInputMethodManager.startInputOrWindowGainedFocus(…, EditorInfo, IRemoteInputConnection, …)
- * when an editor gets focus; this stand-in of that service enables text-input-v3 with the content type from the
- * EditorInfo and applies preedit/commit/delete from the compositor through the IRemoteInputConnection exactly as an
- * Android IME does (setComposingText/commitText/deleteSurroundingText in a batch edit).
+ * when an editor gets focus; this process then enables text-input-v3 with the content type from the EditorInfo and
+ * applies preedit/commit/delete from the compositor through the IRemoteInputConnection exactly as an Android IME does
+ * (setComposingText/commitText/deleteSurroundingText in a batch edit).
  */
 final class WlIme {
     static EditorInfo ei;
@@ -23,12 +26,34 @@ final class WlIme {
     static boolean composing;
     static String sur = ""; static int surCursor; // last surrounding text sent (chars), for byte -> char conversion
 
-    /** IInputMethodManager.startInputOrWindowGainedFocus: find EditorInfo and IRemoteInputConnection by type. */
-    static void startInput(Object[] a) {
+    /** The broker's InputMethodManagerService, connected by ahl.D. */
+    static android.os.IBinder broker;
+    static synchronized void connected(android.os.IBinder b) { broker = b; }
+
+    /** A call of this process's InputMethodManager: to the broker's service; a focused editor also to the desktop's input
+     *  method while no Android one is selected. */
+    static Object call(java.lang.reflect.Method m, Object[] a) throws Throwable {
+        if (broker == null) {   // a process without a broker (run on its own): the desktop's input method alone, the other calls empty
+            if (m.getName().startsWith("startInputOrWindowGainedFocus")) startInput(a, true);
+            return A3.defaults(m.getReturnType());
+        }
+        com.android.internal.view.IInputMethodManager s = com.android.internal.view.IInputMethodManager.Stub.asInterface(broker);
+        Object r;
+        try { r = m.invoke(s, a); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+        if (m.getName().startsWith("startInputOrWindowGainedFocus"))
+            startInput(a, s.getCurrentInputMethodInfoAsUser(android.os.UserHandle.myUserId()) == null);
+        return r;
+    }
+
+    /** IInputMethodManager.startInputOrWindowGainedFocus: find EditorInfo and IRemoteInputConnection by type; the desktop's
+     *  input method serves them unless an Android one does. */
+    static void startInput(Object[] a, boolean desktop) {
         EditorInfo e = null; IRemoteInputConnection c = null;
         for (Object o : a) { if (o instanceof EditorInfo) e = (EditorInfo) o; else if (o instanceof IRemoteInputConnection) c = (IRemoteInputConnection) o; }
         A3.log("IME startInput reason=" + a[0] + " editor=" + (e == null ? "null" : "inputType=0x" + Integer.toHexString(e.inputType)
-                + " imeOptions=0x" + Integer.toHexString(e.imeOptions) + " pkg=" + e.packageName) + " inputConnection=" + (c != null));
+                + " imeOptions=0x" + Integer.toHexString(e.imeOptions) + " pkg=" + e.packageName) + " inputConnection=" + (c != null)
+                + (desktop ? "" : " (Android input method)"));
+        if (!desktop) e = null;
         if (e == null || c == null || e.inputType == InputType.TYPE_NULL) {
             if (ic != null) { finish(); Win.nTextInput(0, 0, 0, null, 0, 0, 0, 0, 0, 0); A3.log("IME text-input-v3 disable"); }
             ei = null; ic = null; return;

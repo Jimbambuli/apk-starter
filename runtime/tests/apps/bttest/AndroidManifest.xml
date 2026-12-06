@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.software.companion_device_setup" />
     <application android:label="Bttest" android:hasCode="true">
         <activity android:name=".Main" android:exported="true">
             <intent-filter>

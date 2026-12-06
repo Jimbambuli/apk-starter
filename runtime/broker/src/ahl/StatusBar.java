@@ -17,6 +17,27 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
         D.log("broker: tile listening request " + cn.flattenToShortString() + " (no quick settings on the desktop)");
     }
 
+    /** StatusBarManagerService's status icons (STATUS_BAR: Telecom's mute and speakerphone icons) with no status bar
+     *  registered: kept by slot (mIcons), shown nowhere (the desktop has no place for them) */
+    private final java.util.Map<String, com.android.internal.statusbar.StatusBarIcon> icons = new java.util.HashMap<>();
+    private static void enforceStatusBar() {
+        if (Am.checkComponentPermission(android.Manifest.permission.STATUS_BAR, android.os.Binder.getCallingPid(), android.os.Binder.getCallingUid(), -1, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException("StatusBarManagerService: Neither user " + android.os.Binder.getCallingUid() + " nor current process has " + android.Manifest.permission.STATUS_BAR + ".");
+    }
+    public void setIcon(String slot, String pkg, int iconId, int level, String description) {
+        enforceStatusBar();
+        synchronized (icons) {
+            icons.put(slot, new com.android.internal.statusbar.StatusBarIcon(pkg, android.os.UserHandle.SYSTEM, iconId, level, 0, description,
+                    com.android.internal.statusbar.StatusBarIcon.Type.SystemIcon));
+        }
+    }
+    public void setIconVisibility(String slot, boolean visible) {
+        enforceStatusBar();
+        synchronized (icons) { com.android.internal.statusbar.StatusBarIcon i = icons.get(slot); if (i != null) i.visible = visible; }
+    }
+    public void removeIcon(String slot) { enforceStatusBar(); synchronized (icons) { icons.remove(slot); } }
+
     /** StatusBarManagerService's panels (the notification shade, quick settings) with no status bar registered (mBar null):
      *  EXPAND_STATUS_BAR checked, nothing opens (the desktop's own notification list has no call to open it) */
     public void expandNotificationsPanel() { expand(); }
@@ -57,5 +78,10 @@ final class StatusBar extends com.android.internal.statusbar.IStatusBarService.S
             catch (Dbus.Error e) { D.log("broker: recent apps: " + e.getMessage()); }
         }
         @Override public void showMediaOutputSwitcher(String pkg, android.os.UserHandle user, android.media.session.MediaSession.Token token) {}
+        /** InputMethodManagerService's status of the Android input method: the desktop has no status bar slot and no
+         *  navigation bar with a switcher button for it (the picker: InputMethodManager.showInputMethodPicker) */
+        @Override public void setImeWindowStatus(int displayId, int vis, int backDisposition, boolean showImeSwitcher) {}
+        @Override public void setIcon(String slot, String iconPackage, int iconId, int iconLevel, String contentDescription) {}
+        @Override public void setIconVisibility(String slot, boolean visibility) {}
     }
 }

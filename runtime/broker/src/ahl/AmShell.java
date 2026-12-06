@@ -45,7 +45,8 @@ final class AmShell extends ShellCmd {
                     return com.android.server.am.AhlAmMonitor.run(am, pw, getErrPrintWriter(), getRawInputStream(), o.toArray(new String[0]));
                 }
                 case "watch-uids": return watchUids(pw);
-                default: return unknown(cmd, "force-stop kill clear-bad-process wait-for-broadcast-barrier wait-for-broadcast-idle wait-for-broadcast-dispatch get-current-user start watch-uids");
+                case "compat": return Services.Compat.shell(this, pw);
+                default: return unknown(cmd, "force-stop kill clear-bad-process wait-for-broadcast-barrier wait-for-broadcast-idle wait-for-broadcast-dispatch get-current-user start watch-uids compat");
             }
         } catch (RuntimeException e) { throw e; } catch (Exception e) { pw.println("Remote exception: " + e); return -1; }
     }
@@ -58,8 +59,10 @@ final class AmShell extends ShellCmd {
                 case "-W": wait[0] = true; return true;
                 case "-S": stop[0] = true; return true;
                 case "--user": getNextArgRequired(); return true;
-                case "--windowingMode": case "--activityType": case "--display": case "--task": getNextArgRequired(); return true;
+                // the desktop's one display with its one task display area (FEATURE_DEFAULT_TASK_CONTAINER)
+                case "--windowingMode": case "--activityType": case "--display": case "--task": case "--task-display-area-feature-id": getNextArgRequired(); return true;
                 case "-D": case "-N": case "--suspend": case "--streaming": case "--track-allocation": return true;
+                case "--dismiss-keyguard-if-insecure": return true;   // there is no keyguard on the desktop
                 default: return false;
             }
         });

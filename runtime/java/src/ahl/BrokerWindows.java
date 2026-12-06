@@ -20,8 +20,30 @@ import android.os.Parcel;
 final class BrokerWindows {
     static final int ADD = IBinder.FIRST_CALL_TRANSACTION, REMOVE = IBinder.FIRST_CALL_TRANSACTION + 1, SIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
             DROP = IBinder.FIRST_CALL_TRANSACTION + 3, SYNC_REGISTER = IBinder.FIRST_CALL_TRANSACTION + 4,
-            SYNC_LOOKUP = IBinder.FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = IBinder.FIRST_CALL_TRANSACTION + 6;   // as Windows.java
+            SYNC_LOOKUP = IBinder.FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = IBinder.FIRST_CALL_TRANSACTION + 6,
+            SCREENSHOT = IBinder.FIRST_CALL_TRANSACTION + 7, IME_REQUESTED = IBinder.FIRST_CALL_TRANSACTION + 8;   // as Windows.java
+    /** IWindowManager.notifyScreenshotListeners: the broker knows the activities and their screen capture callbacks. */
+    static java.util.List<android.content.ComponentName> notifyScreenshotListeners(int displayId) throws android.os.RemoteException {
+        if (broker == null) return new java.util.ArrayList<>();
+        Parcel d = Parcel.obtain(), r = Parcel.obtain();
+        try {
+            d.writeInt(displayId);
+            broker.transact(SCREENSHOT, d, r, 0);
+            r.readException();
+            return r.createTypedArrayList(android.content.ComponentName.CREATOR);
+        } finally { d.recycle(); r.recycle(); }
+    }
     static IBinder broker;
+    /** WindowLayer.imeRequested: the window asks to show or hide the input method */
+    static void imeRequested(IBinder client, boolean visible, android.view.inputmethod.ImeTracker.Token statsToken) {
+        if (broker == null) return;
+        Parcel d = Parcel.obtain();
+        try {
+            d.writeStrongBinder(client); d.writeInt(visible ? 1 : 0); d.writeTypedObject(statsToken, 0);
+            broker.transact(IME_REQUESTED, d, null, IBinder.FLAG_ONEWAY);
+        } catch (android.os.RemoteException e) { A3.log("WIN broker: " + e); }
+        finally { d.recycle(); }
+    }
     static final int RAISE = IBinder.FIRST_CALL_TRANSACTION, VIEWS = IBinder.FIRST_CALL_TRANSACTION + 1, MINIMIZE = IBinder.FIRST_CALL_TRANSACTION + 2,
             ICON = IBinder.FIRST_CALL_TRANSACTION + 3, TRANSLUCENT = IBinder.FIRST_CALL_TRANSACTION + 4, FRAME_RATE = IBinder.FIRST_CALL_TRANSACTION + 5,
             FULLSCREEN = IBinder.FIRST_CALL_TRANSACTION + 6, SYSTEM_WINDOW = IBinder.FIRST_CALL_TRANSACTION + 7;   // as Windows.java

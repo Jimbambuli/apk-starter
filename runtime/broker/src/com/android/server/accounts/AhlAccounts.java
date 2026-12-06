@@ -27,10 +27,12 @@ public final class AhlAccounts {
         java.util.List<android.content.pm.ApplicationInfo> getInstalledApplications(long flags, int userId);
         /** PackageManager.checkUidSignatures (one user: the same for all users) */
         int checkUidSignatures(int a, int b);
+        /** PackageManagerService.getHomeActivitiesAsUser: every home screen into out, the default one (null: none) */
+        android.content.ComponentName getHomeActivities(java.util.List<android.content.pm.ResolveInfo> out);
     }
 
     /**
-     * PackageManagerInternal of this process with only what AccountManagerService calls. Compiled against the class's
+     * PackageManagerInternal of this process with only what AccountManagerService, ShortcutService and InputMethodManagerService call. Compiled against the class's
      * stub (broker/stubs): the other abstract methods of services.jar's class stay unimplemented here (a call to one of
      * them would be an AbstractMethodError, as for any class compiled before a method was added).
      */
@@ -49,6 +51,10 @@ public final class AhlAccounts {
         /** no instant apps here (PackageManagerService installs none) */
         @Override public boolean isInstantApp(String pkg, int userId) { return false; }
         @Override public int checkUidSignaturesForAllUsers(int a, int b) { return h.checkUidSignatures(a, b); }
+        @Override public android.content.ComponentName getHomeActivitiesAsUser(java.util.List<android.content.pm.ResolveInfo> out, int userId) { return h.getHomeActivities(out); }
+        @Override public android.content.ComponentName getDefaultHomeActivity(int userId) { return h.getHomeActivities(new java.util.ArrayList<>()); }
+        /** no package visibility filtering here (getInstalledApplications): every package already sees the other */
+        @Override public void grantImplicitAccess(int userId, android.content.Intent intent, int recipientAppId, int visibleUid, boolean direct) { }
     }
 
     /** PackageManagerInternal of this process (Pmi), for the other services of services.jar too (ahl.SystemServices) */

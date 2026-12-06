@@ -148,8 +148,42 @@ final class SettingsStore extends ContentProvider {
         finally { Binder.restoreCallingIdentity(id); }
     }
 
+    /** SettingsProvider's sync disabled mode for tests (DeviceConfig.SYNC_DISABLED_MODE_*), kept while the broker runs */
+    static volatile int syncDisabledMode = Settings.Config.SYNC_DISABLED_MODE_NONE;
+
+    /**
+     * SettingsProvider.setAllConfigSettings (SET_ALL_config): the config settings of a prefix become those given (others of
+     * the prefix go), unless syncs are disabled for tests; the result in KEY_CONFIG_SET_ALL_RETURN.
+     */
+    @SuppressWarnings("unchecked")
+    private Bundle setAllConfig(Bundle args) {
+        enforceWrite("config", null);
+        String prefix = args.getString(Settings.CALL_METHOD_PREFIX_KEY);
+        HashMap<String, String> m = (HashMap<String, String>) args.getSerializable(Settings.CALL_METHOD_FLAGS_KEY, HashMap.class);
+        Bundle r = new Bundle();
+        if (syncDisabledMode != Settings.Config.SYNC_DISABLED_MODE_NONE) {
+            r.putInt(Settings.KEY_CONFIG_SET_ALL_RETURN, Settings.SET_ALL_RESULT_DISABLED);
+            return r;
+        }
+        java.util.Set<String> old = new java.util.HashSet<>();
+        synchronized (this) { for (String n : table(0, "config").stringPropertyNames()) if (n.startsWith(prefix)) old.add(n); }
+        for (String n : old) if (m == null || !m.containsKey(n)) put("config", 0, n, null);
+        if (m != null) for (Map.Entry<String, String> e : m.entrySet()) put("config", 0, e.getKey(), e.getValue());
+        r.putInt(Settings.KEY_CONFIG_SET_ALL_RETURN, Settings.SET_ALL_RESULT_SUCCESS);
+        return r;
+    }
+
     @Override public Bundle call(String method, String name, Bundle args) {
         Broker.who("settings." + method);
+        if (method.equals(Settings.CALL_METHOD_SET_ALL_CONFIG) && args != null) return setAllConfig(args);
+        if (method.equals(Settings.CALL_METHOD_SET_SYNC_DISABLED_MODE_CONFIG) && args != null) {
+            enforceWrite("config", null);
+            syncDisabledMode = args.getInt(Settings.CALL_METHOD_SYNC_DISABLED_MODE_KEY);
+            return null;
+        }
+        if (method.equals(Settings.CALL_METHOD_GET_SYNC_DISABLED_MODE_CONFIG)) {
+            Bundle r = new Bundle(); r.putInt(Settings.KEY_CONFIG_GET_SYNC_DISABLED_MODE_RETURN, syncDisabledMode); return r;
+        }
         int us = method.indexOf('_');
         if (us < 0) return null;
         String op = method.substring(0, us), table = method.substring(us + 1);
@@ -265,9 +299,9 @@ final class SettingsStore extends ContentProvider {
      * The "device_config" service of SettingsProvider (DeviceConfigService): the shell's `device_config get|put|delete|list`
      * on the config table (names NAMESPACE/KEY) with the output of its MyShellCommand: get prints the value or "null", delete
      * "Successfully deleted KEY from NAMESPACE", list the sorted KEY=VALUE lines of a namespace or NAMESPACE/KEY=VALUE of
-     * all. Writes go through the provider as the shell, so DeviceConfig listeners hear them. Not here: override,
-     * clear_override, list_namespaces, list_local_overrides, reset, the sync modes (no local overrides, no reset modes, no
-     * sync, see above): as an invalid command.
+     * all; set_sync_disabled_for_tests / get_sync_disabled_for_tests (the mode that keeps SET_ALL_config from changing
+     * anything). Writes go through the provider as the shell, so DeviceConfig listeners hear them. Not here: override,
+     * clear_override, list_namespaces, list_local_overrides, reset (no local overrides, no reset modes): as an invalid command.
      */
     static final class ConfigService extends Binder {
         @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
@@ -276,6 +310,21 @@ final class SettingsStore extends ContentProvider {
                 @Override public int onCommand(String cmd) {
                     if (cmd == null || "help".equals(cmd) || "-h".equals(cmd)) return -1;
                     String verb = cmd.toLowerCase(java.util.Locale.ROOT);
+                    if (verb.equals("set_sync_disabled_for_tests")) {   // none, persistent or until_reboot
+                        String mode = getNextArg();
+                        int v = "none".equals(mode) ? Settings.Config.SYNC_DISABLED_MODE_NONE : "persistent".equals(mode)
+                                ? Settings.Config.SYNC_DISABLED_MODE_PERSISTENT : "until_reboot".equals(mode)
+                                ? Settings.Config.SYNC_DISABLED_MODE_UNTIL_REBOOT : -1;
+                        if (v < 0) { getErrPrintWriter().println("Invalid sync disabled mode: " + mode); return -1; }
+                        syncDisabledMode = v;
+                        return 0;
+                    }
+                    if (verb.equals("get_sync_disabled_for_tests")) {
+                        int v = syncDisabledMode;
+                        getOutPrintWriter().println(v == Settings.Config.SYNC_DISABLED_MODE_PERSISTENT ? "persistent"
+                                : v == Settings.Config.SYNC_DISABLED_MODE_UNTIL_REBOOT ? "until_reboot" : "none");
+                        return 0;
+                    }
                     if (!java.util.Arrays.asList("get", "put", "delete", "list").contains(verb)) {
                         getErrPrintWriter().println("Invalid command: " + cmd); return -1;
                     }

@@ -640,3 +640,84 @@ cc_library_host_shared {
     ],
     header_libs: ["libeigen"],
 }
+
+// The CAS HAL (hardware/interfaces/cas/aidl/default, unchanged) for the broker (Cas.cpp, ahl.Cas)
+cc_library_host_shared {
+    name: "libahl_cas",
+    srcs: [
+        "hwi/cas/aidl/default/CasImpl.cpp",
+        "hwi/cas/aidl/default/DescramblerImpl.cpp",
+        "hwi/cas/aidl/default/MediaCasService.cpp",
+        "hwi/cas/aidl/default/SharedLibrary.cpp",
+        "hwi/cas/aidl/default/TypeConvert.cpp",
+        "Cas.cpp",
+    ],
+    local_include_dirs: ["hwi/cas/aidl/default"],
+    include_dirs: [
+        "frameworks/av/media/module/foundation/include",
+        "frameworks/base/core/jni/include",
+    ],
+    shared_libs: [
+        "libandroid_runtime",
+        "libbase",
+        "libbinder",
+        "libcutils",
+        "liblog",
+        "libnativehelper",
+        "libutils",
+    ],
+    static_libs: [
+        "android.hardware.cas-V1-ndk",
+        "android.hardware.common-V2-ndk",
+        "libaidlcommonsupport",
+        "libbinder_ndk",
+    ],
+    header_libs: [
+        "jni_headers",
+        "media_plugin_headers",
+    ],
+    cflags: ["-fvisibility=hidden"],
+    compile_multilib: "64",
+}
+
+// the plugin's proto with its path in the plugin's directory (the sources include "protos/license_protos.pb.h")
+filegroup {
+    name: "ahl_clearkeycas_proto",
+    srcs: ["av/drm/mediacas/plugins/clearkey/protos/license_protos.proto"],
+    path: "av/drm/mediacas/plugins/clearkey",
+}
+
+// The ClearKey CAS plugin of base_vendor.mk (frameworks/av/drm/mediacas/plugins/clearkey, unchanged), loaded by the
+// CAS HAL from /vendor/lib64/mediacas; libstagefright_foundation from libahl_media_core, jsmn compiled here.
+cc_library_host_shared {
+    name: "libahl_clearkeycasplugin",
+    stem: "libclearkeycasplugin",
+    defaults: ["ahl_media_defaults"],
+    relative_install_path: "mediacas",
+    srcs: [
+        "av/drm/mediacas/plugins/clearkey/ClearKeyCasPlugin.cpp",
+        "av/drm/mediacas/plugins/clearkey/ClearKeyFetcher.cpp",
+        "av/drm/mediacas/plugins/clearkey/ClearKeyLicenseFetcher.cpp",
+        "av/drm/mediacas/plugins/clearkey/ClearKeySessionLibrary.cpp",
+        "av/drm/mediacas/plugins/clearkey/ecm.cpp",
+        "av/drm/mediacas/plugins/clearkey/ecm_generator.cpp",
+        "av/drm/mediacas/plugins/clearkey/JsonAssetLoader.cpp",
+        ":ahl_clearkeycas_proto",
+        "jsmn/jsmn.c",
+    ],
+    include_dirs: [
+        "external/jsmn",
+        "frameworks/av/include",
+        "frameworks/native/include/media",
+    ],
+    shared_libs: [
+        "libcrypto",
+        "libprotobuf-cpp-full", // the generated messages of proto type "full"
+    ],
+    static_libs: ["libahl_media_core"],
+    proto: {
+        type: "full",
+        export_proto_headers: true,
+        canonical_path_from_root: false, // the header at its path in the filegroup
+    },
+}

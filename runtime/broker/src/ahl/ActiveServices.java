@@ -203,8 +203,21 @@ final class ActiveServices {
         }
     }
 
+    /**
+     * Services of packages of the system image that the broker itself implements: their binder instead of a process
+     * (the phone process's TelephonyConnectionService is ahl.Pstn, which drives the modem). Bound only, never started.
+     */
+    static final Map<ComponentName, java.util.function.Supplier<IBinder>> IN_BROKER = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** ActiveServices.bringUpServiceLocked: in the service's process create it, deliver bind requests and start args. */
     static void bringUp(Sr r) {
+        java.util.function.Supplier<IBinder> own = IN_BROKER.get(r.name);
+        if (own != null) {   // created: its binder goes to the connections at once (publishServiceLocked)
+            IBinder binder = own.get();
+            r.created = binder != null;
+            if (binder != null) for (Bind b : r.bindings.values()) if (!b.received && !b.conns.isEmpty()) publish(r, b, binder);
+            return;
+        }
         Am.ProcAction up = t -> {
             synchronized (LOCK) {
                 if (r.app != null && r.app.asBinder() != t.asBinder()) r.created = false;   // process restarted
@@ -322,7 +335,26 @@ final class ActiveServices {
     static void bringDownIfNeeded(Sr r) {
         if (r.startRequested) return;
         for (Bind b : r.bindings.values()) for (Conn c : b.conns) if ((c.flags & Context.BIND_AUTO_CREATE) != 0) return;
-        // bringDownServiceLocked: connections learn the service is gone, the service is unbound and destroyed
+        bringDown(r);
+    }
+
+    /**
+     * ActiveServices.bringDownDisabledPackageServicesLocked (force stop): the package's services go away with all their
+     * connections, which learn that the service died; a later bind starts a new service record that the old connections
+     * are not part of. The package's processes are already ending, so the services are not unbound or stopped in them.
+     */
+    static void forceStopPackage(String pkg) {
+        synchronized (LOCK) {
+            for (Sr r : new ArrayList<>(SERVICES.values())) {
+                if (!r.name.getPackageName().equals(pkg)) continue;
+                r.app = null; r.created = false;
+                bringDown(r);
+            }
+        }
+    }
+
+    /** ActiveServices.bringDownServiceLocked: connections learn the service is gone, the service is unbound and destroyed. */
+    static void bringDown(Sr r) {
         for (Bind b : r.bindings.values()) {
             for (Conn c : b.conns) {
                 try { c.conn.connected(r.name, null, null, true); } catch (RemoteException e) { /* gone */ }

@@ -24,6 +24,9 @@ run() {   # run NAME PERMISSION CAPS [MODE] [RECORD_AUDIO]: one broker + app run
   mkdir -p $D $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/b $RUN/reg/$PKG $D/hooks; chmod 700 $RUN/xdg
   cp $AHL_B/camtest.apk $RUN/reg/$PKG/base.apk
   echo "$PKG 10140 android.permission.CAMERA=$2 android.permission.RECORD_AUDIO=${5:-granted}" > $RUN/reg/packages.conf
+  # the camera extensions' proxy of the system image, as apk-starter seeds it
+  mkdir -p $RUN/reg/com.android.cameraextensions; cp $AHL_S/app/CameraExtensionsProxy.apk $RUN/reg/com.android.cameraextensions/base.apk
+  echo "com.android.cameraextensions 10074 priv" >> $RUN/reg/packages.conf
   [ -n "$4" ] && mkdir -p $RUN/storage/Android/data/$PKG/files && echo "$4" > $RUN/storage/Android/data/$PKG/files/mode
   # the idle time of background uids (ActivityManagerConstants) short
   mkdir -p $RUN/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time='${SETTLE:-2000}'</entry></properties>' > $RUN/broker/system/users/0/settings_global.xml
@@ -45,9 +48,12 @@ cam() { gst-launch-1.0 -q $SRC ! $3 ! \$CAMSINK >> $D/gst.log 2>&1 & GP=\$!; }
 [ -n "$CAM2" ] && { gst-launch-1.0 -q videotestsrc is-live=true pattern=ball ! video/x-raw,format=YUY2,width=320,height=240,framerate=30/1 ! \${CAMSINK//ahl-testcam/ahl-testcam2} >> $D/gst.log 2>&1 & GP2=\$!; }
 for i in \$(seq 100); do [ -S $RUN/xdg/pulse/native ] && pactl info > /dev/null 2>&1 && break; sleep 0.1; done
 pactl load-module module-null-sink sink_name=ahl-testmic > /dev/null; pactl set-default-sink ahl-testmic; pactl set-default-source ahl-testmic.monitor
-if [ "$4" = clip ]; then   # flash and beep once a second, from one clock
+if [ "$4" = clip ]; then   # flash and beep once a second, from one clock: the system's (provide-clock=false). With the audio
+  # sink's clock the picture followed the private PipeWire's sound graph, which falls behind real time when starved; the HAL
+  # stamps frames of a source without driver times with their arrival (as AOSP's external camera HAL), the recorder the
+  # sound by its samples: the picture drifted behind the sound (to -201 ms in 6 s under load)
   gst-launch-1.0 -q filesrc location=$O/av.avi ! avidemux name=d d.video_0 ! queue ! jpegdec ! videoconvert ! $3 ! \$CAMSINK \
-    d.audio_0 ! queue ! audioconvert ! audioresample ! pulsesink device=ahl-testmic buffer-time=40000 latency-time=10000 > $D/gst.log 2>&1 & GP=\$!
+    d.audio_0 ! queue ! audioconvert ! audioresample ! pulsesink device=ahl-testmic buffer-time=40000 latency-time=10000 provide-clock=false > $D/gst.log 2>&1 & GP=\$!
 else
 gst-launch-1.0 -q audiotestsrc is-live=true wave=sine freq=660 volume=0.5 ! audio/x-raw,format=S16LE,rate=48000,channels=1 ! pulsesink device=ahl-testmic > $D/gst-mic.log 2>&1 & GM=\$!
 fi
@@ -109,6 +115,7 @@ ok=1
 chk() { if grep -qE "$2" $3; then echo "CAM ok   $1: $(grep -oE "$2" $3 | head -1 | cut -c1-200)" >> $S; else echo "CAM FAIL $1" >> $S; ok=0; fi; }
 chk ids 'CAM feature camera.any true ids \[0, 1\]' $G/app.log
 chk characteristics 'CAM characteristics level 4 facing 1 jpeg \[640x480.*' $G/app.log
+chk extensions 'CAM extensions \[\] proxy true' $G/app.log
 chk restricted 'camera remote: [1-9] objects visible, 1 camera' $G/app.log
 chk opened 'CAM opened 0' $G/app.log
 chk preview 'CAM preview results [0-9]+ .* pattern ok' $G/app.log

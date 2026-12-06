@@ -42,6 +42,17 @@ public class Main extends Activity {
     static String ev(MotionEvent e) { return MotionEvent.actionToString(e.getActionMasked()) + " tool " + e.getToolType(0) + " source 0x" + Integer.toHexString(e.getSource()); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); log("newIntent"); run(i); }
 
+    /** ShortcutManager.requestPinShortcut of a shortcut that opens this activity (ahlst://pinned); the launcher's
+     *  acceptance comes back as the result intent (extra "pinned") */
+    void pin() {
+        android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutInfo si = new android.content.pm.ShortcutInfo.Builder(this, "pinned").setShortLabel("Pinned one")
+                .setIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("ahlst://pinned"), this, Main.class)).build();
+        android.app.PendingIntent result = android.app.PendingIntent.getActivity(this, 1, new Intent(this, Main.class).putExtra("cmd", "pinresult"),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        log("pin supported " + sm.isRequestPinShortcutSupported() + " requested " + sm.requestPinShortcut(si, result.getIntentSender()));
+    }
+
     void run(Intent i) {
         log("intent " + i.getAction() + " data " + i.getData() + " cmd " + i.getStringExtra("cmd"));
         // a file given by the desktop: content:// with read access (its path is not readable: scoped storage)
@@ -68,6 +79,8 @@ public class Main extends Activity {
             case "install": install(i); break;
             case "write": write(i.getStringExtra("paths").split(":")); break;
             case "web": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/web"))); break;
+            case "pin": pin(); break;
+            case "pinresult": log("pin result " + getSystemService(android.content.pm.ShortcutManager.class).getPinnedShortcuts().size()); break;
             // as an app store: may it ask to install apps (PackageManager.canRequestPackageInstalls); the system's page to allow it
             case "unknown": log("unknown " + getPackageManager().canRequestPackageInstalls()); break;
             case "sources": startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), 1); break;

@@ -58,6 +58,7 @@ typedef struct {
      * the stream's rate and dropped, like a device whose output is muted; apps see a working stream as on Android */
     int nul, corked; int64_t nul_base, nul_t0;
     int session, enc;            /* audio session (0: none), Android encoding: the effects of the stream */
+    int port;                    /* record: the client's port id of its recording configuration (ahl.Recordings) */
     uint8_t *fx; size_t fx_len;  /* playback: what is written, after the effects */
 } Stream;
 /* the effects of the process (audio_sys.h), from libahl_audiosys, which every app process has loaded */

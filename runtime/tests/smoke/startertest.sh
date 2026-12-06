@@ -140,8 +140,12 @@ cp $B/st_old.apk $D/
 n=$(new $L); BN=$(new $BL); $CLI $P -- --es cmd install --es apk st_old.apk --ez bypass true > /dev/null
 chk "an app cannot give itself the bypass of the low target SDK block" 'swait $BL $BN "io.github.jimbambuli.ahl.st uid [0-9]+ may not bypass the low target SDK block: dropped" 20 && swait $L $n "ST session (3|7) " 20 && ! $CLI list | grep -q io.github.jimbambuli.ahl.stold'
 n=$(new $L); chk "a web link of an app: the desktop's browser" '$CLI $P -- --es cmd web > /dev/null; for i in $(seq 50); do grep -q "OpenURI https://example.org/web" $O/portal.log && break; sleep 0.1; done; grep -q "OpenURI https://example.org/web" $O/portal.log'
+# --- pinned shortcuts (ahl.Shortcuts): the app asks, the default launcher (the starter) confirms, the shortcut gets a desktop entry that starts it
+n=$(new $L); SN=$(new $SL); ES=$DATA/applications/io.github.Jimbambuli.ApkStarter.$P.shortcut.pinned.desktop
+chk "requestPinShortcut: the starter confirms, the app gets the result" '$CLI $P -- --es cmd pin > /dev/null; swait $L $n "ST pin supported true requested true" 20 && swait $SL $SN "ST pin shortcut pinned Pinned one valid true accepted true" 20 && swait $L $n "ST pin result 1" 20'
+chk "... its desktop entry starts the shortcut" 'for i in $(seq 50); do [ -f $ES ] && break; sleep 0.1; done; grep -qx "Name=Pinned one" $ES && grep -q "^Exec=.* shortcut $P pinned$" $ES && n=$(new $L) && eval "$(sed -n "s/^Exec=//p" $ES)" > /dev/null 2>&1 && swait $L $n "ST intent android.intent.action.VIEW data ahlst://pinned" 10'
 chk "--remove of what is not installed: 2" '[ $(rc $CLI --remove org.example.none) = 2 ]'
-chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ]'
+chk "--remove-all --purge" '[ $(rc $CLI --remove-all --purge) = 0 ] && [ -z "$($CLI --list)" ] && [ ! -e $APPS/$P/ce ] && [ ! -e $E ] && [ ! -e $ES ]'
 SN=$(new $SL); chk "--setup-aurora: the starter" '[ $(rc $CLI --setup-aurora) = 0 ] && swait $SL $SN "ST setup aurora" 15'
 cp $B/mod.apk "$O/else where/mod.apk"; SN=$(new $SL)
 chk "an APK opened with the starter (double click): content://, not installed" '[ $(rc $CLI --uri "file://${O// /%20}/else%20where/mod.apk" $S) = 0 ] && swait $SL $SN "ST view application/vnd.android.package-archive content bytes $(stat -c %s $B/mod.apk)" 15 && ! $CLI --list | grep -q "^io.github.jimbambuli.ahl.mod"'

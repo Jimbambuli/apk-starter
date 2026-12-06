@@ -62,39 +62,67 @@ final class DesktopEntries {
             if (desk != null) { c.setLocale(desk); local = label(ctx.createConfigurationContext(c), ai, k.name); }
             // the icon: 256 px, as the launcher draws it (adaptive icons: foreground on background in the system mask)
             Drawable d = ai.loadIcon(ctx.getPackageManager());
-            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
-            if (d != null) {
-                Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
-                d.setBounds(0, 0, 256, 256);
-                d.draw(new Canvas(b));
-                b.compress(Bitmap.CompressFormat.PNG, 100, png);
-            }
-            String cli = System.getenv("AHL_CLI");
-            StringBuilder e = new StringBuilder("[Desktop Entry]\nType=Application\n");
-            e.append("Name=").append(value(name)).append('\n');
-            if (local != null && !local.toString().equals(name.toString()))
-                e.append("Name[").append(desk.getLanguage()).append("]=").append(value(local)).append('\n');
             String links = links(k) + fileTypes(k);   // the desktop gives a link or a file (file:// Uri, Shell.startFile) with %u
-            e.append("Exec=").append(quote(PORTAL || cli == null || cli.isEmpty() ? "apk-starter" : cli)).append(links.isEmpty() ? " start " : " --uri %u ").append(quote(k.name)).append('\n');
-            if (!links.isEmpty()) e.append("MimeType=").append(links).append('\n');
-            if (d != null && !PORTAL) e.append("Icon=").append(PREFIX).append(k.name).append('\n');
-            e.append("Terminal=false\nStartupNotify=true\nCategories=Utility;\nStartupWMClass=").append(PORTAL ? PREFIX + k.name : k.name).append('\n');
-            e.append("X-ApkStarter-Package=").append(k.name).append('\n');
-            if (PORTAL) { portal(k.name, name(local, name), png.toByteArray(), e.toString()); return; }
-            File ic = icon(data, k.name);
-            ic.getParentFile().mkdirs();
-            if (d != null) {
-                File i = new File(ic.getPath() + ".tmp");
-                try (FileOutputStream o = new FileOutputStream(i)) { png.writeTo(o); }
-                Files.move(i.toPath(), ic.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            }
-            File f = entry(data, k.name), t = new File(f.getPath() + ".tmp");
-            f.getParentFile().mkdirs();
-            Files.write(t.toPath(), e.toString().getBytes(StandardCharsets.UTF_8));
-            Files.move(t.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            D.log("broker: desktop entry " + f + " (" + value(name) + (local != null ? " / " + value(local) : "") + ")");
+            write(data, k.name, k.name, name, local, desk, d, (links.isEmpty() ? "start " : "--uri %u ") + quote(k.name), links);
         } catch (Throwable e) {
             D.log("broker: desktop entry of " + k.name + " not written: " + (e.getCause() != null ? e.getCause() : e));
+        }
+    }
+
+    /** The entry KEY (PREFIX + KEY + ".desktop") of package pkg: name (local: in the desktop's language desk), icon d, the
+     *  command line's arguments args, the link and file types mime; through the portal in a Flatpak. */
+    private static void write(File data, String key, String pkg, CharSequence name, CharSequence local, Locale desk, Drawable d, String args, String mime)
+            throws java.io.IOException, Dbus.Error {
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        if (d != null) {
+            Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 256, 256);
+            d.draw(new Canvas(b));
+            b.compress(Bitmap.CompressFormat.PNG, 100, png);
+        }
+        String cli = System.getenv("AHL_CLI");
+        StringBuilder e = new StringBuilder("[Desktop Entry]\nType=Application\n");
+        e.append("Name=").append(value(name)).append('\n');
+        if (local != null && !local.toString().equals(name.toString()))
+            e.append("Name[").append(desk.getLanguage()).append("]=").append(value(local)).append('\n');
+        e.append("Exec=").append(quote(PORTAL || cli == null || cli.isEmpty() ? "apk-starter" : cli)).append(' ').append(args).append('\n');
+        if (!mime.isEmpty()) e.append("MimeType=").append(mime).append('\n');
+        if (d != null && !PORTAL) e.append("Icon=").append(PREFIX).append(key).append('\n');
+        e.append("Terminal=false\nStartupNotify=true\nCategories=Utility;\nStartupWMClass=").append(PORTAL ? PREFIX + pkg : pkg).append('\n');
+        e.append("X-ApkStarter-Package=").append(pkg).append('\n');
+        if (PORTAL) { portal(key, name(local, name), png.toByteArray(), e.toString()); return; }
+        File ic = icon(data, key);
+        ic.getParentFile().mkdirs();
+        if (d != null) {
+            File i = new File(ic.getPath() + ".tmp");
+            try (FileOutputStream o = new FileOutputStream(i)) { png.writeTo(o); }
+            Files.move(i.toPath(), ic.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        }
+        File f = entry(data, key), t = new File(f.getPath() + ".tmp");
+        f.getParentFile().mkdirs();
+        Files.write(t.toPath(), e.toString().getBytes(StandardCharsets.UTF_8));
+        Files.move(t.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        D.log("broker: desktop entry " + f + " (" + value(name) + (local != null ? " / " + value(local) : "") + ")");
+    }
+
+    /** The key of the entry of shortcut id of pkg: PACKAGE.shortcut.ID, the id hex-coded unless it has only the
+     *  characters of a desktop file id */
+    static String shortcutKey(String pkg, String id) {
+        if (id.matches("[A-Za-z0-9_-]+")) return pkg + ".shortcut." + id;
+        StringBuilder h = new StringBuilder("x");
+        for (byte b : id.getBytes(StandardCharsets.UTF_8)) h.append(String.format("%02x", b & 0xff));
+        return pkg + ".shortcut." + h;
+    }
+    /** A shortcut the launcher pinned (ahl.Shortcuts): an entry that starts it (`shortcut PACKAGE ID`), with its label (the
+     *  short label, in the desktop's language as the app resolved it) and icon (null: the app's) */
+    static void shortcut(String pkg, String id, CharSequence label, Drawable icon) {
+        File data = data();
+        if (data == null && !PORTAL) return;
+        try {
+            Drawable d = icon != null ? icon : D.systemContext().getPackageManager().getApplicationIcon(pkg);
+            write(data, shortcutKey(pkg, id), pkg, label, null, null, d, "shortcut " + quote(pkg) + " " + quote(id), "");
+        } catch (Throwable e) {
+            D.log("broker: desktop entry of shortcut " + pkg + "/" + id + " not written: " + (e.getCause() != null ? e.getCause() : e));
         }
     }
 

@@ -31,7 +31,8 @@ class Tel implements Main.Cmd {
     static class Call extends TelephonyCallback implements TelephonyCallback.CallStateListener {
         @Override public void onCallStateChanged(int s) { log("cb call " + s); }
     }
-    static Object keep;
+    // TelephonyCallback's binder holds its callback weakly (IPhoneStateListenerStub): the app keeps them
+    static Object keep, keepCall;
 
     public void run(String c) {
         TelephonyManager tm = a.getSystemService(TelephonyManager.class);
@@ -48,7 +49,7 @@ class Tel implements Main.Cmd {
                 t("emergency", () -> { StringBuilder s = new StringBuilder(); for (Map.Entry<Integer, java.util.List<android.telephony.emergency.EmergencyNumber>> e : tm.getEmergencyNumberList().entrySet()) for (android.telephony.emergency.EmergencyNumber n : e.getValue()) s.append(e.getKey()).append(':').append(n.getNumber()).append(' '); return s; });
                 t("is112", () -> tm.isEmergencyNumber("112") + " " + tm.isEmergencyNumber("0791234567")); t("callstate", tm::getCallState); t("count", () -> tm.getActiveModemCount() + " " + tm.getSupportedModemCount());
                 t("enabled", tm::isDataEnabled); t("signal", () -> tm.getSignalStrength().getLevel() + " " + tm.getSignalStrength().getCellSignalStrengths()); t("cells", () -> { StringBuilder b = new StringBuilder(); for (android.telephony.CellInfo i : tm.getAllCellInfo()) { b.append(i.getClass().getSimpleName()).append(' ').append(i.isRegistered());
-                    if (i.getCellIdentity() instanceof android.telephony.CellIdentityLte) { android.telephony.CellIdentityLte x = (android.telephony.CellIdentityLte) i.getCellIdentity(); b.append(" ci ").append(x.getCi()).append(" tac ").append(x.getTac()).append(' ').append(x.getMccString()).append(x.getMncString()); } } return b; }); t("voicemail", tm::getVoiceMailNumber); t("config", () -> tm.getCarrierConfig().size() > 100);
+                    if (i.getCellIdentity() instanceof android.telephony.CellIdentityLte) { android.telephony.CellIdentityLte x = (android.telephony.CellIdentityLte) i.getCellIdentity(); b.append(" ci ").append(x.getCi()).append(" tac ").append(x.getTac()).append(' ').append(x.getMccString()).append(x.getMncString()).append(" pci ").append(x.getPci()).append(" earfcn ").append(x.getEarfcn()).append("; "); } } return b; }); t("voicemail", tm::getVoiceMailNumber); t("config", () -> tm.getCarrierConfig().size() > 100);
                 t("privileges", tm::hasCarrierPrivileges); t("carrier", () -> tm.getSimCarrierId() + " " + tm.getSimCarrierIdName() + " " + tm.getSimSpecificCarrierId() + " " + tm.getSimSpecificCarrierIdName() + " " + tm.getCarrierIdFromSimMccMnc());
                 t("subs", () -> { StringBuilder s = new StringBuilder(); for (SubscriptionInfo i : sm.getActiveSubscriptionInfoList()) s.append(i.getSubscriptionId()).append(' ').append(i.getSimSlotIndex()).append(' ').append(i.getDisplayName()).append(' ').append(i.getMccString()).append(i.getMncString()).append(' ').append(i.getCountryIso()).append(" num ").append(i.getNumber()).append(" icc ").append(i.getIccId()); return s; });
                 t("default", () -> SubscriptionManager.getDefaultSubscriptionId() + " " + SubscriptionManager.getDefaultSmsSubscriptionId() + " " + SubscriptionManager.getDefaultDataSubscriptionId() + " " + SubscriptionManager.getSlotIndex(1) + " " + sm.getActiveSubscriptionInfoCount() + " " + sm.getActiveSubscriptionInfoCountMax());
@@ -58,7 +59,7 @@ class Tel implements Main.Cmd {
             case "watch":
                 a.runOnUiThread(() -> {
                     t("watch", () -> { keep = new Cb(tm); tm.registerTelephonyCallback(a.getMainExecutor(), (Cb) keep); return "ok"; });
-                    t("watchcall", () -> { tm.registerTelephonyCallback(a.getMainExecutor(), new Call()); return "ok"; });
+                    t("watchcall", () -> { keepCall = new Call(); tm.registerTelephonyCallback(a.getMainExecutor(), (Call) keepCall); return "ok"; });
                     t("listen", () -> { tm.listen(new PhoneStateListener() { @Override public void onServiceStateChanged(ServiceState s) { log("listener service " + s.getState()); } }, PhoneStateListener.LISTEN_SERVICE_STATE); return "ok"; });
                     t("watchsub", () -> { sm.addOnSubscriptionsChangedListener(a.getMainExecutor(), new SubscriptionManager.OnSubscriptionsChangedListener() { @Override public void onSubscriptionsChanged() { log("subs changed " + SubscriptionManager.getDefaultSubscriptionId()); } }); return "ok"; });
                 });
@@ -70,6 +71,8 @@ class Tel implements Main.Cmd {
                 ArrayList<String> p = SmsManager.getDefault().divideMessage(l); ArrayList<PendingIntent> i = new ArrayList<>();
                 for (int k = 0; k < p.size(); k++) i.add(pi("teil" + k));
                 SmsManager.getDefault().sendMultipartTextMessage("+41791234567", null, p, i, null); return p.size(); }); break;
+            case "token": t("token", () -> SmsManager.getDefault().createAppSpecificSmsToken(pi("token"))); break;
+            case "report": t("report", () -> { SmsManager.getDefault().sendTextMessage("+41791234567", null, "Bericht", pi("bericht"), pi("zugestellt")); return "sent"; }); break;
             case "datasms": t("datasms", () -> { SmsManager.getDefault().sendDataMessage("+41791234567", null, (short) 9, new byte[] {1}, pi("data"), null); return "sent"; }); break;
             case "inbox": t("inbox", () -> {
                 StringBuilder s = new StringBuilder();

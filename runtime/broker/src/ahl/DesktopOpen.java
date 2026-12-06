@@ -41,11 +41,6 @@ final class DesktopOpen {
     }
     static void done(String what, long response) { D.log("broker: desktop open: " + what + (response == 0 ? " done" : response == 1 ? " cancelled" : " ended")); }
 
-    static void dial(Uri number, int uid) {
-        Thread t = new Thread(() -> { try { open(new Intent(Intent.ACTION_CALL, number), uid); } catch (Exception e) { D.log("broker: desktop dialer: " + e); } }, "desktop-open");
-        t.setDaemon(true);
-        t.start();
-    }
     static void open(Intent intent, int uid) throws Exception {
         Uri u = Intent.ACTION_SEND.equals(intent.getAction()) ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class) : intent.getData();
         if (u == null) throw new IllegalArgumentException("no data");

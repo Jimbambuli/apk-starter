@@ -6,8 +6,9 @@
 #   two     two apps at once, one ends in the middle of a scan and of GATT, then the other; scan with a PendingIntent
 #   fail    adapter off and on, BlueZ ends and comes back, a device that never appears, no BlueZ
 #   ask     ACTION_REQUEST_ENABLE: the user is asked
+#   prof    LE audio, coordinated set, hearing aid (support, state, group, broadcasts), the HID device role (a host's requests)
 # usage: bt.sh TREE OUTDIR [PART...]   env AHL_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak)   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-main rights two fail ask}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-main rights two fail ask prof}
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker); G=$(cd $(dirname $0) && pwd -P); : > $O/summary.txt
 export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
 export AHL_BIO=$(readlink -f $T/bionic) AHL_DGT=$(readlink -f $T/digitalis)
@@ -15,11 +16,14 @@ P=android.permission; ALL="$P.BLUETOOTH_SCAN=granted $P.BLUETOOTH_CONNECT=grante
 chk() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "ok   $2"; else echo "FAIL $2   ($1)"; fi >> $O/summary.txt; }
 no() { local f=$1; shift; if grep -qE -- "$1" $f 2>/dev/null; then echo "FAIL $2   ($(grep -E -- "$1" $f | head -1))"; else echo "ok   $2"; fi >> $O/summary.txt; }
 
-# run NAME "PERMS of bt" "PERMS of bt2" "PERMS of bt3", body on stdin ($L $L2 $L3 logs, F fake's log; am N CMD, c FAKECMD, has SECONDS PATTERN FILE)
+# run NAME "PERMS of bt" "PERMS of bt2" "PERMS of bt3", body on stdin ($L $L2 $L3 logs, F fake's log; am N CMD, c FAKECMD, has SECONDS PATTERN FILE, hasn COUNT SECONDS PATTERN FILE)
 run() {
   local D=$O/$1 n; mkdir -p $D/run $D/reg $D/home $D/xdg; chmod 700 $D/xdg
   for n in "" 2 3; do mkdir -p $D/reg/io.github.jimbambuli.ahl.bt$n; cp $B/bt$n.apk $D/reg/io.github.jimbambuli.ahl.bt$n/base.apk; done
-  printf '%s\n' "io.github.jimbambuli.ahl.bt 10160 started $2" "io.github.jimbambuli.ahl.bt2 10161 $3" "io.github.jimbambuli.ahl.bt3 10162 $4" > $D/reg/packages.conf
+  mkdir -p $D/reg/com.android.companiondevicemanager; cp $T/system/app/CompanionDeviceManager.apk $D/reg/com.android.companiondevicemanager/base.apk   # the companion device dialogs
+  # the permission controller, which CompanionDeviceManagerService needs at its start, as on every device
+  mkdir -p $D/reg/com.android.permissioncontroller; cp $T/system/priv-app/PermissionController.apk $D/reg/com.android.permissioncontroller/base.apk
+  printf '%s\n' "com.android.permissioncontroller 10062 priv" "com.android.companiondevicemanager 10073 priv" "io.github.jimbambuli.ahl.bt 10160 started $2" "io.github.jimbambuli.ahl.bt2 10161 $3" "io.github.jimbambuli.ahl.bt3 10162 $4" > $D/reg/packages.conf
   mkfifo $D/ctl
   { cat <<IN
 D=$D; B=$B; export AHL_RUN=$D/run AHL_REG=$D/reg HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c XDG_CACHE_HOME=$D/home/k LANG=C.UTF-8 QT_QPA_PLATFORM=wayland
@@ -34,13 +38,14 @@ broker() { ${AHL_BOX:-bash $B/box.sh} broker 2> \$BL & BP=\$!; for i in \$(seq 3
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.bt\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+hasn() { for i in \$(seq \$((\$2 * 10))); do [ \$(grep -cE "\$3" \$4 2>/dev/null) -ge \$1 ] && return 0; sleep 0.1; done; echo "timeout: \$3 (\$1 times)"; return 1; }   # hasn COUNT SECONDS PATTERN FILE
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
 IN
     cat; echo 'kill $BP 2>/dev/null; wait $BP; kill $FP $KP 2>/dev/null; exec 7>&-; wait'; } > $D/inner.sh
   nice -n 19 ionice -c3 timeout 200 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
 }
-LE=/org/bluez/hci0/dev_C0_00_00_00_00_01 CL=/org/bluez/hci0/dev_00_00_00_00_00_02 AD='set /org/bluez/hci0 org.bluez.Adapter1'
+LE=/org/bluez/hci0/dev_C0_00_00_00_00_01 EAR=/org/bluez/hci0/dev_C0_00_00_00_00_05 AID=/org/bluez/hci0/dev_C0_00_00_00_00_06 CL=/org/bluez/hci0/dev_00_00_00_00_00_02 AD='set /org/bluez/hci0 org.bluez.Adapter1'
 
 main() {
   run main "$ALL" "" "" <<IN
@@ -82,6 +87,7 @@ IN
   chk $L 'recv BOND_STATE_CHANGED 00:00:00:00:00:02 12 10 9' "bond removed"
   for x in 'state 0 2' 'services 0 3' 'properties 18 14' 'mtu 185 0' 'read alt 0' 'write 0' 'read neu 0' 'read cmd 0' 'read  15' 'rssi ' 'descriptor 0' 'notifications true' 'state 0 0'; do chk $L "BT gatt $x" "GATT client: $x"; done
   chk $F "WriteValue .*'type': 'command'" "write without response"
+  chk $L 'BT gatt reconnect after [0-9]+ refusals' "GATT client: connect() again after a disconnect"
   chk $L 'BT try restricted = SecurityException' "FIDO attributes are restricted"
   chk $L 'BT notify 00002a37-.* \[0, (130|131)\]|BT notify 00002a37' "notification"
   chk $U "gatt state discovery 0 notify 0 .* connected \[\]" "GATT link and subscription closed"
@@ -207,6 +213,40 @@ ask() {
   chk $O/ask.log 'Set /org/bluez/hci0 Powered True' "... switched on"
 }
 
+prof() {
+  run prof "$ALL" "" "" <<IN
+am "" recv,le; has 15 'done le' \$L
+c link $EAR true; has 8 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 0 2' \$L; c link $AID true; has 8 'recv CONNECTION_STATE_CHANGED hearingaid C0:00:00:00:00:06 0 2' \$L
+am "" le; hasn 2 15 'done le\$' \$L; c link $EAR false; has 8 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 2 0' \$L
+am "" hid; has 8 'hid app true' \$L; c hid; has 8 'hid state 00:00:00:00:00:02 2' \$L; has 8 'hid data' \$L; sleep 1; c hidunplug; has 8 'hid unplug' \$L
+am "" hidend; has 8 'hid app false' \$L; sleep 0.5; c state; sleep 0.5
+am "" vdm,cdm; has 10 'cdm pending' \$L; has 10 'StartDiscovery' \$F; sleep 1
+IN
+  local L=$O/prof/log/io.github.jimbambuli.ahl.bt.log F=$O/prof/fake.log
+  chk $L 'BT le supported 10 source 11 assistant 11' "LE audio supported as BlueZ's media UUIDs say"
+  chk $L 'BT try leaudio = \[\]' "LE audio: none connected"
+  chk $L 'BT try leaudio = \[C0:00:00:00:00:05 group 1 lead C0:00:00:00:00:05 state 2\]' "LE audio: connected, its set as the group"
+  chk $L 'BT try hearingaid = \[C0:00:00:00:00:06\]' "hearing aid connected"
+  chk $L 'BT try profilestate le = 2' "LE audio profile state"
+  chk $L 'recv CONNECTION_STATE_CHANGED leaudio C0:00:00:00:00:05 2 0' "LE audio disconnected"
+  chk $F "RegisterProfile .*00001124-0000-1000-8000-00805f9b34fb.*'PSM': 17.*ServiceRecord" "HID device: SDP record on PSM 17"
+  chk $F "RegisterProfile .*'PSM': 19" "HID device: interrupt channel"
+  chk $L 'BT hid state 00:00:00:00:00:02 2' "HID device: host connected"
+  chk $F 'hid got 19 a10000040000000000' "HID device: input report on the interrupt channel"
+  chk $L 'BT hid protocol 0' "HID device: SET_PROTOCOL"
+  chk $F 'hid got 17 00' "HID device: handshake"
+  chk $L 'BT hid get 1 0 8 reply true' "HID device: GET_REPORT"
+  chk $F 'hid got 17 a10000000000000000' "HID device: report replied"
+  chk $L 'BT hid data 0 \[2\]' "HID device: output report"
+  chk $L 'BT hid unplug 00:00:00:00:00:02' "HID device: virtual cable unplug"
+  chk $L 'BT hid unregister true' "HID device: unregistered"
+  chk $F 'state discovery .* profiles 0' "HID device: profiles removed"
+  chk $L 'BT vdm false id 0' "virtual devices: no manager (no VirtualDeviceManagerService), the default device"
+  chk $L 'BT vdm sound' "sound effect with the device policy"
+  chk $L 'BT cdm true associations 0' "companion devices: none associated"
+  chk $L 'BT cdm pending' "association request: the dialog pending"
+  chk $F 'StartDiscovery' "the dialog searches"
+}
 for p in $PARTS; do if [ -n "$AHL_BOX" ]; then $p; else $p & fi; done; wait   # instances of a Flatpak started at once disturb each other
 cat $O/summary.txt
 ! grep -q '^FAIL' $O/summary.txt

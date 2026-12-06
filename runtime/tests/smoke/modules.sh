@@ -119,13 +119,17 @@ cli() {
   cat > $D/inner.sh <<IN
 export HOME=$D/home XDG_RUNTIME_DIR=$D/xdg XDG_DATA_HOME=$D/home/d XDG_CONFIG_HOME=$D/home/c AHL_HOME=$D/w AHL_TREE=$T AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_STARTER_APK=/nonexistent
 unset WAYLAND_DISPLAY DISPLAY PULSE_SERVER
+# the first broker in a new home compiles the system packages in the background (dexopt) and ends 10 s after that: measure
+# a second one, which has nothing but the command to do
+bash $B/apk-starter list > $D/list0.txt 2>&1; t=\$(date +%s)
+while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 90 ]; do sleep 0.2; done
 bash $B/apk-starter list > $D/list.txt 2>&1; t=\$(date +%s)
 while ! flock -n $D/w/broker.lock true && [ \$((\$(date +%s) - t)) -lt 40 ]; do sleep 0.2; done
 echo "ended after \$((\$(date +%s) - t)) s"
 ls $D/w/run/sock | sed 's/^/left /'
 bash $B/apk-starter list > $D/list2.txt 2>&1; echo "again rc \$?"; bash $B/apk-starter stop
 IN
-  timeout 100 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
+  timeout 160 dbus-run-session --config-file=$T/data/bus.conf -- bash $D/inner.sh > $D/out.txt 2>&1
   chk "the broker ends after a command" "grep -qE 'ended after ([89]|1[0-9]) s' $D/out.txt && ! grep -q '^left' $D/out.txt"
   chk "and starts again" "grep -q 'again rc 0' $D/out.txt && cmp -s $D/list.txt $D/list2.txt"
 }

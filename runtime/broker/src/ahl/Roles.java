@@ -15,8 +15,9 @@ import java.nio.file.Paths;
 import java.util.*;
 
 /**
- * RoleManager ("role", RoleService of the permission module). Of the roles SMS, DIALER and HOME have a counterpart here: the default
- * SMS app, if the desktop's modem has messaging; the default dialer, if it makes calls (Telecom's in-call UI); the home screen (the starter app: Home, `am start -c HOME`, Pm.home), whose
+ * RoleManager ("role", RoleService of the permission module). Of the roles SMS, DIALER, HOME and Telecom's have a counterpart here: the default
+ * SMS app, if the desktop's modem has messaging; the default dialer, if it makes calls (Telecom's in-call UI); call screening,
+ * call redirection and system call streaming (Telecom asks for their holders); the home screen (the starter app: Home, `am start -c HOME`, Pm.home), whose
  * default holder the PermissionController grants as RoleService has it do (grantDefaultRoles, maybeGrantDefaultRoles:
  * HomeRoleBehavior's fallback, the home activity of highest priority). Who holds it is the user's choice in the unchanged PermissionController
  * (RequestRoleActivity); its RoleControllerService checks the app, grants permissions and app ops and says so through the
@@ -38,6 +39,9 @@ final class Roles extends android.app.role.IRoleManager.Stub {
         if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_MESSAGING, 0)) names.add(SMS);
         if (Broker.pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY_CALLING, 0)) names.add(android.app.role.RoleManager.ROLE_DIALER);   // DialerRoleBehavior: voice capable
         names.add(HOME);
+        // Telecom's roles: available on every device (roles.xml: no behavior; SYSTEM_CALL_STREAMING is static and system only)
+        names.addAll(List.of(android.app.role.RoleManager.ROLE_CALL_SCREENING, android.app.role.RoleManager.ROLE_CALL_REDIRECTION,
+                "android.app.role.SYSTEM_CALL_STREAMING"));   // RoleManager.ROLE_SYSTEM_CALL_STREAMING (system API)
         try { if (Files.exists(FILE)) for (String l : Files.readAllLines(FILE)) { String[] f = l.split(" "); if (names.contains(f[0])) holders.computeIfAbsent(f[0], x -> new LinkedHashSet<>()).add(f[1]); } }
         catch (IOException e) { D.log("broker: " + FILE + ": " + e); }
     }

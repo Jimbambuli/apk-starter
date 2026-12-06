@@ -35,6 +35,10 @@ if ATSPI:
 # runs on SystemServer's threads: its main looper, UiThread, FgThread, BackgroundThread, and its own)
 if 'autofill' in made:
     SERVICES.add('autofill'); THREADS |= {'system_server', 'android.ui', 'android.fg', 'android.bg', 'AutofillManager'}
+# input_method: every app's InputMethodManager adds itself as a client (addClient) with its first window (AOSP's
+# InputMethodManagerService and the threads it starts: android.imms, android.imms2, android.ime.as)
+if 'input_method' in made:
+    SERVICES.add('input_method'); THREADS |= {'android.imms', 'android.imms2', 'android.ime.as'}
 bad += ['service ' + s for s in sorted(made - SERVICES)]
 libs = {os.path.basename(l.split()[-1]) for l in open('/proc/%d/maps' % vm) if '.so' in l}
 own = {l.split('.so')[0] for l in libs if l.startswith(('libahl', 'libprobe'))}

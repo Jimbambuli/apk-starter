@@ -50,11 +50,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean noAbi;       // has native code, none for this device
         String kept;         // uninstalled, its data kept (DELETE_KEEP_DATA): "VERSION:SIGNER,..."; p is null then
         boolean notLoaded;   // likewise (kept), for this broker: its files are not what was installed
-        String apex;         // an app of an APEX: its APK there (APEX_APPS), not in the registry
+        String apex;         // an app of the system image outside the registry: its APK (APEX_APPS, the phone package)
     }
     /** Apps of APEXes this runtime has (components/aosp.sh): NsdService finds its resources by this path (DeviceConfigUtils). */
     static final String[][] APEX_APPS = {{"com.android.connectivity.resources",
             "/apex/com.android.tethering/priv-app/ServiceConnectivityResources/ServiceConnectivityResources.apk"}};
+    /** The package of the phone process (broker/phone): what TeleService declares of the broker's telephony. */
+    static final String PHONE_PACKAGE = "com.android.phone";
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
     volatile Map<Integer, Pkg> byUid = new HashMap<>();
@@ -181,7 +183,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 k.kept = Signers.kept(k.name); k.notLoaded = true; k.p = null; kept.put(k.name, k);
                 continue;
             }
-            names.put(k.name, k); uids.put(k.uid, k);
+            names.put(k.name, k);
+            // a shared uid stays its first package's (android.uid.system's: the platform's, "android")
+            if (k.uid != android.os.Process.SYSTEM_UID) uids.putIfAbsent(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
                     + k.p.activities.size() + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + (k.priv ? " privileged" : "")
                     + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
@@ -194,6 +198,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             scan(k, false);
             names.put(k.name, k); uids.put(k.uid, k);
         }
+        // the phone process's package (com.android.phone, android.uid.phone): its TelephonyConnectionService is the broker's
+        // (ahl.Pstn, ActiveServices.IN_BROKER), which Telecom binds for the SIM's account; the uid's package stays TelephonyProvider
+        Pkg phone = new Pkg(); phone.name = PHONE_PACKAGE; phone.apex = System.getenv("AHL_B") + "/phone/phone.apk"; phone.priv = true; phone.uid = android.os.Process.PHONE_UID;
+        if (new File(phone.apex).exists()) { scan(phone, false); names.put(phone.name, phone); uids.putIfAbsent(phone.uid, phone); }
         byName = names; byUid = uids;
         regrant();   // permissions apps define: their definers are all known now
         staticOverlays();
@@ -277,10 +285,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** Adds or replaces a package (copy on write of both maps). */
     synchronized void publish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid);
+        Pkg old = n.put(k.name, k); if (old != null) u.remove(old.uid, old);
         overlays(k);
         changed(k.name);
-        u.put(k.uid, k);
+        u.putIfAbsent(k.uid, k);   // a shared uid stays its first package's
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // PermissionManagerServiceImpl.onPackageInstalled: all packages, for its definitions
     }
@@ -297,7 +305,8 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     }
     synchronized void unpublish(Pkg k) {
         Map<String, Pkg> n = new LinkedHashMap<>(byName); Map<Integer, Pkg> u = new HashMap<>(byUid);
-        n.remove(k.name); u.remove(k.uid);
+        n.remove(k.name);
+        if (u.remove(k.uid, k)) for (Pkg o : n.values()) if (o.uid == k.uid) { u.put(o.uid, o); break; }   // another of its shared user
         changed(k.name);
         byName = n; byUid = u;
         if (!k.p.permissions.isEmpty()) regrant();   // its definitions are gone, and the grants of them
@@ -451,17 +460,27 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     @SafeVarargs static Set<String> union(List<String>... groups) {
         Set<String> s = new HashSet<>(); for (List<String> g : groups) s.addAll(g); return s;
     }
+    /** DefaultPermissionGrantPolicy's ALWAYS_LOCATION_PERMISSIONS and NEARBY_DEVICES_PERMISSIONS (without ACCESS_LOCAL_NETWORK,
+     *  which only comes with the flag access_local_network_permission_enabled) */
+    static final List<String> ALWAYS_LOCATION = List.of(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+    static final List<String> NEARBY_DEVICES = List.of(android.Manifest.permission.BLUETOOTH_ADVERTISE, android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.UWB_RANGING, android.Manifest.permission.NEARBY_WIFI_DEVICES,
+            android.Manifest.permission.RANGING);
     static final Map<String, Set<String>> SYSTEM_FIXED = Map.of(
             "contacts-provider", union(CONTACTS, PHONE, CALL_LOG),
-            "calendar-provider", union(CALENDAR));
+            "calendar-provider", union(CALENDAR),
+            "companion-devices", union(ALWAYS_LOCATION, NEARBY_DEVICES));
     static final Map<String, Set<String>> SYSTEM_DEFAULT = Map.of(
             "contacts-provider", union(DEFAULT_GRANTS_STORAGE),
             "calendar-provider", union(CONTACTS, DEFAULT_GRANTS_STORAGE),
             "contacts-app", union(CONTACTS, PHONE),
             "calendar-app", union(CALENDAR, CONTACTS, List.of(android.Manifest.permission.POST_NOTIFICATIONS)));
     /** Which of the default handlers above the package is: getDefaultProviderAuthorityPackage(ContactsContract/CalendarContract
-     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR); else "". */
+     *  .AUTHORITY), getDefaultSystemHandlerActivityPackageForCategory(CATEGORY_APP_CONTACTS/_CALENDAR), the companion device
+     *  dialogs (config_companionDeviceManagerPackage); else "". */
     static String defaultHandler(Pkg k) {
+        if (k.name.equals(android.content.res.Resources.getSystem().getString(com.android.internal.R.string.config_companionDeviceManagerPackage))) return "companion-devices";
         if (hostsAuthority(k, android.provider.ContactsContract.AUTHORITY)) return "contacts-provider";
         if (hostsAuthority(k, android.provider.CalendarContract.AUTHORITY)) return "calendar-provider";
         for (PackageParser.Activity a : k.p.activities)
@@ -546,6 +565,23 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     Pkg forUid(int uid) {
         Integer owner = Am.ISOLATED_OWNER.get(UserHandle.getAppId(uid));
         return byUid.get(owner != null ? owner : UserHandle.getAppId(uid));
+    }
+    /** Whether the package is one of the uid's: its own, or for a shared user any package of the shared user
+     *  (AppOpsService.checkPackage: getPackageUid of the package). */
+    boolean ofUid(int uid, String pkg) {
+        Pkg k = forUid(uid);
+        if (k == null || pkg == null) return false;
+        if (k.name.equals(pkg)) return true;
+        Pkg o = byName.get(pkg);
+        return o != null && o.uid == k.uid && k.p != null && k.p.mSharedUserId != null;
+    }
+    /** The permission state of a package: a package of a shared user has the shared user's (SharedUserSetting), which
+     *  holds what any of its packages was granted. */
+    boolean holds(Pkg k, String perm) {
+        if (k.granted.contains(perm)) return true;
+        if (k.p == null || k.p.mSharedUserId == null) return false;
+        for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.granted.contains(perm)) return true;
+        return false;
     }
 
     /** LineageOS isMicrogSigned: microG Services or Companion, signed with exactly microG's certificate. */
@@ -798,9 +834,22 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return null;
     }
     /** android:enabled with the package's own setting (setComponentEnabledSetting), as PackageUserState.isEnabled. */
-    boolean enabled(PackageParser.Provider x) {
-        int st = enabledStates.getOrDefault(new ComponentName(x.info.packageName, x.className), PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
-        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && x.info.enabled);
+    boolean enabled(PackageParser.Provider x) { return enabled(x.info); }
+    /** PackageUserStateUtils.isEnabled: the app's setting (setApplicationEnabledSetting) first, then the component's, else
+     *  android:enabled of both */
+    boolean enabled(android.content.pm.ComponentInfo c) {
+        switch (appEnabledStates.getOrDefault(c.packageName, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)) {
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED: case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER:
+            case PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED: return false;
+            case PackageManager.COMPONENT_ENABLED_STATE_DEFAULT: if (!c.applicationInfo.enabled) return false; break;
+            default: break;
+        }
+        int st = enabledStates.getOrDefault(new ComponentName(c.packageName, c.name), PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
+        return st == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && c.enabled);
+    }
+    /** PackageStateUtils.isMatch for queries: a disabled component only with MATCH_DISABLED_COMPONENTS */
+    boolean matches(ResolveInfo r, long flags) {
+        return (flags & PackageManager.MATCH_DISABLED_COMPONENTS) != 0 || enabled(r.getComponentInfo());
     }
     /** As ComponentResolver.queryProvider: the provider whose android:authorities list contains the authority. */
     public android.content.pm.ProviderInfo resolveContentProvider(String auth, long flags, int userId) {
@@ -811,10 +860,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 return PackageParser.generateProviderInfo(x, (int) flags, FrameworkPackageUserState.DEFAULT, userId);
         return null;
     }
-    /** As ActivityManagerService.generateApplicationProvidersLocked: the package's providers that run in process proc. */
+    /** As ActivityManagerService.generateApplicationProvidersLocked (queryContentProviders by process name and uid): the
+     *  providers that run in process proc of the package and of the other packages of its shared user. */
     java.util.List<android.content.pm.ProviderInfo> providersFor(Pkg k, String proc) {
         java.util.List<android.content.pm.ProviderInfo> l = new java.util.ArrayList<>();
-        for (PackageParser.Provider x : k.p.providers) {
+        java.util.List<PackageParser.Provider> all = new java.util.ArrayList<>(k.p.providers);
+        if (k.p.mSharedUserId != null) for (Pkg o : byName.values()) if (o != k && o.uid == k.uid && o.p != null) all.addAll(o.p.providers);
+        for (PackageParser.Provider x : all) {
             if (!enabled(x)) continue;   // AMS generateApplicationProvidersLocked: enabled components only
             android.content.pm.ProviderInfo pi = PackageParser.generateProviderInfo(x,
                     (int) updateFlags(PackageManager.GET_SHARED_LIBRARY_FILES | PackageManager.GET_URI_PERMISSION_PATTERNS),
@@ -824,9 +876,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return l;
     }
     public String[] getPackagesForUid(int uid) {
-        if (UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return new String[] {"android"};
+        // the packages of a shared user too (android.uid.system: the platform and Telecom; android.uid.phone; android.uid.shared)
+        int app = UserHandle.getAppId(uid);
+        List<String> l = new ArrayList<>();
+        if (app == android.os.Process.SYSTEM_UID) l.add("android");
         Pkg k = forUid(uid);
-        return k == null ? null : new String[] {k.name};
+        if (k != null) l.add(k.name);
+        if (app < android.os.Process.FIRST_APPLICATION_UID || k != null && k.p != null && k.p.mSharedUserId != null)
+            for (Pkg o : byName.values()) if (o.uid == app && o != k) l.add(o.name);
+        return l.isEmpty() ? null : l.toArray(new String[0]);
     }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
@@ -1008,12 +1066,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
         if (System.getenv("AHL_PULSE") != null) {
             Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
-            Sensors.feature(f, PackageManager.FEATURE_TELECOM);      // CDD 7.4.1.2: microphone and audio output, so VoIP calls through Telecom (ahl.Telecom)
+            Sensors.feature(f, PackageManager.FEATURE_TELECOM);      // CDD 7.4.1.2: microphone and audio output, so VoIP calls through Telecom (TelecomLoader)
         }
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (ahl.Midi)
         Sensors.feature(f, PackageManager.FEATURE_APP_WIDGETS);   // AppWidgetService (ahl.AppWidgets) with the starter app as host
+        Sensors.feature(f, PackageManager.FEATURE_INPUT_METHODS);   // InputMethodManagerService (ahl.InputMethods): installable input methods
         // handheld_core_hardware.xml: autofill and credentials; AOSP's services (Broker: "autofill", "credential"), the providers are apps
         for (String n : new String[] {PackageManager.FEATURE_AUTOFILL, PackageManager.FEATURE_CREDENTIALS}) Sensors.feature(f, n);
+        Sensors.feature(f, PackageManager.FEATURE_COMPANION_DEVICE_SETUP);   // handheld_core_hardware.xml: CompanionDeviceManagerService (Broker)
         // pc_core_hardware.xml: both orientations (a desktop window can be either); no home_screen: there is no Android home screen
         for (String n : new String[] {PackageManager.FEATURE_SCREEN_PORTRAIT, PackageManager.FEATURE_SCREEN_LANDSCAPE}) Sensors.feature(f, n);
         for (String n : new String[] {PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH}) {
@@ -1370,7 +1430,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if ("com.android.shell".equals(pkg) || Instrument.Delegate.forPackage(pkg, perm))   // AccessCheckDelegate.checkPermission
             return shellHolds(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
         Pkg k = byName.get(pkg);
-        return k != null && k.granted.contains(perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+        return k != null && holds(k, perm) ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
     }
 
     /**
@@ -1639,7 +1699,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
             throw new SecurityException("Attempt to change component state; pid=" + android.os.Binder.getCallingPid() + ", uid="
                     + android.os.Binder.getCallingUid() + ", package=" + cn.getPackageName());
-        enabledStates.put(cn, state);
+        Integer old = enabledStates.put(cn, state);
+        if (old != null ? old == state : state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return;
+        // BroadcastHelper.sendPackageChangedBroadcast: ACTION_PACKAGE_CHANGED with the changed component (AppWidgetService,
+        // launchers and the package itself hear of it)
+        Bundle b = new Bundle();
+        b.putStringArray(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST, new String[] { cn.getClassName() });
+        b.putInt(Intent.EXTRA_UID, k.uid);
+        b.putBoolean(Intent.EXTRA_DONT_KILL_APP, (flags & PackageManager.DONT_KILL_APP) != 0);
+        Installs.packageBroadcast(Intent.ACTION_PACKAGE_CHANGED, cn.getPackageName(), b);
     }
 
     public ResolveInfo resolveIntent(Intent intent, String type, long flags, int userId) {
@@ -1774,13 +1842,14 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
             for (C c : kind.apply(k)) {
                 if (cn != null) {
-                    if (c.className.equals(cn.getClassName())) out.add(info.apply(c, null));
+                    if (c.className.equals(cn.getClassName())) { ResolveInfo r = info.apply(c, null); if (matches(r, flags)) out.add(r); }
                     continue;
                 }
                 for (PackageParser.IntentInfo fi : c.intents) {
                     if (fi.match(intent.getAction(), type != null ? type : intent.getType(), intent.getScheme(), intent.getData(),
                             intent.getCategories(), "ahl") < 0) continue;
-                    out.add(info.apply(c, fi));
+                    ResolveInfo r = info.apply(c, fi);
+                    if (matches(r, flags)) out.add(r);
                     break;
                 }
             }
@@ -1798,7 +1867,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             if (cn != null ? !cn.getPackageName().equals(k.name) : intent.getPackage() != null && !intent.getPackage().equals(k.name)) continue;
             for (PackageParser.Activity a : k.p.activities) {
                 if (cn != null) {
-                    if (a.className.equals(cn.getClassName())) out.add(resolveInfo(a, null, flags, userId));
+                    if (a.className.equals(cn.getClassName())) { ResolveInfo r = resolveInfo(a, null, flags, userId); if (matches(r, flags)) out.add(r); }
                     continue;
                 }
                 for (PackageParser.ActivityIntentInfo f : a.intents) {
@@ -1807,7 +1876,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                     if (m < 0) continue;
                     ResolveInfo ri = resolveInfo(a, f, flags, userId);
                     ri.match = m;
-                    out.add(ri);
+                    if (matches(ri, flags)) out.add(ri);
                     break;
                 }
             }

@@ -47,7 +47,7 @@ chk "label from the language split, desktop language de-CH" "grep -q 'SPLIT labe
 chk "shell: dumpsys activity top (the app's own dump, view hierarchy)" "grep -q '^  ACTIVITY io.github.jimbambuli.ahl.split/' $O/top.txt && grep -q 'View Hierarchy:' $O/top.txt"
 chk "shell: cmd window dump-visible-window-views (encoded views of its window)" "unzip -l $O/views.zip | grep -q ' io.github.jimbambuli.ahl.split/' && unzip -p $O/views.zip | grep -qa DecorView"
 chk "... read on their own thread (a WebView throws on another)" "unzip -p $O/views-web.zip | grep -qa webview:contentHeight && ! grep -q 'WebView method was called on thread' $APPSLOG/io.github.jimbambuli.ahl.web.log"
-chk "shell: input tap/keyevent reach the app's window" "grep -q 'INPUT device 0 -> 1(toplevel.*ACTION_DOWN.*x\\[0\\]=10.0, y\\[0\\]=12.0' $O/app-shell.log && grep -q 'INPUT device .*KEYCODE_A' $O/app-shell.log"
+chk "shell: input tap/keyevent reach the app's window" "grep -q 'INPUT device -1 -> 1(toplevel.*ACTION_DOWN.*x\\[0\\]=10.0, y\\[0\\]=12.0' $O/app-shell.log && grep -q 'INPUT device .*KEYCODE_A' $O/app-shell.log"
 chk "uninstalled" "grep -qx Success $O/uninstall.txt && ! grep -q '^io.github.jimbambuli.ahl.split ' $O/list-after.txt"
 chk "entry, icon and data removed" "[ ! -e $E ] && [ ! -e $I ] && [ ! -e $APPS/io.github.jimbambuli.ahl.split ]"
 } > $O/summary.txt

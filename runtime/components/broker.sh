@@ -59,6 +59,7 @@ build() {
   mkdir -p $OUT/test; cc -DAHL_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libahl_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
+  cc -O2 -Wall -o $OUT/boxfilter $R/broker/jni/boxfilter.c   # the seccomp filter of the sandboxes (box.sh)
   # getuid() of isolated processes, of all in a Flatpak; setpriority() of apps (thread priority over the broker)
   cc -O2 -Wall -shared -fPIC -o $OUT/libahluid.so $R/broker/jni/ahluid.c $R/broker/jni/ahlprio.c $R/broker/jni/ahlpath.c -ldl
   cc -O2 -Wall -shared -fPIC -o $OUT/libahlprio.so $R/broker/jni/ahlprio.c $R/broker/jni/prio.c $R/broker/jni/ahlpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (ahlpath.c)
@@ -383,6 +384,10 @@ build() {
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 36 --lib $S/android.jar --output $W/ddex $(find $W/dcls -name '*.class')
   (cd $W/ddex && $JDK/bin/jar -u -M -f $OUT/desktop.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/desktop.apk
+  # system package "phone" (com.android.phone: the SIM's ConnectionService is the broker's ahl.Pstn), platform-signed, no code
+  # (a directory of its own: PackageParser takes a package's directory as the cluster of its APKs)
+  mkdir -p $OUT/phone; $AAPT2 link --manifest $R/broker/phone/AndroidManifest.xml -I $D_aosp/system/framework/framework-res.apk -o $OUT/phone/phone.apk
+  $JDK/bin/java -jar $APKSIGNER sign --v4-signing-enabled false --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $OUT/phone/phone.apk   # no .idsig beside it (PackageParser would check it with fs-verity)
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
   mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/evtest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/casttest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/gmstest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/st3.apk $W/ststarter.apk $W/st_arm.apk $W/st_old.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/pim.apk $W/pim2.apk $W/af.apk $W/a11y.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $W/dev3.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)

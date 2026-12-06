@@ -19,4 +19,7 @@ public interface IUserManager extends IInterface {
         public Stub() {}
         public IBinder asBinder() { return this; }
     }
+    boolean isSameProfileGroup(int userId, int otherUserId) throws android.os.RemoteException;
+    boolean hasBaseUserRestriction(String restrictionKey, int userId) throws android.os.RemoteException;
+    android.content.pm.UserInfo getPrimaryUser() throws android.os.RemoteException;
 }

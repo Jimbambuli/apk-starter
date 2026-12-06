@@ -79,5 +79,6 @@ final class WlFocus {
         if (has) focusedUid = uid;
         else if (focusedUid == uid && n <= 0) focusedUid = -1;
         D.log("broker: wlfocus: uid " + uid + (has ? " got" : " lost") + " the keyboard; focused uid " + focusedUid);
+        Accessibility.focusChanged();
     }
 }

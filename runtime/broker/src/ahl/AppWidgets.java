@@ -11,6 +11,9 @@ import com.android.server.LocalServices;
  */
 final class AppWidgets {
     static IBinder start() {
+        // its pin requests (requestPinAppWidget) go through ShortcutService's ShortcutServiceInternal (ahl.Shortcuts), made
+        // first: on this thread, not inside the start on the services' thread
+        Broker.service("shortcut");
         return SystemServices.start(() -> {
             local();
             return new com.android.server.appwidget.AppWidgetService(SystemServices.onMain(Broker.context));
@@ -60,12 +63,6 @@ final class AppWidgets {
 
     private static void local() {
         if (LocalServices.getService(android.app.AppOpsManagerInternal.class) == null) LocalServices.addService(android.app.AppOpsManagerInternal.class, new AppOps());
-        if (LocalServices.getService(android.app.usage.UsageStatsManagerInternal.class) == null)
-            LocalServices.addService(android.app.usage.UsageStatsManagerInternal.class, new UsageEvents());
-        if (LocalServices.getService(android.content.pm.ShortcutServiceInternal.class) == null)
-            LocalServices.addService(android.content.pm.ShortcutServiceInternal.class, new Pins());
-        if (LocalServices.getService(com.android.server.uri.UriGrantsManagerInternal.class) == null)
-            LocalServices.addService(com.android.server.uri.UriGrantsManagerInternal.class, new Uris());
     }
 
     /** AppOpsService.updateAppWidgetVisibility makes a provider's uid count as visible (foreground ops); every running
@@ -78,19 +75,20 @@ final class AppWidgets {
     static final class UsageEvents extends android.app.usage.UsageStatsManagerInternal {
         @Override public void reportUserInteractionEvent(String pkg, int userId, android.os.PersistableBundle extras) { }
         @Override public android.app.usage.UsageEvents queryEventsForUser(int userId, long begin, long end, int flags) { return null; }
+        @Override public void reportShortcutUsage(String pkg, String shortcutId, int userId) { }
     }
 
-    /** ShortcutService's pin requests, as the shortcut service answers them (Services.Shortcuts: no pinning). */
-    static final class Pins extends android.content.pm.ShortcutServiceInternal {
-        @Override public boolean isRequestPinItemSupported(int user, int type) { return false; }
-        @Override public boolean requestPinAppWidget(String pkg, android.appwidget.AppWidgetProviderInfo info, android.os.Bundle extras,
-                android.content.IntentSender result, int userId) { return false; }
-    }
-
-    /** UriGrantsManagerService.checkUriPermission (Am.Caller.access): the provider's own rules or a grant */
+    /** UriGrantsManagerService.checkUriPermission (Am.Caller.access): the provider's own rules or a grant, for the caller's user only */
     static final class Uris implements com.android.server.uri.UriGrantsManagerInternal {
         @Override public boolean checkUriPermission(com.android.server.uri.GrantUri u, int uid, int mode, boolean fullAccessForContentUri) {
+            // checkHoldingPermissionsInternal: content of another user only across users (one desktop user: never)
+            if (u.sourceUserId != android.os.UserHandle.getUserId(uid)) return false;
             return Am.Caller.access(u.uri, uid, mode);
         }
+        @Override public int checkGrantUriPermission(int callingUid, String targetPkg, android.net.Uri uri, int modeFlags, int userId) {
+            return UriGrants.checkGrant(callingUid, targetPkg, uri, modeFlags);
+        }
+        @Override public IBinder newUriPermissionOwner(String name) { return UriGrants.newOwner(name); }
+        @Override public void revokeUriPermissionFromOwner(IBinder token, android.net.Uri uri, int mode, int userId) { UriGrants.revokeOwner(token, uri, mode); }
     }
 }

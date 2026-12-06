@@ -6,6 +6,7 @@ public abstract class ActivityManagerInternal {
     public abstract int getUidProcessState(int uid);
     public abstract void ensureNotSpecialUser(int userId);
     public abstract int getCurrentUserId();
+    public abstract boolean isSystemReady();
     public abstract void logFgsApiBegin(int apiType, int uid, int pid);
     public abstract void logFgsApiEnd(int apiType, int uid, int pid);
     public abstract boolean hasRunningForegroundService(int uid, int foregroundServiceType);
@@ -13,4 +14,7 @@ public abstract class ActivityManagerInternal {
     public abstract void unregisterProcessObserver(IProcessObserver processObserver);
     public abstract int getTaskIdForActivity(android.os.IBinder token, boolean onlyRoot);
     public abstract void notifyMediaProjectionEvent(int uid, android.os.IBinder projectionToken, int event);
+    public abstract boolean startForegroundServiceDelegate(ForegroundServiceDelegationOptions options, android.content.ServiceConnection connection);
+    public abstract void stopForegroundServiceDelegate(ForegroundServiceDelegationOptions options);
+    public abstract void stopForegroundServiceDelegate(android.content.ServiceConnection connection);
 }
