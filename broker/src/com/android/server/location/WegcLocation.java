@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * AOSP's LocationManagerService (services.jar: permissions, coarse locations, intervals, last location, the location
  * setting ...) with the desktop's position as its source: what the SystemInjector asks system_server's services for comes
  * from the broker's, and the network and the fused provider are an app's (microG, appProvider) or else the desktop's
- * (probe.DesktopLocation). There is no GNSS
+ * (ahl.DesktopLocation). There is no GNSS
  * hardware, so there is no "gps" provider (onSystemThirdPartyAppsCanStart without GnssNative). In this package for the
  * service's package-private constructor and provider list.
  */

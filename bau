@@ -86,7 +86,7 @@ if [ $ARCH = x86_64 ]; then
   cp $R/run.sh $TREE/; cp $R/data/{graphics_classes.txt,bus.conf,drive.py,ndk-exceptions.txt,ndk-arm64-exceptions.txt,jni-exceptions.txt,service-exceptions.txt} $TREE/data/
 fi
 for c in $COMPONENTS; do echo "$c ${KEY[$c]}"; done > $TREE/components.txt
-# what the tree is built from, as system properties every process gets (apk-starter: WEGC_BUILD_PROPS; probe.D): the
+# what the tree is built from, as system properties every process gets (apk-starter: WEGC_BUILD_PROPS; ahl.D): the
 # runtime's commit (WEGC_RUNTIME_COMMIT, else git), the revision of AOSP's art (the repo manifest in the aosp key), Digitalis
 # (its BUILD-INFO)
 if [ $ARCH = x86_64 ]; then

@@ -1,5 +1,5 @@
 /*
- * probe.AlsaMidi's natives (broker): the desktop's MIDI ports through the ALSA sequencer (hardware ports of the sound cards and
+ * ahl.AlsaMidi's natives (broker): the desktop's MIDI ports through the ALSA sequencer (hardware ports of the sound cards and
  * the ports of programs), as UsbAlsaMidiDevice brings USB MIDI into MidiService on Android. One sequencer client "APK Starter"
  * with one port: what a device sends comes to it while an app has the device's output port open (a subscription), what an app
  * sends goes to the device's port directly. Bytes <-> sequencer events: ALSA's MIDI event coder. Ports are only listed until an
@@ -112,7 +112,7 @@ static const JNINativeMethod methods[] = {
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r; JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
-    jclass c = (*e)->FindClass(e, "probe/AlsaMidi");
+    jclass c = (*e)->FindClass(e, "ahl/AlsaMidi");
     if (!c || (*e)->RegisterNatives(e, c, methods, sizeof methods / sizeof *methods) != 0) return -1;
     return JNI_VERSION_1_6;
 }

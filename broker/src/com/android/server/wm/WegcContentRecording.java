@@ -5,7 +5,7 @@ import android.view.ContentRecordingSession;
 /**
  * What MediaProjectionManagerService asks of WindowManagerService: ContentRecordingController takes the session of a
  * projection's virtual display and mirrors its content there. Here the content is the desktop's ScreenCast stream that
- * the app process draws into the display (Host, probe.ScreenCapture); false as WM's when nobody can record it.
+ * the app process draws into the display (Host, ahl.ScreenCapture); false as WM's when nobody can record it.
  */
 public final class WegcContentRecording extends WindowManagerInternal {
     public interface Host { boolean record(ContentRecordingSession session); }

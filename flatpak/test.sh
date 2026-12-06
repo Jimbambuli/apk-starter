@@ -58,4 +58,4 @@ for c in "$@"; do case $c in
   starter) WEGC_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
 esac
-  l=$(pgrep -c -u $(id -u) -f "probe.D (zygote|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done
+  l=$(pgrep -c -u $(id -u) -f "ahl.D (zygote|broker)"); [ "$l" = 0 ] || echo "$c: $l VM processes left"; done

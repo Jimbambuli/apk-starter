@@ -94,7 +94,7 @@ static void publish_properties(void)
 	fclose(f);
 	fprintf(stderr, "wvndk: %d system properties published for bionic code\n", n);
 }
-/* loaded by probe.D (System.loadLibrary) before the app starts */
+/* loaded by ahl.D (System.loadLibrary) before the app starts */
 JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r)
 {
 	(void)v; (void)r;

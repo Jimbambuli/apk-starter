@@ -1,7 +1,7 @@
 /*
  * Natives of the unchanged android.hardware.Camera, CamcorderProfile and CameraProfile (in libwegc_app: app processes have them from the start, nothing else
- * is loaded for them): the camera's go to probe.Camera1.call(camera, name, int a, int b, Object o, Object p), the profiles'
- * to probe.Profiles.call(name, camera, quality).
+ * is loaded for them): the camera's go to ahl.Camera1.call(camera, name, int a, int b, Object o, Object p), the profiles'
+ * to ahl.Profiles.call(name, camera, quality).
  */
 #include <jni.h>
 #include <stddef.h>
@@ -70,11 +70,11 @@ static const JNINativeMethod image_profiles[] = {
     {"native_init", "()V", (void *)p_init}, {"native_get_num_image_encoding_quality_levels", "(I)I", (void *)p_levels},
     {"native_get_image_encoding_quality_level", "(II)I", (void *)p_level},
 };
-JNIEXPORT void JNICALL Java_probe_Camera1_install(JNIEnv *e, jclass k) {
+JNIEXPORT void JNICALL Java_ahl_Camera1_install(JNIEnv *e, jclass k) {
     c1 = (*e)->NewGlobalRef(e, k);
     c1_call = (*e)->GetStaticMethodID(e, k, "call", "(Ljava/lang/Object;Ljava/lang/String;IILjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
     if (c1_call) (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/hardware/Camera"), methods, sizeof methods / sizeof *methods);
-    pr = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/Profiles"));
+    pr = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/Profiles"));
     pr_call = (*e)->GetStaticMethodID(e, pr, "call", "(Ljava/lang/String;II)Ljava/lang/Object;");
     (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/media/CamcorderProfile"), profiles, sizeof profiles / sizeof *profiles);
     (*e)->RegisterNatives(e, (*e)->FindClass(e, "android/media/CameraProfile"), image_profiles, sizeof image_profiles / sizeof *image_profiles);

@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-starter.sh TREE OUTDIR APK : in a private headless KWin session the Flatpak's command line (apk-starter) starts
-#   the broker and the starter app; the starter installs APK picked in DocumentsUI (LANG de_CH, as runtime S1's probe);
+#   the broker and the starter app; the starter installs APK picked in DocumentsUI (LANG de_CH, as runtime S1's check);
 #   a second instance of the command line starts the installed app through the running broker. OUTDIR/summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); APK=$(readlink -f $3); F=$(cd $(dirname $0) && pwd -P)
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- MediaProfiles of MediaRecorder: what the codec layer encodes (a missing encoder fails in prepare). The cameras' qualities are
-     those of the cameras that are there (probe.Profiles); the one here is the one MediaProfiles wants to have. -->
+     those of the cameras that are there (ahl.Profiles); the one here is the one MediaProfiles wants to have. -->
 <!DOCTYPE MediaSettings [
 <!ELEMENT MediaSettings (CamcorderProfiles, EncoderOutputFileFormat+, VideoEncoderCap+, AudioEncoderCap+, VideoDecoderCap, AudioDecoderCap)>
 <!ELEMENT CamcorderProfiles (EncoderProfile+, ImageEncoding+, ImageDecoding, Camera)>

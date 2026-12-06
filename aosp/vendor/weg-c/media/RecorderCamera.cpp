@@ -1,4 +1,4 @@
-// android.hardware.Camera for MediaRecorder.setCamera: the process's Camera (probe.Camera1) as AOSP's CameraSource takes it
+// android.hardware.Camera for MediaRecorder.setCamera: the process's Camera (ahl.Camera1) as AOSP's CameraSource takes it
 #define LOG_TAG "wegc-media"
 #include <android/hardware/ICamera.h>
 #include <android_runtime/android_view_Surface.h>
@@ -17,7 +17,7 @@ static jclass gCamera1;
 static jmethodID gCall;
 
 void wegcRecorderCamera(JNIEnv* env) {   // from JNI_OnLoad: the class loader of the library
-    jclass c = env->FindClass("probe/Camera1");
+    jclass c = env->FindClass("ahl/Camera1");
     gCamera1 = static_cast<jclass>(env->NewGlobalRef(c));
     gCall = env->GetStaticMethodID(c, "call", "(Ljava/lang/Object;Ljava/lang/String;IILjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
 }
@@ -142,7 +142,7 @@ private:
 }  // namespace android
 
 android::sp<android::Camera> get_native_camera(JNIEnv* env, jobject camera, JNICameraContext**) {
-    jmethodID of = env->GetStaticMethodID(android::gCamera1, "of", "(Ljava/lang/Object;)Lprobe/Camera1;");
+    jmethodID of = env->GetStaticMethodID(android::gCamera1, "of", "(Ljava/lang/Object;)Lahl/Camera1;");
     jobject c = env->CallStaticObjectMethod(android::gCamera1, of, camera);
     if (c == nullptr) {
         if (!env->ExceptionCheck()) jniThrowRuntimeException(env, "Camera is being used after Camera.release() was called");

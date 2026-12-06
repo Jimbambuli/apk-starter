@@ -53,7 +53,7 @@ t registry ls /data/app
 t run ls /run/user
 t bus ls /run/dbus
 for d in / /tmp /dev /dev/shm /run /run/wegc /usr /system /apex /apex/com.android.art /run/wegc/boot /run/wegc/boot/x86_64 /proc/self/cwd /var /var/tmp /home; do t "write $d" bash -c "echo > $d/wegc-x"; done
-t "another process" bash -c 'for p in /proc/[0-9]*; do grep -qa 'probe[.]D' $p/cmdline && exit 0; done; exit 1'
+t "another process" bash -c 'for p in /proc/[0-9]*; do grep -qa 'ahl[.]D' $p/cmdline && exit 0; done; exit 1'
 t "a broker descriptor" bash -c 'for f in /proc/$$/fd/*; do readlink $f; done | grep -E "\.sock|socket:|packages.conf"'
 printf 'FDS '; ls /proc/$$/fd | sort -n | while read n; do [ $n -gt 2 ] && [ $n != 255 ] && l=$(readlink /proc/$$/fd/$n) && echo -n "$n:$(sed -n 's/^flags:.*\(.\)$/\1/p' /proc/$$/fdinfo/$n):${l##*/} "; done; echo
 echo "NNP $(grep -E '^(NoNewPrivs|CapEff|Uid)' /proc/self/status | tr '\t\n' '  ') idle $(chrt -p $$ 2>/dev/null | grep -o SCHED_IDLE)"

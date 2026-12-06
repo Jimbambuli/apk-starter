@@ -1,7 +1,7 @@
-// probe.Input (broker): the native half of InputManagerService. AOSP's EventHub + InputReader read /dev/input (the broker
+// ahl.Input (broker): the native half of InputManagerService. AOSP's EventHub + InputReader read /dev/input (the broker
 // is the only process with device access, as system_server); this file is the reader's policy and its listener, the
 // roles NativeInputManager (com_android_server_input_InputManagerService.cpp) and InputDispatcher::notify* play on a
-// device. InputDevice objects are made as android_view_InputDevice_create does; events go to probe.Input, which hands
+// device. InputDevice objects are made as android_view_InputDevice_create does; events go to ahl.Input, which hands
 // them to the focused app (InputDispatcher's job).
 #include <EventHub.h>
 #include <InputReader.h>
@@ -29,7 +29,7 @@ JNIEnv* env() {
 }
 
 void check(JNIEnv* e) {
-    if (e->ExceptionCheck()) { LOG(ERROR) << "probe.Input callback threw"; e->ExceptionDescribe(); e->ExceptionClear(); }
+    if (e->ExceptionCheck()) { LOG(ERROR) << "ahl.Input callback threw"; e->ExceptionDescribe(); e->ExceptionClear(); }
 }
 
 // android_view_InputDevice_create; the KeyCharacterMap as its parcel form (KeyCharacterMap.CREATOR, nativeReadFromParcel)
@@ -247,7 +247,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     gVm = vm;
     JNIEnv* e = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    gInput = static_cast<jclass>(e->NewGlobalRef(e->FindClass("probe/Input")));
+    gInput = static_cast<jclass>(e->NewGlobalRef(e->FindClass("ahl/Input")));
     gInputDevice = static_cast<jclass>(e->NewGlobalRef(e->FindClass("android/view/InputDevice")));
     if (!gInput || !gInputDevice) return JNI_ERR;
     gDevices = e->GetStaticMethodID(gInput, "devicesChanged", "([Landroid/view/InputDevice;)V");

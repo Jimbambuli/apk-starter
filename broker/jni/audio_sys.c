@@ -363,7 +363,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/AudioSystem", system_methods, sizeof system_methods / sizeof *system_methods);
     reg(e, "android/media/audiopolicy/AudioProductStrategy", strategy_methods, sizeof strategy_methods / sizeof *strategy_methods);
     reg(e, "android/media/audiopolicy/AudioVolumeGroup", volume_group_methods, 1);
-    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
+    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/D"));
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
     reg(e, "android/media/AudioPortEventHandler", port_handler_methods, 2);

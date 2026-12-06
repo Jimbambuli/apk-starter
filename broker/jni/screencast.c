@@ -1,6 +1,6 @@
 /*
  * The screen cast of an app process (in libwegc_camera.so): a MediaProjection's virtual display shows the desktop's
- * ScreenCast stream (probe.ScreenCast). The PipeWire connection is the one the portal opened for that stream
+ * ScreenCast stream (ahl.ScreenCast). The PipeWire connection is the one the portal opened for that stream
  * (OpenPipeWireRemote, through the broker); frames go into the display's Surface as ContentRecorder places the recorded
  * content: scaled to fit, centered, black around. Buffers this process can map (memfd); RGBA, RGBX, BGRA and
  * IMPLEMENTATION_DEFINED consumers (ImageReader, encoder input, SurfaceTexture).
@@ -158,9 +158,9 @@ static void csClose(JNIEnv *e, jclass k, jlong h) {
 static const JNINativeMethod cast_methods[] = {
     {"nOpen", "(II)J", (void *)csOpen}, {"nTarget", "(JLandroid/view/Surface;II)V", (void *)csTarget}, {"nClose", "(J)V", (void *)csClose},
 };
-/* from JNI_OnLoad (camera_jni.c); a process without probe.ScreenCast (the broker) has none */
+/* from JNI_OnLoad (camera_jni.c); a process without ahl.ScreenCast (the broker) has none */
 void screencast_register(JNIEnv *e) {
-    jclass k = (*e)->FindClass(e, "probe/ScreenCast");
+    jclass k = (*e)->FindClass(e, "ahl/ScreenCast");
     if (!k) { (*e)->ExceptionClear(e); return; }
     if ((*e)->RegisterNatives(e, k, cast_methods, sizeof cast_methods / sizeof cast_methods[0])) (*e)->ExceptionClear(e);
 }

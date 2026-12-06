@@ -104,7 +104,7 @@ case $role in
       if [ $app = $v/app ]; then fs+=(--sandbox-expose-path-ro=$v); else fs+=(--sandbox-expose-path-ro=$app --sandbox-expose-path-ro=$lib); fi
       ln -sfn $R/ro/resource-cache $d/root/resource-cache   # idmaps of the static resource overlays
       [ -n "$gpu" ] && fs+=(--sandbox-flag=share-gpu)
-      # the broker's proxies (probe.WlFocus), not the compositor's socket; in its data directory (exposed above)
+      # the broker's proxies (ahl.WlFocus), not the compositor's socket; in its data directory (exposed above)
       [ ${#gui[@]} -gt 0 ] && [ "${WAYLAND_DISPLAY#$d/}" = "$WAYLAND_DISPLAY" ] && fs+=(--sandbox-expose-path=$WAYLAND_DISPLAY)
       [ -n "$WEGC_OUT" ] && fs+=(--sandbox-expose-path=$WEGC_OUT)
       [ -n "$WEGC_APP_PULSE" ] && fs+=(--sandbox-expose-path=$WEGC_APP_PULSE); unset WEGC_PULSE   # not share-sound: the server's own socket knows no permissions
@@ -118,7 +118,7 @@ case $role in
     # them as there (StorageManager.getUuidForPath: under /data, else no volume). After store_map, which set WEGC_PATHS anew
     export WEGC_PATHS="$WEGC_PATHS:/data=$d/root:/data/user/0/$pkg=$d/ce:/data/user_de/0/$pkg=$d/de"
     storage_in ${WEGC_STORAGE:-own}; unset PIPEWIRE_REMOTE; cd /   # the working directory / as on Android
-    # sound: the app's own socket (probe.Pulse; OpenSL ES and SDL of apps: no PipeWire socket here)
+    # sound: the app's own socket (ahl.Pulse; OpenSL ES and SDL of apps: no PipeWire socket here)
     [ -n "$WEGC_APP_PULSE" ] && export PULSE_SERVER=unix:$WEGC_APP_PULSE/native SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio
     # without a desktop too, apps get the native bridge here (the tree is complete): libwvndk on the library path
     [ -z "$GLD" ] && [ -n "$WEGC_BIO" ] && GLD=$WEGC_N/lib:

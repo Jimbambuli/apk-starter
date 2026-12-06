@@ -1,8 +1,8 @@
-// Probe a3 thin loader (from a2) (like frameworks/layoutlib's layoutlib_jni): starts AndroidRuntime from the host
+// Thin loader (like frameworks/layoutlib's layoutlib_jni): starts AndroidRuntime from the host
 // libandroid_runtime and lets Java set system properties before AndroidRuntime::onStarted (cpu abilist, ...).
 cc_library_host_shared {
-    name: "libprobe_a3_rt",
-    srcs: ["ProbeLoader.cpp"],
+    name: "libahl_a3_rt",
+    srcs: ["AhlLoader.cpp"],
     cflags: ["-Wno-unused-parameter"],
     header_libs: ["libbase_headers"],
     shared_libs: ["libandroid_runtime"],

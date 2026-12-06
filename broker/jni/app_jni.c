@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 // Natives the unchanged ActivityThread/LoadedApk path calls in an app process that the host libandroid_runtime does
 // not register (the class loader namespace code is device-only). Found by JNI name
-// (System.loadLibrary from probe.D, same class loader as framework.jar). Linux behaviour, no cgroups/SELinux.
+// (System.loadLibrary from ahl.D, same class loader as framework.jar). Linux behaviour, no cgroups/SELinux.
 #include <jni.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,7 +42,7 @@ static void log_to_own_stderr(void) {
     setvbuf(log_stream, NULL, _IOLBF, 0);
     set(wegc_logger);
 }
-// probe.Zygote: a forked child logs to the file the broker sent (stdio too, zygote.c)
+// ahl.Zygote: a forked child logs to the file the broker sent (stdio too, zygote.c)
 int32_t wegc_log_fd(void) { return log_stream != NULL ? fileno(log_stream) : -1; }
 void wegc_log_redirect(int32_t fd) { if (log_stream != NULL) { fflush(log_stream); dup2(fd, fileno(log_stream)); } }
 

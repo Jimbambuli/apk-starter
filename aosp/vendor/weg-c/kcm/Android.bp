@@ -1,4 +1,4 @@
-// probe.A3.nKcmParcel for app processes started by the broker (libprobe_d_rt has no static libbinder: its RPC binder
+// ahl.A3.nKcmParcel for app processes started by the broker (libahl_d_rt has no static libbinder: its RPC binder
 // is the one of libandroid_runtime). Only Parcel serialisation of a KeyCharacterMap into a byte array happens here.
 cc_library_host_shared {
     name: "libwegc_kcm",

@@ -1,4 +1,4 @@
-// Natives of probe.Gpu: the window layer (probe.WindowLayer) gives a SurfaceControl the wl_surface of its window. And the
+// Natives of ahl.Gpu: the window layer (ahl.WindowLayer) gives a SurfaceControl the wl_surface of its window. And the
 // Surfaces of libgui for EGL (libwegc_gl), Vulkan, media and camera, which have their C types only.
 #include <binder/Parcel.h>
 #include <gui/Surface.h>
@@ -135,6 +135,6 @@ extern "C" __attribute__((visibility("default"))) jint wegc_window_register(JNIE
     const JNINativeMethod m[] = {{"nBind", "(JII)Z", (void*)nBind}, {"nScale", "(II)V", (void*)nScale},
                                  {"nUnbind", "(I)V", (void*)nUnbind}, {"nShown", "(I)J", (void*)nShown},
                                  {"nVirtual", "(JLandroid/view/Surface;II)Z", (void*)nVirtual}};
-    jclass c = env->FindClass("probe/Gpu");
+    jclass c = env->FindClass("ahl/Gpu");
     return c ? env->RegisterNatives(c, m, 5) : JNI_ERR;
 }

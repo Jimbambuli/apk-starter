@@ -11,7 +11,7 @@
 #   /sys is the real one). No port of the machine is forwarded into the namespace or out of it; pasta ends when killed
 #   (--no-netns-quit: it cannot watch the namespace from outside).
 # - persistent TAP devices testtap0-3 made beforehand for the broker's uid, which it attaches to without capabilities
-#   (probe.TestNetworks: TestNetworkManager).
+#   (ahl.TestNetworks: TestNetworkManager).
 # usage: WEGC_CTS=DIR cts.sh TREE OUTDIR    env ONLY="APK ...", CTSLIST, LIMIT (s for a class)
 T=$(readlink -f $1); mkdir -p $2; O=$(readlink -f $2); export CTSD=$(cd "$(dirname "$0")" && pwd -P)
 # the starter app is the home screen (HOME role; tests go home with `am start -c HOME`): in a tree without it (no Flatpak) its stand-in

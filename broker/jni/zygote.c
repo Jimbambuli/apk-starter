@@ -1,4 +1,4 @@
-// probe.Zygote natives (part of libwegc_app): the zygote of one app and the broker's side of its control socket.
+// ahl.Zygote natives (part of libwegc_app): the zygote of one app and the broker's side of its control socket.
 //
 // Each app has its own zygote (box.sh zygote: the app's sandbox, ART and the framework started and initialised once; natively
 // bwrap, in a Flatpak a portal sub-sandbox), from which every process of that app is forked, as Android's app zygote /
@@ -83,7 +83,7 @@ static void close_fds(JNIEnv* env, jintArray fds) {
 
 // ---- zygote: control socket (SOCK_SEQPACKET: one command per message, file descriptors as SCM_RIGHTS) ----
 
-JNIEXPORT jint JNICALL Java_probe_Zygote_nListen(JNIEnv* env, jclass c, jstring path) {
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nListen(JNIEnv* env, jclass c, jstring path) {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
     const char* p = (*env)->GetStringUTFChars(env, path, NULL);
     snprintf(a.sun_path, sizeof a.sun_path, "%s", p);
@@ -94,14 +94,14 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nListen(JNIEnv* env, jclass c, jstring 
     return fd;
 }
 
-JNIEXPORT jint JNICALL Java_probe_Zygote_nAccept(JNIEnv* env, jclass c, jint fd) {
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nAccept(JNIEnv* env, jclass c, jint fd) {
     int32_t r;
     while ((r = accept4(fd, NULL, NULL, SOCK_CLOEXEC)) < 0 && errno == EINTR) {}
     return r;
 }
 
 // one message; sendFd (and sendFd2) >= 0 go along as SCM_RIGHTS. false if the peer is gone
-JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint fd, jstring msg, jint sendFd, jint sendFd2) {
+JNIEXPORT jboolean JNICALL Java_ahl_Zygote_nSend(JNIEnv* env, jclass c, jint fd, jstring msg, jint sendFd, jint sendFd2) {
     const char* m = (*env)->GetStringUTFChars(env, msg, NULL);
     struct iovec io = {(void*)m, strlen(m)};
     int32_t sf[2] = {sendFd, sendFd2};
@@ -122,7 +122,7 @@ JNIEXPORT jboolean JNICALL Java_probe_Zygote_nSend(JNIEnv* env, jclass c, jint f
 }
 
 // one message, or null at the end of the connection; the file descriptors that came along in fdOut (else -1)
-JNIEXPORT jstring JNICALL Java_probe_Zygote_nRecv(JNIEnv* env, jclass c, jint fd, jintArray fdOut) {
+JNIEXPORT jstring JNICALL Java_ahl_Zygote_nRecv(JNIEnv* env, jclass c, jint fd, jintArray fdOut) {
     char buf[4096];
     char cbuf[CMSG_SPACE(sizeof(int32_t) * 4)];
     struct iovec io = {buf, sizeof buf - 1};
@@ -144,22 +144,22 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nRecv(JNIEnv* env, jclass c, jint fd
 }
 
 // the zygote's stdin (the broker's pipe) is /dev/null: children must not inherit it
-JNIEXPORT void JNICALL Java_probe_Zygote_nNullStdin(JNIEnv* env, jclass c) {
+JNIEXPORT void JNICALL Java_ahl_Zygote_nNullStdin(JNIEnv* env, jclass c) {
     int32_t fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) { dup2(fd, 0); close(fd); }
 }
 
-JNIEXPORT void JNICALL Java_probe_Zygote_nClose(JNIEnv* env, jclass c, jint fd) { if (fd >= 0) close(fd); }
+JNIEXPORT void JNICALL Java_ahl_Zygote_nClose(JNIEnv* env, jclass c, jint fd) { if (fd >= 0) close(fd); }
 
 // 1: fd readable (or hung up), 0: timeout
-JNIEXPORT jint JNICALL Java_probe_Zygote_nPoll(JNIEnv* env, jclass c, jint fd, jint ms) {
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nPoll(JNIEnv* env, jclass c, jint fd, jint ms) {
     struct pollfd p = {fd, POLLIN, 0};
     int32_t r = poll(&p, 1, ms);
     return r > 0 ? 1 : 0;
 }
 
 // an ended child: (pid << 32) | exit code (128 + signal when killed); -1: none
-JNIEXPORT jlong JNICALL Java_probe_Zygote_nReap(JNIEnv* env, jclass c) {
+JNIEXPORT jlong JNICALL Java_ahl_Zygote_nReap(JNIEnv* env, jclass c) {
     int32_t st;
     pid_t p = waitpid(-1, &st, WNOHANG);
     if (p <= 0) return -1;
@@ -167,7 +167,7 @@ JNIEXPORT jlong JNICALL Java_probe_Zygote_nReap(JNIEnv* env, jclass c) {
     return ((jlong)p << 32) | (uint32_t)code;
 }
 
-JNIEXPORT void JNICALL Java_probe_Zygote_nKill(JNIEnv* env, jclass c, jint pid) { if (pid > 0) kill(pid, SIGKILL); }
+JNIEXPORT void JNICALL Java_ahl_Zygote_nKill(JNIEnv* env, jclass c, jint pid) { if (pid > 0) kill(pid, SIGKILL); }
 
 static int32_t task_count(void) {
     DIR* d = opendir("/proc/self/task");
@@ -182,7 +182,7 @@ static int32_t task_count(void) {
 // Before a fork, as AOSP's FileDescriptorTable / fds_allowlist: every open file descriptor of the zygote must be one a
 // child may inherit (stdio, files of the read-only system and runtime, /dev/null and friends) or one it closes (the
 // control socket: allowed). Returns null if all are fine, else a description of the first that is not.
-JNIEXPORT jstring JNICALL Java_probe_Zygote_nCheckFds(JNIEnv* env, jclass c, jintArray allowed) {
+JNIEXPORT jstring JNICALL Java_ahl_Zygote_nCheckFds(JNIEnv* env, jclass c, jintArray allowed) {
     jint n = (*env)->GetArrayLength(env, allowed);
     jint* al = (*env)->GetIntArrayElements(env, allowed, NULL);
     const char* ro[] = {"/system/", "/usr/", "/etc/", "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", getenv("WEGC_A"),
@@ -225,7 +225,7 @@ JNIEXPORT jstring JNICALL Java_probe_Zygote_nCheckFds(JNIEnv* env, jclass c, jin
 
 // In a new child: stdout/stderr (and liblog's copy of stderr) onto the log the broker sent; the native bridge
 // prepared for the app's code (as SpecializeCommon: PreInitializeNativeBridge before ZygoteHooks.postForkChild).
-JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logFd, jstring wayland) {
+JNIEXPORT void JNICALL Java_ahl_Zygote_nChild(JNIEnv* env, jclass c, jint logFd, jstring wayland) {
     if (logFd >= 0) { dup2(logFd, 1); dup2(logFd, 2); wegc_log_redirect(logFd); close(logFd); }
     if (wayland != NULL) {
         const char* w = (*env)->GetStringUTFChars(env, wayland, NULL);
@@ -244,26 +244,26 @@ JNIEXPORT void JNICALL Java_probe_Zygote_nChild(JNIEnv* env, jclass c, jint logF
     if (pre == NULL || !pre(".", "arm64")) fprintf(stderr, "zygote child: native bridge not pre-initialised\n");
 }
 
-JNIEXPORT jint JNICALL Java_probe_Zygote_nOpenPath(JNIEnv* env, jclass c, jstring path) {
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nOpenPath(JNIEnv* env, jclass c, jstring path) {
     const char* p = (*env)->GetStringUTFChars(env, path, NULL);
     int32_t fd = open(p, O_PATH | O_CLOEXEC);
     (*env)->ReleaseStringUTFChars(env, path, p);
     return fd;
 }
 
-JNIEXPORT void JNICALL Java_probe_Zygote_nWrite(JNIEnv* env, jclass c, jint fd) { if (write(fd, "g", 1) != 1) perror("zygote: go"); }
-JNIEXPORT jint JNICALL Java_probe_Zygote_nPipe(JNIEnv* env, jclass c, jintArray out) {
+JNIEXPORT void JNICALL Java_ahl_Zygote_nWrite(JNIEnv* env, jclass c, jint fd) { if (write(fd, "g", 1) != 1) perror("zygote: go"); }
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nPipe(JNIEnv* env, jclass c, jintArray out) {
     int32_t p[2];
     if (pipe2(p, O_CLOEXEC) != 0) return -1;
     (*env)->SetIntArrayRegion(env, out, 0, 2, p);
     return 0;
 }
 
-JNIEXPORT void JNICALL Java_probe_Zygote_nNotDumpable(JNIEnv* env, jclass c) { if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable"); }
+JNIEXPORT void JNICALL Java_ahl_Zygote_nNotDumpable(JNIEnv* env, jclass c) { if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) die("dumpable"); }
 
 // The fork: 0 in the child once the broker knows its pid (the zygote writes into the pipe wait/waitW), the pid in the
 // zygote, -1 on failure. sockFd >= 0: an isolated process of uid isoUid with the code of codePkg. debug: dumpable.
-JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait, jint waitW, jint isoUid, jint sockFd, jstring codePkg, jboolean debug, jintArray closeFds) {
+JNIEXPORT jint JNICALL Java_ahl_Zygote_nFork(JNIEnv* env, jclass c, jint wait, jint waitW, jint isoUid, jint sockFd, jstring codePkg, jboolean debug, jintArray closeFds) {
     pid_t p = fork();
     if (p != 0) { if (p < 0) perror("zygote: fork"); return p < 0 ? -1 : p; }
     close(waitW);
@@ -294,23 +294,23 @@ JNIEXPORT jint JNICALL Java_probe_Zygote_nFork(JNIEnv* env, jclass c, jint wait,
 }
 
 // an isolated process once it is connected to the broker, before any foreign code: without seccomp it does not run
-JNIEXPORT void JNICALL Java_probe_Zygote_nSeal(JNIEnv* env, jclass c) {
+JNIEXPORT void JNICALL Java_ahl_Zygote_nSeal(JNIEnv* env, jclass c) {
     if (seal_seccomp() != 0) die("seccomp");
     if (seal_landlock_abi() < 1) fprintf(stderr, "zygote: isolated process without Landlock (not in this kernel): it can read what its app can\n");
 }
 
-// ---- the broker's timers and end (probe.Clock, probe.Life) ----
+// ---- the broker's timers and end (ahl.Clock, ahl.Life) ----
 
-JNIEXPORT jint JNICALL Java_probe_Clock_nTimer(JNIEnv* env, jclass c, jboolean rtc) {
+JNIEXPORT jint JNICALL Java_ahl_Clock_nTimer(JNIEnv* env, jclass c, jboolean rtc) {
     return timerfd_create(rtc ? CLOCK_REALTIME : CLOCK_BOOTTIME, TFD_CLOEXEC | TFD_NONBLOCK);
 }
 
-JNIEXPORT void JNICALL Java_probe_Clock_nArm(JNIEnv* env, jclass c, jint fd, jboolean rtc, jlong ms) {
+JNIEXPORT void JNICALL Java_ahl_Clock_nArm(JNIEnv* env, jclass c, jint fd, jboolean rtc, jlong ms) {
     struct itimerspec t = {.it_value = {.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000}};
     if (timerfd_settime(fd, TFD_TIMER_ABSTIME | (rtc ? TFD_TIMER_CANCEL_ON_SET : 0), &t, NULL) != 0) perror("clock: timerfd_settime");
 }
 
-JNIEXPORT jint JNICALL Java_probe_Life_nLock(JNIEnv* env, jclass c, jstring path) {
+JNIEXPORT jint JNICALL Java_ahl_Life_nLock(JNIEnv* env, jclass c, jstring path) {
     const char* p = (*env)->GetStringUTFChars(env, path, NULL);
     int32_t fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     (*env)->ReleaseStringUTFChars(env, path, p);
@@ -318,12 +318,12 @@ JNIEXPORT jint JNICALL Java_probe_Life_nLock(JNIEnv* env, jclass c, jstring path
     return fd;
 }
 
-// ---- test networks (probe.TestNetworks): a persistent TUN/TAP device the CTS setup made beforehand, owned by the broker's
+// ---- test networks (ahl.TestNetworks): a persistent TUN/TAP device the CTS setup made beforehand, owned by the broker's
 // uid; attaching to it (TUNSETIFF with its name) needs no CAP_NET_ADMIN, creating one would. -errno on failure.
 #include <linux/if.h>
 #include <linux/if_tun.h>
 #include <sys/ioctl.h>
-JNIEXPORT jint JNICALL Java_probe_TestNetworks_nAttach(JNIEnv* env, jclass c, jstring name, jboolean tun) {
+JNIEXPORT jint JNICALL Java_ahl_TestNetworks_nAttach(JNIEnv* env, jclass c, jstring name, jboolean tun) {
     struct ifreq r;
     memset(&r, 0, sizeof r);
     const char* n = (*env)->GetStringUTFChars(env, name, NULL);

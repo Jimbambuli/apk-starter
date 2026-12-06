@@ -1,4 +1,4 @@
-# Smoke test "sign" (sourced by pkg.sh, and by flatpak/sign.sh): whose APKs are verified when (probe.Signers). Results in $O/summary.txt.
+# Smoke test "sign" (sourced by pkg.sh, and by flatpak/sign.sh): whose APKs are verified when (ahl.Signers). Results in $O/summary.txt.
 # SA: the directory of the test APKs (default: the tree's). Every registry change here is a file of $WEGC_HOME, as if another program wrote it.
 ok=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1   ($2)"; ok=1; fi >> $O/summary.txt; }

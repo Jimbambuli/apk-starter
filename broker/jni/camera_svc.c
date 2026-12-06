@@ -8,7 +8,7 @@
  *  3. PipeWire: the broker enumerates camera nodes (media.class Video/Source, media.role Camera, as xdg-desktop-portal
  *     defines a camera) on its own connection and opens, per connectDevice, a new connection whose permissions it
  *     reduces to the camera node (and the client-node factory) before it hands the socket to the app (as the camera
- *     portal does with OpenPipeWireRemote; in a Flatpak that portal gives both). The app's provider (probe.Camera.Device,
+ *     portal does with OpenPipeWireRemote; in a Flatpak that portal gives both). The app's provider (ahl.Camera.Device,
  *     the HAL's place; camera_jni.c) streams from that node. No FFmpeg in here: the broker does not touch pictures.
  */
 #include "camera.h"
@@ -525,7 +525,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     pthread_key_create(&detach_key, detach);
     JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    jclass cam = (*e)->FindClass(e, "probe/Camera");
+    jclass cam = (*e)->FindClass(e, "ahl/Camera");
     if (!cam || (*e)->RegisterNatives(e, cam, cam_methods, sizeof cam_methods / sizeof cam_methods[0])) return JNI_ERR;
     JNINativeMethod reg = {"nRegisterCamera2", "()I", (void *)nRegisterCamera2};
     return (*e)->RegisterNatives(e, cam, &reg, 1) ? JNI_ERR : JNI_VERSION_1_6;

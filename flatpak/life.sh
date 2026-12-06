@@ -34,7 +34,7 @@ survive)
   x=$(timeout 60 env ONLYFIRST=1 WEGC_HOME=$W FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh start $P 2>&1); rc=$?; echo "$x" > $O/start.txt
   chk "start returns, its output is closed" "[ $rc = 0 ]"
   chk "the app runs after the command" "until_ 20 grep -q activityResumed $W/log/broker.log && sleep 3 && runs"
-  bp=$(pgrep -u $(id -u) -f "dalvikvm64.*probe.D broker /data/app $W/run/sock" | head -1)
+  bp=$(pgrep -u $(id -u) -f "dalvikvm64.*ahl.D broker /data/app $W/run/sock" | head -1)
   chk "no variable of the command" "[ -n '$bp' ] && ! tr '\0' '\n' < /proc/$bp/environ | grep -q ONLYFIRST"
   chk "the session's variables" "tr '\0' '\n' < /proc/$bp/environ | grep -q '^WAYLAND_DISPLAY='"
   echo "processes_while_it_runs=$(left)" >> $O/times.txt; : > $O/left.txt; chk "they are seen" "grep -qE 'while_it_runs=[1-9]' $O/times.txt"

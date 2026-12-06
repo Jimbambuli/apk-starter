@@ -1,6 +1,6 @@
-// probe.Dbus (broker): the desktop's D-Bus through GDBus (GIO, in every Linux desktop and in the Flatpak runtime). Calls
+// ahl.Dbus (broker): the desktop's D-Bus through GDBus (GIO, in every Linux desktop and in the Flatpak runtime). Calls
 // are synchronous on the calling thread; signals and calls to exported objects arrive on one GLib thread and go to
-// static methods of probe.Dbus. GVariant <-> Java: b Boolean, y n q i h Integer (h: a file descriptor of the caller),
+// static methods of ahl.Dbus. GVariant <-> Java: b Boolean, y n q i h Integer (h: a file descriptor of the caller),
 // u x t Long, d Double, s o g String, v its content, ay byte[], a{..} HashMap, other arrays ArrayList, () Object[].
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
@@ -165,7 +165,7 @@ static GVariant* fromJava(JNIEnv* e, const GVariantType* t, jobject o) {
     case 'x': return g_variant_new_int64(n);
     case 't': return g_variant_new_uint64((guint64) n);
   }
-  g_error("probe.Dbus: type %c", c);
+  g_error("ahl.Dbus: type %c", c);
 }
 /** the parameters of a call or signal: a tuple of type "(sig)" */
 static GVariant* params(JNIEnv* e, jstring sig, jobjectArray args) {
@@ -345,10 +345,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* v, void* r) {
   JNIEnv* e;
   vm = v;
   (*v)->GetEnv(v, (void**) &e, JNI_VERSION_1_6);
-  cDbus = cls(e, "probe/Dbus"); cObject = cls(e, "java/lang/Object"); cString = cls(e, "java/lang/String"); cBoolean = cls(e, "java/lang/Boolean");
+  cDbus = cls(e, "ahl/Dbus"); cObject = cls(e, "java/lang/Object"); cString = cls(e, "java/lang/String"); cBoolean = cls(e, "java/lang/Boolean");
   cInteger = cls(e, "java/lang/Integer"); cLong = cls(e, "java/lang/Long"); cDouble = cls(e, "java/lang/Double"); cList = cls(e, "java/util/ArrayList");
   cMap = cls(e, "java/util/LinkedHashMap"); cNumber = cls(e, "java/lang/Number"); cBytes = cls(e, "[B"); cEntry = cls(e, "java/util/Map$Entry");
-  cSet = cls(e, "java/util/Set"); cIter = cls(e, "java/util/Iterator"); cVar = cls(e, "probe/Dbus$Var"); cErr = cls(e, "probe/Dbus$Error");
+  cSet = cls(e, "java/util/Set"); cIter = cls(e, "java/util/Iterator"); cVar = cls(e, "ahl/Dbus$Var"); cErr = cls(e, "ahl/Dbus$Error");
   cMapI = cls(e, "java/util/Map"); cListI = cls(e, "java/util/List");
   if (!cDbus || !cVar || !cErr) return JNI_ERR;
   boolCtor = (*e)->GetMethodID(e, cBoolean, "<init>", "(Z)V"); boolVal = (*e)->GetMethodID(e, cBoolean, "booleanValue", "()Z");

@@ -1,4 +1,4 @@
-// probe.A3.nKcmParcel(path) as in libprobe_a3_rt (loader/ProbeLoader.cpp): the parcel form of a .kcm file as
+// ahl.A3.nKcmParcel(path) as in libahl_a3_rt (loader/AhlLoader.cpp): the parcel form of a .kcm file as
 // InputManager hands KeyCharacterMaps to apps (deviceId, present flag, KeyCharacterMap::writeToParcel).
 #include <android-base/logging.h>
 #include <binder/Parcel.h>
@@ -27,7 +27,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     const JNINativeMethod kcm[] = {{"nKcmParcel", "(Ljava/lang/String;)[B", (void*)kcmParcel}};
-    jclass c = env->FindClass("probe/A3");
+    jclass c = env->FindClass("ahl/A3");
     if (!c || env->RegisterNatives(c, kcm, 1) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }

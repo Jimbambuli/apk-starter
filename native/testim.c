@@ -1,4 +1,4 @@
-// Test input method for probe c (zwp_input_method_v1, the protocol KWin speaks to the input method it starts with
+// Test input method of the tests (zwp_input_method_v1, the protocol KWin speaks to the input method it starts with
 // --inputmethod; Maliit, plasma-keyboard and IBus/Fcitx use the same). Logs what the focused text field reports and,
 // on the first activation, composes like an input method: preedit "ü", preedit "üb", commit "über".
 // Log file: $TESTIM_LOG (default stderr).

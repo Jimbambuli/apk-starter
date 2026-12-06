@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * UserManagerInternal for the services of services.jar that run in the broker (probe.SystemServices): the one desktop user 0,
+ * UserManagerInternal for the services of services.jar that run in the broker (ahl.SystemServices): the one desktop user 0,
  * always running, unlocked and visible on the default display, no profiles and no parent (UserManagerService then). Its
  * answers come from the broker's UserManager ("user"). There is no lifecycle or visibility event to tell listeners of;
  * creating, removing and assigning users and setting restrictions from inside the system are not built and throw.

@@ -29,7 +29,7 @@ bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink
   $A/bin/dalvikvm64 -Xmx512m -Xbootclasspath:${BCP}/system/framework/framework.jar:/system/framework/ext.jar$XCP:$(readlink -f $T/java)/wegc.dex \
   -Djava.library.path=$L:$A/lib64 -Dcore_native_classes=$CORE -Dgraphics_native_classes=$GFX \
   -Duse_base_native_hostruntime=false -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US \
-  probe.A3 $O $(readlink -f $T/java)/demo.apk org.example.wegc.demo org.example.wegc.demo.MainActivity > $O/art.log 2>&1 &
+  ahl.A3 $O $(readlink -f $T/java)/demo.apk org.example.wegc.demo org.example.wegc.demo.MainActivity > $O/art.log 2>&1 &
 VP=\$!
 for i in \$(seq 300); do [ -f $O/ready ] && break; kill -0 \$VP 2>/dev/null || break; sleep 0.2; done
 sleep 1; spectacle -b -n -f -o $O/shot-start.png > /dev/null 2>&1

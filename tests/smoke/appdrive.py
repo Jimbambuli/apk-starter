@@ -13,7 +13,7 @@ usage: appdrive.py OUTDIR APPLOG HOOKS FAKEIN RESOURCECLASS ACTION...
   scroll:N[@X,Y][=>LOGPATTERN]  N mouse wheel steps down (negative: up) at the window centre (or window pixel X,Y)
   scrollto:TEXT            mouse wheel steps (one at a time, down up to 40, then up) at the window centre until TEXT lies inside the window, as a user scrolls to it
   color:RRGGBB=PERCENT     PASS if at least PERCENT % of a screenshot's pixels have that colour (+-8 per channel)
-  rss:                     RSS/VmHWM, PSS/USS (smaps_rollup) of every process (dalvikvm "probe.D") of this run, from /proc of the host; their smaps in OUTDIR/smaps-NSPID-N.txt
+  rss:                     RSS/VmHWM, PSS/USS (smaps_rollup) of every process (dalvikvm "ahl.D") of this run, from /proc of the host; their smaps in OUTDIR/smaps-NSPID-N.txt
   tapxy:X,Y[,MS][=>LOGPATTERN]  press at a window-relative point in pixels (GL surfaces have no views), held MS (default 50)
   app:PACKAGE              later actions go to that package's windows, log and dump (e.g. a picker another app started)
   scale:F[=>LOGPATTERN]    the desktop's display scale becomes F (kscreen-doctor, as its display settings)
@@ -56,7 +56,7 @@ def kwin_js(js):
                         "org.kde.kwin.Script.run"], capture_output=True)
 def vm_cmd(pid):   # the VM's command line: a process that is named (Process.setArgV0) shows its name, the zygote it is forked from has it
     cmd = open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
-    if b"probe.D" in cmd: return cmd
+    if b"ahl.D" in cmd: return cmd
     parent = re.search(r"^PPid:\s+(\d+)", open("/proc/%s/status" % pid).read(), re.M).group(1)
     return open("/proc/%s/cmdline" % parent, "rb").read().split(b"\0")
 def usage():   # CPU time (ms) of the app processes with a window (thread "vsync"), wake-ups of that thread
@@ -64,7 +64,7 @@ def usage():   # CPU time (ms) of the app processes with a window (thread "vsync
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             cmd = vm_cmd(pid)
-            if b"probe.D" not in cmd or RC.encode() not in cmd: continue
+            if b"ahl.D" not in cmd or RC.encode() not in cmd: continue
             for t in os.listdir("/proc/%s/task" % pid):
                 st = open("/proc/%s/task/%s/status" % (pid, t)).read()
                 if not st.startswith("Name:\tvsync\n"): continue
@@ -302,12 +302,12 @@ def main():
                 if not pid.isdigit(): continue
                 try:
                     cmd = vm_cmd(pid)
-                    if not any(c.endswith(b"dalvikvm64") for c in cmd) or b"probe.D" not in cmd: continue
+                    if not any(c.endswith(b"dalvikvm64") for c in cmd) or b"ahl.D" not in cmd: continue
                     if ("WEGC_RUN=%s/run/b" % O).encode() not in open("/proc/%s/environ" % pid, "rb").read().split(b"\0"): continue   # this run only
                     st = dict(l.split(":", 1) for l in open("/proc/%s/status" % pid) if ":" in l)
                     nspid = st.get("NSpid", "").split()[-1] if st.get("NSpid") else pid
                     print("RSS pid %s (ns %s) uid %s rss %s hwm %s args %s" % (pid, nspid, st["Uid"].split()[0], st["VmRSS"].strip(),
-                          st["VmHWM"].strip(), b" ".join(cmd[cmd.index(b"probe.D"):]).decode()), flush=True)
+                          st["VmHWM"].strip(), b" ".join(cmd[cmd.index(b"ahl.D"):]).decode()), flush=True)
                     r = dict((l.split(":")[0], int(l.split()[1])) for l in open("/proc/%s/smaps_rollup" % pid) if l.split()[-1] == "kB")
                     print("MEM pid %s (ns %s) pss %d uss %d kB" % (pid, nspid, r["Pss"], r["Private_Clean"] + r["Private_Dirty"]), flush=True)
                     if r["Rss"] > 20000: open("%s/smaps-%s-%d.txt" % (O, nspid, nrss[0]), "w").write(open("/proc/%s/smaps" % pid).read())

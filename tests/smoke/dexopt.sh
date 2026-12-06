@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compiled code (probe.Dexopt) on an assembled tree: the boot image at the first start, code of installed apps, what an
+# Compiled code (ahl.Dexopt) on an assembled tree: the boot image at the first start, code of installed apps, what an
 # update, an abort, broken files and an uninstall leave, and what dex2oat's sandbox reaches (dexopttest.sh through pkg.sh).
 # usage: dexopt.sh TREE OUTDIR   exit 0 if all pass; OUTDIR/summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2)

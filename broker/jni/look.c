@@ -101,7 +101,7 @@ static jstring font_file(JNIEnv *e, jclass c, jstring family, jint weight) {
 JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r) {
   JNIEnv *e;
   if ((*v)->GetEnv(v, (void **)&e, JNI_VERSION_1_6)) return JNI_ERR;
-  jclass k = (*e)->FindClass(e, "probe/HeaderLook");
+  jclass k = (*e)->FindClass(e, "ahl/HeaderLook");
   if (!k) return JNI_ERR;
   JNINativeMethod m[] = {
     {"nRenderSvg", "(Ljava/lang/String;I)[I", (void *)render_svg},

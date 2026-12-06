@@ -1,6 +1,6 @@
 /*
  * The camera of an app process (libwegc_camera.so), loaded when the app first uses one: the provider's stream
- * (probe.Camera.Device, the HAL's place; the connection is camera_svc.c's): frames of the camera node into the app's Surfaces:
+ * (ahl.Camera.Device, the HAL's place; the connection is camera_svc.c's): frames of the camera node into the app's Surfaces:
  * RGBA (ImageReader, recorder input, CPU surfaces), YCbCr_420_888 and YV12, and BLOB (JPEG, with the camera3 blob trailer as
  * ImageReader expects it); for camera1 into byte arrays.
  */
@@ -414,7 +414,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     pthread_key_create(&detach_key, detach);
     JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    jclass cam = (*e)->FindClass(e, "probe/Camera");
+    jclass cam = (*e)->FindClass(e, "ahl/Camera");
     if (!cam || (*e)->RegisterNatives(e, cam, cap_methods, sizeof cap_methods / sizeof cap_methods[0])) return JNI_ERR;
     screencast_register(e);
     return JNI_VERSION_1_6;

@@ -3,14 +3,14 @@
 # by the broker itself (zygote: one per app, all processes of the app are forked from it).
 #   box.sh broker            registry (rw: installs) at /data/app, shared storage WEGC_STORE at /storage/emulated/0, sockets into WEGC_RUN/sock, app data in WEGC_APPS, logs in WEGC_LOG (layout.sh)
 #   box.sh am PACKAGE LOOPS  shell client, uid 2000, only the shell socket
-#   box.sh zygote PACKAGE UID   the sandbox of an app, for all its processes, and in it the app's zygote (probe.Zygote, ART -Xzygote):
+#   box.sh zygote PACKAGE UID   the sandbox of an app, for all its processes, and in it the app's zygote (ahl.Zygote, ART -Xzygote):
 #                            own user namespace (uid/gid UID, no capabilities), own ipc and pid namespaces, own net namespace
 #                            unless the app holds INTERNET (WEGC_APP_NET=1 from the broker), its broker socket (fd 5), the
 #                            zygote's control connection (fd 6; jni/spawn.c), its APK dir ro at /data/app/PACKAGE, its data dirs
 #                            at /data/user/0/PACKAGE and /data/user_de/0/PACKAGE, WAYLAND_DISPLAY: the directory of the app's
 #                            compositor proxies. Isolated processes (android:isolatedProcess, e.g. Chromium's renderers) are
 #                            confined further inside it (jni/seal.h)
-#   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (probe.Dexopt), and the font map: writes DIR, sees nothing else of the user
+#   box.sh bootimage DIR mode N   the broker's dex2oat for the boot class path and services.jar (ahl.Dexopt), and the font map: writes DIR, sees nothing else of the user
 #   box.sh dexopt PACKAGE FILE FILTER mode N [FILE...]   the broker's dex2oat for one APK (FILE.apk; those before it in the
 #                            class loader after N): reads the APKs and writes the .tmp- files through descriptors, has no
 #                            network and no writable path (the APK is untrusted input of a C++ parser)
@@ -43,7 +43,7 @@ export vk_require_etc2=${vk_require_etc2:-true} vk_require_astc=${vk_require_ast
 # locations; ANDROID_ART_ROOT decides the hidden API domain)
 . $WEGC_B/layout.sh; wegc_layout ${WEGC_RUN:+${WEGC_RUN%/*}} $WEGC_RUN; [ -n "$WEGC_RUN" ] || wegc_layout $WEGC_HOME   # the data directory (layout.sh)
 A=/apex/com.android.art S=$WEGC_S B=$WEGC_B R=$WEGC_RUN
-[ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (probe.Life)
+[ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (ahl.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
 XCP=$(sed "s|^|:/system/framework/bootjars/|; s|$|.jar|" $S/framework/bootjars.txt | tr -d '\n')
 BCP=$(printf %s: $A/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar)
@@ -142,11 +142,11 @@ if [ -n "$WEGC_BIO" ]; then
     # XDG_DATA_DIRS: our bionic map first, then the default (the Vulkan loader finds the ICDs there)
     # LINKER_DIE_AT_RUNTIME: an NDK function we lack fails when called (with its name), not the whole library at load
     # BIONIC_LD_LIBRARY_PATH: also the Tethering APEX's bionic libraries (Cronet; HttpEngine loads it by name, nbshim)
-    # WEGC_BIONIC: probe.D loads libwvndk (NDK pieces with JNI: ALooper, AndroidBitmap) before any bionic library
+    # WEGC_BIONIC: ahl.D loads libwvndk (NDK pieces with JNI: ALooper, AndroidBitmap) before any bionic library
     NB+=(--ro-bind-try $WEGC_N $WEGC_N --setenv XDG_DATA_DIRS $WEGC_BIO/share:/usr/local/share:/usr/share
          --setenv BIONIC_LD_LIBRARY_PATH /system/lib64:/data/app-lib/$WV/x86_64:/system/apex/com.android.tethering/lib64 --setenv LINKER_DIE_AT_RUNTIME 1 --setenv WEGC_BIONIC 1)
     NBO=(-XX:NativeBridge=libnbshim.so -Xforce-nb-testing); BLD=$WEGC_N/lib:$WEGC_BIO/lib:
-    GLD=$WEGC_N/lib:   # java.library.path: libwvndk (probe.D) also without a desktop (a process started headless)
+    GLD=$WEGC_N/lib:   # java.library.path: libwvndk (ahl.D) also without a desktop (a process started headless)
   fi
   # the broker's sandbox has them too, else its zygotes' --ro-bind-try finds nothing without a desktop (no gui binds)
   [ "$role" = broker ] && [ -n "$WEGC_N" ] && NB+=(--ro-bind-try $WEGC_N $WEGC_N)
@@ -157,7 +157,7 @@ fi
 # HIDL as on a device without hwservicemanager (MediaCas looks for it)
 [ "$role" = zygote ] && CORE=$CORE,android.os.HwBinder,android.os.HwParcel,android.os.HwBlob,android.os.HwRemoteBinder,android.os.HidlSupport,android.os.HidlMemory
 [ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
-# am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (probe.Instrument)
+# am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (ahl.Instrument)
 [[ $role = am && " ${ARGS[*]} " = *" instrument "* ]] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.database.CursorWindow
 [ "$role" = zygote ] && ulimit -Sn 32768 2>/dev/null   # as init gives apps: surfaces and buffers are descriptors
 # the WebView provider's APK, not copied into the registry (apk-starter seed)
@@ -165,8 +165,8 @@ fi
 # the VM command line of every role (CP, args, NBO: per role)
 vm() { VM=($A/bin/dalvikvm64 -Xmx512m $IMG "${NBO[@]}" -Xbootclasspath:$BCP$FW -cp $CP$B/broker.dex$GCP -Djava.library.path=$GLD$A/lib64:$B \
   -Dcore_native_classes=$CORE -Dgraphics_native_classes=$(cat $B/graphics_classes.txt) -Duse_base_native_hostruntime=false \
-  -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US probe.D "${args[@]}"); }
-# compiled code (probe.Dexopt): the boot image with services.jar's code in DX/KEY, one for each version: KEY changes with
+  -Dicu.data.path=/system/icu/icudt.dat -Dicu.locale.default=en-US ahl.D "${args[@]}"); }
+# compiled code (ahl.Dexopt): the boot image with services.jar's code in DX/KEY, one for each version: KEY changes with
 # ART, the jars and how they are compiled; the apps' code is kept with their APKs, made for a KEY. Relocated (ASLR) in every process
 ISA=x86_64; [ "$(uname -m)" = aarch64 ] && ISA=arm64
 DX=${WEGC_DEXOPT:-$R/ro/dexopt} BI=/run/wegc/boot IMG=
@@ -190,7 +190,7 @@ if [ "$role" = dexopt ]; then   # DEX: the dex2oat of this APK, its files as des
     ${cfd:+--class-loader-context-fds=${cfd#:}} --compiler-filter=$filter)
 elif [ "$role" = bootimage ]; then mode=$2 n=$3 d=()
   for j in ${BCP//:/ } ${FW//:/ }; do d+=(--dex-file=$j --dex-location=$j); done
-  # then the system font map (probe.FontMap): without it apps load the fonts themselves
+  # then the system font map (ahl.FontMap): without it apps load the fonts themselves
   GCP= GLD= NBO=() IMG=-Ximage:$BI/boot.art args=(fonts $BI/fontmap); vm
   DEX=($A/bin/dex2oat64 "${D2O[@]}" -j$n "${d[@]}" "${BOOT[@]}" --then $A/bin/dex2oat64 "${D2O[@]}" -j$n "${SERV[@]}"
     --try /usr/bin/env LD_LIBRARY_PATH=$A/lib64:$B "${VM[@]}")
@@ -199,23 +199,23 @@ DENV=(ANDROID_ROOT=/system ANDROID_DATA=/run ANDROID_ART_ROOT=$A ANDROID_I18N_RO
 [ -n "$FP" ] && . $B/box-flatpak.sh   # Flatpak: ends in exec
 case $role in
   broker) CP=/system/framework/services.jar:; mkdir -p $WEGC_SYS/data/app $WEGC_SYS/resource-cache $R/sock $R/shell $WEGC_APPS $WEGC_LOG $STORE $DX
-    # the registry rw: the PackageInstaller (probe.Installs) installs and removes packages there
+    # the registry rw: the PackageInstaller (ahl.Installs) installs and removes packages there
     ex+=(--bind $R $R --bind $WEGC_SYS $WEGC_SYS --bind $WEGC_APPS $WEGC_APPS --bind $WEGC_LOG $WEGC_LOG --bind $STORE $STORE --bind $DX $DX --setenv WEGC_DEXOPT $DX --setenv WEGC_DEXKEY $KEY --setenv WEGC_ISA $ISA --setenv WEGC_NET $R/net --bind $WEGC_REG $WEGC_REG --bind $WEGC_SYS /data --bind $WEGC_REG /data/app --symlink $STORE /storage/emulated/0)
     # the shared storage with the desktop's folders (above); the apps' sandboxes are made in here: the folders too
     link_xdg; ex+=(--setenv WEGC_PATHS "$WEGC_PATHS"); for x in "${SM_RW[@]}"; do ex+=(--bind "$x" "$x"); done; for x in "${SM_RO[@]}"; do ex+=(--ro-bind "$x" "$x"); done
-    # desktop entries of installed apps (probe.DesktopEntries): only the desktop data dir the launcher names
+    # desktop entries of installed apps (ahl.DesktopEntries): only the desktop data dir the launcher names
     [ "${WEGC_DESKTOP_DATA#/}" != "$WEGC_DESKTOP_DATA" ] && mkdir -p $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/icons/hicolor && ex+=(--bind $WEGC_DESKTOP_DATA/applications $WEGC_DESKTOP_DATA/applications --bind $WEGC_DESKTOP_DATA/icons/hicolor $WEGC_DESKTOP_DATA/icons/hicolor)
-    # the desktop's autostart directory (probe.Autostart), likewise
+    # the desktop's autostart directory (ahl.Autostart), likewise
     [ -d "$WEGC_AUTOSTART" ] && ex+=(--bind $WEGC_AUTOSTART $WEGC_AUTOSTART)
     ln -sfn $BI $WEGC_SYS/dalvik-cache   # services.jar's code
-    ex+=(--ro-bind $S/apex/com.android.tethering /apex/com.android.tethering)   # the apps of the APEX (probe.Pm: NsdService's resources)
+    ex+=(--ro-bind $S/apex/com.android.tethering /apex/com.android.tethering)   # the apps of the APEX (ahl.Pm: NsdService's resources)
     args=(broker /data/app $R/sock)
     ex+=(--setenv LD_PRELOAD $B/libwegcprio.so)   # thread priority of its own threads (jni/prio.c)
     [ ${#gui[@]} -gt 0 ] && gui+=(--bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR)   # the broker passes the socket on to apps
     # the system bus (NetworkManager: ConnectivityService), only for the broker; WEGC_SYSTEM_BUS overrides it (tests)
     sb=${WEGC_SYSTEM_BUS:-unix:path=/run/dbus/system_bus_socket}; sp=${sb#unix:path=}; sp=${sp%%,*}
     [ -S "$sp" ] && ex+=(--bind $sp /run/wegc/system_bus_socket --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/wegc/system_bus_socket)
-    # /sys: the kernel's IIO devices (probe.Sensors), batteries and lights of input devices (EventHub; lights only where the
+    # /sys: the kernel's IIO devices (ahl.Sensors), batteries and lights of input devices (EventHub; lights only where the
     # desktop user may write them); WEGC_SYSFS (tests): a directory in its place (the apps' /sys, the GPU, stays the real one)
     if [ -n "$WEGC_SYSFS" ]; then gui+=(--bind $WEGC_SYSFS /sys --ro-bind /sys /run/wegc/sys --setenv WEGC_REALSYS /run/wegc/sys); else gui+=(--bind /sys /sys); fi
     # what box.sh zygote binds into apps has to exist in here too (apps are started from inside this sandbox)
@@ -223,16 +223,16 @@ case $role in
     rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$WEGC_PULSE" ] && ex+=(--bind $WEGC_PULSE $WEGC_PULSE)
     # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it
-    # (WEGC_PIPEWIRE); apps get a connection restricted to the camera node from the broker (probe.Camera), not this socket
+    # (WEGC_PIPEWIRE); apps get a connection restricted to the camera node from the broker (ahl.Camera), not this socket
     [ -n "$WEGC_PIPEWIRE" ] && ex+=(--bind $WEGC_PIPEWIRE /run/wegc/pipewire-0 --setenv PIPEWIRE_REMOTE /run/wegc/pipewire-0)
     # input devices (EventHub, InputManagerService): only for the broker, only the directory the launcher names
     # (WEGC_INPUT: /dev/input, or a test directory), never guessed; WEGC_INPUT_NODES (tests): evdev nodes the test made
     # (uinput) at /run/wegc/evdev/NAME, the targets of the symlinks in its WEGC_INPUT directory
     [ -n "$WEGC_INPUT" ] && ex+=(--dev-bind $WEGC_INPUT /dev/input)
     for n in $WEGC_INPUT_NODES; do ex+=(--dev-bind $n /run/wegc/evdev/${n##*/}); done
-    # MIDI (probe.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (WEGC_MIDI)
+    # MIDI (ahl.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (WEGC_MIDI)
     [ -n "$WEGC_MIDI" ] && ex+=(--dev-bind $WEGC_MIDI /dev/snd/seq)
-    # test networks (probe.TestNetworks): the TUN/TAP device node, only in the CTS setup that made persistent devices for
+    # test networks (ahl.TestNetworks): the TUN/TAP device node, only in the CTS setup that made persistent devices for
     # the broker in a network namespace of its own (WEGC_TEST_TAPS, tests/cts/cts.sh); attaching to them needs no capability
     [ -n "$WEGC_TEST_TAPS" ] && ex+=(--dev-bind /dev/net/tun /dev/net/tun)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
@@ -284,7 +284,7 @@ case $role in
     # CA certificates of the AOSP tree where conscrypt and the network security config look first (updatable apex dir)
     ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
     # sound: the app's own socket to the desktop's PulseAudio-protocol server (PipeWire: pipewire-pulse), kept by the broker
-    # (probe.Pulse: RECORD_AUDIO, no server administration); only when the launcher names a server (WEGC_PULSE), never guessed
+    # (ahl.Pulse: RECORD_AUDIO, no server administration); only when the launcher names a server (WEGC_PULSE), never guessed
     [ -n "$WEGC_APP_PULSE" ] && ex+=(--bind $WEGC_APP_PULSE /run/wegc/pulse --setenv PULSE_SERVER unix:/run/wegc/pulse/native
       --setenv SDL_AUDIODRIVER pulseaudio --setenv SDL_AUDIO_DRIVER pulseaudio)   # OpenSL ES (SDL), SDL of apps: no PipeWire socket here
     ex+=(--unsetenv WEGC_PULSE)

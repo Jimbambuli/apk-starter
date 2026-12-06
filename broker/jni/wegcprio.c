@@ -3,7 +3,7 @@
  * priority (a higher niceness) is the kernel's as before. A niceness below the thread's current one needs RLIMIT_NICE
  * (Android's init gives every process 40, a desktop 0) or CAP_SYS_NICE: where the kernel refuses it (EACCES), the
  * process asks for it through the function set with wegc_set_raise:
- *   - an app process: the broker over binder (libprobe_d_rt sets it once the process is connected; before that, as in an
+ *   - an app process: the broker over binder (libahl_d_rt sets it once the process is connected; before that, as in an
  *     app's zygote, the kernel's answer stands), which asks rtkit or the Realtime portal for exactly this thread (prio.c);
  *   - the broker: prio.c directly.
  * That function returns 0 (set) or an errno; the call then fails with the kernel's EACCES. */

@@ -1,6 +1,6 @@
 #!/bin/bash
 # apk-starter: the command line of APK Starter (Weg C), the way in without the Android UI. It starts the broker
-# (Vermittler) when none runs and talks to it as the shell does on Android (box.sh am cmd: probe.Shell, the public
+# (Vermittler) when none runs and talks to it as the shell does on Android (box.sh am cmd: ahl.Shell, the public
 # PackageInstaller/PackageManager/ActivityTaskManager APIs, the broker checks them as for every caller).
 # usage: apk-starter                     the starter app
 #        apk-starter [OPTIONS] FILE|PACKAGE [-- ARGS]   start an app; a file is installed first, unless this version is
@@ -16,10 +16,10 @@
 #          8 built for an old Android version, not confirmed
 #        apk-starter install [--allow-old-target] FILE...     one APK, its split APKs, or a bundle (.apks .xapk .apkm): one session
 #        apk-starter start PACKAGE       start the app (the desktop entries call this)
-#        (the broker ends by itself when nothing is left to do, probe.Life)
+#        (the broker ends by itself when nothing is left to do, ahl.Life)
 #        apk-starter list | uninstall PACKAGE | clear PACKAGE (its data) | stop (end the broker and its apps) | debug [PACKAGE]
 #        apk-starter shell dumpsys|cmd|input ...   the shell's debugging commands (apk-starter-debug uses them)
-#        apk-starter boot                with the desktop session (probe.Autostart): the broker, without a window
+#        apk-starter boot                with the desktop session (ahl.Autostart): the broker, without a window
 # The broker is never part of the command that starts it: natively a session of its own, in a Flatpak an instance of its
 # own (flatpak-spawn), which outlives the command's instance.
 # Data: WEGC_HOME (default $XDG_DATA_HOME/wegc): reg/ (installed packages), apps/ (their data), broker/ (the broker's),
@@ -176,7 +176,7 @@ kill_broker() {
   [ -z "$p" ] || { echo "apk-starter: the broker does not answer, killed" >&2; kill -9 $p 2> /dev/null || true; }
 }
 
-cmd() {   # its log: the last run of each command; 69: the broker ended meanwhile (probe.D)
+cmd() {   # its log: the last run of each command; 69: the broker ended meanwhile (ahl.D)
   local rc=0; env -u WAYLAND_DISPLAY bash $WEGC_B/box.sh am cmd "$@" 2> $WEGC_LOG/shell-$1.log || rc=$?
   [ $rc != 69 ] || failed 1 "the Android services ended unexpectedly, see $WEGC_LOG/broker.log"
   return $rc
@@ -184,7 +184,7 @@ cmd() {   # its log: the last run of each command; 69: the broker ended meanwhil
 
 usage() { sed -n '/^# usage:/,/^#        (the broker/p' "$0" | sed '$d; s/^# \?//'; }
 wrong() { echo "apk-starter: $1" >&2; [ -n "$2" ] || usage >&2; exit 2; }
-# a start, with what this command says about it (probe.Shell.launch)
+# a start, with what this command says about it (ahl.Shell.launch)
 start_cmd() { WEGC_ACTIVATION=$XDG_ACTIVATION_TOKEN WEGC_START_SDK=$SDK WEGC_START_SIZE=$SIZE WEGC_START_DEBUG=$DEBUG cmd "$@"; }
 
 # install_files install|open FILE... [-- ARGS]: APK, its split APKs, or a bundle; the exit status says what failed
@@ -274,7 +274,7 @@ options() {
       elif [[ ${t,,} == */* || ${t,,} =~ \.(apk|apks|xapk|apkm)$ ]]; then TELL=1 failed 3 "$t: no such file (in a Flatpak: flatpak run --file-forwarding ... @@ FILE @@)"
       elif [[ $t =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]; then
         # a file of the desktop (its menu entry: --uri %u): opened here and given as stdin, as a file to install is; the
-        # broker gives it to the app (probe.Shell.startFile). In a Flatpak: flatpak run --file-forwarding ... @@u %u @@
+        # broker gives it to the app (ahl.Shell.startFile). In a Flatpak: flatpak run --file-forwarding ... @@u %u @@
         local f=
         if [[ $uri == file:* ]]; then f=${uri#file://}; f=${f#localhost}; f=$(printf '%b' "${f//%/\\x}")
           # --file-forwarding names the document portal's mount on the host; in the sandbox it is /run/flatpak/doc as well

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Smoke test "share": the "open with" chooser (framework ResolverActivity), the share sheet (AOSP IntentResolver) and the desktop
-# targets (probe.DesktopOpen, a fake portal on the session bus: portalfake.py) with org.wegc.share in gui.sh.
+# targets (ahl.DesktopOpen, a fake portal on the session bus: portalfake.py) with org.wegc.share in gui.sh.
 # usage: share.sh TREE OUTDIR    exit 0 if every action passed and the portal got what it should (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); ok=0
 rm -f $O/portal.log $O/summary.txt

@@ -750,7 +750,7 @@ index 19e3478d5..e44c238d0 100644
  {
    global:
 +    # Weg C: what apps and our libraries use from this library
-+    # probe d (Weg C broker): RPC binder (libbinder over Unix sockets) for Java Binder objects
++    # the broker: RPC binder (libbinder over Unix sockets) for Java Binder objects
 +    _ZN7android20javaObjectForIBinder*;
 +    _ZN7android20ibinderForJavaObject*;
 +    _ZN7android10RpcSession*;
@@ -763,7 +763,7 @@ index 19e3478d5..e44c238d0 100644
 +    _ZN18SkCanvasStateUtils18ReleaseCanvasState*;
 +    _ZNK12SkColorSpace*;
 +    _ZN12SkColorSpace*;
-+    # Weg C: RPC binder default session for Parcels (frameworks-native-0004), set by libprobe_d_rt
++    # Weg C: RPC binder default session for Parcels (frameworks-native-0004), set by libahl_d_rt
 +    _ZN7android6Parcel20setDefaultRpcSession*;
 +    # Weg C: the NDK's libandroid (frameworks/base/native/android, platform/host/ndk_host.cpp)
 +    ALooper_*;
@@ -805,7 +805,7 @@ index 19e3478d5..e44c238d0 100644
 +    APersistableBundle_*;
 +    AServiceManager_*;
 +    AStatus_*;
-+    # the process's C++ service manager, set by libprobe_d_rt
++    # the process's C++ service manager, set by libahl_d_rt
 +    _ZN7android24setDefaultServiceManager*;
 +    _ZN7android21defaultServiceManager*;
 +    _ZN7android51getServiceManagerShimFromAidlServiceManagerForTests*;

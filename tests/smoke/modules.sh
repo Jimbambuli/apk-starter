@@ -9,7 +9,7 @@
 #           as a boot (BOOT_COMPLETED once, the alarm is gone, the job runs); then the entry goes
 #   prio    thread priority: lowering, raising over the broker, HandlerThreads in a burst, another process' thread (below)
 #   shell   the shell's permissions are not an app's to borrow, nor force-stopping another app (Instrument.Delegate), nor injecting input
-#   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (probe.Launcher)
+#   launcher LauncherApps: own launcher activity, package enabled, no shortcut host (ahl.Launcher)
 #   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
 #   account AccountManager: no authenticator of its own, the secrets of another type are not its (SecurityException)
 #   usage   app usage observers and limits are not an app's to register (SecurityException)
@@ -197,7 +197,7 @@ IN
   chk "off: the entry goes, it ends after 10 s" "grep -qx 'off again: entry 0' $D/out.txt && grep -qE 'off again: ended after ([89]|1[0-4]) s' $D/out.txt"
 }
 
-# thread priority (jni/wegcprio.c, jni/prio.c, probe.Priority) at niceness 19: org.wegc.mod's prio command (PRIO_N=100:
+# thread priority (jni/wegcprio.c, jni/prio.c, ahl.Priority) at niceness 19: org.wegc.mod's prio command (PRIO_N=100:
 # 100 timed raises); system bus: the fake NetworkManager's (no rtkit), PRIO_SYSTEM_BUS: another (a machine's rtkit)
 prio() {
   run prio <<'IN'
@@ -227,7 +227,7 @@ IN
   chk "a binder dead before it is handed on: its obituary at once, linkToDeath says DEAD_OBJECT" "grep -q 'MOD pass own binderDied true' $L && grep -q 'MOD pass after alive false' $L2 && grep -q 'MOD pass after linkToDeath DeadObjectException' $L2"
 }
 
-# the shell's permissions (probe.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command
+# the shell's permissions (ahl.Instrument.Delegate) only for the shell's instrumentations: org.wegc.mod's shell command
 shell() {
   run shell <<'IN'
 start broker
@@ -240,7 +240,7 @@ IN
   chk "an app asking how many users could be added: SecurityException" "grep -q 'MOD shell users SecurityException' $L"
 }
 
-# LauncherApps (probe.Launcher, started on first use): org.wegc.mod's launcher command
+# LauncherApps (ahl.Launcher, started on first use): org.wegc.mod's launcher command
 launcher() {
   run launcher <<'IN'
 start broker

@@ -1,5 +1,5 @@
 // Weg C window layer, native side: a Wayland client inside the app process (libwayland-client, no GTK/Qt).
-// One connection, many surfaces: every Android window gets a Wayland role chosen by the Java side (probe.WindowLayer):
+// One connection, many surfaces: every Android window gets a Wayland role chosen by the Java side (ahl.WindowLayer):
 //   xdg_toplevel (activity/task), xdg_popup (panels, menus: sub-windows), wl_subsurface (in-window layers: activity
 //   dialogs and their dim/modal layer). Their content is the composer's (wlcomp.c, vendor/weg-c/composer).
 // - toplevel: title, app-id, xdg-decoration (server-side requested), wp_fractional_scale_v1 + wp_viewporter
@@ -116,7 +116,7 @@ static int64_t now_ns(void) {
 static void dFree(void *p) { (void)p; }
 static jlong scFinalizer(JNIEnv *env, jclass c) { (void)env; (void)c; return (jlong)(intptr_t)&dFree; }
 // android.os.PerfettoTrace (MessageQueue touches it on every enqueue): perfetto SDK natives are not in the host
-// libandroid_runtime; stand-ins = tracing off (as the Trace stand-ins in libprobe_a3_rt), categories never enabled.
+// libandroid_runtime; stand-ins = tracing off (as the Trace stand-ins in libahl_a3_rt), categories never enabled.
 static jlong ptCatInit(JNIEnv *e, jclass c, jstring n, jstring t, jstring s) { (void)e; (void)c; (void)n; (void)t; (void)s; return 1; }
 static void ptLong(JNIEnv *e, jclass c, jlong p) { (void)e; (void)c; (void)p; }
 static jboolean ptFalse(JNIEnv *e, jclass c, jlong p) { (void)e; (void)c; (void)p; return JNI_FALSE; }
@@ -670,7 +670,7 @@ static jstring read_offer(JNIEnv *env, struct wl_data_offer *o, const char *mime
     }
     close(p[0]);
     b[n] = 0;
-    jstring s = (*env)->NewStringUTF(env, b); // probe: assumes valid UTF-8 without NUL (modified UTF-8 differs for those)
+    jstring s = (*env)->NewStringUTF(env, b); // assumes valid UTF-8 without NUL (modified UTF-8 differs for those)
     free(b);
     return s;
 }
@@ -1564,7 +1564,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     JNIEnv *env;
     jvm = vm;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "probe/Win"));
+    winClass = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "ahl/Win"));
     midPointer = (*env)->GetStaticMethodID(env, winClass, "onPointer", "(IIFFIJ)V");
     midTouch = (*env)->GetStaticMethodID(env, winClass, "onTouch", "(IIIFFJ)V");
     midStylus = (*env)->GetStaticMethodID(env, winClass, "onStylus", "(IIFFFFJ)V");

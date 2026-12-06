@@ -51,7 +51,7 @@ public final class WegcAccounts {
         @Override public int checkUidSignaturesForAllUsers(int a, int b) { return h.checkUidSignatures(a, b); }
     }
 
-    /** PackageManagerInternal of this process (Pmi), for the other services of services.jar too (probe.SystemServices) */
+    /** PackageManagerInternal of this process (Pmi), for the other services of services.jar too (ahl.SystemServices) */
     public static synchronized void packageManagerInternal(Host h) {
         if (LocalServices.getService(PackageManagerInternal.class) == null) LocalServices.addService(PackageManagerInternal.class, new Pmi(h));
     }

@@ -45,8 +45,8 @@ final class Jni {
         for (String n : new String[] {"fast", "critical"})
             for (Method m : Jni.class.getDeclaredMethods()) if (m.getName().equals(n)) stubs.add(Main.entry(m));
         stubs.add(Main.entry(Main.class.getDeclaredMethod("unregistered")));
-        // what loads on first use (probe.D: sound, player, codecs, camera), as an app's first call does
-        Class<?> d = Class.forName("probe.D", true, ClassLoader.getSystemClassLoader());
+        // what loads on first use (ahl.D: sound, player, codecs, camera), as an app's first call does
+        Class<?> d = Class.forName("ahl.D", true, ClassLoader.getSystemClassLoader());
         Method load = d.getDeclaredMethod("load", String.class), rec = d.getDeclaredMethod("camera");
         load.setAccessible(true); rec.setAccessible(true);
         for (String l : new String[] {"wegc_audio", "wegc_player", "wegc_media", "wegc_stagefright"}) load.invoke(null, l);
@@ -86,7 +86,7 @@ final class Jni {
         Collections.sort(out);
         for (String s : out) Main.log(s);
         int shared = 0;
-        for (int k : same.values()) if (k >= 20) shared += k;   // default answers (probe.Natives): one function for many methods
+        for (int k : same.values()) if (k >= 20) shared += k;   // default answers (ahl.Natives): one function for many methods
         Main.log("native methods " + total + " in " + all.size() + " classes, missing " + out.size() + " (overloads once), default answers " + shared);
     }
 }

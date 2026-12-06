@@ -2,7 +2,7 @@ package com.android.server.appop;
 
 /**
  * The shell commands of "appops" (`appops set|get|reset|query-op|start|stop|note ...`): AOSP's AppOpsService.Shell and its
- * onShellCommand unchanged, on the broker's IAppOpsService (probe.AppOps), which checks every call as for any caller
+ * onShellCommand unchanged, on the broker's IAppOpsService (ahl.AppOps), which checks every call as for any caller
  * (MANAGE_APP_OPS_MODES, GET_APP_OPS_STATS). In this package for the package-private Shell. write-settings and
  * read-settings reach into AppOpsService itself, which does not run here: they fail (no AppOpsService).
  */

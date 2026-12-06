@@ -1,5 +1,5 @@
 /* Thread priority above what the desktop lets a process set itself (wegcprio.c), in the broker: for its own threads
- * (setpriority() of this library, preloaded in the broker) and for app threads (probe.Priority, binder). The broker asks
+ * (setpriority() of this library, preloaded in the broker) and for app threads (ahl.Priority, binder). The broker asks
  * rtkit (org.freedesktop.RealtimeKit1 on the system bus, natively) or the Realtime portal (org.freedesktop.portal.Realtime
  * on the session bus, in a Flatpak) for exactly that thread, with its pid and tid as the broker sees them (the portal maps
  * them out of the Flatpak's pid namespace), never below their MinNiceLevel (rtkit's default -15).

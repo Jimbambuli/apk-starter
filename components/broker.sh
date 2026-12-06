@@ -31,7 +31,7 @@ keytext() { hashfiles broker tests aosp/vendor/weg-c/media/include/wegc_codec.h 
   (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $X/external/sonic/sonic.[ch] $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; (cd $X && find external/libmonet frameworks/libs/systemui/monet/src -name '*.java' | LC_ALL=C sort | xargs sha256sum); sha256sum $EPA $CONN $CONNT $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
   local S=$D_aosp/sdk W=$OUT/.w; mkdir -p $W/cls $W/hcls $W/hdex $W/mcls
-  # Dynamic Color (probe.DesktopAccent): AOSP's monet as SystemUI links it (frameworks/libs/systemui/monet with external/libmonet)
+  # Dynamic Color (ahl.DesktopAccent): AOSP's monet as SystemUI links it (frameworks/libs/systemui/monet with external/libmonet)
   local MONET="$(find $X/external/libmonet $X/frameworks/libs/systemui/monet/src -name '*.java' | LC_ALL=C sort)"
   $JDK/bin/javac --release 17 -nowarn -cp $S/framework-classes.jar:$EPA:$S/android.jar -d $W/mcls $MONET   # its switch expressions: 17
   $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/services-classes.jar:$CONN:$CONNT:$LOCJ:$WIFIJ:$BTJ:$NFCJ:$TELJ:$W/mcls:$S/android.jar -d $W/cls \
@@ -39,7 +39,7 @@ build() {
   # stubs of services.jar's classes (com/android/server) stay out of the dex as well: services.jar has them
   local STUBS="$(cd $R/broker/stubs && find com -name '*.java' | sed 's#\.java$##')"
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $S/android.jar --output $W \
-    $(find $W/cls/probe $W/cls/com/android/server $W/mcls -name '*.class' | grep -vE "^$W/cls/($(echo $STUBS | tr ' ' '|'))(\\$.*)?\.class$")
+    $(find $W/cls/ahl $W/cls/com/android/server $W/mcls -name '*.class' | grep -vE "^$W/cls/($(echo $STUBS | tr ' ' '|'))(\\$.*)?\.class$")
   mv $W/classes.dex $OUT/broker.dex
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   # StrictJarFile natives (v1-signed APKs): AOSP's android_util_jar_StrictJarFile.cpp, unchanged, with a stand-in for
@@ -52,7 +52,7 @@ build() {
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libwegc_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
-  # the desktop's MIDI ports in MidiService (probe.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
+  # the desktop's MIDI ports in MidiService (ahl.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_alsamidi.so $R/broker/jni/alsamidi.c -lasound
   mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/tests/native/seqecho.c -lasound
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh

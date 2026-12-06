@@ -26,7 +26,7 @@ chk "the portal stands, mounted" "[ -n '$M' ] && same start"
 x=$(cli install $W/mod.apk 2> $O/install.err); chk "install" "[ '$x' = Success ]"
 cli start org.wegc.mod > $O/start.txt 2>&1
 for i in $(seq 100); do grep -q activityResumed $W/log/broker.log 2>/dev/null && break; sleep 0.2; done
-bp=$(pgrep -u $(id -u) -f "dalvikvm64.*probe.D broker /data/app $W/run/sock" | head -1)
+bp=$(pgrep -u $(id -u) -f "dalvikvm64.*ahl.D broker /data/app $W/run/sock" | head -1)
 chk "the app runs through the broker" "[ -n '$bp' ] && grep -q activityResumed $W/log/broker.log"
 # every process in the broker's pid namespace: one top (its parent outside it), the instance's bwrap; all others below it
 ns=$(readlink /proc/$bp/ns/pid); : > $O/pidns.txt

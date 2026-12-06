@@ -1,6 +1,6 @@
 /*
  * netd's client side for AOSP's net.c (android/multinetwork.h) and NetworkUtils: the host's networks as the broker
- * (probe.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]", first "default
+ * (ahl.Connectivity) lists them in WEGC_NET/networks, one line each: "netId ifindex [dns server...]", first "default
  * netId" for the default network. Where netd marks a
  * socket with a network (fwmark), it is bound to that network's interface (SO_BINDTOIFINDEX; the kernel allows it without
  * CAP_NET_RAW on a socket not yet bound to one): in an app process by libwegcuid when it connects or sends, not to an address

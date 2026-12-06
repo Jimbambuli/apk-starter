@@ -1,5 +1,5 @@
 package android.view.accessibility;
-/** Compile-time stub: the methods the broker's accessibility service answers (probe.Accessibility). */
+/** Compile-time stub: the methods the broker's accessibility service answers (ahl.Accessibility). */
 public interface IAccessibilityManager extends android.os.IInterface {
     void interrupt(int userId) throws android.os.RemoteException;
     void sendAccessibilityEvent(AccessibilityEvent uiEvent, int userId) throws android.os.RemoteException;

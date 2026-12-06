@@ -5,16 +5,16 @@
  * pass unchanged in both directions (one thread per direction, so a slow side never blocks the other); the proxy only
  * reads along: requests wl_display.get_registry, wl_registry.bind("wl_seat"), wl_seat.get_keyboard name the
  * connection's wl_keyboard objects, the compositor's events wl_keyboard.enter/leave tell whether the connection has the
- * keyboard focus, wl_display.delete_id retires ids (they are reused). Changes go to probe.WlFocus.focus(uid, has).
+ * keyboard focus, wl_display.delete_id retires ids (they are reused). Changes go to ahl.WlFocus.focus(uid, has).
  * The app cannot fake an enter: events come from the compositor's side of the socket only.
  * The display: as the window layer (native/wlwin.c, W9) the output the app's toplevel that had the keyboard focus last is on
  * (wl_surface.enter of a surface the app made an xdg_toplevel), before that the first wl_output it binds; its current mode
- * and scale at wl_output.done or at a change of output go to probe.WlFocus.output(uid, width, height, scale, fractional
+ * and scale at wl_output.done or at a change of output go to ahl.WlFocus.output(uid, width, height, scale, fractional
  * scale * 120) (the configuration the broker gives the app); the fractional scale from xdg_output's logical size, for an
- * app that uses wp_fractional_scale_v1, whose preferred_scale events (the scale of its windows) go to probe.WlFocus.preferred.
+ * app that uses wp_fractional_scale_v1, whose preferred_scale events (the scale of its windows) go to ahl.WlFocus.preferred.
  * Drops (W10): what a drag of another client offers is read along where the app takes it as text/uri-list or
  * application/vnd.portal.filetransfer (wl_data_offer.receive of the offer of wl_data_device.enter): the proxy hands the
- * compositor a pipe of its own instead of the app's, passes the bytes on and gives them to probe.WlFocus.offered at their
+ * compositor a pipe of its own instead of the app's, passes the bytes on and gives them to ahl.WlFocus.offered at their
  * end, before the app sees that end. So the broker knows which files the desktop offered, not the app's word for it. Not
  * while a drag of one of the apps is on (wl_data_device.start_drag with a source, until it is cancelled, finished or gone):
  * that offer is the app's own.
@@ -547,7 +547,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r)
 	JNIEnv *e;
 	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
 		return -1;
-	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/WlFocus"));
+	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/WlFocus"));
 	m_focus = (*e)->GetStaticMethodID(e, cls, "focus", "(IZ)V");
 	m_output = (*e)->GetStaticMethodID(e, cls, "output", "(IIIII)V");
 	m_preferred = (*e)->GetStaticMethodID(e, cls, "preferred", "(I)V");

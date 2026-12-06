@@ -223,7 +223,7 @@ public class Main extends Activity {
         } catch (Exception e) { log("sm: " + e); }
     }
 
-    /** LauncherApps (probe.Launcher): the launcher activities it may see, its own package enabled, no shortcut host. */
+    /** LauncherApps (ahl.Launcher): the launcher activities it may see, its own package enabled, no shortcut host. */
     void launcher() {
         android.content.pm.LauncherApps la = getSystemService(android.content.pm.LauncherApps.class);
         android.os.UserHandle u = Process.myUserHandle();
@@ -235,7 +235,7 @@ public class Main extends Activity {
         catch (SecurityException e) { r = "SecurityException"; }
         log("launcher shortcuts " + r);
     }
-    /** The shell's permissions (probe.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
+    /** The shell's permissions (ahl.Instrument.Delegate) are only for the shell's instrumentations: an app that asks for
      *  them, and one that force-stops another, gets a SecurityException. */
     static void shell() {
         // a key into its own window: INJECT_EVENTS (of the instrumentation's source) is not this app's
@@ -270,7 +270,7 @@ public class Main extends Activity {
         }
     }
     /**
-     * Thread priority (broker/jni/wegcprio.c, probe.Priority): lowering is the kernel's; raising (asked of the broker:
+     * Thread priority (broker/jni/wegcprio.c, ahl.Priority): lowering is the kernel's; raising (asked of the broker:
      * rtkit, else the nearest allowed niceness) succeeds; n raises timed (850 ms apart: below rtkit's rate limit of 25 per
      * 20 s); 50 HandlerThreads at once from a thread with niceness 19 all run; a thread of another process is refused.
      */

@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * as CompatibilityInfo when it starts (compatibilityInfo).
  */
 public final class WegcPackageConfigs extends ActivityTaskManagerInternal {
-    /** the broker's side: the processes of a package get their configuration (probe.Am) */
+    /** the broker's side: the processes of a package get their configuration (ahl.Am) */
     public interface Host { void packageConfigurationChanged(String pkg); }
     public static volatile Host host;
 

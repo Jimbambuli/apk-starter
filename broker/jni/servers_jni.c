@@ -1,10 +1,10 @@
-/* libandroid_servers for the services of services.jar the broker runs (probe.SystemServices loads it as SystemServer
+/* libandroid_servers for the services of services.jar the broker runs (ahl.SystemServices loads it as SystemServer
  * does): the natives of those services, with the answers of AOSP's code (services/core/jni) on a device without the
  * hardware behind them.
  * HardwarePropertiesManagerService (com_android_server_HardwarePropertiesManagerService.cpp): there is no thermal HAL,
  * so nativeInit finds none and every query answers as AOSP's does then: no fan speeds, no temperatures, no CPU usages.
  * GameManagerService (com_android_server_app_GameManagerService.cpp): the frame rate overrides it gives SurfaceFlinger
- * per uid go to the broker's window list (probe.Windows.frameRateOverride), which hands them to the uid's processes. */
+ * per uid go to the broker's window list (ahl.Windows.frameRateOverride), which hands them to the uid's processes. */
 #include <jni.h>
 
 static void hpm_init(JNIEnv* e, jclass c) {}
@@ -45,7 +45,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     if ((*vm)->GetEnv(vm, (void**) &e, JNI_VERSION_1_6) != JNI_OK) return -1;
     jclass c = (*e)->FindClass(e, "com/android/server/HardwarePropertiesManagerService");
     if (!c || (*e)->RegisterNatives(e, c, HPM, sizeof HPM / sizeof HPM[0]) != 0) return -1;
-    jclass w = (*e)->FindClass(e, "probe/Windows");
+    jclass w = (*e)->FindClass(e, "ahl/Windows");
     if (!w || !(frame_rate = (*e)->GetStaticMethodID(e, w, "frameRateOverride", "(IIF)V"))) return -1;
     windows = (*e)->NewGlobalRef(e, w);
     c = (*e)->FindClass(e, "com/android/server/utils/LazyJniRegistrar");

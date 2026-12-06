@@ -632,7 +632,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
 }JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r; jvm = vm; JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
-    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
+    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/D"));
     reg(e, "android/media/MediaPlayer", player_methods, sizeof player_methods / sizeof *player_methods);
     return JNI_VERSION_1_6;
 }

@@ -1,6 +1,6 @@
 // The broker's input reader (system_server's InputReader side of InputManagerService): AOSP's EventHub and InputReader
 // with all mappers, unchanged (shared library libinputreader_wegc_host, frameworks-native-0004). InputBridge.cpp is the reader's policy
-// and listener (NativeInputManager's role): device changes and key/motion events go to probe.Input over JNI.
+// and listener (NativeInputManager's role): device changes and key/motion events go to ahl.Input over JNI.
 cc_library_host_shared {
     name: "libwegc_input",
     srcs: ["Capability.cpp", "InputBridge.cpp"],

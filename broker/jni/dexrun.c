@@ -1,5 +1,5 @@
 // dexrun idle|now CMD... [--then CMD...] [--try CMD...]: (box.sh bootimage, dexopt) runs CMD, dex2oat, inside its sandbox for the
-// broker (probe.Dexopt); --then: the next one, if that ended well; --try: likewise, how it ends does not matter. All of them are its
+// broker (ahl.Dexopt); --then: the next one, if that ended well; --try: likewise, how it ends does not matter. All of them are its
 // children, which end with it: one that is stopped too, which a grandchild would not (SIGSTOP, then nobody left to end it).
 // Standard input is the broker's pipe: 'p' stops CMD, 'c' lets it go on, the end of the pipe (the broker is gone, or does
 // not want it any more) kills it. idle: only with processor and disk time nobody else wants. Bounded: processor time,

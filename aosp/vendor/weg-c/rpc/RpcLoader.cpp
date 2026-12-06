@@ -1,5 +1,5 @@
-// JNI_OnLoad of libprobe_d_rt: AndroidRuntime start like probe a2's loader (callback probe.D.setSystemProperties()),
-// plus probe.Rpc natives:
+// JNI_OnLoad of libahl_d_rt: AndroidRuntime start like libahl_a3_rt's loader (callback ahl.D.setSystemProperties()),
+// plus ahl.Rpc natives:
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
@@ -10,9 +10,9 @@
 //       another are forwarded (RpcSession::setForwardForeignBinders) with the original caller's identity. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
 //   int outerPid(int uid, int pid)   the pid as this process (the broker) sees it of the caller with that uid and pid (0: none)
-//   String raise(int pid, int tid, int prio)   thread priority (probe.Priority): jni/prio.c's wegc_raise, null without it
+//   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's wegc_raise, null without it
 // and, once connected (an app process), the thread priority request to the broker for setpriority() of libwegcuid.so
-// (jni/wegcprio.c): service "wegc.thread_priority" (probe.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
+// (jni/wegcprio.c): service "wegc.thread_priority" (ahl.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
 #include <android/os/IServiceManager.h>
@@ -34,7 +34,7 @@
 #include <thread>
 
 namespace android {
-// android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the probe patch
+// android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the patch series (aosp/patches)
 extern jobject javaObjectForIBinder(JNIEnv* env, const sp<IBinder>& val);
 extern sp<IBinder> ibinderForJavaObject(JNIEnv* env, jobject obj);
 // libs/binder/IServiceManager.cpp: the C++ service manager API on an AIDL one
@@ -44,18 +44,18 @@ extern sp<IServiceManager> getServiceManagerShimFromAidlServiceManagerForTests(c
 using namespace android;
 
 namespace {
-jclass gProbe;
+jclass gAhl;
 
-class ProbeRuntime : public AndroidRuntime {
+class AhlRuntime : public AndroidRuntime {
 public:
-    ProbeRuntime() : AndroidRuntime(nullptr, 0) {}
+    AhlRuntime() : AndroidRuntime(nullptr, 0) {}
     void onVmCreated(JNIEnv* env) override {
         AndroidRuntime::onVmCreated(env);
         android::base::InitLogging(nullptr, android::base::StderrLogger);
     }
     void onStarted() override {
         JNIEnv* env = AndroidRuntime::getJNIEnv();
-        env->CallStaticVoidMethod(gProbe, env->GetStaticMethodID(gProbe, "setSystemProperties", "()V"));
+        env->CallStaticVoidMethod(gAhl, env->GetStaticMethodID(gAhl, "setSystemProperties", "()V"));
         AndroidRuntime::onStarted();
     }
 };
@@ -189,11 +189,11 @@ const JNINativeMethod gRpc[] = {
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    gProbe = static_cast<jclass>(env->NewGlobalRef(env->FindClass("probe/D")));
+    gAhl = static_cast<jclass>(env->NewGlobalRef(env->FindClass("ahl/D")));
     Vector<String8> args;
-    ProbeRuntime runtime;
+    AhlRuntime runtime;
     runtime.onVmCreated(env);
-    runtime.start("ProbeRuntime", args, false);
-    if (env->RegisterNatives(env->FindClass("probe/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
+    runtime.start("AhlRuntime", args, false);
+    if (env->RegisterNatives(env->FindClass("ahl/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
