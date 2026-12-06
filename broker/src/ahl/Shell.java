@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  *   remove-all [-k]   every app the user installed
  *   uninstall [-k] PACKAGE   -k: its data stays (DELETE_KEEP_DATA) | clear PACKAGE | list [-3 | -t]
  *   start PACKAGE [URI] [-- INTENT-ARGS]   URI: the link (VIEW); INTENT-ARGS as those of `am start` (Intent.parseCommandArgs)
- *   grant|revoke PACKAGE PERMISSION
+ *   grant|revoke PACKAGE PERMISSION | grant|revoke --all-permissions PACKAGE
  *   setup aurora|microg   the starter app, to set it up
  *   config get PACKAGE | put PACKAGE KEY [VALUE] | once PACKAGE KEY VALUE... | menu PACKAGE on|off   (AppConfig)
  *   shutdown [idle]   IPowerManager.shutdown, as `svc power shutdown`: the broker and its apps end; idle: fails if one has work
@@ -149,8 +149,23 @@ final class Shell {
                 return ok[0] == 0 ? 0 : 1;
             }
             case "grant": case "revoke": {
-                if (a[0].equals("grant")) pm.grantRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
-                else pm.revokeRuntimePermission(a[1], a[2], android.os.Process.myUserHandle());
+                // --all-permissions PACKAGE: every runtime permission the package requests (pm grant --all-permissions)
+                java.util.List<String> perms = new java.util.ArrayList<>();
+                String p = a[1];
+                if (a[1].equals("--all-permissions")) {
+                    p = a[2];
+                    PackageInfo i = pm.getPackageInfo(p, PackageManager.GET_PERMISSIONS);
+                    for (String r : i.requestedPermissions == null ? new String[0] : i.requestedPermissions) {
+                        try { if (pm.getPermissionInfo(r, 0).getProtection() == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS) perms.add(r); }
+                        catch (PackageManager.NameNotFoundException e) { /* not defined here */ }
+                    }
+                } else perms.add(a[2]);
+                for (String r : perms) {
+                    try {
+                        if (a[0].equals("grant")) pm.grantRuntimePermission(p, r, android.os.Process.myUserHandle());
+                        else pm.revokeRuntimePermission(p, r, android.os.Process.myUserHandle());
+                    } catch (RuntimeException e) { if (perms.size() == 1) throw e; }   // as pm: the others go on
+                }
                 return 0;
             }
             case "config": {

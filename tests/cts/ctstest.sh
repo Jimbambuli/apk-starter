@@ -46,7 +46,9 @@ for line in "${LIST[@]}"; do read -r apk runner tests <<< "$line"
   # the window bar "from the system" (A3): a test device's form factor, no app header of ours over the test's window (the
   # CTS read pixels of the window at fixed places, as on a device whose activities have no caption)
   < /dev/null timeout 10 $CLI shell config put $p bar system > /dev/null 2>&1
-  for m in CAMERA RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE WRITE_SECURE_SETTINGS READ_PHONE_STATE; do < /dev/null timeout 10 $CLI shell grant $p android.permission.$m > /dev/null 2>&1; done   # (storage, the development permission: as an install with -g)
+  # as tradefed installs (pm install -g): every runtime permission the package requests; and the development permission
+  < /dev/null timeout 30 $CLI shell grant --all-permissions $p > /dev/null 2>&1
+  < /dev/null timeout 10 $CLI shell grant $p android.permission.WRITE_SECURE_SETTINGS > /dev/null 2>&1
   # "all files access" (MANAGE_EXTERNAL_STORAGE) for the modules that declare it (the media modules read their files in
   # /sdcard/test by path): its app op, as the user allows it in the settings (broker: only with the permission declared)
   < /dev/null timeout 10 $CLI shell cmd appops set $p MANAGE_EXTERNAL_STORAGE allow > /dev/null 2>&1
