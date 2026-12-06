@@ -114,4 +114,10 @@
     <string name="external_source_switch_title">Consenti da questa origine</string>
     <string name="untrusted_external_source_warning">"Per motivi di sicurezza, il tuo tablet non è attualmente autorizzato a installare app sconosciute da questa origine. Puoi modificare questa opzione nelle Impostazioni."</string>
     <string name="external_sources_settings">"Impostazioni"</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Servizio di compilazione automatica"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Nessuno"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Servizi aggiuntivi"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Vuoi usare %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s usa i contenuti sullo schermo per stabilire quali informazioni possono essere compilate automaticamente."</string>
 </resources>

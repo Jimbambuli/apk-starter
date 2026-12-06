@@ -114,4 +114,10 @@
     <string name="external_source_switch_title">Allow from this source</string>
     <string name="untrusted_external_source_warning">For your security, your tablet currently isn’t allowed to install unknown apps from this source. You can change this in Settings.</string>
     <string name="external_sources_settings">Settings</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app">Autofill service</string>
+    <string name="app_list_preference_none">None</string>
+    <string name="credman_credentials">Additional services</string>
+    <string name="credman_enable_confirmation_message_title">Use %1$s\?</string>
+    <string name="credman_enable_confirmation_message">%1$s uses what\'s on your screen to determine what can be autofilled.</string>
 </resources>

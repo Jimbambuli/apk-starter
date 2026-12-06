@@ -114,4 +114,10 @@
     <string name="external_source_switch_title">Dieser Quelle vertrauen</string>
     <string name="untrusted_external_source_warning">"Aus Sicherheitsgründen kannst du auf deinem Tablet zurzeit keine unbekannten Apps aus dieser Quelle installieren. Das kannst du in den Einstellungen ändern."</string>
     <string name="external_sources_settings">"Einstellungen"</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Autofill-Service"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Kein Dienst"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Weitere Dienste"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"%1$s verwenden?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s ermittelt anhand der Inhalte auf deinem Bildschirm, welche Informationen automatisch ausgefüllt werden können."</string>
 </resources>

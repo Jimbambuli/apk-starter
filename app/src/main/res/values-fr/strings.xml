@@ -114,4 +114,10 @@
     <string name="external_source_switch_title">Autoriser depuis cette source</string>
     <string name="untrusted_external_source_warning">"Pour votre sécurité, l\'installation d\'applis inconnues provenant de cette source n\'est pas autorisée sur cette tablette actuellement. Vous pouvez modifier cette option dans les paramètres."</string>
     <string name="external_sources_settings">"Paramètres"</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Service de saisie automatique"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Aucun"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Services supplémentaires"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Utiliser %1$s ?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s utilise ce qui est affiché à l\'écran pour déterminer ce qui peut être saisi automatiquement."</string>
 </resources>

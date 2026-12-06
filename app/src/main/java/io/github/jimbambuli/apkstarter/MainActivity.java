@@ -321,6 +321,8 @@ public class MainActivity extends AppCompatActivity {
             confirmSetup(R.string.setup_aurora_q, R.string.setup_aurora_text, "Aurora Store", false);
         } else if (id == R.id.microg) {
             confirmSetup(R.string.setup_microg_q, R.string.setup_microg_text, "microG", true);
+        } else if (id == R.id.autofill) {
+            startActivity(new Intent(this, AutofillActivity.class));
         } else if (id == R.id.background) {
             background();
         } else if (id == R.id.window_bar) {
