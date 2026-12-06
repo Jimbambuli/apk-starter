@@ -1,7 +1,8 @@
 #!/bin/bash
 # System smoke test on an assembled tree (headless): io.github.jimbambuli.ahl.systest checks network (ConnectivityManager from the host
 # network, DNS, HTTPS with the AOSP CA store, NsdManager discovery and registration), audio (AudioTrack tone 440 Hz, MediaPlayer ogg 660 Hz / mp3 880 Hz, SoundPool 1320 Hz (the ogg at rate 2), ToneGenerator 425 Hz, audio effects (an Equalizer measured by a Visualizer, an echo canceller on 330 Hz),
-# AudioRecord from a 330 Hz test source, volume, focus) and background work (JobScheduler job, AlarmManager alarm).
+# AudioRecord from a 330 Hz test source, its recording configuration, the microphone muted, volume, focus, the communication
+# device, Bluetooth SCO without a headset, vibrate settings) and background work (JobScheduler job, AlarmManager alarm).
 # Audio runs against a private PipeWire (pipewire + wireplumber without device monitors + pipewire-pulse) with a null
 # sink as default output (recorded and analysed: dominant frequencies) and a pipe source as default input.
 # Network changes: a fake NetworkManager on a private bus (nmfake.py) switches ethernet -> wifi (metered) -> off -> on.
@@ -109,6 +110,12 @@ grep -q 'SYS net active .* internet=true validated=true' $O/app.log \
   && grep -q 'SYS audio player tone660.ogg completed true' $O/app.log \
   && grep -q 'SYS audio player tone880.mp3 completed true' $O/app.log \
   && grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $O/app.log \
+  && grep -q 'SYS audio comm types \[2\] current 2 set true now 2 speaker true cleared false' $O/app.log \
+  && grep -q 'SYS audio sco states \[2, 0\] done true on false' $O/app.log \
+  && grep -q 'SYS audio vibrate ringer 0 should false surround ac3 false' $O/app.log \
+  && grep -q 'SYS audio recording configs 1 mine 1 48000 session true' $O/app.log \
+  && grep -q 'SYS audio recording configs after stop 0 callbacks \[1, 0\]' $O/app.log \
+  && grep -q 'SYS audio mic muted true then false rms 0' $O/app.log \
   && grep -q 'SYS audio soundpool sample 1 loaded true status 0 stream [1-9][0-9]* unloaded-play 0' $O/app.log \
   && grep -q 'SYS audio tone started true session true' $O/app.log \
   && grep -q 'SYS audio effects 15 ns true aec true agc true visualizer created' $O/app.log \

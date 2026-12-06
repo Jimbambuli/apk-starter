@@ -180,6 +180,37 @@ public class Main extends Activity {
         log("audio devcb plug " + plugged.await(10, java.util.concurrent.TimeUnit.SECONDS) + " unplug " + unplugged.await(10, java.util.concurrent.TimeUnit.SECONDS));
         am.unregisterAudioDeviceCallback(cb); cbt.quitSafely();
 
+        // 0b. communication route (AudioDeviceBroker): the outputs that may carry a call, the one in use, choosing and clearing
+        // one; Bluetooth SCO without a headset (CONNECTING, then DISCONNECTED); settings of a device without a vibrator
+        java.util.List<android.media.AudioDeviceInfo> comm = am.getAvailableCommunicationDevices();
+        StringBuilder ct = new StringBuilder();
+        for (android.media.AudioDeviceInfo d : comm) ct.append(ct.length() == 0 ? "" : ",").append(d.getType());
+        android.media.AudioDeviceInfo cd0 = am.getCommunicationDevice();
+        boolean cset = !comm.isEmpty() && am.setCommunicationDevice(comm.get(0));
+        android.media.AudioDeviceInfo cd1 = am.getCommunicationDevice();
+        boolean speaker = am.isSpeakerphoneOn();
+        am.clearCommunicationDevice();
+        log("audio comm types [" + ct + "] current " + (cd0 == null ? 0 : cd0.getType()) + " set " + cset + " now " + (cd1 == null ? 0 : cd1.getType())
+                + " speaker " + speaker + " cleared " + am.isSpeakerphoneOn());
+        java.util.List<Integer> sco = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.CountDownLatch scoEnd = new java.util.concurrent.CountDownLatch(1);
+        android.os.HandlerThread rt = new android.os.HandlerThread("sco"); rt.start();
+        android.content.BroadcastReceiver scoRcv = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context x, Intent i) {
+                int v = i.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -2);
+                sco.add(v);
+                if (v == AudioManager.SCO_AUDIO_STATE_DISCONNECTED) scoEnd.countDown();
+            }
+        };
+        c.registerReceiver(scoRcv, new android.content.IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED), null, new android.os.Handler(rt.getLooper()), Context.RECEIVER_EXPORTED);
+        am.startBluetoothSco();
+        boolean scoDone = scoEnd.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        am.stopBluetoothSco();
+        c.unregisterReceiver(scoRcv); rt.quitSafely();
+        log("audio sco states " + sco + " done " + scoDone + " on " + am.isBluetoothScoOn());
+        log("audio vibrate ringer " + am.getVibrateSetting(AudioManager.VIBRATE_TYPE_RINGER) + " should " + am.shouldVibrate(AudioManager.VIBRATE_TYPE_RINGER)
+                + " surround ac3 " + am.isSurroundFormatEnabled(AudioFormat.ENCODING_AC3));
+
         // 1. AudioTrack, streaming mode: 440 Hz, 1.5 s
         int rate = 48000;
         int min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -291,13 +322,38 @@ public class Main extends Activity {
         log("audio record state " + rec.getState() + " min " + rmin + " permission "
                 + (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED));
         if (rec.getState() != AudioRecord.STATE_INITIALIZED) { rec.release(); am.abandonAudioFocusRequest(fr); return; }
+        // recording configurations (AudioRecordingMonitor): the callback sees this record start, the active ones include it
+        java.util.List<Integer> recCb = new java.util.concurrent.CopyOnWriteArrayList<>();
+        android.os.HandlerThread rct = new android.os.HandlerThread("rec"); rct.start();
+        AudioManager.AudioRecordingCallback rcb = new AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(java.util.List<android.media.AudioRecordingConfiguration> l) { recCb.add(l.size()); }
+        };
+        am.registerAudioRecordingCallback(rcb, new android.os.Handler(rct.getLooper()));
         rec.startRecording();
+        for (int i = 0; i < 50 && am.getActiveRecordingConfigurations().isEmpty(); i++) SystemClock.sleep(10);   // a oneway report
+        android.media.AudioRecordingConfiguration mine = rec.getActiveRecordingConfiguration();
+        log("audio recording configs " + am.getActiveRecordingConfigurations().size() + " mine " + (mine == null ? "null" : mine.getClientAudioSource()
+                + " " + mine.getClientFormat().getSampleRate() + " session " + (mine.getClientAudioSessionId() == rec.getAudioSessionId())));
         // 1.5 s read; analysed: 1 s from the first sound (a capture stream may begin with silence: PipeWire gives 4096
         // zero frames before the source's first, also to parec)
         short[] in = new short[rate * 3 / 2];
         int got = 0;
         while (got < in.length) { int r = rec.read(in, got, in.length - got); if (r <= 0) { log("audio record read " + r); break; } got += r; }
+        rec.stop();
+        for (int i = 0; i < 50 && (!am.getActiveRecordingConfigurations().isEmpty() || recCb.size() < 2); i++) SystemClock.sleep(10);
+        log("audio recording configs after stop " + am.getActiveRecordingConfigurations().size() + " callbacks " + recCb);
+        am.unregisterAudioRecordingCallback(rcb); rct.quitSafely();
+        // the microphone muted (AudioManager.setMicrophoneMute): the record stream is silent
+        am.setMicrophoneMute(true);
+        boolean muted = am.isMicrophoneMute();
+        rec.startRecording();
+        short[] mute = new short[rate / 2];
+        int mg = 0;
+        while (mg < mute.length) { int r = rec.read(mute, mg, mute.length - mg); if (r <= 0) break; mg += r; }
         rec.stop(); rec.release();
+        am.setMicrophoneMute(false);
+        double ms = 0; for (int i = mg / 2; i < mg; i++) ms += (double) mute[i] * mute[i];
+        log("audio mic muted " + muted + " then " + am.isMicrophoneMute() + " rms " + Math.round(Math.sqrt(ms / Math.max(1, mg - mg / 2))));
         int lead = 0;
         while (lead < got && in[lead] == 0) lead++;
         int end = Math.min(got, lead + rate);
