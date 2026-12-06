@@ -61,6 +61,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     private final InCalls inCall = new InCalls();
     private final TreeMap<Integer, String> carMode = new TreeMap<>();   // CarModeTracker: the packages in car mode by priority
     private final Set<String> testCompanions = new HashSet<>();         // `telecom add-or-remove-call-companion-app`
+    private String testRedirection;                                     // `telecom set-test-call-redirection-app`
 
     private final Pstn pstn = Telephony.pstn();   // null: no modem that makes calls
     private Cs pstnCs;
@@ -325,6 +326,12 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         if (!Objects.equals(before, now)) inCall.ui.rebind();
     }
+    /** RoleManagerAdapterImpl's override of the call redirection app (test only) */
+    public void setTestDefaultCallRedirectionApp(String pkg) {
+        enforce(Manifest.permission.MODIFY_PHONE_STATE, null);
+        ShellCmd.shellOnly();
+        synchronized (this) { testRedirection = pkg; }
+    }
     public void addOrRemoveTestCallCompanionApp(String pkg, boolean add) {
         enforce(Manifest.permission.MODIFY_PHONE_STATE, null);
         ShellCmd.shellOnly();
@@ -380,6 +387,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                     case "get-system-dialer": pw.println(getSystemDialerPackage(SHELL)); return 0;
                     case "cleanup-stuck-calls": cleanupStuckCalls(); return 0;
                     case "reset-car-mode": resetCarMode(); return 0;
+                    case "set-test-call-redirection-app": setTestDefaultCallRedirectionApp(getNextArg()); return 0;
                     case "add-or-remove-call-companion-app": {
                         String p = getNextArgRequired();
                         addOrRemoveTestCallCompanionApp(p, "1".equals(getNextArgRequired()));
@@ -393,7 +401,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                     }
                     case "wait-on-handlers": waitOnHandlers(); return 0;
                     default: return unknown(cmd, "set-phone-account-enabled, set-phone-account-disabled, unregister-phone-account, set-user-selected-outgoing-phone-account, "
-                            + "set-default-dialer, get-default-dialer, set-system-dialer, get-system-dialer, cleanup-stuck-calls, reset-car-mode, add-or-remove-call-companion-app, is-non-ui-in-call-service-bound, wait-on-handlers");
+                            + "set-default-dialer, get-default-dialer, set-system-dialer, get-system-dialer, cleanup-stuck-calls, reset-car-mode, set-test-call-redirection-app, add-or-remove-call-companion-app, is-non-ui-in-call-service-bound, wait-on-handlers");
                 }
             }
             /** COMPONENT ID USER_SERIAL; user 0 (serial 0) is the only user here. */
@@ -486,6 +494,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         Bundle extras = new Bundle();
         android.telecom.StatusHints hints;
         com.android.internal.telecom.IVideoProvider video;
+        android.telecom.GatewayInfo gateway;   // a redirected call's (CallRedirectionService.redirectCall)
         Call(String id, PhoneAccountHandle h, int uid, boolean incoming) { this.id = id; this.h = h; this.uid = uid; this.incoming = incoming; }
     }
     /** CallsManager.checkIncomingCallPermitted / isOutgoingCallPermitted for self-managed accounts: at most one ringing call and
@@ -585,11 +594,114 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             BroadcastQueue.broadcast(null, i, null, new android.content.IIntentReceiver.Stub() {
                 @Override public void performReceive(Intent in, int code, String number, Bundle b, boolean ordered, boolean sticky, int user) {
                     if (number == null) { D.log("broker: telecom: outgoing call cancelled by a NEW_OUTGOING_CALL receiver"); return; }
-                    Scheduling.TIMER.execute(() -> connect(to, false, Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null), callExtras, uid));   // off the broadcast queue's lock
+                    Scheduling.TIMER.execute(() -> new Redirection(to, Uri.fromParts(PhoneAccount.SCHEME_TEL, number, null), callExtras, uid).next(true));   // off the broadcast queue's lock
                 }
             }, android.app.Activity.RESULT_OK, handle.getSchemeSpecificPart(), null, new String[] {Manifest.permission.PROCESS_OUTGOING_CALLS},
                     null, null, true, false, android.os.Process.SYSTEM_UID, android.os.Process.myPid(), 0);
         } finally { Binder.restoreCallingIdentity(t); }
+    }
+    /**
+     * CallRedirectionProcessor: the user's call redirection app (ROLE_CALL_REDIRECTION or the shell's test app), then the
+     * carrier's (KEY_CALL_REDIRECTION_SERVICE_COMPONENT_NAME_STRING) gets the call (placeCall, interactive only for the
+     * user's app outside car mode) and answers placeCallUnmodified, redirectCall (another number as the gateway, another
+     * account) or cancelCall; 5 s each (Timeouts), the user's app timing out cancels the call. Then the call is placed
+     * (CallsManager.onCallRedirectionComplete: not if cancelled, without an account or with an emergency number).
+     * Not built: Telecom's dialog that asks the user to confirm a redirection (confirmFirst), the call is placed as redirected.
+     */
+    final class Redirection extends android.app.IServiceConnection.Stub {
+        private PhoneAccountHandle h; private final Uri address; private final Bundle extras; private final int uid;
+        private boolean user, cancel, pending;
+        private android.telecom.GatewayInfo gateway;
+        private java.util.concurrent.ScheduledFuture<?> timeout;
+        private com.android.internal.telecom.ICallRedirectionService s;
+        Redirection(PhoneAccountHandle h, Uri address, Bundle extras, int uid) { this.h = h; this.address = address; this.extras = extras; this.uid = uid; }
+        /** user: the user's app (else the carrier's) */
+        synchronized void next(boolean user) {
+            this.user = user;
+            ComponentName cn = service(user);
+            if (cn == null) { if (user) next(false); else complete(); return; }
+            redirector = cn.getPackageName();
+            long t = Binder.clearCallingIdentity();
+            try {
+                int b = ActiveServices.bind(new Intent(android.telecom.CallRedirectionService.SERVICE_INTERFACE).setComponent(cn), null, this,
+                        Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE | Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS, null, "android",
+                        android.os.Process.SYSTEM_UID, android.os.Process.myPid());
+                D.log("broker: telecom: call redirection service " + cn.flattenToShortString() + (b == 1 ? " bound" : " not bound (" + b + ")"));
+            } finally { Binder.restoreCallingIdentity(t); }
+            pending = true;
+            timeout = Scheduling.TIMER.schedule(this::timedOut, 5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        /** CallRedirectionProcessorHelper: the app's CallRedirectionService protected by BIND_CALL_REDIRECTION_SERVICE */
+        private ComponentName service(boolean user) {
+            Intent i = new Intent(android.telecom.CallRedirectionService.SERVICE_INTERFACE);
+            if (user) {
+                String pkg;
+                synchronized (Telecom.this) { pkg = testRedirection; }
+                if (pkg == null) {
+                    List<String> l = ((Roles) Broker.service("role")).getRoleHoldersAsUser(android.app.role.RoleManager.ROLE_CALL_REDIRECTION, 0);
+                    pkg = l.isEmpty() ? null : l.get(0);
+                }
+                if (pkg == null || pkg.isEmpty()) return null;
+                i.setPackage(pkg);
+            } else {
+                android.os.PersistableBundle b = Telephony.carrierConfig();
+                String f = b == null || !Pstn.HANDLE.equals(h) ? null : b.getString(android.telephony.CarrierConfigManager.KEY_CALL_REDIRECTION_SERVICE_COMPONENT_NAME_STRING);
+                ComponentName cn = f == null ? null : ComponentName.unflattenFromString(f);
+                if (cn == null) return null;
+                i.setComponent(cn);
+            }
+            for (Object o : Broker.pm.queryIntentServices(i, null, 0, 0).getList()) {
+                android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
+                if (Manifest.permission.BIND_CALL_REDIRECTION_SERVICE.equals(si.permission)) return new ComponentName(si.packageName, si.name);
+            }
+            return null;
+        }
+        public synchronized void connected(ComponentName name, IBinder service, android.app.IBinderSession session, boolean dead) {
+            if (service == null || !pending || s != null) return;
+            s = com.android.internal.telecom.ICallRedirectionService.Stub.asInterface(service);
+            String n = address.getSchemeSpecificPart(), network = android.telephony.PhoneNumberUtils.extractNetworkPortion(n);
+            Uri plain = network == null ? address : Uri.fromParts(address.getScheme(), network, null);
+            boolean car;
+            synchronized (Telecom.this) { car = !carMode.isEmpty(); }
+            try { s.placeCall(adapter, plain, plain, h, user && !car); }
+            catch (RemoteException e) { D.log("broker: telecom: call redirection: " + e); }
+        }
+        private final com.android.internal.telecom.ICallRedirectionAdapter adapter = new com.android.internal.telecom.ICallRedirectionAdapter.Stub() {
+            public void cancelCall() { synchronized (Redirection.this) { cancel = true; done(); } }
+            public void placeCallUnmodified() { synchronized (Redirection.this) { done(); } }
+            public void redirectCall(Uri gatewayUri, PhoneAccountHandle target, boolean confirmFirst) {
+                synchronized (Redirection.this) {
+                    String n = address.getSchemeSpecificPart(), network = android.telephony.PhoneNumberUtils.extractNetworkPortion(n);
+                    String post = network == null ? "" : n.substring(Math.min(n.length(), network.length()));
+                    if (gatewayUri != null) gateway = new android.telecom.GatewayInfo(redirector, post.isEmpty() ? gatewayUri
+                            : new Uri.Builder().scheme(gatewayUri.getScheme()).encodedOpaquePart(gatewayUri.getSchemeSpecificPart() + post).build(), address);
+                    h = target;
+                    done();
+                }
+            }
+        };
+        private String redirector = "";
+        private synchronized void timedOut() {
+            if (!pending) return;
+            D.log("broker: telecom: " + (user ? "user-defined" : "carrier") + " call redirection has timed out");
+            try { if (s != null) s.notifyTimeout(); } catch (RemoteException e) { }
+            if (user) cancel = true;
+            done();
+        }
+        /** onCallRedirectionComplete of one service: the carrier's next, unless the user's app cancelled the call */
+        private void done() {
+            if (!pending) return;
+            pending = false; s = null;
+            if (timeout != null) timeout.cancel(false);
+            long t = Binder.clearCallingIdentity();
+            try { ActiveServices.unbind(this); } finally { Binder.restoreCallingIdentity(t); }
+            if (user && !cancel) Scheduling.TIMER.execute(() -> next(false)); else Scheduling.TIMER.execute(this::complete);
+        }
+        private void complete() {
+            boolean emergency = gateway != null && android.telephony.PhoneNumberUtils.isEmergencyNumber(gateway.getGatewayAddress().getSchemeSpecificPart());
+            if (cancel || h == null || emergency) { D.log("broker: telecom: outgoing call not placed after call redirection" + (cancel ? " (cancelled)" : h == null ? " (no account)" : " (emergency number)")); return; }
+            connect(h, false, address, extras, uid, null, gateway);
+        }
     }
     /** PhoneAccountRegistrar.getOutgoingPhoneAccountForScheme: the user's choice, else the only call-capable account for it. */
     private synchronized PhoneAccountHandle outgoing(String scheme) {
@@ -603,10 +715,14 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     /** ConnectionServiceWrapper.createConnection (createConference for a conference): the account's ConnectionService, bound
      *  once for all its calls (ConnectionServiceRepository; as Telecom: auto create, foreground), gets the adapter and is
      *  asked for the connection. A failed bind fails the call (it is dropped). */
-    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid) { connect(h, incoming, address, extras, uid, null); }
-    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid, List<Uri> participants) {
+    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid) { connect(h, incoming, address, extras, uid, null, null); }
+    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid, List<Uri> participants) { connect(h, incoming, address, extras, uid, participants, null); }
+    /** gateway: the call goes to its gateway address (CallsManager.placeOutgoingCall) */
+    private void connect(PhoneAccountHandle h, boolean incoming, Uri address, Bundle extras, int uid, List<Uri> participants, android.telecom.GatewayInfo gateway) {
         Call c = new Call(newId(), h, uid, incoming);
         c.conference = participants != null;
+        c.gateway = gateway;
+        if (gateway != null) address = gateway.getGatewayAddress();
         int video = extras.getInt(TelecomManager.EXTRA_START_CALL_WITH_VIDEO_STATE, android.telecom.VideoProfile.STATE_AUDIO_ONLY);
         c.address = address;
         c.videoState = video;
@@ -1050,7 +1166,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 .setDisconnectCause(c.cause != null ? c.cause : new DisconnectCause(DisconnectCause.UNKNOWN))
                 .setCapabilities(caps).setProperties(props).setSupportedAudioRoutes(CallAudioState.ROUTE_SPEAKER)
                 .setConnectTimeMillis(c.connected).setCreationTimeMillis(c.created)
-                .setHandle(c.address).setHandlePresentation(TelecomManager.PRESENTATION_ALLOWED)
+                .setHandle(c.address).setHandlePresentation(TelecomManager.PRESENTATION_ALLOWED).setGatewayInfo(c.gateway)
                 .setCallerDisplayName(c.name == null ? null : c.name.toString()).setCallerDisplayNamePresentation(TelecomManager.PRESENTATION_ALLOWED)
                 .setAccountHandle(c.h).setVideoState(c.videoState)
                 .setCallDirection(c.incoming ? android.telecom.Call.Details.DIRECTION_INCOMING : android.telecom.Call.Details.DIRECTION_OUTGOING)

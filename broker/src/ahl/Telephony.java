@@ -1395,6 +1395,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     @Override public void performReceive(Intent in, int code, String data, Bundle extras, boolean ordered, boolean sticky, int user) { received(i, null); }
                 });
     }
+    /** The SIM's carrier configuration, or null without the phone process. */
+    static PersistableBundle carrierConfig() {
+        Telephony t;
+        synchronized (Telephony.class) { t = one; }
+        return t == null ? null : t.carrierConfigs.config(true);
+    }
     static String defaultApp() { return ((Roles) Broker.service("role")).first(Roles.SMS); }
     /** SmsApplication.getApplicationCollectionInternal: the app's receiver of SMS_DELIVER protected by BROADCAST_SMS, or null. */
     private static android.content.ComponentName smsReceiver(String app) {
