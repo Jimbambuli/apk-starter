@@ -50,11 +50,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         boolean noAbi;       // has native code, none for this device
         String kept;         // uninstalled, its data kept (DELETE_KEEP_DATA): "VERSION:SIGNER,..."; p is null then
         boolean notLoaded;   // likewise (kept), for this broker: its files are not what was installed
-        String apex;         // an app of an APEX: its APK there (APEX_APPS), not in the registry
+        String apex;         // an app of the system image outside the registry: its APK (APEX_APPS, the phone package)
     }
     /** Apps of APEXes this runtime has (components/aosp.sh): NsdService finds its resources by this path (DeviceConfigUtils). */
     static final String[][] APEX_APPS = {{"com.android.connectivity.resources",
             "/apex/com.android.tethering/priv-app/ServiceConnectivityResources/ServiceConnectivityResources.apk"}};
+    /** The package of the phone process (broker/phone): what TeleService declares of the broker's telephony. */
+    static final String PHONE_PACKAGE = "com.android.phone";
     /** Installed packages; replaced as a whole on install/uninstall (copy on write), so readers never see a half change. */
     volatile Map<String, Pkg> byName = new LinkedHashMap<>();
     volatile Map<Integer, Pkg> byUid = new HashMap<>();
@@ -181,7 +183,9 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
                 k.kept = Signers.kept(k.name); k.notLoaded = true; k.p = null; kept.put(k.name, k);
                 continue;
             }
-            names.put(k.name, k); uids.put(k.uid, k);
+            names.put(k.name, k);
+            // a shared uid stays its first package's (android.uid.system's: the platform's, "android")
+            if (k.uid != android.os.Process.SYSTEM_UID) uids.putIfAbsent(k.uid, k);
             D.log("broker: installed " + k.name + " uid " + k.uid + " versionCode " + k.p.mVersionCode + " activities "
                     + k.p.activities.size() + (k.p.splitNames != null ? " splits " + Arrays.toString(k.p.splitNames) : "") + (k.priv ? " privileged" : "")
                     + " requested " + k.p.requestedPermissions + " granted " + k.granted + " (parse " + D.ms(t) + " ms)");
@@ -194,6 +198,10 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
             scan(k, false);
             names.put(k.name, k); uids.put(k.uid, k);
         }
+        // the phone process's package (com.android.phone, android.uid.phone): its TelephonyConnectionService is the broker's
+        // (ahl.Pstn, ActiveServices.IN_BROKER), which Telecom binds for the SIM's account; the uid's package stays TelephonyProvider
+        Pkg phone = new Pkg(); phone.name = PHONE_PACKAGE; phone.apex = System.getenv("AHL_B") + "/phone/phone.apk"; phone.priv = true; phone.uid = android.os.Process.PHONE_UID;
+        if (new File(phone.apex).exists()) { scan(phone, false); names.put(phone.name, phone); uids.putIfAbsent(phone.uid, phone); }
         byName = names; byUid = uids;
         regrant();   // permissions apps define: their definers are all known now
         staticOverlays();
@@ -824,9 +832,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         return l;
     }
     public String[] getPackagesForUid(int uid) {
-        if (UserHandle.getAppId(uid) == android.os.Process.SYSTEM_UID) return new String[] {"android"};
+        // the packages of a shared user too (android.uid.system: the platform and Telecom; android.uid.phone; android.uid.shared)
+        int app = UserHandle.getAppId(uid);
+        List<String> l = new ArrayList<>();
+        if (app == android.os.Process.SYSTEM_UID) l.add("android");
         Pkg k = forUid(uid);
-        return k == null ? null : new String[] {k.name};
+        if (k != null) l.add(k.name);
+        if (app < android.os.Process.FIRST_APPLICATION_UID || k != null && k.p != null && k.p.mSharedUserId != null)
+            for (Pkg o : byName.values()) if (o.uid == app && o != k) l.add(o.name);
+        return l.isEmpty() ? null : l.toArray(new String[0]);
     }
     public String getNameForUid(int uid) { Pkg k = forUid(uid); return k == null ? null : k.name; }
     public String getSdkSandboxPackageName() { return null; } // no SDK sandbox package installed
@@ -1008,7 +1022,7 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Sensors.feature(f, PackageManager.FEATURE_AUDIO_OUTPUT);   // the sound server's, or none (output dropped, as muted)
         if (System.getenv("AHL_PULSE") != null) {
             Sensors.feature(f, PackageManager.FEATURE_MICROPHONE);   // the sound server's sources
-            Sensors.feature(f, PackageManager.FEATURE_TELECOM);      // CDD 7.4.1.2: microphone and audio output, so VoIP calls through Telecom (ahl.Telecom)
+            Sensors.feature(f, PackageManager.FEATURE_TELECOM);      // CDD 7.4.1.2: microphone and audio output, so VoIP calls through Telecom (TelecomLoader)
         }
         Sensors.feature(f, PackageManager.FEATURE_MIDI);   // MidiService (ahl.Midi)
         Sensors.feature(f, PackageManager.FEATURE_APP_WIDGETS);   // AppWidgetService (ahl.AppWidgets) with the starter app as host

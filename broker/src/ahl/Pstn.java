@@ -20,8 +20,10 @@ import com.android.internal.telecom.IConnectionServiceAdapter;
 import java.util.*;
 
 /**
- * TelephonyConnectionService of the phone process on ModemManager's Modem.Voice: the ConnectionService of the SIM's account
- * (TelecomAccountRegistry). Telecom (ahl.Telecom) uses it in-process as a bound service. A connection is one call object of
+ * TelephonyConnectionService of the phone process on ModemManager's Modem.Voice: the ConnectionService of the SIM's account,
+ * which it registers in Telecom as TelecomAccountRegistry does. AOSP's Telecom binds it as the service of the phone package
+ * (ActiveServices.IN_BROKER); what it tells Telecom goes on a thread of its own, in order, as the one-way calls of another
+ * process would. A connection is one call object of
  * ModemManager (org.freedesktop.ModemManager1.Call) with the states GsmConnection reports; the requests map to 3GPP
  * call handling as ModemManager offers it: hold and swap are Voice.HoldAndAccept (AT+CHLD=2), answering a waiting call
  * holds the active one the same way, a conference is the GSM multiparty call (Call.JoinMultiparty, LeaveMultiparty;
@@ -55,7 +57,45 @@ final class Pstn extends com.android.internal.telecom.IConnectionService.Stub {
     private synchronized Conn byId(String id) { for (Conn c : byPath.values()) if (id.equals(c.id)) return c; return null; }
     private synchronized List<Conn> all() { return new ArrayList<>(byPath.values()); }
     private interface Tell { void to(IConnectionServiceAdapter a) throws RemoteException; }
-    private void tell(Tell t) { for (IConnectionServiceAdapter a : adapters) try { t.to(a); } catch (RemoteException e) { adapters.remove(a); } }
+    /** Telecom's side: the adapters' calls and the account, on their own thread (oneway, as from the phone process). */
+    private final java.util.concurrent.ExecutorService toTelecom = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "pstn-telecom"));
+    private void tell(Tell t) { toTelecom.execute(() -> { for (IConnectionServiceAdapter a : adapters) try { t.to(a); } catch (RemoteException e) { adapters.remove(a); } }); }
+    private static com.android.internal.telecom.ITelecomService telecom() {
+        return com.android.internal.telecom.ITelecomService.Stub.asInterface(TelecomLoader.service());
+    }
+
+    /** TelecomAccountRegistry: the SIM's account while the SIM is a subscription (registered at each start, as AOSP does). */
+    void account() {
+        Modem.State s = modem.state;
+        PhoneAccount a = null;
+        if (s.subscription()) {
+            String name = s.simName().isEmpty() ? s.operatorName() : s.simName();
+            Uri number = s.line1().isEmpty() ? null : Uri.fromParts(PhoneAccount.SCHEME_TEL, s.line1(), null);
+            a = PhoneAccount.builder(HANDLE, name.isEmpty() ? "SIM" : name).setAddress(number).setSubscriptionAddress(number)
+                    .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER | PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION | PhoneAccount.CAPABILITY_PLACE_EMERGENCY_CALLS)
+                    .setShortDescription(name).setSupportedUriSchemes(List.of(PhoneAccount.SCHEME_TEL, PhoneAccount.SCHEME_VOICEMAIL)).setIsEnabled(true).build();
+        }
+        PhoneAccount next = a;
+        synchronized (this) { if (next == null ? account == null : next.equals(account)) return; account = next; }
+        toTelecom.execute(() -> {
+            try {
+                if (next != null) telecom().registerPhoneAccount(next, Pm.PHONE_PACKAGE); else telecom().unregisterPhoneAccount(HANDLE, Pm.PHONE_PACKAGE);
+                D.log("broker: phone: PSTN account " + (next == null ? "unregistered" : "registered"));
+            } catch (RemoteException | RuntimeException e) { D.log("broker: phone: PSTN account: " + e); }
+        });
+    }
+    private PhoneAccount account;   // registered
+
+    /** Phone.getState (GsmCdmaCallTracker): ringing with a ringing call, off hook with another one, else idle. */
+    synchronized int callState() {
+        int st = android.telephony.TelephonyManager.CALL_STATE_IDLE;
+        for (Conn c : byPath.values()) {
+            if (c.state == TERMINATED) continue;
+            if (c.incoming && (c.state == RINGING_IN || c.state == WAITING)) return android.telephony.TelephonyManager.CALL_STATE_RINGING;
+            st = android.telephony.TelephonyManager.CALL_STATE_OFFHOOK;
+        }
+        return st;
+    }
 
     // ---- ModemManager's side (on the observers' thread)
     /** The calls that are there when the modem is connected (ListCalls), then each signal. */
@@ -95,8 +135,10 @@ final class Pstn extends com.android.internal.telecom.IConnectionService.Stub {
             }
             Bundle x = new Bundle();
             x.putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, c.address);
-            Telecom t = (Telecom) Broker.service("telecom");
-            t.pstnIncoming(x);
+            toTelecom.execute(() -> {
+                try { telecom().addNewIncomingCall(HANDLE, x, Pm.PHONE_PACKAGE); }
+                catch (RemoteException | RuntimeException e) { D.log("broker: phone: addNewIncomingCall: " + e); }
+            });
         }
     }
     /** GsmConnection's state change: to Telecom; the end is told once, then the call is deleted. */

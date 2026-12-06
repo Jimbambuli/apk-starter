@@ -81,4 +81,7 @@ public interface ITelephony extends android.os.IInterface {
         public Stub() {}
         public android.os.IBinder asBinder() { return this; }
     }
+    boolean isInEmergencySmsMode() throws android.os.RemoteException;
+    android.content.ComponentName getDefaultRespondViaMessageApplication(int userId, boolean updateIfNeeded) throws android.os.RemoteException;
+    android.telephony.PhoneCapability getPhoneCapability() throws android.os.RemoteException;
 }

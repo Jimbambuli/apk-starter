@@ -251,6 +251,13 @@ case $role in
     ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $AHL_REG/$pkg /data/app/$pkg
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/ahl/broker.sock
         "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
+    # the other packages of its shared user (android.uid.shared: ContactsProvider and BlockedNumberProvider in the process
+    # android.process.acore): their APKs and data directories, as a process of that uid has them on Android
+    while read -r o u _; do
+      [ "$u" = "$uid" ] && [ "$o" != "$pkg" ] && [ -d $AHL_REG/$o ] || continue
+      mkdir -p $AHL_APPS/$o/ce $AHL_APPS/$o/de $d/root/app/$o $d/root/user/0/$o $d/root/user_de/0/$o
+      ex+=(--ro-bind $AHL_REG/$o /data/app/$o --bind $AHL_APPS/$o/ce /data/user/0/$o --bind $AHL_APPS/$o/de /data/user_de/0/$o)
+    done < $AHL_REG/packages.conf
     # apps that see every package (the broker sets AHL_ALL_APKS for QUERY_ALL_PACKAGES): all installed APKs read-only
     [ -n "$AHL_ALL_APKS" ] && ex+=(--ro-bind $AHL_REG /data/app)
     # native libraries the broker extracted at install (Pm.installNativeLibraries)
