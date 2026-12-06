@@ -24,8 +24,8 @@ final class Priority extends Binder {
 
     static int raise(int uid, int pid, int tid, int prio) {
         long t0 = System.nanoTime();
-        int outer = Rpc.outerPid(uid, pid), t = outer == 0 ? 0 : thread(outer, tid);
-        String s = t == 0 ? "error no thread " + tid + " in the caller" : Rpc.raise(outer, t, prio);
+        int t = thread(pid, tid);
+        String s = t == 0 ? "error no thread " + tid + " in the caller" : Rpc.raise(pid, t, prio);
         D.log("broker: thread priority of uid " + uid + " pid " + pid + " tid " + tid + " to " + prio + ": " + s + " ("
                 + (System.nanoTime() - t0) / 1000 + " us)");
         return s == null || s.startsWith("error") ? android.system.OsConstants.EACCES : 0;

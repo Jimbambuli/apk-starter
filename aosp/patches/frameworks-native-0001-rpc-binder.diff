@@ -449,14 +449,16 @@ index 9574ea9..e11334d 100644
  
  #include <inttypes.h>
  
-@@ -76,6 +82,180 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
+@@ -76,6 +82,198 @@ static bool enableAncillaryFds(RpcSession::FileDescriptorTransportMode mode) {
      LOG_ALWAYS_FATAL("Invalid FileDescriptorTransportMode: %d", static_cast<int>(mode));
  }
  
 +namespace {
-+// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, pid
++// RpcWireTransaction::reserved[0] of a forwarded call; reserved[1], [2]: the original caller's uid, and its pid in the
++// receiver's pid namespace (0: none there)
 +constexpr uint32_t kForwardedCallerMagic = 0x63676577; // "ahl"
 +std::atomic<bool> gForwardForeignBinders = false;
++std::atomic<pid_t (*)(pid_t, pid_t)> gForwardedPidMapper = nullptr; // RpcSession::setForwardedPidMapper
 +// set by a forwarder for the one transaction it sends (taken by RpcState::transactAddress)
 +struct ForwardedCaller {
 +    bool set = false;
@@ -475,7 +477,8 @@ index 9574ea9..e11334d 100644
 +// with the caller's identity; the target's death goes on to every session it was sent to.
 +class RpcForwarder : public BBinder, public IBinder::DeathRecipient {
 +public:
-+    explicit RpcForwarder(const sp<IBinder>& target) : mTarget(target) {}
++    RpcForwarder(const sp<IBinder>& target, const sp<RpcSession>& targetSession)
++          : mTarget(target), mTargetSession(targetSession) {}
 +    // not under gForwardersMutex (linkToDeath may call back): DEAD_OBJECT (the target is dead
 +    // already) or INVALID_OPERATION (its session takes no incoming calls) mean no death would ever
 +    // come; the caller then counts the forwarder as dead (died())
@@ -527,8 +530,18 @@ index 9574ea9..e11334d 100644
 +        d.markForBinder(mTarget);
 +        if (status_t st = d.appendFrom(&data, 0, data.dataSize()); st != OK) return st;
 +        IPCThreadState* ipc = IPCThreadState::self();
++        // as the kernel's binder: the caller's pid in the receiver's pid namespace, 0 if it has none there
++        pid_t pid = 0;
++        pid_t receiverPid;
++        uid_t receiverUid;
++        if (auto map = gForwardedPidMapper.load(); map != nullptr) {
++            if (sp<RpcSession> s = mTargetSession.promote();
++                s != nullptr && s->getCallerIdentity(&receiverPid, &receiverUid)) {
++                pid = map(ipc->getCallingPid(), receiverPid);
++            }
++        }
 +        const ForwardedCaller saved = tForwardedCaller;
-+        tForwardedCaller = {true, ipc->getCallingUid(), ipc->getCallingPid()};
++        tForwardedCaller = {true, ipc->getCallingUid(), pid};
 +        Parcel r;
 +        status_t st = mTarget->transact(code, d, &r, flags);
 +        tForwardedCaller = saved;
@@ -538,6 +551,7 @@ index 9574ea9..e11334d 100644
 +
 +private:
 +    const sp<IBinder> mTarget;
++    const wp<RpcSession> mTargetSession; // its caller identity: the receiver's pid
 +    std::set<wp<RpcSession>> mSessions; // with gForwardersMutex
 +    bool mDead = false;                 // with gForwardersMutex: the target died (or never linked)
 +};
@@ -545,6 +559,10 @@ index 9574ea9..e11334d 100644
 +
 +void RpcSession::setForwardForeignBinders(bool enable) {
 +    gForwardForeignBinders.store(enable);
++}
++
++void RpcSession::setForwardedPidMapper(pid_t (*mapper)(pid_t callerPid, pid_t receiverPid)) {
++    gForwardedPidMapper.store(mapper);
 +}
 +
 +sp<IBinder> RpcState::binderForSession(const sp<RpcSession>& session, const sp<IBinder>& binder) {
@@ -560,7 +578,7 @@ index 9574ea9..e11334d 100644
 +            if (f != nullptr) {
 +                if (!f->sentTo(session)) dead = f;
 +            } else {
-+                f = sp<RpcForwarder>::make(binder);
++                f = sp<RpcForwarder>::make(binder, bp->getPrivateAccessor().rpcSession());
 +                f->sentTo(session);
 +                gForwarders[binder.get()] = f;
 +                gForwarderTargets[f.get()] = binder.get();
@@ -630,7 +648,7 @@ index 9574ea9..e11334d 100644
  RpcState::RpcState() {}
  RpcState::~RpcState() {}
  
-@@ -198,6 +378,15 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
+@@ -198,6 +396,15 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
      if (auto it = mNodeForAddress.find(address); it != mNodeForAddress.end()) {
          *out = it->second.binder.promote();
  
@@ -646,7 +664,7 @@ index 9574ea9..e11334d 100644
          // implicitly have strong RPC refcount, since we received this binder
          it->second.timesRecd++;
          return OK;
-@@ -218,6 +407,9 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
+@@ -218,6 +425,9 @@ status_t RpcState::onBinderEntering(const sp<RpcSession>& session, uint64_t addr
      // device global binders in the RPC world).
      it->second.binder = *out = BpBinder::PrivateAccessor::create(session, it->first);
      it->second.timesRecd = 1;
@@ -656,7 +674,7 @@ index 9574ea9..e11334d 100644
      return OK;
  }
  
-@@ -630,9 +822,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+@@ -630,9 +840,9 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
          }
      });
  
@@ -668,7 +686,7 @@ index 9574ea9..e11334d 100644
      }
  
      uint64_t asyncNumber = 0;
-@@ -692,6 +884,12 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
+@@ -692,6 +902,12 @@ status_t RpcState::transactInternal(const sp<RpcSession::RpcConnection>& connect
              // bodySize didn't overflow => this cast is safe
              .parcelDataSize = static_cast<uint32_t>(data.dataSize()),
      };
@@ -681,7 +699,7 @@ index 9574ea9..e11334d 100644
  
      iovec iovs[]{
              {&command, sizeof(RpcWireHeader)},
-@@ -869,7 +1067,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
+@@ -869,7 +1085,7 @@ status_t RpcState::waitForReply(const sp<RpcSession::RpcConnection>& connection,
  
  status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& connection,
                                           const sp<RpcSession>& session, uint64_t addr,
@@ -690,7 +708,7 @@ index 9574ea9..e11334d 100644
      RpcDecStrong body = {
              .address = RpcWireAddress::fromRaw(addr),
      };
-@@ -880,6 +1078,8 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
+@@ -880,6 +1096,8 @@ status_t RpcState::sendDecStrongToTarget(const sp<RpcSession::RpcConnection>& co
          auto it = mNodeForAddress.find(addr);
          LOG_ALWAYS_FATAL_IF(it == mNodeForAddress.end(),
                              "Sending dec strong on unknown address %" PRIu64, addr);
@@ -699,7 +717,7 @@ index 9574ea9..e11334d 100644
  
          LOG_ALWAYS_FATAL_IF(it->second.timesRecd < target, "Can't dec count of %zu to %zu.",
                              it->second.timesRecd, target);
-@@ -953,12 +1153,27 @@ status_t RpcState::processCommand(
+@@ -953,12 +1171,27 @@ status_t RpcState::processCommand(
                         "used to distinguish callers)",
      };
      const IPCThreadState::SpGuard* origGuard;
@@ -728,7 +746,7 @@ index 9574ea9..e11334d 100644
              kernelBinderState->restoreGetCallingSpGuard(origGuard);
          }
      });
-@@ -979,6 +1194,9 @@ status_t RpcState::processCommand(
+@@ -979,6 +1212,9 @@ status_t RpcState::processCommand(
          case RPC_COMMAND_DEC_STRONG:
              result = processDecStrong(connection, session, command);
              break;
@@ -738,7 +756,7 @@ index 9574ea9..e11334d 100644
          default:
              // We should always know the version of the opposing side, and since the
              // RPC-binder-level wire protocol is not self synchronizing, we have no way
-@@ -1183,7 +1401,31 @@ processTransactInternalTailCall:
+@@ -1183,7 +1419,31 @@ processTransactInternalTailCall:
                  bool origAllowNested = connection->allowNested;
                  connection->allowNested = !oneway;
  
@@ -770,7 +788,7 @@ index 9574ea9..e11334d 100644
  
                  connection->allowNested = origAllowNested;
              } else {
-@@ -1407,6 +1649,37 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
+@@ -1407,6 +1667,37 @@ status_t RpcState::processDecStrong(const sp<RpcSession::RpcConnection>& connect
      return doDecStrong(session, RpcWireAddress::toRaw(body.address), body.amount);
  }
  
@@ -928,7 +946,7 @@ index f2af544..3e0c10e 100644
  #include <map>
  #include <optional>
  #include <type_traits>
-@@ -116,6 +117,31 @@ public:
+@@ -116,6 +117,38 @@ public:
       * Set the transport for sending and receiving file descriptors.
       */
      LIBBINDER_EXPORTED void setFileDescriptorTransportMode(FileDescriptorTransportMode mode);
@@ -951,6 +969,13 @@ index f2af544..3e0c10e 100644
 +     */
 +    LIBBINDER_EXPORTED static void setForwardForeignBinders(bool enable);
 +    /**
++     * Process-wide, for forwarded calls: the pid they carry is mapper(callerPid, receiverPid), both pids as this process
++     * sees them (receiverPid: the caller identity of the target's session); the caller's pid in the receiver's pid
++     * namespace, 0 if it has none there, as the kernel's binder reports it. Without a mapper (or without a caller
++     * identity of the target's session) forwarded calls carry pid 0.
++     */
++    LIBBINDER_EXPORTED static void setForwardedPidMapper(pid_t (*mapper)(pid_t callerPid, pid_t receiverPid));
++    /**
 +     * Transactions arriving on this session may carry a forwarded caller identity (from a peer that
 +     * forwards, see setForwardForeignBinders); it is then used instead of the session's caller
 +     * identity. Only for sessions to a trusted peer.
@@ -960,7 +985,7 @@ index f2af544..3e0c10e 100644
      LIBBINDER_EXPORTED FileDescriptorTransportMode getFileDescriptorTransportMode();
  
      /**
-@@ -394,6 +420,10 @@ private:
+@@ -394,6 +427,10 @@ private:
      size_t mMaxOutgoingConnections = kDefaultMaxOutgoingConnections;
      std::optional<uint32_t> mProtocolVersion;
      FileDescriptorTransportMode mFileDescriptorTransportMode = FileDescriptorTransportMode::NONE;
