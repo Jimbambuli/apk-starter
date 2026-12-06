@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App isolation (tests/smoke/isoapp.sh), app B: without INTERNET (no network namespace of the host). Dex of isotest -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.isoapp2"
+    android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <application android:label="IsoB" android:hasCode="true">
+        <activity android:name="io.github.jimbambuli.ahl.isotest.AppMain" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name="io.github.jimbambuli.ahl.isotest.Iso" android:process=":iso" android:isolatedProcess="true" />
+    </application>
+</manifest>
