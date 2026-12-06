@@ -4,7 +4,7 @@
 #   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, their media files from dl.google.com, not part of the result) against the known failures (data/cts-exceptions.txt)
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   the NDK, native methods and services against the known gaps (ndk), a native app (native), system services (sys: network, audio, background work), several networks (net2), a VPN of the host (vpn), media (codecs, extractor, muxer, video on a SurfaceView),
-#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
+#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), system broadcasts (events), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
 #   may and the command line of 0.9.5 (starter), whose APKs are verified when (sign), MediaStore and what apps see of each other's files (files)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
@@ -159,6 +159,8 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-input; if bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; exit 1; fi   # game controllers (uinput) via EventHub/InputReader
   T0=$(date +%s); O=$LOGD/smoke-hw       # sensors, display rotation, location, Wi-Fi with fake services (hwfake.py) on a private bus
   if AHL_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O > $O.txt 2>&1; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
+  T0=$(date +%s); O=$LOGD/smoke-events   # system broadcasts from the desktop's state with fakes (evfake.py) on a private bus
+  if bash $TREE/broker/events.sh $TREE $O > $O.txt 2>&1; then echo "events   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "events   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-bt       # Bluetooth with a fake BlueZ (btfake.py) on a private bus
   if bash $TREE/broker/bt.sh $TREE $O > $O.txt 2>&1; then echo "bt       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "bt       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; exit 1; fi
   T0=$(date +%s); O=$LOGD/smoke-dev      # fingerprint, NFC and telephony with fakes (devfake.py) on a private bus

@@ -460,7 +460,7 @@ final class Services {
             // a shown one may be clicked
             Broker.PENDING.add(() -> { synchronized (this) { return active.entrySet().stream().anyMatch(e -> e.getValue().getNotification().contentIntent != null && DesktopNotifications.IDS.containsKey(e.getKey())); } });
             DesktopNotifications.onClick = this::clicked;
-            DesktopNotifications.onClosed = k -> { synchronized (this) { active.remove(k); } Life.changed(); };
+            DesktopNotifications.onClosed = k -> { removed(k, android.service.notification.NotificationListenerService.REASON_CANCEL); Life.changed(); };
         }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
@@ -506,16 +506,23 @@ final class Services {
         public void enqueueNotificationWithTag(String pkg, String opPkg, String tag, int id, android.app.Notification n, int u) {
             own(pkg);
             if (!areNotificationsEnabledForPackage(pkg, Binder.getCallingUid())) { D.log("broker: notification of " + pkg + " id " + id + " dropped (notifications disabled)"); return; }
+            synchronized (this) {   // NMS: a blocked channel posts nothing
+                java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg);
+                android.app.NotificationChannel c = m == null || n.getChannelId() == null ? null : m.get(n.getChannelId());
+                if (c != null && c.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) { D.log("broker: notification of " + pkg + " id " + id + " dropped (channel blocked)"); return; }
+            }
             long ident = Binder.clearCallingIdentity();
             try { post(pkg, Broker.pm.byName.get(pkg).uid, tag, id, n); } finally { Binder.restoreCallingIdentity(ident); }
         }
         /** NotificationManagerService.enqueueNotificationInternal (also for foreground services): kept and shown on the desktop. */
         static void post(String pkg, int uid, String tag, int id, android.app.Notification n) {
             String key = pkg + "|" + tag + "|" + id;
+            android.service.notification.StatusBarNotification sbn;
             synchronized (INSTANCE) {
-                INSTANCE.active.put(key, new android.service.notification.StatusBarNotification(pkg, pkg, id, tag, uid, 0, n,
+                INSTANCE.active.put(key, sbn = new android.service.notification.StatusBarNotification(pkg, pkg, id, tag, uid, 0, n,
                         android.os.UserHandle.of(0), null, System.currentTimeMillis()));
             }
+            NotificationListeners.posted(sbn);
             CharSequence title = n.extras != null ? n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) : null;
             D.log("broker: notification of " + pkg + " id " + id + " \"" + title + "\"");
             DesktopNotifications.HANDLER.post(() -> {   // resources (label, icon) need a Looper thread; gdbus does not block the app
@@ -536,19 +543,34 @@ final class Services {
             PendingIntents.Pir r = n.contentIntent != null ? PendingIntents.pir(n.contentIntent.getTarget()) : null;
             if (r != null) r.sendInner(0, null, null, null, null, null);
             if ((n.flags & android.app.Notification.FLAG_AUTO_CANCEL) != 0) {
-                synchronized (this) { active.remove(key); }
+                removed(key, android.service.notification.NotificationListenerService.REASON_CLICK);
                 DesktopNotifications.close(key);
             }
         }
         public void cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int u) {
-            own(pkg); synchronized (this) { active.remove(pkg + "|" + tag + "|" + id); }
-            DesktopNotifications.HANDLER.post(() -> DesktopNotifications.close(pkg + "|" + tag + "|" + id));
+            own(pkg); cancel(pkg + "|" + tag + "|" + id, android.service.notification.NotificationListenerService.REASON_APP_CANCEL);
         }
         public void cancelAllNotifications(String pkg, int u) { own(pkg); clear(pkg); }
         void clear(String pkg) {
             java.util.List<String> keys = new java.util.ArrayList<>();
-            synchronized (this) { for (String k : active.keySet()) if (k.startsWith(pkg + "|")) keys.add(k); active.keySet().removeAll(keys); }
-            DesktopNotifications.HANDLER.post(() -> { for (String k : keys) DesktopNotifications.close(k); });
+            synchronized (this) { for (String k : active.keySet()) if (k.startsWith(pkg + "|")) keys.add(k); }
+            for (String k : keys) cancel(k, android.service.notification.NotificationListenerService.REASON_APP_CANCEL_ALL);
+        }
+        /** Removed from the active ones and from the desktop; listeners hear it with the reason. */
+        void cancel(String key, int reason) {
+            if (removed(key, reason)) DesktopNotifications.HANDLER.post(() -> DesktopNotifications.close(key));
+        }
+        boolean removed(String key, int reason) {
+            android.service.notification.StatusBarNotification sbn;
+            synchronized (this) { sbn = active.remove(key); }
+            if (sbn != null) NotificationListeners.removed(sbn, reason);
+            return sbn != null;
+        }
+        synchronized java.util.List<android.service.notification.StatusBarNotification> activeList() { return new java.util.ArrayList<>(active.values()); }
+        /** The broker's key of a notification by its StatusBarNotification key (what listeners know it by). */
+        synchronized String keyOf(String sbnKey) {
+            for (java.util.Map.Entry<String, android.service.notification.StatusBarNotification> e : active.entrySet()) if (e.getValue().getKey().equals(sbnKey)) return e.getKey();
+            return null;
         }
         public synchronized android.content.pm.ParceledListSlice getAppActiveNotifications(String pkg, int u) {
             own(pkg); java.util.List<android.service.notification.StatusBarNotification> l = new java.util.ArrayList<>();
@@ -577,8 +599,8 @@ final class Services {
             return k != null && (k.p.applicationInfo.targetSdkVersion < android.os.Build.VERSION_CODES.Q
                     || k.granted.contains(android.Manifest.permission.USE_FULL_SCREEN_INTENT));
         }
-        /** No notification listeners, delegates or suspended (paused) packages here. */
-        public boolean isNotificationListenerAccessGranted(android.content.ComponentName listener) { own(listener.getPackageName()); return false; }
+        /** Granted by the shell (NotificationListeners); no suspended (paused) packages here. */
+        public boolean isNotificationListenerAccessGranted(android.content.ComponentName listener) { own(listener.getPackageName()); return NotificationListeners.granted(listener); }
         /** NotificationManagerService.setNotificationDelegate (PreferencesHelper): kept for the broker's lifetime. */
         final java.util.Map<String, String> delegates = new java.util.concurrent.ConcurrentHashMap<>();
         public void setNotificationDelegate(String callingPkg, String delegate) {
@@ -597,13 +619,173 @@ final class Services {
             return Am.checkComponentPermission(android.Manifest.permission.POST_PROMOTED_NOTIFICATIONS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
                     == PackageManager.PERMISSION_GRANTED;
         }
-        /** ManagedServices.setComponentState for an own listener component: it would be bound only with listener access,
-         *  which nobody has here (isNotificationListenerAccessGranted) */
-        public void requestBindListener(android.content.ComponentName c) { own(c.getPackageName()); }
-        /** ManagedServices.checkServiceTokenLocked: no listener is bound here, so the token is always unknown */
+        /** ManagedServices.setComponentState for an own listener component: bound again if it has listener access */
+        public void requestBindListener(android.content.ComponentName c) { own(c.getPackageName()); NotificationListeners.bind(c); }
         public void requestUnbindListener(android.service.notification.INotificationListener token) {
-            java.util.Objects.requireNonNull(token);
-            throw new SecurityException("Disallowed call from unknown notification listener: " + token.asBinder() + " " + token.getClass());
+            NotificationListeners.Info i = NotificationListeners.check(token);
+            NotificationListeners.unbind(i.cn);
+        }
+        public void requestUnbindListenerComponent(android.content.ComponentName c) { own(c.getPackageName()); NotificationListeners.unbind(c); }
+
+        // ---- the calls of a connected NotificationListenerService (its token: NotificationListeners.check)
+        public android.content.pm.ParceledListSlice getActiveNotificationsFromListener(android.service.notification.INotificationListener token, String[] keys, int trim) {
+            NotificationListeners.Info i = NotificationListeners.check(token);
+            java.util.List<android.service.notification.StatusBarNotification> l = new java.util.ArrayList<>();
+            java.util.List<android.service.notification.StatusBarNotification> all = activeList();
+            if (keys == null) l.addAll(all);
+            else for (String k : keys) for (android.service.notification.StatusBarNotification s : all) if (s.getKey().equals(k)) l.add(s);
+            l.removeIf(s -> !NotificationListeners.visible(i, s));
+            return slice(l);
+        }
+        public android.content.pm.ParceledListSlice getSnoozedNotificationsFromListener(android.service.notification.INotificationListener token, int trim) {
+            NotificationListeners.check(token);
+            synchronized (this) { return slice(snoozed.values()); }
+        }
+        public void cancelNotificationFromListener(android.service.notification.INotificationListener token, String pkg, String tag, int id) {
+            NotificationListeners.check(token);
+            cancel(pkg + "|" + tag + "|" + id, android.service.notification.NotificationListenerService.REASON_LISTENER_CANCEL);
+        }
+        public void cancelNotificationsFromListener(android.service.notification.INotificationListener token, String[] keys) {
+            NotificationListeners.check(token);
+            if (keys == null) { for (android.service.notification.StatusBarNotification s : activeList()) if (!s.isOngoing()) cancel(keyOf(s.getKey()), android.service.notification.NotificationListenerService.REASON_LISTENER_CANCEL_ALL); }
+            else for (String k : keys) { String b = keyOf(k); if (b != null) cancel(b, android.service.notification.NotificationListenerService.REASON_LISTENER_CANCEL); }
+        }
+        /** Marked as seen by the user: kept by NMS for usage statistics only, none here. */
+        public void setNotificationsShownFromListener(android.service.notification.INotificationListener token, String[] keys) { NotificationListeners.check(token); }
+        /** SnoozeHelper: until a context the listener's assistant would end (none here) or for a time. */
+        final java.util.Map<String, android.service.notification.StatusBarNotification> snoozed = new java.util.LinkedHashMap<>();
+        public void snoozeNotificationUntilContextFromListener(android.service.notification.INotificationListener token, String key, String criterion) {
+            NotificationListeners.check(token);
+            snooze(key, -1);
+        }
+        public void snoozeNotificationUntilFromListener(android.service.notification.INotificationListener token, String key, long duration) {
+            NotificationListeners.check(token);
+            snooze(key, duration);
+        }
+        void snooze(String sbnKey, long duration) {
+            String k = keyOf(sbnKey);
+            android.service.notification.StatusBarNotification sbn;
+            synchronized (this) { sbn = k == null ? null : active.get(k); if (sbn != null) snoozed.put(sbnKey, sbn); }
+            if (sbn == null) return;
+            cancel(k, android.service.notification.NotificationListenerService.REASON_SNOOZED);
+            if (duration > 0) Scheduling.TIMER.schedule(() -> {
+                synchronized (this) { if (snoozed.remove(sbnKey) == null) return; }
+                post(sbn.getPackageName(), sbn.getUid(), sbn.getTag(), sbn.getId(), sbn.getNotification());
+            }, duration, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        public void requestHintsFromListener(android.service.notification.INotificationListener token, int hints) {
+            NotificationListeners.setHints(NotificationListeners.check(token), hints);
+        }
+        public void clearRequestedListenerHints(android.service.notification.INotificationListener token) {
+            NotificationListeners.setHints(NotificationListeners.check(token), 0);
+        }
+        public int getHintsFromListener(android.service.notification.INotificationListener token) {
+            NotificationListeners.check(token);
+            return NotificationListeners.hints();
+        }
+        /** ZenModeHelper.requestFromListener: a listener may set the interruption filter (the zen mode) */
+        public void requestInterruptionFilterFromListener(android.service.notification.INotificationListener token, int filter) {
+            NotificationListeners.check(token);
+            int z = android.app.NotificationManager.zenModeFromInterruptionFilter(filter, -1);
+            if (z == -1) return;
+            synchronized (this) { if (z == zen) return; zen = z; }
+            changed(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED);
+            NotificationListeners.each(l -> l.onInterruptionFilterChanged(filter, 0));
+        }
+        public int getInterruptionFilterFromListener(android.service.notification.INotificationListener token) {
+            NotificationListeners.check(token);
+            synchronized (this) { return android.app.NotificationManager.zenModeToInterruptionFilter(zen); }
+        }
+        public void setOnNotificationPostedTrimFromListener(android.service.notification.INotificationListener token, int trim) { NotificationListeners.check(token); }
+        /** NotificationListeners.migrateToFilter: the listener's own filter, kept while none is set */
+        public void migrateNotificationFilter(android.service.notification.INotificationListener token, int defaultTypes, java.util.List<String> disallowedApps) {
+            NotificationListeners.Info i = NotificationListeners.check(token);
+            android.util.ArraySet<android.content.pm.VersionedPackage> d = new android.util.ArraySet<>();
+            if (disallowedApps != null) for (String p : disallowedApps) { Pm.Pkg k = Broker.pm.byName.get(p); if (k != null) d.add(new android.content.pm.VersionedPackage(p, k.uid)); }
+            i.filter = new android.service.notification.NotificationListenerFilter(defaultTypes, d);
+        }
+        // the privileged listener's calls (NMS.verifyPrivilegedListener: a companion device association, none here)
+        public android.content.pm.ParceledListSlice getNotificationChannelsFromPrivilegedListener(android.service.notification.INotificationListener token, String pkg, android.os.UserHandle user) {
+            NotificationListeners.privileged(NotificationListeners.check(token)); return null;
+        }
+        public android.content.pm.ParceledListSlice getNotificationChannelGroupsFromPrivilegedListener(android.service.notification.INotificationListener token, String pkg, android.os.UserHandle user) {
+            NotificationListeners.privileged(NotificationListeners.check(token)); return null;
+        }
+        public void updateNotificationChannelFromPrivilegedListener(android.service.notification.INotificationListener token, String pkg, android.os.UserHandle user, android.app.NotificationChannel c) {
+            NotificationListeners.privileged(NotificationListeners.check(token));
+        }
+        public android.app.NotificationChannel createConversationNotificationChannelForPackageFromPrivilegedListener(android.service.notification.INotificationListener token,
+                String pkg, android.os.UserHandle user, String parentChannelId, String conversationId) {
+            NotificationListeners.privileged(NotificationListeners.check(token)); return null;
+        }
+        /** NMS.matchesCallFilter: system, a package with a granted listener or READ_CONTACTS; then ZenModeFiltering's
+         *  answer: everything without DND, nothing at "none" or "alarms", with priority only when calls from anyone pass
+         *  (no contacts here to match starred or known callers) */
+        public boolean matchesCallFilter(android.os.Bundle extras) {
+            Pm.Pkg k = Broker.pm.forUid(Binder.getCallingUid());
+            if (UserHandleAppId() >= android.os.Process.FIRST_APPLICATION_UID && (k == null || !NotificationListeners.grantedPackage(k.name))
+                    && Am.checkComponentPermission(android.Manifest.permission.READ_CONTACTS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("matchesCallFilter requires listener permission, contacts read access, or system level access");
+            synchronized (this) {
+                if (zen == android.provider.Settings.Global.ZEN_MODE_OFF) return true;
+                if (zen != android.provider.Settings.Global.ZEN_MODE_IMPORTANT_INTERRUPTIONS) return false;
+                return policy.allowCalls() && policy.allowCallsFrom() == android.app.NotificationManager.Policy.PRIORITY_SENDERS_ANY;
+            }
+        }
+        // ---- what the settings' switches call (NMS: system or STATUS_BAR_SERVICE); the owner hears of a block state change
+        static void systemOrSystemUi(String what) {
+            if (UserHandleAppId() != android.os.Process.SYSTEM_UID && Am.checkComponentPermission(android.Manifest.permission.STATUS_BAR_SERVICE,
+                    Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Disallowed call for uid " + Binder.getCallingUid() + ": " + what);
+        }
+        static void blockStateChanged(String pkg, android.content.Intent i, long delayMs) {
+            i.addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND).setPackage(pkg);
+            Scheduling.TIMER.schedule(() -> BroadcastQueue.system(i, false, Integer.MAX_VALUE), delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        /** NMS.setNotificationsEnabledForPackage: POST_NOTIFICATIONS (PermissionHelper), ACTION_APP_BLOCK_STATE_CHANGED 500 ms later */
+        public void setNotificationsEnabledForPackage(String pkg, int uid, boolean enabled) {
+            systemOrSystemUi("setNotificationsEnabledForPackage");
+            if (areNotificationsEnabledForPackage(pkg, uid) == enabled) return;
+            long id = Binder.clearCallingIdentity();
+            try { Broker.rt.setGranted(pkg, android.Manifest.permission.POST_NOTIFICATIONS, enabled, 0); } finally { Binder.restoreCallingIdentity(id); }
+            if (!enabled) clear(pkg);
+            blockStateChanged(pkg, new android.content.Intent(android.app.NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+                    .putExtra(android.app.NotificationManager.EXTRA_BLOCKED_STATE, !enabled), 500);
+        }
+        /** PreferencesHelper.updateNotificationChannel from the user: a change to or from IMPORTANCE_NONE blocks or unblocks it
+         *  (its notifications go), the owner gets ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED (maybeNotifyChannelOwner) */
+        public void updateNotificationChannelForPackage(String pkg, int uid, android.app.NotificationChannel c) {
+            systemOrSystemUi("updateNotificationChannelForPackage");
+            android.app.NotificationChannel old;
+            synchronized (this) {
+                java.util.LinkedHashMap<String, android.app.NotificationChannel> m = channels.get(pkg);
+                old = m == null ? null : m.get(c.getId());
+                if (old == null) throw new IllegalArgumentException("Channel does not exist");
+                m.put(c.getId(), c);
+            }
+            int none = android.app.NotificationManager.IMPORTANCE_NONE;
+            if (old.getImportance() == c.getImportance() || (old.getImportance() != none && c.getImportance() != none)) return;
+            if (c.getImportance() == none) for (android.service.notification.StatusBarNotification s : activeList())
+                if (s.getPackageName().equals(pkg) && c.getId().equals(s.getNotification().getChannelId())) cancel(keyOf(s.getKey()), android.service.notification.NotificationListenerService.REASON_CHANNEL_BANNED);
+            blockStateChanged(pkg, new android.content.Intent(android.app.NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                    .putExtra(android.app.NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID, c.getId())
+                    .putExtra(android.app.NotificationManager.EXTRA_BLOCKED_STATE, c.getImportance() == none), 0);
+        }
+        /** PreferencesHelper.createNotificationChannelGroup from the user: its blocked state; the owner gets
+         *  ACTION_NOTIFICATION_CHANNEL_GROUP_BLOCK_STATE_CHANGED when it changes */
+        public void updateNotificationChannelGroupForPackage(String pkg, int uid, android.app.NotificationChannelGroup g) {
+            systemOrSystemUi("updateNotificationChannelGroupForPackage");
+            android.app.NotificationChannelGroup old;
+            synchronized (this) { old = groups.computeIfAbsent(pkg, x -> new java.util.LinkedHashMap<>()).put(g.getId(), g); }
+            if (old == null || old.isBlocked() == g.isBlocked()) return;
+            blockStateChanged(pkg, new android.content.Intent(android.app.NotificationManager.ACTION_NOTIFICATION_CHANNEL_GROUP_BLOCK_STATE_CHANGED)
+                    .putExtra(android.app.NotificationManager.EXTRA_NOTIFICATION_CHANNEL_GROUP_ID, g.getId())
+                    .putExtra(android.app.NotificationManager.EXTRA_BLOCKED_STATE, g.isBlocked()), 0);
+        }
+        /** NMS.canNotifyAsPackage: the target package made the caller its delegate (setNotificationDelegate) */
+        public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int userId) {
+            own(callingPkg);
+            return callingPkg.equals(delegates.get(targetPkg));
         }
         public boolean areBubblesAllowed(String pkg) { return false; }
         public int getBubblePreferenceForPackage(String pkg, int uid) { return android.app.NotificationManager.BUBBLE_PREFERENCE_NONE; }
@@ -661,7 +843,8 @@ final class Services {
             synchronized (this) { if (z == zen) return; zen = z; }
             changed(android.app.NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED);
         }
-        /** NotificationShellCmd: allow_dnd|disallow_dnd PACKAGE [USER] for the shell (and root). */
+        /** NotificationShellCmd: allow_dnd|disallow_dnd PACKAGE [USER], allow_listener|disallow_listener COMPONENT [USER]
+         *  for the shell (and root). */
         @Override public void onShellCommand(java.io.FileDescriptor in, java.io.FileDescriptor out, java.io.FileDescriptor err, String[] a,
                 android.os.ShellCallback cb, android.os.ResultReceiver rr) {
             int app = UserHandleAppId(), rc = 0;
@@ -671,7 +854,11 @@ final class Services {
                 if (a[0].equals("allow_dnd")) policyAccess.add(a[1]);
                 else { policyAccess.remove(a[1]); synchronized (this) { zenRules.values().removeIf(z -> z.pkg.equals(a[1])); } }   // its rules go with the access
                 Wifi.broadcast(new android.content.Intent(android.app.NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED).setPackage(a[1]).addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY), false);   // to the package, as ConditionProviders
-            } else { pw.println("Unknown command (here: allow_dnd, disallow_dnd)"); rc = -1; }
+            } else if (a.length >= 2 && (a[0].equals("allow_listener") || a[0].equals("disallow_listener"))) {
+                android.content.ComponentName cn = android.content.ComponentName.unflattenFromString(a[1]);
+                if (cn == null) { pw.println("Invalid listener - must be a ComponentName"); rc = -1; }
+                else NotificationListeners.allow(cn, a[0].equals("allow_listener"));
+            } else { pw.println("Unknown command (here: allow_dnd, disallow_dnd, allow_listener, disallow_listener)"); rc = -1; }
             if (rr != null) rr.send(rc, null);
         }
         /** Automatic zen rules as ZenModeHelper keeps them: by id, each with its owner package and its condition's state,
@@ -753,7 +940,12 @@ final class Services {
             if (z != null) synchronized (this) { z.state = c.state; }
         }
         /** Bubbles: the desktop shows none (areBubblesAllowed false). */
-        public boolean areBubblesEnabled(android.os.UserHandle user) { return false; }
+        /** PreferencesHelper.bubblesEnabled: Settings.Secure notification_bubbles, default on (DEFAULT_BUBBLES_ENABLED) */
+        public boolean areBubblesEnabled(android.os.UserHandle user) {
+            long id = Binder.clearCallingIdentity();
+            try { return android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.NOTIFICATION_BUBBLES, 1) != 0; }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
         /** NMS: only for notification listeners (none are bound here). */
         public boolean shouldHideSilentStatusIcons(String callingPkg) {
             own(callingPkg);
@@ -770,7 +962,6 @@ final class Services {
                 if (id.equals(c.getParentChannelId()) && conversationId.equals(c.getConversationId())) return c;
             return conversationId == null || parentIfNone ? m.get(id) : null;
         }
-        public boolean canNotifyAsPackage(String callingPkg, String targetPkg, int u) { return false; }
     }
 
     /**
@@ -1071,7 +1262,7 @@ final class Services {
         @Override public void updateSettings() { }
     }
 
-    static final class Power extends android.os.IPowerManager.Stub {
+    static final class Power extends android.os.IPowerManager.Stub implements Broker.Receives {
         final java.util.Map<IBinder, String> locks = new java.util.concurrent.ConcurrentHashMap<>();
         Power() { super(); }
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
@@ -1099,8 +1290,11 @@ final class Services {
             if (Binder.getCallingUid() != android.os.Process.SHELL_UID) throw new SecurityException("uid " + Binder.getCallingUid() + " may not shut down");
             if ("idle".equals(reason)) Life.leave(); else Life.shutdown();
         }
-        @Override public boolean isInteractive() { return true; }
-        @Override public boolean isDisplayInteractive(int displayId) { return true; }
+        /** The desktop's session unlocked and awake (Screen). */
+        @Override public boolean isInteractive() { return Screen.interactive(); }
+        @Override public boolean isDisplayInteractive(int displayId) { return Screen.interactive(); }
+        /** A receiver of SCREEN_ON/OFF or USER_PRESENT: from now on they follow the desktop session (Screen). */
+        public void receiver(String action, int uid) { Screen.watch(); }
         @Override public boolean isPowerSaveMode() { return false; }
         @Override public android.os.PowerSaveState getPowerSaveState(int type) {
             return new android.os.PowerSaveState.Builder().setBatterySaverEnabled(false).setGlobalBatterySaverEnabled(false)
@@ -1289,34 +1483,15 @@ final class Services {
 
     /** BatteryService/healthd on a device without a battery: no battery property is supported (BatteryManager then
      *  answers Integer.MIN_VALUE / Long.MIN_VALUE, as for an unsupported property). */
-    static final class BatteryProperties extends android.os.IBatteryPropertiesRegistrar.Stub {
+    static final class BatteryProperties extends android.os.IBatteryPropertiesRegistrar.Stub implements Broker.Receives {
         @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
             try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
         }
         public int getProperty(int id, android.os.BatteryProperty prop) { return -19; }   // -ENODEV: not supported
-        /** BatteryService's sticky ACTION_BATTERY_CHANGED, as it is now (no updates are sent): the computer's battery
-         *  (/sys/class/power_supply), or a device without one on mains power. */
-        static android.content.Intent changed() {
-            int level = 100, status = android.os.BatteryManager.BATTERY_STATUS_UNKNOWN; boolean present = false, mains = true;
-            java.io.File[] l = new java.io.File("/sys/class/power_supply").listFiles();
-            for (java.io.File f : l != null ? l : new java.io.File[0]) try {
-                java.nio.file.Path p = f.toPath();
-                if (!java.nio.file.Files.readString(p.resolve("type")).trim().equals("Battery") || !java.nio.file.Files.exists(p.resolve("capacity"))
-                        || (java.nio.file.Files.exists(p.resolve("scope")) && java.nio.file.Files.readString(p.resolve("scope")).trim().equals("Device"))) continue;   // a mouse's
-                level = Integer.parseInt(java.nio.file.Files.readString(p.resolve("capacity")).trim());
-                String s = java.nio.file.Files.readString(p.resolve("status")).trim();
-                present = true; mains = !s.equals("Discharging");
-                status = s.equals("Charging") ? android.os.BatteryManager.BATTERY_STATUS_CHARGING : s.equals("Discharging") ? android.os.BatteryManager.BATTERY_STATUS_DISCHARGING
-                        : s.equals("Full") ? android.os.BatteryManager.BATTERY_STATUS_FULL : s.equals("Not charging") ? android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING : status;
-                break;
-            } catch (java.io.IOException | NumberFormatException e) { /* not a battery */ }
-            return new android.content.Intent(android.content.Intent.ACTION_BATTERY_CHANGED).addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY | android.content.Intent.FLAG_RECEIVER_REPLACE_PENDING)
-                    .putExtra(android.os.BatteryManager.EXTRA_LEVEL, level).putExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
-                    .putExtra(android.os.BatteryManager.EXTRA_STATUS, status).putExtra(android.os.BatteryManager.EXTRA_PRESENT, present)
-                    .putExtra(android.os.BatteryManager.EXTRA_HEALTH, present ? android.os.BatteryManager.BATTERY_HEALTH_GOOD : android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN)
-                    .putExtra(android.os.BatteryManager.EXTRA_PLUGGED, mains ? android.os.BatteryManager.BATTERY_PLUGGED_AC : 0)
-                    .putExtra(android.os.BatteryManager.EXTRA_TECHNOLOGY, "").putExtra(android.os.BatteryManager.EXTRA_BATTERY_LOW, level <= 15 && !mains);
-        }
+        /** BatteryService's sticky ACTION_BATTERY_CHANGED as it is now (Battery) */
+        static android.content.Intent changed() { return Battery.changed(); }
+        /** A receiver of the battery's broadcasts: from now on they follow the desktop (Battery). */
+        public void receiver(String action, int uid) { Battery.watch(); }
         public void scheduleUpdate() {}
     }
     /**

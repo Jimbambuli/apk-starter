@@ -556,6 +556,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             if (old != null) packageBroadcast(Intent.ACTION_PACKAGE_REMOVED, pkgName, b);
             packageBroadcast(Intent.ACTION_PACKAGE_ADDED, pkgName, b);
             if (old != null) packageBroadcast(Intent.ACTION_PACKAGE_REPLACED, pkgName, b);
+            if (old != null) myPackageReplaced(pkgName);
             DesktopEntries.installed(k);
             Pm.collectGarbage();
         }
@@ -593,6 +594,14 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
             Roles.maybeGrantDefaultRoles();   // RoleService's package receiver
         long id = Binder.clearCallingIdentity();
         try { BroadcastQueue.broadcast(null, i, null, null, 0, null, null, null, null, null, false, false, Process.myUid(), Process.myPid(), 0); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+
+    /** BroadcastHelper.sendPostInstallBroadcasts: ACTION_MY_PACKAGE_REPLACED to the updated package itself (also to its
+     *  manifest receivers, as it names the package). */
+    static void myPackageReplaced(String pkg) {
+        long id = Binder.clearCallingIdentity();
+        try { BroadcastQueue.broadcast(null, new Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(pkg), null, null, 0, null, null, null, null, null, false, false, Process.myUid(), Process.myPid(), 0); }
         finally { Binder.restoreCallingIdentity(id); }
     }
 

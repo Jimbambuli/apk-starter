@@ -39,6 +39,10 @@ finish-args:
   - --system-talk-name=org.neard
   # telephony (Modem)
   - --system-talk-name=org.freedesktop.ModemManager1
+  # the battery and the charger (Battery, Jobs), the time zone (TimeEvents), the session locked or asleep (Screen)
+  - --system-talk-name=org.freedesktop.UPower
+  - --system-talk-name=org.freedesktop.timedate1
+  - --system-talk-name=org.freedesktop.login1
 modules:
   # bionic_translation (bionic/lib) links libbsd, which the runtime does not have
   - name: libmd

@@ -60,8 +60,20 @@ public final class D {
         // the one the product ships with (the build's SDK, not an app's AHL_SDK)
         if (!bp.containsKey("ro.product.first_api_level") && bp.containsKey("ro.build.version.sdk")) set.invoke(null, "ro.product.first_api_level", bp.get("ro.build.version.sdk"));
         if (!bp.containsKey("ro.vendor.api_level")) set.invoke(null, "ro.vendor.api_level", String.valueOf(vendorApiLevel(bp)));
+        own.put("persist.sys.timezone", desktopTimeZone());
         for (java.util.Map.Entry<String, String> e : own.entrySet()) set.invoke(null, e.getKey(), e.getValue());
         deviceProperties(set, Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class));
+    }
+
+    /** The desktop's time zone: the zone /etc/localtime links to (systemd-timedated sets it so; a Flatpak links it as the
+     *  host has it), else GMT, as libcore without persist.sys.timezone. */
+    static String desktopTimeZone() {
+        try {
+            String l = Files.readSymbolicLink(Paths.get("/etc/localtime")).toString();
+            int i = l.indexOf("zoneinfo/");
+            if (i >= 0) return l.substring(i + 9);
+        } catch (java.io.IOException | UnsupportedOperationException e) { /* no link: a copied zone file has no name */ }
+        return "GMT";
     }
 
     /** What a device's vendor and odm partitions and init add to the system partition's build.prop. There is only the system
@@ -241,6 +253,19 @@ public final class D {
         // KillApplicationHandler, time zone supplier, java.util.logging to the log, http.agent, socket tagging
         java.lang.reflect.Method ci = Class.forName("com.android.internal.os.RuntimeInit").getDeclaredMethod("commonInit");
         ci.setAccessible(true); ci.invoke(null);
+        // ... with the time zone the broker gives in the core settings (it changed since this zygote started: AMS
+        // UPDATE_TIME_ZONE, Am.timeZoneChanged), else persist.sys.timezone
+        java.lang.reflect.Method zs = android.app.ActivityThread.class.getDeclaredMethod("getStringCoreSetting", String.class, String.class);
+        zs.setAccessible(true);
+        java.util.function.Supplier<String> zone = () -> {
+            android.app.ActivityThread at = android.app.ActivityThread.currentActivityThread();
+            try { String z = at == null ? null : (String) zs.invoke(at, "ahl_time_zone", null); if (z != null) return z; }
+            catch (ReflectiveOperationException e) { /* not bound yet */ }
+            return android.os.SystemProperties.get("persist.sys.timezone");
+        };
+        Class<?> hooks = Class.forName("dalvik.system.RuntimeHooks");
+        hooks.getMethod("clearTimeZoneIdSupplier").invoke(null);   // commonInit's, replaced
+        hooks.getMethod("setTimeZoneIdSupplier", java.util.function.Supplier.class).invoke(null, zone);
         // ... and the app's target SDK version (zygote arguments on Android)
         Class<?> vm = Class.forName("dalvik.system.VMRuntime");
         vm.getMethod("setTargetSdkVersion", int.class).invoke(vm.getMethod("getRuntime").invoke(null), Integer.parseInt(System.getenv("AHL_TARGET_SDK")));

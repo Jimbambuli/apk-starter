@@ -186,6 +186,28 @@ final class Am {
             try { t.scheduleTransaction(ct); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
         }
         D.log("broker: configuration to " + all.size() + " processes: uiMode 0x" + Integer.toHexString(c.uiMode) + " fontScale " + c.fontScale);
+        // AMS.updateGlobalConfigurationLocked: the change to registered receivers, a new locale list to all
+        BroadcastQueue.system(new Intent(Intent.ACTION_CONFIGURATION_CHANGED).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY
+                | Intent.FLAG_RECEIVER_REPLACE_PENDING | Intent.FLAG_RECEIVER_FOREGROUND | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS), false, Integer.MAX_VALUE);
+        localesChanged(c.getLocales());
+    }
+
+    /** The system locales as last told to apps (/data/system/locales: also across broker runs, as persist.sys.locale). */
+    private static final java.nio.file.Path LOCALES = java.nio.file.Paths.get("/data/system/locales");
+    /** ACTION_LOCALE_CHANGED when the system locales differ from those apps last heard of: changed while the broker runs
+     *  (updatePersistentConfiguration), or the desktop's language changed since its last run (checked at its start). */
+    static synchronized void localesChanged(android.os.LocaleList now) {
+        String tags = now.toLanguageTags(), was = null;
+        try {
+            if (java.nio.file.Files.exists(LOCALES)) was = java.nio.file.Files.readString(LOCALES);
+            if (tags.equals(was)) return;
+            java.nio.file.Files.createDirectories(LOCALES.getParent());
+            java.nio.file.Files.writeString(LOCALES, tags);
+        } catch (java.io.IOException e) { D.log("broker: locales: " + e); }
+        if (was == null) return;   // the first start: nothing changed
+        D.log("broker: locales " + was + " -> " + tags);
+        BroadcastQueue.system(new Intent(Intent.ACTION_LOCALE_CHANGED).addFlags(Intent.FLAG_RECEIVER_OFFLOAD_FOREGROUND
+                | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS), false, Integer.MAX_VALUE);
     }
 
     /** The process-global configuration (bindApplication, LaunchActivityItem): the display, as WMS has it. With a desktop
@@ -263,6 +285,20 @@ final class Am {
         return c;
     }
 
+    /** The desktop's time zone as persist.sys.timezone (D.setSystemProperties at start); changed by TimeEvents. */
+    static volatile String timeZone = D.desktopTimeZone();
+    /** AMS UPDATE_TIME_ZONE: every process takes the new zone (its core settings first: D.app's time zone supplier reads
+     *  "ahl_time_zone" there, the process' own persist.sys.timezone is the one of its start). */
+    static void timeZoneChanged() {
+        android.os.SystemProperties.set("persist.sys.timezone", timeZone);
+        java.util.TimeZone.setDefault(null);
+        for (Start s : new ArrayList<>(ATTACHED.values())) {
+            IApplicationThread t = s.pkg == null ? null : PROCS.get(s.proc);
+            if (t == null) continue;
+            try { t.setCoreSettings(coreSettings(s.pkg.name)); t.updateTimeZone(); } catch (RemoteException e) { }   // gone: its death is handled elsewhere
+        }
+    }
+
     /** As CoreSettingsObserver: per-device bundles keyed by device id (deviceAwareSettingsOverride); only settings of ours. */
     static Bundle coreSettings(String pkg) {
         Bundle b = new Bundle(), d = new Bundle();
@@ -274,6 +310,7 @@ final class Am {
         String buttons = DesktopLook.buttonLayout();   // the order of our header's window buttons (9d)
         if (buttons != null) d.putString("ahl_button_layout", buttons);
         HeaderLook.put(d);   // "with Back" in the desktop's style (W2b); nothing given: WMShell's header
+        d.putString("ahl_time_zone", timeZone);   // the desktop's, also after a change (D.app)
         b.putBundle(String.valueOf(android.content.Context.DEVICE_ID_DEFAULT), d);
         return b;
     }
