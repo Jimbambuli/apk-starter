@@ -59,12 +59,17 @@ def vm_cmd(pid):   # the VM's command line: a process that is named (Process.set
     if b"ahl.D" in cmd: return cmd
     parent = re.search(r"^PPid:\s+(\d+)", open("/proc/%s/status" % pid).read(), re.M).group(1)
     return open("/proc/%s/cmdline" % parent, "rb").read().split(b"\0")
+def ours(pid):   # a process of this run: a descendant of the shell that started the broker and this script (gui.sh's inner.sh)
+    while pid not in ("0", "1"):
+        pid = re.search(r"^PPid:\s+(\d+)", open("/proc/%s/status" % pid).read(), re.M).group(1)
+        if pid == str(os.getppid()): return True
+    return False
 def usage():   # CPU time (ms) of the app processes with a window (thread "vsync"), wake-ups of that thread
     cpu = wakes = 0
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             cmd = vm_cmd(pid)
-            if b"ahl.D" not in cmd or RC.encode() not in cmd: continue
+            if b"ahl.D" not in cmd or RC.encode() not in cmd or not ours(pid): continue
             for t in os.listdir("/proc/%s/task" % pid):
                 st = open("/proc/%s/task/%s/status" % (pid, t)).read()
                 if not st.startswith("Name:\tvsync\n"): continue

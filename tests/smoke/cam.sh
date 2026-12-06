@@ -61,6 +61,8 @@ bash $AHL_B/box.sh am $PKG 1 2> $D/am.log
 A=$RUN/log/$PKG.log
 until_log() { for i in \$(seq \$2); do grep -qE "\$1" \$A 2>/dev/null && return 0; kill -0 \$BP 2>/dev/null || return 1; sleep 0.1; done; return 1; }
 until_log_b() { for i in \$(seq 50); do grep -qE "\$1" $D/broker.log && return 0; sleep 0.1; done; return 1; }
+# a process of this run (other runs of the test may be on the machine at the same time): a descendant of this shell
+ours() { local p=\$1; while [ "\$p" -gt 1 ]; do p=\$(awk '/^PPid:/ {print \$2}' /proc/\$p/status 2>/dev/null); [ -n "\$p" ] || return 1; [ "\$p" = \$\$ ] && return 0; done; return 1; }
 streams() { echo "STREAMS \$1 \$(pw-cli ls Node 2>/dev/null | grep -c 'Stream/Input/Video')" >> $D/streams.txt; }
 # the app's sound socket with a client of its own: recording, another source, modules, playback (bytes or the error)
 guard() { (
@@ -78,7 +80,7 @@ case "$4" in
   fg) until_log 'CAM fg silent' 300; until_log 'CAM state error' 50; bash $AHL_B/box.sh am $PKG 2 2>> $D/am.log; until_log 'CAM fg camera' 300;;
   stay) until_log 'CAM holding' 600; streams holding; guard; until_log 'CAM closed, still' 300; streams after;;
   die) until_log 'CAM holding' 600; streams holding
-    for z in \$(pgrep -f "[a]hl.D zygote $PKG"); do for p in \$(pgrep -P \$z); do [[ \$(cat /proc/\$p/comm) = *ahl.camte* ]] && kill -9 \$p; done; done   # (it shows its name, not the command line)
+    for z in \$(pgrep -f "[a]hl.D zygote $PKG"); do ours \$z || continue; for p in \$(pgrep -P \$z); do [[ \$(cat /proc/\$p/comm) = *ahl.camte* ]] && kill -9 \$p; done; done   # (it shows its name, not the command line)
     until_log_b 'process $PKG pid .* ended .exit 137' ; sleep 1; streams after; echo 'CAM done (killed)' >> \$A;;
 esac
 for i in \$(seq 600); do grep -q 'CAM preview\|CAM done' $RUN/log/$PKG.log 2>/dev/null && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
