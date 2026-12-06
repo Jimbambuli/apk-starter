@@ -90,7 +90,7 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
     String callerPackage(int uid, String named) {
         if (UserHandle.getAppId(uid) == Process.SHELL_UID || uid == Process.ROOT_UID) return "com.android.shell";
         Pm.Pkg k = pm.forUid(uid);
-        if (k == null || !k.name.equals(named)) throw new SecurityException("Package " + named + " does not belong to " + uid);
+        if (!Broker.pm.ofUid(uid, named)) throw new SecurityException("Package " + named + " does not belong to " + uid);
         return named;
     }
 

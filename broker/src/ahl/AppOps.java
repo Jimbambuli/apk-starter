@@ -42,7 +42,7 @@ final class AppOps extends com.android.internal.app.IAppOpsService.Stub {
         if (app == android.os.Process.ROOT_UID || app == android.os.Process.SYSTEM_UID) return AppOpsManager.MODE_ALLOWED;
         if (app == android.os.Process.SHELL_UID) return "com.android.shell".equals(pkg) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
         Pm.Pkg k = Broker.pm.forUid(uid);
-        return k != null && k.name.equals(pkg) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
+        return Broker.pm.ofUid(uid, pkg) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
     }
 
     synchronized int raw(int op, int uid, String pkg) {

@@ -1512,7 +1512,7 @@ final class Am {
         }
         static void ownPackage(String pkg) {   // assertPackageMatchesCallingUid
             Pm.Pkg k = pm.forUid(Binder.getCallingUid());
-            if (k != null && pkg != null && !k.name.equals(pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (pkg != null && k != null && !Broker.pm.ofUid(Binder.getCallingUid(), pkg)) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
         }
         public int startActivityAsUser(IApplicationThread caller, String callingPackage, String featureId, Intent intent, String resolvedType, IBinder resultTo,
                 String resultWho, int requestCode, int flags, android.app.ProfilerInfo profilerInfo, Bundle options, int userId) {

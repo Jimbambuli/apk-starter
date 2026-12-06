@@ -556,6 +556,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         Integer owner = Am.ISOLATED_OWNER.get(UserHandle.getAppId(uid));
         return byUid.get(owner != null ? owner : UserHandle.getAppId(uid));
     }
+    /** Whether the package is one of the uid's: its own, or for a shared user any package of the shared user
+     *  (AppOpsService.checkPackage: getPackageUid of the package). */
+    boolean ofUid(int uid, String pkg) {
+        Pkg k = forUid(uid);
+        if (k == null || pkg == null) return false;
+        if (k.name.equals(pkg)) return true;
+        Pkg o = byName.get(pkg);
+        return o != null && o.uid == k.uid && k.p != null && k.p.mSharedUserId != null;
+    }
     /** The permission state of a package: a package of a shared user has the shared user's (SharedUserSetting), which
      *  holds what any of its packages was granted. */
     boolean holds(Pkg k, String perm) {
