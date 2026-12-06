@@ -314,11 +314,20 @@ case $role in
       /usr/bin/env -i "${DENV[@]}" /run/ahl/dexrun $mode "${DEX[@]}" 9< <($B/boxfilter);;
   *) echo "box.sh: role?"; exit 2;;
 esac
+# /etc: not the host's whole one but, as in a Flatpak (the runtime's /etc, from the host resolv.conf, host.conf, hosts,
+# gai.conf, localtime, timezone, machine-id, passwd and group with only the user and nobody: flatpak-run.c), what the host's
+# /usr reads: the dynamic linker's cache, name service, time zone (a link: D.java reads its name), SELinux's switch
+# (libselinux), fontconfig, PulseAudio's and the Vulkan loader's and Mesa's settings
+ETC=(); for n in ld.so.cache nsswitch.conf hosts host.conf gai.conf resolv.conf localtime timezone machine-id selinux/config fonts pulse vulkan drirc; do
+  if [ -L /etc/$n ]; then ETC+=(--symlink "$(readlink /etc/$n)" /etc/$n); elif [ -e /etc/$n ]; then ETC+=(--ro-bind /etc/$n /etc/$n); fi
+done
+ETC+=(--ro-bind-data 7 /etc/passwd --ro-bind-data 8 /etc/group)
 # seccomp (jni/boxfilter.c): the system calls Flatpak's filter takes from apps, in every sandbox; the broker's keeps those
 # it needs to start the apps' sandboxes (bwrap), the apps' sandboxes then have the whole filter on top of it
 [ "$role" = broker ] && SF=nested || SF=
 CE=(); if [ "$role" != broker ]; then CE=(--clearenv --setenv PATH /usr/bin); for v in $(compgen -e | grep -E "$APP_ENV"); do CE+=(--setenv $v "${!v}"); done; fi
 vm; exec "${PD[@]}" bwrap --die-with-parent "${CE[@]}" --seccomp 9 --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
-  --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
+  "${ETC[@]}" --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
   "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_ROOT /system --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B \
-  --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}" 9< <($B/boxfilter $SF)
+  --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}" 9< <($B/boxfilter $SF) \
+  7< <(getent passwd $(id -u) 65534) 8< <(getent group $(id -g) 65534)
