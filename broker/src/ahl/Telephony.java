@@ -193,6 +193,15 @@ final class Telephony implements Broker.Died, Modem.Observer {
         SignalStrength signal; List<CellInfo> cells;
         Listener(int uid, int pid, int subId, String pkg, IPhoneStateListener cb, Set<Integer> events) { this.uid = uid; this.pid = pid; this.subId = subId; this.pkg = pkg; this.cb = cb; this.events = events; }
     }
+    /** TelephonyRegistry.REQUIRE_PRECISE_PHONE_STATE_PERMISSION and isPrivilegedPhoneStatePermissionRequired */
+    static final int[] PRECISE_EVENTS = {TelephonyCallback.EVENT_PRECISE_DATA_CONNECTION_STATE_CHANGED, TelephonyCallback.EVENT_DATA_CONNECTION_REAL_TIME_INFO_CHANGED,
+            TelephonyCallback.EVENT_PRECISE_CALL_STATE_CHANGED, TelephonyCallback.EVENT_CALL_DISCONNECT_CAUSE_CHANGED, TelephonyCallback.EVENT_CALL_ATTRIBUTES_CHANGED,
+            TelephonyCallback.EVENT_IMS_CALL_DISCONNECT_CAUSE_CHANGED, TelephonyCallback.EVENT_REGISTRATION_FAILURE, TelephonyCallback.EVENT_BARRING_INFO_CHANGED,
+            TelephonyCallback.EVENT_PHYSICAL_CHANNEL_CONFIG_CHANGED, TelephonyCallback.EVENT_DATA_ENABLED_CHANGED, TelephonyCallback.EVENT_LINK_CAPACITY_ESTIMATE_CHANGED};
+    static final int[] PRIVILEGED_EVENTS = {TelephonyCallback.EVENT_SRVCC_STATE_CHANGED, TelephonyCallback.EVENT_VOICE_ACTIVATION_STATE_CHANGED,
+            TelephonyCallback.EVENT_RADIO_POWER_STATE_CHANGED, TelephonyCallback.EVENT_ALLOWED_NETWORK_TYPE_LIST_CHANGED, TelephonyCallback.EVENT_EMERGENCY_CALLBACK_MODE_CHANGED,
+            TelephonyCallback.EVENT_SIMULTANEOUS_CELLULAR_CALLING_SUBSCRIPTIONS_CHANGED, TelephonyCallback.EVENT_CELLULAR_IDENTIFIER_DISCLOSED_CHANGED,
+            TelephonyCallback.EVENT_SECURITY_ALGORITHMS_CHANGED};
     static final int PROPERTIES = 0x00776701;
     /** TelephonyRegistry of a device without phones (system_server runs it there too, mNumPhones 0): listeners are checked and
      *  nothing is ever told (no valid phone id); the subscription list (empty) once on registration. */
@@ -294,6 +303,31 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     }
                 }
                 if (!first) return;
+                // TelephonyRegistry.listen: the current value of each event once on registration (no call forwarding, no
+                // voicemail waiting, no precise call or data states, no SRVCC, no activation app: their initial values)
+                Set<Integer> e = l.events;
+                if (e.contains(TelephonyCallback.EVENT_MESSAGE_WAITING_INDICATOR_CHANGED)) l.cb.onMessageWaitingIndicatorChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_CALL_FORWARDING_INDICATOR_CHANGED)) l.cb.onCallForwardingIndicatorChanged(false);
+                if (e.contains(TelephonyCallback.EVENT_DATA_ACTIVITY_CHANGED)) l.cb.onDataActivity(TelephonyManager.DATA_ACTIVITY_NONE);
+                if (e.contains(TelephonyCallback.EVENT_PRECISE_CALL_STATE_CHANGED)) l.cb.onPreciseCallStateChanged(new android.telephony.PreciseCallState());
+                if (e.contains(TelephonyCallback.EVENT_CALL_DISCONNECT_CAUSE_CHANGED))
+                    l.cb.onCallDisconnectCauseChanged(android.telephony.DisconnectCause.NOT_VALID, android.telephony.PreciseDisconnectCause.NOT_VALID);
+                if (e.contains(TelephonyCallback.EVENT_VOICE_ACTIVATION_STATE_CHANGED)) l.cb.onVoiceActivationStateChanged(TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN);
+                if (e.contains(TelephonyCallback.EVENT_DATA_ACTIVATION_STATE_CHANGED)) l.cb.onDataActivationStateChanged(TelephonyManager.SIM_ACTIVATION_STATE_UNKNOWN);
+                if (e.contains(TelephonyCallback.EVENT_USER_MOBILE_DATA_STATE_CHANGED)) l.cb.onUserMobileDataStateChanged(s.data() != TelephonyManager.DATA_DISCONNECTED);
+                if (e.contains(TelephonyCallback.EVENT_DISPLAY_INFO_CHANGED))
+                    l.cb.onDisplayInfoChanged(new android.telephony.TelephonyDisplayInfo(s.networkType(), android.telephony.TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE, s.roaming()));
+                if (e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED)) {
+                    Map<Integer, List<EmergencyNumber>> m = new HashMap<>();
+                    m.put(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID, s.emergency());
+                    l.cb.onEmergencyNumberListChanged(m);
+                }
+                if (e.contains(TelephonyCallback.EVENT_ACTIVE_DATA_SUBSCRIPTION_ID_CHANGED))
+                    l.cb.onActiveDataSubIdChanged(s.subscription() ? Modem.SUB : SubscriptionManager.INVALID_SUBSCRIPTION_ID);
+                if (e.contains(TelephonyCallback.EVENT_RADIO_POWER_STATE_CHANGED))
+                    l.cb.onRadioPowerStateChanged(!s.available() ? TelephonyManager.RADIO_POWER_UNAVAILABLE : s.radioOff() ? TelephonyManager.RADIO_POWER_OFF : TelephonyManager.RADIO_POWER_ON);
+                if (e.contains(TelephonyCallback.EVENT_SRVCC_STATE_CHANGED)) l.cb.onSrvccStateChanged(TelephonyManager.SRVCC_STATE_HANDOVER_NONE);
+                if (e.contains(TelephonyCallback.EVENT_CALL_ATTRIBUTES_CHANGED)) l.cb.onCallStatesChanged(new ArrayList<>());
                 if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED)) l.cb.onCarrierNetworkChange(networkChange);
                 if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
                 if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
@@ -319,6 +353,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
             // TelephonyRegistry.checkListenerPermission of the events told here
             if ((e.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED) || e.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) && targetSdk() >= Build.VERSION_CODES.S)
                 if (!allowed(pkg, "listen", PRIVILEGED, READ)) return;
+            if (e.contains(TelephonyCallback.EVENT_CALL_FORWARDING_INDICATOR_CHANGED) || e.contains(TelephonyCallback.EVENT_MESSAGE_WAITING_INDICATOR_CHANGED)
+                    || e.contains(TelephonyCallback.EVENT_EMERGENCY_NUMBER_LIST_CHANGED))
+                if (!allowed(pkg, "listen", PRIVILEGED, READ)) return;
+            for (int x : PRECISE_EVENTS) if (e.contains(x)) { precise("listen"); break; }
+            for (int x : PRIVILEGED_EVENTS) if (e.contains(x) && !granted(PRIVILEGED)) throw denied("listen", PRIVILEGED);
             use();
             Listener l = new Listener(Binder.getCallingUid(), Binder.getCallingPid(), subId, pkg, cb, e);
             listeners.put(cb.asBinder(), l);
@@ -1024,9 +1063,19 @@ final class Telephony implements Broker.Died, Modem.Observer {
             return carrierConfigs.config(sub == Modem.SUB && st().subscription());
         }
         public PersistableBundle getConfigForSubId(int sub, String pkg) { return getConfigForSubIdWithFeature(sub, pkg, null); }
+        /** CarrierConfigLoader.getConfigSubsetForSubIdWithFeature: the keys asked for that have a value, and always the
+         *  version and whether the configuration is applied (CONFIG_SUBSET_METADATA_KEYS) */
         public PersistableBundle getConfigSubsetForSubIdWithFeature(int sub, String pkg, String feature, String[] keys) {
-            PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature), b = new PersistableBundle();
-            for (String k : keys) if (a.containsKey(k)) b.putObject(k, a.get(k));
+            java.util.Objects.requireNonNull(pkg, "Calling package must be non-null");
+            java.util.Objects.requireNonNull(keys, "Config keys must be non-null");
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getConfigSubsetForSubIdWithFeature");
+            PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature);
+            if (a.isEmpty()) return a;
+            for (String k : keys) java.util.Objects.requireNonNull(k, "Config key must be non-null");
+            PersistableBundle b = new PersistableBundle();
+            for (String k : keys) { Object v = a.get(k); if (v != null) b.putObject(k, v); }
+            for (String k : new String[] {CarrierConfigManager.KEY_CARRIER_CONFIG_VERSION_STRING, CarrierConfigManager.KEY_CARRIER_CONFIG_APPLIED_BOOL}) b.putObject(k, a.get(k));
             return b;
         }
         /** CarrierConfigLoader.overrideConfig: MODIFY_PHONE_STATE, not the shell, the slot of a subscription */
