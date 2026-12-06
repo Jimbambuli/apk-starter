@@ -17,7 +17,7 @@ print(t.getsockname()[1], flush=True); time.sleep(150)' > $O/hostsrv.txt 2>&1 &
 HS=$!; for i in $(seq 50); do [ -s $O/hostsrv.txt ] && break; sleep 0.1; done
 owner_uid() { case $1 in $UA) echo $A;; $UB) echo $B;; *) echo broker;; esac; }
 owner_cmd() {   # owner of a process by its command line
-  case "$1" in *$B*) echo $B;; *$A*) echo $A;; *"ahl.D broker"*|*box.sh\ broker*) echo broker;; *ahl*|*bwrap*|*flatpak*|*xdg-dbus-proxy*) echo system;; *) echo host;; esac; }
+  case "$1" in *ahl-iso-host*) echo host;; *$B*) echo $B;; *$A*) echo $A;; *"ahl.D broker"*|*box.sh\ broker*) echo broker;; *ahl*|*bwrap*|*flatpak*|*xdg-dbus-proxy*) echo system;; *) echo host;; esac; }
 {
   echo "tcp host 127.0.0.1:$(head -1 $O/hostsrv.txt)"; echo "abstract host ahl-iso-host"
   case $DBUS_SESSION_BUS_ADDRESS in unix:path=*) p=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; echo "sock host ${p%%,*}";;
@@ -33,12 +33,12 @@ owner_cmd() {   # owner of a process by its command line
   echo "dir broker $R/sock"; echo "dir broker $R/shell"; echo "dir broker $AHL_REG"; find $H/broker -maxdepth 2 -type f 2>/dev/null | head -6 | sed 's|^|file broker |'
   [ -d "$AHL_DEXOPT" ] && find $AHL_DEXOPT -type f | head -3 | sed 's|^|file system |'
   # processes, as the host numbers them
-  for p in /proc/[0-9]*; do c=$(tr '\0' ' ' < $p/cmdline 2>/dev/null) || continue; [ -n "$c" ] || continue
+  for p in /proc/[0-9]*; do c=$(tr '\0' ' ' 2>/dev/null < $p/cmdline) || continue; [ -n "$c" ] || continue
     o=$(owner_cmd "$c"); case $o in host) case "$c" in *kwin*|*notifyd*|*dbus-daemon*) ;; *) continue;; esac;; esac; echo "pid $o ${p#/proc/}"; done
   # abstract sockets of this network namespace (the host's: the broker's instance shares it) and their processes
   declare -A ino; for f in /proc/[0-9]*/fd/*; do l=$(readlink $f 2>/dev/null) && [[ $l == socket:* ]] && { i=${l#socket:[}; ino[${i%]}]=${f#/proc/}; }; done
   awk 'NR > 1 && $8 ~ /^@/ { print $7, $8 }' /proc/net/unix | sort -u -k2 | while read -r i n; do
-    p=${ino[$i]%%/*}; c=$( [ -n "$p" ] && tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-120)
+    p=${ino[$i]%%/*}; c=$( [ -n "$p" ] && tr '\0' ' ' 2>/dev/null < /proc/$p/cmdline | cut -c1-120)
     echo "$(owner_cmd "${c:-?}") ${p:-?} $n $c" >> $O/abstract.txt; echo "abstract $(owner_cmd "${c:-?}") ${n#@}"; done | head -60
 } > $X 2>> $O/isodrive.err
 cp $X $O/targets.txt; mv $X $AHL_OUT/iso-targets
