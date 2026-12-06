@@ -10,9 +10,11 @@ final class Rpc {
     /**
      * Serves root (a Java Binder) on the socket with up to maxThreads threads per session; listens when it returns (false:
      * it cannot). Every caller on this socket has Binder.getCallingUid() == uid and Binder.getCallingPid() == its pid as
-     * this process sees it (SO_PEERCRED), never the one it has in its sandbox's own pid namespace.
+     * this process sees it (SO_PEERCRED), never the one it has in its sandbox's own pid namespace. sandbox: the same
+     * non-zero number for all sockets of one app sandbox (one pid namespace), 0 for none: calls forwarded between
+     * processes of one sandbox carry the caller's pid of that namespace, others pid 0.
      */
-    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid);
+    static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid, int sandbox);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
     /** The pid that process pid (as seen here, Binder.getCallingPid()) has in its own pid namespace (Process.myPid() there). */

@@ -3,13 +3,15 @@
 //   IBinder connect(String socketPath, int peerUid, int incomingThreads)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive on
 //       incomingThreads threads with Binder.getCallingUid() == peerUid
-//   boolean serve(String socketPath, IBinder root, int maxThreads, int uid)
+//   boolean serve(String socketPath, IBinder root, int maxThreads, int uid, int sandbox)
 //       RpcServer::setupUnixDomainServer, root = Java Binder; listens when it returns. Every session of this socket gets the
 //       caller identity (SO_PEERCRED pid as this process sees it, uid): the socket is bound into one app sandbox only,
 //       whose user namespace uid the kernel reports as our own uid. The pid is never the app's pid in its own pid
 //       namespace: every sandbox counts from 1 there, so that pid may be this process' own (ActivityManagerService
 //       grants MY_PID everything) or another app's. Binders of one session handed to another are forwarded
-//       (RpcSession::setForwardForeignBinders) with the original caller's uid. RPC threads are attached to the VM by libbinder (patch frameworks/native).
+//       (RpcSession::setForwardForeignBinders) with the original caller's uid, and with its pid as the kernel's binder
+//       gives it: the one of its own pid namespace when the receiver is in the same app sandbox (sandbox, the same
+//       non-zero number for the sockets of one sandbox), else 0. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
 //   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
@@ -119,6 +121,25 @@ pid_t innermostPid(pid_t pid) {
 
 std::mutex gServersMutex;
 std::map<std::string, sp<RpcServer>> gServers;   // by socket path
+std::map<pid_t, int32_t> gSandboxOfPid;          // with gServersMutex: a session's peer (pid as seen here) -> its sandbox
+
+// RpcSession::setForwardedPidMapper: one pid namespace per app sandbox, so a caller has a pid in the receiver's
+// namespace only in the same sandbox. A pid's entry is that of the last session it opened: a process that reuses a
+// pid replaces it with its first session, before it can call or be called.
+pid_t forwardedPid(pid_t callerPid, pid_t receiverPid) {
+    {
+        std::lock_guard<std::mutex> l(gServersMutex);
+        auto caller = gSandboxOfPid.find(callerPid);
+        auto receiver = gSandboxOfPid.find(receiverPid);
+        if (caller == gSandboxOfPid.end() || receiver == gSandboxOfPid.end() || caller->second == 0 ||
+            caller->second != receiver->second) {
+            return 0;
+        }
+    }
+    // an app sandbox always has a pid namespace of its own: the same pid means NSpid was not readable
+    const pid_t inner = innermostPid(callerPid);
+    return inner != callerPid ? inner : 0;
+}
 
 jint rpcInnerPid(JNIEnv*, jclass, jint pid) { return innermostPid(static_cast<pid_t>(pid)); }
 
@@ -130,8 +151,9 @@ jstring rpcRaise(JNIEnv* env, jclass, jint pid, jint tid, jint prio) {
     return env->NewStringUTF(r == 0 ? msg : (std::string("error ") + msg).c_str());
 }
 
-jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid) {
+jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads, jint uid, jint sandbox) {
     RpcSession::setForwardForeignBinders(true);   // binders of one app handed to another go through us (broker)
+    RpcSession::setForwardedPidMapper(forwardedPid);
     const char* c = env->GetStringUTFChars(path, nullptr);
     const std::string p(c);
     env->ReleaseStringUTFChars(path, c);
@@ -143,12 +165,16 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
     sp<IBinder> rootBinder = ibinderForJavaObject(env, root);
     server->setMaxThreads(threads);
     server->setSupportedFileDescriptorTransportModes({RpcSession::FileDescriptorTransportMode::UNIX});
-    server->setPerSessionRootObject([rootBinder, uid](wp<RpcSession> weak, const void*, size_t) {
+    server->setPerSessionRootObject([rootBinder, uid, sandbox](wp<RpcSession> weak, const void*, size_t) {
         sp<RpcSession> session = weak.promote();
         pid_t pid = 0;
         uid_t peerUid = 0;
         if (session == nullptr || !session->getCallerIdentity(&pid, &peerUid)) return sp<IBinder>(); // no peer: refuse
         session->setCallerIdentity(pid, uid);
+        {
+            std::lock_guard<std::mutex> l(gServersMutex);
+            gSandboxOfPid[pid] = sandbox;
+        }
         return rootBinder;
     });
     std::lock_guard<std::mutex> l(gServersMutex);
@@ -171,7 +197,7 @@ void rpcStop(JNIEnv* env, jclass, jstring path) {
 
 const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
-        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;II)Z", (void*)rpcServe},
+        {"serve", "(Ljava/lang/String;Landroid/os/IBinder;III)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
         {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},

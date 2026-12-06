@@ -396,7 +396,7 @@ final class Zygote {
         int sockFd = -1;
         if (s.codePkg != null) {   // its broker socket
             String sock = dir(z.uid) + "/iso/" + s.uid + ".sock";
-            Broker.serveAt(sock, s.uid);
+            Broker.serveAt(sock, s.uid, z.uid);
             sockFd = nOpenPath(sock);
         } else {
             String n = WlFocus.start(s.uid, s.seq, wl, wlDir(z.uid));
