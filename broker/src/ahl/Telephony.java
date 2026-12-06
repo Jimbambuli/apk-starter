@@ -347,6 +347,15 @@ final class Telephony implements Broker.Died, Modem.Observer {
                 if (l.events.contains(TelephonyCallback.EVENT_CARRIER_NETWORK_CHANGED)) l.cb.onCarrierNetworkChange(networkChange);
                 if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
                 if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
+                // TelephonyRegistry's values without reports of a RIL: no barring, no physical channels, no simultaneous calling,
+                // no link capacity estimate (INVALID_LCE_LIST); mobile data as the user set it
+                if (e.contains(TelephonyCallback.EVENT_BARRING_INFO_CHANGED)) l.cb.onBarringInfoChanged(new android.telephony.BarringInfo());
+                if (e.contains(TelephonyCallback.EVENT_PHYSICAL_CHANNEL_CONFIG_CHANGED)) l.cb.onPhysicalChannelConfigChanged(new ArrayList<>());
+                if (e.contains(TelephonyCallback.EVENT_DATA_ENABLED_CHANGED)) l.cb.onDataEnabledChanged(s.data() != TelephonyManager.DATA_DISCONNECTED, TelephonyManager.DATA_ENABLED_REASON_USER);
+                if (e.contains(TelephonyCallback.EVENT_SIMULTANEOUS_CELLULAR_CALLING_SUBSCRIPTIONS_CHANGED)) l.cb.onSimultaneousCallingStateChanged(new int[0]);
+                if (e.contains(TelephonyCallback.EVENT_LINK_CAPACITY_ESTIMATE_CHANGED))
+                    l.cb.onLinkCapacityEstimateChanged(new ArrayList<>(List.of(new android.telephony.LinkCapacityEstimate(android.telephony.LinkCapacityEstimate.LCE_TYPE_COMBINED,
+                            android.telephony.LinkCapacityEstimate.INVALID, android.telephony.LinkCapacityEstimate.INVALID))));
                 // no satellite: not in carrier roaming NTN mode, not eligible, no services, no signal
                 if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_MODE_CHANGED)) l.cb.onCarrierRoamingNtnModeChanged(false);
                 if (e.contains(TelephonyCallback.EVENT_CARRIER_ROAMING_NTN_ELIGIBLE_STATE_CHANGED)) l.cb.onCarrierRoamingNtnEligibleStateChanged(false);
