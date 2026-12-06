@@ -59,7 +59,12 @@ final class Services {
         public void getSpellCheckerService(int u, String sci, String locale, com.android.internal.textservice.ITextServicesSessionListener ts,
                 com.android.internal.textservice.ISpellCheckerSessionListener sc, android.os.Bundle b, int attrs) {}   // unknown id: no answer, as AOSP
         public void finishSpellCheckerService(int u, com.android.internal.textservice.ISpellCheckerSessionListener l) {}
-        public boolean isSpellCheckerEnabled(int u) { return true; }
+        /** TextServicesManagerService: Settings.Secure SPELL_CHECKER_ENABLED, default on */
+        public boolean isSpellCheckerEnabled(int u) {
+            long id = android.os.Binder.clearCallingIdentity();
+            try { return android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.SPELL_CHECKER_ENABLED, 1) != 0; }
+            finally { android.os.Binder.restoreCallingIdentity(id); }
+        }
         public android.view.textservice.SpellCheckerInfo[] getEnabledSpellCheckers(int u) { return new android.view.textservice.SpellCheckerInfo[0]; }
     }
 

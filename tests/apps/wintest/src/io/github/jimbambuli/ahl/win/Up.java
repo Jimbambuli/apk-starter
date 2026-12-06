@@ -30,6 +30,9 @@ public class Up extends Main {
         registerScreenCaptureCallback(getMainExecutor(), () -> log("client screenshot"));
         log("client screen capture callback registered");
         log("client screen recording " + getWindowManager().addScreenRecordingCallback(getMainExecutor(), st -> log("client recording now " + st)));
+        log("client spell checker " + getSystemService(android.view.textservice.TextServicesManager.class).isSpellCheckerEnabled()
+                + " a11y timeout " + getSystemService(android.view.accessibility.AccessibilityManager.class).getRecommendedTimeoutMillis(5000, android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT)
+                + " monkey " + android.app.ActivityManager.isUserAMonkey());
         log("client background restricted " + getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
         later(() -> startActivityForResult(new Intent(this, UpSub.class), 9));
         later(() -> log("client release " + releaseInstance()), 1800);   // covered by UpSub, stopped, its state saved

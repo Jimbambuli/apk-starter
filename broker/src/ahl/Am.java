@@ -732,8 +732,18 @@ final class Am {
         public void unregisterUidObserver(android.app.IUidObserver o) { UidObservers.unregister(o); }
         public void addUidToObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, true); }
         public void removeUidFromObserver(IBinder token, String pkg, int uid) { UidObservers.uid(token, uid, false); }
-        /** ActivityManagerService.isUserAMonkey: no monkey runs and there is no activity controller. */
-        public boolean isUserAMonkey() { return false; }
+        /** ActivityManagerService.isUserAMonkey: as an instrumentation's UiAutomation set it (setRunAsMonkey); there is no
+         *  activity controller (IActivityController) here */
+        public boolean isUserAMonkey() { return userIsMonkey; }
+        private volatile boolean userIsMonkey;
+        public void setUserIsMonkey(boolean monkey) {
+            int pid = Binder.getCallingPid();
+            Start s = ATTACHED.get(pid);
+            if (s == null) throw new SecurityException("Unknown process: " + pid);
+            if (s.instrument == null || s.instrument.ui == null)
+                throw new SecurityException("Only an instrumentation process with a UiAutomation can call setUserIsMonkey");
+            userIsMonkey = monkey;
+        }
         /** ProcessList.getMemoryInfo: the kernel's figures (Process natives: /proc/meminfo) and the thresholds of the
          *  OOM levels as ProcessList.updateOomLevels computes them for a 64-bit device with more than 700 MB (the top
          *  values mOomMinFreeHigh, cached levels raised; no minfree overlay configured): FOREGROUND 72 MB, VISIBLE 90 MB,
