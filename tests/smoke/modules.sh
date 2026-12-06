@@ -17,6 +17,7 @@
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
+#   env AHL_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak), for the part hal
 T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage hal}
 export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
@@ -55,7 +56,7 @@ python3 -I $B/nmfake.py $D/nm.ctl host > $D/nmfake.log 2>&1 & NM=\$!
 for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
 export AHL_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
 L=$D/log/$P.log L2=$D/log/${P}2.log
-start() { bash $B/box.sh broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
+start() { ${AHL_BOX:-bash $B/box.sh} broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
   for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { AHL_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; return 1; }
@@ -285,7 +286,7 @@ hal() {
   run hal <<'IN'
 start broker
 sleep 2; pgrep -f lights-service.example > /dev/null && echo "HAL before its lookup"
-bash $B/box.sh am cmd dumpsys lights > $D/dumpsys.txt 2>&1
+${AHL_BOX:-bash $B/box.sh} am cmd dumpsys lights > $D/dumpsys.txt 2>&1
 pgrep -f lights-service.example > /dev/null && echo "HAL running"
 IN
   local D=$O/hal

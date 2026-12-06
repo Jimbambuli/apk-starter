@@ -20,6 +20,7 @@
 #   pim      contacts, call log, calendar (ContactsProvider, CalendarProvider), PICK in the Contacts app (tests/smoke/pim.sh)
 #   win      windows of an app (tests/smoke/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2, minimize
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
+#   hal      the unchanged light HAL in its portal sub-sandbox, AOSP's LightsService on it (tests/smoke/modules.sh hal)
 #   docportal the desktop's document portal (a real one, private) outlives an app, sys.sh beside it and stop (docportal.sh)
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
@@ -56,6 +57,7 @@ for c in "$@"; do case $c in
   files) bash $G/files.sh $T $O/files > $O/files.txt 2>&1; res $? files;;
   pim) bash $G/pim.sh $T $O/pim > $O/pim.txt 2>&1; res $? pim;;
   win) bash $G/win.sh $T $O/win > $O/win.txt 2>&1; res $? win;;
+  hal) bash $G/modules.sh $T $O/hal hal > $O/hal.txt 2>&1; res $? hal;;
   docportal) bash $F/docportal.sh $T $O/docportal > $O/docportal.txt 2>&1; res $? docportal;;
   starter) AHL_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;
