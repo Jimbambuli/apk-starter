@@ -74,7 +74,7 @@ update) [ -n "$FP_UPDATE" ] || { echo "FAIL FP_UPDATE not set" >> $R; continue; 
   chk "no app has work: the new one at once" "! grep -q 'was updated' $O/u2.txt && grep -q '^$P ' $O/u2.txt && [ '$v' != \$(cat $W/run/version) ] && [ $(serving) = 1 ]"
   cli stop > /dev/null 2>&1; chk "nothing is left" gone;;
 boot) cli stop > /dev/null 2>&1   # a broker without autostart
-  python3 -I $F/../broker/portalfake.py $O/refuse > $O/bg.txt 2>&1 & BG=$!; export WEGC_AUTOSTART=portal; sleep 1; n() { grep -c "RequestBackground.*'autostart': $1" $O/bg.txt; }
+  python3 -I $F/../tests/smoke/portalfake.py $O/refuse > $O/bg.txt 2>&1 & BG=$!; export WEGC_AUTOSTART=portal; sleep 1; n() { grep -c "RequestBackground.*'autostart': $1" $O/bg.txt; }
   cli list > /dev/null 2>&1; box finish; until_ 20 "grep -q 'cmd finish' $L"; sleep 12; chk "not asked without a reason" "[ $(n True) = 0 ]"
   box alarm,finish; chk "asked when an alarm stands" "until_ 25 '[ \$(n True) = 1 ]' && grep -q \"'commandline': \['apk-starter', 'boot'\]\" $O/bg.txt"
   B=$(grep -c 'manifest org.wegc.mod android.intent.action.BOOT' $L)
@@ -93,7 +93,7 @@ PY
   touch $O/refuse; cli list > /dev/null 2>&1; box alarm,finish; chk "refused" "until_ 25 '[ \$(n True) = 3 ]' && sleep 1 && [ -e $W/broker/system/autostart-refused ]"; chk "ends" "until_ 130 '! runs'"
   cli list > /dev/null 2>&1; box alarm,finish; sleep 15; chk "never asked again" "[ $(n True) = 3 ] && [ $(n False) = 2 ]"; cli stop > /dev/null 2>&1; kill $BG; find $O/refuse -delete;;
 ready) cli stop > /dev/null 2>&1; find $W/broker/system \( -name 'autostart-*' -o -name schedule \) -delete   # the alarm of the part before
-  python3 -I $F/../broker/portalfake.py $O/refuse2 > $O/bg2.txt 2>&1 & BG=$!; export WEGC_AUTOSTART=portal; sleep 1; n2() { grep -c "RequestBackground.*'autostart': $1" $O/bg2.txt; }
+  python3 -I $F/../tests/smoke/portalfake.py $O/refuse2 > $O/bg2.txt 2>&1 & BG=$!; export WEGC_AUTOSTART=portal; sleep 1; n2() { grep -c "RequestBackground.*'autostart': $1" $O/bg2.txt; }
   S=io.github.jimbambuli.apkstarter; on() { cli shell config put $S background 1 > $O/on.txt 2>&1; }
   touch $O/refuse2; on; chk "asked at once, refused" "until_ 5 '[ \$(n2 True) = 1 ]' && until_ 5 '[ -e $W/broker/system/autostart-refused ]'"
   sleep 14; chk "stays all the same" runs

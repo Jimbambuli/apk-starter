@@ -1,4 +1,4 @@
-# CTS packages and the classes of them that run (broker/cts.sh): APK PACKAGE/RUNNER CLASS...; only APK: installed for the next one;
+# CTS packages and the classes of them that run (tests/cts/cts.sh): APK PACKAGE/RUNNER CLASS...; only APK: installed for the next one;
 # CLASS:SECONDS for a class that takes longer than the default limit (600 s) as a whole
 # netns APK PACKAGE/RUNNER CLASS...: in a network namespace of its own with test networks (TAP devices) and a Wi-Fi network (pasta), after the rest
 CtsNativeHardwareTestCases android.hardware.nativehardware.cts/androidx.test.runner.AndroidJUnitRunner android.hardware.nativehardware.cts.AHardwareBufferNativeTests

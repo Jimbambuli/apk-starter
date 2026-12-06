@@ -8,7 +8,7 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P)
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null; mkdir -p $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg; R=$O/summary.txt; : > $R
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config XDG_CACHE_HOME=$RUN/home/.cache
-. $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
+. $F/../tests/smoke/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
 export LANG=C.UTF-8 WEGC_HOME=$RUN/w T O F R W=$RUN/w WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_AUTOSTART= WEGC_STARTER_APK=/nonexistent
 mkdir -p $W; cp $T/broker/mod.apk $W/; cat > $RUN/inner.sh <<'IN'
 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=$!
@@ -34,7 +34,7 @@ for p in /proc/[0-9]*; do [ "$(readlink $p/ns/pid 2>/dev/null)" = "$ns" ] || con
   pp=$(awk '/^PPid:/ { print $2 }' $p/status 2>/dev/null); top=; [ "$(readlink /proc/$pp/ns/pid 2>/dev/null)" = "$ns" ] || top=top
   echo "${p#/proc/} $pp $(cat $p/comm 2>/dev/null) $top" >> $O/pidns.txt; done
 chk "the broker's pid namespace: only its instance (one top, bwrap)" "[ \$(grep -c ' top$' $O/pidns.txt) = 1 ] && grep -q ' bwrap top$' $O/pidns.txt"
-WEGC_BOX="bash $F/fprun.sh" SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $F/../broker/sys.sh $T $O/sys > $O/sys.txt 2>&1
+WEGC_BOX="bash $F/fprun.sh" SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $F/../tests/smoke/sys.sh $T $O/sys > $O/sys.txt 2>&1
 chk "after a test bus with service activation beside it (sys.sh)" "same sys"
 # its activated services (xdg-desktop-portal, the document portal) live in its own runtime dir: none names this one (a
 # document portal there unmounts the one it finds, then mounts its own; 1.20 fails to mount instead)

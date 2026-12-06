@@ -1,4 +1,4 @@
-# Managers of Context.getSystemService and binder services that are not there (broker/ndk.sh services: no desktop services in the test),
+# Managers of Context.getSystemService and binder services that are not there (tests/smoke/ndk.sh services: no desktop services in the test),
 # and why. Compared on every run: a new gap fails, an entry that is no gap any more too.
 
 [only with the desktop's service or hardware, which the test does not have]

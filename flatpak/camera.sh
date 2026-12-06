@@ -2,7 +2,7 @@
 # camera.sh TREE OUTDIR : the camera in the Flatpak through the camera portal (a fake one, camportal.py, and a private PipeWire
 #   with SPA's videotestsrc as the camera; no device monitors): asked once, only when an app that holds CAMERA opens it (or
 #   asks what it can do), refused = no camera; the app streams from the portal's remote. Used by test.sh (WEGC_BOX).
-T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P); G=$F/../broker; PKG=org.wegc.camtest
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P); G=$F/../tests/smoke; PKG=org.wegc.camtest
 run() {   # run NAME ANSWER "PERMS" MODE
   local D=$O/$1 X=$O/$1/pw; [ -d $D ] && weg $D > /dev/null
   mkdir -p $X/home/.config/wireplumber/wireplumber.conf.d $X/home/.config/pipewire/pipewire.conf.d $X/xdg $D/g/run/storage/Android/data/$PKG/files; chmod 700 $X/xdg

@@ -5,26 +5,26 @@
 #   wiki     WebView test app on https://www.mediawiki.org/ (Wikipedia pushes its donation banner in late; the link is then elsewhere): load, scroll, link, search; isolated renderer
 #   notify   org.wegc.hello: typing, click, notification and its click (as bau's app smoke)
 #   arm64    org.wegc.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
-#   sound    broker/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
-#   iso      isolated processes: what they reach (broker/iso.sh; with Landlock if this kernel has it)
+#   sound    tests/smoke/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
+#   iso      isolated processes: what they reach (tests/smoke/iso.sh; with Landlock if this kernel has it)
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
-#   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (broker/bt.sh)
-#   dev      fingerprint, NFC and telephony with fakes, likewise (broker/dev.sh)
+#   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (tests/smoke/bt.sh)
+#   dev      fingerprint, NFC and telephony with fakes, likewise (tests/smoke/dev.sh)
 #   menu     desktop entries through the DynamicLauncher portal (a fake one), the command line of 0.9.5 (menu.sh)
-#   sign     whose APKs are verified when (broker/signtest.sh)
-#   ndk      the NDK, the framework's native methods, what is there works (broker/ndk.sh); display and keyboard focus as the broker sees them
-#   native   a native app (NativeActivity) x86_64 and arm64, vsync at rest (broker/native.sh)
-#   texture  TextureView/SurfaceTexture without its camera checks (broker/texture.sh)
-#   files    MediaStore (MediaProvider): own files, what another app sees of them (broker/files.sh)
-#   win      windows of an app (broker/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2, minimize
+#   sign     whose APKs are verified when (tests/smoke/signtest.sh)
+#   ndk      the NDK, the framework's native methods, what is there works (tests/smoke/ndk.sh); display and keyboard focus as the broker sees them
+#   native   a native app (NativeActivity) x86_64 and arm64, vsync at rest (tests/smoke/native.sh)
+#   texture  TextureView/SurfaceTexture without its camera checks (tests/smoke/texture.sh)
+#   files    MediaStore (MediaProvider): own files, what another app sees of them (tests/smoke/files.sh)
+#   win      windows of an app (tests/smoke/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2, minimize
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
 #   docportal the desktop's document portal (a real one, private) outlives an app, sys.sh beside it and stop (docportal.sh)
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
 export WEGC_BOX="bash $F/fprun.sh" WEGC_HWUI_RENDERER=skiagl
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1   # fake input for appdrive (KWin in a container offers it only so)
-G=$F/../broker   # the test scripts of this checkout (TREE: their apps and tools)
+G=$F/../tests/smoke   # the test scripts of this checkout (TREE: their apps and tools)
 export WEGC_DEXOPT=$O/dexopt; mkdir -p $O/dexopt   # the boot image the first case makes serves all
 CALC=${FP_CALC_APK:-$HOME/wfp/calc.apk}
 res() { if [ $1 = 0 ]; then echo "$2 ok"; else echo "$2 FAILED"; fi; }

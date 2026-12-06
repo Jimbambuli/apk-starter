@@ -1,4 +1,4 @@
-# NDK names that arm64 code does not find (broker/ndk.sh arm64): missing in the libraries of the translation (Berberis proxies), and why.
+# NDK names that arm64 code does not find (tests/smoke/ndk.sh arm64): missing in the libraries of the translation (Berberis proxies), and why.
 # What these have and the host lacks is in ndk-exceptions.txt (a call to it ends the process)
 
 [libaaudio is our own on the desktop's sound server]

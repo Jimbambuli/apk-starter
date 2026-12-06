@@ -233,7 +233,7 @@ case $role in
     # MIDI (probe.AlsaMidi): the ALSA sequencer, only for the broker, only when the launcher names it (WEGC_MIDI)
     [ -n "$WEGC_MIDI" ] && ex+=(--dev-bind $WEGC_MIDI /dev/snd/seq)
     # test networks (probe.TestNetworks): the TUN/TAP device node, only in the CTS setup that made persistent devices for
-    # the broker in a network namespace of its own (WEGC_TEST_TAPS, broker/cts.sh); attaching to them needs no capability
+    # the broker in a network namespace of its own (WEGC_TEST_TAPS, tests/cts/cts.sh); attaching to them needs no capability
     [ -n "$WEGC_TEST_TAPS" ] && ex+=(--dev-bind /dev/net/tun /dev/net/tun)
     # the session bus (desktop notifications), only for the broker; a socket path outside XDG_RUNTIME_DIR is bound too
     b=${DBUS_SESSION_BUS_ADDRESS#unix:path=}; b=${b%%,*}

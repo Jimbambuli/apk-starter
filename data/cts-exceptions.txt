@@ -1,4 +1,4 @@
-# CTS tests that fail, and why (broker/cts.sh): class#method under a [reason]. A new failure fails, a listed test that passes too.
+# CTS tests that fail, and why (tests/cts/cts.sh): class#method under a [reason]. A new failure fails, a listed test that passes too.
 
 [what the colors of a layer mean: the composer hands buffers to the desktop as they are (no lookup tables, tone mapping, P3)]
 android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_1DLut

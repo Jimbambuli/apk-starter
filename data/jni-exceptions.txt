@@ -1,4 +1,4 @@
-# Native methods of the boot class path that nothing is registered for (broker/ndk.sh jni), and why. A call throws UnsatisfiedLinkError.
+# Native methods of the boot class path that nothing is registered for (tests/smoke/ndk.sh jni), and why. A call throws UnsatisfiedLinkError.
 # Compared on every run: a new gap fails, an entry that is no gap any more too.
 
 [core library: AOSP's libcore registers and exports nothing for these here]

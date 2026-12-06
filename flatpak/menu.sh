@@ -1,11 +1,11 @@
 #!/bin/bash
-# menu.sh TREE OUTDIR : desktop entries of apps through the DynamicLauncher portal (broker/portalfake.py stands in for it and
+# menu.sh TREE OUTDIR : desktop entries of apps through the DynamicLauncher portal (tests/smoke/portalfake.py stands in for it and
 #   writes nothing), and what the entries and a double click run: the command line in the Flatpak. OUTDIR/summary.txt
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P); B=$T/broker
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null
 mkdir -p $RUN/xdg $RUN/home/.config $RUN/apk $O/hooks; chmod 700 $RUN/xdg; cp $B/st.apk $B/st2.apk $RUN/apk/
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config
-. $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
+. $F/../tests/smoke/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
 export XDG_CACHE_HOME=$RUN/home/.cache LANG=C.UTF-8 WEGC_HOME=$RUN/wegc WEGC_OUT=$O/hooks FP_FILESYSTEMS=$RUN/apk
 mkdir -p $WEGC_HOME/run
 mkdir -p $O/else; echo "hallo datei" > $O/else/notiz.txt   # outside every directory the Flatpak gets
@@ -13,7 +13,7 @@ cat > $RUN/inner.sh <<IN
 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 &
 KP=\$!; for i in \$(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=wegc
-python3 -I $F/../broker/portalfake.py $O/no > $O/portal.log 2>&1 & PP=\$!
+python3 -I $F/../tests/smoke/portalfake.py $O/no > $O/portal.log 2>&1 & PP=\$!
 CLI="env FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh"
 has() { for i in \$(seq 200); do grep -qE -- "\$1" $O/portal.log && return 0; sleep 0.1; done; echo "timeout: \$1"; return 1; }
 \$CLI --version > $O/version.txt 2>&1

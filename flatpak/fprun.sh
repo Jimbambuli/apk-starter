@@ -1,6 +1,6 @@
 #!/bin/bash
 # fprun.sh ROLE ARGS... : box.sh ROLE inside the installed Flatpak; for the test scripts: WEGC_BOX="bash flatpak/fprun.sh"
-#   (broker/gui.sh, broker/sys.sh). Passes the WEGC_* run settings but not the tree paths (inside: /app/wegc), the run
+#   (tests/smoke/gui.sh, tests/smoke/sys.sh). Passes the WEGC_* run settings but not the tree paths (inside: /app/wegc), the run
 #   dirs as --filesystem, a test system bus (WEGC_SYSTEM_BUS, default the private session bus: never the machine's own) as the host system bus (Flatpak proxies it), the test
 #   sound socket (WEGC_PULSE) as PULSE_SERVER; starts flatpak-portal on the session bus when it is missing (private
 #   test buses have no service activation). env FP_REF (default io.github.Jimbambuli.ApkStarter//test099),

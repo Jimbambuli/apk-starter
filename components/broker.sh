@@ -1,5 +1,6 @@
 # Our own broker (Vermittler): Android system services over RPC binder with the unchanged AIDL stubs of framework.jar,
-# plus its sandbox launcher (box.sh), the command line apk-starter, smoke tests and the test apps (hello.apk ...).
+# plus its sandbox launcher (box.sh) and the command line apk-starter; also the test apps and smoke tests of tests/
+# (hello.apk ..., gui.sh ...), which go into the same directory of the tree.
 # broker/stubs only shadow AIDL interfaces for javac and are not put into the dex.
 DEPS="aosp"
 AAPT2=$X/prebuilts/sdk/tools/linux/bin/aapt2
@@ -25,7 +26,7 @@ PW_INC=${WEGC_PW_INC:-$C/flatpak-sdk/runtime/org.freedesktop.Sdk/aarch64/26.08/a
 CAMMD=$X/system/media/camera
 EPA=$X/prebuilts/cmdline-tools/tools/lib/external/com/google/errorprone/error_prone_annotations/2.18.0/error_prone_annotations-2.18.0.jar   # libmonet's annotations (javac only)
 APKSIGNER=$X/prebuilts/sdk/tools/linux/lib/apksigner.jar TESTKEY=$X/build/make/target/product/security/testkey PLATKEY=$X/build/make/target/product/security/platform
-keytext() { hashfiles broker aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/mediaparser_jni.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
+keytext() { hashfiles broker tests aosp/vendor/weg-c/media/include/wegc_codec.h tools/ndk-symbols.py data/graphics_classes.txt native/stats_stub.c native/mediaparser_jni.c native/empty.c; (cd $X/system/ca-certificates && find files -type f | LC_ALL=C sort | xargs sha256sum); $JDK/bin/javac -version 2>&1; $AAPT2 version 2>&1; cc --version | head -1
   (cd $PULSE_INC && cat pulse/*.h | sha256sum); pkg-config --modversion libavformat libavcodec libswresample libswscale libva libdrm egl glesv2 gio-unix-2.0; sha256sum $C/src/libopensles-4f97c5c.tar.gz; pkg-config --modversion sdl2 sndfile;
   (cd $PW_INC && cat pipewire-0.3/pipewire/version.h | sha256sum); sha256sum $X/external/sonic/sonic.[ch] $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $CAMMD/include/system/*.h; (cd $X && find external/libmonet frameworks/libs/systemui/monet/src -name '*.java' | LC_ALL=C sort | xargs sha256sum); sha256sum $EPA $CONN $CONNT $LOCJ $WIFIJ $BTJ $NFCJ $TELJ $APKSIGNER $TESTKEY.pk8 $TESTKEY.x509.pem $PLATKEY.pk8 $PLATKEY.x509.pem; }
 build() {
@@ -53,7 +54,7 @@ build() {
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libwegc_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
   # the desktop's MIDI ports in MidiService (probe.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libwegc_alsamidi.so $R/broker/jni/alsamidi.c -lasound
-  mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/broker/jni/seqecho.c -lasound
+  mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/tests/native/seqecho.c -lasound
   # ... and its test build (WEGC_TESTHOOKS: kernels without or with an older Landlock), not used by box.sh
   mkdir -p $OUT/test; cc -DWEGC_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libwegc_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
@@ -97,14 +98,14 @@ build() {
   local AI=$X/frameworks/av/media/libaaudio/include
   cc -O2 -shared -fPIC -Wall -Wno-unused-function -I$JDK/include -I$JDK/include/linux -I$W/inc -I$AI -I$X/external/sonic -o $OUT/libaaudio.so $R/broker/jni/aaudio.c \
     $X/external/sonic/sonic.c -l:libpulse.so.0 -ldl -lpthread -lm
-  cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/broker/jni/aaudio_test.c -ldl -lm
+  cc -O2 -Wall -I$AI -o $OUT/aaudio_test $R/tests/native/aaudio_test.c -ldl -lm
   # OpenSL ES (libOpenSLES.so for native code of apps; SDL takes the PulseAudio socket); sles_test: test tool of sys.sh
   local SB=$BUILD/opensles-$ARCH
   [ -d $SB ] || JAVA_HOME=$JDK PATH=$JDK/bin:$PATH meson setup $SB $SLES_SRC > $LOG.sles-setup
   nice -n 19 ninja -C $SB -j 10 > $LOG.sles
   cp -P $SB/libOpenSLES.so $SB/libOpenSLES.so.1 $SB/libOpenSLES.so.1.0.1 $OUT/
   cc -O2 -Wall -shared -fPIC -Wl,-soname,libwegc_sles.so -o $OUT/libwegc_sles.so $R/broker/jni/sles_iid.c -Wl,--no-as-needed $OUT/libOpenSLES.so.1
-  cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/broker/jni/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
+  cc -O2 -Wall -I$SLES_SRC/include -o $OUT/sles_test $R/tests/native/sles_test.c -Wl,-rpath,'$ORIGIN' $OUT/libOpenSLES.so.1 -lm
   # camera: CameraMetadataNative/SurfaceUtils natives, CameraService's PipeWire side (broker), the provider (apps); camera_metadata.c with a log shim (ALOGE to stderr)
   local NW=$X/frameworks/native/libs
   mkdir -p $W/cinc/log; printf '#include <stddef.h>\n#include <stdio.h>\n#define ALOGE(...) (fprintf(stderr, "camera_metadata: " __VA_ARGS__), fputc(10, stderr))\n#define android_errorWriteLog(t, s) ((void)0)\n' > $W/cinc/log/log.h
@@ -130,192 +131,192 @@ build() {
   cc -O2 -shared -fPIC -o $OUT/libmedia_jni.so $R/native/empty.c
   ln -s libframework-connectivity-tiramisu-jni.so $OUT/libframework-connectivity-jni.so   # one source, both libraries
   # test app: public SDK only
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/hcls $(find $R/broker/hello/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/hcls $(find $R/tests/apps/hello/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/hdex $(find $W/hcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
-  $AAPT2 link --manifest $R/broker/prov/AndroidManifest.xml -I $S/android.jar -o $W/prov.apk   # same dex
+  $AAPT2 link --manifest $R/tests/apps/hello/AndroidManifest.xml -I $S/android.jar -o $W/hello.apk
+  $AAPT2 link --manifest $R/tests/apps/prov/AndroidManifest.xml -I $S/android.jar -o $W/prov.apk   # same dex
   (cd $W/hdex && $JDK/bin/jar -u -M -f $W/hello.apk classes.dex && $JDK/bin/jar -u -M -f $W/prov.apk classes.dex)
   # hello's JNI test library for x86_64 and arm64-v8a, against bionic (AOSP clang, stub libc.so as the NDK's)
   local CL=$(ls -d $X/prebuilts/clang/host/linux-x86/clang-r574158)/bin/clang BI=$X/bionic/libc a t k
   for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/lib/$t $W/apk/lib/$a
-    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libc.so -Wl,--version-script=$R/broker/hello/jni/libc.map \
-      -o $W/lib/$t/libc.so $R/broker/hello/jni/libc_stub.c
-    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libvulkan.so -o $W/lib/$t/libvulkan.so $R/broker/hello/jni/vk_stub.c
-    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libandroid.so -DSTUB_ANDROID -o $W/lib/$t/libandroid.so $R/broker/hello/jni/vk_stub.c
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libc.so -Wl,--version-script=$R/tests/apps/hello/jni/libc.map \
+      -o $W/lib/$t/libc.so $R/tests/apps/hello/jni/libc_stub.c
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libvulkan.so -o $W/lib/$t/libvulkan.so $R/tests/apps/hello/jni/vk_stub.c
+    $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,libandroid.so -DSTUB_ANDROID -o $W/lib/$t/libandroid.so $R/tests/apps/hello/jni/vk_stub.c
     $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi \
       -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni \
       -isystem $X/external/vulkan-headers/include -isystem $X/frameworks/native/include -isystem $X/frameworks/native/libs/nativewindow/include -isystem $X/frameworks/native/libs/arect/include \
-      -o $W/apk/lib/$a/libhellojni.so $R/broker/hello/jni/hello_jni.c $R/broker/hello/jni/hello_vk.c -L$W/lib/$t -lc -lvulkan -landroid
+      -o $W/apk/lib/$a/libhellojni.so $R/tests/apps/hello/jni/hello_jni.c $R/tests/apps/hello/jni/hello_vk.c -L$W/lib/$t -lc -lvulkan -landroid
   done
   (cd $W/apk && $JDK/bin/jar -u -M -f $W/hello.apk lib)
   # system test app (network, audio, background work): public SDK only, assets for MediaPlayer
   mkdir -p $W/scls $W/sdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/scls $(find $R/broker/systest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/scls $(find $R/tests/apps/systest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/sdex $(find $W/scls -name '*.class')
-  $AAPT2 link --manifest $R/broker/systest/AndroidManifest.xml -I $S/android.jar -A $R/broker/systest/assets -0 ogg -0 mp3 -o $W/systest.apk
+  $AAPT2 link --manifest $R/tests/apps/systest/AndroidManifest.xml -I $S/android.jar -A $R/tests/apps/systest/assets -0 ogg -0 mp3 -o $W/systest.apk
   (cd $W/sdex && $JDK/bin/jar -u -M -f $W/systest.apk classes.dex)
   # media test app (MediaCodec/MediaExtractor/MediaMuxer/MediaPlayer with a SurfaceView): public SDK only
   mkdir -p $W/mcls $W/mdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mcls $(find $R/broker/mediatest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mcls $(find $R/tests/apps/mediatest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/mdex $(find $W/mcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/mediatest/AndroidManifest.xml -I $S/android.jar -o $W/mediatest.apk
+  $AAPT2 link --manifest $R/tests/apps/mediatest/AndroidManifest.xml -I $S/android.jar -o $W/mediatest.apk
   (cd $W/mdex && $JDK/bin/jar -u -M -f $W/mediatest.apk classes.dex)
   # camera test app (org.wegc.camtest): public SDK only
   mkdir -p $W/ccls $W/cdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ccls $(find $R/broker/camtest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ccls $(find $R/tests/apps/camtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/cdex $(find $W/ccls -name '*.class')
-  $AAPT2 link --manifest $R/broker/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
+  $AAPT2 link --manifest $R/tests/apps/camtest/AndroidManifest.xml -I $S/android.jar -o $W/camtest.apk
   (cd $W/cdex && $JDK/bin/jar -u -M -f $W/camtest.apk classes.dex)
   # screen capture test app (org.wegc.casttest): public SDK only
   mkdir -p $W/castcls $W/castdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/castcls $(find $R/broker/casttest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/castcls $(find $R/tests/apps/casttest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/castdex $(find $W/castcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/casttest/AndroidManifest.xml -I $S/android.jar -o $W/casttest.apk
+  $AAPT2 link --manifest $R/tests/apps/casttest/AndroidManifest.xml -I $S/android.jar -o $W/casttest.apk
   (cd $W/castdex && $JDK/bin/jar -u -M -f $W/casttest.apk classes.dex)
   # TextureView/SurfaceTexture test app (org.wegc.textest): public SDK only
   mkdir -p $W/tcls $W/tdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/tcls $(find $R/broker/textest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/tcls $(find $R/tests/apps/textest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/tdex $(find $W/tcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/textest/AndroidManifest.xml -I $S/android.jar -o $W/textest.apk
+  $AAPT2 link --manifest $R/tests/apps/textest/AndroidManifest.xml -I $S/android.jar -o $W/textest.apk
   (cd $W/tdex && $JDK/bin/jar -u -M -f $W/textest.apk classes.dex)
   # input test app (org.wegc.gamepad): public SDK only
   mkdir -p $W/gcls $W/gdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/gcls $(find $R/broker/gamepad/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/gcls $(find $R/tests/apps/gamepad/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/gdex $(find $W/gcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/gamepad/AndroidManifest.xml -I $S/android.jar -o $W/gamepad.apk
+  $AAPT2 link --manifest $R/tests/apps/gamepad/AndroidManifest.xml -I $S/android.jar -o $W/gamepad.apk
   (cd $W/gdex && $JDK/bin/jar -u -M -f $W/gamepad.apk classes.dex)
   # chooser test app (org.wegc.share): public SDK only
   mkdir -p $W/ocls $W/odex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ocls $(find $R/broker/sharetest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/ocls $(find $R/tests/apps/sharetest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/odex $(find $W/ocls -name '*.class')
-  $AAPT2 link --manifest $R/broker/sharetest/AndroidManifest.xml -I $S/android.jar -o $W/sharetest.apk
+  $AAPT2 link --manifest $R/tests/apps/sharetest/AndroidManifest.xml -I $S/android.jar -o $W/sharetest.apk
   (cd $W/odex && $JDK/bin/jar -u -M -f $W/sharetest.apk classes.dex)
   # permission, configuration and toast test app (org.wegc.permtest): public SDK only
   mkdir -p $W/pcls $W/pdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/pcls $(find $R/broker/permtest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/pcls $(find $R/tests/apps/permtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/pdex $(find $W/pcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
+  $AAPT2 link --manifest $R/tests/apps/permtest/AndroidManifest.xml -I $S/android.jar -o $W/permtest.apk
   (cd $W/pdex && $JDK/bin/jar -u -M -f $W/permtest.apk classes.dex)
   # microG test app (org.wegc.gmstest: Play Services signature, accounts, push, licensing, location): public SDK only
   mkdir -p $W/mscls $W/msdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mscls $(find $R/broker/gmstest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/mscls $(find $R/tests/apps/gmstest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/msdex $(find $W/mscls -name '*.class')
-  $AAPT2 link --manifest $R/broker/gmstest/AndroidManifest.xml -I $S/android.jar -o $W/gmstest.apk
+  $AAPT2 link --manifest $R/tests/apps/gmstest/AndroidManifest.xml -I $S/android.jar -o $W/gmstest.apk
   (cd $W/msdex && $JDK/bin/jar -u -M -f $W/gmstest.apk classes.dex)
   # hardware test app (org.wegc.hwtest: sensors, location, Wi-Fi ...): public SDK, NDK sensors for x86_64 and arm64
   mkdir -p $W/kcls $W/kdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/kcls $(find $R/broker/hwtest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/kcls $(find $R/tests/apps/hwtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/kdex $(find $W/kcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/hwtest/AndroidManifest.xml -I $S/android.jar -o $W/hwtest.apk
+  $AAPT2 link --manifest $R/tests/apps/hwtest/AndroidManifest.xml -I $S/android.jar -o $W/hwtest.apk
   (cd $W/kdex && $JDK/bin/jar -u -M -f $W/hwtest.apk classes.dex)
   for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/kapk/lib/$a
     $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -nostdlibinc -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi \
       -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni \
       -isystem $X/frameworks/native/include -isystem $X/frameworks/native/libs/nativewindow/include -isystem $X/frameworks/native/libs/arect/include \
-      -o $W/kapk/lib/$a/libhwtest.so $R/broker/hwtest/jni/hwtest.c -L$W/lib/$t -lc -landroid
+      -o $W/kapk/lib/$a/libhwtest.so $R/tests/apps/hwtest/jni/hwtest.c -L$W/lib/$t -lc -landroid
   done
   (cd $W/kapk && $JDK/bin/jar -u -M -f $W/hwtest.apk lib)
-  # NDK and JNI inventory (org.wegc.ndktest, broker/ndk.sh): a table library for each NDK library, x86_64 and arm64
+  # NDK and JNI inventory (org.wegc.ndktest, tests/smoke/ndk.sh): a table library for each NDK library, x86_64 and arm64
   mkdir -p $W/ncls $W/ndex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/android.jar -d $W/ncls $(find $R/broker/ndktest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/framework-classes.jar:$S/android.jar -d $W/ncls $(find $R/tests/apps/ndktest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/ndex $(find $W/ncls -name '*.class')
-  $AAPT2 link --manifest $R/broker/ndktest/AndroidManifest.xml -I $S/android.jar -o $W/ndktest.apk
+  $AAPT2 link --manifest $R/tests/apps/ndktest/AndroidManifest.xml -I $S/android.jar -o $W/ndktest.apk
   (cd $W/ndex && $JDK/bin/jar -u -M -f $W/ndktest.apk classes.dex)
   for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/napk/lib/$a $W/nt/$a
     python3 -I $R/tools/ndk-symbols.py $X $W/nt/$a ${a%-v8a}
     for f in $W/nt/$a/*.c; do l=$(basename $f .c); [ $l = libc ] || [ -f $W/lib/$t/$l.so ] || $CL --target=$t-linux-android29 -shared -nostdlib -fuse-ld=lld -Wl,-soname,$l.so -x c /dev/null -o $W/lib/$t/$l.so
       $CL --target=$t-linux-android29 -O1 -w -fPIC -shared -nostdlib -fuse-ld=lld -Wl,--no-as-needed -o $W/napk/lib/$a/libt_${l#lib}.so $f -L$W/lib/$t -lc -l${l#lib}; done
     $CL --target=$t-linux-android29 -O2 -fPIC -shared -nostdlib -nostdlibinc -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi -isystem $BI/kernel/uapi/asm-$k \
-      -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/napk/lib/$a/libndktest.so $R/broker/ndktest/jni/ndktest.c $R/broker/ndktest/jni/works.c -L$W/lib/$t -lc -ldl
+      -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/napk/lib/$a/libndktest.so $R/tests/apps/ndktest/jni/ndktest.c $R/tests/apps/ndktest/jni/works.c -L$W/lib/$t -lc -ldl
   done
   (cd $W/napk && $JDK/bin/jar -u -M -f $W/ndktest.apk lib)
-  # native app (org.wegc.nattest, broker/native.sh): NativeActivity through the NDK's glue, x86_64 and arm64
-  $AAPT2 link --manifest $R/broker/nattest/AndroidManifest.xml -I $S/android.jar -A $R/broker/nattest/assets -o $W/nattest.apk
+  # native app (org.wegc.nattest, tests/smoke/native.sh): NativeActivity through the NDK's glue, x86_64 and arm64
+  $AAPT2 link --manifest $R/tests/apps/nattest/AndroidManifest.xml -I $S/android.jar -A $R/tests/apps/nattest/assets -o $W/nattest.apk
   local GL=$X/prebuilts/ndk/current/sources/android/native_app_glue
   for a in x86_64:x86_64:x86 arm64-v8a:aarch64:arm64; do IFS=: read a t k <<< $a; mkdir -p $W/natapk/lib/$a
     $CL --target=$t-linux-android33 -O2 -w -fPIC -shared -nostdlib -nostdlibinc -fuse-ld=lld -Wl,--no-as-needed -Wl,-u,ANativeActivity_onCreate -isystem $BI/include -isystem $BI/kernel/uapi \
       -isystem $BI/kernel/uapi/asm-$k -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -isystem $X/frameworks/native/include -isystem $X/frameworks/native/opengl/include \
       -isystem $X/frameworks/native/libs/nativewindow/include -isystem $X/frameworks/native/libs/arect/include -isystem $X/system/logging/liblog/include -I$GL \
-      -o $W/natapk/lib/$a/libnattest.so $R/broker/nattest/jni/nattest.c $GL/android_native_app_glue.c -L$W/lib/$t -lc -landroid -lEGL -lGLESv2 -llog
+      -o $W/natapk/lib/$a/libnattest.so $R/tests/apps/nattest/jni/nattest.c $GL/android_native_app_glue.c -L$W/lib/$t -lc -landroid -lEGL -lGLESv2 -llog
   done
   (cd $W/natapk && $JDK/bin/jar -u -M -f $W/nattest.apk lib)
-  # isolated processes (org.wegc.isotest, broker/iso.sh): JNI library with direct system calls
+  # isolated processes (org.wegc.isotest, tests/smoke/iso.sh): JNI library with direct system calls
   mkdir -p $W/icls $W/idex $W/iapk/lib/x86_64
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/icls $(find $R/broker/isotest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/icls $(find $R/tests/apps/isotest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/idex $(find $W/icls -name '*.class')
-  $AAPT2 link --manifest $R/broker/isotest/AndroidManifest.xml -I $S/android.jar -o $W/isotest.apk
+  $AAPT2 link --manifest $R/tests/apps/isotest/AndroidManifest.xml -I $S/android.jar -o $W/isotest.apk
   (cd $W/idex && $JDK/bin/jar -u -M -f $W/isotest.apk classes.dex)
   $CL --target=x86_64-linux-android29 -O2 -fPIC -shared -nostdlib -fuse-ld=lld -isystem $BI/include -isystem $BI/kernel/uapi -isystem $BI/kernel/uapi/asm-x86 \
-    -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/iapk/lib/x86_64/libiso.so $R/broker/isotest/jni/iso.c
+    -isystem $BI/kernel/android/uapi -isystem $X/libnativehelper/include_jni -o $W/iapk/lib/x86_64/libiso.so $R/tests/apps/isotest/jni/iso.c
   (cd $W/iapk && $JDK/bin/jar -u -M -f $W/isotest.apk lib)
-  # broker modules and life cycle (org.wegc.mod, org.wegc.mod2: the same dex; broker/modules.sh): public SDK only
-  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/broker/devtest/res -o $W/vres.zip
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/broker/modtest/src -name '*.java')
+  # broker modules and life cycle (org.wegc.mod, org.wegc.mod2: the same dex; tests/smoke/modules.sh): public SDK only
+  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/tests/apps/devtest/res -o $W/vres.zip
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/tests/apps/modtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 23 --lib $S/android.jar --output $W/vdex $(find $W/vcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/modtest/AndroidManifest.xml -I $S/android.jar -o $W/mod.apk
+  $AAPT2 link --manifest $R/tests/apps/modtest/AndroidManifest.xml -I $S/android.jar -o $W/mod.apk
   sed -e 's/package="org.wegc.mod"/package="org.wegc.mod2"/' -e 's/Version="\(26\|36\)"/Version="23"/g' -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.mod.\1/' \
-    $R/broker/modtest/AndroidManifest.xml > $W/mod2.xml
+    $R/tests/apps/modtest/AndroidManifest.xml > $W/mod2.xml
   $AAPT2 link --manifest $W/mod2.xml -I $S/android.jar -o $W/mod2.apk
   (cd $W/vdex && $JDK/bin/jar -u -M -f $W/mod.apk classes.dex && $JDK/bin/jar -u -M -f $W/mod2.apk classes.dex)
-  # files (org.wegc.files, org.wegc.files2 with READ_MEDIA_IMAGES: the same dex; broker/files.sh): public SDK only
+  # files (org.wegc.files, org.wegc.files2 with READ_MEDIA_IMAGES: the same dex; tests/smoke/files.sh): public SDK only
   mkdir -p $W/flcls $W/fldex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/flcls $(find $R/broker/filetest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/flcls $(find $R/tests/apps/filetest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/fldex $(find $W/flcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/filetest/AndroidManifest.xml -I $S/android.jar -o $W/files.apk
+  $AAPT2 link --manifest $R/tests/apps/filetest/AndroidManifest.xml -I $S/android.jar -o $W/files.apk
   sed -e 's/package="org.wegc.files"/package="org.wegc.files2"/' -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.files.\1/' \
-    -e 's|<!-- files2 only: READ_MEDIA_IMAGES.*-->|<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />|' $R/broker/filetest/AndroidManifest.xml > $W/files2.xml
+    -e 's|<!-- files2 only: READ_MEDIA_IMAGES.*-->|<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />|' $R/tests/apps/filetest/AndroidManifest.xml > $W/files2.xml
   $AAPT2 link --manifest $W/files2.xml -I $S/android.jar -o $W/files2.apk
   (cd $W/fldex && $JDK/bin/jar -u -M -f $W/files.apk classes.dex && $JDK/bin/jar -u -M -f $W/files2.apk classes.dex)
-  # Surfaces and layers between processes (org.wegc.surf, org.wegc.surf2: the same dex; broker/surf.sh): public SDK only
+  # Surfaces and layers between processes (org.wegc.surf, org.wegc.surf2: the same dex; tests/smoke/surf.sh): public SDK only
   mkdir -p $W/sucls $W/sudex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/sucls $(find $R/broker/surftest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/sucls $(find $R/tests/apps/surftest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/sudex $(find $W/sucls -name '*.class')
-  sed -e 's/package="org.wegc.surf"/package="org.wegc.surf2"/' $R/broker/surftest/AndroidManifest.xml > $W/surf2.xml
-  $AAPT2 link --manifest $R/broker/surftest/AndroidManifest.xml -I $S/android.jar -o $W/surf.apk
+  sed -e 's/package="org.wegc.surf"/package="org.wegc.surf2"/' $R/tests/apps/surftest/AndroidManifest.xml > $W/surf2.xml
+  $AAPT2 link --manifest $R/tests/apps/surftest/AndroidManifest.xml -I $S/android.jar -o $W/surf.apk
   $AAPT2 link --manifest $W/surf2.xml -I $S/android.jar -o $W/surf2.apk
   (cd $W/sudex && $JDK/bin/jar -u -M -f $W/surf.apk classes.dex && $JDK/bin/jar -u -M -f $W/surf2.apk classes.dex)
-  # windows on the desktop (org.wegc.win; broker/win.sh): public SDK only
-  mkdir -p $W/wicls $W/widex; $AAPT2 compile --dir $R/broker/wintest/res -o $W/wires.zip
-  $AAPT2 link --manifest $R/broker/wintest/AndroidManifest.xml -I $S/android.jar --java $W/wigen -o $W/win.apk $W/wires.zip
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wicls $(find $R/broker/wintest/src $W/wigen -name '*.java')
+  # windows on the desktop (org.wegc.win; tests/smoke/win.sh): public SDK only
+  mkdir -p $W/wicls $W/widex; $AAPT2 compile --dir $R/tests/apps/wintest/res -o $W/wires.zip
+  $AAPT2 link --manifest $R/tests/apps/wintest/AndroidManifest.xml -I $S/android.jar --java $W/wigen -o $W/win.apk $W/wires.zip
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wicls $(find $R/tests/apps/wintest/src $W/wigen -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 29 --lib $S/android.jar --output $W/widex $(find $W/wicls -name '*.class')
   (cd $W/widex && $JDK/bin/jar -u -M -f $W/win.apk classes.dex)
-  # starts and what the starter may (org.wegc.st, the starter's stand-in: the same dex; broker/startertest.sh): public SDK only.
+  # starts and what the starter may (org.wegc.st, the starter's stand-in: the same dex; tests/smoke/startertest.sh): public SDK only.
   # st2: a newer version; st_arm: native code for armeabi-v7a only; st_key: another signer;
   # st_old: built for an old Android version (target SDK 22, below the minimum the PackageManager installs)
   mkdir -p $W/stcls $W/stdex $W/stapk/lib/armeabi-v7a
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/stcls $(find $R/broker/starttest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/stcls $(find $R/tests/apps/starttest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/stdex $(find $W/stcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/starttest/AndroidManifest.xml -I $S/android.jar -o $W/st.apk
-  $AAPT2 link --manifest $R/broker/starttest/AndroidManifest.xml -I $S/android.jar --version-code 2 --version-name 2.0 --replace-version -o $W/st2.apk
+  $AAPT2 link --manifest $R/tests/apps/starttest/AndroidManifest.xml -I $S/android.jar -o $W/st.apk
+  $AAPT2 link --manifest $R/tests/apps/starttest/AndroidManifest.xml -I $S/android.jar --version-code 2 --version-name 2.0 --replace-version -o $W/st2.apk
   # st3: an update that asks for one more permission (the microphone; the starter app's details show it at once)
-  sed 's|<uses-permission android:name="android.permission.CAMERA" />|&<uses-permission android:name="android.permission.RECORD_AUDIO" />|' $R/broker/starttest/AndroidManifest.xml > $W/st3.xml
+  sed 's|<uses-permission android:name="android.permission.CAMERA" />|&<uses-permission android:name="android.permission.RECORD_AUDIO" />|' $R/tests/apps/starttest/AndroidManifest.xml > $W/st3.xml
   $AAPT2 link --manifest $W/st3.xml -I $S/android.jar --version-code 3 --version-name 3.0 --replace-version -o $W/st3.apk
-  $AAPT2 link --manifest $R/broker/starttest/starter.xml -I $S/android.jar -o $W/ststarter.apk
-  sed 's/package="org.wegc.st"/package="org.wegc.starm"/' $R/broker/starttest/AndroidManifest.xml > $W/starm.xml
+  $AAPT2 link --manifest $R/tests/apps/starttest/starter.xml -I $S/android.jar -o $W/ststarter.apk
+  sed 's/package="org.wegc.st"/package="org.wegc.starm"/' $R/tests/apps/starttest/AndroidManifest.xml > $W/starm.xml
   $AAPT2 link --manifest $W/starm.xml -I $S/android.jar -o $W/st_arm.apk; echo x > $W/stapk/lib/armeabi-v7a/libx.so
-  sed -e 's/package="org.wegc.st"/package="org.wegc.stold"/; s/minSdkVersion="26" android:targetSdkVersion="36"/minSdkVersion="21" android:targetSdkVersion="22"/; s/label="Start test"/label="Old test"/' $R/broker/starttest/AndroidManifest.xml > $W/stold.xml
+  sed -e 's/package="org.wegc.st"/package="org.wegc.stold"/; s/minSdkVersion="26" android:targetSdkVersion="36"/minSdkVersion="21" android:targetSdkVersion="22"/; s/label="Start test"/label="Old test"/' $R/tests/apps/starttest/AndroidManifest.xml > $W/stold.xml
   $AAPT2 link --manifest $W/stold.xml -I $S/android.jar -o $W/st_old.apk
   for a in st st2 st3 ststarter st_arm st_old; do (cd $W/stdex && $JDK/bin/jar -u -M -f $W/$a.apk classes.dex); done; (cd $W/stapk && $JDK/bin/jar -u -M -f $W/st_arm.apk lib)
   cp $W/st.apk $W/st_key.apk
   # WorkManager test app (org.wegc.work): androidx.work and its libraries from the tree's prebuilts, signed there
-  bash $R/broker/work/mkwork.sh $X $JDK $S $W/work.apk
-  # Bluetooth test app (broker/bt.sh): org.wegc.bt (neverForLocation), .bt2 (without it), .bt3 (targetSdk 30), the same dex
+  bash $R/tests/apps/work/mkwork.sh $X $JDK $S $W/work.apk
+  # Bluetooth test app (tests/smoke/bt.sh): org.wegc.bt (neverForLocation), .bt2 (without it), .bt3 (targetSdk 30), the same dex
   mkdir -p $W/bcls $W/bdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/bcls $(find $R/broker/bttest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/bcls $(find $R/tests/apps/bttest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/bdex $(find $W/bcls -name '*.class')
   for n in "" 2 3; do
-    sed -e "s/package=\"org.wegc.bt\"/package=\"org.wegc.bt$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.bt.\1/' -e "s/label=\"Bttest\"/label=\"Bttest$n\"/" $R/broker/bttest/AndroidManifest.xml > $W/bt$n.xml
+    sed -e "s/package=\"org.wegc.bt\"/package=\"org.wegc.bt$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.bt.\1/' -e "s/label=\"Bttest\"/label=\"Bttest$n\"/" $R/tests/apps/bttest/AndroidManifest.xml > $W/bt$n.xml
     [ "$n" = 2 ] && sed -i 's/ android:usesPermissionFlags="neverForLocation"//' $W/bt$n.xml
     [ "$n" = 3 ] && sed -i -e 's/Version="36"/Version="30"/' -e 's/ android:maxSdkVersion="30"//' -e '/BLUETOOTH_\(SCAN\|CONNECT\|ADVERTISE\)/d' $W/bt$n.xml
     $AAPT2 link --manifest $W/bt$n.xml -I $S/android.jar -o $W/bt$n.apk; (cd $W/bdex && $JDK/bin/jar -u -M -f $W/bt$n.apk classes.dex)
   done
-  # devices test app (broker/dev.sh): org.wegc.dev, .dev2 (requests no permissions), .dev3 (a second SMS app), the same dex
-  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/broker/devtest/res -o $W/vres.zip
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/broker/devtest/src -name '*.java')
+  # devices test app (tests/smoke/dev.sh): org.wegc.dev, .dev2 (requests no permissions), .dev3 (a second SMS app), the same dex
+  mkdir -p $W/vcls $W/vdex; $AAPT2 compile --dir $R/tests/apps/devtest/res -o $W/vres.zip
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/vcls $(find $R/tests/apps/devtest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/vdex $(find $W/vcls -name '*.class')
   for n in "" 2 3; do
-    sed -e "s/package=\"org.wegc.dev\"/package=\"org.wegc.dev$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.dev.\1/' $R/broker/devtest/AndroidManifest.xml > $W/dev$n.xml
+    sed -e "s/package=\"org.wegc.dev\"/package=\"org.wegc.dev$n\"/" -e 's/android:name="\.\([A-Z]\)/android:name="org.wegc.dev.\1/' $R/tests/apps/devtest/AndroidManifest.xml > $W/dev$n.xml
     [ "$n" = 2 ] && sed -i -e '/<uses-permission/d' -e '/<!-- dev only/,/<!-- .dev only/d' -e 's/wegcdev"/wegcdev2"/' $W/dev$n.xml
     [ "$n" = 3 ] && sed -i -e 's/android:label="Devtest"/android:label="Devthree"/' -e 's/wegcdev"/wegcdev3"/' $W/dev$n.xml
     $AAPT2 link --manifest $W/dev$n.xml -I $S/android.jar -o $W/dev$n.apk $W/vres.zip; (cd $W/vdex && $JDK/bin/jar -u -M -f $W/dev$n.apk classes.dex)
@@ -325,25 +326,25 @@ build() {
   $JDK/bin/java -jar $APKSIGNER sign --key $PLATKEY.pk8 --cert $PLATKEY.x509.pem $W/st_key.apk
   # WebView test app (web.apk)
   mkdir -p $W/wcls $W/wdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wcls $(find $R/broker/web/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/wcls $(find $R/tests/apps/web/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/wdex $(find $W/wcls -name '*.class')
-  $AAPT2 link --manifest $R/broker/web/AndroidManifest.xml -I $S/android.jar -A $R/broker/web/assets -o $W/web.apk
+  $AAPT2 link --manifest $R/tests/apps/web/AndroidManifest.xml -I $S/android.jar -A $R/tests/apps/web/assets -o $W/web.apk
   (cd $W/wdex && $JDK/bin/jar -u -M -f $W/web.apk classes.dex)
   $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/web.apk
   # split test app (org.wegc.split): base + language split (aapt2 --split), the base requires it; public SDK only
   mkdir -p $W/xcls $W/xdex
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xcls $(find $R/broker/splittest/src -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xcls $(find $R/tests/apps/splittest/src -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xdex $(find $W/xcls -name '*.class')
-  $AAPT2 compile --dir $R/broker/splittest/res -o $W/xres.zip
-  $AAPT2 link --manifest $R/broker/splittest/AndroidManifest.xml -I $S/android.jar -o $W/split.apk --split $W/split_de.apk:de $W/xres.zip
+  $AAPT2 compile --dir $R/tests/apps/splittest/res -o $W/xres.zip
+  $AAPT2 link --manifest $R/tests/apps/splittest/AndroidManifest.xml -I $S/android.jar -o $W/split.apk --split $W/split_de.apk:de $W/xres.zip
   (cd $W/xdex && $JDK/bin/jar -u -M -f $W/split.apk classes.dex)
   mkdir -p $W/xfcls $W/xfdex   # the split has code, too (dexopt)
-  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xfcls $(find $R/broker/splittest/feature -name '*.java')
+  $JDK/bin/javac --release 11 -nowarn -cp $S/android.jar -d $W/xfcls $(find $R/tests/apps/splittest/feature -name '*.java')
   $JDK/bin/java -cp $S/r8.jar com.android.tools.r8.D8 --min-api 26 --lib $S/android.jar --output $W/xfdex $(find $W/xfcls -name '*.class')
   (cd $W/xfdex && $JDK/bin/jar -u -M -f $W/split_de.apk classes.dex)
   # its base again: one that requires a library nobody has, one for Android 8 that names none
-  sed 's/android.test.runner/org.wegc.none/; /org.wegc.none.*false/d' $R/broker/splittest/AndroidManifest.xml > $W/xm.xml
-  sed 's/targetSdkVersion="36"/targetSdkVersion="27"/; /uses-library/d' $R/broker/splittest/AndroidManifest.xml > $W/xo.xml
+  sed 's/android.test.runner/org.wegc.none/; /org.wegc.none.*false/d' $R/tests/apps/splittest/AndroidManifest.xml > $W/xm.xml
+  sed 's/targetSdkVersion="36"/targetSdkVersion="27"/; /uses-library/d' $R/tests/apps/splittest/AndroidManifest.xml > $W/xo.xml
   for a in m o; do $AAPT2 link --manifest $W/x$a.xml -I $S/android.jar -o $W/x$a.apk --split $W/x${a}_de.apk:de $W/xres.zip; (cd $W/xdex && $JDK/bin/jar -u -M -f $W/x$a.apk classes.dex); mv $W/x$a.apk $W/split_$a.apk; done
   for a in split split_de split_m split_o; do $JDK/bin/java -jar $APKSIGNER sign --key $TESTKEY.pk8 --cert $TESTKEY.x509.pem $W/$a.apk; done
   # system package "desktop" (choosers' desktop targets, the framework's open-with chooser): platform-signed as framework-res
@@ -357,8 +358,8 @@ build() {
   mv $W/split.apk $W/split_{de,m,o}.apk $OUT/
   mv $W/surf.apk $W/surf2.apk $W/win.apk $W/hello.apk $W/prov.apk $W/systest.apk $W/mediatest.apk $W/work.apk $W/camtest.apk $W/casttest.apk $W/textest.apk $W/gamepad.apk $W/permtest.apk $W/gmstest.apk $W/web.apk $W/hwtest.apk $W/sharetest.apk $W/isotest.apk $W/ndktest.apk $W/nattest.apk $W/st.apk $W/st2.apk $W/st3.apk $W/ststarter.apk $W/st_arm.apk $W/st_old.apk $W/st_key.apk $W/mod.apk $W/mod2.apk $W/files.apk $W/files2.apk $W/bt.apk $W/bt2.apk $W/bt3.apk $W/dev.apk $W/dev2.apk $W/dev3.apk $OUT/
   cp -r $X/system/ca-certificates/files $OUT/cacerts   # AOSP CA store (apps: /apex/com.android.conscrypt/cacerts)
-  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/layout.sh $R/broker/dexopt.sh $R/broker/dexopttest.sh $R/broker/dexruntest.sh $R/broker/smoke.sh $R/broker/surf.sh $R/broker/win.sh $R/broker/startertest.sh $R/broker/signtest.sh $R/broker/gui.sh $R/broker/appdrive.py $R/broker/notifyd.py $R/broker/sys.sh $R/broker/net2.sh $R/broker/vpn.sh $R/broker/tunhold.py $R/broker/netsrv.py $R/broker/mdnsfake.py $R/broker/media.sh $R/broker/mediabroken.py $R/broker/cam.sh $R/broker/cast.sh $R/broker/texture.sh $R/broker/nmfake.py $R/broker/bt.sh $R/broker/btfake.py $R/broker/dev.sh $R/broker/devfake.py $R/broker/hwfake.py $R/broker/hw.sh $R/broker/share.sh $R/broker/files.sh $R/broker/iso.sh $R/broker/ndk.sh $R/broker/native.sh $R/broker/ndkcheck.py $R/broker/modules.sh $R/broker/modcheck.py $R/broker/portalfake.py $R/broker/portalimpl.py $R/broker/portalimpl.sh $R/broker/dndportal.sh $R/broker/docguard.sh $R/broker/atspibus.sh $R/broker/atspidrive.py $R/broker/input.sh $R/broker/uinput.py $R/broker/apk-starter $R/broker/pkg.sh $R/broker/pkgtest.sh $R/broker/microgtest.sh $R/data/graphics_classes.txt $OUT/
+  cp $R/broker/settings-defaults.txt $R/broker/shell-permissions.txt $R/broker/box.sh $R/broker/box-flatpak.sh $R/broker/layout.sh $R/tests/smoke/dexopt.sh $R/tests/smoke/dexopttest.sh $R/tests/smoke/dexruntest.sh $R/tests/smoke/smoke.sh $R/tests/smoke/surf.sh $R/tests/smoke/win.sh $R/tests/smoke/startertest.sh $R/tests/smoke/signtest.sh $R/tests/smoke/gui.sh $R/tests/smoke/appdrive.py $R/tests/smoke/notifyd.py $R/tests/smoke/sys.sh $R/tests/smoke/net2.sh $R/tests/smoke/vpn.sh $R/tests/smoke/tunhold.py $R/tests/smoke/netsrv.py $R/tests/smoke/mdnsfake.py $R/tests/smoke/media.sh $R/tests/smoke/mediabroken.py $R/tests/smoke/cam.sh $R/tests/smoke/cast.sh $R/tests/smoke/texture.sh $R/tests/smoke/nmfake.py $R/tests/smoke/bt.sh $R/tests/smoke/btfake.py $R/tests/smoke/dev.sh $R/tests/smoke/devfake.py $R/tests/smoke/hwfake.py $R/tests/smoke/hw.sh $R/tests/smoke/share.sh $R/tests/smoke/files.sh $R/tests/smoke/iso.sh $R/tests/smoke/ndk.sh $R/tests/smoke/native.sh $R/tests/smoke/ndkcheck.py $R/tests/smoke/modules.sh $R/tests/smoke/modcheck.py $R/tests/smoke/portalfake.py $R/tests/smoke/portalimpl.py $R/tests/smoke/portalimpl.sh $R/tests/smoke/dndportal.sh $R/tests/smoke/docguard.sh $R/tests/smoke/atspibus.sh $R/tests/smoke/atspidrive.py $R/tests/smoke/input.sh $R/tests/smoke/uinput.py $R/broker/apk-starter $R/tests/smoke/pkg.sh $R/tests/smoke/pkgtest.sh $R/tests/smoke/microgtest.sh $R/data/graphics_classes.txt $OUT/
   cp -r $R/broker/etc $OUT/   # privapp-permissions (Pm.privappAllowlist)
-  cp -r $R/broker/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
+  cp -r $R/tests/tablet $OUT/   # the stylus test compositor's source (win.sh part stylus builds it, W15)
   weg $W > /dev/null
 }
