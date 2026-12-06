@@ -22,8 +22,10 @@ box() { AHL_RUN=$W/run AHL_REG=$W/reg AHL_AM_URL=$1 FP_COMMAND=ahl-box bash $F/f
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fi >> $R; }
 runs() { [ -e $W/broker.lock ] && ! flock -n $W/broker.lock true; }
 until_() { local n=$(($1 * 5)); shift; for i in $(seq $n); do eval "$*" && return 0; sleep 0.2; done; return 1; }
-# what is left of it: instances, their proxies, VMs, flatpak-spawn that were not there before the test
-procs() { pgrep -u $(id -u) 'bwrap|xdg-dbus-proxy|dalvikvm64|main|flatpak-spawn|spawn|apk-starter'; }
+# what is left of it: instances, their proxies, VMs, flatpak-spawn that were not there before the test; of this run only (other
+# runs may be on the machine at the same time): descendants of LIFE_ROOT, which also takes in what lost its parent here
+ours() { local p=$1; while [ "$p" -gt 1 ]; do [ "$p" = "$LIFE_ROOT" ] && return 0; p=$(awk '/^PPid:/ {print $2}' /proc/$p/status 2>/dev/null); [ -n "$p" ] || return 1; done; return 1; }
+procs() { local p; for p in $(pgrep -u $(id -u) 'bwrap|xdg-dbus-proxy|dalvikvm64|main|flatpak-spawn|spawn|apk-starter'); do ours $p && echo $p; done; }
 BEFORE=" $(echo $(procs)) "
 left() { local p n=0; for p in $(procs); do case $BEFORE in *" $p "*) ;; *) n=$((n+1)); ps -o pid=,args= -p $p | cut -c1-150 >> $O/left.txt;; esac; done; echo $n; }
 gone() { until_ 5 '[ $(left) = 0 ]' && [ -z "$(ls $W/run/sock 2>/dev/null)$(find $W/run/zyg -type s 2>/dev/null)" ]; }
@@ -69,7 +71,7 @@ portal)
 update) [ -n "$FP_UPDATE" ] || { echo "FAIL FP_UPDATE not set" >> $R; continue; }
   cli start $P > /dev/null 2>&1; v=$(cat $W/run/version); eval "$FP_UPDATE" > $O/update.txt 2>&1
   cli list > $O/u1.txt 2>&1; chk "update while an app runs: told, the previous one goes on" "grep -q 'was updated' $O/u1.txt && grep -q '^$P ' $O/u1.txt && [ '$v' = \$(cat $W/run/version) ]"
-  for q in $(pgrep -u $(id -u) -f "zygote $P "); do case $BEFORE in *" $q "*) ;; *) kill -9 $q;; esac; done; sleep 2;   # the app crashed
+  for q in $(pgrep -u $(id -u) -f "zygote $P "); do ours $q || continue; case $BEFORE in *" $q "*) ;; *) kill -9 $q;; esac; done; sleep 2;   # the app crashed
   cli list > $O/u2.txt 2>&1
   chk "no app has work: the new one at once" "! grep -q 'was updated' $O/u2.txt && grep -q '^$P ' $O/u2.txt && [ '$v' != \$(cat $W/run/version) ] && [ $(serving) = 1 ]"
   cli stop > /dev/null 2>&1; chk "nothing is left" gone;;
@@ -107,5 +109,13 @@ entry) cli stop > /dev/null 2>&1; mkdir -p $W/as; export AHL_AUTOSTART=$W/as; e=
 esac; done
 kill $PP $KP; wait
 IN
-nice -n 19 dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
+# LIFE_ROOT: a child subreaper around the session, so that what an ended parent leaves behind stays below it (and is reaped)
+nice -n 19 python3 -I -c '
+import ctypes, os, sys
+ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)   # PR_SET_CHILD_SUBREAPER
+os.environ["LIFE_ROOT"] = str(os.getpid()); c = os.fork()
+if c == 0: os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    p, s = os.waitpid(-1, 0)
+    if p == c: sys.exit(os.waitstatus_to_exitcode(s))' dbus-run-session --config-file=$T/data/bus.conf -- bash $RUN/inner.sh
 cat $R $O/times.txt; ! grep -q '^FAIL' $R
