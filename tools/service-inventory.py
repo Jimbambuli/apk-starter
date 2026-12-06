@@ -8,8 +8,8 @@ import collections, glob, os, re, subprocess, sys, zipfile
 X, T, JDK, OUT = sys.argv[1:5]
 TSV = sys.argv[5] if len(sys.argv) > 5 else None
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation): every method answered
-HOSTED = {'android.media.midi.IMidiManager': 'midi', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
+# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation, ahl.AppWidgets): every method answered
+HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwidget.IAppWidgetService': 'appwidget', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location'}
 # app process stand-ins (A3.StandIn): service name -> interface; their answers come from the sources below

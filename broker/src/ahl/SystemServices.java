@@ -94,6 +94,9 @@ final class SystemServices {
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.AhlPackageConfigs());
+        // SystemService.isSafeMode asks the manager: no safe mode here (PackageManager.isSafeMode, ahl.Pm)
+        if (LocalServices.getService(com.android.server.SystemServiceManager.class) == null)
+            LocalServices.addService(com.android.server.SystemServiceManager.class, new com.android.server.SystemServiceManager(Broker.context));
         if (LocalServices.getService(android.os.PowerManagerInternal.class) == null) LocalServices.addService(android.os.PowerManagerInternal.class, new Services.PowerInternal());
         if (LocalServices.getService(com.android.server.statusbar.StatusBarManagerInternal.class) == null)
             LocalServices.addService(com.android.server.statusbar.StatusBarManagerInternal.class, new StatusBar.Internal());
@@ -117,6 +120,10 @@ final class SystemServices {
         @Override public boolean isAppForeground(int uid) {
             for (Am.Start s : Am.ATTACHED.values()) if (s.uid == uid) return true;
             return false;
+        }
+        /** ProcessList: a running process is TOP here (see isAppForeground), else the uid has none */
+        @Override public int getUidProcessState(int uid) {
+            return isAppForeground(uid) ? android.app.ActivityManager.PROCESS_STATE_TOP : android.app.ActivityManager.PROCESS_STATE_NONEXISTENT;
         }
         /** AMS only logs the foreground service API use (statsd) */
         @Override public void logFgsApiBegin(int apiType, int uid, int pid) { }

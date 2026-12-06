@@ -6,7 +6,7 @@ import os, re, sys, time
 from gi.repository import Gio, GLib
 
 out = sys.argv[1]
-SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'ahl.thread_priority', 'network_management'}   # made on demand for the app (every app asks connectivity for the proxy; a raised thread priority: jni/ahlprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
+SERVICES = {'platform_compat', 'connectivity', 'input', 'uimode', 'ahl.thread_priority', 'network_management', 'voiceinteraction'}   # made on demand for the app (every app asks connectivity for the proxy; every activity reports its start, resume, pause and stop to voiceinteraction (Activity.notifyVoiceInteractionManagerServiceActivityEvent); a raised thread priority: jni/ahlprio.c; StrictMode.setVmPolicy: the uid's cleartext policy)
 LIBS = {'libahl_app', 'libahl_strictjar', 'libahl_wlfocus', 'libahl_d_rt', 'libahl_gl', 'libahlprio', 'libahl_audiosys', 'libahl_hosthw'}   # our own libraries in the broker (libahlprio: preloaded;
 # libahl_hosthw: the Vulkan and seat features at the start (HostHardware, as a device's permission files)
 # libahl_audiosys: AudioSystem's natives, which system_server has from libandroid_runtime: AudioService's parcels need them)

@@ -1639,6 +1639,7 @@ final class Am {
     }
     /** ActivityStarter.sendNewTaskResultRequestIfNeeded and the other cancelled results: RESULT_CANCELED to the caller now */
     static void cancelResult(IBinder resultTo, String resultWho, int requestCode) {
+        AppWidgets.resultSent(resultTo, resultWho, requestCode);
         Start to = resultTo == null ? null : TOKENS.get(resultTo);
         IApplicationThread t = to == null ? null : PROCS.get(to.proc);
         if (t == null) return;
@@ -1667,6 +1668,8 @@ final class Am {
         long t0 = System.nanoTime();
         // SystemUI's MediaProjectionPermissionActivity: the desktop's screen cast dialog (ScreenCapture)
         if (ScreenCapture.consent(uid, callingPackage, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
+        // the system's AppWidgetConfigActivityProxy (package android): a widget's configuration activity for its host (AppWidgets)
+        if (AppWidgets.configProxy(uid, intent, resultTo, resultWho, requestCode)) return ActivityManager.START_SUCCESS;
         ResolveInfo ri = pm.resolveIntent(intent, resolvedType, PackageManager.MATCH_DEFAULT_ONLY, 0);
         if (ri == null && intent.getComponent() != null) ri = pm.resolveIntent(intent, resolvedType, 0, 0);
         if (ri == null) return ActivityManager.START_INTENT_NOT_RESOLVED;
@@ -2050,6 +2053,7 @@ final class Am {
         }
         /** the result of from (uid) to the activity resultTo */
         static void sendResult(IBinder resultTo, String resultWho, int requestCode, int uid, String from, int code, Intent data) {
+            AppWidgets.resultSent(resultTo, resultWho, requestCode);
             Start to = TOKENS.get(resultTo);
             IApplicationThread t = to == null ? null : PROCS.get(to.proc);
             if (t == null) return;

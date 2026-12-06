@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test "win": windows of an app on the desktop (io.github.jimbambuli.ahl.win), at the scales 1, 1.5 and 2: dialogs, panels and dialog-themed
 # activities with a shadow lie where they are clicked, a translucent activity shows the one below it, nothing is relaunched at the
-# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3), client (W1: what an activity asks of its activity client controller),
-# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), keys (the desktop's layout, WIN_KEYS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_CLIENT=0, WIN_TOUCH=0,
+# start, and once when a drag of the window's edge (through several buckets of its resources) ends. Parts minimize (W1), header (W2, our own app header: only where the desktop draws no frame), bar (A3, the window bar setting), buttons (9d, the desktop's button order), back (W3), client (W1: what an activity asks of its activity client controller), widget (W3, app widgets),
+# touch (W7, fingers through fake-input), capture (W8, pointer capture), outputs (W9, two outputs), clear (W11, CLEAR_TOP/CLEAR_TASK), translucent (W14), dnd (W10, drops from the desktop, WIN_DND=0), a11y (W13, node queries of a UiAutomation, WIN_A11Y=0), atspi (W13 b, an assistive technology through AT-SPI, WIN_ATSPI=0), stylus (W15, tablet-v2 tools of the stylus test compositor, WIN_STYLUS=0), keys (the desktop's layout, WIN_KEYS=0), icon (W6) and look (W5a), each off with WIN_OUTPUTS=0, WIN_CLEAR=0, WIN_TRANSLUCENT=0, WIN_MINIMIZE=0, WIN_HEADER=0, WIN_BAR=0, WIN_BUTTONS=0, WIN_BACK=0, WIN_CLIENT=0, WIN_WIDGET=0, WIN_TOUCH=0,
 # WIN_CAPTURE=0, WIN_ICON=0, WIN_DESK=0 (desk: W2b, "with Back" in the desktop's style), WIN_LOOK=0 (look with the accent color, W5b).
 # env WIN_ICONS: a directory with Breeze's icon theme for desk-kde where the machine has none (the user's own themes, gui.sh AHL_USER_ICONS).
 # env WIN_GUESTS="mutter phoc": also under these guest compositors (gui.sh AHL_COMPOSITOR, AHL_COMPOSITOR_ENV): first frame.
@@ -243,6 +243,21 @@ if [ "$WIN_CLIENT" != 0 ]; then   # what an activity asks of its activity client
   chk "Back of a task root: it finishes (no home launched it)" "grep -q 'WINT client back Root' $L && grep -q 'broker: activityDestroyed' $G/broker.log && awk '/WINT client back Root/ { b = 1 } b && /WINT destroy Root\$/ { ok = 1 } END { exit !ok }' $L"
   chk "finishAffinity: RootB and Root under it finish" "[ \$(n 'destroy RootB') = 1 ] && [ \$(n 'destroy Root') = 2 ] && grep -q 'request-affinity: .*Root finishes' $G/broker.log"
   chk "nothing of the controller unimplemented, no crash" "! grep -q 'UNIMPLEMENTED IActivityClientController' $G/broker.log && ! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L"
+fi
+if [ "$WIN_WIDGET" != 0 ]; then   # app widgets (W3): the test app hosts its own widget as a launcher does; binding granted by the shell as CTS does
+  S=widget; G=$O/gui-$S; L=$G/app.log
+  { echo "for i in \$(seq 300); do grep -q 'WINT widget bind allowed false' \$2 && break; sleep 0.2; done"
+    echo "env -u WAYLAND_DISPLAY bash $T/broker/box.sh am cmd appwidget grantbind --package io.github.jimbambuli.ahl.win --user 0"
+    echo "for i in \$(seq 300); do grep -q 'WINT widget ids after delete' \$2 && break; sleep 0.2; done"; } > $O/widget.sh
+  AHL_AM_STEPS=widget AHL_GUI_DRIVE="bash $O/widget.sh" AHL_HWUI_RENDERER=skiagl bash $T/broker/gui.sh $T $G $T/broker/win.apk io.github.jimbambuli.ahl.win 10182 "" "waitlog:WINT widget bind allowed" > $O/gui-$S.txt 2>&1
+  chk "FEATURE_APP_WIDGETS, the app's provider listed with its size and configuration activity" "grep -q 'WINT widget feature true provider 120x60 configure true' $L"
+  chk "an app without BIND_APPWIDGET may not bind; after the shell's grantbind it may" "grep -q 'WINT widget bind allowed false' $L && grep -q 'WINT widget bound ids 1 host ids 1' $L"
+  chk "the provider enabled and updated, its configuration activity ran with the id, the result came to the host" "grep -q 'WINT widget enabled' $L && grep -qE 'WINT widget update [0-9]+' $L && grep -qE 'WINT widget configure [1-9]' $L && grep -q 'WINT widget configured true' $L"
+  chk "... updated again once the configuration ended (the system's configuration proxy: setConfigActivityComplete)" "awk '/WINT widget configure [0-9]/ { c = 1 } c && /WINT widget update [0-9]+/ { ok = 1 } END { exit !ok }' $L"
+  chk "the host shows the provider's views; a size it reports reaches the provider (200x100 dp less the host view's default padding)" "grep -qE 'WINT widget shows widget [0-9]+\$' $L && grep -q 'WINT widget options 184x84' $L"
+  chk "a click on the widget: the provider's PendingIntent, its new views in the host" "grep -qE 'WINT widget clicked [0-9]+' $L && grep -q 'WINT widget shows clicked after click' $L"
+  chk "deleted: the provider hears it, no widget left" "grep -q 'WINT widget deleted 1' $L && grep -q 'WINT widget disabled' $L && grep -q 'WINT widget ids after delete 0' $L"
+  chk "nothing of the service unimplemented, no crash" "! grep -q 'UNIMPLEMENTED' $G/broker.log && ! grep -aqE 'FATAL EXCEPTION|Fatal signal' $L"
 fi
 if [ "$WIN_TRANSLUCENT" != 0 ]; then   # rests of W1a (W14): setTranslucent at run time, a dialog's window info, translucent over a maximized window
   S=translucent; G=$O/gui-$S; L=$G/app.log; D=$G/drive.txt

@@ -3,6 +3,7 @@ package android.app;
 public abstract class ActivityManagerInternal {
     public abstract int handleIncomingUser(int callingPid, int callingUid, int userId, boolean allowAll, int allowMode, String name, String callerPackage);
     public abstract boolean isAppForeground(int uid);
+    public abstract int getUidProcessState(int uid);
     public abstract void ensureNotSpecialUser(int userId);
     public abstract int getCurrentUserId();
     public abstract void logFgsApiBegin(int apiType, int uid, int pid);

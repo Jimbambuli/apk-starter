@@ -43,6 +43,7 @@ public class Main extends Activity {
     }
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if ("widget".equals(getIntent().getStringExtra("io.github.jimbambuli.ahl.steps"))) startActivity(new Intent(this, WidgetHost.class));   // W3
         log("create " + getClass().getSimpleName() + " density " + getResources().getDisplayMetrics().densityDpi + " " + getString(R.string.bucket));
         log("mode " + getClass().getSimpleName() + (isInMultiWindowMode() ? " multi-window" : " fullscreen"));   // freeform task or a phone's (W4)
         look();

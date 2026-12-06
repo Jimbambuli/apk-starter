@@ -608,7 +608,7 @@ final class Broker {
         for (String a : TimeEvents.ACTIONS) EVENTS.put(a, new Event("alarm", null, a.equals(android.content.Intent.ACTION_TIME_TICK) ? 0   // registered only
                 : a.equals(android.content.Intent.ACTION_DATE_CHANGED) ? android.os.Build.VERSION_CODES.N_MR1 : Integer.MAX_VALUE));   // implicit; the others include the background
         SERVICES.put("jobscheduler", new Jobs());
-        LAZY.put("appwidget", Scheduling.Widgets::new);
+        LAZY.put("appwidget", AppWidgets::start);   // AOSP's AppWidgetService (FEATURE_APP_WIDGETS)
         LAZY.put("search", Services.Search::new);
         LAZY.put("settings", SettingsStore.Service::new);   // the shell's `settings` (SettingsService)
         LAZY.put("device_config", SettingsStore.ConfigService::new);   // the shell's `device_config` (DeviceConfigService)
