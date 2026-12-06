@@ -118,4 +118,10 @@
     <string name="widget_none">Żadna aplikacja nie oferuje widżetów.</string>
     <string name="widget_bind_q">Zezwolić aplikacji %1$s na tworzenie widżetów i dostęp do ich danych?</string>
     <string name="widget_bind_create">Utwórz</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Usługa autouzupełniania"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Brak"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Usługi dodatkowe"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Użyć usługi %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"Usługa %1$s używa treści wyświetlanych na ekranie do określania, co można uzupełnić automatycznie."</string>
 </resources>

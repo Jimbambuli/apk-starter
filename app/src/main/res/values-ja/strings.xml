@@ -118,4 +118,10 @@
     <string name="widget_none">ウィジェットを提供するアプリはありません。</string>
     <string name="widget_bind_q">%1$s にウィジェットの作成とデータへのアクセスを許可しますか？</string>
     <string name="widget_bind_create">作成</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"自動入力サービス"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"なし"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"その他のサービス"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"%1$s を使用しますか？"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s は自動入力できる情報を判断するために画面上に表示される情報を使用します。"</string>
 </resources>

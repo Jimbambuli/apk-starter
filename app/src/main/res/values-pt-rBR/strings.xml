@@ -118,4 +118,10 @@
     <string name="widget_none">Nenhum app oferece widgets.</string>
     <string name="widget_bind_q">Permitir que %1$s crie widgets e acesse os dados deles?</string>
     <string name="widget_bind_create">Criar</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app" msgid="7595308061826307921">"Preenchimento automático"</string>
+    <string name="app_list_preference_none" msgid="1635406344616653756">"Nenhum"</string>
+    <string name="credman_credentials" msgid="2620352336624160642">"Serviços adicionais"</string>
+    <string name="credman_enable_confirmation_message_title" msgid="1037501792652277829">"Usar %1$s?"</string>
+    <string name="credman_enable_confirmation_message" msgid="8407841892310870169">"%1$s usa o que aparece na tela para determinar o que pode ser preenchido automaticamente."</string>
 </resources>

@@ -14,6 +14,7 @@
     <item android:id="@+id/add_widget" android:title="@string/widget_add" app:showAsAction="never" />
     <item android:id="@+id/get_apps" android:title="@string/get_apps" app:showAsAction="never" />
     <item android:id="@+id/microg" android:title="@string/setup_microg" app:showAsAction="never" />
+    <item android:id="@+id/autofill" android:title="@string/autofill_app" app:showAsAction="never" />
     <item android:id="@+id/background" android:title="@string/background_menu" android:visible="false" app:showAsAction="never" />
     <item android:id="@+id/window_bar" android:title="@string/window_bar" android:visible="false" app:showAsAction="never" />
     <item android:id="@+id/about" android:title="@string/about" app:showAsAction="never" />

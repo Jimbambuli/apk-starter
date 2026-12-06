@@ -118,4 +118,10 @@
     <string name="widget_none">No app offers widgets.</string>
     <string name="widget_bind_q">Allow %1$s to create widgets and access their data?</string>
     <string name="widget_bind_create">Create</string>
+    <!-- the page for the autofill service and credential providers (AOSP Settings strings) -->
+    <string name="autofill_app">Autofill service</string>
+    <string name="app_list_preference_none">None</string>
+    <string name="credman_credentials">Additional services</string>
+    <string name="credman_enable_confirmation_message_title">Use %1$s\?</string>
+    <string name="credman_enable_confirmation_message">%1$s uses what\'s on your screen to determine what can be autofilled.</string>
 </resources>
