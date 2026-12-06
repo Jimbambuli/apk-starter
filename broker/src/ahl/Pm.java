@@ -1562,7 +1562,13 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
     /** PMS.getAppMetadataFd: no app metadata file is kept (see getAppMetadataSource): null. */
     public android.os.ParcelFileDescriptor getAppMetadataFd(String pkg, int userId) { getAppMetadataSource(pkg, userId); return null; }
     /** Auto revoke of unused permissions is not built: no package is exempt (allowlisted) from it either. */
-    public boolean isAutoRevokeWhitelisted(String pkg) { return false; }
+    /** PMS.isAutoRevokeWhitelisted: the caller's own package, exempted by the app op AUTO_REVOKE_PERMISSIONS_IF_UNUSED */
+    public boolean isAutoRevokeWhitelisted(String pkg) {
+        int uid = android.os.Binder.getCallingUid();
+        long id = android.os.Binder.clearCallingIdentity();
+        try { return ((AppOps) Broker.service("appops")).checkOperation(android.app.AppOpsManager.OP_AUTO_REVOKE_PERMISSIONS_IF_UNUSED, uid, pkg) == android.app.AppOpsManager.MODE_IGNORED; }
+        finally { android.os.Binder.restoreCallingIdentity(id); }
+    }
     /** InstallSource reason: unknown (the user's own install), as for `pm install` and installers without a reason. */
     public int getInstallReason(String pkg, int userId) { return PackageManager.INSTALL_REASON_UNKNOWN; }
 

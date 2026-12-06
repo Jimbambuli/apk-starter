@@ -154,10 +154,54 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         public void close() { caller(); }
         public void seal() { caller(); sealed = true; }
         public java.util.List<String> fetchPackageNames() { return pkgName == null ? List.of() : List.of(pkgName); }
-        public boolean isMultiPackage() { return false; }
+        public boolean isMultiPackage() { return params.isMultiPackage; }
         public int[] getChildSessionIds() { return new int[0]; }
         public int getParentSessionId() { return PackageInstaller.SessionInfo.INVALID_ID; }
-        public boolean isStaged() { return false; }
+        public boolean isStaged() { return params.isStaged; }
+        public boolean isApplicationEnabledSettingPersistent() { return params.applicationEnabledSettingPersistent; }
+        public boolean isRequestUpdateOwnership() { return (params.installFlags & PackageManager.INSTALL_REQUEST_UPDATE_OWNERSHIP) != 0; }
+        /** child sessions: only a multi-package session has them, and createSession makes none */
+        public void addChildSessionId(int child) { throw new IllegalStateException("Single-session " + id + " can't have child."); }
+        public void removeChildSessionId(int child) { caller(); synchronized (this) { open(); } }
+        /** openRead: a file written to the session so far */
+        public ParcelFileDescriptor openRead(String name) {
+            caller();
+            if (!android.os.FileUtils.isValidExtFilename(name)) throw new IllegalArgumentException("Invalid name: " + name);
+            synchronized (this) {
+                if (committed || destroyed) throw new SecurityException("Session " + id + " is " + (destroyed ? "destroyed" : "committed"));
+                try { return ParcelFileDescriptor.open(new File(dir, name), ParcelFileDescriptor.MODE_READ_ONLY); }
+                catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+            }
+        }
+        /** The app metadata (PackageInstaller.Session.setAppMetadata): a file of the session (APP_METADATA_FILE_NAME) */
+        static final String APP_METADATA = "app.metadata";
+        public ParcelFileDescriptor openWriteAppMetadata() { return openWrite(APP_METADATA, 0, -1); }
+        public ParcelFileDescriptor getAppMetadataFd() {
+            caller();
+            File f = new File(dir, APP_METADATA);
+            if (committed || destroyed || !f.exists()) return null;
+            try { return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY); } catch (IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+        }
+        public void removeAppMetadata() { new File(dir, APP_METADATA).delete(); }
+        /** requestChecksums of a file written to the session: ApkChecksums as for an installed package */
+        public void requestChecksums(String name, int optional, int required, List trusted, android.content.pm.IOnChecksumsReadyListener l) {
+            caller();
+            File f = new File(dir, name);
+            if (!f.exists()) throw new android.os.ParcelableException(new java.io.FileNotFoundException(f.getPath()));
+            android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo(); ai.sourceDir = f.getPath();
+            android.content.Context c;
+            try { c = D.systemContext(); } catch (Throwable e) { throw new IllegalStateException(e); }
+            com.android.server.pm.AhlChecksums.request(c, ai, null, false, optional, required, trusted, l);
+        }
+        /** requestUserPreapproval: pre-approval needs the installer app's support (isPreapprovalRequestAvailable); not here */
+        public void requestUserPreapproval(PackageInstaller.PreapprovalDetails details, IntentSender receiver) {
+            caller();
+            java.util.Objects.requireNonNull(details); java.util.Objects.requireNonNull(receiver);
+            send(receiver, new Intent().putExtra(PackageInstaller.EXTRA_SESSION_ID, id).putExtra(PackageInstaller.EXTRA_PRE_APPROVAL, true)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageManager.installStatusToPublicStatus(PackageManager.INSTALL_FAILED_PRE_APPROVAL_NOT_AVAILABLE))
+                    .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "Request user pre-approval is currently not available.")
+                    .putExtra(PackageInstaller.EXTRA_LEGACY_STATUS, PackageManager.INSTALL_FAILED_PRE_APPROVAL_NOT_AVAILABLE));
+        }
         public int getInstallFlags() { return params.installFlags; }
         public void abandon() {
             caller();
@@ -454,6 +498,19 @@ final class Installs extends android.content.pm.IPackageInstaller.Stub {
         List<PackageInstaller.SessionInfo> l = new ArrayList<>();
         for (Session s : sessions.values()) l.add(info(s));
         return new ParceledListSlice<>(l);
+    }
+    /** staged sessions (installed at the next boot): createSession makes none */
+    public ParceledListSlice<PackageInstaller.SessionInfo> getStagedSessions() { return ParceledListSlice.emptyList(); }
+    /** PackageInstallerService.updateSessionAppIcon/Label: the installer's own session, not yet sealed */
+    public void updateSessionAppIcon(int sid, android.graphics.Bitmap icon) {
+        Session s = session(sid);
+        if (s.installerUid != Binder.getCallingUid()) throw new SecurityException("Caller has no access to session " + sid);
+        s.params.appIcon = icon; s.params.appIconLastModified = -1;
+    }
+    public void updateSessionAppLabel(int sid, String label) {
+        Session s = session(sid);
+        if (s.installerUid != Binder.getCallingUid()) throw new SecurityException("Caller has no access to session " + sid);
+        s.params.appLabel = label;
     }
     public ParceledListSlice<PackageInstaller.SessionInfo> getMySessions(String installerPackageName, int userId) {
         String me = callerPackage(Binder.getCallingUid(), installerPackageName);

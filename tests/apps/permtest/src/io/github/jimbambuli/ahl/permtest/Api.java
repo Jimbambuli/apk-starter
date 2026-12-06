@@ -40,7 +40,7 @@ final class Api {
     }
 
     void run() {
-        try { devicePolicy(); shortcuts(); appOps(); packages(); }
+        try { devicePolicy(); shortcuts(); appOps(); packages(); session(); }
         catch (Exception e) { failures++; Main.log("api FAIL " + e); }
         Main.log("api done failures " + failures);
     }
@@ -93,6 +93,22 @@ final class Api {
         ops.noteOpNoThrow(AppOpsManager.OPSTR_READ_CONTACTS, android.os.Process.myUid(), c.getPackageName(), null, "permtest");
         check("appops self noted", noted.await(5, TimeUnit.SECONDS), true);
         ops.setOnOpNotedCallback(null, null);
+    }
+
+    /** an installer session: what was written is read back, the launcher's view lists it */
+    private void session() throws Exception {
+        android.content.pm.PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+        int id = pi.createSession(new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL));
+        try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
+            try (java.io.OutputStream o = s.openWrite("x.apk", 0, 5)) { o.write("hallo".getBytes()); s.fsync(o); }
+            try (java.io.InputStream in = s.openRead("x.apk")) { check("session read back", new String(in.readAllBytes()), "hallo"); }
+            check("session update ownership", s.isRequestUpdateOwnership(), false);
+            boolean listed = false;
+            for (android.content.pm.PackageInstaller.SessionInfo i : c.getSystemService(android.content.pm.LauncherApps.class).getAllPackageInstallerSessions())
+                listed |= i.getSessionId() == id;
+            check("session listed for launchers", listed, true);
+            s.abandon();
+        }
     }
 
     private void packages() throws Exception {
