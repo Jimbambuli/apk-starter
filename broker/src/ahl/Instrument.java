@@ -148,126 +148,7 @@ final class Instrument {
         }
     }
 
-    /**
-     * The accessibility connection of a test's UiAutomation in the broker (AccessibilityManagerService's UiAutomationManager,
-     * registered by Accessibility.registerUiTestAutomationService): its service info, which the test may change (UiDevice
-     * sets its flags); its events; its window and node queries (AbstractAccessibilityServiceConnection), which go to the
-     * window's interaction connection (Accessibility) with a callback of the broker that hands the answer on
-     * (replaceCallbackIfNeeded's place). Magnification, gestures, global actions: not there (unimplemented).
-     */
-    static final class A11y extends android.accessibilityservice.IAccessibilityServiceConnection.Stub {
-        static final int ID = 1;   // the connection id given to the client's init
-        private static final float[] IDENTITY = new float[] {1, 0, 0, 0, 1, 0, 0, 0, 1};   // no magnification, no transform
-        private android.accessibilityservice.AccessibilityServiceInfo info;
-        final android.accessibilityservice.IAccessibilityServiceClient client;
-        A11y(android.accessibilityservice.IAccessibilityServiceClient client, android.accessibilityservice.AccessibilityServiceInfo info) {
-            super(new android.os.PermissionEnforcer() {});   // its two enforced methods are not answered here
-            this.client = client; this.info = info;
-        }
-        /** UiAutomationConnection.registerUiTestAutomationServiceLocked: the service info of a test's UiAutomation. */
-        static android.accessibilityservice.AccessibilityServiceInfo info(int flags) {
-            android.accessibilityservice.AccessibilityServiceInfo info = new android.accessibilityservice.AccessibilityServiceInfo();
-            info.eventTypes = android.view.accessibility.AccessibilityEvent.TYPES_ALL_MASK;
-            info.feedbackType = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
-                    | android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-                    | android.accessibilityservice.AccessibilityServiceInfo.FLAG_FORCE_DIRECT_BOOT_AWARE;
-            info.setCapabilities(android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT
-                    | android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION
-                    | android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_FILTER_KEY_EVENTS);
-            if ((flags & android.app.UiAutomation.FLAG_NOT_ACCESSIBILITY_TOOL) == 0) info.setAccessibilityTool(true);
-            return info;
-        }
-        @Override public boolean onTransact(int code, android.os.Parcel d, android.os.Parcel r, int f) throws RemoteException {
-            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw new UnsupportedOperationException("UiAutomation accessibility " + code); }
-        }
-        public synchronized android.accessibilityservice.AccessibilityServiceInfo getServiceInfo() { return info; }
-        public void setServiceInfo(android.accessibilityservice.AccessibilityServiceInfo i) {
-            if (i == null) return;
-            synchronized (this) { info = i; }
-            Accessibility.service().changed();   // the clients' relevant event types
-        }
-
-        /** notifyAccessibilityEventInternal: the event types the test asked for. */
-        void event(android.view.accessibility.AccessibilityEvent e) {
-            if ((getServiceInfo().eventTypes & e.getEventType()) == 0) return;
-            e.setConnectionId(ID); e.setSealed(true);
-            try { client.onAccessibilityEvent(e, true); } catch (RemoteException x) { }
-        }
-        /** mFetchFlags (setDynamicallyConfigurableProperties) */
-        private int fetchFlags() {
-            android.accessibilityservice.AccessibilityServiceInfo i = getServiceInfo();
-            int f = 0;
-            if ((i.flags & android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0) f |= android.view.accessibility.AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_INCLUDE_NOT_IMPORTANT_VIEWS;
-            if ((i.flags & android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) != 0) f |= android.view.accessibility.AccessibilityNodeInfo.FLAG_SERVICE_REQUESTS_REPORT_VIEW_IDS;
-            if (i.isAccessibilityTool()) f |= android.view.accessibility.AccessibilityNodeInfo.FLAG_SERVICE_IS_ACCESSIBILITY_TOOL;
-            return f;
-        }
-        /** canRetrieveWindowsLocked: the test asked for the windows. */
-        private boolean windowsAllowed() { return (getServiceInfo().flags & android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS) != 0; }
-
-        /** The answers of the window to the test (replaceCallbackIfNeeded's place). */
-        private static android.view.accessibility.IAccessibilityInteractionConnectionCallback relay(android.view.accessibility.IAccessibilityInteractionConnectionCallback to) {
-            return new android.view.accessibility.IAccessibilityInteractionConnectionCallback.Stub() {
-                public void setFindAccessibilityNodeInfoResult(android.view.accessibility.AccessibilityNodeInfo i, int id) throws RemoteException { to.setFindAccessibilityNodeInfoResult(i, id); }
-                public void setFindAccessibilityNodeInfosResult(java.util.List<android.view.accessibility.AccessibilityNodeInfo> l, int id) throws RemoteException { to.setFindAccessibilityNodeInfosResult(l, id); }
-                public void setPrefetchAccessibilityNodeInfoResult(java.util.List<android.view.accessibility.AccessibilityNodeInfo> l, int id) throws RemoteException { to.setPrefetchAccessibilityNodeInfoResult(l, id); }
-                public void setPerformAccessibilityActionResult(boolean ok, int id) throws RemoteException { to.setPerformAccessibilityActionResult(ok, id); }
-                public void sendTakeScreenshotOfWindowError(int code, int id) throws RemoteException { to.sendTakeScreenshotOfWindowError(code, id); }
-                public void sendAttachOverlayResult(int result, int id) throws RemoteException { to.sendAttachOverlayResult(result, id); }
-            };
-        }
-        public String[] findAccessibilityNodeInfoByAccessibilityId(int window, long node, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb,
-                int flags, long tid, Bundle args) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return null;
-            c.remote.findAccessibilityNodeInfoByAccessibilityId(node, null, id, relay(cb), fetchFlags() | flags, Binder.getCallingPid(), tid, null, IDENTITY, args);
-            return new String[] { c.pkg };
-        }
-        public String[] findAccessibilityNodeInfosByText(int window, long node, String text, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return null;
-            c.remote.findAccessibilityNodeInfosByText(node, text, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
-            return new String[] { c.pkg };
-        }
-        public String[] findAccessibilityNodeInfosByViewId(int window, long node, String view, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return null;
-            c.remote.findAccessibilityNodeInfosByViewId(node, view, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
-            return new String[] { c.pkg };
-        }
-        public String[] findFocus(int window, long node, int type, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return null;
-            c.remote.findFocus(node, type, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
-            return new String[] { c.pkg };
-        }
-        public String[] focusSearch(int window, long node, int dir, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return null;
-            c.remote.focusSearch(node, dir, null, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid, null, IDENTITY);
-            return new String[] { c.pkg };
-        }
-        public boolean performAccessibilityAction(int window, long node, int action, Bundle args, int id, android.view.accessibility.IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
-            Accessibility.Conn c = Accessibility.service().window(window);
-            if (c == null) return false;
-            c.remote.performAccessibilityAction(node, action, args, id, relay(cb), fetchFlags(), Binder.getCallingPid(), tid);
-            return true;
-        }
-        public android.view.accessibility.AccessibilityWindowInfo.WindowListSparseArray getWindows() {
-            if (!windowsAllowed()) return null;
-            android.view.accessibility.AccessibilityWindowInfo.WindowListSparseArray a = new android.view.accessibility.AccessibilityWindowInfo.WindowListSparseArray();
-            a.put(android.view.Display.DEFAULT_DISPLAY, Accessibility.service().windows(ID));
-            return a;
-        }
-        public android.view.accessibility.AccessibilityWindowInfo getWindow(int window) {
-            if (!windowsAllowed()) return null;
-            for (android.view.accessibility.AccessibilityWindowInfo w : Accessibility.service().windows(ID)) if (w.getId() == window) return w;
-            return null;
-        }
-    }
-
-    /** UiAutomation of a test, in the shell's process (UiAutomationConnection): accessibility (A11y) unless the test
+    /** UiAutomation of a test, in the shell's process (UiAutomationConnection): accessibility (A11yConnection) unless the test
      *  connects with FLAG_DONT_USE_ACCESSIBILITY; input events; the shell's permissions for the test (Delegate) as there,
      *  only for the uid that connected. */
     static final class Ui extends android.app.IUiAutomationConnection.Stub {
@@ -288,7 +169,7 @@ final class Instrument {
                 owner = Binder.getCallingUid();
             }
             if ((flags & android.app.UiAutomation.FLAG_DONT_USE_ACCESSIBILITY) != 0) return;   // the test does not wait for an init then
-            accessibility().registerUiTestAutomationService(token, client, A11y.info(flags), UserHandle.getUserId(owner), flags);
+            accessibility().registerUiTestAutomationService(token, client, A11yConnection.uiInfo(flags), UserHandle.getUserId(owner), flags);
             synchronized (this) { a11y = client; }
         }
         public void disconnect() throws RemoteException {
