@@ -13,10 +13,11 @@
 #   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
 #   account AccountManager: no authenticator of its own, the secrets of another type are not its (SecurityException)
 #   usage   app usage observers and limits are not an app's to register (SecurityException)
+#   hal     a HAL of the Android world: the unchanged light HAL in its sandbox, AOSP's LightsService on it
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage}
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage hal}
 export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
@@ -275,6 +276,23 @@ IN
   local L=$O/usage/log/$P.log
   chk "usage observers: an app registering one: SecurityException" "grep -q 'MOD usage observer SecurityException' $L"
   chk "... and a usage limit: SecurityException" "grep -q 'MOD usage limit SecurityException' $L"
+}
+
+# a HAL of the Android world (ahl.Hals): AOSP's unchanged light HAL of the device build (bionic) starts on the first lookup
+# of its declared instance, in a sandbox of its own, and adds the instance over /dev/socket/rpc_servicemanager as its init
+# user (nobody); AOSP's LightsService runs on it (dumpsys lights: the HAL's three lights)
+hal() {
+  run hal <<'IN'
+start broker
+sleep 2; pgrep -f lights-service.example > /dev/null && echo "HAL before its lookup"
+bash $B/box.sh am cmd dumpsys lights > $D/dumpsys.txt 2>&1
+pgrep -f lights-service.example > /dev/null && echo "HAL running"
+IN
+  local D=$O/hal
+  chk "hal: not started before its instance is looked up" "! grep -q 'HAL before' $D/out.txt"
+  chk "... its instance declared, added by its init user's uid" "grep -q 'hals: android.hardware.light.ILights/default added by uid 9999' $D/broker.log"
+  chk "... LightsService on it" "grep -q '^Service: aidl' $D/dumpsys.txt && [ \$(grep -c '^  Light id=[123] ordinal=[123] color=00000000' $D/dumpsys.txt) = 3 ]"
+  chk "... the HAL process stays" "grep -q 'HAL running' $D/out.txt"
 }
 
 for p in $PARTS; do $p & done; wait
