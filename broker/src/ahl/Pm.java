@@ -1637,7 +1637,15 @@ final class Pm extends android.content.pm.IPackageManager.Stub {
         if (UserHandle.getAppId(android.os.Binder.getCallingUid()) != k.uid)
             throw new SecurityException("Attempt to change component state; pid=" + android.os.Binder.getCallingPid() + ", uid="
                     + android.os.Binder.getCallingUid() + ", package=" + cn.getPackageName());
-        enabledStates.put(cn, state);
+        Integer old = enabledStates.put(cn, state);
+        if (old != null ? old == state : state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) return;
+        // BroadcastHelper.sendPackageChangedBroadcast: ACTION_PACKAGE_CHANGED with the changed component (AppWidgetService,
+        // launchers and the package itself hear of it)
+        Bundle b = new Bundle();
+        b.putStringArray(Intent.EXTRA_CHANGED_COMPONENT_NAME_LIST, new String[] { cn.getClassName() });
+        b.putInt(Intent.EXTRA_UID, k.uid);
+        b.putBoolean(Intent.EXTRA_DONT_KILL_APP, (flags & PackageManager.DONT_KILL_APP) != 0);
+        Installs.packageBroadcast(Intent.ACTION_PACKAGE_CHANGED, cn.getPackageName(), b);
     }
 
     public ResolveInfo resolveIntent(Intent intent, String type, long flags, int userId) {
