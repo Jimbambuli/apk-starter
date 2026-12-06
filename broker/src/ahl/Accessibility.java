@@ -27,8 +27,9 @@ import java.util.Map;
  * FLAG_DONT_USE_ACCESSIBILITY), as there (AccessibilityUserState.getClientStateLocked), or while the desktop's assistive
  * technology listens (Atspi, in the place of a bound accessibility service); the app windows then register
  * their interaction connections (ViewRootImpl.ensureConnection) and the services' window and node queries go to them.
- * Global actions: AOSP's SystemActionPerformer; gestures: its MotionEventInjector (AhlGestures). No magnification, no touch
- * exploration, no shortcuts or accessibility button.
+ * Global actions: AOSP's SystemActionPerformer; gestures: its MotionEventInjector (AhlGestures). Touch exploration is
+ * the state of the clients and the setting as there; there is no TouchExplorer (AccessibilityInputFilter) that turns touches
+ * into hover events, and no magnification.
  */
 final class Accessibility extends android.view.accessibility.IAccessibilityManager.Stub {
     private static Accessibility service;
@@ -36,10 +37,23 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     private Accessibility() {
         super(new android.os.PermissionEnforcer() {});   // its enforced methods are not answered here
         // AccessibilityContentObserver: the enabled services; read once now (the user's choice of an earlier session)
-        Broker.context.getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor(
+        android.content.ContentResolver r = Broker.context.getContentResolver();
+        r.registerContentObserver(android.provider.Settings.Secure.getUriFor(
                 android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, new android.database.ContentObserver(null) {
             @Override public void onChange(boolean self) { handler().post(Accessibility.this::updateServices); }
         });
+        // the settings of the clients' state (high text contrast, audio description, touch exploration) and of the
+        // recommended timeouts, which the clients hear of (onUserStateChangedLocked, scheduleNotifyClientsOfServicesStateChangeLocked)
+        android.database.ContentObserver state = new android.database.ContentObserver(null) {
+            @Override public void onChange(boolean self) { changed(); }
+        }, timeouts = new android.database.ContentObserver(null) {
+            @Override public void onChange(boolean self) { changed(true); }
+        };
+        for (String n : new String[] { android.provider.Settings.Secure.TOUCH_EXPLORATION_ENABLED, android.provider.Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED,
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_AUDIO_DESCRIPTION_BY_DEFAULT })
+            r.registerContentObserver(android.provider.Settings.Secure.getUriFor(n), false, state);
+        for (String n : new String[] { android.provider.Settings.Secure.ACCESSIBILITY_INTERACTIVE_UI_TIMEOUT_MS, android.provider.Settings.Secure.ACCESSIBILITY_NON_INTERACTIVE_UI_TIMEOUT_MS })
+            r.registerContentObserver(android.provider.Settings.Secure.getUriFor(n), false, timeouts);
         if (!enabled().isEmpty()) handler().post(this::updateServices);
     }
     private android.os.Handler handler;
@@ -78,7 +92,40 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         if (ui != null) l.add(ui);
         return l;
     }
-    private int state() { return !connections().isEmpty() || Atspi.listening() ? AccessibilityManager.STATE_FLAG_ACCESSIBILITY_ENABLED : 0; }
+    /**
+     * AccessibilityUserState.getClientStateLocked: accessibility on, touch exploration (with double tap and multi-finger
+     * gestures) while it is on, high text contrast and audio description from their settings.
+     */
+    private int state() {
+        boolean on = !connections().isEmpty() || Atspi.listening();
+        int s = on ? AccessibilityManager.STATE_FLAG_ACCESSIBILITY_ENABLED : 0;
+        if (on && touchExploration()) s |= AccessibilityManager.STATE_FLAG_TOUCH_EXPLORATION_ENABLED
+                | AccessibilityManager.STATE_FLAG_DISPATCH_DOUBLE_TAP | AccessibilityManager.STATE_FLAG_REQUEST_MULTI_FINGER_GESTURES;
+        if (secureInt(android.provider.Settings.Secure.ACCESSIBILITY_HIGH_TEXT_CONTRAST_ENABLED) == 1) s |= AccessibilityManager.STATE_FLAG_HIGH_TEXT_CONTRAST_ENABLED;
+        if (secureInt(android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_AUDIO_DESCRIPTION_BY_DEFAULT) == 1)
+            s |= AccessibilityManager.STATE_FLAG_AUDIO_DESCRIPTION_BY_DEFAULT_ENABLED;
+        return s;
+    }
+    private static int secureInt(String name) {
+        long id = Binder.clearCallingIdentity();
+        try { return android.provider.Settings.Secure.getInt(Broker.context.getContentResolver(), name, 0); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    /**
+     * updateTouchExplorationLocked: on while the UiAutomation or a bound service that may (CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION;
+     * services of targetSdk 17 and older only from the user's granted list, which nobody fills here) requests it
+     * (FLAG_REQUEST_TOUCH_EXPLORATION_MODE); kept in Settings.Secure TOUCH_EXPLORATION_ENABLED as there.
+     */
+    private boolean touchExploration() {
+        for (A11yConnection c : connections()) {
+            AccessibilityServiceInfo i = c.getServiceInfo();
+            if ((i.flags & AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE) == 0) continue;
+            if (c.component() == null) return true;   // the UiAutomation (UiAutomationManager.isTouchExplorationEnabledLocked)
+            if (i.getResolveInfo().serviceInfo.applicationInfo.targetSdkVersion > android.os.Build.VERSION_CODES.JELLY_BEAN_MR1
+                    && (i.getCapabilities() & AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION) != 0) return true;
+        }
+        return false;
+    }
     /** updateRelevantEventsLocked: the services' event types, the cache's critical ones for a service with a cache. */
     private int eventTypes() {
         int t = Atspi.listening() ? AccessibilityEvent.TYPES_ALL_MASK : 0;
@@ -102,6 +149,12 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
                             | android.content.pm.PackageManager.MATCH_DIRECT_BOOT_UNAWARE)) {
                 if (!android.Manifest.permission.BIND_ACCESSIBILITY_SERVICE.equals(r.serviceInfo.permission)) {   // canRegisterService
                     D.log("broker: accessibility service " + r.serviceInfo.packageName + "/" + r.serviceInfo.name + " skipped: not protected by BIND_ACCESSIBILITY_SERVICE");
+                    continue;
+                }
+                if ((r.serviceInfo.flags & android.content.pm.ServiceInfo.FLAG_EXTERNAL_SERVICE) != 0) continue;
+                if (Broker.context.getSystemService(android.app.AppOpsManager.class).noteOpNoThrow(android.app.AppOpsManager.OPSTR_BIND_ACCESSIBILITY_SERVICE,
+                        r.serviceInfo.applicationInfo.uid, r.serviceInfo.packageName, null, null) != android.app.AppOpsManager.MODE_ALLOWED) {
+                    D.log("broker: accessibility service " + r.serviceInfo.packageName + "/" + r.serviceInfo.name + " skipped: disallowed by AppOps");
                     continue;
                 }
                 try { l.add(new AccessibilityServiceInfo(r, Broker.context)); }
@@ -454,6 +507,12 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
     void changed() { changed(false); }
     /** ... and with services true: the bound services changed (notifyClientsOfServicesStateChange), with the ui timeout. */
     private void changed(boolean services) {
+        int explore = touchExploration() ? 1 : 0;
+        if (secureInt(android.provider.Settings.Secure.TOUCH_EXPLORATION_ENABLED) != explore) {
+            long id = Binder.clearCallingIdentity();
+            try { android.provider.Settings.Secure.putInt(Broker.context.getContentResolver(), android.provider.Settings.Secure.TOUCH_EXPLORATION_ENABLED, explore); }
+            finally { Binder.restoreCallingIdentity(id); }
+        }
         int s = state(), t = eventTypes();
         long timeout = services ? getRecommendedTimeoutMillis() : 0;
         D.log("broker: accessibility " + (s != 0 ? "on" : "off"));
