@@ -24,7 +24,7 @@ static int fail(const char* what);
 static int32_t retry(char** cmd) {
     for (int32_t i = 0;; i++) {
         int32_t p[2], st;
-        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, p) != 0 || dup2(p[1], 200) != 200) return fail("socketpair");
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, p) != 0 || dup2(p[1], 200) != 200) return fail("socketpair");
         pid_t me = getpid(), c = fork();
         if (c < 0) return fail("fork");
         if (c == 0) {
@@ -36,7 +36,7 @@ static int32_t retry(char** cmd) {
         close(p[1]); close(200);
         while (waitpid(c, &st, 0) < 0) { }
         char b;
-        int32_t began = read(p[0], &b, 1) == 1;
+        int32_t began = recv(p[0], &b, 1, MSG_DONTWAIT) == 1;   // the sandbox's end blocks: box.sh waits on it
         close(p[0]);
         if (began || !WIFEXITED(st) || WEXITSTATUS(st) != 1 || i == 4) return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
         fprintf(stderr, "spawn: the sandbox did not begin, again\n");

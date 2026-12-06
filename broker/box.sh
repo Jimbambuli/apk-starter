@@ -67,10 +67,13 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ $role = properties ] && exec 200>&- && exec env -i PATH=/system/bin:/vendor/bin "$@"
   # the HAL dies with the broker, as natively (--die-with-parent): fd 200 reads EOF once the broker's spawn is gone; this
-  # shell then ends, and with it the sandbox's pid namespace. The portal's --watch-bus alone does not do it: it misses a
-  # spawn whose bus ends first, and a sub-sandbox outlives the portal.
+  # shell then ends the HAL (and, if the HAL ended first, the read). The shell's end alone does not: the sandbox's init
+  # (bwrap) stays while any process of it is left. The portal's --watch-bus does not do it either: it misses a spawn whose
+  # bus ends first, and a sub-sandbox outlives the portal.
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
-  env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & read -r -u 200 & wait -n; exit
+  env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
+  read -r -u 200 & r=$!
+  wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
 fi
 [ "$role" = am ] && [ -z "$IN" ] && { exec 9> $R/cmd.lock; flock -s 9; }   # the broker does not end meanwhile (ahl.Life)
 CORE=android.view.DisplayEventReceiver,android.content.res.ApkAssets,android.content.res.AssetManager,android.content.res.StringBlock,android.content.res.XmlBlock,android.os.MessageQueue,android.os.SystemClock,android.os.SystemProperties,android.text.AndroidCharacter,android.util.EventLog,android.util.Log,android.view.KeyCharacterMap,android.view.KeyEvent,android.view.InputDevice,android.view.MotionEvent,android.view.Surface,com.android.internal.util.VirtualRefBasePtr,android.os.Parcel,android.os.Binder,android.os.Process,android.os.SharedMemory,android.os.MemoryFile,android.os.Debug,android.os.Trace,android.content.res.Configuration,android.util.CharsetUtils,com.android.internal.os.ApplicationSharedMemory,com.android.internal.util.ArrayUtils
