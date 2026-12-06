@@ -21,8 +21,9 @@ import java.util.List;
 /**
  * LauncherAppsService ("launcherapps") for one user without profiles: the launcher activities, their packages and their
  * changes come from the package manager with the caller's identity (so its package visibility holds), a launch starts the
- * main activity. Shortcuts: no app is the default launcher here (no home role holder is the system's launcher), so none
- * has the shortcut host permission and the shortcut calls fail as there for such a caller.
+ * main activity. Shortcuts as LauncherAppsService has them: through ShortcutService's ShortcutServiceInternal (ahl.Shortcuts),
+ * for the default launcher (the HOME role's holder) or a caller with ACCESS_SHORTCUTS; a launcher's app listeners hear
+ * of shortcut changes.
  */
 final class Launcher extends android.content.pm.ILauncherApps.Stub {
     private final RemoteCallbackList<IOnAppsChangedListener> listeners = new RemoteCallbackList<>();
@@ -48,7 +49,16 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
     }
     private static Intent main(String pkg) { return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg); }
 
-    public void addOnAppsChangedListener(String pkg, IOnAppsChangedListener l) { caller(pkg); listeners.register(l, Binder.getCallingUid()); }
+    /** the listener's caller (BroadcastCookie): its package, uid and pid */
+    private static final class Cookie {
+        final String pkg; final int uid, pid;
+        Cookie(String pkg) { this.pkg = pkg; uid = Binder.getCallingUid(); pid = Binder.getCallingPid(); }
+    }
+    public void addOnAppsChangedListener(String pkg, IOnAppsChangedListener l) {
+        caller(pkg);
+        shortcutListener();
+        listeners.register(l, new Cookie(pkg));
+    }
     public void removeOnAppsChangedListener(IOnAppsChangedListener l) { listeners.unregister(l); }
     private void changed(Intent i) {
         if (i == null || i.getData() == null) return;
@@ -173,8 +183,25 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
             l.add(info(((ResolveInfo) o).activityInfo));
         return new ParceledListSlice<>(l);
     }
-    /** LauncherAppsService.ensureShortcutPermission: shortcut host only (see below) */
-    public android.content.IntentSender getShortcutConfigActivityIntent(String callingPkg, ComponentName c, UserHandle u) { caller(callingPkg); throw noHost(); }
+    /** LauncherAppsService.getShortcutConfigActivityIntent: for a shortcut host, a one-shot activity PendingIntent of the
+     *  system for the package's ACTION_CREATE_SHORTCUT activity c */
+    public android.content.IntentSender getShortcutConfigActivityIntent(String callingPkg, ComponentName c, UserHandle u) {
+        ensureShortcutPermission(callingPkg);
+        if (!user(u)) return null;
+        java.util.Objects.requireNonNull(c);
+        long id = Binder.clearCallingIdentity();
+        try {
+            boolean found = false;
+            for (Object o : Broker.pm.queryIntentActivities(new Intent(Intent.ACTION_CREATE_SHORTCUT).setPackage(c.getPackageName()), null,
+                    PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE, 0).getList())
+                found |= c.getClassName().equals(((ResolveInfo) o).activityInfo.name);
+            if (!found) return null;
+            Intent i = new Intent(Intent.ACTION_CREATE_SHORTCUT).setComponent(c);
+            return new android.content.IntentSender(PendingIntents.get(android.app.ActivityManager.INTENT_SENDER_ACTIVITY, "android", null, null, 0,
+                    new Intent[] {i}, new String[] {null}, android.app.PendingIntent.FLAG_ONE_SHOT | android.app.PendingIntent.FLAG_IMMUTABLE
+                    | android.app.PendingIntent.FLAG_CANCEL_CURRENT, null, 0, android.os.Process.SYSTEM_UID));
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
     /** LauncherAppsService.showAppDetailsAsUser: the settings' app details for the package, started for the caller */
     public void showAppDetailsAsUser(android.app.IApplicationThread t, String callingPkg, String featureId, ComponentName c, android.graphics.Rect bounds,
             Bundle opts, UserHandle u) {
@@ -186,13 +213,124 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
         Am.startActivityAs(Binder.getCallingUid(), Binder.getCallingPid(), callingPkg, i, null);
     }
 
-    // shortcuts: ShortcutService.hasShortcutHostPermission is the default launcher's only (see above)
-    public boolean hasShortcutHostPermission(String callingPkg) { caller(callingPkg); return false; }
-    private static SecurityException noHost() { return new SecurityException("Caller can't access shortcut information"); }
-    public ParceledListSlice getShortcuts(String callingPkg, android.content.pm.ShortcutQueryWrapper q, UserHandle u) { caller(callingPkg); throw noHost(); }
-    public android.app.PendingIntent getShortcutIntent(String callingPkg, String pkg, String id, Bundle opts, UserHandle u) {
-        java.util.Objects.requireNonNull(callingPkg); java.util.Objects.requireNonNull(pkg); java.util.Objects.requireNonNull(id); java.util.Objects.requireNonNull(u);
-        caller(callingPkg); throw noHost();
+    // ---------------------------------------------------------------- shortcuts (LauncherAppsService.LauncherAppsImpl)
+    private static android.content.pm.ShortcutServiceInternal shortcuts() {
+        Broker.service("shortcut");   // made on first use
+        return com.android.server.LocalServices.getService(android.content.pm.ShortcutServiceInternal.class);
+    }
+    /** ensureShortcutPermission: the default launcher or a holder of ACCESS_SHORTCUTS (hasShortcutHostPermission) */
+    private static void ensureShortcutPermission(String callingPkg) {
+        caller(callingPkg);
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        long id = Binder.clearCallingIdentity();
+        try { if (!shortcuts().hasShortcutHostPermission(0, callingPkg, pid, uid)) throw new SecurityException("Caller can't access shortcut information"); }
+        finally { Binder.restoreCallingIdentity(id); }
+    }
+    public boolean hasShortcutHostPermission(String callingPkg) {
+        caller(callingPkg);
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        long id = Binder.clearCallingIdentity();
+        try { return shortcuts().hasShortcutHostPermission(0, callingPkg, pid, uid); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    @SuppressWarnings("unchecked")
+    public ParceledListSlice getShortcuts(String callingPkg, android.content.pm.ShortcutQueryWrapper q, UserHandle u) {
+        ensureShortcutPermission(callingPkg);
+        if (!user(u)) return new ParceledListSlice<>(java.util.Collections.emptyList());
+        if (q.getShortcutIds() != null && q.getPackage() == null) throw new IllegalArgumentException("To query by shortcut ID, package name must also be set");
+        if (q.getLocusIds() != null && q.getPackage() == null) throw new IllegalArgumentException("To query by locus ID, package name must also be set");
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        long id = Binder.clearCallingIdentity();
+        try {
+            return new ParceledListSlice<>((List<android.content.pm.ShortcutInfo>) shortcuts().getShortcuts(0, callingPkg, q.getChangedSince(), q.getPackage(),
+                    q.getShortcutIds(), q.getLocusIds(), q.getActivity(), q.getQueryFlags(), u.getIdentifier(), pid, uid));
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public void pinShortcuts(String callingPkg, String pkg, List<String> ids, UserHandle u) {
+        ensureShortcutPermission(callingPkg);
+        if (!user(u)) return;
+        long id = Binder.clearCallingIdentity();
+        try { shortcuts().pinShortcuts(0, callingPkg, pkg, ids, u.getIdentifier()); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** startShortcutInner: a shortcut the caller pinned without the permission, else with it; its intents started as its
+     *  publisher (startShortcutIntentsAsPublisher), the first in a new task */
+    public boolean startShortcut(String callingPkg, String pkg, String featureId, String sid, android.graphics.Rect bounds, Bundle opts, int userId) {
+        caller(callingPkg);
+        if (userId != 0) return false;
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        long id = Binder.clearCallingIdentity();
+        try {
+            if (!shortcuts().isPinnedByCaller(0, callingPkg, pkg, sid, userId)) {
+                Binder.restoreCallingIdentity(id);
+                ensureShortcutPermission(callingPkg);
+                id = Binder.clearCallingIdentity();
+            }
+            Intent[] intents = shortcuts().createShortcutIntents(0, callingPkg, pkg, sid, userId, pid, uid);
+            if (intents == null || intents.length == 0) return false;
+            intents[0].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            intents[0].setSourceBounds(bounds);
+            Pm.Pkg publisher = Broker.pm.byName.get(pkg);
+            if (publisher == null) return false;
+            String[] types = new String[intents.length];
+            for (int i = 0; i < intents.length; i++) intents[i].prepareToLeaveProcess(false);
+            int r = Am.startActivitiesAs(publisher.uid, pkg, featureId, intents, types);
+            if (r < 0) D.log("broker: shortcut " + pkg + "/" + sid + " not started (" + r + ")");
+            return r >= 0;
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public int getShortcutIconResId(String callingPkg, String pkg, String sid, int userId) {
+        ensureShortcutPermission(callingPkg);
+        if (userId != 0) return 0;
+        long id = Binder.clearCallingIdentity();
+        try { return shortcuts().getShortcutIconResId(0, callingPkg, pkg, sid, userId); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public android.os.ParcelFileDescriptor getShortcutIconFd(String callingPkg, String pkg, String sid, int userId) {
+        ensureShortcutPermission(callingPkg);
+        if (userId != 0) return null;
+        long id = Binder.clearCallingIdentity();
+        try { return shortcuts().getShortcutIconFd(0, callingPkg, pkg, sid, userId); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    public String getShortcutIconUri(String callingPkg, String pkg, String sid, int userId) {
+        ensureShortcutPermission(callingPkg);
+        if (userId != 0) return null;
+        long id = Binder.clearCallingIdentity();
+        try { return shortcuts().getShortcutIconUri(0, callingPkg, pkg, sid, userId); } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** getShortcutIntent: a one-shot activity PendingIntent of the publisher for the shortcut's intents */
+    public android.app.PendingIntent getShortcutIntent(String callingPkg, String pkg, String sid, Bundle opts, UserHandle u) {
+        java.util.Objects.requireNonNull(callingPkg); java.util.Objects.requireNonNull(pkg); java.util.Objects.requireNonNull(sid); java.util.Objects.requireNonNull(u);
+        ensureShortcutPermission(callingPkg);
+        if (!user(u)) return null;
+        int uid = Binder.getCallingUid(), pid = Binder.getCallingPid();
+        long id = Binder.clearCallingIdentity();
+        try {
+            Intent[] intents = shortcuts().createShortcutIntents(0, callingPkg, pkg, sid, u.getIdentifier(), pid, uid);
+            Pm.Pkg publisher = Broker.pm.byName.get(pkg);
+            if (intents == null || intents.length == 0 || publisher == null) return null;
+            String[] types = new String[intents.length];
+            return new android.app.PendingIntent(PendingIntents.get(android.app.ActivityManager.INTENT_SENDER_ACTIVITY, pkg, null, null, 0, intents, types,
+                    android.app.PendingIntent.FLAG_IMMUTABLE, opts, 0, publisher.uid));
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** MyPackageMonitor.onShortcutChanged: listeners whose caller may see shortcuts get the package's shortcuts */
+    private boolean listening;
+    private synchronized void shortcutListener() {
+        if (listening) return;
+        listening = true;
+        shortcuts().addListener(this::shortcutChanged);
+    }
+    private void shortcutChanged(String pkg, int userId) {
+        int flags = android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC | android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+                | android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST | android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED;
+        int n = listeners.beginBroadcast();
+        try {
+            for (int k = 0; k < n; k++) {
+                Cookie c = (Cookie) listeners.getBroadcastCookie(k);
+                if (!shortcuts().hasShortcutHostPermission(0, c.pkg, c.pid, c.uid)) continue;
+                List<android.content.pm.ShortcutInfo> l = shortcuts().getShortcuts(0, c.pkg, 0, pkg, null, null, null, flags, userId, c.pid, c.uid);
+                try { listeners.getBroadcastItem(k).onShortcutChanged(UserHandle.of(userId), pkg, new ParceledListSlice<>(l)); }
+                catch (RemoteException e) { /* gone */ }
+            }
+        } finally { listeners.finishBroadcast(); }
     }
 
     // installer sessions as a launcher sees them (one user, no hidden profile, every package visible here)
@@ -216,11 +354,4 @@ final class Launcher extends android.content.pm.ILauncherApps.Stub {
         i.setSourceBounds(bounds);
         Am.startActivityAs(Binder.getCallingUid(), Binder.getCallingPid(), callingPkg, i, null);
     }
-    public void pinShortcuts(String callingPkg, String pkg, List<String> ids, UserHandle u) { caller(callingPkg); throw noHost(); }
-    public boolean startShortcut(String callingPkg, String pkg, String featureId, String id, android.graphics.Rect bounds, Bundle opts, int userId) {
-        caller(callingPkg); throw noHost();
-    }
-    public int getShortcutIconResId(String callingPkg, String pkg, String id, int userId) { caller(callingPkg); throw noHost(); }
-    public android.os.ParcelFileDescriptor getShortcutIconFd(String callingPkg, String pkg, String id, int userId) { caller(callingPkg); throw noHost(); }
-    public String getShortcutIconUri(String callingPkg, String pkg, String id, int userId) { caller(callingPkg); throw noHost(); }
 }

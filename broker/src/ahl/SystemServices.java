@@ -92,6 +92,10 @@ final class SystemServices {
         if (LocalServices.getService(com.android.server.pm.UserManagerInternal.class) == null)
             LocalServices.addService(com.android.server.pm.UserManagerInternal.class, new com.android.server.pm.AhlUsers((android.os.IUserManager) Broker.SERVICES.get("user")));
         if (LocalServices.getService(android.app.ActivityManagerInternal.class) == null) LocalServices.addService(android.app.ActivityManagerInternal.class, new Ami());
+        if (LocalServices.getService(android.app.usage.UsageStatsManagerInternal.class) == null)
+            LocalServices.addService(android.app.usage.UsageStatsManagerInternal.class, new AppWidgets.UsageEvents());
+        if (LocalServices.getService(com.android.server.uri.UriGrantsManagerInternal.class) == null)
+            LocalServices.addService(com.android.server.uri.UriGrantsManagerInternal.class, new AppWidgets.Uris());
         if (LocalServices.getService(com.android.server.wm.ActivityTaskManagerInternal.class) == null)
             LocalServices.addService(com.android.server.wm.ActivityTaskManagerInternal.class, new com.android.server.wm.AhlPackageConfigs());
         // SystemService.isSafeMode asks the manager: no safe mode here (PackageManager.isSafeMode, ahl.Pm)

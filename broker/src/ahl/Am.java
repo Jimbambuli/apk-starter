@@ -1641,6 +1641,13 @@ final class Am {
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType) {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, null, null, -1, null);
     }
+    /** ActivityTaskManagerInternal.startActivitiesAsPackage: the intents as the package's uid, one after the other (the last on
+     *  top); the first that fails ends it */
+    static int startActivitiesAs(int uid, String pkg, String featureId, Intent[] intents, String[] resolvedTypes) {
+        int r = ActivityManager.START_SUCCESS;
+        for (int i = 0; i < intents.length && r >= 0; i++) r = startActivityAs(uid, -1, pkg, intents[i], resolvedTypes[i]);
+        return r;
+    }
     static int startActivityAs(int uid, int pid, String callingPackage, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode,
             IBinder source) {
         return startActivityAs(uid, pid, callingPackage, intent, resolvedType, resultTo, resultWho, requestCode, source, null, null);

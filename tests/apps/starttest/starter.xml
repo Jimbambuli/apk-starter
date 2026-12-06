@@ -34,6 +34,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- as the starter app: the default launcher's confirmation of pinned shortcuts and widgets -->
+        <activity android:name="io.github.jimbambuli.ahl.st.Pin" android:exported="false">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+                <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
+            </intent-filter>
+        </activity>
         <activity-alias android:name="io.github.jimbambuli.apkstarter.Setup" android:targetActivity="io.github.jimbambuli.ahl.st.Starter" android:exported="true"
             android:permission="android.permission.INSTALL_PACKAGES" />
     </application>
