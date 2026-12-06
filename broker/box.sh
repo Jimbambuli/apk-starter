@@ -304,13 +304,16 @@ case $role in
   bootimage|dexopt)
     if [ $role = bootimage ]; then ex=(--bind $1 $BI --ro-bind $B $B); else ex=(--ro-bind $DX/$KEY $BI); fi
     for n in null zero random urandom; do DEV+=(--dev-bind /dev/$n /dev/$n); done
-    exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
+    exec $B/spawn - - bwrap --die-with-parent --unshare-all --new-session --cap-drop ALL --uid 65534 --gid 65534 --seccomp 9 --ro-bind /usr /usr --symlink usr/lib64 /lib64 \
       --symlink usr/lib /lib --symlink usr/bin /bin --proc /proc --tmpfs /dev "${DEV[@]:2}" --ro-bind $AHL_A $A --ro-bind $S /system \
       --ro-bind $B/dexrun /run/ahl/dexrun "${ex[@]}" --remount-ro /dev --remount-ro / \
-      /usr/bin/env -i "${DENV[@]}" /run/ahl/dexrun $mode "${DEX[@]}";;
+      /usr/bin/env -i "${DENV[@]}" /run/ahl/dexrun $mode "${DEX[@]}" 9< <($B/boxfilter);;
   *) echo "box.sh: role?"; exit 2;;
 esac
-vm; exec "${PD[@]}" bwrap --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
+# seccomp (jni/boxfilter.c): the system calls Flatpak's filter takes from apps, in every sandbox; the broker's keeps those
+# it needs to start the apps' sandboxes (bwrap), the apps' sandboxes then have the whole filter on top of it
+[ "$role" = broker ] && SF=nested || SF=
+vm; exec "${PD[@]}" bwrap --die-with-parent --seccomp 9 --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin \
   --ro-bind /etc /etc --proc /proc "${DEV[@]}" --tmpfs /tmp --ro-bind $AHL_A $A --symlink /system /apex/system --setenv AHL_A $A --setenv ART_APEX_DATA $BI --ro-bind $B $B --ro-bind $S $S --ro-bind $S /system --symlink /system/vendor /vendor \
   "${wv[@]}" "${ex[@]}" "${gui[@]}" "${NB[@]}" --setenv ANDROID_ROOT /system --setenv ANDROID_DATA /data --setenv LD_LIBRARY_PATH $GLD$BLD$A/lib64:$B \
-  --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}"
+  --setenv ANDROID_I18N_ROOT $A/com.android.i18n --setenv ANDROID_TZDATA_ROOT $A/com.android.tzdata --setenv ANDROID_ART_ROOT $A "${VM[@]}" 9< <($B/boxfilter $SF)
