@@ -190,6 +190,9 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         if (rr != null) rr.send(rc, null);
     }
     /** No strategy set (InputManagerService: the input_native_boot flag, unset): VelocityTracker's default. */
+    /** InputManagerService.setPointerIcon for a window under the pointer: apps set theirs in their window layer (the desktop's
+     *  cursor); the broker's system windows (SystemWindows) are shown by an app, whose cursor stays: not applied */
+    public boolean setPointerIcon(android.view.PointerIcon icon, int displayId, int deviceId, int pointerId, IBinder inputToken) { return false; }
     public String getVelocityTrackerStrategy() { return null; }
 
     // ---- vibrators, lights, battery of a device (Vibrations); a device is there only when the reader is (natives)

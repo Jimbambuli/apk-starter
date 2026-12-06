@@ -2,10 +2,10 @@
 # Smoke test "af": autofill through AOSP's AutofillManagerService (unchanged, in the broker) with the test app
 # io.github.jimbambuli.ahl.af: a login form and its own autofill service, chosen as the user's autofill service
 # (Settings.Secure autofill_service, as the settings app writes it), in gui.sh.
-#   fill  the service is bound, its fill request carries the form's views and hints (the activity's AssistStructure)
+#   fill  the service is bound, its fill request carries the form's views and hints (the activity's AssistStructure), the
+#         dropdown with its dataset (AutoFillUI's FillUi, drawn by the broker, shown over the app's window), a tap fills both fields
 #   cred  Credential Manager (AOSP's CredentialManagerService): a component that is no enabled provider, a password request
 #         without any provider ends in TYPE_NO_CREDENTIAL
-# Not here yet: the dataset's popup and the save dialog (AutoFillUI draws in the system process; the broker has no windows).
 # usage: af.sh TREE OUTDIR [PART...]    exit 0 if every check passed (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); B=$(readlink -f $T/broker); shift 2; PARTS=${*:-fill cred}
 rm -f $O/summary.txt
@@ -25,12 +25,15 @@ for part in $PARTS; do case $part in
 fill)
   setting fill
   AHL_GUI_HELPER="bash $O/fill-setting.sh" AHL_AM_URL="enabled,fill" \
-    bash $B/gui.sh $T $O/fill $B/af.apk $AF 10192 "" "waitlog:AF enabled" "waitlog:AF service fill request" > $O/fill.txt 2>&1
+    bash $B/gui.sh $T $O/fill $B/af.apk $AF 10192 "" "waitlog:AF enabled" "waitlog:AF service fill request" "waitlog:WIN system window" wait:1 shot:popup \
+      "tap:WIN system window [0-9]+ .* center dp ([0-9]+) ([0-9]+)=>AF text af-user af-pass" shot:filled > $O/fill.txt 2>&1
   L=$O/fill/app.log
   chk "the shell sets the autofill service" "$AF/.Fill" $O/fill/helper.log
   chk "AutofillManager: enabled, the app's chosen service" "AF enabled true supported true own true service ComponentInfo\{$AF/$AF.Fill\}" $L
   chk "the service is bound" 'AF service connected' $L
   chk "its fill request: the activity's views with their hints" "AF service fill request $AF/.Login views [0-9]+ hints username password" $L
+  chk "the dropdown: the broker's FillUi over the app's window" 'WIN system window [0-9]+ "Autofill UI"' $L
+  chk "... a click on the dataset fills both fields" 'AF text af-user af-pass' $L
   no "no failure" 'FAILED' $L
   no "the service runs without unimplemented calls" 'UNIMPLEMENTED' $O/fill/broker.log;;
 cred)

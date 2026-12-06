@@ -69,6 +69,28 @@ JNIEXPORT void JNICALL PT(native_1unregister)(JNIEnv* env, jclass c, jlong p) {}
 JNIEXPORT jboolean JNICALL PT(native_1is_1enabled)(JNIEnv* env, jclass c, jlong p) { return JNI_FALSE; }
 JNIEXPORT jlong JNICALL PT(native_1get_1extra_1ptr)(JNIEnv* env, jclass c, jlong p) { return 0; }
 JNIEXPORT void JNICALL Java_android_os_PerfettoTrace_native_1register(JNIEnv* env, jclass c, jboolean inProcess) {}
+// PerfettoTrackEventExtra, the event builder (MessageQueue.quit counts the messages: PerfettoTrace.counter loads it); with
+// categories never enabled only its no-op builder is used, the class itself still asks for its free function
+#define PE(name) Java_android_os_PerfettoTrackEventExtra_##name
+JNIEXPORT jlong JNICALL PE(native_1init)(JNIEnv* env, jclass c) { return (jlong)(intptr_t)calloc(1, 8); }
+JNIEXPORT jlong JNICALL PE(native_1delete)(JNIEnv* env, jclass c) { return (jlong)(intptr_t)&perfettoNoFree; }
+JNIEXPORT void JNICALL PE(native_1add_1arg)(JNIEnv* env, jclass c, jlong p, jlong extra) {}
+JNIEXPORT void JNICALL PE(native_1clear_1args)(JNIEnv* env, jclass c, jlong p) {}
+JNIEXPORT void JNICALL PE(native_1emit)(JNIEnv* env, jclass c, jint type, jlong tag, jstring name, jlong p) {}
+
+// android.tracing.perfetto.DataSource/Producer (ProtoLog of every ViewRootImpl; the broker's system windows too): no
+// perfetto, never an active instance (as native/wlwin.c for the window layer of apps)
+static jlong tpCreate(JNIEnv* env, jclass c, jobject t, jstring n) { return 1; }
+static jobject tpInstance(JNIEnv* env, jclass c, jlong p, jint i) { return NULL; }
+static void tpInstanceVoid(JNIEnv* env, jclass c, jlong p, jint i) {}
+static void tpRegister(JNIEnv* env, jclass c, jlong p, jint a, jboolean x, jboolean y, jboolean z) {}
+static void tpLong(JNIEnv* env, jclass c, jlong p) {}
+static jlong tpFinalizer(JNIEnv* env, jclass c) { return (jlong)(intptr_t)&perfettoNoFree; }
+static jboolean tpCrFalse(jlong p) { return JNI_FALSE; }   // @CriticalNative
+static void tpCrVoid(jlong p) {}                           // @CriticalNative
+static jint tpCrZero(jlong p) { return 0; }                // @CriticalNative
+static void tpWrite(JNIEnv* env, jclass c, jlong p, jobjectArray a) {}
+static void tpInit(JNIEnv* env, jclass c, jint a, jint b) {}
 
 // android.app.PropertyInvalidatedCache nonce store in ApplicationSharedMemory (device-only native): an empty store,
 // i.e. no nonce is ever published, so every cache answers "unset" and queries go to the service (correct, uncached).
@@ -197,6 +219,26 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* r) {
     reg(env, PC, "native_is_enabled", "(J)Z", PT(native_1is_1enabled));
     reg(env, PC, "native_get_extra_ptr", "(J)J", PT(native_1get_1extra_1ptr));
     reg(env, "android/os/PerfettoTrace", "native_register", "(Z)V", Java_android_os_PerfettoTrace_native_1register);
+    const char* PX = "android/os/PerfettoTrackEventExtra";
+    reg(env, PX, "native_init", "()J", PE(native_1init));
+    reg(env, PX, "native_delete", "()J", PE(native_1delete));
+    reg(env, PX, "native_add_arg", "(JJ)V", PE(native_1add_1arg));
+    reg(env, PX, "native_clear_args", "(J)V", PE(native_1clear_1args));
+    reg(env, PX, "native_emit", "(IJLjava/lang/String;J)V", PE(native_1emit));
+    const char* TD = "android/tracing/perfetto/DataSource";
+    reg(env, TD, "nativeRegisterDataSource", "(JIZZZ)V", tpRegister);
+    reg(env, TD, "nativeCreate", "(Landroid/tracing/perfetto/DataSource;Ljava/lang/String;)J", tpCreate);
+    reg(env, TD, "nativeFlushAll", "(J)V", tpLong);
+    reg(env, TD, "nativeGetFinalizer", "()J", tpFinalizer);
+    reg(env, TD, "nativeGetPerfettoInstanceLocked", "(JI)Landroid/tracing/perfetto/DataSourceInstance;", tpInstance);
+    reg(env, TD, "nativeReleasePerfettoInstanceLocked", "(JI)V", tpInstanceVoid);
+    reg(env, TD, "nativeStopDonePerfettoInstanceLocked", "(JI)V", tpInstanceVoid);
+    reg(env, TD, "nativePerfettoDsTraceIterateBegin", "(J)Z", tpCrFalse);
+    reg(env, TD, "nativePerfettoDsTraceIterateNext", "(J)Z", tpCrFalse);
+    reg(env, TD, "nativePerfettoDsTraceIterateBreak", "(J)V", tpCrVoid);
+    reg(env, TD, "nativeGetPerfettoDsInstanceIndex", "(J)I", tpCrZero);
+    reg(env, TD, "nativeWritePackets", "(J[[B)V", tpWrite);
+    reg(env, "android/tracing/perfetto/Producer", "nativePerfettoProducerInit", "(II)V", tpInit);
     const char* PI = "android/app/PropertyInvalidatedCache";
     reg(env, PI, "nativeGetMaxNonce", "(J)I", PIC(nativeGetMaxNonce));
     reg(env, PI, "nativeGetMaxByte", "(J)I", PIC(nativeGetMaxByte));
