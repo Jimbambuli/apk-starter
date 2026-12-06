@@ -1,7 +1,7 @@
-# Weg C probe of the starter app's permission switches (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8): a switch
+# AHL check of the starter app's permission switches (sourced by the runtime's tests/smoke/pkg.sh, LANG=de_CH.UTF-8): a switch
 # in the details grants or revokes the group at the broker, and shows the broker's state after another app was chosen and
-# after the broker started again. env: WEGC_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
-ST=io.github.jimbambuli.apkstarter P=org.wegc.st SL=$APPS/io.github.jimbambuli.apkstarter.log L=$APPS/org.wegc.st.log B=$WEGC_HOME/broker.log
+# after the broker started again. env: AHL_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
+ST=io.github.jimbambuli.apkstarter P=io.github.jimbambuli.ahl.st SL=$APPS/io.github.jimbambuli.apkstarter.log L=$APPS/io.github.jimbambuli.ahl.st.log B=$AHL_HOME/broker.log
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }
 n() { wc -l < $1 2> /dev/null || echo 0; }

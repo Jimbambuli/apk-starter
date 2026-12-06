@@ -1,5 +1,5 @@
-# Weg C probe of the starter app's own window bar in its menu (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8).
-# env: WEGC_STARTER_APK (this app). Results: $O/summary.txt, screenshots $O/shot-*.png
+# AHL check of the starter app's own window bar in its menu (sourced by the runtime's tests/smoke/pkg.sh, LANG=de_CH.UTF-8).
+# env: AHL_STARTER_APK (this app). Results: $O/summary.txt, screenshots $O/shot-*.png
 ST=io.github.jimbambuli.apkstarter
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }

@@ -1,8 +1,8 @@
-# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh, LANG=de_CH.UTF-8): an APK opened from
+# AHL check of the starter app (sourced by the runtime's tests/smoke/pkg.sh, LANG=de_CH.UTF-8): an APK opened from
 # outside (double click: `apk-starter --uri file://… STARTER`, VIEW content://) is not installed at once; the starter asks
 # first, as Android's PackageInstaller: name, icon and version, Install/Cancel (Update when installed), then Done/Open.
-# env: WEGC_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
-ST=io.github.jimbambuli.apkstarter M=org.wegc.mod B=$WEGC_HOME/broker.log
+# env: AHL_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
+ST=io.github.jimbambuli.apkstarter M=io.github.jimbambuli.ahl.mod B=$AHL_HOME/broker.log
 mkdir -p "$O/else where"; cp $T/broker/mod.apk "$O/else where/mod.apk"; U="file://${O// /%20}/else%20where/mod.apk"
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }
