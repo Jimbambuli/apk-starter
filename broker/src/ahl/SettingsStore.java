@@ -47,6 +47,11 @@ final class SettingsStore extends ContentProvider {
                 String[] f = l.split(" ", 3);
                 if (f.length == 3) defaults.put(f[0] + " " + f[1], f[2]);
             }
+        // what the handheld's Provision app (handheld_system_ext.mk, DefaultActivity) writes at the first start, in place of
+        // a setup wizard: the device is provisioned and the user's setup complete (AutofillManagerServiceImpl and others
+        // act only then); the desktop session is that set up user
+        defaults.put("global " + Settings.Global.DEVICE_PROVISIONED, "1");
+        defaults.put("secure " + Settings.Secure.USER_SETUP_COMPLETE, "1");
         SettingsStore s = new SettingsStore();
         ProviderInfo pi = new ProviderInfo();
         pi.authority = AUTH; pi.name = SettingsStore.class.getName(); pi.packageName = "com.android.providers.settings";
@@ -67,7 +72,9 @@ final class SettingsStore extends ContentProvider {
         return h;
     }
 
-    @Override public boolean onCreate() { return true; }
+    /** SettingsProvider.onCreate: in the system process (here the broker) hidden keys stay readable, whoever's call the
+     *  system code reads them in */
+    @Override public boolean onCreate() { Settings.setInSystemServer(); return true; }
 
     static int userOf(String table, Bundle args) {
         int u = args != null ? args.getInt(Settings.CALL_METHOD_USER_KEY, UserHandle.getCallingUserId()) : UserHandle.getCallingUserId();
