@@ -292,6 +292,14 @@ final class Zygote {
         // network only with INTERNET (as the inet group on Android)
         if (pkg.granted.contains(android.Manifest.permission.INTERNET)) pb.environment().put("AHL_APP_NET", "1");
         else pb.environment().remove("AHL_APP_NET");
+        // a Java debugger (AHL_JDWP=PACKAGE from the launcher's environment, box.sh: the network for its port) only for an app
+        // that declares android:debuggable, as ProcessList gives Zygote.DEBUG_ENABLE_JDWP only to those on a user build
+        String jdwp = System.getenv("AHL_JDWP");
+        if (pkg.name.equals(jdwp) && (pkg.p.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) pb.environment().put("AHL_JDWP", jdwp);
+        else {
+            if (pkg.name.equals(jdwp)) D.log("broker: " + pkg.name + " is not debuggable: no debugger");
+            pb.environment().remove("AHL_JDWP");
+        }
         long t0 = System.nanoTime();
         z.process = pb.start();   // on Am.LAUNCHER (fork): the parent-death signal of its sandbox refers to that thread
         Am.OF_PACKAGE.computeIfAbsent(pkg.name, x -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(z.process);

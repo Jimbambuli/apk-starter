@@ -59,6 +59,7 @@ build() {
   mkdir -p $OUT/test; cc -DAHL_TESTHOOKS -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/test/libahl_app.so $R/broker/jni/app_jni.c $R/broker/jni/camera1_jni.c $R/broker/jni/zygote.c
   cc -O2 -Wall -o $OUT/spawn $R/broker/jni/spawn.c   # starts the app's sandbox (box.sh)
   cc -O2 -Wall -o $OUT/dexrun $R/broker/jni/dexrun.c   # runs dex2oat in its sandbox (box.sh)
+  cc -O2 -Wall -o $OUT/boxfilter $R/broker/jni/boxfilter.c   # the seccomp filter of the sandboxes (box.sh)
   # getuid() of isolated processes, of all in a Flatpak; setpriority() of apps (thread priority over the broker)
   cc -O2 -Wall -shared -fPIC -o $OUT/libahluid.so $R/broker/jni/ahluid.c $R/broker/jni/ahlprio.c $R/broker/jni/ahlpath.c -ldl
   cc -O2 -Wall -shared -fPIC -o $OUT/libahlprio.so $R/broker/jni/ahlprio.c $R/broker/jni/prio.c $R/broker/jni/ahlpath.c -lpthread -ldl   # ... of the broker (rtkit/portal); mount points of the shared storage (ahlpath.c)

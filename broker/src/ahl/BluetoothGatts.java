@@ -279,7 +279,7 @@ final class BluetoothGatts extends IBluetoothGatt.Stub implements Bluetooth.Part
                 c.subscribed.add(ch);
                 if (!first) { done.on(null, null); return; }
                 bt.bz.async(ch, Bluez.CHARACTERISTIC, "StartNotify", "", new Object[0], (r, e) -> { if (e != null) c.subscribed.remove(ch); done.on(r, e); });
-            } catch (Exception e) { }
+            } catch (Exception e) { D.log("broker: bluetooth: notifications of " + ch + ": " + e); }
         });
         return BluetoothStatusCodes.SUCCESS;
     }
