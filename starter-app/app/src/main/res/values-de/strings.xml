@@ -96,6 +96,7 @@
     <string name="delete_data_text">Die App bleibt installiert. Ihre Einstellungen, Konten und Dateien werden gelöscht. Schliessen Sie die App vorher.</string>
     <string name="delete_data_ok">Daten löschen</string>
     <string name="delete_data_failed">Daten von %1$s können nicht gelöscht werden</string>
+    <string name="permission_failed">Berechtigung %1$s kann nicht geändert werden</string>
     <string name="preparing">Wird vorbereitet…</string>
     <string name="install_q">%1$s installieren?</string>
     <string name="update_q">%1$s aktualisieren?</string>
@@ -111,4 +112,6 @@
     <string name="only_32bit">%1$s ist eine 32-Bit-App. APK Starter führt nur 64-Bit-Apps aus.</string>
     <string name="install_other_apps">Installieren unbekannter Apps</string>
     <string name="external_source_switch_title">Dieser Quelle vertrauen</string>
+    <string name="untrusted_external_source_warning">"Aus Sicherheitsgründen kannst du auf deinem Tablet zurzeit keine unbekannten Apps aus dieser Quelle installieren. Das kannst du in den Einstellungen ändern."</string>
+    <string name="external_sources_settings">"Einstellungen"</string>
 </resources>

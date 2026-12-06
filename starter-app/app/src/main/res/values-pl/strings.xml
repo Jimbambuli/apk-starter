@@ -96,6 +96,7 @@
     <string name="delete_data_text">Aplikacja pozostanie zainstalowana. Jej ustawienia, konta i pliki zostaną usunięte. Najpierw zamknij aplikację.</string>
     <string name="delete_data_ok">Usuń dane</string>
     <string name="delete_data_failed">Nie można usunąć danych aplikacji %1$s</string>
+    <string name="permission_failed">Nie można zmienić uprawnienia %1$s</string>
     <string name="preparing">Przygotowywanie…</string>
     <string name="install_q">Zainstalować %1$s?</string>
     <string name="update_q">Zaktualizować %1$s?</string>
@@ -111,4 +112,6 @@
     <string name="only_32bit">%1$s jest aplikacją 32-bitową. APK Starter uruchamia tylko aplikacje 64-bitowe.</string>
     <string name="install_other_apps">Instalowanie nieznanych aplikacji</string>
     <string name="external_source_switch_title">Zezwalaj z tego źródła</string>
+    <string name="untrusted_external_source_warning">"Ze względów bezpieczeństwa na Twoim tablecie nie można obecnie instalować nieznanych aplikacji z tego źródła. Możesz to zmienić w Ustawieniach."</string>
+    <string name="external_sources_settings">"Ustawienia"</string>
 </resources>

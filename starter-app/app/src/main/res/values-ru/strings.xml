@@ -96,6 +96,7 @@
     <string name="delete_data_text">Приложение останется установленным. Его настройки, учётные записи и файлы будут удалены. Сначала закройте приложение.</string>
     <string name="delete_data_ok">Очистить данные</string>
     <string name="delete_data_failed">Не удалось очистить данные %1$s</string>
+    <string name="permission_failed">Не удалось изменить разрешение «%1$s»</string>
     <string name="preparing">Подготовка…</string>
     <string name="install_q">Установить %1$s?</string>
     <string name="update_q">Обновить %1$s?</string>
@@ -111,4 +112,6 @@
     <string name="only_32bit">%1$s — 32-битное приложение. APK Starter запускает только 64-битные приложения.</string>
     <string name="install_other_apps">Установка неизвестных приложений</string>
     <string name="external_source_switch_title">Разрешить установку из этого источника</string>
+    <string name="untrusted_external_source_warning">"В целях безопасности ваш планшет блокирует установку неизвестных приложений из этого источника. Этот параметр можно изменить в настройках."</string>
+    <string name="external_sources_settings">"Настройки"</string>
 </resources>

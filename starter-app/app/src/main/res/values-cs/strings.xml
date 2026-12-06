@@ -96,6 +96,7 @@
     <string name="delete_data_text">Aplikace zůstane nainstalována. Její nastavení, účty a soubory budou smazány. Nejprve aplikaci zavřete.</string>
     <string name="delete_data_ok">Smazat data</string>
     <string name="delete_data_failed">Data aplikace %1$s nelze smazat</string>
+    <string name="permission_failed">Oprávnění %1$s nelze změnit</string>
     <string name="preparing">Příprava…</string>
     <string name="install_q">Nainstalovat %1$s?</string>
     <string name="update_q">Aktualizovat %1$s?</string>
@@ -111,4 +112,6 @@
     <string name="only_32bit">%1$s je 32bitová aplikace. APK Starter spouští pouze 64bitové aplikace.</string>
     <string name="install_other_apps">Instalace neznámých aplikací</string>
     <string name="external_source_switch_title">Povolit z tohoto zdroje</string>
+    <string name="untrusted_external_source_warning">"Z bezpečnostních důvodů momentálně není dovoleno do tabletu instalovat neznámé aplikace z tohoto zdroje. Změnit to můžete v Nastavení."</string>
+    <string name="external_sources_settings">"Nastavení"</string>
 </resources>

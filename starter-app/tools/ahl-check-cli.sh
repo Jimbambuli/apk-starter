@@ -1,13 +1,13 @@
-# Weg C probe of the command line (sourced by the runtime's broker/pkg.sh, LANG=C.UTF-8): a test game pad
+# AHL check of the command line (sourced by the runtime's tests/smoke/pkg.sh, LANG=C.UTF-8): a test game pad
 # (uinput, private /dev/input dir as the runtime's input.sh) is passed on by apk-starter to the broker; the command
-# line installs org.wegc.gamepad (one APK), the desktop entry starts it, the app sees the pad and a button; the
+# line installs io.github.jimbambuli.ahl.gamepad (one APK), the desktop entry starts it, the app sees the pad and a button; the
 # starter app (English) lists it; the command line uninstalls it.
-# env: WEGC_INPUT, WEGC_INPUT_NODES (set by the caller with the pad), WEGC_STARTER_APK. Results: $O/summary.txt
-ST=io.github.jimbambuli.apkstarter GP=org.wegc.gamepad
+# env: AHL_INPUT, AHL_INPUT_NODES (set by the caller with the pad), AHL_STARTER_APK. Results: $O/summary.txt
+ST=io.github.jimbambuli.apkstarter GP=io.github.jimbambuli.ahl.gamepad
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.$GP.desktop
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }
-B=$WEGC_HOME/broker.log
+B=$AHL_HOME/broker.log
 $CLI install $T/broker/gamepad.apk > $O/install.txt 2>&1
 $CLI list > $O/list.txt 2>&1
 cp $E $O/entry.desktop 2>/dev/null
@@ -23,7 +23,7 @@ $CLI list > $O/list-after.txt 2>&1
 sleep 3; drive $ST shot:3-starter-nach-cli-deinstallation dump > $O/drive2.txt
 chk "CLI install (one APK)" "grep -qx Success $O/install.txt && grep -q '^$GP ' $O/list.txt"
 chk "desktop entry, started by it" "grep -q 'apk-starter start $GP' $O/entry.desktop && grep -q 'TIME first_frame' $APPS/$GP.log"
-chk "game pad passed on (WEGC_INPUT -> broker EventHub -> app)" "grep -q 'PAD list id .* \"wegc test gamepad\"' $APPS/$GP.log && grep -q 'PAD key down KEYCODE_BUTTON_A' $APPS/$GP.log"
+chk "game pad passed on (AHL_INPUT -> broker EventHub -> app)" "grep -q 'PAD list id .* \"ahl test gamepad\"' $APPS/$GP.log && grep -q 'PAD key down KEYCODE_BUTTON_A' $APPS/$GP.log"
 chk "starter (English) lists the CLI-installed app" "grep -q 'VIEWS.*Install APK' $O/drive1.txt && grep -q 'VIEWS.*Gamepad' $O/drive1.txt"
 chk "CLI uninstall; entry gone; the starter's list updated (package broadcast)" "grep -qx Success $O/uninstall.txt && ! grep -q '^$GP ' $O/list-after.txt && [ ! -e $E ] && ! grep -q 'VIEWS.*Gamepad' $O/drive2.txt"
 cat $R

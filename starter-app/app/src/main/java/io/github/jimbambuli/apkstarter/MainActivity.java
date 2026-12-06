@@ -336,7 +336,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** What this app and the runtime are built from: the app's version and commit, the runtime's system properties
-     *  ro.wegc.build.* (its build: commit, Digitalis, the AOSP revision of ART) and the AOSP build id (Build.ID). */
+     *  ro.ahl.build.* (its build: commit, Digitalis, the AOSP revision of ART) and the AOSP build id (Build.ID). */
     private String versions() {
         String version;
         try {
@@ -350,11 +350,11 @@ public class MainActivity extends AppCompatActivity {
                 Build.ID + " (art " + prop("art") + ")");
     }
 
-    /** A runtime system property ro.wegc.build.NAME (android.os.SystemProperties, hidden), else «unknown». */
+    /** A runtime system property ro.ahl.build.NAME (android.os.SystemProperties, hidden), else «unknown». */
     private String prop(String name) {
         try {
             String v = (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
-                    .invoke(null, "ro.wegc.build." + name);
+                    .invoke(null, "ro.ahl.build." + name);
             if (v != null && !v.isEmpty()) return v;
         } catch (ReflectiveOperationException e) {
             // not this runtime

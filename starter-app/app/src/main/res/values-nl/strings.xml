@@ -96,6 +96,7 @@
     <string name="delete_data_text">De app blijft geïnstalleerd. De instellingen, accounts en bestanden worden gewist. Sluit eerst de app.</string>
     <string name="delete_data_ok">Gegevens wissen</string>
     <string name="delete_data_failed">Kan de gegevens van %1$s niet wissen</string>
+    <string name="permission_failed">Kan de rechten voor %1$s niet wijzigen</string>
     <string name="preparing">Voorbereiden…</string>
     <string name="install_q">%1$s installeren?</string>
     <string name="update_q">%1$s bijwerken?</string>
@@ -111,4 +112,6 @@
     <string name="only_32bit">%1$s is een 32-bits app. APK Starter voert alleen 64-bits apps uit.</string>
     <string name="install_other_apps">Onbekende apps installeren</string>
     <string name="external_source_switch_title">Toestaan van deze bron</string>
+    <string name="untrusted_external_source_warning">"Uit veiligheidsoverwegingen heeft je tablet momenteel geen toestemming om onbekende apps van deze bron te installeren. Je kunt dit wijzigen via Instellingen."</string>
+    <string name="external_sources_settings">"Instellingen"</string>
 </resources>

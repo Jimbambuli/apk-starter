@@ -1,8 +1,8 @@
-# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh with WEGC_DESKTOP_DATA=portal, LANG=de_CH.UTF-8):
+# AHL check of the starter app (sourced by the runtime's tests/smoke/pkg.sh with AHL_DESKTOP_DATA=portal, LANG=de_CH.UTF-8):
 # a desktop portal that never answers GetDesktopEntry (as one whose backend does not respond: each settings call of the
 # starter waits for the broker's D-Bus timeout). The list, the data size and the permissions do not wait for that, also
 # after the window was closed and opened again (its process stays); nor do the app's settings in the details: the broker
-# does not wait for a portal that does not answer. env: WEGC_STARTER_APK. Results: $O/summary.txt
+# does not wait for a portal that does not answer. env: AHL_STARTER_APK. Results: $O/summary.txt
 ST=io.github.jimbambuli.apkstarter SL=$APPS/io.github.jimbambuli.apkstarter.log
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }

@@ -1,11 +1,11 @@
-# Weg C probe of the starter app (sourced by the runtime's broker/pkg.sh): an APK dragged from another client (the
+# AHL check of the starter app (sourced by the runtime's tests/smoke/pkg.sh): an APK dragged from another client (the
 # runtime's testdnd, as a file manager) onto the starter's window is installed (MainActivity.onDrag, as 0.9.5; W10 15d).
-# env: WEGC_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
-ST=io.github.jimbambuli.apkstarter HP=org.wegc.hello
-DL=$WEGC_HOME/run/storage/Download; mkdir -p $DL; cp $T/broker/hello.apk $DL/
+# env: AHL_STARTER_APK. Results: $O/summary.txt, screenshots $O/shot-*.png
+ST=io.github.jimbambuli.apkstarter HP=io.github.jimbambuli.ahl.hello
+DL=$AHL_HOME/run/storage/Download; mkdir -p $DL; cp $T/broker/hello.apk $DL/
 ok=0; R=$O/summary.txt; : > $R
 chk() { if eval "$2"; then echo "ok   $1" >> $R; else echo "FAIL $1   ($2)" >> $R; ok=1; fi; }
-B=$WEGC_HOME/broker.log
+B=$AHL_HOME/broker.log
 $CLI > $O/cli-start.txt 2>&1
 waitlog $APPS/$ST.log 'TIME first_frame' 120; sleep 4
 $(readlink -f $T/own)/bin/testdnd file://$DL/hello.apk > $O/testdnd.log 2>&1 & TD=$!
