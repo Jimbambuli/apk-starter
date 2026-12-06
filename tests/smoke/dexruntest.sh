@@ -9,6 +9,7 @@ for i in \$(seq $3); do
   taskset -c \$(taskset -cp \$\$ | grep -oE '[0-9]+' | tail -1) $D now /bin/sleep 98713 <&9 2> /dev/null & P=\$!
   sleep 0.05; kill -9 \$P; sleep 0.05; exec 9>&-
   # the command ends after its supervisor (PR_SET_PDEATHSIG), not with it: wait for that, then count what stayed
+  # pgrep and kill see this bwrap's own pid namespace only (its own /proc): never a process of another run
   for w in \$(seq 100); do pgrep -f 'sleep 98713' > /dev/null || break; sleep 0.1; done
   for q in \$(pgrep -f 'sleep 98713'); do n=\$((n+1)); kill -9 \$q; done
 done; echo "left \$n"
