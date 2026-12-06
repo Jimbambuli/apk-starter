@@ -491,7 +491,38 @@ final class Services {
          *  window of its own (TYPE_TOAST with the window token given here; the window layer puts it into the app's
          *  task) and hides it after its duration; at most 5 queued per package (MAX_PACKAGE_TOASTS). */
         static final class ToastRecord {
-            String pkg; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+            String pkg; int uid; android.os.IBinder token, windowToken = new Binder(); android.app.ITransientNotification cb; int duration;
+        }
+        /** NMS.TOAST_RATE_LIMITS (MultiRateLimiter): toasts of a package not in the foreground, at most 3 in 20 s, 5 in 42 s,
+         *  6 in 68 s; a uid with MANAGE_TOAST_RATE_LIMITING can turn it off for itself (setToastRateLimitingEnabled) */
+        private static final long[][] TOAST_RATE_LIMITS = {{3, 20000}, {5, 42000}, {6, 68000}};
+        private final java.util.Map<String, java.util.ArrayDeque<Long>> toastTimes = new java.util.HashMap<>();
+        private final java.util.Set<Integer> toastRateLimitingDisabledUids = new java.util.HashSet<>();
+        public void setToastRateLimitingEnabled(boolean enable) {
+            if (Am.checkComponentPermission(android.Manifest.permission.MANAGE_TOAST_RATE_LIMITING, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true)
+                    != PackageManager.PERMISSION_GRANTED) throw new SecurityException("App doesn't have the permission to enable/disable toast rate limiting");
+            int uid = Binder.getCallingUid();
+            synchronized (toasts) {
+                if (!enable) { toastRateLimitingDisabledUids.add(uid); return; }
+                toastRateLimitingDisabledUids.remove(uid);
+                for (Pm.Pkg k : Broker.pm.byName.values()) if (k.uid == uid) toastTimes.remove(k.name);   // mToastRateLimiter.clear
+            }
+        }
+        /** caller holds toasts: within the package's quota (MultiRateLimiter.isWithinQuota) */
+        private boolean withinToastQuota(String pkg, long now) {
+            java.util.ArrayDeque<Long> t = toastTimes.get(pkg);
+            if (t == null) return true;
+            for (long[] l : TOAST_RATE_LIMITS) {
+                long n = 0;
+                for (long x : t) if (now - x < l[1]) n++;
+                if (n >= l[0]) return false;
+            }
+            return true;
+        }
+        /** ActivityTaskManagerInternal.hasResumedActivity (isPackageInForegroundForToast): a shown activity of the uid */
+        private static boolean foreground(int uid) {
+            for (Am.Start x : Am.TOKENS.values()) if (x.uid == uid && Tasks.live(x) && !x.hidden && !x.stopped && !x.released) return true;
+            return false;
         }
         final java.util.List<ToastRecord> toasts = new java.util.ArrayList<>();
         public boolean enqueueToast(String pkg, android.os.IBinder token, android.app.ITransientNotification cb, int duration, boolean isUiContext, int displayId) {
@@ -501,14 +532,27 @@ final class Services {
             synchronized (toasts) {
                 for (ToastRecord r : toasts) if (r.token == token) { r.duration = duration; return true; }   // update in place
                 if (toasts.stream().filter(r -> r.pkg.equals(pkg)).count() >= 5) { D.log("broker: toast from " + pkg + " dropped (5 queued)"); return false; }
-                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.token = token; r.cb = cb; r.duration = duration;
+                ToastRecord r = new ToastRecord(); r.pkg = pkg; r.uid = Binder.getCallingUid(); r.token = token; r.cb = cb; r.duration = duration;
                 toasts.add(r);
                 if (toasts.size() == 1) showToast(r);
             }
             return true;
         }
-        /** caller holds toasts */
+        /** caller holds toasts; showNextToastLocked: one above its package's quota is discarded (tryShowToast) */
         void showToast(ToastRecord r) {
+            boolean limited = !toastRateLimitingDisabledUids.contains(r.uid), fg = foreground(r.uid);
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (limited && !fg && !withinToastQuota(r.pkg, now)) {
+                D.log("broker: package " + r.pkg + " is above allowed toast quota, the toast was blocked and discarded");
+                toasts.remove(r);
+                if (!toasts.isEmpty()) showToast(toasts.get(0));
+                return;
+            }
+            if (limited && !fg) {   // noteEvent; what is older than the longest window no longer counts
+                java.util.ArrayDeque<Long> t = toastTimes.computeIfAbsent(r.pkg, x -> new java.util.ArrayDeque<>());
+                t.removeIf(x -> now - x >= TOAST_RATE_LIMITS[TOAST_RATE_LIMITS.length - 1][1]);
+                t.add(now);
+            }
             try { r.cb.show(r.windowToken); D.log("broker: toast of " + r.pkg + " shown for " + toastMs(r.duration) + " ms"); }
             catch (RemoteException e) { toasts.remove(r); if (!toasts.isEmpty()) showToast(toasts.get(0)); return; }
             DesktopNotifications.HANDLER.postDelayed(() -> cancel(r), toastMs(r.duration));
