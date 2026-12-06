@@ -278,7 +278,7 @@ am "" tcpstn,telwatch; has 10 'done telwatch' $L
 am "" telcall; has 10 'Call Start' $F; has 10 'incall added 1 tel:' $L
 c far answer; has 10 'incall state 4 tel:' $L; am "" tcdtmf,tcstate; has 10 'Call SendDtmf' $F; has 10 'tc state' $L
 c ring +41790000077; has 10 'Voice HoldAndAccept' $F; has 10 'incall state 3 tel:' $L
-am "" tcmerge; has 10 'Call JoinMultiparty' $F; has 10 'incall added 4 .*conference true children 2' $L
+am "" tcmerge; has 10 'Call JoinMultiparty' $F; has 10 'incall (added|state) 4 null .*conference true children 2' $L
 c far hangup; has 10 'incall removed 7 tel:.*41790000077' $L; sleep 1; c calls; mark $L; am "" tcstate; more 8 'tc state' $L
 ${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer com.example.none > /dev/null 2>&1; sleep 3   # the in-call service is unbound 2 s after the last call
 c ring +41790000088; has 10 'telecom: call .* RINGING' $BL; sleep 1; c far hangup; has 10 'call log type 3' $BL; sleep 1
@@ -289,7 +289,7 @@ IN
   chk $L 'incall added 1 tel:.*41791234567 self false' "... dialing, a managed call in the default dialer's InCallService"; chk $L 'incall state 4 tel:.*41791234567 self false .* hold true' "... active when the other end answers, can hold"
   chk $F 'Call SendDtmf .* 5' "DTMF"; chk $L 'tc state = true 2 1' "call state off hook (Telecom, TelephonyManager)"
   chk $L 'incall added 2 tel:.*41790000077' "waiting call rings"; chk $F 'Voice HoldAndAccept' "... answered: the active call is held (HoldAndAccept)"; chk $L 'incall state 3 tel:.*41791234567' "... held"
-  chk $F 'Call JoinMultiparty' "merge: multiparty"; chk $L 'incall added 4 .*conference true children 2' "... a conference with both calls"
+  chk $F 'Call JoinMultiparty' "merge: multiparty"; chk $L 'incall (added|state) 4 null .*conference true children 2' "... a conference with both calls, active"
   chk $L 'incall removed 7 tel:.*41790000077' "the other end hangs up: removed"; chk $F 'calls *$' "... deleted from ModemManager"; chk $L 'tc state = false 0 0' "... idle again"
   chk $L 'cb call 2' "call state callback: off hook"; chk $L 'cb call 1' "... ringing"; chk $L 'cb call 0' "... idle"
   chk $BL 'call log type 2' "outgoing call logged"; chk $BL 'call log type 3' "missed call logged"
