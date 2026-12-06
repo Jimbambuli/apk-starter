@@ -396,8 +396,14 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
                     public void showPowerMenu() { desktop("org.kde.LogoutPrompt", "/LogoutPrompt", "org.kde.LogoutPrompt", "promptAll",
                             "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager", "Shutdown"); }
                     public void lock() { desktop("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "Lock"); }
-                }));
+                }), this::systemActionsChanged);
         return actions;
+    }
+    /** notifySystemActionsChangedLocked: the bound services hear of it */
+    private void systemActionsChanged() {
+        List<A11yConnection.App> l;
+        synchronized (this) { l = new ArrayList<>(bound.values()); }
+        for (A11yConnection.App a : l) { try { a.client.onSystemActionsChanged(); } catch (RemoteException e) { } }
     }
     /** The first of the desktop's services (session bus: name, path, interface, method; four each) that answers. */
     private static void desktop(String... calls) {
