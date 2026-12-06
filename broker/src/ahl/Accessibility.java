@@ -178,17 +178,38 @@ final class Accessibility extends android.view.accessibility.IAccessibilityManag
         Map<android.content.ComponentName, AccessibilityServiceInfo> want = new LinkedHashMap<>();
         for (AccessibilityServiceInfo i : installed()) if (on.contains(i.getComponentName())) want.put(i.getComponentName(), i);
         List<android.content.ServiceConnection> unbind = new ArrayList<>();
+        List<A11yConnection.App> gone = new ArrayList<>();
         synchronized (this) {
             for (android.content.ComponentName c : new ArrayList<>(binding.keySet())) if (!want.containsKey(c)) {
                 unbind.add(binding.remove(c));
-                bound.remove(c);
+                A11yConnection.App a = bound.remove(c);
+                if (a != null) gone.add(a);
                 if (c.equals(softKeyboardRequester)) handler().post(() -> setSoftKeyboardShowMode(android.accessibilityservice.AccessibilityService.SHOW_MODE_AUTO, null));
             }
         }
         for (android.content.ServiceConnection s : unbind) Broker.context.unbindService(s);
+        for (A11yConnection.App a : gone) removeShortcutTargets(a);
         for (AccessibilityServiceInfo i : want.values()) synchronized (this) { if (!binding.containsKey(i.getComponentName())) bind(i); }
         updateEnabledSetting();
         changed(!unbind.isEmpty());
+    }
+    /**
+     * removeShortcutTargetForUnboundServiceLocked: an unbound service that requests the accessibility button (targetSdk
+     * above Q) is no target of the shortcuts any more.
+     */
+    private static void removeShortcutTargets(A11yConnection.App a) {
+        AccessibilityServiceInfo i = a.getServiceInfo();
+        if ((i.flags & AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON) == 0
+                || i.getResolveInfo().serviceInfo.applicationInfo.targetSdkVersion <= android.os.Build.VERSION_CODES.Q) return;
+        long t = Binder.clearCallingIdentity();
+        try {
+            for (int type : new int[] { com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.HARDWARE,
+                    com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.SOFTWARE,
+                    com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.QUICK_SETTINGS,
+                    com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.GESTURE,
+                    com.android.internal.accessibility.common.ShortcutConstants.UserShortcutType.KEY_GESTURE })
+                com.android.internal.accessibility.util.ShortcutUtils.optOutValueFromSettings(Broker.context, type, a.component.flattenToString());
+        } finally { Binder.restoreCallingIdentity(t); }
     }
     /** bindLocked; onServiceConnected: the client, its init (initializeService) with the connection id and overlay token. */
     private void bind(AccessibilityServiceInfo info) {
