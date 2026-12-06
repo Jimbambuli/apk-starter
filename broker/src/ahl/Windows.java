@@ -28,7 +28,8 @@ import java.util.Map;
  */
 final class Windows extends Binder {
     static final int ADD = FIRST_CALL_TRANSACTION, REMOVE = FIRST_CALL_TRANSACTION + 1, SIZE = FIRST_CALL_TRANSACTION + 2, DROP = FIRST_CALL_TRANSACTION + 3,
-            SYNC_REGISTER = FIRST_CALL_TRANSACTION + 4, SYNC_LOOKUP = FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = FIRST_CALL_TRANSACTION + 6;   // BrokerWindows
+            SYNC_REGISTER = FIRST_CALL_TRANSACTION + 4, SYNC_LOOKUP = FIRST_CALL_TRANSACTION + 5, SYNC_UNREGISTER = FIRST_CALL_TRANSACTION + 6,
+            SCREENSHOT = FIRST_CALL_TRANSACTION + 7;   // BrokerWindows
     /** IWindowManager's SurfaceSyncGroups across processes by their token: the group (ahl.SyncGroups of the process that set it
      *  up, as WindowManagerService's SurfaceSyncGroupController) that the other processes join; its owner's uid */
     static final class SyncGroup { final IBinder group; final int uid; SyncGroup(IBinder g, int u) { group = g; uid = u; } }
@@ -38,8 +39,38 @@ final class Windows extends Binder {
     static final class W { IBinder client, ops, token; String title; int uid, pid, type, flags; boolean visible, focusable = true; final android.graphics.Rect frame = new android.graphics.Rect(); }
     static final Map<IBinder, W> ALL = new LinkedHashMap<>();
 
+    /**
+     * WindowManagerService.notifyScreenshotListeners (SystemUI's screenshot): only for STATUS_BAR_SERVICE; each visible
+     * activity on the display that registered a screen capture callback (Am: registerScreenCaptureObserver) hears of it,
+     * one per component; the components are the answer.
+     */
+    static java.util.List<android.content.ComponentName> screenshotListeners(int displayId) {
+        if (Am.checkComponentPermission(android.Manifest.permission.STATUS_BAR_SERVICE, Binder.getCallingPid(), Binder.getCallingUid(), -1, -1, true)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) throw new SecurityException("Requires STATUS_BAR_SERVICE permission");
+        java.util.List<android.content.ComponentName> l = new java.util.ArrayList<>();
+        if (displayId != android.view.Display.DEFAULT_DISPLAY) return l;
+        for (Am.Start s : Am.TOKENS.values()) {
+            if (s.stopped || s.finishing || s.ai == null) continue;
+            android.content.ComponentName c = new android.content.ComponentName(s.ai.packageName, s.ai.name);
+            java.util.List<IBinder> o;
+            synchronized (s.captureObservers) { o = new java.util.ArrayList<>(s.captureObservers); }
+            if (o.isEmpty() || l.contains(c)) continue;
+            for (IBinder b : o) {   // ActivityRecord.reportScreenCaptured
+                try { android.app.IScreenCaptureObserver.Stub.asInterface(b).onScreenCaptured(); } catch (android.os.RemoteException e) { /* gone */ }
+            }
+            l.add(c);
+        }
+        return l;
+    }
+
     @Override protected boolean onTransact(int code, Parcel d, Parcel r, int f) throws android.os.RemoteException {
         if (code == DROP) { drop(Binder.getCallingUid(), r); return true; }
+        if (code == SCREENSHOT) {   // IWindowManager.notifyScreenshotListeners of a window layer: display id -> exception, components
+            java.util.List<android.content.ComponentName> l;
+            try { l = screenshotListeners(d.readInt()); } catch (SecurityException e) { r.writeException(e); return true; }
+            r.writeNoException(); r.writeTypedList(l);
+            return true;
+        }
         if (code == SYNC_REGISTER || code == SYNC_LOOKUP || code == SYNC_UNREGISTER) {   // SurfaceSyncGroups across processes
             IBinder token = d.readStrongBinder();
             if (token == null) return true;

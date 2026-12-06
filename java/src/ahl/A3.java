@@ -93,6 +93,7 @@ public final class A3 {
                         BrokerInput.register((android.hardware.input.IInputDevicesChangedListener) args[0], () -> new android.view.InputDevice[] {kbd, mouse, Win.keyboard});
                         return null;
                     }
+                    if (name.equals("window") && m.getName().equals("notifyScreenshotListeners")) return BrokerWindows.notifyScreenshotListeners((Integer) args[0]);
                     if (name.equals("input") && m.getName().equals("getKeyCodeForKeyLocation")) return Win.keyCodeForKeyLocation((Integer) args[0], (Integer) args[1]);
                     if (name.equals("input") && m.getName().equals("setPointerIcon")) { Cursor.set((android.view.PointerIcon) args[0]); return true; }
                     if (name.equals("input") && m.getName().equals("requestPointerCapture")) {    // mode: UNCAPTURED, ABSOLUTE (touchpads), RELATIVE; a mouse is relative in both (CursorInputMapper)
