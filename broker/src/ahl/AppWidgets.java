@@ -157,9 +157,11 @@ final class AppWidgets {
         }
     }
 
-    /** UriGrantsManagerService.checkUriPermission (Am.Caller.access): the provider's own rules or a grant */
+    /** UriGrantsManagerService.checkUriPermission (Am.Caller.access): the provider's own rules or a grant, for the caller's user only */
     static final class Uris implements com.android.server.uri.UriGrantsManagerInternal {
         @Override public boolean checkUriPermission(com.android.server.uri.GrantUri u, int uid, int mode, boolean fullAccessForContentUri) {
+            // checkHoldingPermissionsInternal: content of another user only across users (one desktop user: never)
+            if (u.sourceUserId != android.os.UserHandle.getUserId(uid)) return false;
             return Am.Caller.access(u.uri, uid, mode);
         }
     }
