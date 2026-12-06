@@ -46,7 +46,8 @@ running() { ! flock -n $W/broker.lock true; }
 # (CarrierConfig), the shell's package (android.uid.shell), MediaStore
 # (MediaProvider), DownloadManager (DownloadProvider), contacts and call log (ContactsProvider), the blocked numbers
 # (BlockedNumberProvider, android.uid.shared as ContactsProvider: "=PACKAGE" takes its uid), calendar (CalendarProvider),
-# the contacts and calendar apps (Contacts, Calendar), Credential Manager's selector (CredentialManager), the companion device dialogs (CompanionDeviceManager), the WebView provider; privileged, fixed uids
+# the contacts and calendar apps (Contacts, Calendar), Credential Manager's selector (CredentialManager), the companion device dialogs (CompanionDeviceManager), the camera extensions' proxy
+# (CameraExtensionsProxy), the system's ringtone player (AhlRingtonePlayer), the WebView provider; privileged, fixed uids
 seed() {
   local conf=$W/reg/packages.conf line pkg apk uid list l=() stamp old=
   touch $conf
@@ -68,6 +69,8 @@ seed() {
       "com.android.calendar $T/system/app/Calendar.apk 10071"
       "com.android.credentialmanager $T/system/priv-app/CredentialManager.apk 10072"
       "com.android.companiondevicemanager $T/system/app/CompanionDeviceManager.apk 10073"
+      "com.android.cameraextensions $T/system/app/CameraExtensionsProxy.apk 10074"
+      "io.github.jimbambuli.ahl.ringtoneplayer $T/system/priv-app/AhlRingtonePlayer.apk 10075"
       "io.github.jimbambuli.apkstarter.desktop $T/broker/desktop.apk 10064"
       "com.android.webview $T/webview/webview.apk 10050")
   for line in "${list[@]}"; do read -r pkg apk uid <<< "$line"; l+=("$apk" $W/reg/$pkg/base.apk); done

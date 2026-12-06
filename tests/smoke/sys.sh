@@ -20,7 +20,10 @@ export AHL_RUN=$O/run AHL_REG=$O/reg LANG=C.UTF-8
 B=$AHL_B P=io.github.jimbambuli.ahl.systest
 mkdir -p $AHL_RUN $AHL_REG/$P $AHL_REG/io.github.jimbambuli.ahl.work $O/xdg $O/cfg/wireplumber/wireplumber.conf.d $O/home; chmod 700 $O/xdg
 cp $B/systest.apk $AHL_REG/$P/base.apk; cp $B/work.apk $AHL_REG/io.github.jimbambuli.ahl.work/base.apk
-printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "io.github.jimbambuli.ahl.work 10131 android.permission.POST_NOTIFICATIONS=granted" > $AHL_REG/packages.conf
+# the system's ringtone player of the system image, as apk-starter seeds it
+mkdir -p $AHL_REG/io.github.jimbambuli.ahl.ringtoneplayer; cp $AHL_S/priv-app/AhlRingtonePlayer.apk $AHL_REG/io.github.jimbambuli.ahl.ringtoneplayer/base.apk
+printf '%s\n' "$P 10130 android.permission.RECORD_AUDIO=${SYS_RECORD:-granted}" "io.github.jimbambuli.ahl.work 10131 android.permission.POST_NOTIFICATIONS=granted" \
+  "io.github.jimbambuli.ahl.ringtoneplayer 10075 priv" > $AHL_REG/packages.conf
 # the app records without an activity: as "cmd appops set --uid ... RECORD_AUDIO allow" (its default is only while in use)
 mkdir -p ${AHL_RUN%/*}/broker/system; echo "uid 10130 android:record_audio 0" > ${AHL_RUN%/*}/broker/system/appops-modes.txt
 # before the test bus: the services it activates (xdg-desktop-portal, the document portal) get its environment, not

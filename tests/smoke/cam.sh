@@ -24,6 +24,9 @@ run() {   # run NAME PERMISSION CAPS [MODE] [RECORD_AUDIO]: one broker + app run
   mkdir -p $D $RUN/xdg $RUN/home/.config/wireplumber/wireplumber.conf.d $RUN/b $RUN/reg/$PKG $D/hooks; chmod 700 $RUN/xdg
   cp $AHL_B/camtest.apk $RUN/reg/$PKG/base.apk
   echo "$PKG 10140 android.permission.CAMERA=$2 android.permission.RECORD_AUDIO=${5:-granted}" > $RUN/reg/packages.conf
+  # the camera extensions' proxy of the system image, as apk-starter seeds it
+  mkdir -p $RUN/reg/com.android.cameraextensions; cp $AHL_S/app/CameraExtensionsProxy.apk $RUN/reg/com.android.cameraextensions/base.apk
+  echo "com.android.cameraextensions 10074 priv" >> $RUN/reg/packages.conf
   [ -n "$4" ] && mkdir -p $RUN/storage/Android/data/$PKG/files && echo "$4" > $RUN/storage/Android/data/$PKG/files/mode
   # the idle time of background uids (ActivityManagerConstants) short
   mkdir -p $RUN/broker/system/users/0; echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"><properties><entry key="activity_manager_constants">background_settle_time='${SETTLE:-2000}'</entry></properties>' > $RUN/broker/system/users/0/settings_global.xml
