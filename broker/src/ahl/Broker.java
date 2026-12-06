@@ -568,6 +568,8 @@ final class Broker {
         LAZY.put("shortcut", Services.Shortcuts::new);
         SERVICES.put("notification", new Services.Notifications());
         SERVICES.put("alarm", new Scheduling.Alarms());
+        for (String a : TimeEvents.ACTIONS) EVENTS.put(a, new Event("alarm", null, a.equals(android.content.Intent.ACTION_TIME_TICK) ? 0   // registered only
+                : a.equals(android.content.Intent.ACTION_DATE_CHANGED) ? android.os.Build.VERSION_CODES.N_MR1 : Integer.MAX_VALUE));   // implicit; the others include the background
         SERVICES.put("jobscheduler", new Jobs());
         LAZY.put("appwidget", Scheduling.Widgets::new);
         LAZY.put("search", Services.Search::new);
@@ -577,13 +579,17 @@ final class Broker {
         SERVICES.put("window", new Windows());            // the shell's window list (apps have their own "window")
         LAZY.put("webviewupdate", Services.WebViewUpdate::new);
         LAZY.put("power", Services.Power::new);
+        for (String a : Screen.ACTIONS) EVENTS.put(a, new Event("power", null, a.equals(android.content.Intent.ACTION_USER_PRESENT) ? android.os.Build.VERSION_CODES.N_MR1 : 0));
         LAZY.put("deviceidle", Services.DeviceIdle::new);
         LAZY.put("netpolicy", Services.NetPolicy::new);   // listeners only (DownloadProvider)
         LAZY.put("domain_verification", Services.DomainVerification::new);
         LAZY.put("thermalservice", Services.Thermal::new);
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
+        for (String a : Battery.ACTIONS) EVENTS.put(a, new Event("batteryproperties", null, a.equals(android.content.Intent.ACTION_BATTERY_CHANGED) ? 0 : android.os.Build.VERSION_CODES.N_MR1));   // manifest receivers: before O only (implicit broadcasts)
         LAZY.put("batterystats", Services.BatteryStats::new);
+        LAZY.put("devicestoragemonitor", StorageMonitor::new);
+        for (String a : StorageMonitor.ACTIONS) EVENTS.put(a, new Event("devicestoragemonitor", null, Integer.MAX_VALUE));
         LAZY.put("device_identifiers", Services.DeviceIdentifiers::new);   // Build.getSerial
         LAZY.put("connectivity", Connectivity::new);
         SERVICES.put("netstats", new OnCall("netstats", "android.net.INetworkStatsService", NetStats::new));
@@ -655,6 +661,7 @@ final class Broker {
         boolean boot = Schedule.restore();
         Dexopt.start();
         BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
+        Am.localesChanged(Am.config().getLocales());   // the desktop's language changed since the last run
         serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
         Files.deleteIfExists(Paths.get(SHELL));
         Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));

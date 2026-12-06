@@ -32,7 +32,9 @@ final class Scheduling {
      * doze and wake-ups are not modelled (an alarm due while the desktop was suspended fires when it resumes, Clock); exact alarms need USE_EXACT_ALARM or a
      * requested SCHEDULE_EXACT_ALARM (its app op is taken as allowed).
      */
-    static final class Alarms extends android.app.IAlarmManager.Stub {
+    static final class Alarms extends android.app.IAlarmManager.Stub implements Broker.Receives {
+        /** A receiver of the clock broadcasts (TimeEvents). */
+        public void receiver(String action, int uid) { TimeEvents.start(action); }
         static final class Alarm {
             String pkg; int type; long when, interval; PendingIntent op; android.app.IAlarmListener listener;
             AlarmManager.AlarmClockInfo clock; Clock.Timer f; int count, pid;   // pid: the listener's process
