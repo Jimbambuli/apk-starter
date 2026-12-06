@@ -1,12 +1,12 @@
 # service-inventory.py AOSP TREE JDK OUT: which AIDL methods the public API of the framework calls (statically: the bytecode of
 # the public methods and of the hidden code they reach), against what this runtime answers: the broker's and the app side's
-# Stub subclasses (TREE/broker/broker.dex, TREE/java/wegc.dex), AOSP services it hosts unchanged, the app-local stand-ins
-# (java/src/probe/A3.java). Only the difference is what apps can meet. Nothing is called. Writes OUT (data/service-inventory.txt).
+# Stub subclasses (TREE/broker/broker.dex, TREE/java/ahl.dex), AOSP services it hosts unchanged, the app-local stand-ins
+# (java/src/ahl/A3.java). Only the difference is what apps can meet. Nothing is called. Writes OUT (data/service-inventory.txt).
 import collections, glob, os, re, subprocess, sys, zipfile
 
 X, T, JDK, OUT = sys.argv[1:5]
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# AOSP code the broker hosts unchanged (probe.Midi, probe.Nsd, WegcLocation): every method answered
+# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation): every method answered
 HOSTED = {'android.media.midi.IMidiManager': 'midi', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location'}
@@ -14,8 +14,8 @@ HOSTED = {'android.media.midi.IMidiManager': 'midi', 'android.net.connectivity.a
 LOCAL = {'window': 'android.view.IWindowManager', 'display': 'android.hardware.display.IDisplayManager',
          'input': 'android.hardware.input.IInputManager', 'input_method': 'com.android.internal.view.IInputMethodManager',
          'clipboard': 'android.content.IClipboard', 'session': 'android.view.IWindowSession'}
-LOCAL_SRC = ['java/src/probe/A3.java', 'java/src/probe/WindowLayer.java', 'java/src/probe/Apps.java', 'java/src/probe/WlClipboard.java', 'java/src/probe/VirtualDisplays.java',
-             'java/src/probe/BrokerInput.java']
+LOCAL_SRC = ['java/src/ahl/A3.java', 'java/src/ahl/WindowLayer.java', 'java/src/ahl/Apps.java', 'java/src/ahl/WlClipboard.java', 'java/src/ahl/VirtualDisplays.java',
+             'java/src/ahl/BrokerInput.java']
 
 
 def class_jars():
@@ -86,7 +86,7 @@ def implemented():
     """interface -> method names answered by our dex classes (Stub subclasses, also through our own superclasses)"""
     dd = (glob.glob(X + '/out/host/linux-x86/bin/dexdump') + glob.glob(X + '/prebuilts/sdk/tools/linux/bin/dexdump'))[0]
     sup, meths = {}, collections.defaultdict(set)
-    for dex in (T + '/broker/broker.dex', T + '/java/wegc.dex'):
+    for dex in (T + '/broker/broker.dex', T + '/java/ahl.dex'):
         cur = None; virt = False
         for l in subprocess.run([dd, dex], capture_output=True, text=True, errors='replace').stdout.splitlines():
             m = re.match(r"\s*Class descriptor\s*: 'L(.*);'", l)
@@ -156,7 +156,7 @@ def main():
     with open(OUT, 'w') as o:
         o.write('# AIDL methods the public API calls (static) and which this runtime does not answer. Made by\n'
                 '# python3 -I tools/service-inventory.py AOSP_TREE ASSEMBLED_TREE JDK data/service-inventory.txt; missing services: data/service-exceptions.txt\n'
-                '# Per interface: KIND (broker: probe Stub subclass; app: app-local stand-in A3; aosp: AOSP service hosted unchanged;\n'
+                '# Per interface: KIND (broker: Stub subclass in package ahl; app: app-local stand-in A3; aosp: AOSP service hosted unchanged;\n'
                 '# fw: framework code in the app process answers it (services an app hosts, e.g. ConnectionService); none: no service), methods called by public API, missing; per missing method up to three public callers.\n')
         for n, itf, kind, total, miss, ms in rows:
             o.write('%s %s called %d missing %d\n' % (itf, kind, total, n))

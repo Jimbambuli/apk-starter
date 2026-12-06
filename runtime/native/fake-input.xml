@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Subset of org_kde_kwin_fake_input (plasma-wayland-protocols fake-input.xml), request order as upstream.
-     Only for driving the headless test compositor of probe a3. -->
+     Only for driving the headless test compositor of the tests. -->
 <protocol name="fake_input">
   <interface name="org_kde_kwin_fake_input" version="4">
     <request name="authenticate"><arg name="application" type="string"/><arg name="reason" type="string"/></request>

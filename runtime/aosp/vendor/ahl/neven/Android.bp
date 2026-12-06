@@ -1,0 +1,40 @@
+// FaceDetector: AOSP's libFFTEm from its unchanged sources ("neven" is a link to external/neven), for the host; the
+// bitmaps' functions (libjnigraphics) are those of the host libandroid_runtime. Its sources and flags as AOSP's module;
+// its models (RFFstd_501.bmd) are in system/usr/share/bmd (components/aosp.sh), as on Android.
+cc_library_host_shared {
+    name: "libahl_FFTEm",
+    stem: "libFFTEm",
+    srcs: [
+        "neven/FaceDetector_jni.cpp",
+        "neven/Embedded/common/src/b_*/*.c",
+        "neven/FaceRecEm/common/src/b_FDSDK/*.c",
+    ],
+    exclude_srcs: [ // not in AOSP's module
+        "neven/Embedded/common/src/b_BasicEm/MathSSE2.c",
+        "neven/Embedded/common/src/b_ImageEm/HistoEq16.c",
+        "neven/Embedded/common/src/b_ImageEm/ToneDownBGSupp.c",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wno-enum-conversion",
+        "-Depl_LINUX",
+        "-Wno-unused-parameter",
+    ],
+    local_include_dirs: [
+        "neven/FaceRecEm/common/src/b_FDSDK",
+        "neven/FaceRecEm/common/src",
+        "neven/Embedded/common/conf",
+        "neven/Embedded/common/src",
+    ],
+    include_dirs: ["frameworks/native/include"], // android/bitmap.h
+    header_libs: ["jni_headers"],
+    shared_libs: [
+        "libandroid_runtime",
+        "libcutils",
+        "liblog",
+        "libnativehelper",
+        "libutils",
+    ],
+    compile_multilib: "64",
+}

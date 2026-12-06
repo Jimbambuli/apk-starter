@@ -25,7 +25,7 @@ const char *bionic_dlerror(void);
 int bionic_dlclose(void *handle);
 void dl_parse_library_path(const char *path, char *delim);
 /* bionic_translation reports loaded libraries to gdb through this pointer; the main program fills it (ATL does so in its
- * main). Under the AOSP host dalvikvm nobody does, so the shim sets it (probe a3). */
+ * main). Under the AOSP host dalvikvm nobody does, so the shim sets it. */
 extern struct r_debug *_r_debug_ptr;
 
 /* NativeBridgeCallbacks version 8 (art/libnativebridge/include/nativebridge/native_bridge.h): version, 21 functions */

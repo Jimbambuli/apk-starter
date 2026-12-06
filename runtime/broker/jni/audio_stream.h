@@ -14,7 +14,7 @@
 #include <unistd.h>
 #include <pulse/pulseaudio.h>
 
-#define LOG(...) do { fprintf(stderr, "wegc-audio: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define LOG(...) do { fprintf(stderr, "ahl-audio: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 /* ---- one PulseAudio context per process ---- */
 static pa_threaded_mainloop *ml;
@@ -27,7 +27,7 @@ static int pulse(void) {
     if (!ctx) {
         ml = pa_threaded_mainloop_new();
         pa_proplist *p = pa_proplist_new();
-        pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, getenv("WEGC_APP_NAME") ? getenv("WEGC_APP_NAME") : "Android app");
+        pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, getenv("AHL_APP_NAME") ? getenv("AHL_APP_NAME") : "Android app");
         ctx = pa_context_new_with_proplist(pa_threaded_mainloop_get_api(ml), NULL, p);
         pa_proplist_free(p);
         pa_context_set_state_callback(ctx, ctx_state, NULL);
@@ -60,14 +60,14 @@ typedef struct {
     int session, enc;            /* audio session (0: none), Android encoding: the effects of the stream */
     uint8_t *fx; size_t fx_len;  /* playback: what is written, after the effects */
 } Stream;
-/* the effects of the process (audio_sys.h), from libwegc_audiosys, which every app process has loaded */
+/* the effects of the process (audio_sys.h), from libahl_audiosys, which every app process has loaded */
 static int (*fx_active)(int, int);
 static void (*fx_process)(int, int, void *, uint32_t, int, int, int);
 static void fx_resolve(void) {
-    void *h = dlopen("libwegc_audiosys.so", RTLD_NOW | RTLD_NOLOAD);
+    void *h = dlopen("libahl_audiosys.so", RTLD_NOW | RTLD_NOLOAD);
     if (!h) return;
-    fx_active = (int (*)(int, int))dlsym(h, "wegc_audiosys_effects_active");
-    fx_process = (void (*)(int, int, void *, uint32_t, int, int, int))dlsym(h, "wegc_audiosys_effects_process");
+    fx_active = (int (*)(int, int))dlsym(h, "ahl_audiosys_effects_active");
+    fx_process = (void (*)(int, int, void *, uint32_t, int, int, int))dlsym(h, "ahl_audiosys_effects_process");
 }
 /* playback: the effects run on a copy of what the app wrote; the copy is what is played */
 static const uint8_t *st_effects(Stream *st, const uint8_t *p, size_t len) {

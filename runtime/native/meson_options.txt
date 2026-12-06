@@ -1,4 +1,4 @@
 option('jdk_include', type: 'string', description: 'JDK include directory (jni.h)')
 option('biolib', type: 'array', value: [], description: 'directories with libdl_bio.so (bionic_translation) for the native bridge shim')
-option('aosp', type: 'string', value: '', description: 'AOSP tree (headers of ANativeWindow) for the Vulkan layer VK_LAYER_WEGC_android_surface')
+option('aosp', type: 'string', value: '', description: 'AOSP tree (headers of ANativeWindow) for the Vulkan layer VK_LAYER_AHL_android_surface')
 option('android_runtime', type: 'array', value: [], description: 'directory with the host libandroid_runtime.so (libwvndk links it: ANativeWindow_* of libandroid)')

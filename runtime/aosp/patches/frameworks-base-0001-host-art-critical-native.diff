@@ -6,7 +6,7 @@ index 25d62ece0..d84325c60 100644
          },
          host: {
              cflags: [
-+                "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: host libandroid_runtime runs under ART (@CriticalNative without JNIEnv/jclass)
++                "-DANDROID_HOST_ART_CRITICAL_NATIVE", // AHL: host libandroid_runtime runs under ART (@CriticalNative without JNIEnv/jclass)
                  "-Wno-unused-const-variable",
                  "-Wno-unused-function",
              ],
@@ -31,7 +31,7 @@ index 0780ec281..3fc969c63 100644
          },
          host: {
              cflags: [
-+                "-DANDROID_HOST_ART_CRITICAL_NATIVE", // Weg C: see core/jni/Android.bp
++                "-DANDROID_HOST_ART_CRITICAL_NATIVE", // AHL: see core/jni/Android.bp
                  "-Wno-unused-const-variable",
                  "-Wno-unused-function",
              ],

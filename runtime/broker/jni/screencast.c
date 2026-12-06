@@ -1,6 +1,6 @@
 /*
- * The screen cast of an app process (in libwegc_camera.so): a MediaProjection's virtual display shows the desktop's
- * ScreenCast stream (probe.ScreenCast). The PipeWire connection is the one the portal opened for that stream
+ * The screen cast of an app process (in libahl_camera.so): a MediaProjection's virtual display shows the desktop's
+ * ScreenCast stream (ahl.ScreenCast). The PipeWire connection is the one the portal opened for that stream
  * (OpenPipeWireRemote, through the broker); frames go into the display's Surface as ContentRecorder places the recorded
  * content: scaled to fit, centered, black around. Buffers this process can map (memfd); RGBA, RGBX, BGRA and
  * IMPLEMENTATION_DEFINED consumers (ImageReader, encoder input, SurfaceTexture).
@@ -100,19 +100,19 @@ static const struct pw_stream_events cast_events = { PW_VERSION_STREAM_EVENTS, .
 static jlong csOpen(JNIEnv *e, jclass k, jint fd, jint node) {
     if (!cast_unlock) {
         void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
-        cast_lock = rt ? dlsym(rt, "wegc_buffer_lock") : NULL; cast_unlock = rt && cast_lock ? dlsym(rt, "wegc_buffer_unlock") : NULL;
+        cast_lock = rt ? dlsym(rt, "ahl_buffer_lock") : NULL; cast_unlock = rt && cast_lock ? dlsym(rt, "ahl_buffer_unlock") : NULL;
     }
     pw_init(NULL, NULL);
     struct cast *c = calloc(1, sizeof *c);
     pthread_mutex_init(&c->m, NULL);
     c->pix = AV_PIX_FMT_NONE;
-    c->loop = pw_thread_loop_new("wegc-cast", NULL);
+    c->loop = pw_thread_loop_new("ahl-cast", NULL);
     c->ctx = pw_context_new(pw_thread_loop_get_loop(c->loop), NULL, 0);
     pw_thread_loop_lock(c->loop);
     pw_thread_loop_start(c->loop);
     c->core = pw_context_connect_fd(c->ctx, fd, NULL, 0);
     if (c->core) {
-        c->stream = pw_stream_new(c->core, "wegc-screencast", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL));
+        c->stream = pw_stream_new(c->core, "ahl-screencast", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL));
         pw_stream_add_listener(c->stream, &c->sl, &cast_events, c);
         uint8_t buf[1024];
         struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
@@ -158,9 +158,9 @@ static void csClose(JNIEnv *e, jclass k, jlong h) {
 static const JNINativeMethod cast_methods[] = {
     {"nOpen", "(II)J", (void *)csOpen}, {"nTarget", "(JLandroid/view/Surface;II)V", (void *)csTarget}, {"nClose", "(J)V", (void *)csClose},
 };
-/* from JNI_OnLoad (camera_jni.c); a process without probe.ScreenCast (the broker) has none */
+/* from JNI_OnLoad (camera_jni.c); a process without ahl.ScreenCast (the broker) has none */
 void screencast_register(JNIEnv *e) {
-    jclass k = (*e)->FindClass(e, "probe/ScreenCast");
+    jclass k = (*e)->FindClass(e, "ahl/ScreenCast");
     if (!k) { (*e)->ExceptionClear(e); return; }
     if ((*e)->RegisterNatives(e, k, cast_methods, sizeof cast_methods / sizeof cast_methods[0])) (*e)->ExceptionClear(e);
 }

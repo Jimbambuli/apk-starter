@@ -1,0 +1,12 @@
+// Loader of the broker and app processes: AndroidRuntime start as in libahl_a3_rt (loader/) + RPC binder (libbinder RpcSession/RpcServer
+// over a Unix socket) handed to Java as ordinary android.os.IBinder. No own libbinder copy: RpcSession/RpcServer and
+// javaObjectForIBinder come from the host libandroid_runtime (export list patch, aosp-patches/).
+cc_library_host_shared {
+    name: "libahl_d_rt",
+    srcs: ["RpcLoader.cpp"],
+    cflags: ["-Wno-unused-parameter"],
+    header_libs: ["libbase_headers", "libbinder_headers"],
+    shared_libs: ["libandroid_runtime"],
+    static_libs: ["libbase", "libcutils", "libinput", "libui-types", "libutils"],
+    stl: "libc++_static",
+}

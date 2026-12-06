@@ -9,7 +9,7 @@ index 74ffbe1..2d33495 100644
 +#include <dlfcn.h>
  #include <stdio.h>
  #include <string.h>
- // Weg C: a numeric IPv4 address as bionic's getaddrinfo takes it (its inet_pton: four decimal parts of 0..255, leading
+ // AHL: a numeric IPv4 address as bionic's getaddrinfo takes it (its inet_pton: four decimal parts of 0..255, leading
 @@ -55,7 +56,7 @@ static inline bool bionic_inet_pton4(const char* src, unsigned char* dst) {
    return true;
  }
@@ -23,13 +23,13 @@ index 74ffbe1..2d33495 100644
      snprintf(quad, sizeof(quad), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
      return getaddrinfo(quad, servname, hints, res);
    }
-+  // Weg C: a lookup on a network (Network.getAllByName, bindProcessToNetwork) by the netd client of the host runtime
-+  // (libwegc_netd: that network's DNS servers); without it, the host's resolver
++  // AHL: a lookup on a network (Network.getAllByName, bindProcessToNetwork) by the netd client of the host runtime
++  // (libahl_netd: that network's DNS servers); without it, the host's resolver
 +  typedef int (*gai_net)(const char*, const char*, const struct addrinfo*, unsigned, struct addrinfo**);
 +  // (loaded for a lookup on a network; without it loaded, no process or resolver network was chosen)
 +  static gai_net net;
-+  void* lib = net == NULL ? dlopen("libwegc_netd.so", netid != 0 ? RTLD_NOW : RTLD_NOW | RTLD_NOLOAD) : NULL;
-+  if (lib != NULL) net = (gai_net)dlsym(lib, "wegc_getaddrinfofornet");
++  void* lib = net == NULL ? dlopen("libahl_netd.so", netid != 0 ? RTLD_NOW : RTLD_NOW | RTLD_NOLOAD) : NULL;
++  if (lib != NULL) net = (gai_net)dlsym(lib, "ahl_getaddrinfofornet");
 +  if (net != NULL) return net(hostname, servname, hints, netid, res);
    return getaddrinfo(hostname, servname, hints, res);
  }

@@ -6,7 +6,7 @@ index ab97db7..2c80b46 100644
  
  cc_library {
      name: "libactivitymanager_aidl",
-+    host_supported: true, // Weg C: APermissionManager
++    host_supported: true, // AHL: APermissionManager
      srcs: [
          "ActivityManager.cpp",
          "IActivityManager.cpp",
@@ -18,7 +18,7 @@ index 78f8f7b..e0ae19e 100644
      default_applicable_licenses: ["frameworks_native_license"],
  }
  
-+// Weg C: libthermalservice_aidl_host (frameworks/base/native/android)
++// AHL: libthermalservice_aidl_host (frameworks/base/native/android)
 +filegroup {
 +    name: "libpowermanager_thermal_srcs",
 +    srcs: [

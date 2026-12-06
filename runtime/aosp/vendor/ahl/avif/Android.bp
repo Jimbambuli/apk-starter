@@ -1,0 +1,135 @@
+// AOSP's HEIF and AVIF decoder (external/rust/crabbyavif, on AMediaCodec) for the host's Skia; "crabbyavif" is a link to it.
+// Whole in the host libandroid_runtime; libmediandk is loaded with the first such picture (Lazy.cpp).
+rust_bindgen_host {
+    name: "libahl_crabbyavif_mediaimage2_bindgen",
+    crate_name: "crabbyavif_mediaimage2_bindgen",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "libcrabbyavif_mediaimage2_bindgen",
+    wrapper_src: "crabbyavif/sys/ndk-sys/mediaimage2_wrapper.hpp",
+    source_stem: "mediaimage2_bindgen",
+    header_libs: ["media_plugin_headers"],
+    bindgen_flags: [
+        "--allowlist-item=android::MediaImage2?",
+        "--no-doc-comments",
+        "--no-layout-tests",
+        "--no-recursive-allowlist",
+    ],
+}
+
+rust_bindgen_host {
+    name: "libahl_crabbyavif_ndk_bindgen",
+    crate_name: "crabbyavif_ndk_bindgen",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "libcrabbyavif_ndk_bindgen",
+    wrapper_src: "crabbyavif/sys/ndk-sys/wrapper.h",
+    source_stem: "ndk_media_bindgen",
+    header_libs: [
+        "jni_headers",
+        "libnativewindow_headers",
+        "libahl_api_level_headers",
+        "media_ndk_headers",
+    ],
+    cflags: [
+        "-D__INTRODUCED_IN(x)=",
+        "-D__INTRODUCED_IN_LLNDK(x)=",
+    ],
+    bindgen_flags: ["--with-derive-default"],
+}
+
+rust_library_host {
+    name: "libahl_ndk_sys",
+    crate_name: "ndk_sys",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "libndk_sys",
+    cargo_env_compat: true,
+    cargo_pkg_version: "0.1.0",
+    cfgs: ["android_soong"],
+    srcs: [
+        "crabbyavif/sys/ndk-sys/src/lib.rs",
+        ":libahl_crabbyavif_ndk_bindgen",
+    ],
+}
+
+rust_bindgen_host {
+    name: "libahl_crabbyavif_yuv_bindgen",
+    crate_name: "crabbyavif_yuv_bindgen",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "libcrabbyavif_yuv_bindgen",
+    wrapper_src: "crabbyavif/sys/libyuv-sys/wrapper.h",
+    source_stem: "libyuv_bindgen",
+    header_libs: ["libyuv"],
+}
+
+rust_library_host {
+    name: "libahl_libyuv_sys",
+    crate_name: "libyuv_sys",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "liblibyuv_sys",
+    cargo_env_compat: true,
+    cargo_pkg_version: "0.1.0",
+    cfgs: ["android_soong"],
+    srcs: [
+        "crabbyavif/sys/libyuv-sys/src/lib.rs",
+        ":libahl_crabbyavif_yuv_bindgen",
+    ],
+}
+
+// system properties: none of those it asks for is set
+rust_library_host {
+    name: "libahl_rustutils",
+    crate_name: "rustutils",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "librustutils",
+    srcs: ["rustutils.rs"],
+}
+
+rust_ffi_host_static {
+    name: "libahl_crabbyavif_ffi",
+    crate_name: "crabbyavif",
+    lints: "none", // AOSP's sources
+    clippy_lints: "none",
+    stem: "libcrabbyavif",
+    cargo_env_compat: true,
+    cargo_pkg_version: "0.1.0",
+    srcs: [
+        "crabbyavif/src/lib.rs",
+        ":libahl_crabbyavif_mediaimage2_bindgen",
+    ],
+    cfgs: ["android_soong"],
+    edition: "2021",
+    features: [
+        "android_mediacodec",
+        "capi",
+        "heic",
+        "libyuv",
+    ],
+    rustlibs: [
+        "libahl_libyuv_sys",
+        "liblog_rust",
+        "liblogger",
+        "libahl_ndk_sys",
+        "libahl_rustutils",
+    ],
+}
+
+cc_library_host_static {
+    name: "libahl_mediandk_lazy",
+    srcs: ["Lazy.cpp"],
+    cflags: [
+        "-D__INTRODUCED_IN(x)=",
+        "-D__INTRODUCED_IN_LLNDK(x)=",
+    ],
+    header_libs: [
+        "jni_headers",
+        "libnativewindow_headers",
+        "libahl_api_level_headers",
+        "media_ndk_headers",
+    ],
+    stl: "libc++_static",
+}

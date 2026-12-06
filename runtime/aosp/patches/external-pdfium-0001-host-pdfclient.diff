@@ -6,10 +6,10 @@ index 66a4ad0..12e4839 100644
  
  cc_defaults {
      name: "pdfium-common",
-+    host_supported: true, // Weg C: PdfRenderer in the host runtime
++    host_supported: true, // AHL: PdfRenderer in the host runtime
 +    target: {
 +        host: {
-+            exclude_shared_libs: ["libdl"], // Weg C: in glibc's libc
++            exclude_shared_libs: ["libdl"], // AHL: in glibc's libc
 +        },
 +    },
      // Upstream doesn't support C++23 yet: https://issues.chromium.org/issues/388068055
@@ -19,7 +19,7 @@ index 66a4ad0..12e4839 100644
  
  cc_library_headers {
      name: "pdfium-headers",
-+    host_supported: true, // Weg C: PdfRenderer in the host runtime
++    host_supported: true, // AHL: PdfRenderer in the host runtime
      export_include_dirs: ["."],
      sdk_version: "current",
      min_sdk_version: "apex_inherit",
@@ -27,7 +27,7 @@ index 66a4ad0..12e4839 100644
  
  cc_library_headers {
      name: "pdfium-third-party-headers",
-+    host_supported: true, // Weg C: PdfRenderer in the host runtime
++    host_supported: true, // AHL: PdfRenderer in the host runtime
      export_include_dirs: ["third_party"],
      sdk_version: "current",
      min_sdk_version: "apex_inherit",

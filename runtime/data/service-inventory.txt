@@ -1,6 +1,6 @@
 # AIDL methods the public API calls (static) and which this runtime does not answer. Made by
 # python3 -I tools/service-inventory.py AOSP_TREE ASSEMBLED_TREE JDK data/service-inventory.txt; missing services: data/service-exceptions.txt
-# Per interface: KIND (broker: probe Stub subclass; app: app-local stand-in A3; aosp: AOSP service hosted unchanged;
+# Per interface: KIND (broker: Stub subclass in package ahl; app: app-local stand-in A3; aosp: AOSP service hosted unchanged;
 # fw: framework code in the app process answers it (services an app hosts, e.g. ConnectionService); none: no service), methods called by public API, missing; per missing method up to three public callers.
 com.android.internal.telephony.ITelephony broker called 115 missing 79
   asBinder <- TelephonyManager.canChangeDtmfToneLength, TelephonyManager.clearSignalStrengthUpdateRequest, TelephonyManager.doesSwitchMultiSimConfigTriggerReboot

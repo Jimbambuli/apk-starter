@@ -1,5 +1,5 @@
 /*
- * Video output to an app Surface: an EGL window of libwegc_gl (a SurfaceView's BLASTBufferQueue, or the BufferQueue of a
+ * Video output to an app Surface: an EGL window of libahl_gl (a SurfaceView's BLASTBufferQueue, or the BufferQueue of a
  * SurfaceTexture, whose buffers then have the picture's size and the presentation time as timestamp). A renderer thread owns an EGL context on the window layer's
  * wl_display and draws each frame with GLES 3:
  *   VAAPI frames: vaExportSurfaceHandle (DRM PRIME, separate layers) -> EGLImages (EGL_EXT_image_dma_buf_import,
@@ -8,7 +8,7 @@
  * and the same shader converts YUV to RGB (BT.601/709, limited/full range from the frame). Frames wait for their
  * presentation time; a few frames are read back (glReadPixels) and
  * logged, which the media smoke test checks against the test pattern.
- * Also here: VideoSink, the picture of MediaPlayer (libwegc_player): decodes a stream's packets with a codec component
+ * Also here: VideoSink, the picture of MediaPlayer (libahl_player): decodes a stream's packets with a codec component
  * and shows each frame when the player's clock (audio position) reaches it.
  */
 #include "media.h"
@@ -54,14 +54,14 @@ void *surface_window(JNIEnv *e, jobject surface) {
 void window_unref(void *anw) { if (anw && release_window) release_window(anw); }
 
 /* ---------------- renderer ---------------- */
-/* the calls on the surface go through libwegc_gl (loaded with libandroid_runtime): it knows Android's windows */
+/* the calls on the surface go through libahl_gl (loaded with libandroid_runtime): it knows Android's windows */
 static struct {
     __typeof__(eglCreateWindowSurface) *create; __typeof__(eglDestroySurface) *destroy; __typeof__(eglMakeCurrent) *current;
     __typeof__(eglReleaseThread) *release; __typeof__(eglGetDisplay) *display; __typeof__(eglSwapInterval) *interval; __typeof__(eglQuerySurface) *query; __typeof__(eglSwapBuffers) *swap;
     PFNEGLPRESENTATIONTIMEANDROIDPROC time;
 } wgl;
 static int wgl_load(void) {
-    void *l = dlopen("libwegc_gl.so", RTLD_NOW | RTLD_NOLOAD);
+    void *l = dlopen("libahl_gl.so", RTLD_NOW | RTLD_NOLOAD);
     if (!l) return -1;
     wgl.create = dlsym(l, "eglCreateWindowSurface"); wgl.destroy = dlsym(l, "eglDestroySurface"); wgl.current = dlsym(l, "eglMakeCurrent");
     wgl.release = dlsym(l, "eglReleaseThread"); wgl.display = dlsym(l, "eglGetDisplay"); wgl.interval = dlsym(l, "eglSwapInterval"); wgl.query = dlsym(l, "eglQuerySurface"); wgl.swap = dlsym(l, "eglSwapBuffers");
@@ -335,13 +335,13 @@ void rn_close(Renderer *r) {
 /* ---------------- VideoSink (MediaPlayer) ---------------- */
 #define VQ 480   /* MediaPlayer queues a demuxed stretch of video ahead of its clock */
 struct VideoSink {
-    wegc_codec *c; Renderer *r; void *anw; AVRational tb;
+    ahl_codec *c; Renderer *r; void *anw; AVRational tb;
     clock_fn clock; void *clock_u;
     pthread_t th; pthread_mutex_t m; pthread_cond_t cv;
     AVPacket *q[VQ]; int head, n, busy, flushing, quit, frames;   /* NULL in the queue: end of stream */
 };
 static int vs_stopped(VideoSink *v) { pthread_mutex_lock(&v->m); int s = v->flushing || v->quit; pthread_mutex_unlock(&v->m); return s; }
-static void vs_picture(void *u, const wegc_frame *w) {   /* show it when the player's clock reaches it; late frames (> 100 ms) are dropped */
+static void vs_picture(void *u, const ahl_frame *w) {   /* show it when the player's clock reaches it; late frames (> 100 ms) are dropped */
     VideoSink *v = u;
     while (!vs_stopped(v)) {
         int64_t d = (int64_t)w->tag - v->clock(v->clock_u);
@@ -364,8 +364,8 @@ static void *vs_run(void *u) {
         pthread_mutex_unlock(&v->m);
         if (p) {
             int64_t t = p->pts != AV_NOPTS_VALUE ? av_rescale_q(p->pts, v->tb, (AVRational){1, 1000000}) : 0;
-            if (wegc_codec_process(v->c, p->data, p->size, (uint64_t)t, p->flags & AV_PKT_FLAG_KEY ? WEGC_CODEC_KEY : 0) < 0) MLOG("player video: decoder error");
-        } else wegc_codec_drain(v->c);
+            if (ahl_codec_process(v->c, p->data, p->size, (uint64_t)t, p->flags & AV_PKT_FLAG_KEY ? AHL_CODEC_KEY : 0) < 0) MLOG("player video: decoder error");
+        } else ahl_codec_drain(v->c);
         av_packet_free(&p);
         pthread_mutex_lock(&v->m); v->busy = 0; pthread_cond_broadcast(&v->cv);
     }
@@ -373,7 +373,7 @@ static void *vs_run(void *u) {
     return NULL;
 }
 VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock_fn clock, void *clock_u) {
-    const wegc_codec_desc *d = codec_desc_of(par->codec_id);
+    const ahl_codec_desc *d = codec_desc_of(par->codec_id);
     if (!d) { MLOG("player: no decoder for %s", avcodec_get_name(par->codec_id)); return NULL; }
     Renderer *r = rn_open(anw);
     if (!r) return NULL;
@@ -383,11 +383,11 @@ VideoSink *vs_open(void *anw, const AVCodecParameters *par, AVRational tb, clock
     VideoSink *v = calloc(1, sizeof *v);
     v->r = r; v->anw = anw; v->tb = tb; v->clock = clock; v->clock_u = clock_u;
     pthread_mutex_init(&v->m, NULL); pthread_cond_init(&v->cv, NULL);
-    wegc_codec_config c = {.width = par->width, .height = par->height};
-    wegc_codec_sink s = {.u = v, .picture = vs_picture};
-    v->c = wegc_codec_open(d, &c, &s);
+    ahl_codec_config c = {.width = par->width, .height = par->height};
+    ahl_codec_sink s = {.u = v, .picture = vs_picture};
+    v->c = ahl_codec_open(d, &c, &s);
     if (!v->c) { rn_close(r); free(v); return NULL; }
-    if (par->extradata_size) wegc_codec_process(v->c, par->extradata, par->extradata_size, 0, WEGC_CODEC_CONFIG);   /* avcC as is: FFmpeg reads it */
+    if (par->extradata_size) ahl_codec_process(v->c, par->extradata, par->extradata_size, 0, AHL_CODEC_CONFIG);   /* avcC as is: FFmpeg reads it */
     pthread_create(&v->th, NULL, vs_run, v);
     MLOG("player: video %s %dx%d with %s", avcodec_get_name(par->codec_id), par->width, par->height, d->name);
     return v;
@@ -407,7 +407,7 @@ static void vs_drop(VideoSink *v) { for (; v->n; v->n--, v->head = (v->head + 1)
 void vs_flush(VideoSink *v) {
     pthread_mutex_lock(&v->m); v->flushing = 1; vs_drop(v); pthread_cond_broadcast(&v->cv);
     while (v->busy) pthread_cond_wait(&v->cv, &v->m);
-    wegc_codec_flush(v->c);
+    ahl_codec_flush(v->c);
     pthread_mutex_unlock(&v->m);
     rn_flush(v->r);
     pthread_mutex_lock(&v->m); v->flushing = 0; v->frames = 0; pthread_mutex_unlock(&v->m);
@@ -417,7 +417,7 @@ void vs_close(VideoSink *v) {
     pthread_mutex_lock(&v->m); v->quit = 1; pthread_cond_broadcast(&v->cv); pthread_mutex_unlock(&v->m);
     pthread_join(v->th, NULL);
     vs_drop(v);
-    wegc_codec_close(v->c); rn_close(v->r);
+    ahl_codec_close(v->c); rn_close(v->r);
     free(v);
 }
 

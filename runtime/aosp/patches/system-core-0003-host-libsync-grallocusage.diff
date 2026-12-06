@@ -6,7 +6,7 @@ index 16103d2..8dc9590 100644
  cc_library {
      name: "libgrallocusage",
      vendor_available: true,
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
 +    target: {
 +        darwin: {
 +            enabled: false,
@@ -23,7 +23,7 @@ index 99c88cf..5aa38ba 100644
  
  cc_library {
      name: "libsync",
-+    host_supported: true, // Weg C
++    host_supported: true, // AHL
 +    target: {
 +        host: {
 +            cflags: [

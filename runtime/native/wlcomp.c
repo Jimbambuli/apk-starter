@@ -1,4 +1,4 @@
-// The composer's side of the Wayland connection (vendor/weg-c/composer: AOSP's SurfaceControls become wl_surfaces): buffers
+// The composer's side of the Wayland connection (vendor/ahl/composer: AOSP's SurfaceControls become wl_surfaces): buffers
 // (zwp_linux_dmabuf_v1, wl_shm on the memory of the buffer), subsurfaces, viewports, on an event queue of their own.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -17,7 +17,7 @@
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "vsync.h"
-#include "wegc_wl.h"
+#include "ahl_wl.h"
 #include "wlcomp.h"
 
 #define API __attribute__((visibility("default")))
@@ -25,16 +25,16 @@
 #define MOD_INVALID 0x00ffffffffffffffull
 
 struct fmt { uint32_t fourcc; uint64_t mod; };
-struct wegc_wl_buffer { struct wl_buffer *b; int32_t w, h; void (*released)(void *); void *data; };
-struct wegc_surface {
+struct ahl_wl_buffer { struct wl_buffer *b; int32_t w, h; void (*released)(void *); void *data; };
+struct ahl_surface {
     struct wl_surface *s, *w;                  // w: wrapper on our queue
     struct wp_color_representation_surface_v1 *cr; uint8_t yuv, full;
     struct wl_subsurface *sub; struct wp_viewport *vp; struct wp_alpha_modifier_surface_v1 *am;
     struct wl_callback *cb; void (*done)(void *); void *data;
     uint8_t window;                            // the window layer's: its wl_surface and viewport
-    wegc_place p; wl_fixed_t src[4]; uint8_t placed;
+    ahl_place p; wl_fixed_t src[4]; uint8_t placed;
     int32_t bw, bh;                            // attached buffer
-    struct wegc_surface *parent;               // of a child
+    struct ahl_surface *parent;               // of a child
 };
 
 static struct wl_display *dpy;
@@ -129,7 +129,7 @@ void wlcomp_open(struct wl_display *d, struct wl_compositor *c, struct wl_subcom
     dpy = d;
 }
 
-API int32_t wegc_render_node(void) {
+API int32_t ahl_render_node(void) {
     char p[64];
     struct stat st;
     int32_t first = -1;
@@ -144,7 +144,7 @@ API int32_t wegc_render_node(void) {
     snprintf(p, sizeof p, "/dev/dri/renderD%d", first);
     return open(p, O_RDWR | O_CLOEXEC);
 }
-API int32_t wegc_dmabuf_modifiers(uint32_t f, uint64_t *out, int32_t max) {
+API int32_t ahl_dmabuf_modifiers(uint32_t f, uint64_t *out, int32_t max) {
     int32_t n = 0;
     for (size_t i = 0; i < nfmts && n < max; i++) if (fmts[i].fourcc == f && fmts[i].mod != MOD_INVALID) out[n++] = fmts[i].mod;
     return n;
@@ -177,15 +177,15 @@ static void dispatch_(void) { wl_display_dispatch_queue_pending(dpy, queue); wl_
 static void flush_(void) { wl_display_flush(dpy); }
 
 // ---- buffers ----
-static void released(void *d, struct wl_buffer *b) { (void)b; struct wegc_wl_buffer *x = d; if (x->released) x->released(x->data); }
+static void released(void *d, struct wl_buffer *b) { (void)b; struct ahl_wl_buffer *x = d; if (x->released) x->released(x->data); }
 static const struct wl_buffer_listener buf_l = {released};
-static struct wegc_wl_buffer *buffer(struct wl_buffer *b, const wegc_planes *p, void (*fn)(void *), void *data) {
-    struct wegc_wl_buffer *x = calloc(1, sizeof *x);
+static struct ahl_wl_buffer *buffer(struct wl_buffer *b, const ahl_planes *p, void (*fn)(void *), void *data) {
+    struct ahl_wl_buffer *x = calloc(1, sizeof *x);
     x->b = b; x->w = (int32_t)p->width; x->h = (int32_t)p->height; x->released = fn; x->data = data;
     wl_buffer_add_listener(b, &buf_l, x);
     return x;
 }
-static void buffer_free(struct wegc_wl_buffer *x) { wl_buffer_destroy(x->b); free(x); }
+static void buffer_free(struct ahl_wl_buffer *x) { wl_buffer_destroy(x->b); free(x); }
 static uint8_t takes(uint32_t f, uint64_t m) {
     for (size_t i = 0; i < nfmts; i++) if (fmts[i].fourcc == f && fmts[i].mod == m) return 1;
     return 0;
@@ -195,7 +195,7 @@ static void par_created(void *d, struct zwp_linux_buffer_params_v1 *p, struct wl
 static void par_failed(void *d, struct zwp_linux_buffer_params_v1 *p) { (void)p; ((struct made *)d)->done = 1; }
 static const struct zwp_linux_buffer_params_v1_listener par_l = {par_created, par_failed};
 // (not create_immed: a buffer the compositor cannot import would end the connection)
-static struct wegc_wl_buffer *dmabuf(const wegc_planes *p, void (*fn)(void *), void *data) {
+static struct ahl_wl_buffer *dmabuf(const ahl_planes *p, void (*fn)(void *), void *data) {
     if (!dma || !takes(p->fourcc, p->modifier)) return NULL;
     struct made m = {0};
     struct zwp_linux_buffer_params_v1 *q = zwp_linux_dmabuf_v1_create_params(dma);
@@ -207,7 +207,7 @@ static struct wegc_wl_buffer *dmabuf(const wegc_planes *p, void (*fn)(void *), v
     zwp_linux_buffer_params_v1_destroy(q);
     return m.b ? buffer(m.b, p, fn, data) : NULL;
 }
-static struct wegc_wl_buffer *shm_(const wegc_planes *p, void (*fn)(void *), void *data) {
+static struct ahl_wl_buffer *shm_(const ahl_planes *p, void (*fn)(void *), void *data) {
     // wl_shm names its two first formats itself
     uint32_t f = p->fourcc == FOURCC('A', 'R', '2', '4') ? WL_SHM_FORMAT_ARGB8888 : p->fourcc == FOURCC('X', 'R', '2', '4') ? WL_SHM_FORMAT_XRGB8888 : p->fourcc;
     int32_t i = 0;
@@ -218,34 +218,34 @@ static struct wegc_wl_buffer *shm_(const wegc_planes *p, void (*fn)(void *), voi
     wl_shm_pool_destroy(pool);
     return buffer(b, p, fn, data);
 }
-static struct wegc_wl_buffer *color(uint32_t argb) {
-    int32_t fd = memfd_create("wegc-color", MFD_CLOEXEC);
+static struct ahl_wl_buffer *color(uint32_t argb) {
+    int32_t fd = memfd_create("ahl-color", MFD_CLOEXEC);
     if (fd < 0 || write(fd, &argb, 4) != 4) { if (fd >= 0) close(fd); return NULL; }
-    wegc_planes p = {.fd = fd, .width = 1, .height = 1, .fourcc = FOURCC('A', 'R', '2', '4'), .planes = 1, .size = 4, .pitch = {4}};
-    struct wegc_wl_buffer *b = shm_(&p, NULL, NULL);
+    ahl_planes p = {.fd = fd, .width = 1, .height = 1, .fourcc = FOURCC('A', 'R', '2', '4'), .planes = 1, .size = 4, .pitch = {4}};
+    struct ahl_wl_buffer *b = shm_(&p, NULL, NULL);
     close(fd);
     return b;
 }
 
 // ---- surfaces ----
-static struct wegc_surface *surface(struct wl_surface *s) {
-    struct wegc_surface *x = calloc(1, sizeof *x);
+static struct ahl_surface *surface(struct wl_surface *s) {
+    struct ahl_surface *x = calloc(1, sizeof *x);
     x->s = s; x->w = on_queue(s);
     x->p.alpha = 1;
     return x;
 }
-static struct wegc_surface *window(int32_t id) {
+static struct ahl_surface *window(int32_t id) {
     struct wp_viewport *vp;
     struct wl_surface *s = wlcomp_window(id, &vp);
     if (!s) return NULL;
-    struct wegc_surface *x = surface(s);
+    struct ahl_surface *x = surface(s);
     x->vp = vp; x->window = 1;
     return x;
 }
-static struct wegc_surface *child(struct wegc_surface *parent) {
+static struct ahl_surface *child(struct ahl_surface *parent) {
     if (!subcomp) return NULL;
     struct wl_surface *s = wl_compositor_create_surface(comp);
-    struct wegc_surface *x = surface(s);
+    struct ahl_surface *x = surface(s);
     x->parent = parent;
     x->sub = wl_subcompositor_get_subsurface(subcomp, s, parent->s);
     wl_subsurface_set_desync(x->sub);
@@ -255,7 +255,7 @@ static struct wegc_surface *child(struct wegc_surface *parent) {
     if (vpman) x->vp = wp_viewporter_get_viewport(vpman, s);
     return x;
 }
-static void surface_free(struct wegc_surface *x) {
+static void surface_free(struct ahl_surface *x) {
     vsync_forget(x->s);
     if (x->cb) wl_callback_destroy(x->cb);
     if (x->am) wp_alpha_modifier_surface_v1_destroy(x->am);
@@ -268,25 +268,25 @@ static void surface_free(struct wegc_surface *x) {
     if (!x->window) wl_surface_destroy(x->s);
     free(x);
 }
-static struct wl_surface *native(struct wegc_surface *x) { return x->s; }
-static int32_t logical(const wegc_insets *i, int32_t px) { return (px * 120 + i->scale120 / 2) / i->scale120; }
-static void position(struct wegc_surface *x, int32_t px, int32_t py) {
-    const wegc_insets *i = x->parent->window ? wlcomp_crop(x->parent->s) : NULL;
+static struct wl_surface *native(struct ahl_surface *x) { return x->s; }
+static int32_t logical(const ahl_insets *i, int32_t px) { return (px * 120 + i->scale120 / 2) / i->scale120; }
+static void position(struct ahl_surface *x, int32_t px, int32_t py) {
+    const ahl_insets *i = x->parent->window ? wlcomp_crop(x->parent->s) : NULL;
     wl_subsurface_set_position(x->sub, i ? px - logical(i, i->left) : px, i ? py - logical(i, i->top) : py);
 }
-static void stack(struct wegc_surface *x, struct wegc_surface *sib, uint8_t above) {
+static void stack(struct ahl_surface *x, struct ahl_surface *sib, uint8_t above) {
     if (above) wl_subsurface_place_above(x->sub, sib->s); else wl_subsurface_place_below(x->sub, sib->s);
 }
-static void attach(struct wegc_surface *x, struct wegc_wl_buffer *b) {
+static void attach(struct ahl_surface *x, struct ahl_wl_buffer *b) {
     wl_surface_attach(x->s, b ? b->b : NULL, 0, 0);
     x->bw = b ? b->w : 0; x->bh = b ? b->h : 0;
 }
-static void damage(struct wegc_surface *x, int32_t dx, int32_t dy, int32_t w, int32_t h) {
+static void damage(struct ahl_surface *x, int32_t dx, int32_t dy, int32_t w, int32_t h) {
     wl_surface_damage_buffer(x->s, dx, dy, w ? w : INT32_MAX, w ? h : INT32_MAX);
 }
-static void place(struct wegc_surface *x, const wegc_place *q) {
-    wegc_place c = *q, *p = &c;
-    const wegc_insets *i = x->window && !p->transform && p->sw <= 0 ? wlcomp_crop(x->s) : NULL;
+static void place(struct ahl_surface *x, const ahl_place *q) {
+    ahl_place c = *q, *p = &c;
+    const ahl_insets *i = x->window && !p->transform && p->sw <= 0 ? wlcomp_crop(x->s) : NULL;
     if (i && x->vp && x->bw > i->left + i->right && x->bh > i->top + i->bottom) {
         p->sx = (float)i->left; p->sy = (float)i->top;
         p->sw = (float)(x->bw - i->left - i->right); p->sh = (float)(x->bh - i->top - i->bottom);
@@ -316,24 +316,24 @@ static void place(struct wegc_surface *x, const wegc_place *q) {
     x->p = *p; x->placed = 1;
 }
 static void cb_done(void *d, struct wl_callback *cb, uint32_t t) {
-    (void)t; struct wegc_surface *x = d;
+    (void)t; struct ahl_surface *x = d;
     wl_callback_destroy(cb);
     x->cb = NULL;
     x->done(x->data);
 }
 static const struct wl_callback_listener cb_l = {cb_done};
-static void frame(struct wegc_surface *x, void (*done)(void *), void *data) {
+static void frame(struct ahl_surface *x, void (*done)(void *), void *data) {
     if (x->cb) return;
     x->done = done; x->data = data;
     x->cb = wl_surface_frame(x->w);
     wl_callback_add_listener(x->cb, &cb_l, x);
 }
-static void commit(struct wegc_surface *x, uint8_t drawn) {
+static void commit(struct ahl_surface *x, uint8_t drawn) {
     wl_surface_commit(x->s);
-    if (drawn) wegc_vsync_drawn(x->s);
+    if (drawn) ahl_vsync_drawn(x->s);
 }
 
-static uint8_t yuv(struct wegc_surface *x, uint8_t matrix, uint8_t full) {
+static uint8_t yuv(struct ahl_surface *x, uint8_t matrix, uint8_t full) {
     static const uint8_t coefficients[] = {0, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT601, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT709, WP_COLOR_REPRESENTATION_SURFACE_V1_COEFFICIENTS_BT2020};
     if (matrix == x->yuv && full == x->full) return 1;
     const uint32_t range = full ? WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_FULL : WP_COLOR_REPRESENTATION_SURFACE_V1_RANGE_LIMITED;
@@ -349,8 +349,8 @@ static uint8_t yuv(struct wegc_surface *x, uint8_t matrix, uint8_t full) {
     x->yuv = matrix; x->full = full;
     return ok;
 }
-API const wegc_wl *wegc_wl_open(void) {
-    static const wegc_wl w = {wait_, dispatch_, flush_, takes, dmabuf, shm_, color, buffer_free, window, child, surface_free, native,
+API const ahl_wl *ahl_wl_open(void) {
+    static const ahl_wl w = {wait_, dispatch_, flush_, takes, dmabuf, shm_, color, buffer_free, window, child, surface_free, native,
                               position, stack, attach, damage, place, frame, commit, yuv};
     return dpy ? &w : NULL;
 }

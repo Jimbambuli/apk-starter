@@ -5,7 +5,7 @@
              srcs: ["lib/builtins/ppc/floatditf.c"],
          },
 +        linux_glibc: {
-+            // Weg C: calls inside it stay its own: the half-precision conversions of libgcc_s.so.1 (GCC 12: _Float16 in
++            // AHL: calls inside it stay its own: the half-precision conversions of libgcc_s.so.1 (GCC 12: _Float16 in
 +            // SSE registers), loaded before it, are not those its __gnu_h2f_ieee and __gnu_f2h_ieee take integers for
 +            ldflags: ["-Wl,-Bsymbolic"],
 +        },

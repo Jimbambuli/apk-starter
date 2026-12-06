@@ -16,7 +16,7 @@ index 9c92d16..ff7208c 100644
 -    error_message_ << "RPC code requires minimum SDK version of at least " << rpc_version << endl;
 -    return;
 -  }
-+  // Weg C: --rpc is also allowed below Tiramisu (module framework jars with min_sdk_version 30 that compile against a
++  // AHL: --rpc is also allowed below Tiramisu (module framework jars with min_sdk_version 30 that compile against a
 +  // current SDK, which has Parcel.obtain(IBinder)); Soong passes it only then (build/soong java aidlFlags).
  
    if (min_sdk_version_ >= rpc_version) gen_rpc_ = true;

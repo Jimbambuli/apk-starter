@@ -6,7 +6,7 @@ index c3319a0c5..5261b2dac 100644
              include_dirs: [
                  "external/vulkan-headers/include",
                  "frameworks/av/media/ndk/include",
-+                "frameworks/native/libs/nativedisplay/include-private", // Weg C: AChoreographer
++                "frameworks/native/libs/nativedisplay/include-private", // AHL: AChoreographer
              ],
              cflags: [
                  "-Wno-unused-variable",
@@ -49,7 +49,7 @@ index 5b83210f2..38ce8297c 100644
 +
  static JVMAttachHook gOnStartHook = nullptr;
  
-+// Weg C: vsync and frame callbacks as renderthread/RenderThread.cpp
++// AHL: vsync and frame callbacks as renderthread/RenderThread.cpp
 +void RenderThread::extendedFrameCallback(const AChoreographerFrameCallbackData* cbData,
 +                                         void* data) {
 +    RenderThread* rt = reinterpret_cast<RenderThread*>(data);
@@ -143,7 +143,7 @@ index 5b83210f2..38ce8297c 100644
 +void RenderThread::initializeChoreographer() {
 +    LOG_ALWAYS_FATAL_IF(mVsyncSource, "Initializing a second Choreographer?");
 +
-+    // Weg C: a process without the window layer has no vsync
++    // AHL: a process without the window layer has no vsync
 +    mChoreographer = Properties::isolatedProcess ? nullptr : AChoreographer_create();
 +    if (mChoreographer) {
 +        AChoreographer_registerRefreshRateCallback(mChoreographer,
@@ -326,5 +326,5 @@ index b4e7bd349..98d6b8414 100644
 -}  // namespace android::uirenderer
 -
 -#endif  // HWUI_THREADBASE_H
-+// Weg C: the device's ThreadBase (a Looper wakes the thread; the RenderThread polls its vsync fd there), unchanged
++// AHL: the device's ThreadBase (a Looper wakes the thread; the RenderThread polls its vsync fd there), unchanged
 +#include "../../android/thread/ThreadBase.h"

@@ -1,4 +1,4 @@
-# CTS tests that fail, and why (broker/cts.sh): class#method under a [reason]. A new failure fails, a listed test that passes too.
+# CTS tests that fail, and why (tests/cts/cts.sh): class#method under a [reason]. A new failure fails, a listed test that passes too.
 
 [what the colors of a layer mean: the composer hands buffers to the desktop as they are (no lookup tables, tone mapping, P3)]
 android.view.surfacecontrol.cts.ASurfaceControlTest#testSurfaceTransaction_setLuts_1DLut
@@ -23,7 +23,7 @@ android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransform
 android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testOnBufferTransformHintChangesFromLandToSea
 android.view.surfacecontrol.cts.AttachedSurfaceControlTest#testRegisterOnJankDataListener
 
-[SurfaceViewSyncTest: CapturedActivity mirrors its window onto a virtual display (WindowManager.replaceContentOnDisplayWithMirror: SurfaceControl.mirrorSurface of the window's layers into the display's surface, every frame); the composer (vendor/weg-c/composer) hands layers to the desktop and composes none offscreen except for a screenshot, so "Failed to mirror content onto display"; not small, left as a rest (CTS groundwork round)]
+[SurfaceViewSyncTest: CapturedActivity mirrors its window onto a virtual display (WindowManager.replaceContentOnDisplayWithMirror: SurfaceControl.mirrorSurface of the window's layers into the display's surface, every frame); the composer (vendor/ahl/composer) hands layers to the desktop and composes none offscreen except for a screenshot, so "Failed to mirror content onto display"; not small, left as a rest (CTS groundwork round)]
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testEmptySurfaceView
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSmallRect
 android.view.surfacecontrol.cts.SurfaceViewSyncTest#testSurfaceViewBigScale

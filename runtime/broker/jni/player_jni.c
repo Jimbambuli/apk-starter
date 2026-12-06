@@ -1,6 +1,6 @@
 /*
  * android.media.MediaPlayer's natives (unchanged framework class): FFmpeg as demuxer and audio decoder (the codec layer of
- * Weg C), sound as AudioTrack's (audio_jni.c). Its picture goes through libwegc_media (VideoSink: codec component + Surface
+ * AHL), sound as AudioTrack's (audio_jni.c). Its picture goes through libahl_media (VideoSink: codec component + Surface
  * renderer, clocked by the audio position, or by the wall clock for files without sound). Loaded when the app first uses
  * MediaPlayer (audio_sys.c).
  * Not built: subtitles/timed text.
@@ -37,10 +37,10 @@ static jlong get_long(JNIEnv *e, jobject o, const char *f) {
     return (*e)->GetLongField(e, o, (*e)->GetFieldID(e, c, f, "J"));
 }
 
-/* ================= MediaPlayer (FFmpeg demuxer and audio decoder; picture: libwegc_media) ================= */
+/* ================= MediaPlayer (FFmpeg demuxer and audio decoder; picture: libahl_media) ================= */
 enum { MEDIA_PREPARED = 1, MEDIA_PLAYBACK_COMPLETE = 2, MEDIA_SEEK_COMPLETE = 4, MEDIA_SET_VIDEO_SIZE = 5, MEDIA_ERROR = 100,
        MEDIA_INFO = 200, MEDIA_INFO_VIDEO_RENDERING_START = 3 };
-/* video sink of libwegc_media (media.h), looked up when a player gets a Surface */
+/* video sink of libahl_media (media.h), looked up when a player gets a Surface */
 static struct {
     void *(*window)(JNIEnv *, jobject); void (*unref)(void *);
     void *(*open)(void *, const AVCodecParameters *, AVRational, int64_t (*)(void *), void *);
@@ -48,8 +48,8 @@ static struct {
 } vsink;
 static int vsink_load(void) {
     if (vsink.open) return 0;
-    void *h = dlopen("libwegc_media.so", RTLD_NOW | RTLD_NOLOAD);
-    if (!h) { LOG("MediaPlayer: no libwegc_media, no picture"); return -1; }
+    void *h = dlopen("libahl_media.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h) { LOG("MediaPlayer: no libahl_media, no picture"); return -1; }
     vsink.window = dlsym(h, "surface_window"); vsink.unref = dlsym(h, "window_unref");
     vsink.packet = dlsym(h, "vs_packet"); vsink.flush = dlsym(h, "vs_flush"); vsink.close = dlsym(h, "vs_close");
     vsink.frames = dlsym(h, "vs_frames");
@@ -145,7 +145,7 @@ static int64_t mp_clock(void *u) {
 }
 static void mp_at(Player *p, int64_t us) { p->base_us = p->wall_base_us = us; p->pos0 = 0; p->wall_t0 = mono_us(); }   /* after a flush */
 /* routing (AudioRouting of MediaPlayer): the stream moves to the preferred device's sink, the routed device is the port
- * (libwegc_audio's ports, wegc_audiosys_*) of the sink it plays on; as audio_jni.c for AudioTrack */
+ * (libahl_audio's ports, ahl_audiosys_*) of the sink it plays on; as audio_jni.c for AudioTrack */
 static void mp_moved(pa_context *c, int ok, void *u) { (void)c; (void)ok; *(int *)u = 1; pa_threaded_mainloop_signal(ml, 0); }
 static void mp_move(Player *p) {
     if (!p->st || p->st->nul || p->device == PA_INVALID_INDEX) return;
@@ -157,7 +157,7 @@ static void mp_move(Player *p) {
 static jboolean mp_set_device(JNIEnv *e, jobject t, jint id) {
     Player *p = PLAYER(e, t); uint32_t index;
     if (!p) return JNI_FALSE;
-    if (!wegc_audiosys_index_of(e, 1, id, &index)) return JNI_TRUE;   /* unknown: stays where it is (AudioTrack::setOutputDevice) */
+    if (!ahl_audiosys_index_of(e, 1, id, &index)) return JNI_TRUE;   /* unknown: stays where it is (AudioTrack::setOutputDevice) */
     pthread_mutex_lock(&p->lock); p->device = index; mp_move(p); pthread_mutex_unlock(&p->lock);
     return JNI_TRUE;
 }
@@ -168,7 +168,7 @@ static jintArray mp_routed(JNIEnv *e, jobject t) {
         if (p->st && !p->st->nul) { pa_threaded_mainloop_lock(ml); index = pa_stream_get_device_index(p->st->s); pa_threaded_mainloop_unlock(ml); }
         pthread_mutex_unlock(&p->lock);
     }
-    if (index != PA_INVALID_INDEX) id = wegc_audiosys_port_of(e, 1, index);
+    if (index != PA_INVALID_INDEX) id = ahl_audiosys_port_of(e, 1, index);
     jintArray a = (*e)->NewIntArray(e, id ? 1 : 0);
     if (id) (*e)->SetIntArrayRegion(e, a, 0, 1, &id);
     return a;
@@ -560,8 +560,8 @@ static jboolean mp_set_param(JNIEnv *e, jobject t, jint k, jobject p) { (void)e;
 static void mp_surface(JNIEnv *e, jobject t, jobject s) {
     Player *p = PLAYER(e, t); if (!p) { throw(e, "java/lang/IllegalStateException", NULL); return; }
     if (!s && !vsink.open) return;   /* never had one */
-    /* libwegc_media, if nothing loaded it yet */
-    (*e)->CallStaticVoidMethod(e, d_class, (*e)->GetStaticMethodID(e, d_class, "load", "(Ljava/lang/String;)V"), (*e)->NewStringUTF(e, "wegc_media"));
+    /* libahl_media, if nothing loaded it yet */
+    (*e)->CallStaticVoidMethod(e, d_class, (*e)->GetStaticMethodID(e, d_class, "load", "(Ljava/lang/String;)V"), (*e)->NewStringUTF(e, "ahl_media"));
     if ((*e)->ExceptionCheck(e)) return;
     if (vsink_load() < 0) return;
     void *w = s ? vsink.window(e, s) : NULL;
@@ -632,7 +632,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
 }JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *r) {
     (void)r; jvm = vm; JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return -1;
-    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
+    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/D"));
     reg(e, "android/media/MediaPlayer", player_methods, sizeof player_methods / sizeof *player_methods);
     return JNI_VERSION_1_6;
 }

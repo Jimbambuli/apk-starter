@@ -6,291 +6,291 @@ index 2eed822..33234cc 100644
          ],
        },
        host_linux: {
-+        header_libs: ["gl_headers", "libarect_headers", "libnativewindow_headers"], // Weg C: EGL/GLES headers for Ganesh GL, AHardwareBuffer
-+        include_dirs: ["external/rust/crabbyavif/include"], // Weg C
++        header_libs: ["gl_headers", "libarect_headers", "libnativewindow_headers"], // AHL: EGL/GLES headers for Ganesh GL, AHardwareBuffer
++        include_dirs: ["external/rust/crabbyavif/include"], // AHL
          srcs: [
-+          "src/gpu/AtlasTypes.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/Blend.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/BlendFormula.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/BlurUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/DataUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/DitherUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/MutableTextureState.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/RectanizerPow2.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/RectanizerSkyline.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ResourceKey.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ShaderErrorHandler.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/SkBackingFit.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/SkSLToBackend.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/Swizzle.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/TiledTextureUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ClipStack.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/Device.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/Device_drawTexture.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrAttachment.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrAuditTrail.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBackendSemaphore.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBackendSurface.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBackendTextureImageGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBackendUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBlurUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBufferAllocPool.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBufferTransferRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrBufferUpdateRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrCanvas.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrCaps.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrClientMappedBufferManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrColorInfo.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrColorSpaceXform.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrContextThreadSafeProxy.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrContext_Base.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrCopyRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDDLContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDDLTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDataUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDefaultGeoProcFactory.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDeferredDisplayList.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDeferredDisplayListRecorder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDirectContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDirectContextPriv.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDistanceFieldGenFromVector.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDrawOpAtlas.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDrawOpTest.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDrawingManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDriverBugWorkarounds.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrDynamicAtlas.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrEagerVertexAllocator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrFixedClip.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrFragmentProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrFragmentProcessors.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrGeometryProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrGpu.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrGpuBuffer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrGpuResource.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrImageContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrImageInfo.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrManagedResource.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrMemoryPool.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrMeshBuffers.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrMeshDrawTarget.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrOnFlushResourceProvider.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrOpFlushState.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrOpsRenderPass.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrPaint.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrPersistentCacheUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrPipeline.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProcessorAnalysis.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProcessorSet.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProcessorUnitTest.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProgramDesc.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProgramInfo.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrPromiseImageTexture.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrProxyProvider.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRecordingContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRecordingContextPriv.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRenderTarget.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRenderTargetProxy.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRenderTaskCluster.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrResourceAllocator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrResourceCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrResourceProvider.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrRingBuffer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSPIRVUniformHandler.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSPIRVVaryingHandler.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSWMaskHelper.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrShaderCaps.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrShaderVar.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrStagingBufferManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrStencilSettings.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrStyle.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSurface.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSurfaceCharacterization.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSurfaceProxy.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrSurfaceProxyView.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTestUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTexture.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTextureProxy.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTextureRenderTargetProxy.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTextureResolveRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrThreadSafeCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrThreadSafePipelineBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrTransferFromRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrUniformDataManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrUtil.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrVertexChunkArray.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrWaitRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrWritePixelsRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrXferProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrYUVABackendTextures.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/GrYUVATextureProxies.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/PathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/PathRendererChain.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/SkGr.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/StencilMaskHelper.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/SurfaceContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/SurfaceDrawContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/SurfaceFillContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrBezierEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrBicubicEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrBitmapTextGeoProc.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrBlendFragmentProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrColorTableEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrConvexPolyEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrCoverageSetOpXP.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrCustomXfermode.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrDisableColorXP.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrMatrixEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrModulateAtlasCoverageEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrOvalEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrPerlinNoise2Effect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrPorterDuffXferProcessor.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrRRectEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrShadowGeoProc.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrSkSLFP.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrTextureEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrAAConvexTessellator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrAATriangulator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrPathUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrQuad.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrQuadUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrShape.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrStyledShape.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/geometry/GrTriangulator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAssembleGLESInterfaceAutogen.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAssembleGLInterfaceAutogen.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAssembleHelpers.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAssembleInterface.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAssembleWebGLInterfaceAutogen.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLAttachment.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLBackendSurface.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLBuffer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLCaps.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLDirectContext.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLExtensions.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLFinishCallbacks.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLGLSL.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLGpu.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLGpuProgramCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLInterfaceAutogen.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLOpsRenderPass.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLProgram.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLProgramDataManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLRenderTarget.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLSemaphore.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLTexture.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLTextureRenderTarget.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLTypesPriv.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLUniformHandler.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLUtil.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/GrGLVertexArray.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/builders/GrGLProgramBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/builders/GrGLShaderStringBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLBlend.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLFragmentShaderBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLProgramBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLProgramDataManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLShaderBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLUniformHandler.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLVarying.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/glsl/GrGLSLVertexGeoBuilder.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gradients/GrGradientBitmapCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/gradients/GrGradientShader.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/GrImageUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/GrTextureGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_Ganesh.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_GaneshBase.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_GaneshFactories.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_GaneshYUVA.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_LazyTexture.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkImage_RasterPinnable.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/image/SkSpecialImage_Ganesh.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/mock/GrMockCaps.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/mock/GrMockGpu.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/mock/GrMockTypes.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AAConvexPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AAHairLinePathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AALinearizingConvexPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AtlasInstancedHelper.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AtlasPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AtlasRenderTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/AtlasTextOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/ClearOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DashLinePathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DashOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DefaultPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DrawAtlasOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DrawAtlasPathOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DrawMeshOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/DrawableOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/FillRRectOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/FillRectOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/GrMeshDrawOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/GrOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/GrOvalOpFactory.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelper.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelperWithStencil.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/LatticeOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/OpsTask.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/PathInnerTriangulateOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/PathStencilCoverOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/PathTessellateOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/QuadPerEdgeAA.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/RegionOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/ShadowRRectOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/SmallPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/SmallPathShapeData.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/SoftwarePathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/StrokeRectOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/StrokeTessellateOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/TessellationPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/TextureOp.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/ops/TriangulatingPathRenderer.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/surface/SkSurface_Ganesh.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/tessellate/GrPathTessellationShader.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/tessellate/GrStrokeTessellationShader.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/tessellate/GrTessellationShader.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/tessellate/PathTessellator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/tessellate/StrokeTessellator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/text/GaneshVertexFiller.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/ganesh/text/GrAtlasManager.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/tessellate/FixedCountBufferUtils.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/tessellate/Tessellation.cpp", // Weg C: Ganesh GL on the host
-+          "src/sksl/codegen/SkSLGLSLCodeGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/sksl/codegen/SkSLMetalCodeGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/sksl/codegen/SkSLPipelineStageCodeGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/sksl/codegen/SkSLWGSLCodeGenerator.cpp", // Weg C: Ganesh GL on the host
-+          "src/gpu/android/AHardwareBufferUtils.cpp", // Weg C: TextureView on the host
-+          "src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp", // Weg C: ... hardware buffers
-+          "src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp", // Weg C
-+          "src/codec/SkCrabbyAvifCodec.cpp", // Weg C: HEIF, AVIF (vendor/weg-c/avif)
-+          "src/codec/SkJpegMultiPicture.cpp", // Weg C
-+          "src/codec/SkJpegSegmentScan.cpp", // Weg C
-+          "src/encode/SkJpegGainmapEncoder.cpp", // Weg C
-+          "src/image/SkImage_AndroidFactories.cpp", // Weg C
-+          "src/gpu/ganesh/GrAHardwareBufferUtils.cpp", // Weg C: TextureView on the host
-+          "src/gpu/ganesh/gl/AHardwareBufferGL.cpp", // Weg C: TextureView on the host
-+          "src/text/gpu/DistanceFieldAdjustTable.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/GlyphVector.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SDFMaskFilter.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SkChromeRemoteGlyphCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/Slug.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SlugImpl.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/StrikeCache.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SubRunAllocator.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SubRunContainer.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/SubRunControl.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/TextBlob.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/TextBlobRedrawCoordinator.cpp", // Weg C: Ganesh GL on the host
-+          "src/text/gpu/VertexFiller.cpp", // Weg C: Ganesh GL on the host
++          "src/gpu/AtlasTypes.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/Blend.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/BlendFormula.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/BlurUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/DataUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/DitherUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/MutableTextureState.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/RectanizerPow2.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/RectanizerSkyline.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ResourceKey.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ShaderErrorHandler.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/SkBackingFit.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/SkSLToBackend.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/Swizzle.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/TiledTextureUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ClipStack.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/Device.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/Device_drawTexture.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrAttachment.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrAuditTrail.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBackendSemaphore.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBackendSurface.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBackendTextureImageGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBackendUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBlurUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBufferAllocPool.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBufferTransferRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrBufferUpdateRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrCanvas.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrCaps.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrClientMappedBufferManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrColorInfo.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrColorSpaceXform.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrContextThreadSafeProxy.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrContext_Base.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrCopyRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDDLContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDDLTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDataUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDefaultGeoProcFactory.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDeferredDisplayList.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDeferredDisplayListRecorder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDirectContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDirectContextPriv.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDistanceFieldGenFromVector.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDrawOpAtlas.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDrawOpTest.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDrawingManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDriverBugWorkarounds.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrDynamicAtlas.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrEagerVertexAllocator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrFixedClip.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrFragmentProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrFragmentProcessors.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrGeometryProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrGpu.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrGpuBuffer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrGpuResource.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrImageContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrImageInfo.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrManagedResource.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrMemoryPool.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrMeshBuffers.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrMeshDrawTarget.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrOnFlushResourceProvider.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrOpFlushState.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrOpsRenderPass.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrPaint.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrPersistentCacheUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrPipeline.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProcessorAnalysis.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProcessorSet.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProcessorUnitTest.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProgramDesc.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProgramInfo.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrPromiseImageTexture.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrProxyProvider.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRecordingContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRecordingContextPriv.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRenderTarget.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRenderTargetProxy.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRenderTaskCluster.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrResourceAllocator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrResourceCache.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrResourceProvider.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrRingBuffer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSPIRVUniformHandler.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSPIRVVaryingHandler.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSWMaskHelper.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrShaderCaps.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrShaderVar.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrStagingBufferManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrStencilSettings.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrStyle.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSurface.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSurfaceCharacterization.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSurfaceProxy.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrSurfaceProxyView.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTestUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTexture.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTextureProxy.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTextureRenderTargetProxy.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTextureResolveRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrThreadSafeCache.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrThreadSafePipelineBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrTransferFromRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrUniformDataManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrUtil.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrVertexChunkArray.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrWaitRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrWritePixelsRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrXferProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrYUVABackendTextures.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/GrYUVATextureProxies.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/PathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/PathRendererChain.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/SkGr.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/StencilMaskHelper.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/SurfaceContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/SurfaceDrawContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/SurfaceFillContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrBezierEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrBicubicEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrBitmapTextGeoProc.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrBlendFragmentProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrColorTableEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrConvexPolyEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrCoverageSetOpXP.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrCustomXfermode.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrDisableColorXP.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrMatrixEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrModulateAtlasCoverageEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrOvalEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrPerlinNoise2Effect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrPorterDuffXferProcessor.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrRRectEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrShadowGeoProc.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrSkSLFP.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrTextureEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrAAConvexTessellator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrAATriangulator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrPathUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrQuad.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrQuadUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrShape.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrStyledShape.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/geometry/GrTriangulator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAssembleGLESInterfaceAutogen.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAssembleGLInterfaceAutogen.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAssembleHelpers.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAssembleInterface.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAssembleWebGLInterfaceAutogen.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLAttachment.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLBackendSurface.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLBuffer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLCaps.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLDirectContext.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLExtensions.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLFinishCallbacks.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLGLSL.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLGpu.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLGpuProgramCache.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLInterfaceAutogen.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLOpsRenderPass.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLProgram.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLProgramDataManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLRenderTarget.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLSemaphore.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLTexture.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLTextureRenderTarget.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLTypesPriv.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLUniformHandler.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLUtil.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/GrGLVertexArray.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/builders/GrGLProgramBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/builders/GrGLShaderStringBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLBlend.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLFragmentShaderBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLProgramBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLProgramDataManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLShaderBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLUniformHandler.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLVarying.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/glsl/GrGLSLVertexGeoBuilder.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gradients/GrGradientBitmapCache.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/gradients/GrGradientShader.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/GrImageUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/GrTextureGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_Ganesh.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_GaneshBase.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_GaneshFactories.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_GaneshYUVA.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_LazyTexture.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkImage_RasterPinnable.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/image/SkSpecialImage_Ganesh.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/mock/GrMockCaps.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/mock/GrMockGpu.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/mock/GrMockTypes.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AAConvexPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AAHairLinePathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AALinearizingConvexPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AtlasInstancedHelper.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AtlasPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AtlasRenderTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/AtlasTextOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/ClearOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DashLinePathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DashOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DefaultPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DrawAtlasOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DrawAtlasPathOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DrawMeshOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/DrawableOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/FillRRectOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/FillRectOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/GrMeshDrawOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/GrOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/GrOvalOpFactory.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelper.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelperWithStencil.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/LatticeOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/OpsTask.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/PathInnerTriangulateOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/PathStencilCoverOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/PathTessellateOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/QuadPerEdgeAA.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/RegionOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/ShadowRRectOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/SmallPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/SmallPathShapeData.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/SoftwarePathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/StrokeRectOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/StrokeTessellateOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/TessellationPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/TextureOp.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/ops/TriangulatingPathRenderer.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/surface/SkSurface_Ganesh.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/tessellate/GrPathTessellationShader.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/tessellate/GrStrokeTessellationShader.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/tessellate/GrTessellationShader.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/tessellate/PathTessellator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/tessellate/StrokeTessellator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/text/GaneshVertexFiller.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/ganesh/text/GrAtlasManager.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/tessellate/FixedCountBufferUtils.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/tessellate/Tessellation.cpp", // AHL: Ganesh GL on the host
++          "src/sksl/codegen/SkSLGLSLCodeGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/sksl/codegen/SkSLMetalCodeGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/sksl/codegen/SkSLPipelineStageCodeGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/sksl/codegen/SkSLWGSLCodeGenerator.cpp", // AHL: Ganesh GL on the host
++          "src/gpu/android/AHardwareBufferUtils.cpp", // AHL: TextureView on the host
++          "src/gpu/ganesh/GrAHardwareBufferImageGenerator.cpp", // AHL: ... hardware buffers
++          "src/gpu/ganesh/surface/SkSurface_AndroidFactories.cpp", // AHL
++          "src/codec/SkCrabbyAvifCodec.cpp", // AHL: HEIF, AVIF (vendor/ahl/avif)
++          "src/codec/SkJpegMultiPicture.cpp", // AHL
++          "src/codec/SkJpegSegmentScan.cpp", // AHL
++          "src/encode/SkJpegGainmapEncoder.cpp", // AHL
++          "src/image/SkImage_AndroidFactories.cpp", // AHL
++          "src/gpu/ganesh/GrAHardwareBufferUtils.cpp", // AHL: TextureView on the host
++          "src/gpu/ganesh/gl/AHardwareBufferGL.cpp", // AHL: TextureView on the host
++          "src/text/gpu/DistanceFieldAdjustTable.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/GlyphVector.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SDFMaskFilter.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SkChromeRemoteGlyphCache.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/Slug.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SlugImpl.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/StrikeCache.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SubRunAllocator.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SubRunContainer.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/SubRunControl.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/TextBlob.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/TextBlobRedrawCoordinator.cpp", // AHL: Ganesh GL on the host
++          "src/text/gpu/VertexFiller.cpp", // AHL: Ganesh GL on the host
            "src/codec/SkRawCodec.cpp",
            "src/ports/SkDebug_stdio.cpp",
            "src/ports/SkOSFile_posix.cpp",
@@ -328,7 +328,7 @@ index dd453bc..3421e10 100644
  #define SK_HAS_WUFFS_LIBRARY
  #endif
  
-+// Weg C: Ganesh GL on the host (hwui SkiaOpenGLPipeline on Mesa EGL)
++// AHL: Ganesh GL on the host (hwui SkiaOpenGLPipeline on Mesa EGL)
 +#ifndef SK_GANESH
 +#define SK_GANESH
 +#endif
@@ -339,9 +339,9 @@ index dd453bc..3421e10 100644
 +
 +// ... and AHardwareBuffers (hwui TextureView layers; libhostgraphics)
 +#define SK_HOST_AHARDWAREBUFFER
-+#define SK_CODEC_DECODES_AVIF   // and HEIF (vendor/weg-c/avif)
++#define SK_CODEC_DECODES_AVIF   // and HEIF (vendor/ahl/avif)
 +
-+// Weg C: N32 is RGBA as on Android (what apps see of ARGB_8888 bitmaps: copyPixelsToBuffer, AndroidBitmap, GLUtils)
++// AHL: N32 is RGBA as on Android (what apps see of ARGB_8888 bitmaps: copyPixelsToBuffer, AndroidBitmap, GLUtils)
  #ifndef SK_R32_SHIFT
 -#define SK_R32_SHIFT 16
 +#define SK_R32_SHIFT 0

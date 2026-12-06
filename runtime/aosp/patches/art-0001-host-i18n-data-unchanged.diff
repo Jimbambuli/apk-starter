@@ -9,7 +9,7 @@ index 53013fd..57b4950 100644
 -	rm -rf $(HOST_OUT)/$(I18N_APEX)
 -	mkdir -p $(HOST_OUT)/$(I18N_APEX)/
 -	cp -R $(TARGET_OUT)/apex/$(I18N_APEX)/etc/ $(HOST_OUT)/$(I18N_APEX)/
-+	# Weg C: rewrite only files that differ. Soong also installs etc/icu/icudt*.dat here (an input of the installed
++	# AHL: rewrite only files that differ. Soong also installs etc/icu/icudt*.dat here (an input of the installed
 +	# libicuuc-host.so); a fresh copy on every run made it newer than the library, so each build relinked ~3400 steps.
 +	(cd $(TARGET_OUT)/apex/$(I18N_APEX) && find etc -type f) | while read f; do \
 +	  cmp -s $(TARGET_OUT)/apex/$(I18N_APEX)/$$f $(HOST_OUT)/$(I18N_APEX)/$$f || \

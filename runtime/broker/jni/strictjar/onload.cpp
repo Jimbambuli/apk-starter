@@ -1,5 +1,5 @@
-// libwegc_strictjar: android.util.jar.StrictJarFile natives (JAR signature verification of v1-signed APKs), AOSP's
-// android_util_jar_StrictJarFile.cpp on libziparchive, registered when probe.D loads it. The host libandroid_runtime
+// libahl_strictjar: android.util.jar.StrictJarFile natives (JAR signature verification of v1-signed APKs), AOSP's
+// android_util_jar_StrictJarFile.cpp on libziparchive, registered when ahl.D loads it. The host libandroid_runtime
 // has them too but registers only the classes named in core_native_classes (box.sh).
 #include <jni.h>
 namespace android { int register_android_util_jar_StrictJarFile(JNIEnv* env); }

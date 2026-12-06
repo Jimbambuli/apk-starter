@@ -1,5 +1,5 @@
 // spawn SOCK|- CTL|- CMD... : (box.sh) runs CMD (bwrap, flatpak-spawn) with an O_PATH descriptor of SOCK on fd 5 (the broker
-// socket of the app's uid: /run/wegc/broker.sock -> /proc/self/fd/5 in its sandbox) and, for an app's zygote, its control
+// socket of the app's uid: /run/ahl/broker.sock -> /proc/self/fd/5 in its sandbox) and, for an app's zygote, its control
 // connection to CTL on fd 6 (-: neither, a tool). CMD dies with the broker thread that started it (as apps with system_server; bwrap's
 // --die-with-parent does not reach this outer process).
 // spawn SOCK|- CTL|- --retry CMD... : (box-flatpak.sh) CMD is a flatpak-spawn whose sandbox says on fd 200 that it began; one that

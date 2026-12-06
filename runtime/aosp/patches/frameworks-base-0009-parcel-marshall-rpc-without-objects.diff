@@ -10,7 +10,7 @@ index f776f8cec..b99d948b9 100644
 -        jniThrowException(env, "java/lang/RuntimeException", "Tried to marshall an RPC Parcel.");
 -        return NULL;
 -    }
-+    // Weg C: every Parcel of an app process is in the RPC format of its session (frameworks-native-0005); without
++    // AHL: every Parcel of an app process is in the RPC format of its session (frameworks-native-0005); without
 +    // objects its bytes are those of the kernel format, so it is marshalled as on a device (objects: exception below)
  
      if (parcel->objectsCount())

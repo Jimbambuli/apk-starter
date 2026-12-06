@@ -24,7 +24,7 @@ static int32_t hardware_level(const VkPhysicalDeviceFeatures *f)
 }
 
 /* {level, compute, apiVersion} of the best device, or null without a Vulkan device */
-JNIEXPORT jintArray JNICALL Java_probe_HostHardware_nVulkan(JNIEnv *env, jclass c)
+JNIEXPORT jintArray JNICALL Java_ahl_HostHardware_nVulkan(JNIEnv *env, jclass c)
 {
 	void *h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
 	if (!h) return NULL;
@@ -86,7 +86,7 @@ static void global(void *data, void *registry, uint32_t name, const char *iface,
 static void global_remove(void *data, void *registry, uint32_t name) {}
 static void (*registry_listener[])(void) = {(void (*)(void))global, (void (*)(void))global_remove};
 
-JNIEXPORT jboolean JNICALL Java_probe_HostHardware_nSeatTouch(JNIEnv *env, jclass c)
+JNIEXPORT jboolean JNICALL Java_ahl_HostHardware_nSeatTouch(JNIEnv *env, jclass c)
 {
 	void *h = dlopen("libwayland-client.so.0", RTLD_NOW | RTLD_LOCAL);
 	if (!h) return JNI_FALSE;

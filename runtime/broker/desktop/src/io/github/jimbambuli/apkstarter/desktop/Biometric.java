@@ -10,7 +10,7 @@ import android.text.TextUtils;
 import com.android.internal.app.AlertActivity;
 import com.android.internal.app.AlertController;
 
-/** The dialog of a BiometricPrompt (SystemUI's on Android) while the broker waits for a finger (probe.Biometrics.Prompt). */
+/** The dialog of a BiometricPrompt (SystemUI's on Android) while the broker waits for a finger (ahl.Biometrics.Prompt). */
 public class Biometric extends AlertActivity implements DialogInterface.OnClickListener {
     private ResultReceiver session;
     private String text = "";

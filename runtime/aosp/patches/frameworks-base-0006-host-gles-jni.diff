@@ -6,7 +6,7 @@ index 637bd35d3..6e7806b68 100644
              srcs: [
                  "platform/host/HostRuntime.cpp",
                  "platform/host/native_window_jni.cpp",
-+                // Weg C: GLSurfaceView/EGL14/GLES20 ... of apps (EGL/GLES of libwegc_gl: Mesa)
++                // AHL: GLSurfaceView/EGL14/GLES20 ... of apps (EGL/GLES of libahl_gl: Mesa)
 +                "platform/host/surface_texture_host.cpp",
 +                "com_google_android_gles_jni_EGLImpl.cpp",
 +                "com_google_android_gles_jni_GLImpl.cpp",
@@ -23,8 +23,8 @@ index 637bd35d3..6e7806b68 100644
 +                "android_opengl_EGL15.cpp",
 +                "android_opengl_EGLExt.cpp",
              ],
-             // Weg C: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/weg-c/gl)
-             shared_libs: ["libwegc_gl"],
+             // AHL: EGL/GLES of the host GPU pipeline in hwui/Skia (vendor/ahl/gl)
+             shared_libs: ["libahl_gl"],
 diff --git a/core/jni/platform/host/HostRuntime.cpp b/core/jni/platform/host/HostRuntime.cpp
 index 4f929b1ce..e8b2b5f1f 100644
 --- a/core/jni/platform/host/HostRuntime.cpp
@@ -33,7 +33,7 @@ index 4f929b1ce..e8b2b5f1f 100644
                                           NELEM(gMethods));
  }
  
-+// Weg C: GL/EGL JNI (generated sources, global namespace)
++// AHL: GL/EGL JNI (generated sources, global namespace)
 +extern int register_com_google_android_gles_jni_EGLImpl(JNIEnv* env);
 +extern int register_com_google_android_gles_jni_GLImpl(JNIEnv* env);
 +extern int register_android_opengl_jni_GLES10(JNIEnv* env);

@@ -1,5 +1,5 @@
-/* Thread priority above what the desktop lets a process set itself (wegcprio.c), in the broker: for its own threads
- * (setpriority() of this library, preloaded in the broker) and for app threads (probe.Priority, binder). The broker asks
+/* Thread priority above what the desktop lets a process set itself (ahlprio.c), in the broker: for its own threads
+ * (setpriority() of this library, preloaded in the broker) and for app threads (ahl.Priority, binder). The broker asks
  * rtkit (org.freedesktop.RealtimeKit1 on the system bus, natively) or the Realtime portal (org.freedesktop.portal.Realtime
  * on the session bus, in a Flatpak) for exactly that thread, with its pid and tid as the broker sees them (the portal maps
  * them out of the Flatpak's pid namespace), never below their MinNiceLevel (rtkit's default -15).
@@ -79,7 +79,7 @@ static int32_t ask(pid_t pid, pid_t tid, int32_t prio, int32_t *got, const char 
 /* Thread tid of process pid (as this process sees them) to niceness prio, which is below what the kernel lets the
  * process set itself. Returns 0 (rtkit/portal set it, or the nearest allowed niceness is set: the exception above) or
  * ESRCH (no such thread); msg: what happened. */
-int32_t wegc_raise(pid_t pid, pid_t tid, int32_t prio, char *msg, size_t n) {
+int32_t ahl_raise(pid_t pid, pid_t tid, int32_t prio, char *msg, size_t n) {
     int32_t got = prio;
     const char *who = "";
     char why[300] = "";
@@ -106,14 +106,14 @@ int32_t wegc_raise(pid_t pid, pid_t tid, int32_t prio, char *msg, size_t n) {
 }
 
 /* the broker's own threads */
-void wegc_set_raise(int32_t (*f)(pid_t, int32_t));
+void ahl_set_raise(int32_t (*f)(pid_t, int32_t));
 static int32_t raise_self(pid_t tid, int32_t prio) {
     char msg[400];
-    int32_t r = wegc_raise(getpid(), tid, prio, msg, sizeof msg);
+    int32_t r = ahl_raise(getpid(), tid, prio, msg, sizeof msg);
     fprintf(stderr, "broker: thread priority of its thread %d: %s\n", tid, msg);
     return r;
 }
 __attribute__((constructor)) static void init(void) {
-    wegc_set_raise(raise_self);
-    unsetenv("LD_PRELOAD");   /* the broker's, not for what it starts (an app's zygote gets libwegcuid.so) */
+    ahl_set_raise(raise_self);
+    unsetenv("LD_PRELOAD");   /* the broker's, not for what it starts (an app's zygote gets libahluid.so) */
 }

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.win"
+    android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <application android:label="Window test" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <activity android:name="io.github.jimbambuli.ahl.win.Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="io.github.jimbambuli.ahl.win.Asks" android:theme="@style/Through" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Over" android:theme="@style/Through" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Floats" android:theme="@style/Floating" />
+        <activity android:name="io.github.jimbambuli.ahl.win.StepB" />
+        <activity android:name="io.github.jimbambuli.ahl.win.StepC" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Glass" />
+        <activity android:name="io.github.jimbambuli.ahl.win.Coords" />
+    </application>
+    <instrumentation android:name="io.github.jimbambuli.ahl.win.Nodes" android:targetPackage="io.github.jimbambuli.ahl.win" />
+</manifest>

@@ -8,11 +8,11 @@
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); F=$(cd $(dirname $0) && pwd -P)
 RUN=$O/run; [ -d $RUN ] && weg $RUN > /dev/null; mkdir -p $RUN/xdg $RUN/home/.config; chmod 700 $RUN/xdg; R=$O/summary.txt; : > $R
 export HOME=$RUN/home XDG_RUNTIME_DIR=$RUN/xdg XDG_DATA_HOME=$RUN/home/.local/share XDG_CONFIG_HOME=$RUN/home/.config XDG_CACHE_HOME=$RUN/home/.cache
-. $F/../broker/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
-export LANG=C.UTF-8 WEGC_HOME=$RUN/w T O F R W=$RUN/w WEGC_INPUT= WEGC_PIPEWIRE= WEGC_PULSE= WEGC_DESKTOP_DATA= WEGC_AUTOSTART= WEGC_STARTER_APK=/nonexistent
+. $F/../tests/smoke/docguard.sh; doc_guard || exit 2   # the document portal below: never the session's
+export LANG=C.UTF-8 AHL_HOME=$RUN/w T O F R W=$RUN/w AHL_INPUT= AHL_PIPEWIRE= AHL_PULSE= AHL_DESKTOP_DATA= AHL_AUTOSTART= AHL_STARTER_APK=/nonexistent
 mkdir -p $W; cp $T/broker/mod.apk $W/; cat > $RUN/inner.sh <<'IN'
-kwin_wayland --virtual --no-lockscreen --socket wegc --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=$!
-for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/wegc ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=wegc
+kwin_wayland --virtual --no-lockscreen --socket ahl --width 1280 --height 800 > $O/kwin.log 2>&1 & KP=$!
+for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahl ] && break; sleep 0.2; done; export WAYLAND_DISPLAY=ahl
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS   # of the instances the portal starts: never the machine's own
 /usr/libexec/flatpak-portal > $O/flatpak-portal.log 2>&1 & PP=$!
 /usr/libexec/xdg-permission-store > $O/permission-store.log 2>&1 & DP1=$!; /usr/libexec/xdg-document-portal > $O/document-portal.log 2>&1 & DP2=$!
@@ -24,17 +24,17 @@ same() { echo "$1: portal $(kill -0 $DP2 2>/dev/null && echo runs || echo gone) 
 cli() { FP_COMMAND=apk-starter FP_PORTAL=1 bash $F/fprun.sh "$@"; }
 chk "the portal stands, mounted" "[ -n '$M' ] && same start"
 x=$(cli install $W/mod.apk 2> $O/install.err); chk "install" "[ '$x' = Success ]"
-cli start org.wegc.mod > $O/start.txt 2>&1
-for i in $(seq 100); do grep -q activityResumed $W/broker.log 2>/dev/null && break; sleep 0.2; done
-bp=$(pgrep -u $(id -u) -f "dalvikvm64.*probe.D broker /data/app $W/run/sock" | head -1)
-chk "the app runs through the broker" "[ -n '$bp' ] && grep -q activityResumed $W/broker.log"
+cli start io.github.jimbambuli.ahl.mod > $O/start.txt 2>&1
+for i in $(seq 100); do grep -q activityResumed $W/log/broker.log 2>/dev/null && break; sleep 0.2; done
+bp=$(pgrep -u $(id -u) -f "dalvikvm64.*ahl.D broker /data/app $W/run/sock" | head -1)
+chk "the app runs through the broker" "[ -n '$bp' ] && grep -q activityResumed $W/log/broker.log"
 # every process in the broker's pid namespace: one top (its parent outside it), the instance's bwrap; all others below it
 ns=$(readlink /proc/$bp/ns/pid); : > $O/pidns.txt
 for p in /proc/[0-9]*; do [ "$(readlink $p/ns/pid 2>/dev/null)" = "$ns" ] || continue
   pp=$(awk '/^PPid:/ { print $2 }' $p/status 2>/dev/null); top=; [ "$(readlink /proc/$pp/ns/pid 2>/dev/null)" = "$ns" ] || top=top
   echo "${p#/proc/} $pp $(cat $p/comm 2>/dev/null) $top" >> $O/pidns.txt; done
 chk "the broker's pid namespace: only its instance (one top, bwrap)" "[ \$(grep -c ' top$' $O/pidns.txt) = 1 ] && grep -q ' bwrap top$' $O/pidns.txt"
-WEGC_BOX="bash $F/fprun.sh" SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $F/../broker/sys.sh $T $O/sys > $O/sys.txt 2>&1
+AHL_BOX="bash $F/fprun.sh" SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $F/../tests/smoke/sys.sh $T $O/sys > $O/sys.txt 2>&1
 chk "after a test bus with service activation beside it (sys.sh)" "same sys"
 # its activated services (xdg-desktop-portal, the document portal) live in its own runtime dir: none names this one (a
 # document portal there unmounts the one it finds, then mounts its own; 1.20 fails to mount instead)

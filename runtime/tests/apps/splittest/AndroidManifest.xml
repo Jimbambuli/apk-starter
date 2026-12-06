@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Split test app (pkg and dexopt smoke tests): its label in a language split (split_de.apk), the base requires its splits -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.split"
+    android:versionCode="1" android:versionName="1.0" android:isSplitRequired="true">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="@string/app_name" android:icon="@android:drawable/sym_def_app_icon">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <uses-library android:name="android.test.runner" />
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
+        <uses-library android:name="io.github.jimbambuli.ahl.none" android:required="false" />
+        <service android:name=".Iso" android:isolatedProcess="true" />
+    </application>
+</manifest>

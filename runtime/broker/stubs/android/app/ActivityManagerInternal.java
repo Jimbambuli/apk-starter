@@ -1,5 +1,5 @@
 package android.app;
-/** Compile-time stub of framework.jar's ActivityManagerInternal: the part the broker implements (probe.SystemServices). */
+/** Compile-time stub of framework.jar's ActivityManagerInternal: the part the broker implements (ahl.SystemServices). */
 public abstract class ActivityManagerInternal {
     public abstract int handleIncomingUser(int callingPid, int callingUid, int userId, boolean allowAll, int allowMode, String name, String callerPackage);
     public abstract boolean isAppForeground(int uid);

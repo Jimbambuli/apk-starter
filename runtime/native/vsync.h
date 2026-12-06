@@ -12,4 +12,4 @@ int64_t vsync_now(void);
 void vsync_kick(void);                       // something happens to a window: no rest for a while
 void vsync_stats(int32_t out[3]);
 void vsync_divisor(int32_t n);              // the process's uid has a frame rate override: every nth vsync (1: all)            // ticks, presented frames, heartbeats
-void wegc_vsync_drawn(struct wl_surface *s);  // a frame of it was committed
+void ahl_vsync_drawn(struct wl_surface *s);  // a frame of it was committed

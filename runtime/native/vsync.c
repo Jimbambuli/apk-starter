@@ -1,4 +1,4 @@
-// Vsync of the process: what SurfaceFlinger's event thread is to Android's DisplayEventReceiver (aosp/vendor/weg-c/composer).
+// Vsync of the process: what SurfaceFlinger's event thread is to Android's DisplayEventReceiver (aosp/vendor/ahl/composer).
 // One thread, asleep unless somebody asked for a vsync. Ticks are on the grid of the display: phase and period from
 // wp_presentation feedback of the process's own frames (without it: the mode's rate), so the timestamps are the display's, not
 // those of a wake-up. No commit is made for a tick: wl_surface.frame and the feedback go with the next frame the app draws.
@@ -171,7 +171,7 @@ static void *loop(void *a) {
 }
 
 // the next vsync, once, to fn (the same for every call), on this file's thread
-API void wegc_vsync_request(void (*fn)(int64_t ts, int64_t period, int64_t expected)) {
+API void ahl_vsync_request(void (*fn)(int64_t ts, int64_t period, int64_t expected)) {
     pthread_mutex_lock(&mu);
     uint8_t was = asked;
     asked = 1; tick_fn = fn;
@@ -201,9 +201,9 @@ static struct surf *find(struct wl_surface *s) {
     return x;
 }
 
-// before a frame of this surface is committed, with a swap interval (libwegc_gl: eglSwapBuffers): until the frame before is on
+// before a frame of this surface is committed, with a swap interval (libahl_gl: eglSwapBuffers): until the frame before is on
 // the display. A hidden window's never is: the thread goes on after a while, as Android's does
-API void wegc_vsync_pace(struct wl_surface *s, int32_t interval) {
+API void ahl_vsync_pace(struct wl_surface *s, int32_t interval) {
     pthread_mutex_lock(&mu);
     if (queue) {
         struct surf *x = find(s);
@@ -222,8 +222,8 @@ API void wegc_vsync_pace(struct wl_surface *s, int32_t interval) {
     pthread_mutex_unlock(&mu);
 }
 
-// a frame of this surface was committed (wlwin.c; libwegc_gl: eglSwapBuffers)
-API void wegc_vsync_drawn(struct wl_surface *s) {
+// a frame of this surface was committed (wlwin.c; libahl_gl: eglSwapBuffers)
+API void ahl_vsync_drawn(struct wl_surface *s) {
     pthread_mutex_lock(&mu);
     if (queue) {
         struct surf *x = find(s);

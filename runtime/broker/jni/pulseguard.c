@@ -1,10 +1,10 @@
 /*
- * libwegc_pulse.so: the sound server's socket as an app gets it (libaudioclient's side of AudioFlinger's checks). The
+ * libahl_pulse.so: the sound server's socket as an app gets it (libaudioclient's side of AudioFlinger's checks). The
  * PulseAudio protocol has no permissions: whoever has the socket records, loads modules into the server (files, network)
  * and moves other programs' streams. Each app therefore gets a socket of this library in the broker; frames pass
  * unchanged with their descriptors (memfd memory stays shared, only references pass here), control packets are let
  * through by this list:
- *   CREATE_RECORD_STREAM  only with RECORD_AUDIO at that moment (probe.Pulse.mayRecord, as AudioFlinger's recordingAllowed)
+ *   CREATE_RECORD_STREAM  only with RECORD_AUDIO at that moment (ahl.Pulse.mayRecord, as AudioFlinger's recordingAllowed)
  *                         and only from the default source, not a device by name or index, nor another stream's monitor;
  *                         the broker mutes the stream in the server while the app may not record (SET_SOURCE_OUTPUT_MUTE
  *                         put between the app's commands, its answer kept from the app, which cannot unmute)
@@ -453,7 +453,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *r)
 	jvm = vm;
 	if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK)
 		return -1;
-	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/Pulse"));
+	cls = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/Pulse"));
 	m_may = (*e)->GetStaticMethodID(e, cls, "mayRecord", "(I)Z");
 	m_recording = (*e)->GetStaticMethodID(e, cls, "recording", "()V");
 	static const JNINativeMethod m[] = {{"nRecording", "()[I", (void *)nRecording}, {"nMute", "(IZ)V", (void *)nMute}, {"nStart", "(Ljava/lang/String;Ljava/lang/String;I)J", (void *)nStart}, {"nStop", "(J)V", (void *)nStop}};

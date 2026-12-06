@@ -8,7 +8,7 @@ index 887a47b..74ffbe1 100644
  #else
 +#include <stdio.h>
 +#include <string.h>
-+// Weg C: a numeric IPv4 address as bionic's getaddrinfo takes it (its inet_pton: four decimal parts of 0..255, leading
++// AHL: a numeric IPv4 address as bionic's getaddrinfo takes it (its inet_pton: four decimal parts of 0..255, leading
 +// zeros allowed), not as glibc's (inet_aton: fewer parts, octal and hexadecimal parts)
 +static inline bool bionic_inet_pton4(const char* src, unsigned char* dst) {
 +  int octets = 0;

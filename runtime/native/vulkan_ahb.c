@@ -1,5 +1,5 @@
-/* VK_ANDROID_external_memory_android_hardware_buffer on the desktop's Vulkan, part of libwegc_vulkan: the buffers of
- * vendor/weg-c/gralloc are linear dmabufs, so to the driver they are VK_EXT_external_memory_dma_buf with
+/* VK_ANDROID_external_memory_android_hardware_buffer on the desktop's Vulkan, part of libahl_vulkan: the buffers of
+ * vendor/ahl/gralloc are linear dmabufs, so to the driver they are VK_EXT_external_memory_dma_buf with
  * VK_EXT_image_drm_format_modifier. What an app passes of the Android extension (also in pNext chains) is translated here;
  * what the driver does not know of it in a chain it skips. */
 #define VK_USE_PLATFORM_ANDROID_KHR
@@ -11,14 +11,14 @@
 #include <android/hardware_buffer.h>
 #include <vulkan/vulkan.h>
 
-#include "wegc_gralloc.h"
+#include "ahl_gralloc.h"
 
 #define API __attribute__((visibility("default")))
 #define HWB VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID
 #define DMA VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT
 
-void *wegc_vk_loader(const char *name);   /* vulkan_android.c */
-#define REAL(n) static PFN_##n real; if (!real) real = (PFN_##n)wegc_vk_loader(#n)
+void *ahl_vk_loader(const char *name);   /* vulkan_android.c */
+#define REAL(n) static PFN_##n real; if (!real) real = (PFN_##n)ahl_vk_loader(#n)
 
 static struct {
 	int (*allocate)(const AHardwareBuffer_Desc *, AHardwareBuffer **);
@@ -51,12 +51,12 @@ static uint32_t ahb_of(VkFormat f)
 	for (size_t i = 0; i < sizeof formats / sizeof *formats; i++) if (formats[i].vk == f) return formats[i].ahb;
 	return 0;
 }
-static const wegc_buffer *buffer_of(const AHardwareBuffer *b, int *fd)
+static const ahl_buffer *buffer_of(const AHardwareBuffer *b, int *fd)
 {
 	const native_handle_t *h = ahb_ok() && b ? ahb.handle(b) : NULL;
-	const wegc_buffer *w = wegc_buffer_of(h);
+	const ahl_buffer *w = ahl_buffer_of(h);
 	if (!w || !w->dmabuf || w->modifier) return NULL;
-	*fd = wegc_buffer_fd(h);
+	*fd = ahl_buffer_fd(h);
 	return w;
 }
 static uint64_t ahb_usage(VkImageUsageFlags u)
@@ -119,7 +119,7 @@ API VkResult vkCreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, c
 	int android = 0;
 	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) android |= !strcmp(ci->ppEnabledExtensionNames[i], VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
 	if (!android) return real(pd, ci, a, out);
-	if (!list) list = (PFN_vkEnumerateDeviceExtensionProperties)wegc_vk_loader("vkEnumerateDeviceExtensionProperties");
+	if (!list) list = (PFN_vkEnumerateDeviceExtensionProperties)ahl_vk_loader("vkEnumerateDeviceExtensionProperties");
 	uint32_t m = 0;
 	list(pd, NULL, &m, NULL);
 	VkExtensionProperties *all = calloc(m + 1, sizeof *all);
@@ -154,7 +154,7 @@ API VkResult vkGetAndroidHardwareBufferPropertiesANDROID(VkDevice d, const AHard
 {
 	REAL(vkGetDeviceProcAddr);
 	int fd;
-	const wegc_buffer *w = buffer_of(b, &fd);
+	const ahl_buffer *w = buffer_of(b, &fd);
 	if (!w) return VK_ERROR_INVALID_EXTERNAL_HANDLE;
 	PFN_vkGetMemoryFdPropertiesKHR get = (PFN_vkGetMemoryFdPropertiesKHR)real(d, "vkGetMemoryFdPropertiesKHR");
 	VkMemoryFdPropertiesKHR fp = {VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
@@ -190,9 +190,9 @@ API VkResult vkCreateImage(VkDevice d, const VkImageCreateInfo *ci, const VkAllo
 	AHardwareBuffer_Desc desc = {.width = ci->extent.width, .height = ci->extent.height, .layers = ci->arrayLayers, .format = ahb_of(f), .usage = ahb_usage(ci->usage)};
 	AHardwareBuffer *probe = NULL;
 	int fd;
-	const wegc_buffer *w = desc.format && ahb_ok() && ahb.allocate(&desc, &probe) == 0 ? buffer_of(probe, &fd) : NULL;
+	const ahl_buffer *w = desc.format && ahb_ok() && ahb.allocate(&desc, &probe) == 0 ? buffer_of(probe, &fd) : NULL;
 	if (!w) { if (probe) ahb.release(probe); return VK_ERROR_FORMAT_NOT_SUPPORTED; }
-	VkSubresourceLayout planes[WEGC_BUFFER_PLANES] = {{0}};
+	VkSubresourceLayout planes[AHL_BUFFER_PLANES] = {{0}};
 	uint32_t n = w->planes;
 	for (uint32_t i = 0; i < n; i++) planes[i] = (VkSubresourceLayout){.offset = w->offset[i], .rowPitch = w->pitch[i]};
 	ahb.release(probe);
@@ -340,7 +340,7 @@ API VkResult vkGetPhysicalDeviceImageFormatProperties2KHR(VkPhysicalDevice pd, c
 }
 
 /* by name (vulkan_android.c): the device's functions only for devices with the extension */
-PFN_vkVoidFunction wegc_vk_ahb_proc(const char *n, int device)
+PFN_vkVoidFunction ahl_vk_ahb_proc(const char *n, int device)
 {
 #define OWN(f) if (!strcmp(n, #f)) return (PFN_vkVoidFunction)f
 	if (!device) { OWN(vkEnumerateDeviceExtensionProperties); OWN(vkCreateDevice); OWN(vkGetPhysicalDeviceImageFormatProperties2); OWN(vkGetPhysicalDeviceImageFormatProperties2KHR); }
@@ -352,6 +352,6 @@ API PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice d, const char *n)
 {
 	REAL(vkGetDeviceProcAddr);
 	if (!strcmp(n, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
-	PFN_vkVoidFunction f = enabled(d) ? wegc_vk_ahb_proc(n, 1) : NULL;
+	PFN_vkVoidFunction f = enabled(d) ? ahl_vk_ahb_proc(n, 1) : NULL;
 	return f ? f : real(d, n);
 }

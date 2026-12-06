@@ -5,7 +5,7 @@
      // Add a task that will verify boot classpath jars that were not
      // pre-compiled.
 -    thread_pool_->AddTask(Thread::Current(), new ZygoteVerificationTask());
-+    // Not on the host: there each app has its own zygote, started with the app (Weg C), and its first fork would wait
++    // Not on the host: there each app has its own zygote, started with the app (AHL), and its first fork would wait
 +    // for this task (Jit::PreZygoteFork); the app's processes verify the classes they use, as children of Android's
 +    // app zygotes do.
 +    if (kIsTargetBuild) {

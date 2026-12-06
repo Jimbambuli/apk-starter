@@ -1,6 +1,6 @@
 /*
- * The camera of an app process (libwegc_camera.so), loaded when the app first uses one: the provider's stream
- * (probe.Camera.Device, the HAL's place; the connection is camera_svc.c's): frames of the camera node into the app's Surfaces:
+ * The camera of an app process (libahl_camera.so), loaded when the app first uses one: the provider's stream
+ * (ahl.Camera.Device, the HAL's place; the connection is camera_svc.c's): frames of the camera node into the app's Surfaces:
  * RGBA (ImageReader, recorder input, CPU surfaces), YCbCr_420_888 and YV12, and BLOB (JPEG, with the camera3 blob trailer as
  * ImageReader expects it); for camera1 into byte arrays.
  */
@@ -135,7 +135,7 @@ static jboolean pwStart(JNIEnv *e, jclass k, jlong h, jint node, jint w, jint hh
     c->on_frame = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, listener), "onFrame", "(J)V");
     struct pw_properties *pr = pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture",
         PW_KEY_MEDIA_ROLE, "Camera", PW_KEY_TARGET_OBJECT, nd->serial, NULL);
-    c->stream = pw_stream_new(m->core, "wegc-camera", pr);
+    c->stream = pw_stream_new(m->core, "ahl-camera", pr);
     pw_stream_add_listener(c->stream, &c->stream_l, &stream_events, c);
     uint8_t buf[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
@@ -290,8 +290,8 @@ static jint pwDeliver(JNIEnv *e, jclass k, jlong h, jobject surface, jint qualit
     if (!c || !c->cur || !w) { anw_put(w); return -EINVAL; }
     if (!buffer_unlock) {
         void *rt = dlopen("libandroid_runtime.so", RTLD_NOW | RTLD_NOLOAD);
-        buffer_lock = rt ? dlsym(rt, "wegc_buffer_lock") : NULL; buffer_lock_ycbcr = rt ? dlsym(rt, "wegc_buffer_lock_ycbcr") : NULL;
-        buffer_unlock = rt ? dlsym(rt, "wegc_buffer_unlock") : NULL;
+        buffer_lock = rt ? dlsym(rt, "ahl_buffer_lock") : NULL; buffer_lock_ycbcr = rt ? dlsym(rt, "ahl_buffer_lock_ycbcr") : NULL;
+        buffer_unlock = rt ? dlsym(rt, "ahl_buffer_unlock") : NULL;
     }
     int fmt = surface_format(w), r = -ENOTSUP;
     ANativeWindowBuffer *b = NULL;
@@ -414,7 +414,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     pthread_key_create(&detach_key, detach);
     JNIEnv *e;
     if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-    jclass cam = (*e)->FindClass(e, "probe/Camera");
+    jclass cam = (*e)->FindClass(e, "ahl/Camera");
     if (!cam || (*e)->RegisterNatives(e, cam, cap_methods, sizeof cap_methods / sizeof cap_methods[0])) return JNI_ERR;
     screencast_register(e);
     return JNI_VERSION_1_6;

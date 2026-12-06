@@ -1,5 +1,5 @@
 package android.accessibilityservice;
-/** Compile-time stub: the methods the shell's UiAutomation connection answers (probe.Instrument.A11y). */
+/** Compile-time stub: the methods the shell's UiAutomation connection answers (ahl.Instrument.A11y). */
 public interface IAccessibilityServiceConnection extends android.os.IInterface {
     void setServiceInfo(AccessibilityServiceInfo info) throws android.os.RemoteException;
     AccessibilityServiceInfo getServiceInfo() throws android.os.RemoteException;

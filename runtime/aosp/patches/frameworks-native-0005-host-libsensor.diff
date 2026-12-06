@@ -7,8 +7,8 @@ index a687a3749..beed870b4 100644
      ],
  }
 +
-+// Weg C: libsensor in the host libandroid_runtime, on its libbinder (the process's one): SystemSensorManager and the NDK's
-+// ASensorManager of apps on the broker's SensorService (module libsensor_host: vendor/weg-c/gui)
++// AHL: libsensor in the host libandroid_runtime, on its libbinder (the process's one): SystemSensorManager and the NDK's
++// ASensorManager of apps on the broker's SensorService (module libsensor_host: vendor/ahl/gui)
 +filegroup {
 +    name: "libsensor_host_srcs",
 +    srcs: [

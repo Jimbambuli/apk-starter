@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- android/multinetwork.h (libandroid): AOSP's net.c on netd_shim.c (aosp/vendor/weg-c/net) ----
+/* ---- android/multinetwork.h (libandroid): AOSP's net.c on netd_shim.c (aosp/vendor/ahl/net) ----
  * bionic's resolver of libc_bio for android_getaddrinfofornetwork (bionic's struct addrinfo, which the caller frees with
  * bionic's freeaddrinfo) */
 #include <netdb.h>
@@ -94,7 +94,7 @@ static void publish_properties(void)
 	fclose(f);
 	fprintf(stderr, "wvndk: %d system properties published for bionic code\n", n);
 }
-/* loaded by probe.D (System.loadLibrary) before the app starts */
+/* loaded by ahl.D (System.loadLibrary) before the app starts */
 JNIEXPORT jint JNI_OnLoad(JavaVM *v, void *r)
 {
 	(void)v; (void)r;

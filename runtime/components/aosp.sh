@@ -1,5 +1,5 @@
 # AOSP outputs: host ART, boot jars incl. unchanged framework.jar/services.jar, host libandroid_runtime (hwui/Skia),
-# our Soong loaders (aosp/vendor/weg-c). Tree: $X (repo checkout, android16-qpr2-release), patches aosp/patches/series.
+# our Soong loaders (aosp/vendor/ahl). Tree: $X (repo checkout, android16-qpr2-release), patches aosp/patches/series.
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
 DEPS=""
 LUNCH=aosp_x86_64-bp4a-userdebug
@@ -9,8 +9,8 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libprobe_a3_rt libprobe_d_rt libwegc_stagefright libwegc_audioeffect_jni libwegc_visualizer libwegc_ldnhncr libwegc_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libwegc_shaper libwegc_amidi libwegc_pdfclient libwegc_FFTEm libwegc_dng libwegc_idmap2 libwegc_connectivity_jni libwegc_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libwegc_rs_jni libwegc_RS_internal libwegc_RSDriver libwegc_RSCacheDir wegc_bcc wegc_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libwegc_gpu libwegc_gui libwegc_kcm libwegc_input libwebviewchromium_plat_support_host
- DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider WegcDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/weg-c/wmshell/WegcWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host
+ DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider Shell MediaProvider DownloadProvider AhlDocumentsUIOverlay WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
@@ -37,29 +37,29 @@ apply_series() {
   done
 }
 # Build check: no genrule of ours edits AOSP sources at build time (sed/awk/perl over them). Changes to AOSP sources are patches
-# (aosp/patches), hooks live in aosp/vendor/weg-c. Looks at our vendor Android.bp files and at the Android.bp lines our series added.
+# (aosp/patches), hooks live in aosp/vendor/ahl. Looks at our vendor Android.bp files and at the Android.bp lines our series added.
 check_no_aosp_sed() {
   local bad p out re='(^|[^[:alnum:]_.-])(sed|awk|perl)([^[:alnum:]_-]|$)'
-  bad=$(grep -rnE "$re" --include=Android.bp $R/aosp/vendor/weg-c || true)$'\n'
+  bad=$(grep -rnE "$re" --include=Android.bp $R/aosp/vendor/ahl || true)$'\n'
   for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u); do
     out=$(git -C $X/$p diff -U0 HEAD -- '*.bp' | grep -E "^\+[^+].*$re" | sed "s|^|$p: |" || true)
     bad+="$out"$'\n'
   done
-  [ -z "${bad//$'\n'/}" ] || { echo "check_no_aosp_sed: a genrule edits AOSP sources at build time; make it a patch or a hook in aosp/vendor/weg-c:"; echo "$bad" | head -20; return 1; }
+  [ -z "${bad//$'\n'/}" ] || { echo "check_no_aosp_sed: a genrule edits AOSP sources at build time; make it a patch or a hook in aosp/vendor/ahl:"; echo "$bad" | head -20; return 1; }
 }
 build() {
   # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
   local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
   apply_series
   check_no_aosp_sed || return 1
-  # only our own vendor/weg-c subdirs; others' subdirs stay
-  local d; for d in $R/aosp/vendor/weg-c/*/; do mkdir -p $X/vendor/weg-c/$(basename $d); rsync -rlc --delete $d $X/vendor/weg-c/$(basename $d)/; done
-  take_slots ${WEGC_AOSP_SLOTS:-3}   # fewer when other work shares the machine (not in the key: same output)
+  # only our own vendor/ahl subdirs; others' subdirs stay
+  local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
+  take_slots ${AHL_AOSP_SLOTS:-3}   # fewer when other work shares the machine (not in the key: same output)
   # FORCE_BUILD_LLVM_COMPONENTS: AOSP's switch for the host's LLVM and clang from their sources instead of the SDK's prebuilt ones, which need
   # libncurses.so.5 (not on the build machine, not in the Flatpak runtime); llvm-rs-cc of CtsRenderscriptTestCases runs on them.
   # Every m in this tree sets it (bau --cts too): another value makes Soong analyse everything again.
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${WEGC_AOSP_SLOTS:-3})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
   local HX=$X/out/host/linux-x86 PO=$X/out/target/product/generic_x86_64 I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
@@ -70,9 +70,9 @@ build() {
   $cp $HX/framework/{core-oj,core-libart,core-icu4j,okhttp,bouncycastle,apache-xml,conscrypt}-hostdex.jar $OUT/art/framework/
   $cp $HX/bin/{dalvikvm64,dex2oat64,idmap2} $OUT/art/bin/
   # RenderScript: scripts' bitcode is compiled (bcc) and linked (ld.mc) at run time against the runtime library (frameworks-rs-0001)
-  $cp $HX/bin/wegc-bcc $OUT/art/bin/bcc; $cp $HX/bin/wegc-ld.mc $OUT/art/bin/ld.mc
+  $cp $HX/bin/ahl-bcc $OUT/art/bin/bcc; $cp $HX/bin/ahl-ld.mc $OUT/art/bin/ld.mc
   local want="libart.so libjavacore.so libopenjdk.so libopenjdkjvm.so libopenjdkjvmti.so libjdwp.so libdt_socket.so libnpt.so libicu_jni.so libjavacrypto.so libandroidio.so
-    libnativebridge.so libandroid_runtime.so libprobe_a3_rt.so libprobe_d_rt.so libwegc_gpu.so libgui.so libwegc_stagefright.so libaudioeffect_jni.so libwegc_shaper.so libwegc_amidi.so libpdfclient.so libFFTEm.so libwegc_dng.so libidmap2.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libwegc_gl.so libwegc_kcm.so libwegc_input.so libwebviewchromium_plat_support.so" l
+    libnativebridge.so libandroid_runtime.so libahl_a3_rt.so libahl_d_rt.so libahl_gpu.so libgui.so libahl_stagefright.so libaudioeffect_jni.so libahl_shaper.so libahl_amidi.so libpdfclient.so libFFTEm.so libahl_dng.so libidmap2.so libframework-connectivity-jni.so libframework-connectivity-tiramisu-jni.so librs_jni.so libRS_internal.so libRSDriver.so libRSCacheDir.so libcompiler_rt.so libneuralnetworks.so libahl_gl.so libahl_kcm.so libahl_input.so libwebviewchromium_plat_support.so" l
   # media extractors: loaded with the first file that is opened (MediaExtractorFactory)
   mkdir -p $OUT/art/lib64/extractors; for l in $EXTRACTORS; do $cp -L $HX/lib64/extractors/$l.so $OUT/art/lib64/extractors/; done
   # audio effects as on a device without a vendor partition: /vendor is /system/vendor (box.sh)
@@ -104,7 +104,7 @@ build() {
   $cp $PO/system/fonts $OUT/system/; $cp $PO/system/etc/{fonts.xml,font_fallback.xml} $OUT/system/etc/
   touch $OUT/system/etc/ld.config.arm64.txt   # bind target for the native bridge bundle
   mkdir -p $OUT/system/etc/permissions; { echo "<permissions>"; sed -n '/<library/,/\/>/p' $X/frameworks/base/data/etc/platform.xml; echo "</permissions>"; } > $OUT/system/etc/permissions/platform.xml
-  # NsdService (probe.Nsd) as the Tethering APEX has it: its code, and its resources app (probe.Pm: an app of the APEX)
+  # NsdService (ahl.Nsd) as the Tethering APEX has it: its code, and its resources app (ahl.Pm: an app of the APEX)
   $cp $I/packages/modules/Connectivity/service/service-connectivity/android_common_apex31/dex/service-connectivity.jar $OUT/system/framework/
   mkdir -p $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources
   $cp $I/packages/modules/Connectivity/service/ServiceConnectivityResources/ServiceConnectivityResources/android_common_apex31/ServiceConnectivityResources.apk $OUT/system/apex/com.android.tethering/priv-app/ServiceConnectivityResources/
@@ -117,10 +117,10 @@ build() {
   for l in $SDKLIBS $TESTLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.impl/android_common/dex/$l.jar") $OUT/system/framework/; done
   for l in $SDKLIBS; do $cp $(find $I/external/apache-http $I/frameworks/base -path "*/$l.xml/android_common/$l.xml") $OUT/system/etc/permissions/; done
   $cp $PO/system/build.prop $OUT/system/
-  python3 -I $R/aosp/vendor/weg-c/media/codecs_xml.py $X/frameworks/av/media/libstagefright/data/media_codecs_sw.xml > $OUT/system/etc/media_codecs.xml
+  python3 -I $R/aosp/vendor/ahl/media/codecs_xml.py $X/frameworks/av/media/libstagefright/data/media_codecs_sw.xml > $OUT/system/etc/media_codecs.xml
   $cp $R/data/media_profiles.xml $OUT/system/etc/
   mkdir -p $OUT/system/usr/share/bmd; $cp $X/external/neven/Embedded/common/data/APIEm/Modules/RFFstd_501.bmd $OUT/system/usr/share/bmd/   # FaceDetector (libFFTEm) as AOSP's prebuilt_usr_share
-  # the compat changes of all modules, as PlatformCompat reads them from system/etc/compatconfig (probe.Services.Compat)
+  # the compat changes of all modules, as PlatformCompat reads them from system/etc/compatconfig (ahl.Services.Compat)
   mkdir -p $OUT/system/etc/compatconfig; $cp $X/out/soong/compat_config/merged_compat_config.xml $OUT/system/etc/compatconfig/
   # unchanged AOSP system apps (platform-signed with the build's key, as framework-res): file picker (Storage Access
   # Framework: DocumentsUI + ExternalStorageProvider), the permission dialogs, the share and "open with" choosers, the SMS database, the shell's package (com.android.shell: android.uid.shell, uid 2000; its components are not started by anything here)
@@ -136,8 +136,8 @@ build() {
   { echo "<permissions>"; sed -n '/<privapp-permissions package="com.android.providers.downloads">/,/<\/privapp-permissions>/p' $X/frameworks/base/data/etc/privapp-permissions-platform.xml; echo "</permissions>"; } \
     > $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
   grep -q WRITE_MEDIA_STORAGE $OUT/system/etc/permissions/privapp-permissions-com.android.providers.downloads.xml
-  # device configuration of DocumentsUI (static resource overlay, vendor/weg-c/overlay) and the idmap2 that enables it
-  mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/WegcDocumentsUIOverlay.apk $OUT/system/product/overlay/
+  # device configuration of DocumentsUI (static resource overlay, vendor/ahl/overlay) and the idmap2 that enables it
+  mkdir -p $OUT/system/product/overlay; $cp $PO/system/product/overlay/AhlDocumentsUIOverlay.apk $OUT/system/product/overlay/
   # key layouts, character maps and device configurations as on a device (EventHub of the broker: vendor .kl files)
   mkdir -p $OUT/system/usr/idc
   $cp $X/frameworks/base/data/keyboards/*.kl $OUT/system/usr/keylayout/
@@ -151,7 +151,7 @@ build() {
   $cp $X/prebuilts/sdk/36/public/android.jar $X/prebuilts/r8/r8.jar $OUT/sdk/
   # the app header of WMShell (W2): its resources and the classes of its views as built, with what they need at run time
   local WS=$I/frameworks/base/libs/WindowManager/Shell/WindowManager-Shell/android_common AX=$X/prebuilts/sdk/current/androidx/m2repository/androidx/core; mkdir -p $OUT/sdk/wmshell
-  local WR=$I/vendor/weg-c/wmshell/WegcWMShellRes/android_common   # linked with final ids like SystemUI (aosp/vendor/weg-c/wmshell)
+  local WR=$I/vendor/ahl/wmshell/AhlWMShellRes/android_common   # linked with final ids like SystemUI (aosp/vendor/ahl/wmshell)
   $cp $WR/package-res.apk $OUT/sdk/wmshell/res.apk; $cp $WR/busybox/R.jar $OUT/sdk/wmshell/R.jar; $cp $WS/kotlin/WindowManager-Shell.jar $OUT/sdk/wmshell/kotlin.jar; $cp $WS/javac/WindowManager-Shell.jar $OUT/sdk/wmshell/javac.jar
   $cp $X/external/kotlinc/lib/kotlin-stdlib.jar $OUT/sdk/wmshell/
   unzip -q -p $(ls $AX/core/*/core-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core.jar; unzip -q -p $(ls $AX/core-ktx/*/core-ktx-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core-ktx.jar

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The NDK's public names by library, from the version scripts of an AOSP tree, as one C source per library with a table of weak
-references to them (broker/ndktest: a name the linker does not find is null there). usage: ndk-symbols.py AOSP OUTDIR ARCH"""
+references to them (tests/apps/ndktest: a name the linker does not find is null there). usage: ndk-symbols.py AOSP OUTDIR ARCH"""
 import os
 import re
 import sys

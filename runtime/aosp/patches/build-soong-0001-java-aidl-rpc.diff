@@ -8,7 +8,7 @@ index 10a35d1..a318478 100644
  
  	aidlMinSdkVersion := j.MinSdkVersion(ctx).String()
  	flags = append(flags, "--min_sdk_version="+aidlMinSdkVersion)
-+	// Weg C: the Java proxies obtain their Parcel for the remote binder (RPC binder) whenever the SDK the module
++	// AHL: the Java proxies obtain their Parcel for the remote binder (RPC binder) whenever the SDK the module
 +	// compiles against has Parcel.obtain(IBinder) (API 33), also if min_sdk_version is lower (module framework jars).
 +	if sdk := j.SdkVersion(ctx); sdk.Kind != android.SdkNone && sdk.Kind != android.SdkCore && sdk.ApiLevel.FinalOrFutureInt() >= 33 {
 +		flags = append(flags, "--rpc")

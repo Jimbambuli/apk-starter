@@ -1,6 +1,6 @@
 /*
  * What every app process has of android.media before it plays or decodes anything: AudioSystem's answers, and the entry
- * points of the classes whose natives are in libraries of their own (libwegc_audio, libwegc_player, libwegc_media, libwegc_stagefright: libpulse,
+ * points of the classes whose natives are in libraries of their own (libahl_audio, libahl_player, libahl_media, libahl_stagefright: libpulse,
  * FFmpeg, AOSP's media stack), loaded when the app first uses one. Loading replaces these natives.
  */
 #include <jni.h>
@@ -8,7 +8,7 @@
 #include <stdio.h>
 
 #include "audio_sys.h"
-#define LOG(...) do { fprintf(stderr, "wegc-audio: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define LOG(...) do { fprintf(stderr, "ahl-audio: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 int session_id(void) { static int next = 1; return __atomic_fetch_add(&next, 8, __ATOMIC_RELAXED) + 8; }
 
@@ -168,12 +168,12 @@ static jboolean load(JNIEnv *e, const char *lib) {   /* false: UnsatisfiedLinkEr
 static void init(JNIEnv *e, jclass c, const char *lib) {
     if (load(e, lib)) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
 }
-/* the codec classes: AOSP's media_jni (libwegc_stagefright) on the codec layer (libwegc_media). Its JNI_OnLoad registers
+/* the codec classes: AOSP's media_jni (libahl_stagefright) on the codec layer (libahl_media). Its JNI_OnLoad registers
  * MediaRecorder's natives too: when MediaRecorder's class initializer ran before (mr_init), its real native_init is due
  * now, whichever class loads the library (else native_setup finds no fields: JNI error "fid == null") */
 static int mr_pending;
 static jboolean load_media(JNIEnv *e) {
-    if (!load(e, "wegc_media") || !load(e, "wegc_stagefright")) return JNI_FALSE;
+    if (!load(e, "ahl_media") || !load(e, "ahl_stagefright")) return JNI_FALSE;
     if (__atomic_exchange_n(&mr_pending, 0, __ATOMIC_ACQ_REL)) {
         jclass c = (*e)->FindClass(e, "android/media/MediaRecorder");
         (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_init", "()V"));
@@ -192,35 +192,35 @@ static void mr_setup(JNIEnv *e, jobject t, jobject weak, jstring pkg, jobject pa
     (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, c, "native_setup", SETUP_RECORDER), weak, pkg, parcel);
 }
 static int (*ports_port_of)(int, uint32_t), (*ports_index_of)(int, int, uint32_t *);
-void wegc_audiosys_ports(int (*port_of)(int, uint32_t), int (*index_of)(int, int, uint32_t *)) { ports_port_of = port_of; ports_index_of = index_of; }
-int wegc_audiosys_port_of(JNIEnv *e, int out, uint32_t index) {
-    if (!ports_port_of && !load(e, "wegc_audio")) { (*e)->ExceptionClear(e); return 0; }
+void ahl_audiosys_ports(int (*port_of)(int, uint32_t), int (*index_of)(int, int, uint32_t *)) { ports_port_of = port_of; ports_index_of = index_of; }
+int ahl_audiosys_port_of(JNIEnv *e, int out, uint32_t index) {
+    if (!ports_port_of && !load(e, "ahl_audio")) { (*e)->ExceptionClear(e); return 0; }
     return ports_port_of ? ports_port_of(out, index) : 0;
 }
-int wegc_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
-    if (!ports_index_of && !load(e, "wegc_audio")) { (*e)->ExceptionClear(e); return 0; }
+int ahl_audiosys_index_of(JNIEnv *e, int out, int id, uint32_t *index) {
+    if (!ports_index_of && !load(e, "ahl_audio")) { (*e)->ExceptionClear(e); return 0; }
     return ports_index_of ? ports_index_of(out, id, index) : 0;
 }
-static wegc_effects_active_fn fx_active;
-static wegc_effects_process_fn fx_process;
-void wegc_audiosys_effects(wegc_effects_active_fn active, wegc_effects_process_fn process) {
+static ahl_effects_active_fn fx_active;
+static ahl_effects_process_fn fx_process;
+void ahl_audiosys_effects(ahl_effects_active_fn active, ahl_effects_process_fn process) {
     __atomic_store_n(&fx_process, process, __ATOMIC_RELEASE); __atomic_store_n(&fx_active, active, __ATOMIC_RELEASE);
 }
-int wegc_audiosys_effects_active(int session, int record) {
-    wegc_effects_active_fn f = __atomic_load_n(&fx_active, __ATOMIC_ACQUIRE);
+int ahl_audiosys_effects_active(int session, int record) {
+    ahl_effects_active_fn f = __atomic_load_n(&fx_active, __ATOMIC_ACQUIRE);
     return f ? f(session, record) : 0;
 }
-void wegc_audiosys_effects_process(int session, int record, void *data, uint32_t frames, int enc, int rate, int channels) {
-    wegc_effects_process_fn f = __atomic_load_n(&fx_process, __ATOMIC_ACQUIRE);
+void ahl_audiosys_effects_process(int session, int record, void *data, uint32_t frames, int enc, int rate, int channels) {
+    ahl_effects_process_fn f = __atomic_load_n(&fx_process, __ATOMIC_ACQUIRE);
     if (f) f(session, record, data, frames, enc, rate, channels);
 }
-static void player_init(JNIEnv *e, jclass c) { init(e, c, "wegc_player"); }
-/* DngCreator: AOSP's natives (of libandroid_runtime on a device) in libwegc_dng, whose JNI_OnLoad registers them; the
+static void player_init(JNIEnv *e, jclass c) { init(e, c, "ahl_player"); }
+/* DngCreator: AOSP's natives (of libandroid_runtime on a device) in libahl_dng, whose JNI_OnLoad registers them; the
  * class initializer's nativeClassInit loads it */
 static void dng_init(JNIEnv *e, jclass c) {
-    if (load(e, "wegc_dng")) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeClassInit", "()V"));
+    if (load(e, "ahl_dng")) (*e)->CallStaticVoidMethod(e, c, (*e)->GetStaticMethodID(e, c, "nativeClassInit", "()V"));
 }
-/* ToneGenerator: AOSP's (libaudioclient, android_media_ToneGenerator) on an AudioTrack of the process, in libwegc_stagefright */
+/* ToneGenerator: AOSP's (libaudioclient, android_media_ToneGenerator) on an AudioTrack of the process, in libahl_stagefright */
 #define SETUP_TONE "(IILjava/lang/String;)V"
 static void tg_setup(JNIEnv *e, jobject t, jint stream, jint volume, jstring pkg) {
     if (!load_media(e)) return;
@@ -234,42 +234,42 @@ static jlong mx_setup(JNIEnv *e, jclass c, jobject fd, jint format) {
 #define SETUP_TRACK "(Ljava/lang/Object;Ljava/lang/Object;[IIIIII[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;)I"
 static jint at_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArray rate, jint chmask, jint chidx, jint fmt, jint bufbytes,
                      jint mode, jintArray session, jobject parcel, jlong native, jboolean offload, jint encap, jobject tuner, jstring pkg) {
-    if (!load(e, "wegc_audio")) return -1;
+    if (!load(e, "ahl_audio")) return -1;
     return (*e)->CallIntMethod(e, t, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, t), "native_setup", SETUP_TRACK), weak, attrs, rate, chmask,
                                chidx, fmt, bufbytes, mode, session, parcel, native, offload, encap, tuner, pkg);
 }
 #define SETUP_RECORD "(Ljava/lang/Object;Ljava/lang/Object;[IIIII[ILandroid/os/Parcel;JII)I"
 static jint ar_setup(JNIEnv *e, jobject t, jobject weak, jobject attrs, jintArray rate, jint chmask, jint chidx, jint fmt, jint bufbytes,
                      jintArray session, jobject source, jlong native, jint sharing, jint hotword) {
-    if (!load(e, "wegc_audio")) return -1;
+    if (!load(e, "ahl_audio")) return -1;
     return (*e)->CallIntMethod(e, t, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, t), "native_setup", SETUP_RECORD), weak, attrs, rate, chmask,
                                chidx, fmt, bufbytes, session, source, native, sharing, hotword);
 }
 static jboolean at_direct(JNIEnv *e, jclass c, jint enc, jint rate, jint mask, jint idx, jint type, jint usage, jint flags) {
-    if (!load(e, "wegc_audio")) return JNI_FALSE;
+    if (!load(e, "ahl_audio")) return JNI_FALSE;
     return (*e)->CallStaticBooleanMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_is_direct_output_supported", "(IIIIIII)Z"), enc, rate, mask, idx, type, usage, flags);
 }
 static jint at_output_rate(JNIEnv *e, jclass c, jint type) {
-    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_output_sample_rate", "(I)I"), type) : 0;
+    return load(e, "ahl_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_output_sample_rate", "(I)I"), type) : 0;
 }
 static jint min_buff(JNIEnv *e, jclass c, jint rate, jint channels, jint format) {
-    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_min_buff_size", "(III)I"), rate, channels, format) : -1;
+    return load(e, "ahl_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "native_get_min_buff_size", "(III)I"), rate, channels, format) : -1;
 }
 static void nop(JNIEnv *e, jobject t) { (void)e; (void)t; }   /* the finalizer of one whose constructor threw */
-/* audio ports (AudioManager.getDevices, AudioDeviceCallback): the sound server's devices, in libwegc_audio (audio_ports.h) */
+/* audio ports (AudioManager.getDevices, AudioDeviceCallback): the sound server's devices, in libahl_audio (audio_ports.h) */
 #define LIST_SIG "(Ljava/util/ArrayList;[I)I"
 static jint ports_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
-    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPorts", LIST_SIG), list, gen) : -1;
+    return load(e, "ahl_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPorts", LIST_SIG), list, gen) : -1;
 }
-static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume) {   /* routing: libwegc_audio's ports */
-    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "getDevicesForAttributes",
+static jint devices_for(JNIEnv *e, jclass c, jobject attrs, jobjectArray out, jboolean for_volume) {   /* routing: libahl_audio's ports */
+    return load(e, "ahl_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "getDevicesForAttributes",
             "(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I"), attrs, out, for_volume) : -1;
 }
 static jint patches_list(JNIEnv *e, jclass c, jobject list, jintArray gen) {
-    return load(e, "wegc_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPatches", LIST_SIG), list, gen) : -1;
+    return load(e, "ahl_audio") ? (*e)->CallStaticIntMethod(e, c, (*e)->GetStaticMethodID(e, c, "listAudioPatches", LIST_SIG), list, gen) : -1;
 }
 static void ph_setup(JNIEnv *e, jobject t, jobject weak) {
-    if (load(e, "wegc_audio"))
+    if (load(e, "ahl_audio"))
         (*e)->CallVoidMethod(e, t, (*e)->GetMethodID(e, (*e)->GetObjectClass(e, t), "native_setup", "(Ljava/lang/Object;)V"), weak);
 }
 static const JNINativeMethod port_handler_methods[] = { {"native_setup", "(Ljava/lang/Object;)V", ph_setup}, {"native_finalize", "()V", nop} };
@@ -363,7 +363,7 @@ static void reg(JNIEnv *e, const char *cls, const JNINativeMethod *m, int n) {
     reg(e, "android/media/AudioSystem", system_methods, sizeof system_methods / sizeof *system_methods);
     reg(e, "android/media/audiopolicy/AudioProductStrategy", strategy_methods, sizeof strategy_methods / sizeof *strategy_methods);
     reg(e, "android/media/audiopolicy/AudioVolumeGroup", volume_group_methods, 1);
-    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "probe/D"));
+    d_class = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "ahl/D"));
     reg(e, "android/media/AudioTrack", track_methods, sizeof track_methods / sizeof *track_methods);
     reg(e, "android/media/AudioRecord", record_methods, sizeof record_methods / sizeof *record_methods);
     reg(e, "android/media/AudioPortEventHandler", port_handler_methods, 2);

@@ -1,5 +1,5 @@
 /*
- * wegc-vaenc: one VA-API encoder (vaenc.h), started by an app process in the app's own sandbox, with the socket on fd 3 and no
+ * ahl-vaenc: one VA-API encoder (vaenc.h), started by an app process in the app's own sandbox, with the socket on fd 3 and no
  * other descriptor but the log. It keeps the sandbox's bounds (namespaces, no capabilities, the app's seccomp filter) and adds
  * its own before the first byte from the app is read: Landlock (the system's files, the GPU; no file of the app) and the
  * seccomp filter of isolated processes (no sockets, nothing opened for writing, no exec, no other process). The app is not
@@ -21,7 +21,7 @@
 #include <va/va.h>
 
 #define SOCK 3
-#define VLOG(...) do { fprintf(stderr, "wegc-vaenc: " __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define VLOG(...) do { fprintf(stderr, "ahl-vaenc: " __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 static AVBufferRef *dev;
 static AVCodecContext *x;

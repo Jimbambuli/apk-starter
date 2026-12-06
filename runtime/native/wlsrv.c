@@ -1,4 +1,4 @@
-// A Wayland compositor for Mesa's EGL inside the process: wegc_wlsrv.h. One client (this process), one thread; it has what Mesa's
+// A Wayland compositor for Mesa's EGL inside the process: ahl_wlsrv.h. One client (this process), one thread; it has what Mesa's
 // EGL asks for (wl_compositor, zwp_linux_dmabuf_v1 with feedback, wl_shm) and shows nothing.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -15,14 +15,14 @@
 #include <wayland-client-core.h>
 #include <wayland-server.h>
 #include "linux-dmabuf-v1-server-protocol.h"
-#include "wegc_wlsrv.h"
+#include "ahl_wlsrv.h"
 // (the client's protocol and the server's have the same names)
 extern const struct wl_interface wl_registry_interface, wl_compositor_interface, wl_surface_interface;
 
 #define API __attribute__((visibility("default")))
 
 struct buf {
-    wegc_srv_buffer b;
+    ahl_srv_buffer b;
     struct wl_resource *res;      // NULL: the client has destroyed it
     struct wl_shm_buffer *shm;
     struct wl_listener gone;      // of a wl_shm buffer
@@ -30,7 +30,7 @@ struct buf {
     uint8_t taken, back;          // back: to be released
     struct buf *next;             // all
 };
-struct wegc_srv_surface {
+struct ahl_srv_surface {
     struct wl_proxy *proxy;
     uint32_t id;
     struct wl_resource *res;
@@ -38,7 +38,7 @@ struct wegc_srv_surface {
     void (*wake)(void *); void *data;
     uint8_t poked, dead;
     int32_t refs;                 // the resource, the user
-    wegc_srv_surface *next;
+    ahl_srv_surface *next;
 };
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
@@ -47,8 +47,8 @@ static struct wl_event_loop *loop;
 static struct wl_client *client;
 static int32_t efd = -1;
 static struct buf *bufs;
-static wegc_srv_surface *surfs;
-static wegc_srv_format *formats; static int32_t nformats;
+static ahl_srv_surface *surfs;
+static ahl_srv_format *formats; static int32_t nformats;
 static uint64_t device;
 static struct wl_event_queue *queue;       // ours on the client's side
 static struct wl_proxy *compositor;
@@ -107,19 +107,19 @@ static struct buf *buf_of(struct wl_resource *r) {   // mu
 
 // ---- zwp_linux_dmabuf_v1 ----
 static void par_gone(struct wl_resource *r) {
-    wegc_planes *p = wl_resource_get_user_data(r);
+    ahl_planes *p = wl_resource_get_user_data(r);
     if (p) { if (p->fd >= 0) close(p->fd); free(p); }
 }
 static void par_add(struct wl_client *c, struct wl_resource *r, int32_t fd, uint32_t i, uint32_t off, uint32_t stride, uint32_t hi, uint32_t lo) {
     (void)c;
-    wegc_planes *p = wl_resource_get_user_data(r);
+    ahl_planes *p = wl_resource_get_user_data(r);
     if (!p || i >= 4) { close(fd); return; }
     p->offset[i] = off; p->pitch[i] = stride; p->modifier = (uint64_t)hi << 32 | lo;
     if (i >= p->planes) p->planes = i + 1;
     if (p->fd < 0) p->fd = fd; else close(fd);   // (Mesa's planes are in one object)
 }
 static struct wl_resource *par_make(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t w, int32_t h, uint32_t format) {
-    wegc_planes *p = wl_resource_get_user_data(r);
+    ahl_planes *p = wl_resource_get_user_data(r);
     struct wl_resource *b = p ? wl_resource_create(c, &wl_buffer_interface, 1, id) : NULL;
     if (!b) return NULL;
     pthread_mutex_lock(&mu);
@@ -142,7 +142,7 @@ static void par_immed(struct wl_client *c, struct wl_resource *r, uint32_t id, i
 }
 static const struct zwp_linux_buffer_params_v1_interface par_impl = {res_destroy, par_add, par_create, par_immed};
 static void dma_params(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    wegc_planes *p = calloc(1, sizeof *p);
+    ahl_planes *p = calloc(1, sizeof *p);
     p->fd = -1;
     struct wl_resource *x = wl_resource_create(c, &zwp_linux_buffer_params_v1_interface, wl_resource_get_version(r), id);
     wl_resource_set_implementation(x, &par_impl, p, par_gone);
@@ -152,7 +152,7 @@ static void dma_feedback(struct wl_client *c, struct wl_resource *r, uint32_t id
     struct wl_resource *f = wl_resource_create(c, &zwp_linux_dmabuf_feedback_v1_interface, wl_resource_get_version(r), id);
     wl_resource_set_implementation(f, &fb_impl, NULL, NULL);
     size_t size = (size_t)nformats * 16;
-    int32_t fd = memfd_create("wegc-formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int32_t fd = memfd_create("ahl-formats", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     uint8_t *t = calloc((size_t)nformats, 16);
     for (int32_t i = 0; i < nformats; i++) { memcpy(t + i * 16, &formats[i].fourcc, 4); memcpy(t + i * 16 + 8, &formats[i].modifier, 8); }
     if (fd < 0 || write(fd, t, size) != (ssize_t)size) perror("wlsrv: formats");
@@ -185,11 +185,11 @@ static void dma_bind(struct wl_client *c, void *d, uint32_t v, uint32_t id) {
 }
 
 // ---- wl_compositor ----
-static void surf_unref(wegc_srv_surface *s) {   // mu
+static void surf_unref(ahl_srv_surface *s) {   // mu
     if (--s->refs) return;
     if (s->committed) buf_unref(s->committed);
     if (s->pending) buf_unref(s->pending);
-    wegc_srv_surface **p = &surfs;
+    ahl_srv_surface **p = &surfs;
     while (*p && *p != s) p = &(*p)->next;
     if (*p) *p = s->next;
     free(s);
@@ -198,7 +198,7 @@ static void set_buf(struct buf **at, struct buf *b) { if (b) b->refs++; if (*at)
 static void s_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
     (void)c; (void)x; (void)y;
     pthread_mutex_lock(&mu);
-    set_buf(&((wegc_srv_surface *)wl_resource_get_user_data(r))->pending, buf_of(b));
+    set_buf(&((ahl_srv_surface *)wl_resource_get_user_data(r))->pending, buf_of(b));
     pthread_mutex_unlock(&mu);
 }
 static void s_ints(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)c; (void)r; (void)x; (void)y; (void)w; (void)h; }
@@ -215,7 +215,7 @@ static void s_int(struct wl_client *c, struct wl_resource *r, int32_t v) { (void
 static void s_offset(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) { (void)c; (void)r; (void)x; (void)y; }
 static void s_commit(struct wl_client *c, struct wl_resource *r) {
     (void)c;
-    wegc_srv_surface *s = wl_resource_get_user_data(r);
+    ahl_srv_surface *s = wl_resource_get_user_data(r);
     pthread_mutex_lock(&mu);
     if (s->pending) {
         if (s->committed) { s->committed->back = 1; wake(); }   // not taken: free again
@@ -230,14 +230,14 @@ static const struct wl_surface_interface surf_impl = {
     .destroy = res_destroy, .attach = s_attach, .damage = s_ints, .frame = s_frame, .set_opaque_region = s_region, .set_input_region = s_region,
     .commit = s_commit, .set_buffer_transform = s_int, .set_buffer_scale = s_int, .damage_buffer = s_ints, .offset = s_offset};
 static void surf_gone(struct wl_resource *r) {
-    wegc_srv_surface *s = wl_resource_get_user_data(r);
+    ahl_srv_surface *s = wl_resource_get_user_data(r);
     pthread_mutex_lock(&mu);
     s->res = NULL;
     surf_unref(s);
     pthread_mutex_unlock(&mu);
 }
 static void c_surface(struct wl_client *c, struct wl_resource *r, uint32_t id) {
-    wegc_srv_surface *s = calloc(1, sizeof *s);
+    ahl_srv_surface *s = calloc(1, sizeof *s);
     s->res = wl_resource_create(c, &wl_surface_interface, wl_resource_get_version(r), id);
     s->id = id; s->refs = 1;
     wl_resource_set_implementation(s->res, &surf_impl, s, surf_gone);
@@ -261,7 +261,7 @@ static int on_wake(int fd, uint32_t mask, void *d) {
     uint64_t n;
     if (read(fd, &n, sizeof n) < 0) return 0;
     for (;;) {   // each poked surface without mu
-        wegc_srv_surface *s;
+        ahl_srv_surface *s;
         pthread_mutex_lock(&mu);
         for (s = surfs; s && !(s->poked && !s->dead); s = s->next) {}
         if (s) { s->poked = 0; s->refs++; }
@@ -285,7 +285,7 @@ static void *run(void *a) {
     return NULL;
 }
 
-API struct wl_display *wegc_srv_open(uint64_t dev, const wegc_srv_format *f, int32_t n) {
+API struct wl_display *ahl_srv_open(uint64_t dev, const ahl_srv_format *f, int32_t n) {
     if (client_dpy) return client_dpy;
     int32_t sv[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv)) return NULL;
@@ -319,12 +319,12 @@ API struct wl_display *wegc_srv_open(uint64_t dev, const wegc_srv_format *f, int
     wl_display_roundtrip_queue(client_dpy, queue);
     return wl_display_get_error(client_dpy) ? NULL : client_dpy;
 }
-API wegc_srv_surface *wegc_srv_surface_new(struct wl_surface **out, void (*fn)(void *), void *data) {
+API ahl_srv_surface *ahl_srv_surface_new(struct wl_surface **out, void (*fn)(void *), void *data) {
     struct wl_proxy *p = wl_proxy_marshal_flags(compositor, 0 /* create_surface */, &wl_surface_interface, wl_proxy_get_version(compositor), 0, NULL);
     if (!p) return NULL;
     wl_display_flush(client_dpy);
     uint32_t id = wl_proxy_get_id(p);
-    wegc_srv_surface *s;
+    ahl_srv_surface *s;
     pthread_mutex_lock(&mu);
     for (;;) {
         for (s = surfs; s && (s->id != id || !s->res || s->proxy); s = s->next) {}
@@ -339,7 +339,7 @@ API wegc_srv_surface *wegc_srv_surface_new(struct wl_surface **out, void (*fn)(v
     *out = (struct wl_surface *)p;
     return s;
 }
-API void wegc_srv_surface_free(wegc_srv_surface *s) {
+API void ahl_srv_surface_free(ahl_srv_surface *s) {
     wl_proxy_marshal_flags(s->proxy, 0 /* destroy */, NULL, wl_proxy_get_version(s->proxy), WL_MARSHAL_FLAG_DESTROY);
     wl_display_flush(client_dpy);
     pthread_mutex_lock(&mu);
@@ -348,7 +348,7 @@ API void wegc_srv_surface_free(wegc_srv_surface *s) {
     surf_unref(s);
     pthread_mutex_unlock(&mu);
 }
-API wegc_srv_buffer *wegc_srv_take(wegc_srv_surface *s, int32_t ms) {
+API ahl_srv_buffer *ahl_srv_take(ahl_srv_surface *s, int32_t ms) {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     t.tv_sec += ms / 1000; t.tv_nsec += (long)(ms % 1000) * 1000000;
@@ -360,14 +360,14 @@ API wegc_srv_buffer *wegc_srv_take(wegc_srv_surface *s, int32_t ms) {
     pthread_mutex_unlock(&mu);
     return b ? &b->b : NULL;
 }
-API void wegc_srv_give_back(wegc_srv_buffer *x) {
+API void ahl_srv_give_back(ahl_srv_buffer *x) {
     struct buf *b = wl_container_of(x, b, b);
     pthread_mutex_lock(&mu);
     b->back = 1;
     if (b->refs == 1) buf_unref(b); else { b->refs--; wake(); }
     pthread_mutex_unlock(&mu);
 }
-API void wegc_srv_poke(wegc_srv_surface *s) {
+API void ahl_srv_poke(ahl_srv_surface *s) {
     pthread_mutex_lock(&mu);
     s->poked = 1;
     pthread_mutex_unlock(&mu);

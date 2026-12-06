@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- System package "desktop" (platform-signed): the desktop's applications as targets of Android's choosers (the broker
-     hands their intents to the desktop's portals, probe.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, the biometric prompt, and the "open with" chooser of the
+     hands their intents to the desktop's portals, ahl.DesktopOpen; the activities never run), the question whether an app may switch on Bluetooth, the biometric prompt, and the "open with" chooser of the
      framework (com.android.internal.app.ResolverActivity, on Android in the package "android") in a process of its own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.apkstarter.desktop"
     android:versionCode="1" android:versionName="1">
@@ -77,7 +77,7 @@
             </intent-filter>
         </activity>
         <!-- DocumentsUI's root "Other files": files outside the shared storage through the desktop's file chooser; served
-             by the broker (probe.OtherFiles), never in a process of this package (a process name no process has) -->
+             by the broker (ahl.OtherFiles), never in a process of this package (a process name no process has) -->
         <provider android:name=".OtherFiles" android:authorities="io.github.jimbambuli.apkstarter.desktop.documents" android:process=":broker"
             android:label="@string/other_files" android:grantUriPermissions="true" android:exported="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">
