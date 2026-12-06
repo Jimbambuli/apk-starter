@@ -118,7 +118,7 @@ final class BluetoothHid extends IBluetoothHidDevice.Stub implements Bluetooth.P
         if (now == last) return;
         int old = last; last = now;
         BluetoothDevice d = bt.device(a.address);
-        try { a.cb.onConnectionStateChanged(d, now); } catch (RemoteException e) { }
+        callback(() -> a.cb.onConnectionStateChanged(d, now));
         Bluetooth.send(new Intent(ACTION).putExtra(BluetoothDevice.EXTRA_DEVICE, d).putExtra(BluetoothProfile.EXTRA_STATE, now)
                 .putExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, old).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND), Bluetooth.CONNECT);
     }
@@ -142,30 +142,35 @@ final class BluetoothHid extends IBluetoothHidDevice.Stub implements Bluetooth.P
         if (a != app || a.address == null) return;
         BluetoothDevice d = bt.device(a.address);
         int type = m[0] & 0xf0, param = m[0] & 0x0f;
-        try {
-            if (type == DATA && !control) {   // output report on the interrupt channel
-                byte id = a.reportIds && m.length > 1 ? m[1] : 0;
-                a.cb.onInterruptData(d, id, Arrays.copyOfRange(m, a.reportIds ? 2 : 1, m.length));
-            } else if (type == GET_REPORT) {
-                int i = 1; byte id = 0; int size = 0;
-                if (a.reportIds && m.length > i) id = m[i++];
-                if ((param & 0x08) != 0 && m.length >= i + 2) size = (m[i] & 0xff) | (m[i + 1] & 0xff) << 8;
-                a.cb.onGetReport(d, (byte) (param & 3), id, size);
-            } else if (type == SET_REPORT) {
-                byte id = a.reportIds && m.length > 1 ? m[1] : 0;
-                a.cb.onSetReport(d, (byte) (param & 3), id, Arrays.copyOfRange(m, a.reportIds ? 2 : 1, m.length));
-            } else if (type == SET_PROTOCOL) {
-                a.protocol = param & 1;
-                a.cb.onSetProtocol(d, (byte) a.protocol);
-                write(a.ctrl, new byte[] {(byte) (HANDSHAKE | SUCCESS)});
-            } else if (type == GET_PROTOCOL) {
-                write(a.ctrl, new byte[] {(byte) DATA, (byte) a.protocol});
-            } else if (type == CONTROL && param == UNPLUG) {
-                a.cb.onVirtualCableUnplug(d);
-                disconnected(a);
-            }
-        } catch (RemoteException e) { }
+        if (type == DATA && !control) {   // output report on the interrupt channel
+            byte id = a.reportIds && m.length > 1 ? m[1] : 0;
+            callback(() -> a.cb.onInterruptData(d, id, Arrays.copyOfRange(m, a.reportIds ? 2 : 1, m.length)));
+        } else if (type == GET_REPORT) {
+            int i = 1; byte id = 0; int size = 0;
+            if (a.reportIds && m.length > i) id = m[i++];
+            if ((param & 0x08) != 0 && m.length >= i + 2) size = (m[i] & 0xff) | (m[i + 1] & 0xff) << 8;
+            byte reportId = id; int bufferSize = size;
+            callback(() -> a.cb.onGetReport(d, (byte) (param & 3), reportId, bufferSize));
+        } else if (type == SET_REPORT) {
+            byte id = a.reportIds && m.length > 1 ? m[1] : 0;
+            callback(() -> a.cb.onSetReport(d, (byte) (param & 3), id, Arrays.copyOfRange(m, a.reportIds ? 2 : 1, m.length)));
+        } else if (type == SET_PROTOCOL) {
+            a.protocol = param & 1;
+            byte protocol = (byte) a.protocol;
+            callback(() -> a.cb.onSetProtocol(d, protocol));
+            write(a.ctrl, new byte[] {(byte) (HANDSHAKE | SUCCESS)});
+        } else if (type == GET_PROTOCOL) {
+            write(a.ctrl, new byte[] {(byte) DATA, (byte) a.protocol});
+        } else if (type == CONTROL && param == UNPLUG) {
+            callback(() -> a.cb.onVirtualCableUnplug(d));
+            disconnected(a);
+        }
     }
+    /** The app's callbacks, in order, on a thread of their own, as HidDeviceService calls them from its handler: a callback may
+     *  call the service again (sendReport, replyReport), whose work runs on BlueZ's thread, which must not wait for the app */
+    private final java.util.concurrent.Executor callbacks = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "bt-hid-callbacks"));
+    private interface Callback { void call() throws RemoteException; }
+    private void callback(Callback c) { callbacks.execute(() -> { try { c.call(); } catch (RemoteException e) { } }); }
     private static boolean write(ParcelFileDescriptor fd, byte[] m) {
         if (fd == null) return false;
         try { return Os.write(fd.getFileDescriptor(), m, 0, m.length) == m.length; } catch (ErrnoException | IOException e) { return false; }
@@ -180,7 +185,7 @@ final class BluetoothHid extends IBluetoothHidDevice.Stub implements Bluetooth.P
         app = null;
         for (Runnable u : a.unexport) u.run();
         a.cb.asBinder().unlinkToDeath(a, 0);
-        try { a.cb.onAppStatusChanged(null, false); } catch (RemoteException e) { }
+        callback(() -> a.cb.onAppStatusChanged(null, false));
     }
     private <T> T on(java.util.concurrent.Callable<T> c) {
         Object[] r = new Object[1];
@@ -214,7 +219,7 @@ final class BluetoothHid extends IBluetoothHidDevice.Stub implements Bluetooth.P
                 }
                 cb.asBinder().linkToDeath(a, 0);
                 app = a;
-                cb.onAppStatusChanged(null, true);
+                callback(() -> cb.onAppStatusChanged(null, true));
                 return true;
             }) == Boolean.TRUE;
         } finally { android.os.Binder.restoreCallingIdentity(id); }
