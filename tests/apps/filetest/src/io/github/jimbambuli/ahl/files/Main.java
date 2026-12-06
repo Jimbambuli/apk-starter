@@ -116,6 +116,9 @@ public class Main extends Activity {
         d.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
         Uri du = r.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), d);
         try (OutputStream o = r.openOutputStream(du)) { o.write("hallo\n".getBytes()); }
+        // Closing the file starts MediaProvider's scan of its path in the background. A rename that overtakes it leaves the
+        // scan looking at a path that is gone: it deletes the row, which the rename has just moved. Wait for the scan's result.
+        awaitSize(du, 6);
         log("own download " + du + " path " + path(du));
         d.clear(); d.put(MediaStore.MediaColumns.DISPLAY_NAME, getPackageName() + "-2.txt");
         log("own download rename " + r.update(du, d, null, null) + " path " + path(du));
@@ -131,6 +134,17 @@ public class Main extends Activity {
         v.put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/AhlFiles");
         return v;
     }
+    /** Waits until MediaProvider's scan has put the size of the written file into the row of u (at most 10 s). */
+    void awaitSize(Uri u, long size) throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            try (Cursor c = getContentResolver().query(u, new String[] {MediaStore.MediaColumns.SIZE}, null, null)) {
+                if (c != null && c.moveToFirst() && c.getLong(0) == size) return;
+            }
+            Thread.sleep(50);
+        }
+        log("scan did not finish " + u);
+    }
+
     String path(Uri u) {
         try (Cursor c = getContentResolver().query(u, new String[] {MediaStore.MediaColumns.DATA}, null, null)) {
             return c != null && c.moveToFirst() ? c.getString(0) : null;

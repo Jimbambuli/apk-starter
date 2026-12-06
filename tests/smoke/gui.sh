@@ -87,7 +87,7 @@ NP=\$!
 [ -n "$AHL_GUI_HELPER" ] && { $AHL_GUI_HELPER > $O/helper.log 2>&1 & HP=\$!; }   # a desktop service of the test
 ${AHL_BOX:-bash $AHL_B/box.sh} broker 2> $O/broker.log &
 BP=\$!
-for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 300); do [ -S $AHL_RUN/sock/shell.sock ] && grep -q 'broker: serving /' $O/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 [ -n "$AHL_GUI_HELPER_READY" ] && for i in \$(seq 150); do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner $AHL_GUI_HELPER_READY 2>/dev/null | grep -q true && break; sleep 0.1; done
 ${AHL_BOX:-bash $AHL_B/box.sh} am $PKG 1 2> $O/am.log
 for i in \$(seq 600); do [ -f $AHL_OUT/ready ] && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done

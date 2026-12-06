@@ -56,7 +56,7 @@ KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --
 for i in \$(seq 50); do [ -S $RUN/xdg/ahl ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahl AHL_PIPEWIRE=$RUN/xdg/pipewire-0 AHL_PULSE=$RUN/xdg/pulse/native
 bash $AHL_B/box.sh broker 2> $D/broker.log & BP=\$!
-for i in \$(seq 300); do [ -S $RUN/b/sock/shell.sock ] && grep -q 'broker: serving' $D/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
+for i in \$(seq 300); do [ -S $RUN/b/sock/shell.sock ] && grep -q 'broker: serving /' $D/broker.log && break; kill -0 \$BP 2>/dev/null || break; sleep 0.1; done
 bash $AHL_B/box.sh am $PKG 1 2> $D/am.log
 A=$RUN/log/$PKG.log
 until_log() { for i in \$(seq \$2); do grep -qE "\$1" \$A 2>/dev/null && return 0; kill -0 \$BP 2>/dev/null || return 1; sleep 0.1; done; return 1; }
