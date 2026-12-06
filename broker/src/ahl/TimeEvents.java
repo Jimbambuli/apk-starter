@@ -14,7 +14,7 @@ final class TimeEvents {
     static final String[] ACTIONS = {Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED};
     private static final String TIMEDATED = "org.freedesktop.timedate1", PATH = "/org/freedesktop/timedate1";
     private static boolean started, ticking;
-    private static Clock.Timer midnight;
+    private static Clock.Timer midnight, nextTick;
     private static long lastRtc, lastElapsed;   // mLastTimeChangeClockTime, mLastTimeChangeRealtime
     private static Dbus bus;
 
@@ -32,9 +32,10 @@ final class TimeEvents {
         } catch (Dbus.Error e) { D.log("broker: time zone: " + e.getMessage()); }
     }
 
-    private static void tick() {
+    private static synchronized void tick() {
+        if (nextTick != null) nextTick.cancel();
         long now = System.currentTimeMillis();
-        Clock.at(true, now - now % 60000 + 60000, () -> {
+        nextTick = Clock.at(true, now - now % 60000 + 60000, () -> {
             send(new Intent(Intent.ACTION_TIME_TICK).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND
                     | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS));
             tick();
@@ -60,11 +61,12 @@ final class TimeEvents {
         long rtc = System.currentTimeMillis(), elapsed = SystemClock.elapsedRealtime();
         synchronized (TimeEvents.class) {
             long expected = lastRtc + (elapsed - lastElapsed);
-            lastRtc = rtc; lastElapsed = elapsed;
             if (Math.abs(rtc - expected) <= 1000) return;
+            lastRtc = rtc; lastElapsed = elapsed;
         }
         D.log("broker: wall clock set");
         scheduleDateChanged();
+        synchronized (TimeEvents.class) { if (ticking) tick(); }   // the next full minute of the new time
         send(new Intent(Intent.ACTION_TIME_CHANGED).addFlags(Intent.FLAG_RECEIVER_REPLACE_PENDING | Intent.FLAG_RECEIVER_REGISTERED_ONLY_BEFORE_BOOT
                 | Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND | Intent.FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS));
     }
