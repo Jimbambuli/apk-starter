@@ -19,11 +19,14 @@ class Tel implements Main.Cmd {
     static void log(String s) { Main.log("tel " + s); }
     static void t(String n, Main.X x) { Main.try_("tel " + n, x); }
 
-    static class Cb extends TelephonyCallback implements TelephonyCallback.ServiceStateListener, TelephonyCallback.DataConnectionStateListener {
+    static class Cb extends TelephonyCallback implements TelephonyCallback.ServiceStateListener, TelephonyCallback.DataConnectionStateListener,
+            TelephonyCallback.SignalStrengthsListener, TelephonyCallback.CellInfoListener {
         final TelephonyManager tm;
         Cb(TelephonyManager tm) { this.tm = tm; }
         @Override public void onServiceStateChanged(ServiceState s) { log("cb service " + s.getState() + " " + s.getOperatorAlphaLong() + " roaming " + s.getRoaming() + " manager " + tm.getNetworkOperatorName()); }
         @Override public void onDataConnectionStateChanged(int s, int t) { log("cb data " + s + " " + t); }
+        @Override public void onSignalStrengthsChanged(android.telephony.SignalStrength s) { log("cb signal " + s.getLevel() + " " + s.getCellSignalStrengths()); }
+        @Override public void onCellInfoChanged(java.util.List<android.telephony.CellInfo> l) { log("cb cells " + l); }
     }
     static class Call extends TelephonyCallback implements TelephonyCallback.CallStateListener {
         @Override public void onCallStateChanged(int s) { log("cb call " + s); }
@@ -44,8 +47,9 @@ class Tel implements Main.Cmd {
                 t("line1", tm::getLine1Number); t("imei", tm::getImei); t("imsi", tm::getSubscriberId); t("iccid", tm::getSimSerialNumber); t("capable", () -> tm.isSmsCapable() + " " + tm.isVoiceCapable() + " " + tm.isDataCapable());
                 t("emergency", () -> { StringBuilder s = new StringBuilder(); for (Map.Entry<Integer, java.util.List<android.telephony.emergency.EmergencyNumber>> e : tm.getEmergencyNumberList().entrySet()) for (android.telephony.emergency.EmergencyNumber n : e.getValue()) s.append(e.getKey()).append(':').append(n.getNumber()).append(' '); return s; });
                 t("is112", () -> tm.isEmergencyNumber("112") + " " + tm.isEmergencyNumber("0791234567")); t("callstate", tm::getCallState); t("count", () -> tm.getActiveModemCount() + " " + tm.getSupportedModemCount());
-                t("enabled", tm::isDataEnabled); t("signal", tm::getSignalStrength); t("cells", tm::getAllCellInfo); t("voicemail", tm::getVoiceMailNumber); t("config", () -> tm.getCarrierConfig().size() > 100);
-                t("privileges", tm::hasCarrierPrivileges); t("carrier", tm::getSimCarrierId);
+                t("enabled", tm::isDataEnabled); t("signal", () -> tm.getSignalStrength().getLevel() + " " + tm.getSignalStrength().getCellSignalStrengths()); t("cells", () -> { StringBuilder b = new StringBuilder(); for (android.telephony.CellInfo i : tm.getAllCellInfo()) { b.append(i.getClass().getSimpleName()).append(' ').append(i.isRegistered());
+                    if (i.getCellIdentity() instanceof android.telephony.CellIdentityLte) { android.telephony.CellIdentityLte x = (android.telephony.CellIdentityLte) i.getCellIdentity(); b.append(" ci ").append(x.getCi()).append(" tac ").append(x.getTac()).append(' ').append(x.getMccString()).append(x.getMncString()); } } return b; }); t("voicemail", tm::getVoiceMailNumber); t("config", () -> tm.getCarrierConfig().size() > 100);
+                t("privileges", tm::hasCarrierPrivileges); t("carrier", () -> tm.getSimCarrierId() + " " + tm.getSimCarrierIdName() + " " + tm.getSimSpecificCarrierId() + " " + tm.getSimSpecificCarrierIdName() + " " + tm.getCarrierIdFromSimMccMnc());
                 t("subs", () -> { StringBuilder s = new StringBuilder(); for (SubscriptionInfo i : sm.getActiveSubscriptionInfoList()) s.append(i.getSubscriptionId()).append(' ').append(i.getSimSlotIndex()).append(' ').append(i.getDisplayName()).append(' ').append(i.getMccString()).append(i.getMncString()).append(' ').append(i.getCountryIso()).append(" num ").append(i.getNumber()).append(" icc ").append(i.getIccId()); return s; });
                 t("default", () -> SubscriptionManager.getDefaultSubscriptionId() + " " + SubscriptionManager.getDefaultSmsSubscriptionId() + " " + SubscriptionManager.getDefaultDataSubscriptionId() + " " + SubscriptionManager.getSlotIndex(1) + " " + sm.getActiveSubscriptionInfoCount() + " " + sm.getActiveSubscriptionInfoCountMax());
                 t("number", () -> sm.getPhoneNumber(1));

@@ -27,9 +27,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The phone process on the modem of ModemManager (ahl.Modem): ITelephony ("phone"), ISub ("isub"), IPhoneSubInfo, ISms, ICarrierConfigLoader and TelephonyRegistry, what apps
  * without privileges may ask, with the permission checks of PhoneInterfaceManager, SubscriptionManagerService and SmsController.
- * The services are there if the desktop has a modem. Connected while a process uses them or an app waits for SMS. Calls are the desktop dialer's
- * (ahl.Telecom): the call state is always idle. Not from ModemManager, and so not here: delivery reports, SMS on
- * the SIM, data SMS to a port, cell broadcast, cells.
+ * The services are there if the desktop has a modem. Connected while a process uses them or an app waits for SMS, and always
+ * when the modem makes calls (Modem.Voice: the phone process is persistent then, ahl.Pstn is its TelephonyConnectionService
+ * in Telecom, which keeps the call state). Not from ModemManager, and so not here: delivery reports, SMS on the SIM, data
+ * SMS to a port.
  */
 final class Telephony implements Broker.Died, Modem.Observer {
     private static Telephony one;
@@ -64,13 +65,31 @@ final class Telephony implements Broker.Died, Modem.Observer {
     }
 
     final Modem modem = new Modem(this);
+    final Pstn pstn = HostHardware.modem() && HostHardware.modemText.contains("'" + Modem.VOICE + "'") ? new Pstn(modem) : null;
     final Registry registry = new Registry();
     private final Set<Integer> users = new HashSet<>();   // uids
-    private Telephony() { Broker.ON_PROCESS_DIED.add(this); Broker.PENDING.add(Telephony::waits); }
+    private Telephony() {
+        Broker.ON_PROCESS_DIED.add(this);
+        Broker.PENDING.add(Telephony::waits);
+        if (pstn != null) use(android.os.Process.PHONE_UID);   // the phone process: persistent, it hears the calls
+    }
+    /** At the start: with a modem that makes calls the phone process and Telecom run (incoming calls ring without an app). */
+    static void startCalls() {
+        if (!HostHardware.modem() || !HostHardware.modemText.contains("'" + Modem.VOICE + "'")) return;
+        service("phone");
+        Broker.service("telecom");
+    }
+    /** The TelephonyConnectionService of the modem, or null (no modem, or one without Modem.Voice). */
+    static Pstn pstn() { if (HostHardware.modem()) service("phone"); return one == null ? null : one.pstn; }
+    static Modem.State state() { return one == null ? new Modem.State(null, Map.of(), Map.of()) : one.modem.state; }
+    /** TelephonyRegistry.notifyCallState from Telecom (CallsManager's call state). */
+    static void callState(int state, String number) { if (one != null) one.registry.callState(state, number); }
+    private static int telecomState() { return one == null || one.pstn == null ? TelephonyManager.CALL_STATE_IDLE : ((Telecom) Broker.service("telecom")).callState(); }
 
     /** A package waits for SMS (a manifest receiver): the broker stays, and starts with the session (Autostart). */
     static boolean waits() {
         if (one == null) return false;
+        if (one.pstn != null) return true;
         for (Pm.Pkg k : Broker.pm.byName.values()) if (Broker.declares(k.uid, "isms")) return true;
         return false;
     }
@@ -84,6 +103,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
             D.log("broker: phone: first user uid " + uid);
             long id = Binder.clearCallingIdentity();
             try { modem.start(); } finally { Binder.restoreCallingIdentity(id); }
+            if (pstn != null) Modem.post(pstn::start);
         }
     }
     public void processDied(int uid, int pid, boolean last) {
@@ -96,7 +116,18 @@ final class Telephony implements Broker.Died, Modem.Observer {
         }
     }
     Modem.State st() { use(); return modem.state; }
-    public void changed() { registry.changed(); }
+    /** The serving cell of Modem.Location (the modem's 3GPP LAC/CI), as the only CellInfo; empty without one. */
+    List<CellInfo> cells() {
+        Modem.State s = st();
+        long t = Binder.clearCallingIdentity();
+        try { CellInfo c = s.cell(modem.lacci()); return c == null ? new ArrayList<>() : new ArrayList<>(List.of(c)); }
+        finally { Binder.restoreCallingIdentity(t); }
+    }
+    public void changed() {
+        registry.changed();
+        if (pstn != null) ((Telecom) Broker.service("telecom")).pstnAccount();
+    }
+    public void call(String path, String member, Object[] args) { if (pstn != null) pstn.signal(path, member, args); }
 
     // ---- permissions. The caller is who Binder says
     static boolean granted(String p) { return Am.checkComponentPermission(p, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) == PackageManager.PERMISSION_GRANTED; }
@@ -155,6 +186,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
     // ---- TelephonyRegistry, with the system properties of the phone process for the apps
     private static final class Listener {
         final int uid, pid, subId; final String pkg; final IPhoneStateListener cb; final Set<Integer> events; ServiceState service; int data = -1, type = -1;
+        SignalStrength signal; List<CellInfo> cells;
         Listener(int uid, int pid, int subId, String pkg, IPhoneStateListener cb, Set<Integer> events) { this.uid = uid; this.pid = pid; this.subId = subId; this.pkg = pkg; this.cb = cb; this.events = events; }
     }
     static final int PROPERTIES = 0x00776701;
@@ -240,10 +272,38 @@ final class Telephony implements Broker.Died, Modem.Observer {
                     ServiceState v = sanitized(s.service(), l.uid);
                     if (l.events.contains(TelephonyCallback.EVENT_SERVICE_STATE_CHANGED) && !v.equals(l.service)) l.cb.onServiceStateChanged(l.service = v);
                     if (l.events.contains(TelephonyCallback.EVENT_DATA_CONNECTION_STATE_CHANGED) && (l.data != s.data() || l.type != s.networkType())) l.cb.onDataConnectionStateChanged(l.data = s.data(), l.type = s.networkType());
+                    SignalStrength g = s.signalStrength();
+                    if ((l.events.contains(TelephonyCallback.EVENT_SIGNAL_STRENGTHS_CHANGED) || l.events.contains(TelephonyCallback.EVENT_SIGNAL_STRENGTH_CHANGED)) && !g.equals(l.signal)) {
+                        l.signal = g;
+                        if (l.events.contains(TelephonyCallback.EVENT_SIGNAL_STRENGTHS_CHANGED)) l.cb.onSignalStrengthsChanged(g);
+                        if (l.events.contains(TelephonyCallback.EVENT_SIGNAL_STRENGTH_CHANGED)) { int asu = g.getGsmSignalStrength(); l.cb.onSignalStrengthChanged(asu == SignalStrength.INVALID ? -1 : asu); }
+                    }
+                    // TelephonyRegistry: cells only for fine location
+                    if ((l.events.contains(TelephonyCallback.EVENT_CELL_INFO_CHANGED) || l.events.contains(TelephonyCallback.EVENT_CELL_LOCATION_CHANGED)) && Bluetooth.granted(Manifest.permission.ACCESS_FINE_LOCATION, l.uid)) {
+                        List<CellInfo> c = cells();
+                        if (!c.equals(l.cells)) {
+                            boolean moved = l.cells == null || c.isEmpty() != l.cells.isEmpty() || !c.isEmpty() && !c.get(0).getCellIdentity().equals(l.cells.get(0).getCellIdentity());
+                            l.cells = c;
+                            if (l.events.contains(TelephonyCallback.EVENT_CELL_INFO_CHANGED)) l.cb.onCellInfoChanged(c);
+                            if (moved && l.events.contains(TelephonyCallback.EVENT_CELL_LOCATION_CHANGED)) l.cb.onCellLocationChanged(c.isEmpty() ? null : c.get(0).getCellIdentity());
+                        }
+                    }
                 }
                 if (!first) return;
-                if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(TelephonyManager.CALL_STATE_IDLE);
-                if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(TelephonyManager.CALL_STATE_IDLE, "");
+                if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(callState);
+                if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(callState, callLog(l) ? callNumber : "");
+            } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
+        }
+        private volatile int callState = TelephonyManager.CALL_STATE_IDLE;
+        private volatile String callNumber = "";
+        /** TelephonyRegistry.canReadCallLog: the number only with READ_CALL_LOG. */
+        private boolean callLog(Listener l) { return Bluetooth.granted(Manifest.permission.READ_CALL_LOG, l.uid); }
+        void callState(int state, String number) {
+            callState = state;
+            callNumber = state == TelephonyManager.CALL_STATE_IDLE ? "" : number;
+            for (Listener l : listeners.values()) try {
+                if (l.events.contains(TelephonyCallback.EVENT_CALL_STATE_CHANGED)) l.cb.onCallStateChanged(state);
+                if (l.events.contains(TelephonyCallback.EVENT_LEGACY_CALL_STATE_CHANGED)) l.cb.onLegacyCallStateChanged(state, callLog(l) ? callNumber : "");
             } catch (RemoteException e) { listeners.remove(l.cb.asBinder()); }
         }
         public void listenWithEventList(boolean renounceFine, boolean renounceCoarse, int subId, String pkg, String feature, IPhoneStateListener cb, int[] events, boolean notifyNow) {
@@ -341,10 +401,10 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public boolean isDataEnabledForReason(int sub, int reason) { return isUserDataEnabled(sub); }
         public boolean isDataConnectivityPossible(int sub) { return st().registered(); }
         public boolean isDataRoamingEnabled(int sub) { return false; }
-        public int getCallState() { return TelephonyManager.CALL_STATE_IDLE; }
+        public int getCallState() { return telecomState(); }
         public int getCallStateForSubscription(int sub, String pkg, String feature) {
             if (targetSdk() >= Build.VERSION_CODES.S) allowed(pkg, "getCallState", PRIVILEGED, READ);
-            return TelephonyManager.CALL_STATE_IDLE;
+            return sub == Modem.SUB ? telecomState() : TelephonyManager.CALL_STATE_IDLE;
         }
         public boolean isRadioOnForSubscriberWithFeature(int sub, String pkg, String feature) { return allowed(pkg, "isRadioOn", PRIVILEGED, READ) && !st().radioOff(); }
         public String getImeiForSlot(int slot, String pkg, String feature) { return identifiers("getImeiForSlot") && slot(slot) ? st().imei() : null; }
@@ -364,17 +424,29 @@ final class Telephony implements Broker.Died, Modem.Observer {
             String n = PhoneNumberUtils.extractNetworkPortion(number);
             return st().emergency().stream().anyMatch(e -> e.getNumber().equals(n));
         }
-        public SignalStrength getSignalStrength(int sub) { return null; }
-        public List<CellInfo> getAllCellInfo(String pkg, String feature) { allowed(pkg, "getAllCellInfo", Manifest.permission.ACCESS_FINE_LOCATION); return new ArrayList<>(); }
-        public CellIdentity getCellLocation(String pkg, String feature) { allowed(pkg, "getCellLocation", Manifest.permission.ACCESS_FINE_LOCATION); return null; }
+        /** SignalStrengthController's last value; no permission. */
+        public SignalStrength getSignalStrength(int sub) { return sub == Modem.SUB || sub == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID ? st().signalStrength() : null; }
+        public List<CellInfo> getAllCellInfo(String pkg, String feature) { return allowed(pkg, "getAllCellInfo", Manifest.permission.ACCESS_FINE_LOCATION) ? cells() : new ArrayList<>(); }
+        public CellIdentity getCellLocation(String pkg, String feature) {
+            if (!allowed(pkg, "getCellLocation", Manifest.permission.ACCESS_FINE_LOCATION)) return null;
+            List<CellInfo> l = cells();
+            return l.isEmpty() ? null : l.get(0).getCellIdentity();
+        }
         public int getCarrierPrivilegeStatus(int sub) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
         public int getCarrierPrivilegeStatusForUid(int sub, int uid) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
         public int checkCarrierPrivilegesForPackage(int sub, String pkg) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
         public int checkCarrierPrivilegesForPackageAnyPhone(String pkg) { return TelephonyManager.CARRIER_PRIVILEGE_STATUS_NO_ACCESS; }
         public List<String> getPackagesWithCarrierPrivileges(int phone) { return new ArrayList<>(); }
         public List<String> getPackagesWithCarrierPrivilegesForAllPhones() { return new ArrayList<>(); }
-        public int getSubscriptionCarrierId(int sub) { return TelephonyManager.UNKNOWN_CARRIER_ID; }
-        public String getSubscriptionCarrierName(int sub) { return null; }
+        /** CarrierResolver of the loaded SIM (no permission, as PhoneInterfaceManager). */
+        private CarrierIds.Carrier resolved(int sub) {
+            Modem.State s = st();
+            if (sub != Modem.SUB || !s.loaded()) return CarrierIds.UNKNOWN;
+            long t = Binder.clearCallingIdentity();
+            try { return CarrierIds.resolve(s.simOperator(), s.imsi(), s.iccId(), s.simName()); } finally { Binder.restoreCallingIdentity(t); }
+        }
+        public int getSubscriptionCarrierId(int sub) { return resolved(sub).id; }
+        public String getSubscriptionCarrierName(int sub) { return resolved(sub).name; }
         public boolean isConcurrentVoiceAndDataAllowed(int sub) { return false; }
         public boolean isWorldPhone(int sub, String pkg, String feature) { return false; }
         public boolean isTtyModeSupported() { return false; }
@@ -385,15 +457,21 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public int isMultiSimSupported(String pkg, String feature) { return TelephonyManager.MULTISIM_NOT_SUPPORTED_BY_HARDWARE; }
         public String getVisualVoicemailPackageName(String pkg, String feature, int sub) { return null; }
         public String[] getForbiddenPlmns(int sub, int app, String pkg, String feature) { return new String[0]; }
-        public PhoneAccountHandle getPhoneAccountHandleForSubscriptionId(int sub) { return null; }
+        /** PhoneUtils.makePstnPhoneAccountHandle of the subscription, if the modem makes calls. */
+        public PhoneAccountHandle getPhoneAccountHandleForSubscriptionId(int sub) { return pstn != null && sub == Modem.SUB && st().subscription() ? Pstn.HANDLE : null; }
         public int getCardIdForDefaultEuicc(int sub, String pkg) { return TelephonyManager.UNINITIALIZED_CARD_ID; }
         public String getSimLocaleForSubscriber(int sub) { return null; }
         /** The caller's first package (TelephonyManager without a context asks for it). */
         public String getCurrentPackageName() { String[] p = Broker.pm.getPackagesForUid(Binder.getCallingUid()); return p == null || p.length == 0 ? null : p[0]; }
         /** No carrier list (carrier_list.pb) here: every carrier is unknown, so no specific id or name either. */
-        public int getSubscriptionSpecificCarrierId(int sub) { return TelephonyManager.UNKNOWN_CARRIER_ID; }
-        public String getSubscriptionSpecificCarrierName(int sub) { return null; }
-        public int getCarrierIdFromMccMnc(int slot, String mccmnc, boolean subscription) { return TelephonyManager.UNKNOWN_CARRIER_ID; }
+        public int getSubscriptionSpecificCarrierId(int sub) { return resolved(sub).specificId; }
+        public String getSubscriptionSpecificCarrierName(int sub) { return resolved(sub).specificName; }
+        /** CarrierResolver.getCarrierIdFromMccMnc; with subscription: the SIM's carrier if it has this MCC/MNC. */
+        public int getCarrierIdFromMccMnc(int slot, String mccmnc, boolean subscription) {
+            if (subscription && slot == Modem.SLOT && mccmnc != null && mccmnc.equals(st().simOperator())) return resolved(Modem.SUB).id;
+            long t = Binder.clearCallingIdentity();
+            try { return mccmnc == null ? TelephonyManager.UNKNOWN_CARRIER_ID : CarrierIds.fromMccMnc(mccmnc); } finally { Binder.restoreCallingIdentity(t); }
+        }
         /** The carrier config's value, else the platform's (config_mms_user_agent[_profile_url]). */
         private String mms(String key, String res) {
             String v = CarrierConfigManager.getDefaultConfig().getString(key);
@@ -410,7 +488,7 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public void requestCellInfoUpdate(int sub, ICellInfoCallback cb, String pkg, String feature) throws RemoteException {
             if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
             if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) throw new SecurityException("Not allowed to access cell info");
-            cb.onCellInfo(new ArrayList<>());
+            cb.onCellInfo(cells());
         }
         /** PickSmsSubscriptionActivity with the one subscription there is (or none). */
         public void enqueueSmsPickResult(String pkg, String tag, com.android.internal.telephony.IIntegerConsumer result) throws RemoteException {

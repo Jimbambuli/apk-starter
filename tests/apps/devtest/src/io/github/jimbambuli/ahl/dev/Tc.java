@@ -54,6 +54,24 @@ class Tc implements Main.Cmd {
                 break;
             }
             case "conf": Main.try_("tc conference", TcService::conference); break;
+            // the SIM's calls (PSTN account), seen and handled in the default dialer's InCallService
+            case "pstn":
+                Main.try_("tc pstn", () -> {
+                    List<PhoneAccountHandle> l = tm.getCallCapablePhoneAccounts();
+                    PhoneAccountHandle p = l.isEmpty() ? null : l.get(0);
+                    PhoneAccount x = p == null ? null : tm.getPhoneAccount(p);
+                    return l.size() + " " + (p == null ? null : p.getComponentName().flattenToShortString() + " " + p.getId()) + " sim " + (x != null && x.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION))
+                            + " default " + tm.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL) + " role " + a.getSystemService(android.app.role.RoleManager.class).isRoleAvailable(android.app.role.RoleManager.ROLE_DIALER);
+                });
+                break;
+            case "state": Main.try_("tc state", () -> tm.isInCall() + " " + a.getSystemService(android.telephony.TelephonyManager.class).getCallState() + " " + TcInCall.CALLS.size()); break;
+            case "dtmf": for (android.telecom.Call x : TcInCall.CALLS) if (x.getState() == android.telecom.Call.STATE_ACTIVE) { x.playDtmfTone('5'); x.stopDtmfTone(); } break;
+            case "hold": for (android.telecom.Call x : TcInCall.CALLS) if (x.getState() == android.telecom.Call.STATE_ACTIVE) x.hold(); break;
+            case "unhold": for (android.telecom.Call x : TcInCall.CALLS) if (x.getState() == android.telecom.Call.STATE_HOLDING) x.unhold(); break;
+            case "merge":
+                for (android.telecom.Call x : TcInCall.CALLS) if (x.getState() == android.telecom.Call.STATE_ACTIVE && !x.getConferenceableCalls().isEmpty()) { x.conference(x.getConferenceableCalls().get(0)); break; }
+                break;
+            case "hangup": for (android.telecom.Call x : TcInCall.CALLS) if (x.getParent() == null) x.disconnect(); break;
             case "end": Main.try_("tc end", TcService::end); break;
             case "tx": {
                 CallAttributes ca = new CallAttributes.Builder(h, CallAttributes.DIRECTION_OUTGOING, "Carla", Uri.parse("sip:carla@example.org"))
