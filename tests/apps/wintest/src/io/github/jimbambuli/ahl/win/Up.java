@@ -34,6 +34,8 @@ public class Up extends Main {
                 + " a11y timeout " + getSystemService(android.view.accessibility.AccessibilityManager.class).getRecommendedTimeoutMillis(5000, android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT)
                 + " monkey " + android.app.ActivityManager.isUserAMonkey());
         log("client background restricted " + getSystemService(android.app.ActivityManager.class).isBackgroundRestricted());
+        java.util.List<android.app.ActivityManager.RecentTaskInfo> recent = getSystemService(android.app.ActivityManager.class).getRecentTasks(10, 0);
+        log("client recent tasks " + recent.size() + " first " + (recent.isEmpty() ? null : recent.get(0).baseActivity.getShortClassName()));
         try { setLocusContext(new android.content.LocusId("w2"), null); log("client locus set"); } catch (RuntimeException e) { log("client locus " + e); }
         try {   // PendingIntent.getIntent (hidden): GET_INTENT_SENDER_INTENT, which an app does not hold
             android.app.PendingIntent pi = android.app.PendingIntent.getActivity(this, 0, new Intent(this, Up.class), android.app.PendingIntent.FLAG_IMMUTABLE);

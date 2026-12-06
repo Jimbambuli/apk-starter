@@ -1367,6 +1367,28 @@ final class Am {
             }
             return l;
         }
+        /** ATMS.getRecentTasks (RecentTasks.getRecentTasksImpl): without GET_TASKS a caller sees only its own; excluded from
+         *  recents (excludeFromRecents, FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) only with RECENT_WITH_EXCLUDED, except the newest
+         *  (isInVisibleRange). The recents here are the living tasks: a finished task is not kept. */
+        public android.content.pm.ParceledListSlice<ActivityManager.RecentTaskInfo> getRecentTasks(int maxNum, int flags, int userId) {
+            int uid = Binder.getCallingUid();
+            boolean allowed = checkComponentPermission(android.Manifest.permission.GET_TASKS, Binder.getCallingPid(), uid, 0, -1, true) == PackageManager.PERMISSION_GRANTED;
+            boolean withExcluded = (flags & ActivityManager.RECENT_WITH_EXCLUDED) != 0;
+            java.util.List<ActivityManager.RecentTaskInfo> l = new java.util.ArrayList<>();
+            int i = 0;
+            for (Start s : tasks()) {
+                boolean excluded = s.ai != null && (s.ai.flags & ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0
+                        || s.intent != null && (s.intent.getFlags() & Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) != 0;
+                if (excluded && !withExcluded && i > 0) { i++; continue; }
+                i++;
+                if (l.size() >= maxNum) break;
+                if (!allowed && s.uid != uid) continue;
+                ActivityManager.RecentTaskInfo t = taskInfo(s, new ActivityManager.RecentTaskInfo(), true);
+                t.id = t.persistentId = t.taskId;
+                l.add(t);
+            }
+            return new android.content.pm.ParceledListSlice<>(l);
+        }
         public int startActivity(IApplicationThread caller, String callingPackage, String featureId, Intent intent,
                 String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags,
                 android.app.ProfilerInfo profilerInfo, Bundle options) {
