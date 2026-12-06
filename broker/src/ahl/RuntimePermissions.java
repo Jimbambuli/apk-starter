@@ -107,7 +107,8 @@ final class RuntimePermissions {
         if (Am.checkComponentPermission(perm, pid, uid, 0, -1, true) != PackageManager.PERMISSION_GRANTED)
             throw new SecurityException(method + ": neither user " + uid + " nor current process has " + perm + ".");
     }
-    static void user(int userId) { if (userId != 0) throw new IllegalArgumentException("unknown user " + userId); }
+    /** The one user; USER_CURRENT and USER_CURRENT_OR_SELF are it (ActivityManagerService.handleIncomingUser). */
+    static void user(int userId) { if (userId != 0 && userId != android.os.UserHandle.USER_CURRENT && userId != android.os.UserHandle.USER_CURRENT_OR_SELF) throw new IllegalArgumentException("unknown user " + userId); }
 
     /** PermissionService.setRuntimePermissionGranted: a runtime permission the package requests; policy- and
      *  system-fixed ones only with ADJUST_RUNTIME_PERMISSIONS_POLICY / by the system. */

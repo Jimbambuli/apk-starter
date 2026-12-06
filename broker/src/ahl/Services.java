@@ -1536,6 +1536,15 @@ final class Services {
         public boolean isCharging() {
             return BatteryProperties.changed().getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0;
         }
+        /** BatteryStatsService.getCellularBatteryStats: UPDATE_DEVICE_STATS or BATTERY_STATS; no modem activity is measured
+         *  here (no modem energy reports through ModemManager): all times and counts 0. */
+        public android.os.connectivity.CellularBatteryStats getCellularBatteryStats() {
+            if (Am.checkComponentPermission(android.Manifest.permission.UPDATE_DEVICE_STATS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED
+                    && Am.checkComponentPermission(android.Manifest.permission.BATTERY_STATS, Binder.getCallingPid(), Binder.getCallingUid(), 0, -1, true) != PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException("Neither user " + Binder.getCallingUid() + " nor current process has android.permission.BATTERY_STATS.");
+            return new android.os.connectivity.CellularBatteryStats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new long[android.os.BatteryStats.NUM_DATA_CONNECTION_TYPES],
+                    new long[android.telephony.CellSignalStrength.getNumSignalStrengthLevels()], new long[android.telephony.ModemActivityInfo.getNumTxPowerLevels()], 0);
+        }
         /** BatteryStatsImpl.computeChargeTimeRemaining: -1 on battery, and on power without charge steps measured (none here) */
         public long computeChargeTimeRemaining() { return -1; }
         /** BatteryStatsService.takeUidSnapshotsAsync: BATTERY_STATS unless only the caller's own uid is asked for (a

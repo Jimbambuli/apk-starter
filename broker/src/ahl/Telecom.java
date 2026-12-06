@@ -36,11 +36,14 @@ import com.android.internal.telecom.IConnectionServiceAdapter;
 import java.util.*;
 
 /**
- * TelecomServiceImpl ("telecom") of a device without a modem: phone accounts (PhoneAccountRegistrar) and self-managed calls,
+ * TelecomServiceImpl ("telecom"): phone accounts (PhoneAccountRegistrar), the SIM's calls and self-managed calls,
  * which VoIP apps make, either through their ConnectionService (ConnectionServiceWrapper: Telecom binds it, creates the
  * connection and follows its states through IConnectionServiceAdapter) or with the transactional API (addCall: CallControl,
- * TransactionalServiceWrapper). The checks are TelecomServiceImpl's. No managed calls: there is no SIM account, and
- * placeCall without a self-managed account goes to the desktop's dialer (tel: link). Self-managed calls make no call state
+ * TransactionalServiceWrapper). The checks are TelecomServiceImpl's. With a modem that makes calls (ModemManager's
+ * Modem.Voice) the SIM has its PSTN account, whose ConnectionService is ahl.Pstn (TelephonyConnectionService, in-process):
+ * placeCall dials there, ringing calls come from there; these managed calls make the call state, go to the call log
+ * (CallLogManager) and ring on the desktop (Ringer, MissedCallNotifier as desktop notifications). Without one placeCall
+ * goes to the desktop's dialer (tel: link). Self-managed calls make no call state
  * (isInCall, getCallState stay idle for others, as for an app without MANAGE_ONGOING_CALLS) and have one audio endpoint, the
  * desktop's speaker; routing and the audio mode stay the app's and the desktop's. The default dialer (the shell's test
  * override; the dialer role is not available on a device that is not voice capable, as on a tablet) gets them in its
@@ -56,10 +59,42 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     private ComponentName systemDialer;   // TelecomServiceImpl.setSystemDialer's override
     private final InCall inCall = new InCall();
 
+    private final Pstn pstn = Telephony.pstn();   // null: no modem that makes calls
+    private Cs pstnCs;
+
     Telecom() {
         load();
         Broker.ON_PROCESS_DIED.add(this);
+        if (pstn == null) return;
+        pstnCs = new Cs(Pstn.SERVICE, Pstn.HANDLE, android.os.Process.PHONE_UID);
+        pstnCs.local = true;
+        bindings.put(Pstn.SERVICE, pstnCs);
+        pstnCs.connected(Pstn.SERVICE, pstn, null, false);
+        pstnAccount();
     }
+    /** TelecomAccountRegistry: the SIM's PSTN account while it has a subscription (not kept on disk, as AOSP registers it at each start). */
+    void pstnAccount() {
+        if (pstn == null) return;
+        Modem.State s = Telephony.state();
+        PhoneAccount a = null;
+        if (s.subscription()) {
+            String name = s.simName().isEmpty() ? s.operatorName() : s.simName();
+            Uri number = s.line1().isEmpty() ? null : Uri.fromParts(PhoneAccount.SCHEME_TEL, s.line1(), null);
+            a = PhoneAccount.builder(Pstn.HANDLE, name.isEmpty() ? "SIM" : name).setAddress(number).setSubscriptionAddress(number)
+                    .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER | PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION | PhoneAccount.CAPABILITY_PLACE_EMERGENCY_CALLS)
+                    .setShortDescription(name).setSupportedUriSchemes(List.of(PhoneAccount.SCHEME_TEL, PhoneAccount.SCHEME_VOICEMAIL)).setIsEnabled(true).build();
+        }
+        synchronized (this) {
+            PhoneAccount old = accounts.get(Pstn.HANDLE);
+            if (a == null ? old == null : a.equals(old)) return;
+            if (a == null) accounts.remove(Pstn.HANDLE); else accounts.put(Pstn.HANDLE, a);
+        }
+        D.log("broker: telecom: PSTN account " + (a == null ? "removed" : "registered"));
+    }
+    /** PstnIncomingCallNotifier's addNewIncomingCall: a ringing call of the modem. */
+    void pstnIncoming(Bundle extras) { if (pstnCs != null) connect(Pstn.HANDLE, true, null, extras, android.os.Process.PHONE_UID); }
+    /** A call of the SIM (or another managed account), not a self-managed or transactional one. */
+    private boolean managed(Call c) { return c.cb == null && !selfManaged(c.h); }
     @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
         try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
     }
@@ -285,7 +320,9 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     private void save() {
         Parcel p = Parcel.obtain();
         try {
-            p.writeTypedList(new ArrayList<>(accounts.values()));
+            List<PhoneAccount> l = new ArrayList<>(accounts.values());
+            l.removeIf(a -> a.getAccountHandle().equals(Pstn.HANDLE));
+            p.writeTypedList(l);
             java.nio.file.Files.write(FILE, p.marshall());
         } catch (Exception e) { D.log("broker: telecom: " + FILE + ": " + e); }
         finally { p.recycle(); }
@@ -331,6 +368,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
         D.log("broker: telecom: call " + c.id + " " + Connection.stateToString(s));
         inCall.update(c);
+        if (managed(c)) managedChanged(c);
         if (s == Connection.STATE_DISCONNECTED && c.cb != null) try { c.cb.removeCallFromTransactionalServiceWrapper(c.id); } catch (RemoteException e) { }
     }
     private interface Ask { void to(ResultReceiver rr) throws RemoteException; }
@@ -384,6 +422,16 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             return;
         }
         if (!Telephony.allowed(pkg, "placeCall", Manifest.permission.CALL_PHONE) || handle == null) return;
+        // UserCallIntentProcessor/NewOutgoingCallIntentBroadcaster: the SIM's account dials; an emergency number only for
+        // the default dialer or CALL_PRIVILEGED, others get the dialer with the number (here the desktop's)
+        boolean sim = account(Pstn.HANDLE) != null && (h == null || h.equals(Pstn.HANDLE))
+                && (PhoneAccount.SCHEME_TEL.equals(handle.getScheme()) || PhoneAccount.SCHEME_VOICEMAIL.equals(handle.getScheme()));
+        boolean emergency = PhoneAccount.SCHEME_TEL.equals(handle.getScheme()) && android.telephony.PhoneNumberUtils.isEmergencyNumber(handle.getSchemeSpecificPart());
+        if (sim && (!emergency || pkg.equals(dialer()) || granted(Manifest.permission.CALL_PRIVILEGED))) {
+            Bundle x = extras == null ? null : extras.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS);
+            connect(Pstn.HANDLE, false, handle, x == null ? new Bundle() : x, uid);
+            return;
+        }
         DesktopOpen.dial(handle, uid);
     }
     /** ConnectionServiceWrapper.createConnection (createConference for a conference): the account's ConnectionService, bound
@@ -423,7 +471,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     /** A bound ConnectionService and Telecom's adapter for it (ConnectionServiceWrapper): one per service, for all its calls. */
     final class Cs extends android.app.IServiceConnection.Stub {
         final ComponentName cn; final PhoneAccountHandle h; final int uid;
-        IConnectionService s; boolean unbound;
+        IConnectionService s; boolean unbound, local;   // local: in this process (ahl.Pstn), never unbound
         private final List<Runnable> pending = new ArrayList<>();   // creations before the service is connected
         Cs(ComponentName cn, PhoneAccountHandle h, int uid) { this.cn = cn; this.h = h; this.uid = uid; }
         /** createConnection or createConference for a new call, once the service is there. */
@@ -464,7 +512,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         /** A call removed: the binding goes with its last call. */
         void removed(Call x) { state(x, Connection.STATE_DISCONNECTED); if (mine().isEmpty()) unbind(); }
         synchronized void unbind() {
-            if (unbound) return;
+            if (unbound || local) return;
             unbound = true;
             synchronized (Telecom.this) { bindings.remove(cn, this); }
             long t = Binder.clearCallingIdentity();
@@ -810,7 +858,7 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
     /** Call.Details of a call (ParcelableCallUtils): self-managed (and transactional); a connection's capabilities and
      *  properties as Connection.toCallCapabilities/Properties convert them, mute, the one route; conference and children. */
     private android.telecom.ParcelableCall parcel(Call c) {
-        int caps, props = android.telecom.Call.Details.PROPERTY_SELF_MANAGED;
+        int caps, props = managed(c) ? 0 : android.telecom.Call.Details.PROPERTY_SELF_MANAGED;
         if (c.cb != null) {
             caps = android.telecom.Call.Details.CAPABILITY_MUTE
                     | ((c.caps & CallAttributes.SUPPORTS_SET_INACTIVE) != 0 ? android.telecom.Call.Details.CAPABILITY_HOLD | android.telecom.Call.Details.CAPABILITY_SUPPORT_HOLD : 0);
@@ -853,20 +901,20 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
      */
     final class InCall extends android.app.IServiceConnection.Stub {
         private com.android.internal.telecom.IInCallService s;
-        private boolean bound;
+        private boolean bound, self;   // self: the service asks for self-managed calls too
         private final Set<String> shown = new HashSet<>();
         private java.util.concurrent.ScheduledFuture<?> unbinding;
 
         synchronized void update(Call c) {
             if (c.state == Connection.STATE_NEW) return;
-            if (!bound && c.state != Connection.STATE_DISCONNECTED) bound = bind();
-            if (!bound) return;
+            if (!bound && c.state != Connection.STATE_DISCONNECTED) bound = bind(managed(c));
+            if (!bound || !managed(c) && !self) return;
             if (s != null) send(c);
             if (live().isEmpty() && unbinding == null) unbinding = Scheduling.TIMER.schedule(this::idle, 2, java.util.concurrent.TimeUnit.SECONDS);
             else if (!live().isEmpty() && unbinding != null) { unbinding.cancel(false); unbinding = null; }
         }
         private List<Call> live() {
-            synchronized (Telecom.this) { List<Call> l = new ArrayList<>(); for (Call c : calls.values()) if (c.state != Connection.STATE_NEW) l.add(c); return l; }
+            synchronized (Telecom.this) { List<Call> l = new ArrayList<>(); for (Call c : calls.values()) if (c.state != Connection.STATE_NEW && (managed(c) || self)) l.add(c); return l; }
         }
         private void send(Call c) {
             boolean gone = c.state == Connection.STATE_DISCONNECTED;
@@ -875,7 +923,8 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 else { s.updateCall(parcel(c)); if (gone) shown.remove(c.id); }
             } catch (RemoteException e) { D.log("broker: telecom: in-call service: " + e); }
         }
-        private boolean bind() {
+        /** managed: for a managed call, else only a service that asks for self-managed calls. */
+        private boolean bind(boolean managed) {
             String pkg = dialer();
             if (pkg == null) return false;
             long t = Binder.clearCallingIdentity();
@@ -884,7 +933,8 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
                 for (Object o : Broker.pm.queryIntentServices(i, null, PackageManager.GET_META_DATA, 0).getList()) {
                     android.content.pm.ServiceInfo si = ((android.content.pm.ResolveInfo) o).serviceInfo;
                     if (!Manifest.permission.BIND_INCALL_SERVICE.equals(si.permission) || si.metaData == null
-                            || !si.metaData.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_UI) || !si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS)) continue;
+                            || !si.metaData.getBoolean(TelecomManager.METADATA_IN_CALL_SERVICE_UI) || !managed && !si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS)) continue;
+                    self = si.metaData.getBoolean(TelecomManager.METADATA_INCLUDE_SELF_MANAGED_CALLS);
                     int b = ActiveServices.bind(i.setPackage(null).setComponent(new ComponentName(si.packageName, si.name)), null, this,
                             Context.BIND_AUTO_CREATE | Context.BIND_FOREGROUND_SERVICE | Context.BIND_ALLOW_BACKGROUND_ACTIVITY_STARTS, null, "android",
                             android.os.Process.SYSTEM_UID, android.os.Process.myPid());
@@ -1101,19 +1151,81 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
         }
     }
 
-    // ---- the rest as before: no managed calls, no SIM accounts
-    public boolean isInCall(String pkg, String feature) { Telephony.allowed(pkg, "isInCall", Telephony.READ); return false; }
-    public boolean isInManagedCall(String pkg, String feature) { Telephony.allowed(pkg, "isInManagedCall", Telephony.READ); return false; }
-    public boolean isRinging(String pkg) { return false; }
-    public int getCallState() { return TelephonyManager.CALL_STATE_IDLE; }
+    // ---- the call state of managed calls (CallsManager, TelephonyRegistry.notifyCallState), the call log, ringing
+    /** CallsManager.getCallState: ringing if a managed call rings, off hook if one is up, else idle. */
+    synchronized int callState() {
+        int r = TelephonyManager.CALL_STATE_IDLE;
+        for (Call c : calls.values()) {
+            if (!managed(c) || c.state == Connection.STATE_DISCONNECTED || c.state == Connection.STATE_NEW) continue;
+            if (c.state == Connection.STATE_RINGING) return TelephonyManager.CALL_STATE_RINGING;
+            r = TelephonyManager.CALL_STATE_OFFHOOK;
+        }
+        return r;
+    }
+    private int toldState = TelephonyManager.CALL_STATE_IDLE;
+    private final Ringer ringer = new Ringer();
+    /** A managed call changed: the call state to the phone's listeners, the ringer, at its end the call log. */
+    private void managedChanged(Call c) {
+        int now = callState();
+        String number = c.address == null ? "" : c.address.getSchemeSpecificPart();
+        boolean changed;
+        synchronized (this) { changed = now != toldState; toldState = now; }
+        if (changed) Telephony.callState(now, number);
+        ringer.ring(c);
+        if (c.state == Connection.STATE_DISCONNECTED) CallLogs.log(c.incoming, c.address, c.h, c.created, c.connected, c.cause);
+    }
+    /** isInCall: any call but a self-managed one. */
+    public boolean isInCall(String pkg, String feature) { Telephony.allowed(pkg, "isInCall", Telephony.READ); return callState() != TelephonyManager.CALL_STATE_IDLE; }
+    public boolean isInManagedCall(String pkg, String feature) { Telephony.allowed(pkg, "isInManagedCall", Telephony.READ); return callState() != TelephonyManager.CALL_STATE_IDLE; }
+    public boolean isRinging(String pkg) { return canReadPhoneState(pkg, "isRinging") && callState() == TelephonyManager.CALL_STATE_RINGING; }
+    public int getCallState() { return callState(); }
     /** The caller's package, READ_PHONE_STATE from target SDK S on; self-managed calls make no call state. */
     public int getCallStateUsingPackage(String pkg, String feature) {
         callingPackage(pkg);
         if (Telephony.targetSdk() >= android.os.Build.VERSION_CODES.S && !canReadPhoneState(pkg, "getCallState"))
             throw new SecurityException("getCallState API requires READ_PHONE_STATE for API version 31+");
-        return TelephonyManager.CALL_STATE_IDLE;
+        return callState();
     }
-    public boolean endCall(String pkg) { if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw Telephony.denied("endCall", Manifest.permission.ANSWER_PHONE_CALLS); return false; }
+    /** CallsManager.endCall: the ringing call is rejected, else the foreground (active, dialing or held) managed call ends. */
+    public boolean endCall(String pkg) {
+        if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw Telephony.denied("endCall", Manifest.permission.ANSWER_PHONE_CALLS);
+        Call r = null;
+        synchronized (this) {
+            for (Call c : calls.values()) if (managed(c) && c.state == Connection.STATE_RINGING) { r = c; break; }
+            if (r == null) for (Call c : calls.values()) if (managed(c) && c.parent == null && c.state != Connection.STATE_DISCONNECTED && c.state != Connection.STATE_NEW) { r = c; if (c.state == Connection.STATE_ACTIVE) break; }
+        }
+        if (r == null || r.cs == null || r.cs.s == null) return false;
+        try { if (r.state == Connection.STATE_RINGING) r.cs.s.reject(r.id, null); else r.cs.s.disconnect(r.id, null); } catch (RemoteException e) { return false; }
+        return true;
+    }
+    /** Ringer and MissedCallNotifierImpl as desktop notifications (org.freedesktop.Notifications): the ringing call with the
+     *  desktop theme's incoming call sound, a missed call after it. */
+    static final class Ringer {
+        private String ringing; private int note;
+        synchronized void ring(Call c) {
+            if (!c.incoming) return;
+            String who = c.name != null ? c.name.toString() : c.address != null ? c.address.getSchemeSpecificPart() : "";
+            if (c.state == Connection.STATE_RINGING && ringing == null) {
+                ringing = c.id;
+                note = notify("Incoming call", who, 2, 0);
+            } else if (c.id.equals(ringing) && c.state != Connection.STATE_RINGING) {
+                ringing = null;
+                boolean missed = c.state == Connection.STATE_DISCONNECTED && c.cause != null && c.cause.getCode() == DisconnectCause.MISSED;
+                if (missed) notify("Missed call", who, 1, note);   // replaces the ringing one
+                else if (note != 0) try { DesktopNotifications.gdbus(DesktopNotifications.DEST + ".CloseNotification", String.valueOf(note)); } catch (Exception e) { D.log("broker: telecom: " + e.getMessage()); }
+                note = 0;
+            }
+        }
+        private static int notify(String title, String who, int urgency, int replaces) {
+            String hints = "{'sound-name': <'phone-incoming-call'>, 'urgency': <byte " + urgency + ">}";
+            try {
+                String out = DesktopNotifications.gdbus(DesktopNotifications.DEST + ".Notify", "'Phone'", String.valueOf(replaces), "'call-start'", DesktopNotifications.str(title), DesktopNotifications.str(who), "@as []", hints, "-1");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("uint32 (\\d+)").matcher(out);
+                D.log("broker: telecom: desktop notification \"" + title + "\" " + who);
+                return m.find() ? Integer.parseInt(m.group(1)) : 0;
+            } catch (Exception e) { D.log("broker: telecom: no desktop notification: " + e.getMessage()); return 0; }
+        }
+    }
     /** TelecomServiceImpl.canReadPhoneState: privileged, the default dialer, or READ_PHONE_STATE with its app op. */
     private boolean canReadPhoneState(String pkg, String what) {
         if (granted(Telephony.PRIVILEGED) || pkg != null && pkg.equals(dialer())) return true;
@@ -1201,7 +1313,17 @@ final class Telecom extends com.android.internal.telecom.ITelecomService.Stub im
             return l.isEmpty() ? null : l.get(0);
         } finally { Binder.restoreCallingIdentity(t); }
     }
-    public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme, String pkg, String feature) { Telephony.allowed(pkg, "getDefaultOutgoingPhoneAccount", Telephony.PRIVILEGED, Telephony.READ); return null; }
+    /** PhoneAccountRegistrar.getOutgoingPhoneAccountForScheme: nothing chosen by the user; the only call-capable account that
+     *  supports the scheme (here the SIM's). */
+    public PhoneAccountHandle getDefaultOutgoingPhoneAccount(String scheme, String pkg, String feature) {
+        if (!Telephony.allowed(pkg, "getDefaultOutgoingPhoneAccount", Telephony.PRIVILEGED, Telephony.READ)) return null;
+        PhoneAccountHandle r = null;
+        synchronized (this) {
+            for (PhoneAccount a : accounts.values())
+                if (a.isEnabled() && a.hasCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER) && a.supportsUriScheme(scheme)) { if (r != null) return null; r = a.getAccountHandle(); }
+        }
+        return r;
+    }
     /** The default dialer or READ_PHONE_STATE; nothing selected (no SIM accounts). */
     public PhoneAccountHandle getUserSelectedOutgoingPhoneAccount(String pkg) {
         if (!canReadPhoneState(pkg, "getUserSelectedOutgoingPhoneAccount")) throw new SecurityException("Only the default dialer, or caller with READ_PHONE_STATE can call this method");

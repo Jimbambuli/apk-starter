@@ -8,6 +8,7 @@ import java.util.List;
 /** The default dialer's in-call service (with self-managed calls): answers a ringing call, sends extras and an RTT request
  *  to an active one, and logs what Telecom tells it. */
 public class TcInCall extends InCallService {
+    static final List<Call> CALLS = new java.util.concurrent.CopyOnWriteArrayList<>();
     static void log(String s) { Tc.log("incall " + s); }
     static String d(Call c) {
         Call.Details x = c.getDetails();
@@ -15,6 +16,7 @@ public class TcInCall extends InCallService {
                 + " children " + c.getChildren().size() + " hold " + x.can(Call.Details.CAPABILITY_HOLD) + " app " + x.getExtras().getString("app");
     }
     @Override public void onCallAdded(Call c) {
+        CALLS.add(c);
         log("added " + d(c));
         c.registerCallback(new Call.Callback() {
             boolean once;
@@ -34,6 +36,6 @@ public class TcInCall extends InCallService {
         });
         if (c.getState() == Call.STATE_RINGING) c.answer(android.telecom.VideoProfile.STATE_AUDIO_ONLY);
     }
-    @Override public void onCallRemoved(Call c) { log("removed " + d(c)); }
+    @Override public void onCallRemoved(Call c) { CALLS.remove(c); log("removed " + d(c)); }
     @Override public void onCallAudioStateChanged(android.telecom.CallAudioState s) { log("audio " + s.getRoute()); }
 }

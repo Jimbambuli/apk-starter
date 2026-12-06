@@ -3,7 +3,8 @@
 printed. usage: devfake.py SOCKET SERVICE...   SERVICE: fprint, neard, mm, mmnosim (no SIM), mmnone (no modem). Commands on stdin:
 fprint: "finger STATUS" (verify-match, verify-no-match ...: while a client verifies), "enrolled 0|1", "reader 0|1", "reset" (nothing claimed), "state";
 neard: "tag JSON" (type, uid, records: comes into the field, if polled), "untag", "power 0|1", "nfcstate";
-mm: "sms NUMBER TEXT" (received), "modem PROP N", "gpp PROP N|TEXT", "fail 0|1" (sending);
+mm: "sms NUMBER TEXT" (received), "modem PROP N", "rsrp DBM" (Modem.Signal's LTE value), "gpp PROP N|TEXT", "fail 0|1" (sending), "ring NUMBER" (an incoming call),
+"far answer|hangup|busy" (the other end of the calls), "calls" (their states);
 "die NAME" (a service's bus name goes), back likewise"""
 import json, subprocess, sys, threading
 from gi.repository import Gio, GLib
@@ -103,7 +104,8 @@ def neard():
     COMMANDS.update(tag=tag, untag=untag, power=lambda a: changed(A, N + '.Adapter', {'Powered': V('b', a[0] == '1')}), nfcstate=lambda a: out('state polling', objs[A][N + '.Adapter']['Polling'].unpack()))
     own(N)
 
-# ---- ModemManager (1.24): one modem, SIM, SMS
+# ---- ModemManager (1.24): one modem, SIM, SMS, voice calls (introspection/org.freedesktop.ModemManager1.Modem.Voice.xml, .Call.xml;
+# MMCallState 1 dialing 2 ringing-out 3 ringing-in 4 active 5 held 6 waiting 7 terminated, MMCallStateReason, MMCallDirection 1 in 2 out)
 def mm(sim=True, modem=True):
     M, P = 'org.freedesktop.ModemManager1', '/org/freedesktop/ModemManager1'
     MO, SI = P + '/Modem/0', P + '/SIM/0'
@@ -113,7 +115,7 @@ def mm(sim=True, modem=True):
         sims[p] = dict({'State': V('u', 0), 'PduType': V('u', 0), 'Number': V('s', ''), 'Text': V('s', ''), 'Data': V('ay', b''), 'SMSC': V('s', ''), 'Timestamp': V('s', '')}, **k)
         others(p, M + '.Sms')
         return p
-    def hook(sender, path, itf, method, a, inv):
+    def mms_hook(sender, path, itf, method, a, inv):
         if method == 'Create': return inv.return_value(V('(o)', (sms(Number=V('s', a[0].get('number', '')), Text=V('s', a[0].get('text', ''))),)))
         inv.return_dbus_error('org.freedesktop.DBus.Error.UnknownMethod', method)
     def other(c, sender, path, itf, method, args, inv):
@@ -127,13 +129,94 @@ def mm(sim=True, modem=True):
     sims[SI] = {'Active': V('b', True), 'SimIdentifier': V('s', '8941000000000000001'), 'Imsi': V('s', '228010000000001'), 'OperatorIdentifier': V('s', '22801'), 'OperatorName': V('s', 'Testnetz SIM'),
                 'EmergencyNumbers': V('as', ['112', '117', '144'])}
     others(SI, M + '.Sim')
-    add, remove, changed = managed(P, objs, {M + '.Modem.Messaging': m('Create', 'a{sv}', 'o')}, hook)
+    calls, regs = {}, {}
+    CALL, VOICE = M + '.Call', M + '.Modem.Voice'
+    def cstate(p, st, why):
+        c = calls[p]; old = c['State'].unpack()
+        if old == st and st != 5: return
+        c['State'], c['StateReason'] = V('i', st), V('i', why)
+        out('call', p, old, '->', st, why)
+        emit(p, CALL, 'StateChanged', V('(iiu)', (old, st, why)))
+        emit(p, PROPS, 'PropertiesChanged', V('(sa{sv}as)', (CALL, {'State': c['State'], 'StateReason': c['StateReason']}, [])))
+    def party(p, on): calls[p]['Multiparty'] = V('b', on); emit(p, PROPS, 'PropertiesChanged', V('(sa{sv}as)', (CALL, {'Multiparty': V('b', on)}, [])))
+    def live(*st): return [p for p, c in calls.items() if c['State'].unpack() in st]
+    def call_method(c, sender, path, itf, method, args, inv):
+        a = args.unpack()
+        if itf == PROPS: return inv.return_value(V('(a{sv})', (calls[path],)) if method == 'GetAll' else V('(v)', (calls[path][a[1]],)))
+        out('Call', method, path, *a)
+        st = calls[path]['State'].unpack()
+        if method == 'Start': cstate(path, 1, 1); GLib.timeout_add(300, lambda: cstate(path, 2, 1) if calls.get(path) and calls[path]['State'].unpack() == 1 else None)
+        elif method == 'Accept': cstate(path, 4, 3)
+        elif method == 'Hangup': cstate(path, 7, 4)
+        elif method == 'SendDtmf': pass
+        elif method == 'Deflect': cstate(path, 7, 9)
+        elif method == 'JoinMultiparty':
+            for q in live(4, 5): cstate(q, 4, 3); party(q, True)
+        elif method == 'LeaveMultiparty':
+            for q in live(4): q != path and cstate(q, 5, 3)
+            party(path, False); cstate(path, 4, 3)
+            if len([q for q in calls if calls[q]['Multiparty'].unpack()]) < 2:
+                for q in calls: party(q, False)
+        inv.return_value(None)
+    def new_call(number, direction, st):
+        p = P + '/Call/%d' % (len(regs) + 1)
+        calls[p] = {'State': V('i', st), 'StateReason': V('i', 2 if direction == 1 else 0), 'Direction': V('i', direction), 'Multiparty': V('b', False),
+                    'Number': V('s', number), 'AudioPort': V('s', ''), 'AudioFormat': V('a{sv}', {})}
+        regs[p] = [conn.register_object(p, info(PROPS, m('Get', 's s', 'v') + m('GetAll', 's', 'a{sv}')), call_method, None, None),
+                   conn.register_object(p, info(CALL, m('Start') + m('Accept') + m('Deflect', 's') + m('JoinMultiparty') + m('LeaveMultiparty') + m('Hangup') + m('SendDtmf', 's')
+                                                + '<signal name="DtmfReceived"><arg type="s"/></signal><signal name="StateChanged"><arg type="i"/><arg type="i"/><arg type="u"/></signal>'), call_method, None, None)]
+        objs[MO][VOICE]['Calls'] = V('ao', list(calls))
+        emit(MO, VOICE, 'CallAdded', V('(o)', (p,)))
+        return p
+    def hook(sender, path, itf, method, a, inv):
+        if itf == VOICE:
+            if method == 'CreateCall': return inv.return_value(V('(o)', (new_call(a[0].get('number', ''), 2, 0),)))
+            if method == 'ListCalls': return inv.return_value(V('(ao)', (list(calls),)))
+            if method == 'DeleteCall':
+                for r in regs.pop(a[0], []): conn.unregister_object(r)
+                calls.pop(a[0], None); objs[MO][VOICE]['Calls'] = V('ao', list(calls))
+                emit(MO, VOICE, 'CallDeleted', V('(o)', (a[0],)))
+            elif method == 'HoldAndAccept':
+                act, held = live(4), live(5, 6)
+                for q in act: cstate(q, 5, 3)
+                for q in held: cstate(q, 4, 3)
+            elif method == 'HangupAll':
+                for q in live(1, 2, 3, 4, 5, 6): cstate(q, 7, 4)
+            elif method == 'Transfer':
+                for q in live(4, 5): cstate(q, 7, 8)
+            return inv.return_value(None)
+        if itf == M + '.Modem.Modem3gpp.Ussd':
+            if method == 'Initiate': changed(MO, itf, {'State': V('u', 3)}); return inv.return_value(V('(s)', ('Guthaben: CHF 12.50',)))
+            changed(MO, itf, {'State': V('u', 1)}); return inv.return_value(None)
+        if itf == M + '.Modem.Signal' and method == 'Setup': changed(MO, itf, {'Rate': V('u', a[0])}); return inv.return_value(None)
+        if itf == M + '.Modem.Location':
+            if method == 'Setup': changed(MO, itf, {'Enabled': V('u', a[0]), 'SignalsLocation': V('b', a[1])}); return inv.return_value(None)
+            if not objs[MO][itf]['Enabled'].unpack() & 1: return inv.return_value(V('(a{uv})', ({},)))
+            return inv.return_value(V('(a{uv})', ({1: V('s', '228,01,1A2B,1ABCDE,3039')},)))
+        mms_hook(sender, path, itf, method, a, inv)
+    def ring(a): new_call(a[0], 1, 6 if live(4) else 3)
+    def far(a):
+        if a[0] == 'answer':
+            for q in live(1, 2): cstate(q, 4, 3)
+        else:
+            for q in live(1, 2, 3, 4, 5, 6): cstate(q, 7, 5 if a[0] == 'busy' else 4)
+    def show(a): out('calls', ' '.join('%s:%d%s' % (p.rsplit('/', 1)[1], c['State'].unpack(), '+' if c['Multiparty'].unpack() else '') for p, c in calls.items()))
+    def rsrp(a): changed(MO, M + '.Modem.Signal', {'Lte': V('a{sv}', {'rssi': V('d', -70.0), 'rsrp': V('d', float(a[0])), 'rsrq': V('d', -10.0), 'snr': V('d', 12.0)})})
+    COMMANDS.update(ring=ring, far=far, calls=show, rsrp=rsrp)
+    add, remove, changed = managed(P, objs, {M + '.Modem.Messaging': m('Create', 'a{sv}', 'o'),
+                                             VOICE: m('ListCalls', '', 'ao') + m('DeleteCall', 'o') + m('CreateCall', 'a{sv}', 'o') + m('HoldAndAccept') + m('HangupAndAccept') + m('HangupAll')
+                                             + m('Transfer') + m('CallWaitingSetup', 'b') + m('CallWaitingQuery', '', 'b')
+                                             + '<signal name="CallAdded"><arg type="o"/></signal><signal name="CallDeleted"><arg type="o"/></signal>',
+                                             M + '.Modem.Signal': m('Setup', 'u'), M + '.Modem.Modem3gpp.Ussd': m('Initiate', 's', 's') + m('Respond', 's', 's') + m('Cancel'), M + '.Modem.Location': m('Setup', 'u b') + m('GetLocation', '', 'a{uv}')}, hook)
     if modem: add(MO, {
         M + '.Modem': {'Manufacturer': V('s', 'Test'), 'Model': V('s', 'Modem'), 'Revision': V('s', '1.0'), 'EquipmentIdentifier': V('s', '350000000000006'), 'State': V('i', 8 if sim else -1),
                        'StateFailedReason': V('u', 0 if sim else 2), 'Sim': V('o', SI if sim else '/'), 'UnlockRequired': V('u', 1), 'OwnNumbers': V('as', ['+41790000001'] if sim else []),
                        'AccessTechnologies': V('u', 1 << 14 if sim else 0), 'SignalQuality': V('(ub)', (80, True)), 'CurrentCapabilities': V('u', 12)},
         M + '.Modem.Modem3gpp': {'Imei': V('s', '350000000000006'), 'RegistrationState': V('u', 1 if sim else 0), 'OperatorCode': V('s', '22801' if sim else ''), 'OperatorName': V('s', 'Testnetz, Schweiz' if sim else '')},
-        M + '.Modem.Messaging': {'Messages': V('ao', [])}, M + '.Modem.Voice': {'Calls': V('ao', [])}}, False)
+        M + '.Modem.Messaging': {'Messages': V('ao', [])}, M + '.Modem.Voice': {'Calls': V('ao', [])},
+        M + '.Modem.Modem3gpp.Ussd': {'State': V('u', 1), 'NetworkRequest': V('s', ''), 'NetworkNotification': V('s', '')},
+        M + '.Modem.Signal': {'Rate': V('u', 0), 'Lte': V('a{sv}', {'rssi': V('d', -70.0), 'rsrp': V('d', -95.0), 'rsrq': V('d', -10.0), 'snr': V('d', 12.0)})},
+        M + '.Modem.Location': {'Capabilities': V('u', 1), 'Enabled': V('u', 0), 'SignalsLocation': V('b', False)}}, False)
     def received(a):
         p = sms(State=V('u', 3), Number=V('s', a[0]), Text=V('s', a[1].strip()), SMSC=V('s', '+41794999000'), Timestamp=V('s', '2026-11-30T12:00:00+01'))
         emit(MO, M + '.Modem.Messaging', 'Added', V('(ob)', (p, True)))

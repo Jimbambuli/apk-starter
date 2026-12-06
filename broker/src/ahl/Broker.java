@@ -706,6 +706,7 @@ final class Broker {
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
                 + " ready " + D.ms(t0) + " ms");
         for (Pm.Pkg k : pm.byName.values()) manifestReceivers(k);
+        Telephony.startCalls();   // with a modem that makes calls: the persistent phone process and Telecom
         if (boot) BroadcastQueue.bootCompleted();
         Roles.maybeGrantDefaultRoles();   // RoleService.onUserStarting
         PENDING.add(AppConfig::background);
