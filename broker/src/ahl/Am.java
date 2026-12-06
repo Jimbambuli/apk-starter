@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Am {
     static final class Start {
         long seq, t0; int callingUid, pid; Pm.Pkg pkg; ActivityInfo ai; Intent intent; String callingPackage;
+        android.content.LocusId locusId;   // Activity.setLocusContext (ActivityRecord.mLocusId)
         String proc;   // process name (of the activity, or of the provider a process is started for: ai == null)
         int uid;       // the process' uid: the package's, or an isolated uid (Process.FIRST_ISOLATED_UID..)
         // isolated service process: the service's ApplicationInfo (caller's package for external services), the package
@@ -947,6 +948,27 @@ final class Am {
                         + " is not allowed to cancel package " + r.key.pkg);
             PendingIntents.cancel(r);
         }
+        /** AMS.getIntentForIntentSender: GET_INTENT_SENDER_INTENT (signature|privileged), then a copy of its first intent */
+        public Intent getIntentForIntentSender(android.content.IIntentSender sender) {
+            enforce(android.Manifest.permission.GET_INTENT_SENDER_INTENT, "getIntentForIntentSender()");
+            PendingIntents.Pir r = PendingIntents.pir(sender);
+            return r == null || r.key.intent == null ? null : new Intent(r.key.intent);
+        }
+        /** AMS.setActivityLocusContext: the package must be the caller's; the locus goes to the activity (ATMS.setLocusId).
+         *  UsageStatsService.reportLocusUpdate has no counterpart: ahl.Usage keeps no event log. */
+        public void setActivityLocusContext(android.content.ComponentName activity, android.content.LocusId locusId, IBinder appToken) {
+            int uid = Binder.getCallingUid();
+            Pm.Pkg k = pm.byName.get(activity.getPackageName());
+            if (k == null || k.uid != uid)   // (AOSP's message, as it reads)
+                throw new SecurityException("Calling uid " + uid + " cannot set locusIdfor package " + activity.getPackageName());
+            Start s = TOKENS.get(appToken);
+            if (s != null && s.uid == uid) s.locusId = locusId;
+        }
+        /** AMS.waitForNetworkStateUpdate: returns at once when there is nothing to wait for. Here no uid's network waits for a
+         *  process state change (no NetworkPolicyManager uid rules), so no process is sent a procStateSeq (setNetworkBlockSeq). */
+        public void waitForNetworkStateUpdate(long procStateSeq) {}
+        /** AMS.isVrModePackageEnabled: enforceSystemHasVrFeature first; no FEATURE_VR_MODE_HIGH_PERFORMANCE here */
+        public boolean isVrModePackageEnabled(android.content.ComponentName pkg) { throw new UnsupportedOperationException("VR mode not supported on this device!"); }
         public ActivityManager.PendingIntentInfo getInfoForIntentSender(android.content.IIntentSender sender) {
             PendingIntents.Pir r = PendingIntents.pir(sender);
             return r == null ? new ActivityManager.PendingIntentInfo(null, -1, false, ActivityManager.INTENT_SENDER_UNKNOWN)
