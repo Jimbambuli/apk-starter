@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
+import android.os.ParcelUuid;
 import android.os.PersistableBundle;
 import android.os.RemoteException;
 import android.os.UserHandle;
@@ -42,6 +43,9 @@ final class Telephony implements Broker.Died, Modem.Observer {
             case "iphonesubinfo": return t.new SubInfo();
             case "isms": return t.new Sms();
             case "carrier_config": return t.new Config();
+            case "imms": return t.new Mms();
+            case "ions": return t.new Ons();
+            case "telephony_ims": return t.new Rcs();
             default: return t.registry;
         }
     }
@@ -119,6 +123,30 @@ final class Telephony implements Broker.Died, Modem.Observer {
         return allowed(pkg, what, PRIVILEGED, Manifest.permission.READ_PHONE_NUMBERS, Manifest.permission.READ_SMS);
     }
     static boolean mayNumber(String pkg) { try { return number(pkg, ""); } catch (SecurityException e) { return false; } }
+    /** TelephonyPermissions.enforceCallingOrSelfReadPrecisePhoneStatePermissionOrCarrierPrivilege (no carrier privileges here) */
+    static void precise(String what) {
+        if (!granted(PRIVILEGED) && !granted(Manifest.permission.READ_PRECISE_PHONE_STATE)) throw denied(what, Manifest.permission.READ_PRECISE_PHONE_STATE);
+    }
+    /** TelephonyPermissions.enforceCallingOrSelfReadPrivilegedPhoneStatePermissionOrCarrierPrivilege */
+    static void privileged(String what) { if (!granted(PRIVILEGED)) throw denied(what, PRIVILEGED); }
+    /** TelephonyPermissions.enforceCallingOrSelfModifyPermissionOrCarrierPrivilege */
+    static void modify(String what) { if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied(what, Manifest.permission.MODIFY_PHONE_STATE); }
+    /** TelephonyPermissions.enforceCallingOrSelfCarrierPrivilege: no package has carrier privileges here (no access rules
+     *  from the SIM through ModemManager). */
+    static void carrier(String what) { throw new SecurityException(what + ": No carrier privilege."); }
+    /** The caller's first package, as PhoneInterfaceManager.getCurrentPackageName. */
+    static String caller() { String[] p = Broker.pm.getPackagesForUid(Binder.getCallingUid()); return p == null || p.length == 0 ? null : p[0]; }
+    /** PhoneInterfaceManager.enforceTelephonyFeatureWithException: for an app with ENABLE_FEATURE_MAPPING (target SDK V and
+     *  later) on a vendor API level of V or later, a method whose telephony feature the device does not declare is unsupported. */
+    static void feature(String pkg, String f, String what) {
+        if (pkg == null || targetSdk() < Build.VERSION_CODES.VANILLA_ICE_CREAM
+                || android.os.SystemProperties.getInt("ro.vendor.api_level", Build.VERSION.DEVICE_INITIAL_SDK_INT) < Build.VERSION_CODES.VANILLA_ICE_CREAM) return;
+        if (!Broker.pm.hasSystemFeature(f, 0)) throw new UnsupportedOperationException(what + " is unsupported without " + f);
+    }
+    /** PhoneInterfaceManager without FEATURE_TELEPHONY_IMS (isImsAvailableOnDevice): ModemManager has no IMS stack. */
+    static android.os.ServiceSpecificException noIms() {
+        return new android.os.ServiceSpecificException(android.telephony.ims.ImsException.CODE_ERROR_UNSUPPORTED_OPERATION, "IMS not available on device.");
+    }
     static ServiceState sanitized(ServiceState s, int uid) {
         if (Bluetooth.granted(Manifest.permission.ACCESS_FINE_LOCATION, uid)) return s;
         return s.createLocationInfoSanitizedCopy(!Bluetooth.granted(Manifest.permission.ACCESS_COARSE_LOCATION, uid));
@@ -154,6 +182,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
             allowed(pkg, "addSatelliteStateChangeListener", PRIVILEGED, READ, BASIC);
         }
         public void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) {}
+        /** CarrierService.notifyCarrierNetworkChange: carrier privileges only, which no package has here. */
+        public void notifyCarrierNetworkChange(boolean active) { throw new SecurityException("notifyCarrierNetworkChange without carrier privilege"); }
+        public void notifyCarrierNetworkChangeForPhoneAndSubId(int phone, int sub, boolean active) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException("notifyCarrierNetworkChangeForPhoneAndSubId() requires carrier privileges or MODIFY_PHONE_STATE.");
+        }
     };
 
     final class Registry extends ITelephonyRegistry.Stub {
@@ -243,6 +276,11 @@ final class Telephony implements Broker.Died, Modem.Observer {
             allowed(pkg, "addSatelliteStateChangeListener", PRIVILEGED, READ, BASIC);
         }
         public void removeSatelliteStateChangeListener(ISatelliteStateChangeListener l, String pkg) {}
+        /** CarrierService.notifyCarrierNetworkChange: carrier privileges only, which no package has here. */
+        public void notifyCarrierNetworkChange(boolean active) { throw new SecurityException("notifyCarrierNetworkChange without carrier privilege"); }
+        public void notifyCarrierNetworkChangeForPhoneAndSubId(int phone, int sub, boolean active) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException("notifyCarrierNetworkChangeForPhoneAndSubId() requires carrier privileges or MODIFY_PHONE_STATE.");
+        }
     }
     /** App process: the system properties TelephonyManager reads (TelephonyProperties), from the first look at "phone" or "isub" on. */
     static final class Props extends Binder {
@@ -398,6 +436,225 @@ final class Telephony implements Broker.Died, Modem.Observer {
             if (!allowed(pkg, "getEquivalentHomePlmns", PRIVILEGED, READ)) throw new SecurityException("Requires READ_PHONE_STATE permission.");
             return new ArrayList<>();
         }
+
+        // What ModemManager does not offer: no radio access settings, network selection, SIM channels, IMS, USSD, slicing.
+        // The checks are PhoneInterfaceManager's; a caller who passes them gets what the phone answers without the function.
+        private boolean sub(int sub) { return sub == Modem.SUB && st().subscription(); }
+        private static final String RADIO = PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS, SUBSCRIPTION = PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION,
+                CALLING = PackageManager.FEATURE_TELEPHONY_CALLING, DATA = PackageManager.FEATURE_TELEPHONY_DATA, IMS = PackageManager.FEATURE_TELEPHONY_IMS;
+        /** PhoneUtils.getSubIdForPhoneAccountHandle: the PSTN account of a subscription has its ICCID as id; Telecom has none. */
+        public int getSubIdForPhoneAccountHandle(PhoneAccountHandle h, String pkg, String feature) {
+            if (!allowed(pkg, "getSubIdForPhoneAccountHandle", PRIVILEGED, READ)) throw new SecurityException("Requires READ_PHONE_STATE permission.");
+            return SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+        }
+        /** Phone.getAllowedNetworkTypes: nothing restricted (no reason has been set). */
+        public long getAllowedNetworkTypesForReason(int sub, int reason) {
+            precise("getAllowedNetworkTypesForReason");
+            feature(caller(), RADIO, "getAllowedNetworkTypesForReason");
+            return TelephonyManager.getAllNetworkTypesBitmask();
+        }
+        public boolean setAllowedNetworkTypesForReason(int sub, int reason, long types, String pkg) {
+            modify("setAllowedNetworkTypesForReason");
+            feature(caller(), RADIO, "setAllowedNetworkTypesForReason");
+            return false;
+        }
+        public int getRadioAccessFamily(int phone, String pkg) {
+            if (phone != Modem.SLOT) return android.telephony.RadioAccessFamily.RAF_UNKNOWN;
+            privileged("getRadioAccessFamily");
+            feature(pkg, RADIO, "getRadioAccessFamily");
+            return android.telephony.RadioAccessFamily.RAF_UNKNOWN;
+        }
+        public int getNetworkSelectionMode(int sub) {
+            precise("getNetworkSelectionMode");
+            feature(caller(), RADIO, "getNetworkSelectionMode");
+            return TelephonyManager.NETWORK_SELECTION_MODE_UNKNOWN;
+        }
+        public String getManualNetworkSelectionPlmn(int sub) {
+            precise("getManualNetworkSelectionPlmn");
+            feature(caller(), RADIO, "getManualNetworkSelectionPlmn");
+            if (!sub(sub)) throw new IllegalArgumentException("Invalid Subscription Id: " + sub);
+            return "";
+        }
+        public boolean isManualNetworkSelectionAllowed(int sub) {
+            privileged("isManualNetworkSelectionAllowed");
+            feature(caller(), RADIO, "isManualNetworkSelectionAllowed");
+            return false;
+        }
+        public void setNetworkSelectionModeAutomatic(int sub) { modify("setNetworkSelectionModeAutomatic"); feature(caller(), RADIO, "setNetworkSelectionModeAutomatic"); }
+        public boolean setNetworkSelectionModeManual(int sub, OperatorInfo op, boolean persist) {
+            modify("setNetworkSelectionModeManual");
+            feature(caller(), RADIO, "setNetworkSelectionModeManual");
+            return false;
+        }
+        /** No scan in ModemManager's 3GPP interface that the phone could report cell by cell. */
+        public int requestNetworkScan(int sub, boolean renounceFine, NetworkScanRequest r, android.os.Messenger m, IBinder b, String pkg, String feature) {
+            modify("requestNetworkScan");
+            feature(pkg, RADIO, "requestNetworkScan");
+            return TelephonyScanManager.INVALID_SCAN_ID;
+        }
+        public void stopNetworkScan(int sub, int scan) { modify("stopNetworkScan"); feature(caller(), RADIO, "stopNetworkScan"); }
+        public boolean isModemEnabledForSlot(int slot, String pkg, String feature) {
+            if (slot != Modem.SLOT) return false;
+            if (!allowed(pkg, "isModemEnabledForSlot", PRIVILEGED, READ)) throw new SecurityException("Caller has no permission.");
+            feature(pkg, RADIO, "isModemEnabledForSlot");
+            return !st().radioOff();
+        }
+        public boolean rebootModem(int slot) { modify("rebootModem"); feature(caller(), RADIO, "rebootModem"); return false; }
+        public void switchMultiSimConfig(int n) { modify("switchMultiSimConfig"); feature(caller(), SUBSCRIPTION, "switchMultiSimConfig"); }
+        public boolean doesSwitchMultiSimConfigTriggerReboot(int sub, String pkg, String feature) {
+            if (!allowed(pkg, "doesSwitchMultiSimConfigTriggerReboot", PRIVILEGED, READ)) return false;
+            feature(pkg, SUBSCRIPTION, "doesSwitchMultiSimConfigTriggerReboot");
+            return false;
+        }
+        public void setDataEnabledForReason(int sub, int reason, boolean on, String pkg) {
+            if (reason == TelephonyManager.DATA_ENABLED_REASON_CARRIER) carrier("setDataEnabledForReason");
+            modify("setDataEnabledForReason");
+            feature(pkg, DATA, "setDataEnabledForReason");
+        }
+        /** No signal strength reports from ModemManager to tune. */
+        public void setSignalStrengthUpdateRequest(int sub, SignalStrengthUpdateRequest r, String pkg) { modify("setSignalStrengthUpdateRequest"); feature(pkg, RADIO, "setSignalStrengthUpdateRequest"); }
+        public void clearSignalStrengthUpdateRequest(int sub, SignalStrengthUpdateRequest r, String pkg) { modify("clearSignalStrengthUpdateRequest"); feature(pkg, RADIO, "clearSignalStrengthUpdateRequest"); }
+        /** requestCellInfoUpdateInternal with the caller's work source: as requestCellInfoUpdate. */
+        public void requestCellInfoUpdateWithWorkSource(int sub, ICellInfoCallback cb, String pkg, String feature, android.os.WorkSource ws) throws RemoteException {
+            modify("requestCellInfoUpdateWithWorkSource");
+            requestCellInfoUpdate(sub, cb, pkg, feature);
+        }
+        /** The location of the service state is not kept per package here (getServiceStateForSlot sanitizes per caller). */
+        public void updateServiceLocationWithPackageName(String pkg) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+        }
+        /** No slicing config without a 5G network that sends one: the request fails as the modem's would. */
+        public void getSlicingConfig(android.os.ResultReceiver cb) {
+            privileged("getSlicingConfig");
+            feature(caller(), RADIO, "getSlicingConfig");
+            cb.send(TelephonyManager.NetworkSlicingException.ERROR_MODEM_ERROR, null);
+        }
+        public void purchasePremiumCapability(int capability, com.android.internal.telephony.IIntegerConsumer cb, int sub) throws RemoteException {
+            if (!granted(BASIC) && !granted(PRIVILEGED)) throw new SecurityException("purchasePremiumCapability requires permission READ_BASIC_PHONE_STATE.");
+            if (!granted(Manifest.permission.INTERNET)) throw new SecurityException("purchasePremiumCapability requires permission INTERNET.");
+            feature(caller(), DATA, "purchasePremiumCapability");
+            cb.accept(sub(sub) ? TelephonyManager.PURCHASE_PREMIUM_CAPABILITY_RESULT_FEATURE_NOT_SUPPORTED : TelephonyManager.PURCHASE_PREMIUM_CAPABILITY_RESULT_REQUEST_FAILED);
+        }
+        /** No carrier restrictions read from the modem: an app without a registered carrier id is refused, as there. */
+        public void getCarrierRestrictionStatus(com.android.internal.telephony.IIntegerConsumer cb, String pkg) {
+            feature(pkg, SUBSCRIPTION, "getCarrierRestrictionStatus");
+            if (!granted(BASIC) && !granted(READ)) throw denied("getCarrierRestrictionStatus", READ);
+            throw new SecurityException("Not an authorized caller");
+        }
+        /** USSD: a call permission, then the request on a valid subscription; ModemManager's USSD interface is not used, the
+         *  callback hears that it failed. */
+        public void handleUssdRequest(int sub, String request, android.os.ResultReceiver cb) {
+            if (!granted(Manifest.permission.CALL_PHONE)) throw denied("handleUssdRequest", Manifest.permission.CALL_PHONE);
+            feature(caller(), RADIO, "handleUssdRequest");
+            if (!sub(sub)) return;
+            Bundle b = new Bundle();
+            b.putParcelable(TelephonyManager.USSD_RESPONSE, new UssdResponse(request, null));
+            cb.send(TelephonyManager.USSD_RETURN_FAILURE, b);
+        }
+        public void sendDialerSpecialCode(String pkg, String code) { carrier("sendDialerSpecialCode"); }
+
+        // SIM access (logical channels, SIM IO, envelopes): modify permission or carrier privileges, no APDU access through ModemManager
+        public IccOpenLogicalChannelResponse iccOpenLogicalChannel(IccLogicalChannelRequest r) {
+            feature(caller(), SUBSCRIPTION, "iccOpenLogicalChannel");
+            modify("iccOpenLogicalChannel");
+            return new IccOpenLogicalChannelResponse(IccOpenLogicalChannelResponse.INVALID_CHANNEL, IccOpenLogicalChannelResponse.STATUS_UNKNOWN_ERROR, null);
+        }
+        public boolean iccCloseLogicalChannel(IccLogicalChannelRequest r) { feature(caller(), SUBSCRIPTION, "iccCloseLogicalChannel"); modify("iccCloseLogicalChannel"); return false; }
+        public String iccTransmitApduLogicalChannel(int sub, int ch, int cla, int ins, int p1, int p2, int p3, String data) { modify("iccTransmitApduLogicalChannel"); feature(caller(), SUBSCRIPTION, "iccTransmitApduLogicalChannel"); return null; }
+        public String iccTransmitApduBasicChannel(int sub, String pkg, int cla, int ins, int p1, int p2, int p3, String data) { modify("iccTransmitApduBasicChannel"); feature(caller(), SUBSCRIPTION, "iccTransmitApduBasicChannel"); return null; }
+        public byte[] iccExchangeSimIO(int sub, int file, int cmd, int p1, int p2, int p3, String path) { modify("iccExchangeSimIO"); feature(caller(), SUBSCRIPTION, "iccExchangeSimIO"); return null; }
+        public String sendEnvelopeWithStatus(int sub, String content) { modify("sendEnvelopeWithStatus"); feature(caller(), SUBSCRIPTION, "sendEnvelopeWithStatus"); return ""; }
+        public int setForbiddenPlmns(int sub, int app, List<String> plmns, String pkg, String feature) {
+            modify("setForbiddenPlmns");
+            feature(pkg, SUBSCRIPTION, "setForbiddenPlmns");
+            if (app != TelephonyManager.APPTYPE_USIM && app != TelephonyManager.APPTYPE_SIM) throw new IllegalArgumentException("Invalid appType: App Type must be USIM or SIM");
+            if (plmns == null) throw new IllegalArgumentException("Fplmn List provided is null");
+            return -1;
+        }
+        public boolean setLine1NumberForDisplayForSubscriber(int sub, String tag, String number) { carrier("setLine1NumberForDisplayForSubscriber"); return false; }
+        public boolean setOperatorBrandOverride(int sub, String brand) { carrier("setOperatorBrandOverride"); return false; }
+        public boolean setVoiceMailNumber(int sub, String tag, String number) { carrier("setVoiceMailNumber"); return false; }
+
+        // voicemail: the settings of the default dialer (VoicemailNotificationSettingsUtil), the visual voicemail package
+        // (RemoteVvmTaskManager: the dialer's VisualVoicemailService or the carrier's): there is neither here
+        private final Map<PhoneAccountHandle, Uri> ringtones = new ConcurrentHashMap<>();
+        private final Map<PhoneAccountHandle, Boolean> vibration = new ConcurrentHashMap<>();
+        private void voicemailSetting(String pkg, String what) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (!pkg.equals(((Telecom) Broker.service("telecom")).getDefaultDialerPackage(pkg))) modify(what);
+            feature(pkg, CALLING, what);
+        }
+        public Uri getVoicemailRingtoneUri(PhoneAccountHandle h) {
+            feature(caller(), CALLING, "getVoicemailRingtoneUri");
+            Uri u = h == null ? null : ringtones.get(h);
+            return u != null ? u : android.provider.Settings.System.DEFAULT_NOTIFICATION_URI;
+        }
+        public void setVoicemailRingtoneUri(String pkg, PhoneAccountHandle h, Uri u) { voicemailSetting(pkg, "setVoicemailRingtoneUri"); if (h != null && u != null) ringtones.put(h, u); }
+        public boolean isVoicemailVibrationEnabled(PhoneAccountHandle h) { feature(caller(), CALLING, "isVoicemailVibrationEnabled"); return h != null && vibration.getOrDefault(h, false); }
+        public void setVoicemailVibrationEnabled(String pkg, PhoneAccountHandle h, boolean on) { voicemailSetting(pkg, "setVoicemailVibrationEnabled"); if (h != null) vibration.put(h, on); }
+        private void visualVoicemail(String pkg, String what) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            throw new SecurityException("Caller not current active visual voicemail package[null]");
+        }
+        public void enableVisualVoicemailSmsFilter(String pkg, int sub, VisualVoicemailSmsFilterSettings s) { visualVoicemail(pkg, "enableVisualVoicemailSmsFilter"); }
+        public void disableVisualVoicemailSmsFilter(String pkg, int sub) { visualVoicemail(pkg, "disableVisualVoicemailSmsFilter"); }
+        public void sendVisualVoicemailSmsForSubscriber(String pkg, String tag, int sub, String number, int port, String text, PendingIntent sent) { visualVoicemail(pkg, "sendVisualVoicemailSmsForSubscriber"); }
+
+        // call composer: an IMS feature
+        public int getCallComposerStatus(int sub) { privileged("getCallComposerStatus"); feature(caller(), IMS, "getCallComposerStatus"); return TelephonyManager.CALL_COMPOSER_STATUS_OFF; }
+        public void setCallComposerStatus(int sub, int status) { modify("setCallComposerStatus"); feature(caller(), IMS, "setCallComposerStatus"); }
+        /** Only the dialer role holder may; there is none on a device that is not voice capable. */
+        public void uploadCallComposerPicture(int sub, String pkg, String type, android.os.ParcelFileDescriptor fd, android.os.ResultReceiver cb) {
+            if (Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Invalid package:" + pkg);
+            feature(pkg, CALLING, "uploadCallComposerPicture");
+            throw new SecurityException("App must be the dialer role holder to upload a call composer pic");
+        }
+
+        // IMS (ImsMmTelManager, ProvisioningManager): the device has no IMS
+        private void imsSub(int sub) { if (!SubscriptionManager.isValidSubscriptionId(sub)) throw new IllegalArgumentException("Invalid Subscription ID: " + sub); }
+        public void registerImsRegistrationCallback(int sub, android.telephony.ims.aidl.IImsRegistrationCallback c) { precise("registerImsRegistrationCallback"); throw noIms(); }
+        public void unregisterImsRegistrationCallback(int sub, android.telephony.ims.aidl.IImsRegistrationCallback c) { precise("unregisterImsRegistrationCallback"); imsSub(sub); }
+        public void registerMmTelCapabilityCallback(int sub, android.telephony.ims.aidl.IImsCapabilityCallback c) { precise("registerMmTelCapabilityCallback"); throw noIms(); }
+        public void unregisterMmTelCapabilityCallback(int sub, android.telephony.ims.aidl.IImsCapabilityCallback c) { precise("unregisterMmTelCapabilityCallback"); imsSub(sub); }
+        public void registerImsStateCallback(int sub, int f, IImsStateCallback cb, String pkg) {
+            if (f == android.telephony.ims.feature.ImsFeature.FEATURE_MMTEL) precise("registerImsStateCallback");
+            else if (!granted(PRIVILEGED) && !granted(Manifest.permission.READ_PRECISE_PHONE_STATE) && !granted(Manifest.permission.ACCESS_RCS_USER_CAPABILITY_EXCHANGE))
+                throw denied("registerImsStateCallback", Manifest.permission.READ_PRECISE_PHONE_STATE);
+            throw noIms();
+        }
+        public void unregisterImsStateCallback(IImsStateCallback cb) {}
+        public void getImsMmTelRegistrationState(int sub, com.android.internal.telephony.IIntegerConsumer c) { privileged("getImsMmTelRegistrationState"); throw noIms(); }
+        public void getImsMmTelRegistrationTransportType(int sub, com.android.internal.telephony.IIntegerConsumer c) { precise("getImsMmTelRegistrationTransportType"); throw noIms(); }
+        public void registerFeatureProvisioningChangedCallback(int sub, android.telephony.ims.aidl.IFeatureProvisioningCallback c) {
+            precise("registerFeatureProvisioningChangedCallback");
+            imsSub(sub);
+            throw noIms();
+        }
+        public void unregisterFeatureProvisioningChangedCallback(int sub, android.telephony.ims.aidl.IFeatureProvisioningCallback c) { precise("unregisterFeatureProvisioningChangedCallback"); imsSub(sub); }
+        /** ImsProvisioningController is not created without IMS: provisioned, and no provisioning required. */
+        public boolean getImsProvisioningStatusForCapability(int sub, int cap, int tech) { precise("getImsProvisioningStatusForCapability"); feature(caller(), IMS, "getImsProvisioningStatusForCapability"); return true; }
+        public boolean getRcsProvisioningStatusForCapability(int sub, int cap, int tech) { precise("getRcsProvisioningStatusForCapability"); feature(caller(), IMS, "getRcsProvisioningStatusForCapability"); return true; }
+        public void setImsProvisioningStatusForCapability(int sub, int cap, int tech, boolean on) { modify("setImsProvisioningStatusForCapability"); feature(caller(), IMS, "setImsProvisioningStatusForCapability"); }
+        public void setRcsProvisioningStatusForCapability(int sub, int cap, int tech, boolean on) { modify("setRcsProvisioningStatusForCapability"); feature(caller(), IMS, "setRcsProvisioningStatusForCapability"); }
+        public boolean isProvisioningRequiredForCapability(int sub, int cap, int tech) { precise("isProvisioningRequiredForCapability"); feature(caller(), IMS, "isProvisioningRequiredForCapability"); return false; }
+        public boolean isRcsProvisioningRequiredForCapability(int sub, int cap, int tech) { precise("isRcsProvisioningRequiredForCapability"); feature(caller(), IMS, "isRcsProvisioningRequiredForCapability"); return false; }
+        /** ImsManager's user settings of a slot: the carrier config's defaults (nothing has been set). */
+        private boolean imsSetting(int sub, String what, String key) {
+            precise(what);
+            feature(caller(), IMS, what);
+            if (!sub(sub)) throw new android.os.ServiceSpecificException(android.telephony.ims.ImsException.CODE_ERROR_INVALID_SUBSCRIPTION);
+            return key != null && CarrierConfigManager.getDefaultConfig().getBoolean(key);
+        }
+        public boolean isAdvancedCallingSettingEnabled(int sub) { return imsSetting(sub, "isAdvancedCallingSettingEnabled", CarrierConfigManager.KEY_ENHANCED_4G_LTE_ON_BY_DEFAULT_BOOL); }
+        public boolean isVtSettingEnabled(int sub) { imsSetting(sub, "isVtSettingEnabled", null); return true; }   // never set: on
+        public boolean isVoWiFiSettingEnabled(int sub) { return imsSetting(sub, "isVoWiFiSettingEnabled", CarrierConfigManager.KEY_CARRIER_DEFAULT_WFC_IMS_ENABLED_BOOL); }
+        public boolean isVoWiFiRoamingSettingEnabled(int sub) { return imsSetting(sub, "isVoWiFiRoamingSettingEnabled", CarrierConfigManager.KEY_CARRIER_DEFAULT_WFC_IMS_ROAMING_ENABLED_BOOL); }
+        public boolean isCrossSimCallingEnabledByUser(int sub) { imsSetting(sub, "isCrossSimCallingEnabledByUser", null); return false; }   // never set: off
+        public boolean isTtyOverVolteEnabled(int sub) { return imsSetting(sub, "isTtyOverVolteEnabled", CarrierConfigManager.KEY_CARRIER_VOLTE_TTY_SUPPORTED_BOOL); }
+        public int getVoWiFiModeSetting(int sub) {
+            imsSetting(sub, "getVoWiFiModeSetting", CarrierConfigManager.KEY_CARRIER_DEFAULT_WFC_IMS_ENABLED_BOOL);
+            return CarrierConfigManager.getDefaultConfig().getInt(CarrierConfigManager.KEY_CARRIER_DEFAULT_WFC_IMS_MODE_INT);
+        }
     }
 
     // ---- PhoneSubInfoController
@@ -418,6 +675,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String getGroupIdLevel1ForSubscriber(int sub, String pkg, String feature) { allowed(pkg, "getGroupIdLevel1", PRIVILEGED, READ); return null; }
         public String getVoiceMailNumberForSubscriber(int sub, String pkg, String feature) { allowed(pkg, "getVoiceMailNumber", PRIVILEGED, READ); return null; }
         public String getVoiceMailAlphaTagForSubscriber(int sub, String pkg, String feature) { allowed(pkg, "getVoiceMailAlphaTag", PRIVILEGED, READ); return null; }
+        /** EAP-SIM/AKA authentication of the SIM: privileged (or carrier privileges); ModemManager gives no UICC application to ask. */
+        public String getIccSimChallengeResponse(int sub, int app, int auth, String data, String pkg, String feature) {
+            privileged("getIccSimChallengeResponse");
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getIccSimChallengeResponse");
+            return null;
+        }
     }
 
     // ---- SubscriptionManagerService
@@ -461,6 +724,63 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public UserHandle getSubscriptionUserHandle(int sub) { return null; }
         public boolean isSubscriptionAssociatedWithCallingUser(int sub, String pkg, String feature) { return true; }
         public boolean isSubscriptionAssociatedWithUser(int sub, UserHandle u) { return true; }
+
+        // groups and settings of subscriptions (SubscriptionDatabaseManager): MODIFY_PHONE_STATE, as no package has carrier
+        // privileges here; kept while the broker runs
+        private final Map<ParcelUuid, Set<Integer>> groups = new ConcurrentHashMap<>();
+        private void subsModify(String pkg, int[] subs, String what) {
+            if (pkg != null && Broker.appOps.checkPackage(Binder.getCallingUid(), pkg) != AppOpsManager.MODE_ALLOWED) throw new SecurityException("Package " + pkg + " does not belong to " + Binder.getCallingUid());
+            if (subs.length == 0) throw new IllegalArgumentException("Invalid subIdList " + Arrays.toString(subs));
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw new SecurityException(what + " needs MODIFY_PHONE_STATE or carrier privilege permission on all specified subscriptions");
+            feature(pkg == null ? caller() : pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, what);
+        }
+        public ParcelUuid createSubscriptionGroup(int[] subs, String pkg) {
+            Objects.requireNonNull(subs, "createSubscriptionGroup");
+            subsModify(pkg, subs, "createSubscriptionGroup");
+            ParcelUuid g = new ParcelUuid(UUID.randomUUID());
+            Set<Integer> m = ConcurrentHashMap.newKeySet();
+            for (int x : subs) m.add(x);
+            groups.put(g, m);
+            return g;
+        }
+        public void addSubscriptionsIntoGroup(int[] subs, ParcelUuid g, String pkg) {
+            if (subs == null || subs.length == 0) throw new IllegalArgumentException("Invalid subId list");
+            if (g == null || g.equals(new ParcelUuid(new UUID(0, 0)))) throw new IllegalArgumentException("Invalid groupUuid");
+            subsModify(pkg, subs, "addSubscriptionsIntoGroup");
+            Set<Integer> m = groups.computeIfAbsent(g, k -> ConcurrentHashMap.newKeySet());
+            for (int x : subs) m.add(x);
+        }
+        public void removeSubscriptionsFromGroup(int[] subs, ParcelUuid g, String pkg) {
+            subsModify(pkg, subs, "removeSubscriptionsFromGroup");
+            Set<Integer> m = groups.get(g);
+            for (int x : subs) if (m == null || !m.contains(x)) throw new IllegalArgumentException("The provided sub id " + x + " is not in group " + g);
+            for (int x : subs) m.remove(x);
+        }
+        /** checkCallingOrSelfReadDeviceIdentifiers (or carrier privileges), then the active subscriptions of the group. */
+        public List<SubscriptionInfo> getSubscriptionsInGroup(ParcelUuid g, String pkg, String feature) {
+            if (!granted(PRIVILEGED) && !(targetSdk() < Build.VERSION_CODES.Q && granted(READ)))
+                throw new SecurityException("Need to have carrier privileges or access to device identifiers to call getSubscriptionsInGroup");
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "getSubscriptionsInGroup");
+            Set<Integer> m = groups.get(g);
+            return m != null && m.contains(sub()) ? list(pkg, "getSubscriptionsInGroup") : new ArrayList<>();
+        }
+        public int setOpportunistic(boolean on, int sub, String pkg) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("setOpportunistic", Manifest.permission.MODIFY_PHONE_STATE);
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "setOpportunistic");
+            return 1;
+        }
+        public int setDeviceToDeviceStatusSharing(int sharing, int sub) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("setDeviceToDeviceStatusSharing", Manifest.permission.MODIFY_PHONE_STATE);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "setDeviceToDeviceStatusSharing");
+            if (sharing < SubscriptionManager.D2D_SHARING_DISABLED || sharing > SubscriptionManager.D2D_SHARING_ALL) throw new IllegalArgumentException("invalid sharing " + sharing);
+            return 1;
+        }
+        public int setDeviceToDeviceStatusSharingContacts(String contacts, int sub) {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("setDeviceToDeviceStatusSharingContacts", Manifest.permission.MODIFY_PHONE_STATE);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "setDeviceToDeviceStatusSharingContacts");
+            return 1;
+        }
+        public void setPhoneNumber(int sub, int source, String number, String pkg, String feature) { throw new SecurityException("setPhoneNumber for CARRIER needs carrier privilege."); }
     }
 
     final class Config extends ICarrierConfigLoader.Stub {
@@ -473,6 +793,12 @@ final class Telephony implements Broker.Died, Modem.Observer {
             PersistableBundle a = getConfigForSubIdWithFeature(sub, pkg, feature), b = new PersistableBundle();
             for (String k : keys) if (a.containsKey(k)) b.putObject(k, a.get(k));
             return b;
+        }
+        /** The configuration is the platform default and does not change: nothing to reload. */
+        public void notifyConfigChangedForSubId(int sub) {
+            modify("Require carrier privileges or MODIFY_PHONE_STATE permission.");
+            if (sub != Modem.SUB || !st().subscription()) throw new IllegalArgumentException("Ignore invalid phoneId: -1 for subId: " + sub);
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_SUBSCRIPTION, "notifyConfigChangedForSubId");
         }
     }
 
@@ -583,6 +909,117 @@ final class Telephony implements Broker.Died, Modem.Observer {
         public String createAppSpecificSmsToken(int sub, String pkg, PendingIntent i) { return null; }
         public String createAppSpecificSmsTokenWithPackageInfo(int sub, String pkg, String prefixes, PendingIntent i) { return null; }
         public long getWapMessageSize(String url) { return 0; }
+        /** IccSmsInterfaceManager.injectSmsPdu: MODIFY_PHONE_STATE; the PDU is not dispatched (no InboundSmsHandler on the
+         *  ModemManager path), the caller hears RESULT_SMS_GENERIC_ERROR as from a phone without one. */
+        public void injectSmsPduForSubscriber(int sub, byte[] pdu, String format, PendingIntent received) {
+            feature(caller(), PackageManager.FEATURE_TELEPHONY_MESSAGING, "injectSmsPduForSubscriber");
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) throw denied("injectSmsPdu", Manifest.permission.MODIFY_PHONE_STATE);
+            if (received != null) try { received.send(android.provider.Telephony.Sms.Intents.RESULT_SMS_GENERIC_ERROR); } catch (PendingIntent.CanceledException e) { /* gone */ }
+        }
+        /** The SMSC on the SIM (EF_SMSP) is not reachable through ModemManager. */
+        public boolean setSmscAddressOnIccEfForSubscriber(String smsc, int sub, String pkg) {
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_MESSAGING, "setSmscAddressOnIccEfForSubscriber");
+            modify("setSmscAddressOnIccEf");
+            return false;
+        }
+    }
+    /**
+     * MmsServiceBroker ("imms", there with FEATURE_TELEPHONY): its checks, then the MMS service. There is none (MMS needs
+     * the carrier's MMSC over a mobile data APN, which the ModemManager path does not set up), so the broker answers as
+     * with an MmsService it cannot bind: its mServiceStubForFailure.
+     */
+    final class Mms extends IMms.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        private boolean op(int op, String pkg, String tag) { return Broker.appOps.noteOperation(op, Binder.getCallingUid(), pkg, tag, false, null, false).getOpMode() == AppOpsManager.MODE_ALLOWED; }
+        private void failed(PendingIntent pi) {
+            if (pi != null) try { pi.send(Broker.context, SmsManager.MMS_ERROR_UNSPECIFIED, null); } catch (PendingIntent.CanceledException e) { /* gone */ }
+        }
+        public void sendMessage(int sub, int user, String pkg, Uri content, String location, Bundle config, PendingIntent sent, long id, String tag) {
+            if (!granted(SEND)) throw denied("Send MMS message", SEND);
+            if (op(AppOpsManager.OP_SEND_SMS, pkg, tag)) failed(sent);
+        }
+        public void downloadMessage(int sub, int user, String pkg, String location, Uri content, Bundle config, PendingIntent downloaded, long id, String tag) {
+            if (!granted(Manifest.permission.RECEIVE_MMS)) throw denied("Download MMS message", Manifest.permission.RECEIVE_MMS);
+            if (op(AppOpsManager.OP_RECEIVE_MMS, pkg, tag)) failed(downloaded);
+        }
+        public void sendStoredMessage(int sub, String pkg, Uri message, Bundle config, PendingIntent sent) { if (op(AppOpsManager.OP_SEND_SMS, pkg, null)) failed(sent); }
+        // the message store of the MMS service: without a service the fake URIs for a caller without WRITE_SMS, else nothing
+        private boolean write(String pkg) { return op(AppOpsManager.OP_WRITE_SMS, pkg, null); }
+        public Uri importTextMessage(String pkg, String address, int type, String text, long time, boolean seen, boolean read) { return write(pkg) ? null : Uri.parse("content://sms/sent/0"); }
+        public Uri importMultimediaMessage(int user, String pkg, Uri content, String id, long time, boolean seen, boolean read) { return write(pkg) ? null : Uri.parse("content://mms/sent/0"); }
+        public Uri addTextMessageDraft(String pkg, String address, String text) { return write(pkg) ? null : Uri.parse("content://sms/draft/0"); }
+        public Uri addMultimediaMessageDraft(int user, String pkg, Uri content) { return write(pkg) ? null : Uri.parse("content://mms/draft/0"); }
+        public boolean deleteStoredMessage(String pkg, Uri message) { write(pkg); return false; }
+        public boolean deleteStoredConversation(String pkg, long conversation) { write(pkg); return false; }
+        public boolean updateStoredMessageStatus(String pkg, Uri message, android.content.ContentValues values) { write(pkg); return false; }
+        public boolean archiveStoredConversation(String pkg, long conversation, boolean archived) { write(pkg); return false; }
+        public void setAutoPersisting(String pkg, boolean on) { write(pkg); }
+        public boolean getAutoPersisting() { return false; }
+    }
+    /** OpportunisticNetworkService ("ions"): no opportunistic subscriptions here (one SIM through ModemManager). */
+    final class Ons extends IOns.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        private boolean enabled = true;   // ONS is on unless turned off
+        public boolean setEnable(boolean on, String pkg) { modify("setEnable"); feature(pkg, PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS, "setEnable"); enabled = on; return true; }
+        public boolean isEnabled(String pkg) { privileged("isEnabled"); feature(pkg, PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS, "isEnabled"); return enabled; }
+        public void setPreferredDataSubscriptionId(int sub, boolean validate, ISetOpportunisticDataCallback cb, String pkg) throws RemoteException {
+            if (!granted(Manifest.permission.MODIFY_PHONE_STATE)) carrier("setPreferredDataSubscriptionId");
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_DATA, "setPreferredDataSubscriptionId");
+            if (cb != null) cb.onComplete(sub == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID ? TelephonyManager.SET_OPPORTUNISTIC_SUB_SUCCESS : TelephonyManager.SET_OPPORTUNISTIC_SUB_INACTIVE_SUBSCRIPTION);
+        }
+        public int getPreferredDataSubscriptionId(String pkg, String feature) {
+            if (!granted(PRIVILEGED) && !granted(READ)) throw new SecurityException("getPreferredDataSubscriptionId requires READ_PHONE_STATE, READ_PRIVILEGED_PHONE_STATE, or carrier privileges on any active subscription.");
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_DATA, "getPreferredDataSubscriptionId");
+            return SubscriptionManager.DEFAULT_SUBSCRIPTION_ID;
+        }
+        /** Only opportunistic subscriptions can be offered; there are none. */
+        public void updateAvailableNetworks(List<AvailableNetworkInfo> l, IUpdateAvailableNetworksCallback cb, String pkg) throws RemoteException {
+            feature(pkg, PackageManager.FEATURE_TELEPHONY_RADIO_ACCESS, "updateAvailableNetworks");
+            int r = !granted(Manifest.permission.MODIFY_PHONE_STATE) ? TelephonyManager.UPDATE_AVAILABLE_NETWORKS_NO_CARRIER_PRIVILEGE
+                    : l == null || l.isEmpty() ? TelephonyManager.UPDATE_AVAILABLE_NETWORKS_SUCCESS : TelephonyManager.UPDATE_AVAILABLE_NETWORKS_NO_OPPORTUNISTIC_SUB_AVAILABLE;
+            if (cb != null) cb.onComplete(r);
+        }
+    }
+    /** ImsRcsController ("telephony_ims") without IMS on the device: the checks, then CODE_ERROR_UNSUPPORTED_OPERATION. */
+    final class Rcs extends android.telephony.ims.aidl.IImsRcsController.Stub {
+        @Override public boolean onTransact(int code, Parcel d, Parcel r, int f) throws RemoteException {
+            try { return super.onTransact(code, d, r, f); } catch (AbstractMethodError e) { throw Broker.unimplemented(this, code); }
+        }
+        private static final String IMS = PackageManager.FEATURE_TELEPHONY_IMS, SINGLE = Manifest.permission.PERFORM_IMS_SINGLE_REGISTRATION, UCE = Manifest.permission.ACCESS_RCS_USER_CAPABILITY_EXCHANGE;
+        private RuntimeException none(String what) { feature(caller(), IMS, what); return noIms(); }
+        private void need(String p, String what) { if (!granted(p)) throw denied(what, p); }
+        public void registerImsRegistrationCallback(int sub, android.telephony.ims.aidl.IImsRegistrationCallback c) { privileged("registerImsRegistrationCallback"); throw none("registerImsRegistrationCallback"); }
+        public void unregisterImsRegistrationCallback(int sub, android.telephony.ims.aidl.IImsRegistrationCallback c) { privileged("unregisterImsRegistrationCallback"); feature(caller(), IMS, "unregisterImsRegistrationCallback"); }
+        public void getImsRcsRegistrationState(int sub, com.android.internal.telephony.IIntegerConsumer c) { privileged("getImsRcsRegistrationState"); throw none("getImsRcsRegistrationState"); }
+        public void getImsRcsRegistrationTransportType(int sub, com.android.internal.telephony.IIntegerConsumer c) { privileged("getImsRcsRegistrationTransportType"); throw none("getImsRcsRegistrationTransportType"); }
+        public void registerRcsAvailabilityCallback(int sub, android.telephony.ims.aidl.IImsCapabilityCallback c) { privileged("registerRcsAvailabilityCallback"); throw none("registerRcsAvailabilityCallback"); }
+        public void unregisterRcsAvailabilityCallback(int sub, android.telephony.ims.aidl.IImsCapabilityCallback c) { privileged("unregisterRcsAvailabilityCallback"); feature(caller(), IMS, "unregisterRcsAvailabilityCallback"); }
+        public boolean isCapable(int sub, int cap, int tech) { privileged("isCapable"); throw none("isCapable"); }
+        public boolean isAvailable(int sub, int cap, int tech) { privileged("isAvailable"); throw none("isAvailable"); }
+        public void requestCapabilities(int sub, String pkg, String feature, List<Uri> who, android.telephony.ims.aidl.IRcsUceControllerCallback c) { need(UCE, "requestCapabilities"); throw none("requestCapabilities"); }
+        public void requestAvailability(int sub, String pkg, String feature, Uri who, android.telephony.ims.aidl.IRcsUceControllerCallback c) { need(UCE, "requestAvailability"); throw none("requestAvailability"); }
+        public int getUcePublishState(int sub) { privileged("getUcePublishState"); throw none("getUcePublishState"); }
+        /** The subscription's IMS_RCS_UCE_ENABLED, never set: off. */
+        public boolean isUceSettingEnabled(int sub, String pkg, String feature) {
+            if (!allowed(pkg, "isUceSettingEnabled", PRIVILEGED, READ)) return false;
+            feature(pkg, IMS, "isUceSettingEnabled");
+            return false;
+        }
+        public void setUceSettingEnabled(int sub, boolean on) { modify("setUceSettingEnabled"); feature(caller(), IMS, "setUceSettingEnabled"); }
+        public void registerUcePublishStateCallback(int sub, android.telephony.ims.aidl.IRcsUcePublishStateCallback c) { privileged("registerUcePublishStateCallback"); throw none("registerUcePublishStateCallback"); }
+        public void unregisterUcePublishStateCallback(int sub, android.telephony.ims.aidl.IRcsUcePublishStateCallback c) { privileged("unregisterUcePublishStateCallback"); feature(caller(), IMS, "unregisterUcePublishStateCallback"); }
+        public boolean isSipDelegateSupported(int sub) { need(SINGLE, "isSipDelegateSupported"); feature(caller(), IMS, "isSipDelegateSupported"); return false; }
+        public void createSipDelegate(int sub, android.telephony.ims.DelegateRequest r, String pkg, android.telephony.ims.aidl.ISipDelegateConnectionStateCallback st, android.telephony.ims.aidl.ISipDelegateMessageCallback m) { need(SINGLE, "createSipDelegate"); throw none("createSipDelegate"); }
+        public void destroySipDelegate(int sub, android.telephony.ims.aidl.ISipDelegate d, int reason) { need(SINGLE, "destroySipDelegate"); feature(caller(), IMS, "destroySipDelegate"); }
+        public void triggerNetworkRegistration(int sub, android.telephony.ims.aidl.ISipDelegate d, int code, String reason) { need(SINGLE, "triggerNetworkRegistration"); feature(caller(), IMS, "triggerNetworkRegistration"); }
+        public void registerSipDialogStateCallback(int sub, com.android.internal.telephony.ISipDialogStateCallback c) { need(SINGLE, "registerSipDialogStateCallback"); throw none("registerSipDialogStateCallback"); }
+        public void unregisterSipDialogStateCallback(int sub, com.android.internal.telephony.ISipDialogStateCallback c) { need(SINGLE, "unregisterSipDialogStateCallback"); feature(caller(), IMS, "unregisterSipDialogStateCallback"); }
+        public void registerRcsFeatureCallback(int slot, com.android.ims.internal.IImsServiceFeatureCallback c) { modify("registerRcsFeatureCallback"); throw none("registerRcsFeatureCallback"); }
+        public void unregisterImsFeatureCallback(com.android.ims.internal.IImsServiceFeatureCallback c) { modify("unregisterImsFeatureCallback"); }
     }
     /** InboundSmsHandler: SMS_DELIVER to the default SMS app (which stores it), SMS_RECEIVED to every receiver. */
     public void sms(Map<String, Object> sms) {
