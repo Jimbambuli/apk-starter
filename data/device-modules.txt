@@ -6,7 +6,7 @@
 # (java_sdk_library: the .impl module installs the jar)
 app_process libandroid_servers libalarm_jni aconfigd-system framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
 telephony-common voip-common ims-common framework-ondeviceintelligence-platform.impl com.android.location.provider.impl
-com.android.virt SettingsProvider PackageInstaller ExtShared Shell
+com.android.virt SettingsProvider PackageInstaller ExtShared Shell ModuleMetadata
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
 # the shared libraries apps name in <uses-library> (as components/aosp.sh SDKLIBS, TESTLIBS): jars and their permission entries
 org.apache.http.legacy.impl org.apache.http.legacy.xml com.android.location.provider.xml com.android.future.usb.accessory.impl
@@ -17,8 +17,11 @@ android.test.base.impl android.test.mock.impl android.test.runner.impl
 ahl_property_area logd logcat sh toybox
 # the property files init loads; system/... and vendor/... are files of the make part of the build (no module installs them)
 system-build.prop product-build.prop system_ext-build.prop vendor/build.prop
-# the system partition's aconfig flag storage (aconfigd-system platform-init; flags of framework-res permissions: RANGING)
+# the partitions' aconfig flag storage (aconfigd-system platform-init; flags of framework-res permissions: RANGING)
 system/etc/aconfig/package.map system/etc/aconfig/flag.map system/etc/aconfig/flag.val system/etc/aconfig/flag.info
+system/system_ext/etc/aconfig/package.map system/system_ext/etc/aconfig/flag.map system/system_ext/etc/aconfig/flag.val system/system_ext/etc/aconfig/flag.info
+system/product/etc/aconfig/package.map system/product/etc/aconfig/flag.map system/product/etc/aconfig/flag.val system/product/etc/aconfig/flag.info
+vendor/etc/aconfig/package.map vendor/etc/aconfig/flag.map vendor/etc/aconfig/flag.val vendor/etc/aconfig/flag.info
 # the library lists linkerconfig reads (the vendor namespace links the LLNDK)
 llndk.libraries.txt sanitizer.libraries.txt
 # /system/etc/init/netbpfload.rc (BpfUtils.h reads the platform's release from it in every process with bpf code, libmeminfo
