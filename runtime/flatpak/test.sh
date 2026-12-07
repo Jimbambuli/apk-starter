@@ -7,6 +7,7 @@
 #   arm64    io.github.jimbambuli.ahl.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
 #   sound    tests/smoke/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
 #   iso      isolated processes: what they reach (tests/smoke/iso.sh; with Landlock if this kernel has it)
+#   isoapp   isolation between apps and towards the platform (tests/smoke/isoapp.sh)
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (tests/smoke/bt.sh)
@@ -20,6 +21,7 @@
 #   pim      contacts, call log, calendar (ContactsProvider, CalendarProvider), PICK in the Contacts app (tests/smoke/pim.sh)
 #   win      windows of an app (tests/smoke/win.sh): dialogs, panels, translucent activities, scales 1/1.5/2, minimize
 #   starter  the starter app (command apk-starter in the Flatpak) installs FP_CALC_APK picked in DocumentsUI
+#   hal      the unchanged light HAL in its portal sub-sandbox, AOSP's LightsService on it (tests/smoke/modules.sh hal)
 #   docportal the desktop's document portal (a real one, private) outlives an app, sys.sh beside it and stop (docportal.sh)
 #   Results: OUTDIR/CASE/ (as gui.sh/sys.sh) and OUTDIR/CASE.txt; one line per case "CASE ok|FAILED"
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); shift 2; F=$(cd $(dirname $0) && pwd -P)
@@ -43,6 +45,7 @@ for c in "$@"; do case $c in
       && grep -q 'HELLO native arm64 via snprintf add 42' $O/arm64/app.log; res $? arm64;;
   sound) SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $G/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
   iso) ISO_MODES=kernel bash $G/iso.sh $T $O/iso > $O/iso.txt 2>&1; res $? iso;;
+  isoapp) bash $G/isoapp.sh $T $O/isoapp > $O/isoapp.txt 2>&1; res $? isoapp;;
   camera) bash $F/camera.sh $T $O/camera > $O/camera.txt 2>&1; res $? camera;;
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
   menu) bash $F/menu.sh $T $O/menu > $O/menu.txt 2>&1; res $? menu;;
@@ -56,6 +59,7 @@ for c in "$@"; do case $c in
   files) bash $G/files.sh $T $O/files > $O/files.txt 2>&1; res $? files;;
   pim) bash $G/pim.sh $T $O/pim > $O/pim.txt 2>&1; res $? pim;;
   win) bash $G/win.sh $T $O/win > $O/win.txt 2>&1; res $? win;;
+  hal) bash $G/modules.sh $T $O/hal hal > $O/hal.txt 2>&1; res $? hal;;
   docportal) bash $F/docportal.sh $T $O/docportal > $O/docportal.txt 2>&1; res $? docportal;;
   starter) AHL_DEXOPT= bash $F/test-starter.sh $T $O/starter $CALC > $O/starter.txt 2>&1; res $? starter;;
   *) echo "case? $c"; exit 2;;

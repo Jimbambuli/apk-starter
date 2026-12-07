@@ -9,7 +9,16 @@ EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor li
 # shared libraries (uses-library): those of base_system.mk, media_system.mk and generic_system.mk
 SDKLIBS="org.apache.http.legacy com.android.location.provider com.android.future.usb.accessory javax.obex com.android.nfc_extras com.android.media.remotedisplay com.android.mediadrm.signer"
 TESTLIBS="android.test.base android.test.mock android.test.runner"   # their entries: platform.xml
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host libahl_cas out/host/linux-x86/lib64/mediacas/libclearkeycasplugin.so
+# The Android world's native processes (broker/src/ahl/Hals.java, box.sh hal): unchanged programs of the x86_64 device build
+# (bionic), with their rc and VINTF manifest files; ahl_property_area makes their property area (aosp/vendor/ahl/hal)
+DEVICE="vendor/bin/hw/android.hardware.lights-service.example vendor/etc/init/lights-default.rc vendor/etc/vintf/manifest/lights-default.xml system/bin/ahl_property_area"
+DEVICE_MODULES="android.hardware.lights-service.example ahl_property_area linker"
+# AHL's HALs at Android's HAL boundary for the device-ART path (AHL draft 7.1 §3, §9, §11): the composer3 reference service with
+# the Wayland bridge's frame composer (device-generic-goldfish-0001; goldfish is a namespace the product does not export, so by its
+# intermediates path) and the InputReader's event source (frameworks-native-0013)
+HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
+BRIDGE_MODULES="$HWC3 libahl_eventhub"
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host libahl_cas out/host/linux-x86/lib64/mediacas/libclearkeycasplugin.so $DEVICE_MODULES $BRIDGE_MODULES
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager CompanionDeviceManager Telecom BlockedNumberProvider AhlDocumentsUIOverlay AhlRingtonePlayer CameraExtensionsProxy WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
 keytext() {
@@ -195,5 +204,33 @@ build() {
   $cp $WR/package-res.apk $OUT/sdk/wmshell/res.apk; $cp $WR/busybox/R.jar $OUT/sdk/wmshell/R.jar; $cp $WS/kotlin/WindowManager-Shell.jar $OUT/sdk/wmshell/kotlin.jar; $cp $WS/javac/WindowManager-Shell.jar $OUT/sdk/wmshell/javac.jar
   $cp $X/external/kotlinc/lib/kotlin-stdlib.jar $OUT/sdk/wmshell/
   unzip -q -p $(ls $AX/core/*/core-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core.jar; unzip -q -p $(ls $AX/core-ktx/*/core-ktx-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core-ktx.jar
+  device_world $PO $OUT/system/device $DEVICE
   exec {TL}>&-
+}
+# device_world PRODUCT_DIR DIR FILE...: the device build's FILEs (paths below PRODUCT_DIR) and the libraries their programs
+# need (NEEDED, transitively) into DIR/{system,vendor}, in the layout the bionic linker's default paths expect (no
+# ld.config.txt: /system/lib64, /vendor/lib64); bionic of the runtime APEX as its bootstrap copies (there is no APEX here).
+# The product directory is shared by every build of this tree (other branches build other modules into it and nothing removes
+# them), so a library is taken from vendor/lib64 only if this build's FILEs install it there (their install dependencies in the
+# ninja graph); any other vendor/lib64 file is a leftover of another build and the library comes from system/lib64.
+device_world() {
+  local po=$1 d=$2 f l s t q=() seen=" " re=$(ls $X/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-readelf | tail -1); shift 2
+  local rel=${po#$X/} vl
+  vl=$(cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t query $(for f in "$@"; do echo $rel/$f; done)) || { echo "device_world: ninja query failed"; return 1; }
+  vl=$'\n'$(echo "$vl" | sed -n "s|.* $rel/vendor/lib64/||p" | sort -u)$'\n'
+  mkdir -p $d/system/bin $d/system/lib64 $d/vendor/lib64
+  cp $po/system/bin/bootstrap/linker64 $d/system/bin/linker64
+  mkdir -p $d/system/bin/bootstrap; ln -s ../linker64 $d/system/bin/bootstrap/linker64   # the interpreter of bootstrap programs
+  for f in system/build.prop vendor/build.prop; do [ -f $po/$f ] && cp $po/$f $d/$f; done
+  for f in "$@"; do mkdir -p $d/${f%/*}; cp -L $po/$f $d/$f; case $f in */bin/*) q+=($d/$f);; esac; done
+  while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
+    for l in $($re -d $f | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+      [[ "$seen" = *" $l "* ]] && continue; seen="$seen$l "
+      if [ -f $po/vendor/lib64/$l ] && [[ "$vl" = *$'\n'$l$'\n'* ]]; then t=vendor/lib64 s=$po/vendor/lib64/$l
+      elif [ -f $po/system/lib64/bootstrap/$l ]; then t=system/lib64 s=$po/system/lib64/bootstrap/$l
+      elif [ -f $po/system/lib64/$l ] && [ ! -L $po/system/lib64/$l ]; then t=system/lib64 s=$po/system/lib64/$l
+      else echo "device_world: $l (of $f) not built"; return 1; fi
+      cp $s $d/$t/$l; q+=($d/$t/$l)
+    done
+  done
 }

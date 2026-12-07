@@ -1,0 +1,26 @@
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -267,6 +267,10 @@ bool RpcSession::shutdownAndWait(bool wait) {
+     LOG_ALWAYS_FATAL_IF(mShutdownTrigger == nullptr, "Shutdown trigger not installed");
+ 
+     mShutdownTrigger->trigger();
++    // the connections this session calls on end now, not with its last proxy: the peer sees the
++    // end at once
++    mConnections.mOutgoing.clear();
++    mAvailableConnectionCv.notify_all();
+ 
+     if (wait) {
+         LOG_ALWAYS_FATAL_IF(mShutdownListener == nullptr, "Shutdown listener not installed");
+@@ -954,6 +958,11 @@ status_t RpcSession::ExclusiveConnection::find(const sp<RpcSession>& session, Co
+ 
+     session->mConnections.mWaitingThreads++;
+     while (true) {
++        if (session->mShutdownTrigger != nullptr && session->mShutdownTrigger->isTriggered()) {
++            session->mConnections.mWaitingThreads--;
++            return DEAD_OBJECT;
++        }
++
+         sp<RpcConnection> exclusive;
+         sp<RpcConnection> available;
+ 

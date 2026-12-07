@@ -5,7 +5,7 @@
 #   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, their media files from dl.google.com, not part of the result) against the known failures (data/cts-exceptions.txt)
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
 #   the NDK, native methods and services against the known gaps (ndk), a native app (native), system services (sys: network, audio, background work), several networks (net2), a VPN of the host (vpn), media (codecs, extractor, muxer, video on a SurfaceView),
-#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), system broadcasts (events), Bluetooth (bt), isolated processes (iso), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
+#   camera (Camera2, camera1, MediaRecorder, the sound server socket), TextureView/SurfaceTexture (texture), Surfaces and layers between processes (surf), windows on the desktop (win), game controllers (input: uinput, EventHub/InputReader), sensors/location/Wi-Fi (hw), system broadcasts (events), Bluetooth (bt), isolated processes (iso), isolation between apps (isoapp), no rights from a pid equal to the broker's (pid), identity of an app's processes (id), broker modules and life cycle (modules), choosers and desktop targets (share), WebView (web), runtime
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
 #   may and the command line of 0.9.5 (starter), whose APKs are verified when (sign), MediaStore and what apps see of each other's files (files), contacts and calendar (pim), an app's accessibility service (a11y),
 #   autofill and Credential Manager (af)
@@ -190,6 +190,12 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   if bash $TREE/broker/dev.sh $TREE $O > $O.txt 2>&1; then echo "dev      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dev      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dev; fi
   T0=$(date +%s); O=$LOGD/smoke-iso      # isolated processes: what they reach, with and without Landlock
   if AHL_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O > $O.txt 2>&1; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed iso; fi
+  T0=$(date +%s); O=$LOGD/smoke-isoapp   # isolation between apps and towards the platform: files, sockets, processes, devices, buses, clipboard
+  if bash $TREE/broker/isoapp.sh $TREE $O > $O.txt 2>&1; then echo "isoapp   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "isoapp   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed isoapp; fi
+  T0=$(date +%s); O=$LOGD/smoke-pid      # a process of an app with the broker's pid in the app's pid namespace gets no rights from it
+  if bash $TREE/broker/pid.sh $TREE $O > $O.txt 2>&1; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
+  T0=$(date +%s); O=$LOGD/smoke-id       # identity of an app's processes: uid in each, two processes, inherited and handed-on sessions, isolated, WebView renderer crash
+  if AHL_HWUI_RENDERER=skiagl bash $TREE/broker/id.sh $TREE $O > $O.txt 2>&1; then echo "id       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "id       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed id; fi
   T0=$(date +%s); O=$LOGD/smoke-modules  # what the broker loads for a simple app, module events, life cycle
   if bash $TREE/broker/modules.sh $TREE $O > $O.txt 2>&1; then echo "modules  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "modules  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed modules; fi
   T0=$(date +%s); O=$LOGD/smoke-share    # "open with" and share choosers (AOSP), desktop targets through a fake portal

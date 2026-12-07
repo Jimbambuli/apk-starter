@@ -1,0 +1,17 @@
+diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -1243,9 +1243,10 @@ constexpr int32_t kHeader = B_PACK_CHARS('S', 'Y', 'S', 'T');
+ 
+ #else // ANDROID not defined
+ 
+-// If kernel binder is used in new environments, we need to make sure it's separated
+-// out and has a separate header.
+-constexpr int32_t kHeader = B_PACK_CHARS('U', 'N', 'K', 'N');
++// AHL: the host build is the system's libbinder (system_server's services in the broker, the apps' processes). The
++// device build's native processes (HALs, daemons: libbinder of the system partition) call it over RPC binder with the
++// system header, as they call system_server on a device.
++constexpr int32_t kHeader = B_PACK_CHARS('S', 'Y', 'S', 'T');
+ #endif
+ 
+ #endif // BINDER_WITH_KERNEL_IPC

@@ -1,0 +1,338 @@
+diff --git a/Android.bp b/Android.bp
+index c1a69eb..5037244 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -58,6 +58,7 @@ filegroup {
+     name: "minigbm_gralloc_common_files",
+ 
+     srcs: [
++        "udmabuf.c",
+         "cros_gralloc/cros_gralloc_buffer.cc",
+         "cros_gralloc/cros_gralloc_driver.cc",
+         "cros_gralloc/cros_gralloc_helpers.cc",
+diff --git a/cros_gralloc/cros_gralloc_driver.cc b/cros_gralloc/cros_gralloc_driver.cc
+index b17c8c7..164e1cd 100644
+--- a/cros_gralloc/cros_gralloc_driver.cc
++++ b/cros_gralloc/cros_gralloc_driver.cc
+@@ -148,7 +148,8 @@ static struct driver *init_try_nodes()
+ 			return drv;
+ 	}
+ 
+-	return nullptr;
++	// No backend for the DRM nodes, or none in this process: shared memory through udmabuf.
++	return drv_create_udmabuf();
+ }
+ 
+ static void drv_destroy_and_close(struct driver *drv)
+diff --git a/drv.c b/drv.c
+index c1f9c4f..5ad2e53 100644
+--- a/drv.c
++++ b/drv.c
+@@ -115,7 +115,7 @@ static const struct backend *drv_get_backend(int fd)
+ 	return NULL;
+ }
+ 
+-struct driver *drv_create(int fd)
++struct driver *drv_create_with_backend(int fd, const struct backend *backend)
+ {
+ 	struct driver *drv;
+ 	int ret;
+@@ -132,7 +132,7 @@ struct driver *drv_create(int fd)
+ 	drv->log_bos = (minigbm_debug && strstr(minigbm_debug, "log_bos") != NULL);
+ 
+ 	drv->fd = fd;
+-	drv->backend = drv_get_backend(fd);
++	drv->backend = backend;
+ 
+ 	if (!drv->backend)
+ 		goto free_driver;
+@@ -178,6 +178,11 @@ free_driver:
+ 	return NULL;
+ }
+ 
++struct driver *drv_create(int fd)
++{
++	return drv_create_with_backend(fd, drv_get_backend(fd));
++}
++
+ void drv_destroy(struct driver *drv)
+ {
+ 	if (drv->backend->close)
+@@ -680,6 +685,9 @@ int drv_bo_get_plane_fd(struct bo *bo, size_t plane)
+ 	if (bo->is_test_buffer)
+ 		return -EINVAL;
+ 
++	if (bo->drv->backend->bo_get_plane_fd)
++		return bo->drv->backend->bo_get_plane_fd(bo, plane);
++
+ 	ret = drmPrimeHandleToFD(bo->drv->fd, bo->handle.u32, DRM_CLOEXEC | DRM_RDWR, &fd);
+ 
+ 	// Older DRM implementations blocked DRM_RDWR, but gave a read/write mapping anyways
+diff --git a/drv.h b/drv.h
+index 9150ec6..0154da0 100644
+--- a/drv.h
++++ b/drv.h
+@@ -158,6 +158,9 @@ void drv_preload(bool load);
+ 
+ struct driver *drv_create(int fd);
+ 
++/* Linear buffers in shared memory through udmabuf, without a DRM device (udmabuf.c) */
++struct driver *drv_create_udmabuf(void);
++
+ void drv_destroy(struct driver *drv);
+ 
+ int drv_get_fd(struct driver *drv);
+diff --git a/drv_priv.h b/drv_priv.h
+index 337b58e..de515ea 100644
+--- a/drv_priv.h
++++ b/drv_priv.h
+@@ -93,6 +93,8 @@ struct backend {
+ 	/* Called on free if this bo is the last object referencing the contained GEM BOs */
+ 	int (*bo_destroy)(struct bo *bo);
+ 	int (*bo_import)(struct bo *bo, struct drv_import_fd_data *data);
++	/* Optional: a new fd for the plane's buffer when the backend has no GEM handles */
++	int (*bo_get_plane_fd)(struct bo *bo, size_t plane);
+ 	void *(*bo_map)(struct bo *bo, struct vma *vma, uint32_t map_flags);
+ 	int (*bo_unmap)(struct bo *bo, struct vma *vma);
+ 	int (*bo_invalidate)(struct bo *bo, struct mapping *mapping);
+@@ -106,6 +108,8 @@ struct backend {
+ 	uint32_t (*get_max_texture_2d_size)(struct driver *drv);
+ };
+ 
++struct driver *drv_create_with_backend(int fd, const struct backend *backend);
++
+ // clang-format off
+ #define BO_USE_RENDER_MASK (BO_USE_LINEAR | BO_USE_RENDERING | BO_USE_RENDERSCRIPT | \
+ 			    BO_USE_SW_READ_OFTEN | BO_USE_SW_WRITE_OFTEN | BO_USE_SW_READ_RARELY | \
+diff --git a/udmabuf.c b/udmabuf.c
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/udmabuf.c
+@@ -0,0 +1,226 @@
++/*
++ * Copyright 2026 The Chromium OS Authors. All rights reserved.
++ * Use of this source code is governed by a BSD-style license that can be
++ * found in the LICENSE file.
++ */
++
++/*
++ * Linear buffers in shared memory exported through udmabuf, for machines whose DRM device has no
++ * backend here and for processes without a DRM device. A memfd holds the pages, /dev/udmabuf turns
++ * it into a dma-buf: GPU drivers import it, the CPU maps it directly. Without the udmabuf device
++ * the driver still imports and maps buffers that another process allocated.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/dma-buf.h>
++#include <linux/udmabuf.h>
++#include <stdint.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include "drv_helpers.h"
++#include "drv_priv.h"
++#include "util.h"
++
++#define UDMABUF_PATH "/dev/udmabuf"
++/* Pitch alignment of linear images shared with GPU drivers. */
++#define UDMABUF_STRIDE_ALIGN 256
++
++static const uint32_t render_formats[] = { DRM_FORMAT_ARGB8888,	   DRM_FORMAT_XRGB8888,
++					   DRM_FORMAT_ABGR8888,	   DRM_FORMAT_XBGR8888,
++					   DRM_FORMAT_BGR888,	   DRM_FORMAT_RGB565,
++					   DRM_FORMAT_ABGR2101010, DRM_FORMAT_ABGR16161616F };
++
++static const uint32_t texture_only_formats[] = { DRM_FORMAT_R8, DRM_FORMAT_NV12, DRM_FORMAT_NV21,
++						 DRM_FORMAT_YVU420, DRM_FORMAT_YVU420_ANDROID };
++
++static int32_t udmabuf_bo_fd(struct bo *bo)
++{
++	return (int32_t)(intptr_t)bo->priv;
++}
++
++/* The dma-buf's inode identifies the buffer across imports, as a GEM handle does on a DRM fd. */
++static int udmabuf_bo_set_fd(struct bo *bo, int32_t fd)
++{
++	struct stat st;
++
++	if (fstat(fd, &st))
++		return -errno;
++	bo->handle.u32 = (uint32_t)st.st_ino;
++	bo->priv = (void *)(intptr_t)fd;
++	return 0;
++}
++
++static int udmabuf_init(struct driver *drv)
++{
++	drv_add_combinations(drv, render_formats, ARRAY_SIZE(render_formats), &LINEAR_METADATA,
++			     BO_USE_RENDER_MASK | BO_USE_SCANOUT);
++
++	drv_add_combinations(drv, texture_only_formats, ARRAY_SIZE(texture_only_formats),
++			     &LINEAR_METADATA, BO_USE_TEXTURE_MASK);
++
++	drv_modify_combination(drv, DRM_FORMAT_R8, &LINEAR_METADATA,
++			       BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER |
++				   BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE |
++				   BO_USE_GPU_DATA_BUFFER | BO_USE_SENSOR_DIRECT_DATA);
++	drv_modify_combination(drv, DRM_FORMAT_NV12, &LINEAR_METADATA,
++			       BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER |
++				   BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE);
++	drv_modify_combination(drv, DRM_FORMAT_NV21, &LINEAR_METADATA, BO_USE_HW_VIDEO_ENCODER);
++
++	return drv_modify_linear_combinations(drv);
++}
++
++static int udmabuf_bo_create(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
++			     uint64_t use_flags)
++{
++	struct udmabuf_create create = { 0 };
++	/* YV12 keeps Android's chroma stride rule (16 bytes, see drv_bo_from_format). */
++	uint32_t align = format == DRM_FORMAT_YVU420_ANDROID ? 1 : UDMABUF_STRIDE_ALIGN;
++	int32_t memfd, fd, ret;
++
++	if (bo->drv->fd < 0)
++		return -ENODEV;
++
++	drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), align, height, format);
++	bo->meta.format_modifier = DRM_FORMAT_MOD_LINEAR;
++	bo->meta.total_size = ALIGN(bo->meta.total_size, (uint64_t)getpagesize());
++
++	/* udmabuf needs the memfd sealed against shrinking; the dma-buf keeps the pages alive. */
++	memfd = memfd_create("minigbm", MFD_ALLOW_SEALING | MFD_CLOEXEC);
++	if (memfd < 0)
++		return -errno;
++	if (ftruncate(memfd, (off_t)bo->meta.total_size) ||
++	    fcntl(memfd, F_ADD_SEALS, F_SEAL_SHRINK)) {
++		ret = -errno;
++		close(memfd);
++		return ret;
++	}
++
++	create.memfd = (uint32_t)memfd;
++	create.flags = UDMABUF_FLAGS_CLOEXEC;
++	create.size = bo->meta.total_size;
++	fd = ioctl(bo->drv->fd, UDMABUF_CREATE, &create);
++	ret = fd < 0 ? -errno : 0;
++	close(memfd);
++	if (ret) {
++		drv_loge("UDMABUF_CREATE failed: %d\n", ret);
++		return ret;
++	}
++
++	ret = udmabuf_bo_set_fd(bo, fd);
++	if (ret)
++		close(fd);
++	return ret;
++}
++
++static int udmabuf_bo_create_with_modifiers(struct bo *bo, uint32_t width, uint32_t height,
++					    uint32_t format, const uint64_t *modifiers,
++					    uint32_t count)
++{
++	if (!drv_has_modifier(modifiers, count, DRM_FORMAT_MOD_LINEAR))
++		return -EINVAL;
++	return udmabuf_bo_create(bo, width, height, format, 0);
++}
++
++static int udmabuf_bo_import(struct bo *bo, struct drv_import_fd_data *data)
++{
++	struct stat st;
++	int32_t fd, ret;
++
++	/* All planes are in one dma-buf. */
++	if (fstat(data->fds[0], &st))
++		return -errno;
++	for (size_t plane = 1; plane < bo->meta.num_planes; plane++) {
++		struct stat plane_st;
++
++		if (fstat(data->fds[plane], &plane_st) || plane_st.st_ino != st.st_ino)
++			return -EINVAL;
++	}
++
++	fd = fcntl(data->fds[0], F_DUPFD_CLOEXEC, 0);
++	if (fd < 0)
++		return -errno;
++	ret = udmabuf_bo_set_fd(bo, fd);
++	if (ret) {
++		close(fd);
++		return ret;
++	}
++	bo->meta.tiling = data->tiling;
++	return 0;
++}
++
++/* Every bo owns its dup of the dma-buf fd; mappings outlive it. */
++static int udmabuf_bo_release(struct bo *bo)
++{
++	close(udmabuf_bo_fd(bo));
++	return 0;
++}
++
++static int udmabuf_bo_destroy(struct bo *bo)
++{
++	return 0;
++}
++
++static int udmabuf_bo_get_plane_fd(struct bo *bo, size_t plane)
++{
++	int32_t fd = fcntl(udmabuf_bo_fd(bo), F_DUPFD_CLOEXEC, 0);
++
++	return fd < 0 ? -errno : fd;
++}
++
++static void *udmabuf_bo_map(struct bo *bo, struct vma *vma, uint32_t map_flags)
++{
++	vma->length = bo->meta.total_size;
++	return mmap(NULL, vma->length, drv_get_prot(map_flags), MAP_SHARED, udmabuf_bo_fd(bo), 0);
++}
++
++static int udmabuf_bo_sync(struct bo *bo, struct mapping *mapping, uint64_t flags)
++{
++	struct dma_buf_sync sync = { .flags = flags };
++
++	if (mapping->vma->map_flags & BO_MAP_READ)
++		sync.flags |= DMA_BUF_SYNC_READ;
++	if (mapping->vma->map_flags & BO_MAP_WRITE)
++		sync.flags |= DMA_BUF_SYNC_WRITE;
++	return ioctl(udmabuf_bo_fd(bo), DMA_BUF_IOCTL_SYNC, &sync) ? -errno : 0;
++}
++
++static int udmabuf_bo_invalidate(struct bo *bo, struct mapping *mapping)
++{
++	return udmabuf_bo_sync(bo, mapping, DMA_BUF_SYNC_START);
++}
++
++static int udmabuf_bo_flush(struct bo *bo, struct mapping *mapping)
++{
++	return udmabuf_bo_sync(bo, mapping, DMA_BUF_SYNC_END);
++}
++
++const struct backend backend_udmabuf = {
++	.name = "udmabuf",
++	.init = udmabuf_init,
++	.bo_create = udmabuf_bo_create,
++	.bo_create_with_modifiers = udmabuf_bo_create_with_modifiers,
++	.bo_release = udmabuf_bo_release,
++	.bo_destroy = udmabuf_bo_destroy,
++	.bo_import = udmabuf_bo_import,
++	.bo_get_plane_fd = udmabuf_bo_get_plane_fd,
++	.bo_map = udmabuf_bo_map,
++	.bo_unmap = drv_bo_munmap,
++	.bo_invalidate = udmabuf_bo_invalidate,
++	.bo_flush = udmabuf_bo_flush,
++	.resolve_format_and_use_flags = drv_resolve_format_and_use_flags_helper,
++};
++
++struct driver *drv_create_udmabuf(void)
++{
++	int32_t fd = open(UDMABUF_PATH, O_RDWR | O_CLOEXEC);
++	struct driver *drv = drv_create_with_backend(fd, &backend_udmabuf);
++
++	if (!drv && fd >= 0)
++		close(fd);
++	return drv;
++}

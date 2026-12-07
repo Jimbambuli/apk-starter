@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * Control socket (SOCK_SEQPACKET; the zygote's fd 6, connected by jni/spawn.c), the broker its only peer:
  *   broker -> zygote  "fork SEQ app|isolated ISOUID CODEPKG WAYLAND PRELOAD" + the process' log file, an isolated process' broker socket (SCM_RIGHTS)
- *                     "go" / "no": answer to "pid" (no: another app's process has that pid; the zygote forks again)
+ *                     "go" / "no": answer to "pid" (no: a process of this zygote that has not yet ended had that pid; the zygote forks again)
  *                     "kill PID", "quit"
  *   zygote -> broker  "pid SEQ PID": forked, waits for the answer
  *                     "exit PID CODE" (PID 0: the fork was refused)
@@ -37,6 +37,7 @@ final class Zygote {
     static native void nWrite(int fd);
     static native int nFork(int wait, int waitW, int isoUid, int sockFd, String codePkg, boolean debug, int[] closeFds);
     static native void nSeal();
+    static native boolean nLandlock();
     static native void nNotDumpable();
     static native void nChild(int logFd, String wayland);
 
@@ -80,7 +81,8 @@ final class Zygote {
             }
             boolean isolated = w[2].equals("isolated");
             preFork.invoke(null);
-            String bad = nCheckFds(new int[] {c, got[0], got[1], 5});   // 5: the app's broker socket (O_PATH)
+            // an isolated process is confined by Landlock (its own uid does not separate it from its app): none without it
+            String bad = isolated && !nLandlock() ? NO_LANDLOCK : nCheckFds(new int[] {c, got[0], got[1], 5});   // 5: the app's broker socket (O_PATH)
             int child = bad != null ? -1 : fork(c, w[1], isolated ? Integer.parseInt(w[3]) : 0, got[1], w[4], debug);
             if (child == 0) {
                 long tc = System.nanoTime();
@@ -102,10 +104,12 @@ final class Zygote {
             nClose(got[0]); nClose(got[1]);
             if (child < 0) {
                 D.log("zygote: fork of seq " + w[1] + " refused" + (bad != null ? ": " + bad : ""));
-                nSend(c, "exit 0 -1", -1, -1);
+                nSend(c, bad == NO_LANDLOCK ? "exit 0 -2" : "exit 0 -1", -1, -1);
             } else children.add(child);
         }
     }
+
+    static final String NO_LANDLOCK = "this kernel has no Landlock, isolated processes are not started (named deviation: a WebView has no renderer)";
 
     /** Fork, tell the broker the pid, and let the child go when the broker knows it. */
     static int fork(int c, String seq, int isoUid, int sockFd, String codePkg, boolean debug) {
@@ -332,7 +336,7 @@ final class Zygote {
         for (String m; (m = nRecv(z.fd, got)) != null; ) {
             String[] w = m.split(" ");
             if (w[0].equals("pid")) z.forked.offer(Integer.parseInt(w[2]));
-            else if (w[1].equals("0")) z.forked.offer(-1);   // refused
+            else if (w[1].equals("0")) z.forked.offer(w[2].equals("-2") ? -2 : -1);   // refused (-2: an isolated process, no Landlock)
             else ended(z, Integer.parseInt(w[1]), Integer.parseInt(w[2]));
         }
         synchronized (BY_UID) { BY_UID.remove(z.uid, z); }   // no new processes
@@ -351,6 +355,8 @@ final class Zygote {
         long[] wl = z.wl.remove(pid);
         if (wl != null && wl[0] != 0) WlFocus.stop(wl[0]);
         if (s != null && s.codePkg != null) Rpc.stop(dir(z.uid) + "/iso/" + s.uid + ".sock");
+        // its session ends with it, though another process of the app may hold its descriptors (SCM_RIGHTS, fork)
+        else if (s != null && s.pid > 0) Rpc.endSessions(Broker.sockDir + "/" + z.uid + ".sock", s.pid);
         if (s != null) try { Am.processDied(s, code); } catch (RuntimeException e) { D.log("broker: " + android.util.Log.getStackTraceString(e)); }
         if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
@@ -396,7 +402,7 @@ final class Zygote {
         int sockFd = -1;
         if (s.codePkg != null) {   // its broker socket
             String sock = dir(z.uid) + "/iso/" + s.uid + ".sock";
-            Broker.serveAt(sock, s.uid);
+            Broker.serveAt(sock, s.uid, z.uid);
             sockFd = nOpenPath(sock);
         } else {
             String n = WlFocus.start(s.uid, s.seq, wl, wlDir(z.uid));
@@ -414,6 +420,7 @@ final class Zygote {
                 try {
                     while ((pid = z.forked.poll(20, java.util.concurrent.TimeUnit.SECONDS)) != null && pid > 0 && !claim(z, s, pid, wl)) nSend(z.fd, "no", -1, -1);
                 } catch (InterruptedException e) { }
+                if (pid != null && pid == -2) throw new java.io.IOException("the zygote of " + s.pkg.name + " refused it: " + NO_LANDLOCK);
                 if (pid == null || pid < 0) throw new java.io.IOException("no fork by the zygote of " + s.pkg.name);
                 D.log("broker: process " + s.proc + " seq " + s.seq + " forked as pid " + pid + " uid " + s.uid + " " + D.ms(s.t0) + " ms after its start");
                 nSend(z.fd, "go", -1, -1);
@@ -424,11 +431,11 @@ final class Zygote {
         }
     }
 
-    /** The pid is the process' if no other process of the apps (nor the broker) has it. */
+    /** The pid (in the app's pid namespace) is the process' if no process of this zygote whose end is not yet handled has it. */
     static boolean claim(Z z, Am.Start s, int pid, long[] wl) {
         synchronized (BY_UID) {
-            if (pid == android.os.Process.myPid() || Am.ATTACHED.containsKey(pid) || BY_UID.values().stream().anyMatch(x -> x.children.containsKey(pid))) return false;
-            s.pid = pid; z.wl.put(pid, wl); z.children.put(pid, s);
+            if (z.children.containsKey(pid)) return false;
+            s.innerPid = pid; z.wl.put(pid, wl); z.children.put(pid, s);
             return true;
         }
     }
@@ -437,6 +444,6 @@ final class Zygote {
     static void kill(Am.Start s) {
         Z z = s.zygote;
         if (z == null) { s.killed = true; return; }
-        synchronized (z) { s.killed = true; if (s.pid > 0 && z.fd >= 0) nSend(z.fd, "kill " + s.pid, -1, -1); }
+        synchronized (z) { s.killed = true; if (s.innerPid > 0 && z.fd >= 0) nSend(z.fd, "kill " + s.innerPid, -1, -1); }
     }
 }

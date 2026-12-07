@@ -13,10 +13,12 @@
 #   pass    a binder handed from one app to another: its death reaches the receiver (during the hand-over, and dead before it)
 #   account AccountManager: no authenticator of its own, the secrets of another type are not its (SecurityException)
 #   usage   app usage observers and limits are not an app's to register (SecurityException)
+#   hal     a HAL of the Android world: the unchanged light HAL in its sandbox, AOSP's LightsService on it
 #   ready   "background" (the starter's switch): the entry at once, the broker stays, `stop` ends it, the session starts it, a new version replaces it;
 #           off: the entry goes, the broker ends
 # usage: modules.sh TREE OUTDIR [PART...]   exit 0 if all pass; OUTDIR/summary.txt
-T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage}
+#   env AHL_BOX as gui.sh (flatpak/fprun.sh: inside the Flatpak), for the part hal
+T=$(readlink -f $1); O=$2; shift 2; PARTS=${*:-loaded events end cli stands ready prio shell launcher pass account usage hal}
 export AHL_SYSTEM_BUS=${AHL_SYSTEM_BUS:-unix:path=/nonexistent/system_bus}   # never the machine's own
 [ -d $O ] && weg $O > /dev/null; mkdir -p $O; O=$(readlink -f $O); B=$(readlink -f $T/broker)
 export AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own)
@@ -54,7 +56,7 @@ python3 -I $B/nmfake.py $D/nm.ctl host > $D/nmfake.log 2>&1 & NM=\$!
 for i in \$(seq 50); do grep -q '^bus ' $D/nmfake.log && break; sleep 0.1; done
 export AHL_SYSTEM_BUS=\$(sed -n 's/^bus //p' $D/nmfake.log)
 L=$D/log/$P.log L2=$D/log/${P}2.log
-start() { bash $B/box.sh broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
+start() { ${AHL_BOX:-bash $B/box.sh} broker 2> $D/\$1.log & BP=\$!; BL=$D/\$1.log
   for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { AHL_AM_URL=\$1 bash $B/box.sh am $P 1 2>> $D/am.log; }
 has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; return 1; }
@@ -77,9 +79,10 @@ kill $BP; wait $BP
 start broker2; am none; has 10 'cmd none' $L; sleep 3
 IN
   local L=$O/events/log/$P.log L2=$O/events/log/${P}2.log BL=$O/events/broker.log
-  chk "unimplemented service manager calls are answered" "[ \$(grep -c 'MOD sm .*UnsupportedOperationException' $L) -ge 4 ]"
+  chk "service manager calls without arguments are answered, all implemented" "[ \$(grep -c 'MOD sm [a-zA-Z]* -> ' $L) -ge 5 ] && ! grep -q 'MOD sm .*UnsupportedOperationException' $L"
   chk "no such service: null" "grep -q 'MOD sm none null' $L"
   chk "listServices without loading" "grep -q 'MOD sm list .* connectivity true' $L"
+  chk "package_native answers as the package manager" "grep -q 'MOD sm package_native feature as PackageManager true name $P\$' $L"
   chk "first use by many threads: one object" "grep -q 'MOD sm race objects 1$' $L"
   chk "linkToDeath between apps" "grep -q 'MOD binderDied alive false' $L"
   chk "onServiceDisconnected" "grep -q 'MOD disconnected io.github.jimbambuli.ahl.mod2' $L"
@@ -275,6 +278,23 @@ IN
   local L=$O/usage/log/$P.log
   chk "usage observers: an app registering one: SecurityException" "grep -q 'MOD usage observer SecurityException' $L"
   chk "... and a usage limit: SecurityException" "grep -q 'MOD usage limit SecurityException' $L"
+}
+
+# a HAL of the Android world (ahl.Hals): AOSP's unchanged light HAL of the device build (bionic) starts on the first lookup
+# of its declared instance, in a sandbox of its own, and adds the instance over /dev/socket/rpc_servicemanager as its init
+# user (nobody); AOSP's LightsService runs on it (dumpsys lights: the HAL's three lights)
+hal() {
+  run hal <<'IN'
+start broker
+sleep 2; grep -q 'hals: started' $D/broker.log && echo "HAL before its lookup"
+${AHL_BOX:-bash $B/box.sh} am cmd dumpsys lights > $D/dumpsys.txt 2>&1
+sleep 1; grep -q 'ILights/default died' $D/broker.log || echo "HAL running"
+IN
+  local D=$O/hal
+  chk "hal: not started before its instance is looked up" "! grep -q 'HAL before' $D/out.txt"
+  chk "... its instance declared, added by its init user's uid" "grep -q 'hals: android.hardware.light.ILights/default added by uid 9999' $D/broker.log"
+  chk "... LightsService on it" "grep -q '^Service: aidl' $D/dumpsys.txt && [ \$(grep -c '^  Light id=[123] ordinal=[123] color=00000000' $D/dumpsys.txt) = 3 ]"
+  chk "... the HAL process stays" "grep -q 'HAL running' $D/out.txt && [ \$(grep -c 'hals: started' $D/broker.log) = 1 ]"
 }
 
 for p in $PARTS; do $p & done; wait

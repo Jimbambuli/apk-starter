@@ -8,10 +8,11 @@ import collections, glob, os, re, subprocess, sys, zipfile
 X, T, JDK, OUT = sys.argv[1:5]
 TSV = sys.argv[5] if len(sys.argv) > 5 else None
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation, ahl.AppWidgets): every method answered
+# AOSP code the broker hosts unchanged (ahl.Midi, ahl.Nsd, AhlLocation, ahl.AppWidgets, LightsService): every method answered
 HOSTED = {'android.media.midi.IMidiManager': 'midi', 'com.android.internal.appwidget.IAppWidgetService': 'appwidget', 'android.net.connectivity.android.net.nsd.INsdManager': 'servicediscovery',
           'android.net.connectivity.android.net.nsd.INsdServiceConnector': 'servicediscovery',   # jarjar names of the module
           'android.location.ILocationManager': 'location',
+          'android.hardware.lights.ILightsManager': 'lights',   # SystemLightsManager fetches it in its constructor (LightsService on the light HAL)
           'android.companion.virtual.IVirtualDevice': 'virtualdevice',   # a device of VirtualDeviceManagerService (VirtualDeviceImpl)
           'android.companion.ICompanionDeviceService': 'companiondevice',   # apps' CompanionDeviceServices, bound by CompanionDeviceManagerService
           # Stubs in the services.jar code of hosted AOSP services: MediaProjectionManagerService's projections (ahl.ScreenCapture),

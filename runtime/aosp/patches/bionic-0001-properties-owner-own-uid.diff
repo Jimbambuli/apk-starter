@@ -1,0 +1,23 @@
+diff --git a/libc/system_properties/prop_area.cpp b/libc/system_properties/prop_area.cpp
+--- a/libc/system_properties/prop_area.cpp
++++ b/libc/system_properties/prop_area.cpp
+@@ -32,6 +32,7 @@
+ #include <stdlib.h>
+ #include <sys/cdefs.h>
+ #include <sys/stat.h>
++#include <sys/syscall.h>
+ #include <sys/types.h>
+ #include <sys/xattr.h>
+ #include <unistd.h>
+@@ -114,7 +115,10 @@ prop_area* prop_area::map_fd_ro(const int fd) {
+     return nullptr;
+   }
+ 
+-  if ((fd_stat.st_uid != 0) || (fd_stat.st_gid != 0) ||
++  // Root's, or (AHL: user namespaces with one uid, where the area's maker and its readers have the same uid and
++  // nobody is root) the process's own as the kernel has it: getuid() of an app process reports its Android uid.
++  if ((fd_stat.st_uid != 0 && fd_stat.st_uid != static_cast<uid_t>(syscall(__NR_getuid))) ||
++      (fd_stat.st_gid != 0 && fd_stat.st_gid != static_cast<gid_t>(syscall(__NR_getgid))) ||
+       ((fd_stat.st_mode & (S_IWGRP | S_IWOTH)) != 0) ||
+       (fd_stat.st_size < static_cast<off_t>(sizeof(prop_area)))) {
+     return nullptr;

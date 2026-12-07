@@ -128,17 +128,25 @@ final class Broker {
         static final Set<String> SYSTEM_API = Set.of("overlay");
         /** servicemanager's Access::canFind for the calling uid */
         static boolean canFind(String n) {
-            if (!SYSTEM_API.contains(n)) return true;
             int uid = Binder.getCallingUid();
+            // HAL instances: for the system, not for apps (on a device the SELinux check of servicemanager)
+            if (Hals.declared(n)) return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID;
+            if (!SYSTEM_API.contains(n)) return true;
             if (UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return true;
             Pm.Pkg k = pm.forUid(uid);
             return k != null && k.priv;
         }
-        public IBinder getService(String n) { who("servicemanager.getService"); return canFind(n) ? service(n) : null; }
+        public IBinder getService(String n) { who("servicemanager.getService"); return canFind(n) ? serviceOrStart(n) : null; }
+        /** a declared HAL instance not added yet: its process starts (servicemanager's tryStartService), null meanwhile */
+        static IBinder serviceOrStart(String n) {
+            IBinder b = service(n);
+            if (b == null && Hals.declared(n)) Hals.start(n);
+            return b;
+        }
         public IBinder checkService(String n) { return getService(n); }
         public android.os.Service getService2(String n) {
             who("servicemanager.getService2");
-            IBinder b = canFind(n) ? service(n) : null;
+            IBinder b = canFind(n) ? serviceOrStart(n) : null;
             if (b == null && SEEN.add("nosvc/" + n)) D.log("broker: no service " + n);
             android.os.ServiceWithMetadata w = new android.os.ServiceWithMetadata();
             w.service = b; // null = not found, as servicemanager answers
@@ -148,11 +156,38 @@ final class Broker {
         public void addService(String n, IBinder b, boolean iso, int prio) {
             java.util.Map<String, IBinder> published = SystemServices.PUBLISHED.get();   // a system service the broker starts (in-process)
             if (published != null) { published.put(n, b); return; }
+            if (Hals.add(n, b)) return;   // a HAL process' declared instance
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
-        /** The VINTF manifest: of the HALs only the CAS one is declared (base_vendor.mk's com.android.hardware.cas). */
-        public boolean isDeclared(String n) { return Cas.NAME.equals(n); }
+        // as servicemanager (ServiceManager.cpp): what the caller may not find is refused (there: SELinux), a null callback too
+        private static void mayFind(String n) { if (!canFind(n)) throw new SecurityException("SELinux"); }
+        /** the VINTF manifest: the device's fragments (Hals) and the CAS HAL's APEX fragment (base_vendor.mk's com.android.hardware.cas) */
+        public boolean isDeclared(String n) { mayFind(n); return Hals.declared(n) || Cas.NAME.equals(n); }
+        public String[] getDeclaredInstances(String iface) {
+            List<String> r = new ArrayList<>(Hals.declaredInstances(iface));
+            if (Cas.NAME.startsWith(iface + "/")) r.add(Cas.NAME.substring(iface.length() + 1));
+            return r.stream().filter(i -> canFind(iface + "/" + i)).toArray(String[]::new);
+        }
+        /** only the CAS HAL comes from an APEX; no instance is reached over a network (no accessor) */
+        public String updatableViaApex(String n) { mayFind(n); return Cas.NAME.equals(n) ? Cas.APEX : null; }
+        public String[] getUpdatableNames(String apex) { return Cas.APEX.equals(apex) && canFind(Cas.NAME) ? new String[] {Cas.NAME} : new String[0]; }
+        public android.os.ConnectionInfo getConnectionInfo(String n) { mayFind(n); return null; }
+        public void registerForNotifications(String n, android.os.IServiceCallback c) {
+            mayFind(n); Objects.requireNonNull(c, "Null callback"); Hals.registerForNotifications(n, c);
+        }
+        public void unregisterForNotifications(String n, android.os.IServiceCallback c) {
+            mayFind(n); Objects.requireNonNull(c, "Null callback"); Hals.unregisterForNotifications(n, c);
+        }
+        /** the services the caller may find, with the pid that serves them: this process, or the HAL process that added it */
+        public android.os.ServiceDebugInfo[] getServiceDebugInfo() {
+            List<android.os.ServiceDebugInfo> r = new ArrayList<>();
+            for (String n : listServices(0)) {
+                android.os.ServiceDebugInfo i = new android.os.ServiceDebugInfo();
+                i.name = n; i.debugPid = Hals.pid(n, Process.myPid()); r.add(i);
+            }
+            return r.toArray(new android.os.ServiceDebugInfo[0]);
+        }
     }
 
     static final class Perm extends android.permission.IPermissionManager.Stub {
@@ -551,15 +586,16 @@ final class Broker {
         public int checkUidSignatures(int a, int b) { return pm.checkUidSignatures(a, b); }
         public android.content.ComponentName getHomeActivities(java.util.List<android.content.pm.ResolveInfo> out) { return pm.getHomeActivities(out); }
     };
-    /** The socket of a uid (its app's zygote, the shell), listening when this returns. */
-    static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid); }
+    /** The socket of an app's uid (its zygote's sandbox), listening when this returns. */
+    static void serveUid(int uid) throws java.io.IOException { serveAt(sockDir + "/" + uid + ".sock", uid, uid); }
     static void stopUid(int uid) { Rpc.stop(sockDir + "/" + uid + ".sock"); }
 
-    /** A socket for the uid (an isolated one: in its app's zygote directory, ahl.Zygote), listening when this returns. */
-    static void serveAt(String path, int uid) throws java.io.IOException {
+    /** A socket for the uid (an isolated one: in its app's zygote directory, ahl.Zygote), listening when this returns;
+     *  sandbox: the app uid of its zygote, 0 for none (Rpc.serve). */
+    static void serveAt(String path, int uid, int sandbox) throws java.io.IOException {
         Rpc.stop(path);
         Files.deleteIfExists(Paths.get(path));   // left by a broker that was killed
-        if (!Rpc.serve(path, sm, 4, uid)) throw new java.io.IOException("cannot listen on " + path);
+        if (!Rpc.serve(path, sm, 4, uid, sandbox)) throw new java.io.IOException("cannot listen on " + path);
     }
 
     /** system_server's Application (ActivityThread.attach(system)): ActivityThread.currentApplication for system code here. */
@@ -607,6 +643,7 @@ final class Broker {
         LAZY.put("device_policy", Services.DevicePolicy::new);
         LAZY.put("supervision", Services.Supervision::new);   // asked when roles are granted (see Roles)
         SERVICES.put("package", pm);
+        SERVICES.put("package_native", new PmNative(pm));   // native code's package manager (PackageManagerService registers both)
         SERVICES.put("user", new Users());
         SERVICES.put("content", new Content());
         LAZY.put("audio", Audio::new);
@@ -643,6 +680,7 @@ final class Broker {
         LAZY.put("netpolicy", Services.NetPolicy::new);   // listeners only (DownloadProvider)
         LAZY.put("domain_verification", Services.DomainVerification::new);
         LAZY.put("thermalservice", Services.Thermal::new);
+        LAZY.put("lights", () -> SystemServices.start(() -> new com.android.server.lights.LightsService(context), "lights"));   // AOSP's LightsService on the light HAL (Hals)
         LAZY.put("safety_center", Services.SafetyCenter::new);
         LAZY.put("batteryproperties", Services.BatteryProperties::new);
         for (String a : Battery.ACTIONS) EVENTS.put(a, new Event("batteryproperties", null, a.equals(android.content.Intent.ACTION_BATTERY_CHANGED) ? 0 : android.os.Build.VERSION_CODES.N_MR1));   // manifest receivers: before O only (implicit broadcasts)
@@ -718,6 +756,7 @@ final class Broker {
         LAZY.put("launcherapps", Launcher::new);
         SERVICES.put(Keystore.NAME, keystore = new Keystore());   // keystore2 with a software KeyMint (AndroidKeyStore of apps)
         D.setServiceManager(Local.wrap(sm)); // inside the broker the same lookups resolve locally (queryLocalInterface)
+        Rpc.setServiceManager(sm);   // and those of its native code (ServiceManager.waitForService)
         android.content.Context ctx = D.systemContext();
         initialApplication(context = ctx);
         D.log("broker: system context " + ctx + ", init " + D.ms(t0) + " ms");
@@ -733,7 +772,7 @@ final class Broker {
         Dexopt.start();
         BroadcastQueue.startedAtBoot = pm.byName.values().stream().filter(k -> k.started).map(k -> k.uid).collect(java.util.stream.Collectors.toSet());
         Am.localesChanged(Am.config().getLocales());   // the desktop's language changed since the last run
-        serveAt(sockDir + "/shell.sock", Process.SHELL_UID);   // the apps': with their zygotes
+        serveAt(sockDir + "/shell.sock", Process.SHELL_UID, 0);   // the apps': with their zygotes
         Files.deleteIfExists(Paths.get(SHELL));
         Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));
         D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()

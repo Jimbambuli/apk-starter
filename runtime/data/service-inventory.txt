@@ -993,10 +993,6 @@ android.hardware.input.IInputManager app called 15 missing 3
   getHostUsiVersionFromDisplayConfig <- InputManager.getHostUsiVersion
   getKeyCodeForKeyLocation <- InputDevice.getKeyCodeForKeyLocation
   verifyInputEvent <- InputManager.verifyInputEvent
-android.hardware.lights.ILightsManager none called 3 missing 3
-  getLightState <- SystemLightsManager.getLightState
-  getLights <- SystemLightsManager.getLights
-  openSession <- SystemLightsManager.openSession
 android.media.IMediaRoute2ProviderServiceCallback none called 3 missing 3
   notifyRequestFailed <- MediaRoute2ProviderService.notifyRequestFailed
   notifySessionCreated <- MediaRoute2ProviderService.notifySessionCreated, MediaRoute2ProviderService.notifySystemRoutingSessionCreated
@@ -1221,6 +1217,7 @@ android.hardware.camera2.extension.ICameraExtensionsProxyService fw called 7 mis
 android.hardware.camera2.extension.IInitializeSessionCallback fw called 1 missing 0
 android.hardware.camera2.extension.ISessionProcessorImpl fw called 9 missing 0
 android.hardware.display.IBrightnessListener fw called 1 missing 0
+android.hardware.lights.ILightsManager aosp called 3 missing 0
 android.location.ILocationManager aosp called 29 missing 0
 android.media.metrics.IMediaMetricsManager broker called 13 missing 0
 android.media.midi.IMidiDeviceServer fw called 5 missing 0
