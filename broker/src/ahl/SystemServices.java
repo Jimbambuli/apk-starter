@@ -293,7 +293,17 @@ final class SystemServices {
             ams.initPowerManagement();
         });
         steps.put("lights", () -> ssm.startService(com.android.server.lights.LightsService.class));
-        steps.put("display", () -> display = ssm.startService(com.android.server.display.DisplayManagerService.class));
+        steps.put("display", () -> {
+            display = ssm.startService(com.android.server.display.DisplayManagerService.class);
+            // DIAG EL1 (removed before merge): what SurfaceControl sees of the display
+            try {
+                Class<?> sc = Class.forName("android.view.SurfaceControl");
+                long[] ids = (long[]) sc.getMethod("getPhysicalDisplayIds").invoke(null);
+                Object tok = sc.getMethod("getPhysicalDisplayToken", long.class).invoke(null, ids.length > 0 ? ids[0] : 1L);
+                Object st = sc.getMethod("getStaticDisplayInfo", long.class).invoke(null, ids.length > 0 ? ids[0] : 1L);
+                D.log("DIAG display ids " + java.util.Arrays.toString(ids) + " token " + tok + " static " + st);
+            } catch (Throwable e) { D.log("DIAG display: " + android.util.Log.getStackTraceString(e)); }
+        });
         steps.put("phase_display", () -> ssm.startBootPhase(trace, SystemService.PHASE_WAIT_FOR_DEFAULT_DISPLAY));
         steps.put("pms", () -> {
             com.android.server.pm.verify.domain.DomainVerificationService dv = new com.android.server.pm.verify.domain.DomainVerificationService(
