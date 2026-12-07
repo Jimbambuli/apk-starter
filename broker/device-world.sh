@@ -69,9 +69,11 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # the broker keeps the environment it was started with, as today's broker does (box.sh broker): the desktop session
 # (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session bus, the language) and AHL_*; on top the device's init environment; no glibc
 # loader variables (the bionic linker reads LD_PRELOAD and LD_LIBRARY_PATH too). Preloaded: thread priorities without rights
-# (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again). PATH: the broker starts glibc
+# (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again), and /data as the mount point
+# it is on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in it stays under /data; StorageManager.getUuidForPath
+# compares canonical paths with /data: PackageInstallerService's sessions). PATH: the broker starts glibc
 # helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin
-env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
+env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
   /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
