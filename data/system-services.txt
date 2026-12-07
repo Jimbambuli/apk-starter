@@ -7,6 +7,8 @@
 # before the steps as init starts them before system_server; NAME = the service's name in its rc file.
 native surfaceflinger   DisplayManagerService's constructor waits for it (SurfaceFlingerAIDL); composer3 (ranchu, a display without
 #                       Wayland: ro.vendor.hwcomposer.mode=noop) and the allocator (minigbm) start as HALs when it asks for them
+# Transitional (named): GPU: SwiftShader instead of Venus until Venus is a part of the build (draft 7.2 §11, G2a); SurfaceFlinger's
+#                       RenderEngine runs ANGLE on the CPU (ro.hardware.vulkan=pastel, broker/device-world.sh)
 step ctx                run() :968-1031 (system context, SystemServiceManager, Perfetto :846, start count :851, fonts :990)
 step zygote             ZygoteProcess' socket /dev/socket/zygote: the app's process through AHL's app zygote (ahl.SystemZygote)
 step lmkd               ProcessList's lmkd socket: AHL's counterpart, kills nothing (draft 7.1 §4 lmkd)
