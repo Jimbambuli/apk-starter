@@ -26,7 +26,7 @@ build() {
   local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/generic_x86_64/\2#g')
   take_slots ${AHL_AOSP_SLOTS:-3}
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal \
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal out/host/linux-x86/bin/ahl_desktop_bridge \
     && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
@@ -55,9 +55,10 @@ build() {
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
   cp $PO/root/init.environ.rc $OUT/init.environ.rc; mkdir -p $OUT/vendor/etc
   # the audio HAL of AHL (aosp/vendor/ahl/hal/audio, AOSP's reference HAL on PipeWire): a host program (glibc role) of this
-  # build, with the host libraries of the build it needs, beside it as its RUNPATH ($ORIGIN/../lib64) finds them
-  mkdir -p $OUT/host/bin $OUT/host/lib64; cp $HX/bin/ahl_audio_hal $OUT/host/bin/
-  local todo=$OUT/host/bin/ahl_audio_hal more
+  # build, with the host libraries of the build it needs, beside it as its RUNPATH ($ORIGIN/../lib64) finds them; likewise
+  # the desktop bridge (aosp/vendor/ahl/desktop, ahl.DesktopBridge: the desktop's D-Bus for the broker over RPC binder)
+  mkdir -p $OUT/host/bin $OUT/host/lib64; cp $HX/bin/ahl_audio_hal $HX/bin/ahl_desktop_bridge $OUT/host/bin/
+  local todo="$OUT/host/bin/ahl_audio_hal $OUT/host/bin/ahl_desktop_bridge" more
   while [ -n "$todo" ]; do more=
     for f in $todo; do for l in $(readelf -d $f | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'); do
       [ -f $HX/lib64/$l ] && [ ! -f $OUT/host/lib64/$l ] && { cp $HX/lib64/$l $OUT/host/lib64/; more="$more $OUT/host/lib64/$l"; }; done; done

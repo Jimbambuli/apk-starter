@@ -368,14 +368,14 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* v, void* r) {
   onCall = (*e)->GetStaticMethodID(e, cDbus, "onCall", "(IJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V");
   onName = (*e)->GetStaticMethodID(e, cDbus, "onName", "(IZ)V");
   static const JNINativeMethod M[] = {
-    {"nConnect", "(Z)J", nConnect}, {"nConnectAddress", "(Ljava/lang/String;)J", nConnectAddress}, {"nClose", "(J)V", nClose},
-    {"nExportSubtree", "(JILjava/lang/String;Ljava/lang/String;)I", nExportSubtree}, {"nUnexportSubtree", "(JI)V", nUnexportSubtree},
-    {"nUniqueName", "(J)Ljava/lang/String;", nUniqueName},
-    {"nCall", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;I)Ljava/lang/Object;", nCall},
-    {"nSubscribe", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", nSubscribe},
-    {"nUnsubscribe", "(JI)V", nUnsubscribe}, {"nWatch", "(JILjava/lang/String;Z)V", nWatch},
-    {"nExport", "(JILjava/lang/String;Ljava/lang/String;)I", nExport}, {"nUnexport", "(JI)V", nUnexport}, {"nReply", "(JLjava/lang/String;[Ljava/lang/Object;)V", nReply},
-    {"nError", "(JLjava/lang/String;Ljava/lang/String;)V", nError},
-    {"nEmit", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", nEmit}};
+    {"jConnect", "(Z)J", nConnect}, {"jConnectAddress", "(Ljava/lang/String;)J", nConnectAddress}, {"jClose", "(J)V", nClose},
+    {"jExportSubtree", "(JILjava/lang/String;Ljava/lang/String;)I", nExportSubtree}, {"jUnexportSubtree", "(JI)V", nUnexportSubtree},
+    {"jUniqueName", "(J)Ljava/lang/String;", nUniqueName},
+    {"jCall", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;I)Ljava/lang/Object;", nCall},
+    {"jSubscribe", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", nSubscribe},
+    {"jUnsubscribe", "(JI)V", nUnsubscribe}, {"jWatch", "(JILjava/lang/String;Z)V", nWatch},
+    {"jExport", "(JILjava/lang/String;Ljava/lang/String;)I", nExport}, {"jUnexport", "(JI)V", nUnexport}, {"jReply", "(JLjava/lang/String;[Ljava/lang/Object;)V", nReply},
+    {"jError", "(JLjava/lang/String;Ljava/lang/String;)V", nError},
+    {"jEmit", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V", nEmit}};
   return (*e)->RegisterNatives(e, cDbus, M, sizeof M / sizeof *M) ? JNI_ERR : JNI_VERSION_1_6;
 }
