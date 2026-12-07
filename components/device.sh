@@ -15,7 +15,7 @@ FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.gi
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
-  hashfiles data/device-modules.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/wlfocus.c
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/wlfocus.c
 }
 build() {
   # the tree: bau's AOSP queue holds its lock (queue_enter)
@@ -24,6 +24,7 @@ build() {
   local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
   # modules, and files of the make part of the build that no module's install brings (system/..., vendor/...: the product's paths)
   local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/ahl_x86_64/\2#g')
+  mods="$mods $(cat $R/data/aosp-font-targets.txt | xargs)"   # the system fonts (Typeface: system_server's and the apps' font map)
   ( source $R/components/aosp.sh; cd $X && aosp_env && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
     && nice -n 19 ionice -c3 m -j$(nproc) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal out/host/linux-x86/bin/ahl_desktop_bridge \
     && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
