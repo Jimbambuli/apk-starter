@@ -32,6 +32,7 @@ final class DesktopBridge {
 
     private static IBinder bridge;
     private static Process process;
+    private static int pid;   // the bridge's
     private static String token;
 
     /** the broker's side: the bridge attaches here, its callbacks arrive here */
@@ -39,7 +40,7 @@ final class DesktopBridge {
         @Override protected boolean onTransact(int code, Parcel d, Parcel r, int flags) {
             // only the bridge this broker started (its socket has uid system, the connection the bridge's pid)
             synchronized (DesktopBridge.class) {
-                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID || process == null || Binder.getCallingPid() != process.pid()) return false;
+                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID || process == null || Binder.getCallingPid() != pid) return false;
             }
             if (code == ATTACH) {
                 String t = new String(d.createByteArray(), StandardCharsets.UTF_8);
@@ -90,6 +91,9 @@ final class DesktopBridge {
             pb.environment().remove("LD_LIBRARY_PATH");
             pb.environment().put("AHL_DESKTOP_TOKEN", token);
             process = pb.start();
+            // its pid: java.lang.Process of the device ART has no pid() (libcore's ProcessManager keeps it in a field)
+            try { java.lang.reflect.Field f = process.getClass().getDeclaredField("pid"); f.setAccessible(true); pid = f.getInt(process); }
+            catch (ReflectiveOperationException e) { throw new java.io.IOException("the bridge's pid: " + e); }
             long end = System.currentTimeMillis() + 10000;
             while (bridge == null && process.isAlive() && System.currentTimeMillis() < end) DesktopBridge.class.wait(100);
         } catch (java.io.IOException | InterruptedException e) {
