@@ -10,7 +10,7 @@
 # libahl_d_wlfocus (broker/jni/wlfocus.c: libc only, the apps' Wayland proxies), public libraries of the default namespace as
 # libandroid_runtime is; libahl_d_prio (broker/jni/prio_device.c), preloaded.
 DEPS="aosp"
-LUNCH=aosp_x86_64-bp4a-userdebug
+LUNCH=ahl_x86_64-bp4a-userdebug   # the product of the tree $X (aosp.sh): every m in the tree has the same environment (aosp_env)
 FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.github.Jimbambuli.ApkStarter.yml)
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
@@ -18,19 +18,17 @@ keytext() {
   hashfiles data/device-modules.txt broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/wlfocus.c
 }
 build() {
-  local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
+  # the tree: bau's AOSP queue holds its lock (queue_enter)
   # the tree as the aosp component leaves it (another branch may have built in between): series and vendor/ahl
   ( source $R/components/aosp.sh; apply_series )
   local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
   # modules, and files of the make part of the build that no module's install brings (system/..., vendor/...: the product's paths)
-  local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/generic_x86_64/\2#g')
-  take_slots ${AHL_AOSP_SLOTS:-3}
-  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal out/host/linux-x86/bin/ahl_desktop_bridge \
+  local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/ahl_x86_64/\2#g')
+  ( source $R/components/aosp.sh; cd $X && aosp_env && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
+    && nice -n 19 ionice -c3 m -j$(nproc) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal out/host/linux-x86/bin/ahl_desktop_bridge \
     && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
-  release_slots
-  local PO=$X/out/target/product/generic_x86_64 HX=$X/out/host/linux-x86 I=$X/out/soong/.intermediates rel=out/target/product/generic_x86_64 f l
+  local PO=$X/out/target/product/ahl_x86_64 HX=$X/out/host/linux-x86 I=$X/out/soong/.intermediates rel=out/target/product/ahl_x86_64 f l
   # the install closure of the modules: their installed files and all they install along. `ninja -t inputs` does not list
   # them (it prints the inputs of non-phony edges only, and an installed file is an input of the module's phony target), so
   # walk the graph with `ninja -t query`, level by level, through phony targets and installed files only (an install edge has
@@ -120,7 +118,6 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
       -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1) || return 1
   done
   printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so >> $OUT/system/etc/public.libraries.txt
-  exec {TL}>&-
   # init's linker configuration for this world, with its real paths in the Flatpak
   mkdir -p $OUT/linkerconfig
   $HX/bin/linkerconfig --root $OUT --treblelize --target $OUT/linkerconfig > $OUT/.linkerconfig.log 2>&1 || { tail -5 $OUT/.linkerconfig.log; return 1; }
