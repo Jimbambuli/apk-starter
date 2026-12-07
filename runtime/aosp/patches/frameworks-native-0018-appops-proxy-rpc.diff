@@ -1,0 +1,91 @@
+diff --git a/libs/permission/IAppOpsService.cpp b/libs/permission/IAppOpsService.cpp
+--- a/libs/permission/IAppOpsService.cpp
++++ b/libs/permission/IAppOpsService.cpp
+@@ -38,6 +38,7 @@
+ 
+     virtual int32_t checkOperation(int32_t code, int32_t uid, const String16& packageName) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(code);
+         data.writeInt32(uid);
+@@ -52,6 +53,7 @@
+                 const std::optional<String16>& attributionTag, bool shouldCollectAsyncNotedOp,
+                 const String16& message, bool shouldCollectMessage) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(code);
+         data.writeInt32(uid);
+@@ -74,6 +76,7 @@
+                 bool startIfModeDefault, bool shouldCollectAsyncNotedOp, const String16& message,
+                 bool shouldCollectMessage) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeStrongBinder(token);
+         data.writeInt32(code);
+@@ -96,6 +99,7 @@
+     virtual void finishOperation(const sp<IBinder>& token, int32_t code, int32_t uid,
+             const String16& packageName, const std::optional<String16>& attributionTag) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeStrongBinder(token);
+         data.writeInt32(code);
+@@ -108,6 +112,7 @@
+     virtual void startWatchingMode(int32_t op, const String16& packageName,
+             const sp<IAppOpsCallback>& callback) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(op);
+         data.writeString16(packageName);
+@@ -117,6 +122,7 @@
+ 
+     virtual void stopWatchingMode(const sp<IAppOpsCallback>& callback) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeStrongBinder(IInterface::asBinder(callback));
+         remote()->transact(STOP_WATCHING_MODE_TRANSACTION, data, &reply);
+@@ -124,6 +130,7 @@
+ 
+     virtual int32_t permissionToOpCode(const String16& permission) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeString16(permission);
+         remote()->transact(PERMISSION_TO_OP_CODE_TRANSACTION, data, &reply);
+@@ -135,6 +142,7 @@
+     virtual int32_t checkAudioOperation(int32_t code, int32_t usage,
+             int32_t uid, const String16& packageName) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(code);
+         data.writeInt32(usage);
+@@ -150,6 +158,7 @@
+ 
+     virtual void setCameraAudioRestriction(int32_t mode) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(mode);
+         remote()->transact(SET_CAMERA_AUDIO_RESTRICTION_TRANSACTION, data, &reply);
+@@ -157,6 +166,7 @@
+ 
+     virtual bool shouldCollectNotes(int32_t opCode) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(opCode);
+         remote()->transact(SHOULD_COLLECT_NOTES_TRANSACTION, data, &reply);
+@@ -170,6 +180,7 @@
+     virtual void startWatchingModeWithFlags(int32_t op, const String16& packageName,
+         int32_t flags, const sp<IAppOpsCallback>& callback) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IAppOpsService::getInterfaceDescriptor());
+         data.writeInt32(op);
+         data.writeString16(packageName);
