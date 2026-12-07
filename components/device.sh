@@ -11,7 +11,6 @@
 DEPS="aosp"
 LUNCH=aosp_x86_64-bp4a-userdebug
 FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.github.Jimbambuli.ApkStarter.yml)
-VENDOR_PROP=out/target/product/generic_x86_64/vendor/build.prop   # made by the make part of the build, not a module
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
@@ -22,10 +21,11 @@ build() {
   # the tree as the aosp component leaves it (another branch may have built in between): series and vendor/ahl
   ( source $R/components/aosp.sh; apply_series )
   local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
-  local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs)
+  # modules, and files of the make part of the build that no module's install brings (system/..., vendor/...: the product's paths)
+  local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/generic_x86_64/\2#g')
   take_slots ${AHL_AOSP_SLOTS:-3}
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $VENDOR_PROP $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config \
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config \
     && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
@@ -36,7 +36,7 @@ build() {
   # the installed files of its dependencies as inputs; compile steps below it are not followed).
   local front=$mods next n seen=" " lvl=0 q
   for n in $front; do seen="$seen$n "; done
-  : > $OUT/.inputs
+  for n in $front; do [[ $n = $rel/* ]] && echo "${n#$rel/}"; done > $OUT/.inputs
   while [ -n "$front" ]; do lvl=$((lvl + 1)); [ $lvl -le 64 ] || { echo "device: install closure deeper than 64 levels"; return 1; }
     q=$(cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t query $front) || { echo "device: ninja query failed"; return 1; }
     next=
@@ -52,7 +52,7 @@ build() {
     || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
   while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
-  cp $PO/root/init.environ.rc $OUT/init.environ.rc; mkdir -p $OUT/vendor/etc; cp $X/$VENDOR_PROP $OUT/vendor/build.prop
+  cp $PO/root/init.environ.rc $OUT/init.environ.rc; mkdir -p $OUT/vendor/etc
   # system/etc/linker.config.pb as the make part of the build writes it for the system image (build/make/core/Makefile,
   # SYSTEM_LINKER_CONFIG), over this world's system: the stub libraries it provides and what it requires from the APEXes
   # (libnativeloader of the ART APEX ...); without it linkerconfig links the default namespace to no APEX
