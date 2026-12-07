@@ -187,6 +187,7 @@ final class StandIns {
                 case 6:   // getPhysicalDisplayIds
                     reply.writeNoException(); reply.writeLongArray(new long[] {DISPLAY}); return true;
                 case 7:   // getPhysicalDisplayToken
+                    data.enforceInterface("android.gui.ISurfaceComposer");
                     reply.writeNoException(); reply.writeStrongBinder(data.readLong() == DISPLAY ? token : null); return true;
                 case 12:  // getStaticDisplayInfo
                     reply.writeNoException(); s = begin(reply);
