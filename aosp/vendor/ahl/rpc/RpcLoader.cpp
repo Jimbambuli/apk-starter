@@ -280,11 +280,13 @@ const JNINativeMethod gServiceManager[] = {
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+#ifndef AHL_DEVICE   // the device build's app_process has started AndroidRuntime already (libahl_d_rt_device)
     gAhl = static_cast<jclass>(env->NewGlobalRef(env->FindClass("ahl/D")));
     Vector<String8> args;
     AhlRuntime runtime;
     runtime.onVmCreated(env);
     runtime.start("AhlRuntime", args, false);
+#endif
     if (env->RegisterNatives(env->FindClass("ahl/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("android/os/ServiceManager"), gServiceManager, 1) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;

@@ -79,7 +79,7 @@ final class Camera {
     private static boolean loaded;
     static synchronized void load() {
         if (loaded) return;
-        System.loadLibrary("ahl_camsvc");
+        D.hostLib("ahl_camsvc", "Camera: PipeWire camera service");
         int r = nRegisterCamera2();
         if (r != 0) throw new IllegalStateException("camera2 natives: " + r);
         loaded = true;

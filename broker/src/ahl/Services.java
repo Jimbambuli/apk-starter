@@ -1700,7 +1700,18 @@ final class Services {
         static synchronized java.util.Map<Long, Integer> gated() {
             if (gated != null) return gated;
             java.util.Map<Long, Integer> m = new java.util.HashMap<>();
-            try (java.io.FileInputStream in = new java.io.FileInputStream("/system/etc/compatconfig/merged_compat_config.xml")) {
+            // the host tree's merged file; on the device build (device-ART path) the files CompatConfig.create reads:
+            // /system/etc/compatconfig and each /apex/*/etc/compatconfig
+            java.util.List<java.io.File> files = new java.util.ArrayList<>();
+            java.io.File merged = new java.io.File("/system/etc/compatconfig/merged_compat_config.xml");
+            if (merged.exists()) files.add(merged);
+            else {
+                java.util.List<java.io.File> dirs = new java.util.ArrayList<>(java.util.List.of(new java.io.File("/system/etc/compatconfig")));
+                java.io.File[] apexes = new java.io.File("/apex").listFiles();
+                if (apexes != null) for (java.io.File a : apexes) dirs.add(new java.io.File(a, "etc/compatconfig"));
+                for (java.io.File d : dirs) { java.io.File[] l = d.listFiles((x, n) -> n.endsWith(".xml")); if (l != null) files.addAll(java.util.List.of(l)); }
+            }
+            for (java.io.File file : files) try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
                 org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser();
                 x.setInput(in, null);
                 for (int e; (e = x.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ) {

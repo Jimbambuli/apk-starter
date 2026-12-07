@@ -48,7 +48,7 @@ final class HostHardware {
     private static native int[] nVulkan();
     private static native boolean nSeatTouch();
     private static void gpuAndSeat() {
-        try { System.loadLibrary("ahl_hosthw"); } catch (Throwable e) { D.log("broker: no host hardware library: " + e); return; }
+        try { D.hostLib("ahl_hosthw", "HostHardware: host hardware probe"); } catch (Throwable e) { D.log("broker: no host hardware library: " + e); return; }
         vulkan = nVulkan();
         touch = nSeatTouch();
         D.log("broker: host vulkan " + (vulkan == null ? "none" : "level " + vulkan[0] + " compute " + vulkan[1] + " version 0x" + Integer.toHexString(vulkan[2])) + ", seat touch " + touch);
