@@ -143,6 +143,19 @@ public final class D {
     static boolean inZygote;   // ahl.Zygote
     static void init(boolean mainLooper) throws Throwable {
         if (System.getenv("AHL_DEVICE_ART") != null) {   // app_process64 of the device build has all of libandroid_runtime
+            // the native namespace of this class loader, as ZygoteInit.createPathClassLoader makes the system server's (shared,
+            // with its class path): libnativeloader links it to the APEX namespaces of the APEX jars on it (their JNI
+            // libraries, apex.libraries.config.txt: service-art.jar's libartservice). Made lazily by the first loadLibrary
+            // instead, it has no class path and no such links.
+            java.lang.reflect.Method ns = Class.forName("com.android.internal.os.ClassLoaderFactory").getDeclaredMethod("createClassloaderNamespace",
+                    ClassLoader.class, int.class, String.class, String.class, boolean.class, String.class, String.class);
+            ns.setAccessible(true);
+            String lp = System.getProperty("java.library.path");
+            Class<?> vm = Class.forName("dalvik.system.VMRuntime");
+            int sdk = (int) vm.getMethod("getTargetSdkVersion").invoke(vm.getMethod("getRuntime").invoke(null));
+            String err = (String) ns.invoke(null, D.class.getClassLoader(), sdk, lp, lp, true,
+                    System.getProperty("java.class.path"), null);
+            if (err != null) log("broker: class loader namespace: " + err);
             System.loadLibrary("ahl_d_rt");                 // only the RPC binder natives (libahl_d_rt_device)
             System.loadLibrary("ahl_d_zygote");             // natives of Zygote/Clock/Life (jni/zygote.c for bionic, components/device.sh)
             // no preForkInit: RuntimeInit.main of the device app_process ran it (DDM handlers twice: "already registered")

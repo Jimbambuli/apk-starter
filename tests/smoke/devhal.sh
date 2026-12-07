@@ -3,7 +3,9 @@
 # apk-starter starts the broker there (broker/device-world.sh, in a sandbox like the one of part device):
 #  - the device build's HALs (allocator, health, lights, power: bionic, the world's vendor/etc/init and vintf) start on the
 #    first lookup of a declared instance (ahl.Hals, box.sh hal), each in a sandbox of its own as its init user, and add
-#    their instances over the broker's service manager;
+#    their instances over the broker's service manager; the first lookup is one of the system services of the list
+#    (data/system-services.txt: PowerManagerService, LightsService, BatteryService, SurfaceFlinger), before the shell's;
+#  - the list's native services (surfaceflinger, keystore2) start before its steps, as init starts them;
 #  - AHL's audio HAL (ahl_audio_hal, data/ahl_audio_hal.rc and .xml) starts with them as a glibc program of the world's
 #    host/ part: the runtime's libc, libahlprio.so for thread priorities, the PipeWire socket the launcher names
 #    (AHL_PIPEWIRE: a private PipeWire here, never the user's), no bionic preload and none of the device world's environment;
@@ -12,7 +14,7 @@
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).
 # usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
-# the data directory: short, its sockets' paths (run/sock/hal-NAME.sock) have at most 108 bytes
+# the data directory: short, its sockets' paths (run/sock/UID.sock) have at most 108 bytes
 H=$(mktemp -d /tmp/ahl-devhal.XXXXXX)
 # a private PipeWire (its own runtime directory, no session bus, no system bus)
 mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
@@ -23,13 +25,13 @@ pipewire > $O/pipewire.log 2>&1 & PW=$!
 for i in $(seq 100); do [ -S $O/xdg/pipewire-0 ] && break; sleep 0.1; done
 SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
-  --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H --setenv AHL_PIPEWIRE $O/xdg/pipewire-0)
+  --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H --setenv AHL_PIPEWIRE $O/xdg/pipewire-0)   # udmabuf, /sys: as apk-starter (world_sandbox)
 for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
 setsid nice -n 19 "${SB[@]}" bash /app/ahl/broker/device-world.sh > $O/broker.log 2>&1 & BW=$!
-for i in $(seq 600); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 # a command's lock as box.sh am holds it: the broker without apps stays meanwhile (ahl.Life)
 exec 9> $H/run/cmd.lock; flock -s 9
-sleep 1; grep -c 'hals: started' $O/broker.log > $O/started-before.txt
+sleep 1; grep 'hals: started' $O/broker.log > $O/started-before.txt
 # the shell's lookups (host ART, box.sh am: dumpsys NAME), each until the instance is there (servicemanager's waitForService)
 export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 NAMES="android.hardware.light.ILights/default android.hardware.power.IPower/default android.hardware.health.IHealth/default
@@ -48,7 +50,11 @@ if [ -n "$hp" ]; then tr '\0' '\n' < /proc/$hp/environ > $O/audio-hal.env; cp /p
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 added() { grep -q "hals: $1 added by uid $2" $O/broker.log; }
 chk "the broker serves in the device ART" "grep -q 'broker: serving /' $O/broker.log"
-chk "no HAL before its instance is looked up" "[ \"\$(cat $O/started-before.txt)\" = 0 ]"
+# the services of class early_hal and hal in the world's vendor/etc/init (ahl.Hals starts all of them on the first lookup)
+awk '$1 == "service" {n = $2} $1 == "class" && n != "" && ($2 == "hal" || $2 == "early_hal") {print n; n = ""}' $(readlink -f $T/device)/vendor/etc/init/*.rc | sort > $O/hal-services.txt
+grep -v '^#' $B/system-services.txt | awk '$1 == "native" {print $2}' | sort > $O/native-services.txt
+chk "the list's native services started before its steps" "[ -s $O/native-services.txt ] && [ \"\$(grep -v ' (/vendor/\| (/host/' $O/started-before.txt | sed 's/.*started \([^ ]*\) .*/\1/' | sort)\" = \"\$(cat $O/native-services.txt)\" ]"
+chk "the HALs started when the list's services first looked up an instance, before the shell's lookups" "[ \"\$(grep ' (/vendor/\| (/host/' $O/started-before.txt | sed 's/.*started \([^ ]*\) .*/\1/' | sort)\" = \"\$(cat $O/hal-services.txt)\" ]"
 chk "the world's HALs are declared (its VINTF fragments)" "grep 'hals: declared' $O/broker.log | grep -q 'android.hardware.light.ILights/default' && grep 'hals: declared' $O/broker.log | grep -q 'android.hardware.audio.core.IModule/default'"
 chk "lights: started on the lookup, its instance added as nobody" "added android.hardware.light.ILights/default 9999"
 chk "power: likewise" "added android.hardware.power.IPower/default 9999"
@@ -57,15 +63,15 @@ chk "allocator (minigbm): likewise, as system" "added android.hardware.graphics.
 chk "audio HAL: IModule/default, IModule/r_submix, IConfig/default, IHalAdapterVendorExtension/default added as audioserver" \
   "added android.hardware.audio.core.IModule/default 1041 && added android.hardware.audio.core.IModule/r_submix 1041 && added android.hardware.audio.core.IConfig/default 1041 && added android.media.audio.IHalAdapterVendorExtension/default 1041"
 chk "the shell finds every instance" "[ \$(grep -c '^found ' $O/lookup.txt) = 8 ]"
-chk "each HAL process started once" "[ \$(grep -c 'hals: started' $O/broker.log) = 5 ]"
+chk "each HAL process started once" "[ \$(grep -c 'hals: started' $O/broker.log) = \$(cat $O/hal-services.txt $O/native-services.txt | wc -l) ]"
 chk "audio HAL: a glibc process of the world's host/ part (the runtime's libc, no bionic)" \
   "grep -q '/host/bin/ahl_audio_hal' $O/audio-hal.cmdline && grep -q '/libc.so.6' $O/audio-hal.maps && ! grep -q '/bionic/libc.so' $O/audio-hal.maps"
 chk "... thread priorities through libahlprio.so, the launcher's PipeWire, nothing of the device world's environment" \
   "grep -q '/libahlprio.so' $O/audio-hal.maps && grep -qx 'PIPEWIRE_REMOTE=$O/xdg/pipewire-0' $O/audio-hal.env && ! grep -qE '^(ANDROID_|BOOTCLASSPATH|AHL_)' $O/audio-hal.env"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
-# the HAL processes: their launchers (bwrap, spawn) name their socket, and what runs under those
+# the HAL processes: their launchers (bwrap, spawn) name their socket (the world's /dev/socket/hal-NAME.sock), and what runs under those
 tree() { local p; for p in "$@"; do echo $p; tree $(pgrep -P $p); done; }
-HP=$(tree $(pgrep -f "$H/run/sock/hal-") | sort -u | xargs); echo "HAL processes: $HP" >> $O/lookup.txt
+HP=$(tree $(pgrep -s $BW -f "/dev/socket/hal-") | sort -u | xargs); echo "HAL processes: $HP" >> $O/lookup.txt
 exec 9>&-
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 alive() { local p; for p in "$@"; do kill -0 $p 2>/dev/null && return 0; done; return 1; }

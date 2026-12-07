@@ -1,0 +1,58 @@
+#!/bin/bash
+# Smoke test "sysserv": the device-ART broker's system services (AHL draft 7.1 §4, model L), started as apk-starter starts the
+# broker (broker/device-world.sh, in a sandbox like the one of part device):
+#  - AOSP's services unchanged, one by one in SystemServer's order (data/system-services.txt, ahl.SystemServices.boot): every
+#    step of the list logged in its order with its duration, none failed; the stand-ins named there and no others;
+#  - the shell (uid 2000) installs the app hello through the unchanged PackageManagerService (cmd package install, a
+#    PackageInstaller session) and starts it through the unchanged ActivityManagerService (cmd activity start-activity):
+#    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
+#    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
+#  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
+#  - every process ends with the broker.
+# usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
+T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
+rm -f $O/done   # of an earlier run in this OUTDIR (bau keeps its log directory): the sandbox would end at once
+H=$(mktemp -d /tmp/ahl-sysserv.XXXXXX)   # short: its sockets' paths have at most 108 bytes
+mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
+export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/session_bus
+unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY AHL_RUN
+SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
+  --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
+  --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
+  --setenv AHL_STARTER_APK /app/ahl/broker/ststarter.apk)   # udmabuf, /sys: as apk-starter (world_sandbox); the starter app: its stand-in
+for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
+# the world's log (logd), read in the sandbox while it runs (OUTDIR/logcat.txt)
+setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
+  for i in $(seq 300); do [ -S /dev/socket/logdr ] && break; sleep 0.1; done
+  env -i /system/bin/logcat -b all > '$O'/logcat.txt 2>&1 &
+  for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
+  kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
+for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
+sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
+sh package list packages > $O/packages.txt 2>&1
+sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&1; sh package dump io.github.jimbambuli.apkstarter | grep -a -m1 'privateFlags=' >> $O/starter.txt 2>&1
+sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
+for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
+grep -rhs 'HELLO on' $H/log > $O/hello.txt
+sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
+grep -v '^#' $B/system-services.txt | awk '$1 == "step" {print $2}' > $O/list.txt
+# a failed step or install: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
+{ grep -q ' FAILED ' $O/steps.txt || ! grep -q '^Success' $O/install.txt; } && pkill -QUIT -s $BW -f 'ahl.D broker' && sleep 3
+chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
+chk "the broker serves in the device ART after the list's steps" "grep -q 'broker: serving /' $O/broker.log && grep -q 'system services: [0-9]* steps after' $O/broker.log"
+chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.txt)\" = \"\$(cat $O/list.txt)\" ]"
+chk "no step failed" "! grep -q ' FAILED ' $O/steps.txt"
+chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt"
+chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
+chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
+chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
+chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
+touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
+grep -o 'stand-in: [^ ]* [^ ]*' $O/broker.log | sort -u > $O/standins.txt
+kill -KILL -- -$BW 2>/dev/null; sleep 1
+chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
+cat $O/summary.txt; exit $ok
