@@ -9,6 +9,8 @@ import android.os.IBinder;
 final class Cas {
     /** The HAL's instance name, declared as the APEX's VINTF fragment declares it (MediaCas.getService waits for it). */
     static final String NAME = "android.hardware.cas.IMediaCasService/default";
+    /** The APEX that has the HAL and its VINTF fragment (servicemanager's updatableViaApex). */
+    static final String APEX = "com.android.hardware.cas";
 
     private Cas() {}
 

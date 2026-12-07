@@ -13,6 +13,7 @@
 //       gives it: the one of its own pid namespace when the receiver is in the same app sandbox (sandbox, the same
 //       non-zero number for the sockets of one sandbox), else 0. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
+//   void setServiceManager(IBinder sm)   sm (the broker's) as the process's C++ service manager
 // and android.os.ServiceManager.waitForServiceNative, which the host libandroid_runtime does not have
 //   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
@@ -29,6 +30,7 @@
 #include <errno.h>
 #include <jni.h>
 #include <log/log.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,9 +186,29 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
     return JNI_TRUE;
 }
 
+// The broker's own native code (android.os.ServiceManager.waitForService, libbinder_ndk) reaches its service manager
+// (Broker.Sm, a Java Binder) as defaultServiceManager(), as native code on a device reaches servicemanager.
+bool gServiceManagerInProcess = false;
+void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
+    gServiceManagerInProcess = true;
+    setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(ibinderForJavaObject(env, sm))));
+}
+
 // android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it (a
 // source of the device's libandroid_runtime only): the wait on defaultServiceManager()
-jobject serviceManagerWaitForService(JNIEnv* env, jclass, jstring name) {
+// In the broker the service manager is a Java object of the same process: the native wait would pass the service as a
+// binder of an RPC session through an in-process (kernel binder) Parcel, which libbinder refuses ("Sending a socket binder
+// over kernel binder is prohibited"). There the wait asks the Java service manager itself, as often as libbinder's wait
+// asks again (and starts a declared HAL: ServiceManager.checkService -> Broker.Sm).
+jobject serviceManagerWaitForService(JNIEnv* env, jclass clazz, jstring name) {
+    if (gServiceManagerInProcess) {
+        const jmethodID check = env->GetStaticMethodID(clazz, "checkService", "(Ljava/lang/String;)Landroid/os/IBinder;");
+        for (uint32_t i = 0;; i++) {
+            jobject b = env->CallStaticObjectMethod(clazz, check, name);
+            if (env->ExceptionCheck() || b != nullptr) return b;
+            usleep(i < 10 ? 10000 : 100000);   // 10 ms at first, then 100 ms
+        }
+    }
     const char* c = env->GetStringUTFChars(name, nullptr);
     const String16 n(c);
     env->ReleaseStringUTFChars(name, c);
@@ -210,6 +232,7 @@ const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;III)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
+        {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
         {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
