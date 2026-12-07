@@ -73,7 +73,10 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
-    [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw)
+    # /dev/hwbinder as on a device without HIDL services (hwservicemanager.disabled): libhidl only checks it is there and
+    # then answers with no HIDL instances (ServiceManagement.cpp defaultServiceManager1_2: without it a null manager,
+    # keystore2's get_hidl_instances dereferences it); nothing opens it
+    [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
@@ -96,6 +99,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # bus ends first, a sub-sandbox outlives the portal, and where it acts it kills only this shell: spawn's parent-death
   # signal takes the HAL along then.
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
+  [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
