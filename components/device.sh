@@ -128,7 +128,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
       -o $OUT/system/lib64/libahl_d_${n%%:*}.so $R/broker/jni/${n#*:} $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) \
       -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1) || return 1
   done
-  printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so >> $OUT/system/etc/public.libraries.txt
+  printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so libalarm_jni.so >> $OUT/system/etc/public.libraries.txt
   # init's linker configuration for this world, with its real paths in the Flatpak
   mkdir -p $OUT/linkerconfig
   $HX/bin/linkerconfig --root $OUT --treblelize --target $OUT/linkerconfig > $OUT/.linkerconfig.log 2>&1 || { tail -5 $OUT/.linkerconfig.log; return 1; }
