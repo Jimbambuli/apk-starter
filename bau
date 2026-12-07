@@ -1,6 +1,9 @@
 #!/bin/bash
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
-# usage: bau [--arch x86_64|aarch64] [--no-smoke] [--keep-going] [--cts]
+# usage: bau [--arch x86_64|aarch64] [--no-smoke] [--keep-going] [--cts] [--keys]
+#   --keys: only the components' keys (no build, no tree)
+#   AHL_PEER_STORE: the store of another build machine (rsync source host:dir, AHL_PEER_SSH its ssh command): a component
+#   missing here whose key is there is fetched instead of built (the key text has to be the same, it is compared)
 #   --keep-going: a smoke part that fails does not end the run; all parts run, at the end the list of the failed ones (exit 1 if any)
 #   --cts: selected CTS packages (data/cts.txt: built in the AOSP tree, their media files from dl.google.com, not part of the result) against the known failures (data/cts-exceptions.txt)
 #   smoke tests (x86_64): compiled code (dexopt), demo window drive on the CPU and the GPU path, broker (headless), broker-started app window,
@@ -21,8 +24,8 @@ JDK=${AHL_JDK:-$C/src/jdk21}
 STORE=${AHL_STORE:-$C/store}
 BUILD=${AHL_BUILD:-$C/build}                  # persistent build dirs (meson); own value per checkout when several build at once
 LOGD=${AHL_LOG:-$C/log/bau}
-ARCH=x86_64; SMOKE=1; CTS=0; KEEP_GOING=
-while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; --keep-going) KEEP_GOING=1;; --cts) CTS=1;; *) echo "unknown: $1"; exit 2;; esac; shift; done
+ARCH=x86_64; SMOKE=1; CTS=0; KEEP_GOING=; KEYS=0
+while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; --keep-going) KEEP_GOING=1;; --cts) CTS=1;; --keys) KEYS=1;; *) echo "unknown: $1"; exit 2;; esac; shift; done
 TREE=${AHL_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
 export PATH=$BASE/bin:$PATH                      # weg
@@ -98,6 +101,13 @@ wait_tree() {
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
 
+# peer_fetch C K: the store entry of the other build machine, if it is there with the same key text
+peer_fetch() {
+  local t=$STORE/.peer-$1-$2-$$
+  if rsync -aH ${AHL_PEER_SSH:+-e "$AHL_PEER_SSH"} "$AHL_PEER_STORE/$1-$ARCH/$2/" $t/ > /dev/null 2>&1 && cmp -s $t/.keytext $LOGD/$1.keytext \
+      && [ ! -e $STORE/$1-$ARCH/$2 ]; then mkdir -p $STORE/$1-$ARCH; mv $t $STORE/$1-$ARCH/$2; return 0; fi
+  [ -e $t ] && weg $t; return 1
+}
 declare -A KEY
 for c in $COMPONENTS; do
   T0=$(date +%s%N)
@@ -109,6 +119,10 @@ for c in $COMPONENTS; do
   DEST=$STORE/$c-$ARCH/$K
   if [ -d $DEST ]; then
     printf '%-8s %s  hit   %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
+  fi
+  [ $KEYS = 1 ] && { printf '%-8s %s  missing\n' $c $K; continue; }
+  if [ -n "${AHL_PEER_STORE:-}" ] && peer_fetch $c $K; then
+    printf '%-8s %s  peer  %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
   fi
   OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
   [ $c = aosp ] && wait_tree ${AHL_AOSP_SLOTS:-3}
@@ -124,6 +138,7 @@ for c in $COMPONENTS; do
   printf '%-8s %s  built %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 ))
 done
 
+[ $KEYS = 1 ] && exit 0
 # assemble: symlinks into the store + launcher + run data (a few small files)
 mkdir -p $TREE/data
 link() { ln -sfn $1 $TREE/$2; }
