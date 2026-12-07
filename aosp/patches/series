@@ -36,3 +36,7 @@ libcore libcore-0002-host-lookup-on-a-network.diff
 external/giflib external-giflib-0001-host.diff
 frameworks/rs frameworks-rs-0001-host-paths.diff
 external/compiler-rt external-compiler-rt-0001-host-bsymbolic.diff
+frameworks/native frameworks-native-0007-rpc-uds-service-manager-serves.diff
+frameworks/native frameworks-native-0008-host-parcel-system-header.diff
+bionic bionic-0001-properties-owner-own-uid.diff
+system/core system-core-0004-property-info-owner-own-uid.diff

@@ -15,6 +15,8 @@ final class Rpc {
      * processes of one sandbox carry the caller's pid of that namespace, others pid 0.
      */
     static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid, int sandbox);
+    /** sm as defaultServiceManager() of this process' native code (the broker's own service manager). */
+    static native void setServiceManager(android.os.IBinder sm);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
     /** Ends the sessions of socketPath whose peer is pid (as this process sees it), also those whose descriptors another process holds. */

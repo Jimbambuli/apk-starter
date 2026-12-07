@@ -1,0 +1,11 @@
+// The Android world's native processes (unchanged AOSP daemons and HALs of the x86_64 device build, bionic) each run in
+// a sandbox of their own (broker/box.sh hal). Of init they need the system property area, which this program makes.
+cc_binary {
+    name: "ahl_property_area",
+    srcs: ["PropertyArea.cpp"],
+    static_libs: ["libpropertyinfoserializer", "libpropertyinfoparser"],
+    shared_libs: ["libbase"],
+    // libc's own (bootstrap) variant, as init has it: the property area writers (__system_property_area_init, _add,
+    // _update) are not in libc's stubs
+    bootstrap: true,
+}
