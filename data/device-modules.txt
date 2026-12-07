@@ -17,6 +17,8 @@ android.test.base.impl android.test.mock.impl android.test.runner.impl
 ahl_property_area logd logcat sh toybox
 # the property files init loads; system/... and vendor/... are files of the make part of the build (no module installs them)
 system-build.prop product-build.prop system_ext-build.prop vendor/build.prop
+# the system partition's aconfig flag storage (aconfigd-system platform-init; flags of framework-res permissions: RANGING)
+system/etc/aconfig/package.map system/etc/aconfig/flag.map system/etc/aconfig/flag.val system/etc/aconfig/flag.info
 # the library lists linkerconfig reads (the vendor namespace links the LLNDK)
 llndk.libraries.txt sanitizer.libraries.txt
 # /system/etc/init/netbpfload.rc (BpfUtils.h reads the platform's release from it in every process with bpf code, libmeminfo
