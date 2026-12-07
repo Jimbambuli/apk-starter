@@ -151,7 +151,9 @@ public final class D {
                     ClassLoader.class, int.class, String.class, String.class, boolean.class, String.class, String.class);
             ns.setAccessible(true);
             String lp = System.getProperty("java.library.path");
-            String err = (String) ns.invoke(null, D.class.getClassLoader(), dalvik.system.VMRuntime.getRuntime().getTargetSdkVersion(), lp, lp, true,
+            Class<?> vm = Class.forName("dalvik.system.VMRuntime");
+            int sdk = (int) vm.getMethod("getTargetSdkVersion").invoke(vm.getMethod("getRuntime").invoke(null));
+            String err = (String) ns.invoke(null, D.class.getClassLoader(), sdk, lp, lp, true,
                     System.getProperty("java.class.path"), null);
             if (err != null) log("broker: class loader namespace: " + err);
             System.loadLibrary("ahl_d_rt");                 // only the RPC binder natives (libahl_d_rt_device)
