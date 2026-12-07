@@ -16,7 +16,7 @@ set -eo pipefail
 R=$(cd "$(dirname "$0")" && pwd -P)
 BASE=${AHL_BASE:-$HOME/ahl-build}               # base dir on the build machine: helper programs (bin), run slots (lauf.lock.N)
 C=${AHL_WORK:-$BASE/work}                       # work dir on the build machine (AOSP tree, ccache, build dirs)
-X=${AHL_AOSP:-$C/aosp}
+X=${AHL_AOSP:-$C/aosp64}                         # AOSP tree of the product ahl_x86_64 (components/aosp.sh); $C/aosp is the one of aosp_x86_64
 JDK=${AHL_JDK:-$C/src/jdk21}
 STORE=${AHL_STORE:-$C/store}
 BUILD=${AHL_BUILD:-$C/build}                  # persistent build dirs (meson); own value per checkout when several build at once
@@ -60,7 +60,7 @@ wait_tree() {
   local g
   while :; do
     if try_slots $1; then
-      exec {g}>$C/aosp-tree.lock
+      exec {g}>$X-tree.lock
       if flock -n $g; then exec {g}>&-; return 0; fi
       exec {g}>&-; release_slots
     fi
@@ -247,11 +247,12 @@ fi
 # the APKs of data/cts.txt: test packages and the helper APKs of its push lines
 ctsapks() { awk '$1 == "push" { for (i = 3; i <= NF; i++) print $i; next } /^Cts/ { print $1 }' $R/data/cts.txt | sort -u; }
 if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
-  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; wait_tree 3; exec {TL}>$C/aosp-tree.lock; flock $TL
-  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh > /dev/null && lunch aosp_x86_64-bp4a-userdebug > /dev/null \
+  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; wait_tree 3; exec {TL}>$X-tree.lock; flock $TL
+  (source $R/components/aosp.sh; cd $X && aosp_env && source build/envsetup.sh > /dev/null && lunch $LUNCH > /dev/null \
     && nice -n 19 ionice -c3 m -j12 $(ctsapks)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
+  PO=$X/$(source $R/components/aosp.sh; echo $PRODUCT_OUT)
   for a in $(ctsapks); do   # a helper without a test suite of its own is in the directory of the test package that has it as data
-    f=$X/out/target/product/generic_x86_64/testcases/$a/x86_64/$a.apk; [ -f $f ] || f=$(ls $X/out/target/product/generic_x86_64/testcases/*/$a.apk | head -1)
+    f=$PO/testcases/$a/x86_64/$a.apk; [ -f $f ] || f=$(ls $PO/testcases/*/$a.apk | head -1)
     cp $f $LOGD/cts-apk/
   done
   # the media files of the packages: where their DynamicConfig.xml says, fetched once
