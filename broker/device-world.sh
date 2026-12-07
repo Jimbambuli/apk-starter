@@ -1,6 +1,6 @@
 #!/bin/bash
-# device-world.sh: the broker on the device-ART path (AHL draft 7.1 §4, §18 variant A), started by apk-starter instead of
-# box.sh when AHL_BROKER=device (the default stays today's broker in the host ART). Only in a Flatpak sandbox: its root and /dev
+# device-world.sh: the broker in the device ART (AHL draft 7.1 §4, §18 variant A), as apk-starter starts it. Only in a
+# Flatpak sandbox: its root and /dev
 # are a writable tmpfs, AHL has init's role there. The device world (components/device.sh) is read only at $AHL_TREE/device
 # (/app/ahl/device); its fixed paths become symlinks in this sandbox's root and /dev: /system, /vendor, /apex, /product,
 # /system_ext, /linkerconfig, /data, /dev/__properties__, /dev/socket. Then init's steps: the property service, the log daemon
