@@ -328,7 +328,11 @@ final class Zygote {
         for (int i = 0; i < 3000 && z.fd < 0 && z.process.isAlive(); i++) if (nPoll(l, 10) == 1) z.fd = nAccept(l);
         nClose(l);
         new File(d + "/cmd.sock").delete();   // the broker is its only peer, ever
-        if (z.fd < 0) { z.process.destroyForcibly(); throw new java.io.IOException("zygote of " + z.pkg + " did not start"); }
+        if (z.fd < 0) {
+            String how = z.process.isAlive() ? "no connection in 30 s" : "it ended with " + z.process.exitValue();
+            z.process.destroyForcibly();
+            throw new java.io.IOException("zygote of " + z.pkg + " did not start: " + how);
+        }
         D.log("broker: zygote of " + z.pkg + " uid " + z.uid + " launched " + D.ms(t0) + " ms after its start");
         Thread t = new Thread(() -> read(z), "zygote-" + z.uid);
         t.setDaemon(true); t.start();
