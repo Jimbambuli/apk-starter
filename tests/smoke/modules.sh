@@ -149,8 +149,12 @@ has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && re
 bash $B/apk-starter install $B/mod.apk
 AHL_AM_URL=alarm,job AHL_RUN=$D/w/run AHL_REG=$D/w/reg WAYLAND_DISPLAY= bash $B/box.sh am $P 1 2> $D/am.log; has 10 'job set 1' \$L
 for i in \$(seq 150); do [ -f \$E ] && break; sleep 0.1; done; cat \$E; sleep 5; cp \$L $D/app1.log
-V=\$(grep -o 'broker pid [0-9]*' $D/w/log/broker.log | grep -o '[0-9]*'); cp $D/w/log/broker.log $D/broker1.log
-kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
+# the pid in the broker's log is the one in the device world's pid namespace: stopped is only the process of this run's broker
+# (it holds the broker lock, fd 7) whose pid in its own namespace that is (NSpid), never a number of this namespace
+I=\$(grep -o 'broker pid [0-9]*' $D/w/log/broker.log | grep -o '[0-9]*'); cp $D/w/log/broker.log $D/broker1.log; V=
+for f in \$(find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null); do p=\${f#/proc/}; p=\${p%%/*}
+  [ "\$(awk '/^NSpid:/{print \$NF}' /proc/\$p/status 2>/dev/null)" = "\$I" ] && V=\$p; done; echo "broker outer pid \${V:-none}"
+[ -n "\$V" ] && kill -STOP \$V; t=\$(date +%s); bash $B/apk-starter stop; echo "stop rc \$? after \$((\$(date +%s) - t)) s"; sleep 1
 find /proc/[0-9]*/fd/7 -lname $D/w/broker.lock 2>/dev/null | sed 's/^/left /'
 python3 -I -c "
 import struct; f='$D/w/broker/system/schedule'; b=bytearray(open(f,'rb').read()); n,=struct.unpack_from('<q',b,80); print('framework',n); struct.pack_into('<q',b,80,n+1); open(f,'wb').write(b)"
