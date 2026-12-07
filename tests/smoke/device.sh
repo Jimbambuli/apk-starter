@@ -8,6 +8,7 @@
 # ask for niceness 0), no SecurityException; every process ends with the broker.
 # usage: device.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; H=$O/home; mkdir -p $H
+rm -f $O/bootimage.txt   # of an earlier run in this OUTDIR (bau keeps its log directory)
 SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
   --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind /sys /sys --bind $O $O --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H)   # udmabuf, /sys: as apk-starter (world_sandbox)
