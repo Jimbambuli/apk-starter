@@ -183,10 +183,28 @@ run_broker() {
   [ -e /dev/dri ] && export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
   for v in AHL_PULSE AHL_INPUT AHL_MIDI AHL_PIPEWIRE AHL_DESKTOP_DATA AHL_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
-  # the broker in the device ART in the device world (AHL draft 7.1 §4, §18; Flatpak)
-  bash $AHL_B/device-world.sh || true   # waited for: its sandbox ends with this process
+  # the broker in the device ART in the device world (AHL draft 7.1 §4, §18): in a Flatpak in this sandbox, natively in one of
+  # its own like it (world_sandbox)
+  if [ -f /.flatpak-info ]; then bash $AHL_B/device-world.sh || true   # waited for: its sandbox ends with this process
+  else world_sandbox || true; fi
   # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
   grep -q 'broker: serving /' $AHL_LOG/broker.log || { v=${AHL_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
+}
+
+# Natively (development or AppImage mode, AHL draft 7.1 §6, §18) the device world gets a sandbox like the Flatpak's main
+# sandbox: root and /dev a writable tmpfs for its symlinks, the host's /usr and /etc read only, the tree at /app/ahl with real
+# directories (the linker checks a library's namespace at its realpath, the world's ld.config.txt permits /app/ahl/device) and
+# at the store paths of its parts (links between them); of the host what a native program sees: the user's files and runtime
+# directory, /sys, the devices the broker passes on (GPU, input, MIDI, udmabuf, TUN of the CTS setup). Own pid namespace: the
+# sandbox ends with the broker (device-world.sh).
+world_sandbox() {
+  local e r d sb=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc
+    --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc
+    --bind /sys /sys)
+  for d in /home /run /var /tmp /opt /srv /mnt /media; do sb+=(--bind-try $d $d); done
+  for d in /dev/dri /dev/input /dev/snd /dev/udmabuf /dev/net/tun; do sb+=(--dev-bind-try $d $d); done
+  for e in $T/*; do r=$(readlink -f $e); sb+=(--ro-bind $r /app/ahl/${e##*/}); [ -L $e ] && sb+=(--ro-bind $r $r); done
+  "${sb[@]}" --setenv AHL_TREE /app/ahl --setenv AHL_HOME $W bash /app/ahl/broker/device-world.sh
 }
 
 # one that hangs: the processes that hold its lock (fd 7), and all in its sandbox with them. In a Flatpak they are in another

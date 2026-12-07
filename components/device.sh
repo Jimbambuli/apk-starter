@@ -71,6 +71,9 @@ for p in j.get("Profiles", []): p["Actions"] = []
 j["Attributes"] = []
 json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/profiles/task_profiles.json $OUT/vendor/etc/task_profiles.json
   ln -s system/product $OUT/product; ln -s system/system_ext $OUT/system_ext   # system-as-root: /product, /system_ext
+  # the WebView provider of the tree (component webview, 330 MB, not copied) where the registry links it (apk-starter seed:
+  # /system/webview/webview.apk); the tree is at /app/ahl in the Flatpak and in apk-starter's native sandbox
+  ln -s /app/ahl/webview $OUT/system/webview
   # APEX packages, unpacked as apexd activates them (flattened, apex-info-list.xml)
   mkdir -p $OUT/apex; local a info n v
   { echo '<?xml version="1.0" encoding="utf-8"?>'; echo '<apex-info-list>'; } > $OUT/apex/apex-info-list.xml
