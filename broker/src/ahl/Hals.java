@@ -159,6 +159,8 @@ final class Hals {
                 if ("native".equals(h.getAttribute("format"))) {   // a passthrough library (mapper): NAME/INSTANCE, as servicemanager's NativeName
                     org.w3c.dom.NodeList in = h.getElementsByTagName("instance");
                     for (int k = 0; k < in.getLength(); k++) r.add(pkg + "/" + in.item(k).getTextContent().trim());
+                    org.w3c.dom.NodeList fq = h.getElementsByTagName("fqname");   // as assembled: @VERSION/INSTANCE
+                    for (int k = 0; k < fq.getLength(); k++) { String q = fq.item(k).getTextContent().trim(); r.add(pkg + q.substring(q.lastIndexOf('/'))); }
                     continue;
                 }
                 if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL: no RPC binder
