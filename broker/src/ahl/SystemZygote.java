@@ -73,6 +73,10 @@ final class SystemZygote {
     }
 
     /** the pid of the started process (as this process sees it), or -1 */
+    private static final java.util.concurrent.ExecutorService LAUNCHER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "system-zygote-launcher"); t.setDaemon(true); return t;
+    });
+
     private static int start(List<String> args) {
         try {
             int uid = -1; long seq = -1; String nice = null, pkg = null;
@@ -98,7 +102,9 @@ final class SystemZygote {
             Am.Start s = new Am.Start();
             s.seq = seq; s.pkg = k; s.uid = uid; s.proc = nice; s.t0 = System.nanoTime();
             System.setProperty("ahl.app.code." + pkg, code.substring("/data/app/".length()));
-            Zygote.Z z = Zygote.of(k);
+            // the app's zygote dies with the thread that started it (its sandbox's parent-death signal, Zygote.start): one
+            // that lives as long as the broker, not this connection's
+            Zygote.Z z = LAUNCHER.submit(() -> Zygote.of(k)).get();
             for (int i = 0; i < 200 && z.fd < 0 && z.process.isAlive(); i++) Thread.sleep(100);
             Zygote.forkNow(z, s, pkg);
             // the zygote reports the pid in the app's own pid namespace; AMS needs the one Binder.getCallingPid gives here
