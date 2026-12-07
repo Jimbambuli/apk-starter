@@ -58,7 +58,7 @@ lock_hold() {
   done
   lock_free $LOCKPID; return 1
 }
-lock_free() { local p; for p in "$@"; do grep -qa 'lock' /proc/$p/cmdline 2> /dev/null && { pkill -P $p 2> /dev/null; kill $p 2> /dev/null; }; done; true; }
+lock_free() { local p; for p in "$@"; do grep -qa 'lock' /proc/$p/cmdline 2> /dev/null && { pkill -P $p 2> /dev/null; kill $p 2> /dev/null || :; }; done; true; }
 # the holders of busy slots, as /proc/locks has them (a pid that is not there is a process in another pid namespace or an
 # inherited fd of an ended one)
 busy_slots() {
