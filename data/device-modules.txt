@@ -3,8 +3,9 @@
 # path (AHL draft 7.1 §18). Taken from the probes that ran on it: FW1 (broker, test list, SurfaceFlinger, audioserver,
 # logd), P6h (the services of the switch-on list up to hello's onResume), F1/G2a (composer, input, Venus), KS (keystore2).
 # the broker in the device ART and system_server's code
-app_process libandroid_servers framework-minus-apex framework-res services ext framework-graphics framework-location
-telephony-common voip-common ims-common framework-ondeviceintelligence-platform com.android.location.provider
+# (java_sdk_library: the .impl module installs the jar)
+app_process libandroid_servers framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
+telephony-common voip-common ims-common framework-ondeviceintelligence-platform.impl com.android.location.provider.impl
 framework-virtualization service-virtualization service-compos SettingsProvider PackageInstaller ExtShared
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
 # init's role (device-world.sh): property area, linker configuration at run time is the built one, the log daemon
