@@ -35,8 +35,8 @@ for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; d
 grep -rhs 'HELLO on' $H/log > $O/hello.txt
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
 grep -v '^#' $B/system-services.txt | awk '$1 == "step" {print $2}' > $O/list.txt
-# a failed step: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
-grep -q ' FAILED ' $O/steps.txt && pkill -QUIT -s $BW -f 'ahl.D broker' && sleep 3
+# a failed step or install: the broker's threads (ART's dump on SIGQUIT goes to the log), for the cause
+{ grep -q ' FAILED ' $O/steps.txt || ! grep -q '^Success' $O/install.txt; } && pkill -QUIT -s $BW -f 'ahl.D broker' && sleep 3
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 chk "the broker serves in the device ART after the list's steps" "grep -q 'broker: serving /' $O/broker.log && grep -q 'system services: [0-9]* steps after' $O/broker.log"
 chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.txt)\" = \"\$(cat $O/list.txt)\" ]"
