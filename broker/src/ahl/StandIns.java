@@ -190,7 +190,9 @@ final class StandIns {
                     data.enforceInterface("android.gui.ISurfaceComposer");
                     long id = data.readLong();
                     if (SEEN.add("SurfaceFlingerAIDL/token")) D.log("stand-in: SurfaceFlingerAIDL getPhysicalDisplayToken " + id);
-                    reply.writeNoException(); reply.writeStrongBinder(id == DISPLAY ? token : null); return true;
+                    int p0 = reply.dataPosition(); reply.writeNoException(); reply.writeStrongBinder(id == DISPLAY ? token : null);
+                    D.log("DIAG token reply from pid " + getCallingPid() + " thread " + Thread.currentThread().getName() + ": " + p0 + " -> " + reply.dataSize() + " (kernel 32, rpc 20)");
+                    return true;
                 case 12:  // getStaticDisplayInfo
                     reply.writeNoException(); s = begin(reply);
                     reply.writeInt(0); reply.writeInt(-1); reply.writeFloat(DPI / 160f); reply.writeBoolean(true);   // Internal, port, density, secure
