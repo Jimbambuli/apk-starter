@@ -89,24 +89,9 @@ release_slots() { lock_free "${HELD[@]}"; HELD=(); }
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
 # a smoke part's command through the watchdog wd.sh (rule of 7.12.: no hangs): its output is appended to LOG; no log change and no CPU for
 # AHL_STALL_SECS (90) or more than AHL_PART_MAX s (3600): diagnostics in LOG.hang (process tree, kernel stacks, Java thread dumps), the group is ended, rc 124.
-# wd.sh sees the log and the CPU of the command's process group only; the test compositor, bwrap and dbus-run-session leave that group, and a part
-# waits for an app for a while without output: so a helper adds one dot to LOG whenever the processes below this shell used CPU (> 0.2 s in 10 s)
-# or a file under the part's output dir changed.
+# wd.sh counts the CPU of all descendants of the command (also those that left its process group) and watches the log.
 WD=${AHL_WD:-$BASE/bin/wd.sh}
-wdp() {
-  local log=$1; shift
-  if [ -x "$WD" ] && [ ${AHL_STALL_SECS:-90} -gt 0 ]; then
-    local me=$BASHPID O=${log%.txt} hb rc
-    ( c0=$(tree_cpu $me); m0=
-      while kill -0 $me 2> /dev/null; do sleep 10
-        c=$(tree_cpu $me); m=$(find $O -type f -printf '%T@\n' 2> /dev/null | sort -n | tail -1)
-        if [ $((c - c0)) -gt 20 ] || [ "$m" != "$m0" ]; then printf . >> $log; fi
-        c0=$c; m0=$m
-      done ) > /dev/null 2>&1 & hb=$!
-    "$WD" ${AHL_STALL_SECS:-90} ${AHL_PART_MAX:-3600} $log -- env "$@"; rc=$?
-    kill $hb 2> /dev/null; return $rc
-  else "$@" >> $log 2>&1; fi
-}
+wdp() { local log=$1; shift; if [ -x "$WD" ] && [ ${AHL_STALL_SECS:-90} -gt 0 ]; then "$WD" ${AHL_STALL_SECS:-90} ${AHL_PART_MAX:-3600} $log -- env "$@"; else "$@" >> $log 2>&1; fi; }
 # Stall guard (7.12.: a bare `wait` also waited for the lock helpers, which end only with bau: the smoke groups were done and bau stood still
 # for an hour). AHL_STALL_SECS (default 90, 0 = off) seconds without progress end the run with a report: progress is CPU time of the
 # processes below the given pids, or a changed file in the log dir.
