@@ -1,0 +1,588 @@
+#include "WaylandFrameComposer.h"
+
+#include <android-base/properties.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <android-base/unique_fd.h>
+#include <cros_gralloc_handle.h>
+#include <linux/dma-buf.h>
+#include <linux/input-event-codes.h>
+#include <log/log.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <sync/sync.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "Display.h"
+#include "Layer.h"
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+
+#ifndef DMA_BUF_IOCTL_EXPORT_SYNC_FILE   // Linux 6.0 uapi, if the headers are older
+struct dma_buf_export_sync_file {
+    __u32 flags;
+    __s32 fd;
+};
+#define DMA_BUF_IOCTL_EXPORT_SYNC_FILE _IOWR(DMA_BUF_BASE, 2, struct dma_buf_export_sync_file)
+#endif
+
+namespace aidl::android::hardware::graphics::composer3::impl {
+namespace {
+
+constexpr const char* kAppId = "io.github.Jimbambuli.ApkStarter.f1";
+constexpr int32_t kTouch = 1, kKeyboard = 2;   // devices of the EventHub source (vendor/ahl/input/EventHubSource.cpp)
+
+struct WireEvent {   // as EventHubSource.cpp reads it
+    int64_t when;
+    int32_t device;
+    int32_t type, code, value;
+};
+
+int64_t nowNs() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return static_cast<int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec;
+}
+
+int32_t connectUnix(const std::string& path, int32_t type) {
+    ::android::base::unique_fd fd(socket(AF_UNIX, type | SOCK_CLOEXEC, 0));
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    if (!fd.ok() || connect(fd.get(), reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) return -1;
+    return fd.release();
+}
+
+}  // namespace
+
+struct WaylandFrameComposer::State {
+    struct Buffer {
+        State* st = nullptr;
+        wl_buffer* wl = nullptr;
+        ::android::base::unique_fd fd;   // the dma-buf, for the present fence
+        bool busy = false;               // attached and not yet released by the compositor
+    };
+    struct Task {
+        State* st = nullptr;
+        int32_t id = 0, x = 0, y = 0, w = 0, h = 0;
+        wl_surface* surface = nullptr;
+        xdg_surface* xsurface = nullptr;
+        xdg_toplevel* toplevel = nullptr;
+        wp_viewport* viewport = nullptr;
+        zxdg_toplevel_decoration_v1* decoration = nullptr;
+        bool configured = false, activated = false, shown = false;
+    };
+
+    wl_display* dpy = nullptr;
+    wl_compositor* compositor = nullptr;
+    xdg_wm_base* wm = nullptr;
+    wp_viewporter* viewporter = nullptr;
+    zwp_linux_dmabuf_v1* dmabuf = nullptr;
+    zxdg_decoration_manager_v1* decorations = nullptr;
+    xdg_activation_v1* activation = nullptr;
+    wl_seat* seat = nullptr;
+    wl_pointer* pointer = nullptr;
+    wl_keyboard* keyboard = nullptr;
+
+    std::mutex mu;   // buffers, tasks, last; the event thread dispatches without it
+    std::condition_variable released;
+    std::map<ino_t, std::unique_ptr<Buffer>> buffers;
+    Buffer* last = nullptr;
+    std::map<int32_t, std::unique_ptr<Task>> tasks;
+
+    std::string tasksPath, inputPath, lines;
+    int32_t tasksFd = -1, inputFd = -1;
+    int32_t wake[2] = {-1, -1};
+    std::atomic<bool> running{true};
+    std::thread thread;
+    std::vector<WireEvent> pending;
+
+    // the pointer: tap and drag on the task under it
+    Task* pointerTask = nullptr;
+    double px = 0, py = 0;
+    bool down = false;
+
+    // an activation asked for by Android: whether the compositor grants it is known after a while (Wayland is right, §9)
+    int32_t activateId = 0;
+    int64_t activateDeadline = 0;
+
+    uint64_t frames = 0, acquireFences = 0, acquireSignaled = 0, presentFences = 0, releasedInTime = 0;
+
+    void tell(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        char line[256];
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(line, sizeof(line), fmt, ap);
+        va_end(ap);
+        ALOGI("hwc3-wayland: -> task list: %s", line);
+        if (tasksFd < 0) return;
+        const std::string l = std::string(line) + "\n";
+        (void)send(tasksFd, l.data(), l.size(), MSG_NOSIGNAL);
+    }
+    void input(int32_t device, int32_t type, int32_t code, int32_t value) {
+        pending.push_back({nowNs(), device, type, code, value});
+    }
+    void sync(int32_t device) {
+        input(device, EV_SYN, SYN_REPORT, 0);
+        if (inputFd >= 0) (void)send(inputFd, pending.data(), pending.size() * sizeof(WireEvent), MSG_NOSIGNAL);
+        pending.clear();
+    }
+    Task* taskOf(wl_surface* s) {
+        std::scoped_lock l(mu);
+        for (auto& [id, t] : tasks)
+            if (t->surface == s) return t.get();
+        return nullptr;
+    }
+    void touchAt() {
+        if (pointerTask == nullptr) return;
+        input(kTouch, EV_ABS, ABS_X, pointerTask->x + static_cast<int32_t>(px));
+        input(kTouch, EV_ABS, ABS_Y, pointerTask->y + static_cast<int32_t>(py));
+    }
+
+    void taskLine(const std::string& line);
+    void createToplevel(Task* t, const std::string& title);
+    void destroyToplevel(Task* t);
+    void activate(Task* t);
+    void loop();
+};
+
+namespace {
+
+using State = WaylandFrameComposer::State;
+
+// ---- xdg_wm_base, xdg_surface, xdg_toplevel, decoration
+
+void wmPing(void*, xdg_wm_base* wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
+const xdg_wm_base_listener kWm = {wmPing};
+
+void surfaceConfigure(void* data, xdg_surface* xs, uint32_t serial) {
+    auto* t = static_cast<State::Task*>(data);
+    xdg_surface_ack_configure(xs, serial);
+    std::scoped_lock l(t->st->mu);
+    if (!t->configured) ALOGI("hwc3-wayland: task %d: toplevel configured", t->id);
+    t->configured = true;
+}
+const xdg_surface_listener kSurface = {surfaceConfigure};
+
+void toplevelConfigure(void* data, xdg_toplevel*, int32_t width, int32_t height, wl_array* states) {
+    auto* t = static_cast<State::Task*>(data);
+    bool activated = false;
+    const uint32_t* s = static_cast<const uint32_t*>(states->data);
+    for (size_t i = 0; i < states->size / sizeof(uint32_t); i++)
+        if (s[i] == XDG_TOPLEVEL_STATE_ACTIVATED) activated = true;
+    if (activated != t->activated) {
+        t->activated = activated;
+        t->st->tell("%s %d", activated ? "focus" : "blur", t->id);
+    }
+    if (width > 0 && height > 0 && (width != t->w || height != t->h)) t->st->tell("resize %d %d %d", t->id, width, height);
+}
+void toplevelClose(void* data, xdg_toplevel*) {
+    auto* t = static_cast<State::Task*>(data);
+    t->st->tell("close %d", t->id);
+}
+const xdg_toplevel_listener kToplevel = {.configure = toplevelConfigure, .close = toplevelClose};   // xdg_wm_base v3
+
+void decorationConfigure(void* data, zxdg_toplevel_decoration_v1*, uint32_t mode) {
+    auto* t = static_cast<State::Task*>(data);
+    ALOGI("hwc3-wayland: task %d: decoration %s", t->id,
+          mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "server side (the compositor's)" : "client side");
+    t->st->tell("decoration %d %s", t->id, mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "server" : "client");
+}
+const zxdg_toplevel_decoration_v1_listener kDecoration = {decorationConfigure};
+
+// ---- buffers
+
+void bufferRelease(void* data, wl_buffer*) {
+    auto* b = static_cast<State::Buffer*>(data);
+    {
+        std::scoped_lock l(b->st->mu);
+        b->busy = false;
+    }
+    b->st->released.notify_all();
+}
+const wl_buffer_listener kBuffer = {bufferRelease};
+
+// ---- seat
+
+void pointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* s, wl_fixed_t x, wl_fixed_t y) {
+    auto* st = static_cast<State*>(data);
+    st->pointerTask = st->taskOf(s);
+    st->px = wl_fixed_to_double(x);
+    st->py = wl_fixed_to_double(y);
+}
+void pointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*) {
+    auto* st = static_cast<State*>(data);
+    if (st->down) {   // the drag ends where the pointer left
+        st->down = false;
+        st->input(kTouch, EV_KEY, BTN_TOUCH, 0);
+        st->sync(kTouch);
+    }
+    st->pointerTask = nullptr;
+}
+void pointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+    auto* st = static_cast<State*>(data);
+    st->px = wl_fixed_to_double(x);
+    st->py = wl_fixed_to_double(y);
+    if (st->down) {
+        st->touchAt();
+        st->sync(kTouch);
+    }
+}
+void pointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state) {
+    auto* st = static_cast<State*>(data);
+    if (button != BTN_LEFT || st->pointerTask == nullptr) return;
+    st->down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (st->down) st->touchAt();
+    st->input(kTouch, EV_KEY, BTN_TOUCH, st->down ? 1 : 0);
+    st->sync(kTouch);
+    ALOGI("hwc3-wayland: pointer %s on task %d at %d,%d", st->down ? "down" : "up", st->pointerTask->id,
+          st->pointerTask->x + static_cast<int32_t>(st->px), st->pointerTask->y + static_cast<int32_t>(st->py));
+}
+void pointerAxis(void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) {}
+void pointerFrame(void*, wl_pointer*) {}
+void pointerAxisSource(void*, wl_pointer*, uint32_t) {}
+void pointerAxisStop(void*, wl_pointer*, uint32_t, uint32_t) {}
+void pointerAxisDiscrete(void*, wl_pointer*, uint32_t, int32_t) {}
+const wl_pointer_listener kPointer = {pointerEnter, pointerLeave, pointerMotion, pointerButton, pointerAxis,
+                                      pointerFrame, pointerAxisSource, pointerAxisStop, pointerAxisDiscrete};
+
+void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
+void keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* s, wl_array*) {
+    auto* st = static_cast<State*>(data);
+    State::Task* t = st->taskOf(s);
+    ALOGI("hwc3-wayland: keyboard focus on task %d", t ? t->id : -1);
+}
+void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) {}
+void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state) {
+    auto* st = static_cast<State*>(data);
+    st->input(kKeyboard, EV_KEY, static_cast<int32_t>(key), state == WL_KEYBOARD_KEY_STATE_PRESSED ? 1 : 0);
+    st->sync(kKeyboard);
+    ALOGI("hwc3-wayland: key %u %s", key, state == WL_KEYBOARD_KEY_STATE_PRESSED ? "down" : "up");
+}
+void keyboardModifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void keyboardRepeat(void*, wl_keyboard*, int32_t, int32_t) {}
+const wl_keyboard_listener kKeyboardL = {keyboardKeymap, keyboardEnter, keyboardLeave, keyboardKey, keyboardModifiers,
+                                         keyboardRepeat};
+
+void seatCapabilities(void* data, wl_seat* seat, uint32_t caps) {
+    auto* st = static_cast<State*>(data);
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && st->pointer == nullptr) {
+        st->pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(st->pointer, &kPointer, st);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && st->keyboard == nullptr) {
+        st->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(st->keyboard, &kKeyboardL, st);
+    }
+}
+void seatName(void*, wl_seat*, const char*) {}
+const wl_seat_listener kSeat = {seatCapabilities, seatName};
+
+// ---- registry
+
+void global(void* data, wl_registry* r, uint32_t name, const char* iface, uint32_t version) {
+    auto* st = static_cast<State*>(data);
+    auto bind = [&](const wl_interface* i, uint32_t v) { return wl_registry_bind(r, name, i, std::min(version, v)); };
+    if (!strcmp(iface, wl_compositor_interface.name)) {
+        st->compositor = static_cast<wl_compositor*>(bind(&wl_compositor_interface, 4));
+    } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
+        st->wm = static_cast<xdg_wm_base*>(bind(&xdg_wm_base_interface, 3));
+        xdg_wm_base_add_listener(st->wm, &kWm, st);
+    } else if (!strcmp(iface, wp_viewporter_interface.name)) {
+        st->viewporter = static_cast<wp_viewporter*>(bind(&wp_viewporter_interface, 1));
+    } else if (!strcmp(iface, zwp_linux_dmabuf_v1_interface.name)) {
+        st->dmabuf = static_cast<zwp_linux_dmabuf_v1*>(bind(&zwp_linux_dmabuf_v1_interface, 3));
+    } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) {
+        st->decorations = static_cast<zxdg_decoration_manager_v1*>(bind(&zxdg_decoration_manager_v1_interface, 1));
+    } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
+        st->activation = static_cast<xdg_activation_v1*>(bind(&xdg_activation_v1_interface, 1));
+    } else if (!strcmp(iface, wl_seat_interface.name) && st->seat == nullptr) {
+        st->seat = static_cast<wl_seat*>(bind(&wl_seat_interface, 5));
+        wl_seat_add_listener(st->seat, &kSeat, st);
+    }
+}
+void globalRemove(void*, wl_registry*, uint32_t) {}
+const wl_registry_listener kRegistry = {global, globalRemove};
+
+void activationDone(void* data, xdg_activation_token_v1* token, const char* value) {
+    auto* t = static_cast<State::Task*>(data);
+    if (t->st->activation != nullptr) xdg_activation_v1_activate(t->st->activation, value, t->surface);
+    xdg_activation_token_v1_destroy(token);
+}
+const xdg_activation_token_v1_listener kActivationToken = {activationDone};
+
+}  // namespace
+
+void State::createToplevel(Task* t, const std::string& title) {
+    t->surface = wl_compositor_create_surface(compositor);
+    t->xsurface = xdg_wm_base_get_xdg_surface(wm, t->surface);
+    xdg_surface_add_listener(t->xsurface, &kSurface, t);
+    t->toplevel = xdg_surface_get_toplevel(t->xsurface);
+    xdg_toplevel_add_listener(t->toplevel, &kToplevel, t);
+    xdg_toplevel_set_title(t->toplevel, title.c_str());
+    xdg_toplevel_set_app_id(t->toplevel, kAppId);
+    if (decorations != nullptr) {   // the compositor's decoration where it has one (§8)
+        t->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(decorations, t->toplevel);
+        zxdg_toplevel_decoration_v1_add_listener(t->decoration, &kDecoration, t);
+        zxdg_toplevel_decoration_v1_set_mode(t->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+    t->viewport = wp_viewporter_get_viewport(viewporter, t->surface);
+    wl_surface_commit(t->surface);   // no buffer: asks for the first configure
+    ALOGI("hwc3-wayland: task %d: xdg_toplevel \"%s\" for %d,%d %dx%d", t->id, title.c_str(), t->x, t->y, t->w, t->h);
+}
+
+void State::destroyToplevel(Task* t) {
+    if (pointerTask == t) pointerTask = nullptr;
+    if (t->decoration) zxdg_toplevel_decoration_v1_destroy(t->decoration);
+    wp_viewport_destroy(t->viewport);
+    xdg_toplevel_destroy(t->toplevel);
+    xdg_surface_destroy(t->xsurface);
+    wl_surface_destroy(t->surface);
+    ALOGI("hwc3-wayland: task %d: xdg_toplevel destroyed", t->id);
+}
+
+void State::activate(Task* t) {
+    if (activation == nullptr) {
+        tell("refused %d no-activation-protocol", t->id);
+        return;
+    }
+    xdg_activation_token_v1* token = xdg_activation_v1_get_activation_token(activation);
+    xdg_activation_token_v1_add_listener(token, &kActivationToken, t);
+    xdg_activation_token_v1_set_app_id(token, kAppId);
+    for (auto& [id, other] : tasks)
+        if (other->activated) xdg_activation_token_v1_set_surface(token, other->surface);
+    xdg_activation_token_v1_commit(token);
+    activateId = t->id;
+    activateDeadline = nowNs() + 1000000000;
+}
+
+// task list lines: "task ID X Y W H TITLE", "gone ID", "activate ID"
+void State::taskLine(const std::string& line) {
+    int32_t id = 0, x = 0, y = 0, w = 0, h = 0, n = 0;
+    if (sscanf(line.c_str(), "task %d %d %d %d %d %n", &id, &x, &y, &w, &h, &n) == 5) {
+        std::unique_lock l(mu);
+        auto& t = tasks[id];
+        const bool fresh = t == nullptr;
+        if (fresh) {
+            t = std::make_unique<Task>();
+            t->st = this;
+            t->id = id;
+        }
+        t->x = x, t->y = y, t->w = w, t->h = h;
+        if (fresh) createToplevel(t.get(), line.substr(static_cast<size_t>(n)));
+    } else if (sscanf(line.c_str(), "gone %d", &id) == 1) {
+        std::unique_lock l(mu);
+        auto it = tasks.find(id);
+        if (it == tasks.end()) return;
+        destroyToplevel(it->second.get());
+        tasks.erase(it);
+    } else if (sscanf(line.c_str(), "activate %d", &id) == 1) {
+        std::unique_lock l(mu);
+        auto it = tasks.find(id);
+        if (it != tasks.end() && !it->second->activated) activate(it->second.get());
+    }
+}
+
+void State::loop() {
+    int64_t nextConnect = 0;
+    for (;;) {
+        if (!running) return;
+        const int64_t now = nowNs();
+        if ((tasksFd < 0 || inputFd < 0) && now >= nextConnect) {   // the task list and the EventHub source may start later
+            if (tasksFd < 0 && (tasksFd = connectUnix(tasksPath, SOCK_STREAM)) >= 0) ALOGI("hwc3-wayland: task list %s", tasksPath.c_str());
+            if (inputFd < 0 && (inputFd = connectUnix(inputPath, SOCK_SEQPACKET)) >= 0) ALOGI("hwc3-wayland: EventHub source %s", inputPath.c_str());
+            nextConnect = now + 500000000;
+        }
+        if (activateId != 0 && now >= activateDeadline) {   // Wayland is right: what the compositor did is what holds
+            std::unique_lock l(mu);
+            auto it = tasks.find(activateId);
+            if (it != tasks.end()) {
+                if (it->second->activated) {
+                    tell("focus %d", activateId);
+                } else {
+                    int32_t active = 0;
+                    for (auto& [id, t] : tasks)
+                        if (t->activated) active = id;
+                    tell("refused %d %d", activateId, active);
+                }
+            }
+            activateId = 0;
+        }
+        while (wl_display_prepare_read(dpy) != 0) wl_display_dispatch_pending(dpy);
+        wl_display_flush(dpy);
+        pollfd p[3] = {{wl_display_get_fd(dpy), POLLIN, 0}, {wake[0], POLLIN, 0}, {tasksFd, POLLIN, 0}};
+        const int32_t r = poll(p, static_cast<nfds_t>(tasksFd >= 0 ? 3 : 2), 100);
+        if (r > 0 && (p[0].revents & POLLIN)) {
+            wl_display_read_events(dpy);
+        } else {
+            wl_display_cancel_read(dpy);
+        }
+        if (wl_display_dispatch_pending(dpy) < 0) {
+            ALOGE("hwc3-wayland: the compositor's connection broke");
+            return;
+        }
+        if (r > 0 && (p[1].revents & POLLIN)) {
+            char c[16];
+            (void)read(wake[0], c, sizeof(c));
+        }
+        if (r > 0 && tasksFd >= 0 && (p[2].revents & (POLLIN | POLLHUP))) {
+            char buf[1024];
+            const ssize_t n = read(tasksFd, buf, sizeof(buf));
+            if (n <= 0) {
+                close(tasksFd);
+                tasksFd = -1;
+                continue;
+            }
+            lines.append(buf, static_cast<size_t>(n));
+            for (size_t e; (e = lines.find('\n')) != std::string::npos; lines.erase(0, e + 1)) taskLine(lines.substr(0, e));
+            wl_display_flush(dpy);
+        }
+    }
+}
+
+WaylandFrameComposer::WaylandFrameComposer() : mState(std::make_unique<State>()) {}
+
+WaylandFrameComposer::~WaylandFrameComposer() {
+    State& s = *mState;
+    s.running = false;
+    if (s.wake[1] >= 0) (void)write(s.wake[1], "x", 1);
+    if (s.thread.joinable()) s.thread.join();
+    if (s.dpy) wl_display_disconnect(s.dpy);
+}
+
+HWC3::Error WaylandFrameComposer::init() {
+    State& s = *mState;
+    s.dpy = wl_display_connect(nullptr);   // WAYLAND_DISPLAY: the desktop's socket (an absolute path in AHL's sandbox)
+    if (s.dpy == nullptr) {
+        ALOGE("hwc3-wayland: no Wayland connection (WAYLAND_DISPLAY %s)", getenv("WAYLAND_DISPLAY") ?: "unset");
+        return HWC3::Error::NoResources;
+    }
+    wl_registry_add_listener(wl_display_get_registry(s.dpy), &kRegistry, &s);
+    wl_display_roundtrip(s.dpy);
+    wl_display_roundtrip(s.dpy);
+    if (!s.compositor || !s.wm || !s.viewporter || !s.dmabuf) {
+        ALOGE("hwc3-wayland: the compositor lacks wl_compositor, xdg_wm_base, wp_viewporter or linux-dmabuf");
+        return HWC3::Error::NoResources;
+    }
+    ALOGI("hwc3-wayland: connected; decoration %s, activation %s, seat %s", s.decorations ? "yes" : "no",
+          s.activation ? "yes" : "no", s.seat ? "yes" : "no");
+    s.tasksPath = ::android::base::GetProperty("ro.vendor.hwcomposer.wayland.tasks", "/dev/socket/ahl_tasks");
+    s.inputPath = ::android::base::GetProperty("ro.input.event_hub_socket", "/dev/socket/ahl_input");
+    if (pipe2(s.wake, O_CLOEXEC | O_NONBLOCK) != 0) return HWC3::Error::NoResources;
+    s.thread = std::thread([&s] { s.loop(); });
+    return HWC3::Error::None;
+}
+
+HWC3::Error WaylandFrameComposer::registerOnHotplugCallback(const HotplugCallback&) { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::unregisterOnHotplugCallback() { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::onDisplayCreate(Display* display) {
+    ALOGI("hwc3-wayland: display %" PRId64, display->getId());
+    return HWC3::Error::None;
+}
+HWC3::Error WaylandFrameComposer::onDisplayDestroy(Display*) { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::onDisplayClientTargetSet(Display*) { return HWC3::Error::None; }
+HWC3::Error WaylandFrameComposer::onActiveConfigChange(Display*) { return HWC3::Error::None; }
+
+// everything is composed by SurfaceFlinger into the client target (§8: start point after P5)
+HWC3::Error WaylandFrameComposer::validateDisplay(Display* display, DisplayChanges* outChanges) {
+    for (Layer* layer : display->getOrderedLayers())
+        if (layer->getCompositionType() != Composition::CLIENT)
+            outChanges->addLayerCompositionChange(display->getId(), layer->getId(), Composition::CLIENT);
+    return HWC3::Error::None;
+}
+
+HWC3::Error WaylandFrameComposer::presentDisplay(
+    Display* display, ::android::base::unique_fd* outDisplayFence,
+    std::unordered_map<int64_t, ::android::base::unique_fd>* /*outLayerFences*/) {
+    State& s = *mState;
+    buffer_handle_t handle = display->getClientTarget().getBuffer();
+    if (handle == nullptr) return HWC3::Error::None;
+    // the client target is SurfaceFlinger's composition: the compositor gets it finished (no explicit sync protocol here)
+    ::android::base::unique_fd acquire = display->getClientTarget().getFence();
+    s.frames++;
+    if (acquire.ok()) {
+        s.acquireFences++;
+        if (sync_wait(acquire.get(), 1000) == 0) s.acquireSignaled++;
+    }
+    const auto* ch = reinterpret_cast<const cros_gralloc_handle*>(handle);
+    struct stat st{};
+    if (fstat(ch->fds[0], &st) != 0) return HWC3::Error::BadParameter;
+
+    std::unique_lock l(s.mu);
+    auto& b = s.buffers[st.st_ino];
+    if (b == nullptr) {   // one wl_buffer per client target buffer: the same dma-buf for every task's surface
+        b = std::make_unique<State::Buffer>();
+        b->st = &s;
+        b->fd.reset(dup(ch->fds[0]));
+        zwp_linux_buffer_params_v1* params = zwp_linux_dmabuf_v1_create_params(s.dmabuf);
+        zwp_linux_buffer_params_v1_add(params, ch->fds[0], 0, ch->offsets[0], ch->strides[0],
+                                       static_cast<uint32_t>(ch->format_modifier >> 32),
+                                       static_cast<uint32_t>(ch->format_modifier & 0xffffffff));
+        b->wl = zwp_linux_buffer_params_v1_create_immed(params, static_cast<int32_t>(ch->width),
+                                                        static_cast<int32_t>(ch->height), ch->format, 0);
+        zwp_linux_buffer_params_v1_destroy(params);
+        wl_buffer_add_listener(b->wl, &kBuffer, b.get());
+        ALOGI("hwc3-wayland: client target buffer %ux%u fourcc %.4s modifier %" PRIx64 " stride %u", ch->width,
+              ch->height, reinterpret_cast<const char*>(&ch->format), ch->format_modifier, ch->strides[0]);
+    }
+    State::Buffer* prev = s.last;
+    s.last = b.get();
+    uint32_t shown = 0;
+    for (auto& [id, t] : s.tasks) {
+        if (!t->configured) continue;
+        wl_surface_attach(t->surface, b->wl, 0, 0);
+        wp_viewport_set_source(t->viewport, wl_fixed_from_int(t->x), wl_fixed_from_int(t->y), wl_fixed_from_int(t->w),
+                               wl_fixed_from_int(t->h));
+        wp_viewport_set_destination(t->viewport, t->w, t->h);
+        wl_surface_damage_buffer(t->surface, 0, 0, INT32_MAX, INT32_MAX);
+        wl_surface_commit(t->surface);
+        shown++;
+        if (!t->shown) {
+            t->shown = true;
+            s.tell("shown %d", t->id);
+        }
+    }
+    if (shown > 0) b->busy = true;
+    wl_display_flush(s.dpy);
+    // the present fence: the previous client target is given back (wl_buffer.release) and the compositor's reads of it are done
+    // (the dma-buf's implicit fences as a sync_file); SurfaceFlinger releases the previous buffer with it
+    if (prev != nullptr && prev != b.get()) {
+        if (prev->busy) {
+            s.released.wait_for(l, std::chrono::milliseconds(50), [prev] { return !prev->busy; });
+            if (!prev->busy) s.releasedInTime++;
+        }
+        dma_buf_export_sync_file e{.flags = DMA_BUF_SYNC_WRITE, .fd = -1};
+        if (ioctl(prev->fd.get(), DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &e) == 0 && e.fd >= 0) {
+            outDisplayFence->reset(e.fd);
+            s.presentFences++;
+        }
+    }
+    if (s.frames % 300 == 1)
+        ALOGI("hwc3-wayland: frames %" PRIu64 ", acquire fences %" PRIu64 " (signaled %" PRIu64 "), present fences %" PRIu64
+              ", previous released in time %" PRIu64 ", tasks %zu, shown %u",
+              s.frames, s.acquireFences, s.acquireSignaled, s.presentFences, s.releasedInTime, s.tasks.size(), shown);
+    return HWC3::Error::None;
+}
+
+}  // namespace aidl::android::hardware::graphics::composer3::impl

@@ -1,0 +1,6 @@
+// The frame composer of AHL's Wayland bridge for AOSP's reference composer3 service (device/generic/goldfish/hals/hwc3):
+// compiled into that service (patch device-generic-goldfish-0001), chosen with ro.vendor.hwcomposer.mode=wayland.
+filegroup {
+    name: "ahl_hwc3_wayland_srcs",
+    srcs: ["WaylandFrameComposer.cpp"],
+}
