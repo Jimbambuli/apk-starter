@@ -246,8 +246,10 @@ final class AppConfig extends ContentProvider {
                     if (x.containsKey("background")) return null;
                     // taken over when its processes start: for the next start it is stopped now, otherwise when none of it is seen
                     if (method.equals("once") || !visible(pkg)) {
-                        try { android.app.ActivityManager.getService().forceStopPackage(pkg, 0); }
-                        catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
+                        // IActivityManager.forceStopPackage: not on the broker's compile class path
+                        Object am = android.app.ActivityManager.getService();
+                        try { am.getClass().getMethod("forceStopPackage", String.class, int.class).invoke(am, pkg, 0); }
+                        catch (ReflectiveOperationException e) { throw new IllegalStateException("forceStopPackage: " + e, e); }
                     }
                     return null;
                 default: return null;
