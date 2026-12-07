@@ -120,8 +120,21 @@ struct Device {
         void* lib = dlopen("libgbm.so.1", RTLD_NOW);
         auto create = lib ? reinterpret_cast<void* (*)(int)>(dlsym(lib, "gbm_create_device")) : nullptr;
         gbm = create ? create(fd) : nullptr;
+        if (gbm && !allocates(lib)) {
+            // a driver that makes no buffers counts as no GPU (virtio-gpu without 3D: Mesa's kms_swrast wants dumb
+            // buffers, which a render node refuses): every buffer is a memfd then (vendor/ahl/gralloc)
+            reinterpret_cast<void (*)(void*)>(dlsym(lib, "gbm_device_destroy"))(gbm);
+            gbm = nullptr;
+        }
         if (gbm) this->node = st.st_rdev;
         else close(fd);
+    }
+    bool allocates(void* lib) {   // a linear ARGB8888 buffer, as the gralloc asks for one
+        constexpr uint32_t kArgb8888 = 0x34325241, kUseLinear = 1 << 4;
+        auto boCreate = reinterpret_cast<void* (*)(void*, uint32_t, uint32_t, uint32_t, uint32_t)>(dlsym(lib, "gbm_bo_create"));
+        void* bo = boCreate ? boCreate(gbm, 64, 64, kArgb8888, kUseLinear) : nullptr;
+        if (bo) reinterpret_cast<void (*)(void*)>(dlsym(lib, "gbm_bo_destroy"))(bo);
+        return bo != nullptr;
     }
     wl_display* display() {   // with the first EGL display
         static wl_display* d = connect();
