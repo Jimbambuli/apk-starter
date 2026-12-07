@@ -83,6 +83,10 @@ final class Shell {
     }
 
     static Context ctx;
+    /** the shell's own package as the caller of a provider (as AOSP's `content call`: com.android.shell); the ActivityManager
+     *  checks it against the caller's uid */
+    private static Context asShell(Context c) throws PackageManager.NameNotFoundException { return c.createPackageContext("com.android.shell", 0); }
+
     static int run(Context c, String[] a) throws Exception {
         ctx = c;
         PackageManager pm = c.getPackageManager();
@@ -199,7 +203,7 @@ final class Shell {
                 if (a[1].equals("menu")) x.putBoolean("on", a[3].equals("on"));
                 else for (int i = 3; i < a.length; i += 2) x.putString(a[i], i + 1 < a.length ? a[i + 1] : null);
                 android.os.Bundle r;
-                try { r = c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), a[1], a[2], x); }
+                try { r = asShell(c).getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), a[1], a[2], x); }
                 catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 1; }
                 if (r != null) for (String k : new java.util.TreeSet<>(r.keySet())) log(k + "=" + r.get(k));
                 return 0;
@@ -209,7 +213,7 @@ final class Shell {
             case "list":
                 if (a.length > 1 && a[1].equals("-t")) {   // apk-starter --list: package, label, version
                     for (PackageInfo i : pm.getInstalledPackages(0)) if ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)
-                        log(i.packageName + "\t" + c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "get", i.packageName, null)
+                        log(i.packageName + "\t" + asShell(c).getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "get", i.packageName, null)
                                 .getString("label").replaceAll("\\s+", " ") + "\t" + i.versionName);
                     return 0;
                 }
