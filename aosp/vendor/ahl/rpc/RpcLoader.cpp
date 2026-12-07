@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <map>
 #include <mutex>
@@ -128,14 +129,28 @@ std::mutex gServersMutex;
 std::map<std::string, sp<RpcServer>> gServers;   // by socket path
 std::map<pid_t, int32_t> gSandboxOfPid;          // with gServersMutex: a session's peer (pid as seen here) -> its sandbox
 
+// The process shares this process' pid namespace (a service of the main sandbox, e.g. SurfaceFlinger).
+bool inOwnPidNamespace(pid_t pid) {
+    char name[64];
+    snprintf(name, sizeof name, "/proc/%d/ns/pid", pid);
+    struct stat own, other;
+    return stat("/proc/self/ns/pid", &own) == 0 && stat(name, &other) == 0 && own.st_dev == other.st_dev &&
+           own.st_ino == other.st_ino;
+}
+
 // RpcSession::setForwardedPidMapper: one pid namespace per app sandbox, so a caller has a pid in the receiver's
-// namespace only in the same sandbox. A pid's entry is that of the last session it opened: a process that reuses a
-// pid replaces it with its first session, before it can call or be called.
+// namespace only in the same sandbox, or when the receiver is in this process' namespace, the parent of the app
+// sandboxes' (there the caller's pid is the one seen here). A pid's entry is that of the last session it opened: a
+// process that reuses a pid replaces it with its first session, before it can call or be called.
 pid_t forwardedPid(pid_t callerPid, pid_t receiverPid) {
     {
         std::lock_guard<std::mutex> l(gServersMutex);
         auto caller = gSandboxOfPid.find(callerPid);
         auto receiver = gSandboxOfPid.find(receiverPid);
+        if (callerPid > 0 && receiverPid > 0 && caller != gSandboxOfPid.end() && receiver != gSandboxOfPid.end() &&
+            receiver->second == 0 && inOwnPidNamespace(receiverPid)) {
+            return callerPid;
+        }
         if (caller == gSandboxOfPid.end() || receiver == gSandboxOfPid.end() || caller->second == 0 ||
             caller->second != receiver->second) {
             return 0;

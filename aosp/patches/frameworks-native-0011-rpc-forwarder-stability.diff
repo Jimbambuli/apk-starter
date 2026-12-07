@@ -1,0 +1,13 @@
+diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
+--- a/libs/binder/Parcel.cpp
++++ b/libs/binder/Parcel.cpp
+@@ -286,7 +286,8 @@
+             status_t status = writeInt32(RpcFields::TYPE_BINDER_NULL); // null
+             if (status != OK) return status;
+         }
+-        return finishFlattenBinder(sent);
++        // the stability of the binder sent on: a forwarder carries that of its target
++        return finishFlattenBinder(sent != binder && sent->localBinder() != nullptr ? binder : sent);
+     }
+ 
+ #ifdef BINDER_WITH_KERNEL_IPC
