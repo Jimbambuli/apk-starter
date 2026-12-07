@@ -1,0 +1,166 @@
+// The audio HAL of AHL: AOSP's reference implementation of the AIDL audio HAL (hardware/interfaces/audio/aidl/default,
+// "default" is a link to it, its sources unchanged) built for the host (glibc), so that its streams can reach the desktop's
+// sound server through the host's own libraries. audioserver (device build, bionic) uses it unchanged over the broker's
+// service manager, as it uses the device's audio HAL. Its primary module plays and records through the desktop's
+// PipeWire (ModulePipeWire, StreamPipeWire), with libahl_pipewire of the host (native/pipewire.c) loaded at run time.
+cc_binary_host {
+    name: "ahl_audio_hal",
+    srcs: [
+        "main.cpp",
+        "ModulePipeWire.cpp",
+        "StreamPipeWire.cpp",
+        "BluetoothAudio.cpp",
+        "default/AidlConversionXsdc.cpp",
+        "default/AudioPolicyConfigXmlConverter.cpp",
+        "default/Bluetooth.cpp",
+        "default/CapEngineConfigXmlConverter.cpp",
+        "default/Config.cpp",
+        "default/Configuration.cpp",
+        "default/EngineConfigXmlConverter.cpp",
+        "default/Module.cpp",
+        "default/ModulePrimary.cpp",
+        "default/SoundDose.cpp",
+        "default/Stream.cpp",
+        "default/Telephony.cpp",
+        "default/XsdcConversion.cpp",
+        "default/alsa/Mixer.cpp",
+        "default/alsa/ModuleAlsa.cpp",
+        "default/alsa/StreamAlsa.cpp",
+        "default/alsa/Utils.cpp",
+        "default/bluetooth/DevicePortProxy.cpp",
+        "default/bluetooth/ModuleBluetooth.cpp",
+        "default/bluetooth/StreamBluetooth.cpp",
+        "default/deprecated/StreamSwitcher.cpp",
+        "default/primary/PrimaryMixer.cpp",
+        "default/primary/StreamPrimary.cpp",
+        "default/r_submix/ModuleRemoteSubmix.cpp",
+        "default/r_submix/SubmixRoute.cpp",
+        "default/r_submix/StreamRemoteSubmix.cpp",
+        "default/stub/ApeHeader.cpp",
+        "default/stub/DriverStubImpl.cpp",
+        "default/stub/ModuleStub.cpp",
+        "default/stub/StreamMmapStub.cpp",
+        "default/stub/StreamOffloadStub.cpp",
+        "default/stub/StreamStub.cpp",
+        "default/usb/ModuleUsb.cpp",
+        "default/usb/StreamUsb.cpp",
+        "default/usb/UsbAlsaMixerControl.cpp",
+    ],
+    local_include_dirs: [
+        "default",
+        "default/include",
+    ],
+    generated_sources: [
+        "audio_policy_capengine_configuration_aidl_default",
+        "audio_policy_configuration_aidl_default",
+        "audio_policy_engine_configuration_aidl_default",
+    ],
+    generated_headers: [
+        "audio_policy_capengine_configuration_aidl_default",
+        "audio_policy_configuration_aidl_default",
+        "audio_policy_engine_configuration_aidl_default",
+    ],
+    static_libs: [
+        "libahl_audioaidlcommon",
+        "libahl_alsautils",
+        "libahl_nbaio_mono",
+    ],
+    header_libs: [
+        "libaudio_system_headers",
+        "libaudioaidl_headers",
+        "libxsdc-utils",
+    ],
+    shared_libs: [
+        "android.hardware.audio.core-V4-ndk",
+        "android.hardware.audio.core.sounddose-V3-ndk",
+        "android.media.audio.common.types-V4-ndk",
+        "android.hardware.bluetooth.audio-V5-ndk",
+        "libaudio_aidl_conversion_common_ndk",
+        "libaudioutils",
+        "libbase",
+        "libbinder",
+        "libbinder_ndk",
+        "libbluetooth_audio_session_aidl",
+        "libcutils",
+        "libfmq",
+        "liblog",
+        "libmedia_helper",
+        "libstagefright_foundation",
+        "libtinyalsav2",
+        "libutils",
+        "libxml2",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wthread-safety",
+        "-DBACKEND_NDK",
+        "-include vendor/ahl/hal/audio/host_bionic.h",
+    ],
+    host_ldlibs: ["-ldl"],
+    compile_multilib: "64",
+}
+
+// The reference HAL's vendor libraries that AOSP builds for the device only, for the host from their unchanged sources
+// ("nbaio" links to frameworks/av/media/libnbaio, "alsa_utils" to system/media/alsa_utils): libnbaio_mono, libalsautilsv2.
+cc_library_host_static {
+    name: "libahl_nbaio_mono",
+    srcs: [
+        "nbaio/MonoPipe.cpp",
+        "nbaio/MonoPipeReader.cpp",
+        "nbaio/NBAIO.cpp",
+    ],
+    export_include_dirs: ["nbaio/include_mono"],
+    header_libs: [
+        "libaudio_system_headers",
+        "libaudioclient_headers",
+    ],
+    export_header_lib_headers: ["libaudioclient_headers"],
+    shared_libs: [
+        "libaudioutils",
+        "libcutils",
+        "liblog",
+        "libutils",
+    ],
+    cflags: ["-Wall", "-Werror"],
+}
+
+cc_library_host_static {
+    name: "libahl_alsautils",
+    srcs: [
+        "alsa_utils/alsa_device_profile.c",
+        "alsa_utils/alsa_device_proxy.c",
+        "alsa_utils/alsa_format.c",
+        "alsa_utils/alsa_logging.c",
+    ],
+    export_include_dirs: ["alsa_utils/include"],
+    header_libs: ["libaudio_system_headers"],
+    export_header_lib_headers: ["libaudio_system_headers"],
+    shared_libs: [
+        "libaudioutils",
+        "libcutils",
+        "liblog",
+        "libtinyalsav2",
+    ],
+    cflags: ["-Wall", "-Werror", "-include vendor/ahl/hal/audio/host_strlcat.h"],
+}
+
+// libaudioaidlcommon ("common" links to hardware/interfaces/audio/aidl/common) with the stream worker's thread id the
+// HAL's Stream.cpp expects on the host (host_tid.h)
+cc_library_host_static {
+    name: "libahl_audioaidlcommon",
+    srcs: ["common/StreamWorker.cpp"],
+    export_include_dirs: ["common/include"],
+    header_libs: [
+        "libbase_headers",
+        "libsystem_headers",
+        "libutils_headers",
+    ],
+    export_header_lib_headers: [
+        "libbase_headers",
+        "libsystem_headers",
+        "libutils_headers",
+    ],
+    cflags: ["-include vendor/ahl/hal/audio/host_tid.h"],
+}
