@@ -8,17 +8,18 @@
 # (a sandbox in a session of its own). Optional: WD_WATCH (paths whose newest file counts as progress), WD_KEEP_OUTPUT=1
 # (CMD keeps this script's stdout and stderr instead of appending them to LOG).
 # Run register: the outermost wd.sh of a run writes WD_RUNS/ID.run at its start (pid, start, limits, log, round, command) and
-# WD_RUNS/ID.rc at its end, whatever the end (rc, end time); stall-check.sh reports each end. CMD gets WD_RUN=ID: a wd.sh
-# inside it (bau's smoke parts) watches, but does not register again. WD_RUNS: default ~/claude-arbeit/laeufe.
+# WD_RUNS/ID.rc at its end, whatever the end (rc, end time), for stall-check.sh. CMD gets WD_RUN=ID: a wd.sh
+# inside it (bau's smoke parts) watches, but does not register again. WD_RUNS: default ~/claude-arbeit/laeufe. WD_FINAL=1: the
+# round's last run (its end is reported at once; other ends only when the round starts no new run for 10 min).
 set -u
 stall=$1 max=$2 log=$3; shift 3; [ "${1:-}" = "--" ] && shift
 [ "$max" -gt 7200 ] && { echo "wd: MAX_S $max capped at 7200" >>"$log"; max=7200; }
-watch=${WD_WATCH:-} mark=${WD_MARK:-} keep=${WD_KEEP_OUTPUT:-}; unset WD_WATCH WD_MARK WD_KEEP_OUTPUT   # not for CMD
+watch=${WD_WATCH:-} mark=${WD_MARK:-} keep=${WD_KEEP_OUTPUT:-}; final=${WD_FINAL:-0}; unset WD_WATCH WD_MARK WD_KEEP_OUTPUT WD_FINAL   # not for CMD
 start=$(date +%s)
 if [ -z "${WD_RUN:-}" ]; then
   runs=${WD_RUNS:-$HOME/claude-arbeit/laeufe}; id=$(date +%Y%m%d-%H%M%S -d @$start)-$$; mkdir -p "$runs"
   abslog=$(readlink -f "$log"); round=$(sed -n 's|.*/c099/\([^/]*\)/.*|\1|p' <<<"$abslog/"); [ -n "$round" ] || round=$(sed -n 's|.*/c099/\([^/]*\).*|\1|p' <<<"$PWD/")
-  printf 'pid=%s\nstart=%s\nstall=%s\nmax=%s\nlog=%s\nround=%s\ncmd=%s\n' $$ $start "$stall" "$max" "$abslog" "${round:-?}" "$*" >"$runs/.$id.run" &&
+  printf 'pid=%s\nstart=%s\nstall=%s\nmax=%s\nlog=%s\nround=%s\nfinal=%s\ncmd=%s\n' $$ $start "$stall" "$max" "$abslog" "${round:-?}" "$final" "$*" >"$runs/.$id.run" &&
     mv "$runs/.$id.run" "$runs/$id.run"
   trap 'r=$?; printf "rc=%s\nend=%s\n" $r "$(date +%s)" >"$runs/.$id.rc"; mv "$runs/.$id.rc" "$runs/$id.rc"' EXIT
   export WD_RUN=$id
