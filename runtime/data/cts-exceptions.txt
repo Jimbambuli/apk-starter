@@ -103,7 +103,7 @@ android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receive
 android.content.cts.ContextTest#testSendBroadcast_requireAppOpPermission_receiverHasPermissionAndDefaultAppOp
 android.content.cts.ContextTest#testSendOrderedBroadcastWithAppOp_NotGranted
 
-[thread priority: a niceness below what the desktop allows a process (RLIMIT_NICE 0; Android: 40) comes from rtkit or the Realtime portal, never below their MinNiceLevel (rtkit: -15); without them or on their refusal the nearest allowed niceness, reported as success (exception, broker/jni/prio.c): THREAD_PRIORITY_AUDIO (-16) and -20 are not reached]
+[thread priority: a niceness below what the desktop allows a process (RLIMIT_NICE 0; Android: 40) comes from rtkit or the Realtime portal, never below their MinNiceLevel (rtkit: -15); without them or on their refusal the nearest allowed niceness, reported as success (exception, broker/jni/prio.c): THREAD_PRIORITY_AUDIO (-16) and -20 are not reached; in the device world (device-ART path) a refused niceness or scheduling policy succeeds without effect, until RTKit for the audio thread (named deviation, broker/jni/prio_device.c, AHL draft 7.1 §5)]
 android.os.cts.ProcessTest#testMiscMethods
 
 [DownloadManagerTest: an app writes into the shared storage's Download or Documents by path (Android 11+: MediaProvider's FUSE file system lets it create files there); here an app sees only its own directories and the rest through MediaStore and the file picker (broker/box.sh, scoped storage of round P1)]

@@ -287,6 +287,7 @@ final class Zygote {
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
         if (sdk != null) pb.environment().put("AHL_SDK", sdk); else pb.environment().remove("AHL_SDK");
         pb.environment().put("AHL_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
+        pb.environment().remove("AHL_DEVICE_ART");   // the app process stays today's (host ART) on the device-ART path too
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("AHL_APP_ABI", abi); else pb.environment().remove("AHL_APP_ABI");

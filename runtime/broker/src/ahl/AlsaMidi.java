@@ -25,7 +25,7 @@ final class AlsaMidi {
 
     /** With MidiService (Midi.start): the devices there are now, and a thread for what they send and announce. */
     static void start(android.media.midi.IMidiManager service) {
-        try { System.loadLibrary("ahl_alsamidi"); } catch (Throwable e) { D.log("broker: midi: no ALSA: " + e); return; }
+        try { D.hostLib("ahl_alsamidi", "AlsaMidi: ALSA sequencer"); } catch (Throwable e) { D.log("broker: midi: no ALSA: " + e); return; }
         h = nOpen();
         if (h == 0) { D.log("broker: midi: no ALSA sequencer"); return; }
         manager = new android.media.midi.MidiManager(service);

@@ -10,3 +10,13 @@ cc_library_host_shared {
     static_libs: ["libbase", "libcutils", "libinput", "libui-types", "libutils"],
     stl: "libc++_static",
 }
+
+// The same natives for the broker as a process of the device build (bionic, app_process64; the device-ART path,
+// components/device.sh), where AndroidRuntime is started by app_process and libandroid_runtime is the device's
+cc_library_shared {
+    name: "libahl_d_rt_device",
+    stem: "libahl_d_rt",
+    srcs: ["RpcLoader.cpp"],
+    cflags: ["-Wno-unused-parameter", "-DAHL_DEVICE"],
+    shared_libs: ["libandroid_runtime", "libbase", "libbinder", "libcutils", "liblog", "libutils"],
+}

@@ -94,7 +94,7 @@ final class HeaderLook {
             b.putString("ahl_look_window", "15,12, 0,14,5,38, 0,5,2,26, 0,0,1,13, 0,10,5,20, 0,0,1,13, 0,0,0,0, 0,0");
         } else return null;
         b.putInt("ahl_look_pt10", Math.round(pt * 10)); b.putInt("ahl_look_bold", bold ? 1 : 0);
-        if (!lib) { try { System.loadLibrary("ahl_look"); lib = true; } catch (Throwable e) { D.log("broker: header look: " + e); } }
+        if (!lib) { try { D.hostLib("ahl_look", "HeaderLook: desktop header look"); lib = true; } catch (Throwable e) { D.log("broker: header look: " + e); } }
         String file = lib ? nFontFile(family, bold ? 700 : 400) : null;
         if (file != null) b.putString("ahl_look_font", file);
         StringBuilder found = new StringBuilder();
