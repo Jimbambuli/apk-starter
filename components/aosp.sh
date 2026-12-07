@@ -62,7 +62,7 @@ check_no_aosp_sed() {
 }
 build() {
   # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
-  local TL; exec {TL}>$X-tree.lock; flock $TL
+  tree_lock
   apply_series
   check_no_aosp_sed || return 1
   # only our own vendor/ahl subdirs; others' subdirs stay
@@ -75,7 +75,7 @@ build() {
   # change rewrites compiles from the cache when its content was built before. Own cache dir and size (not native's).
   # CC_WRAPPER is part of Soong's analysis: every m in this tree has to set the same value (bau --cts too, aosp_env).
   (cd $X && aosp_env && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
+    && nice -n 19 ionice -c3 m -j$((4 * ${#HELD[@]})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
   local HX=$X/out/host/linux-x86 PO=$X/$PRODUCT_OUT I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
@@ -212,7 +212,7 @@ build() {
   $cp $X/external/kotlinc/lib/kotlin-stdlib.jar $OUT/sdk/wmshell/
   unzip -q -p $(ls $AX/core/*/core-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core.jar; unzip -q -p $(ls $AX/core-ktx/*/core-ktx-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core-ktx.jar
   device_world $PO $OUT/system/device $DEVICE
-  exec {TL}>&-
+  lock_free $TREELOCK
 }
 # device_world PRODUCT_DIR DIR FILE...: the device build's FILEs (paths below PRODUCT_DIR) and the libraries their programs
 # need (NEEDED, transitively) into DIR/{system,vendor}, in the layout the bionic linker's default paths expect (no
