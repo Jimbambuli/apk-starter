@@ -153,7 +153,9 @@ final class Hals {
 
     private static void launch(Rc s) throws java.io.IOException {
         if (!propertiesMade) { makeProperties(); propertiesMade = true; }
-        String sock = Broker.sockDir + "/hal-" + s.name + ".sock";
+        // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
+        // sockaddr_un (libbinder aborts)
+        String sock = (System.getenv("AHL_DEVICE_ART") != null ? "/dev/socket" : Broker.sockDir) + "/hal-" + s.name + ".sock";
         Broker.serveAt(sock, s.uid, 0);   // a sandbox of one process: no calls forwarded within it
         List<String> cmd = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh", "hal", sock, String.valueOf(s.uid)));
         cmd.addAll(s.argv);
