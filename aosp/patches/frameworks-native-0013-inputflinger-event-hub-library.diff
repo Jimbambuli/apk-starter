@@ -1,0 +1,41 @@
+diff --git a/services/inputflinger/InputManager.cpp b/services/inputflinger/InputManager.cpp
+index c6d8d88..8558c7d 100644
+--- a/services/inputflinger/InputManager.cpp
++++ b/services/inputflinger/InputManager.cpp
+@@ -32,6 +32,7 @@
+ #include <android/sysprop/InputProperties.sysprop.h>
+ #include <binder/IPCThreadState.h>
+ #include <com_android_input_flags.h>
++#include <dlfcn.h>
+ #include <inputflinger_bootstrap.rs.h>
+ #include <log/log.h>
+ #include <private/android_filesystem_config.h>
+@@ -114,6 +115,19 @@ std::shared_ptr<IInputFlingerRust> createInputFlingerRust() {
+     return service;
+ }
+ 
++// The reader's events: EventHub reads /dev/input. A platform without evdev devices of its own names a library whose
++// createEventHub() makes the EventHubInterface instead (ro.input.event_hub_library).
++std::unique_ptr<EventHubInterface> createEventHub() {
++    const std::string library = base::GetProperty("ro.input.event_hub_library", "");
++    if (library.empty()) return std::make_unique<EventHub>();
++    void* handle = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
++    auto create = handle != nullptr
++            ? reinterpret_cast<EventHubInterface* (*)()>(dlsym(handle, "createEventHub"))
++            : nullptr;
++    LOG_ALWAYS_FATAL_IF(create == nullptr, "%s: %s", library.c_str(), dlerror());
++    return std::unique_ptr<EventHubInterface>(create());
++}
++
+ } // namespace
+ 
+ /**
+@@ -162,7 +176,7 @@ InputManager::InputManager(const sp<InputReaderPolicyInterface>& readerPolicy,
+     mTracingStages.emplace_back(
+             std::make_unique<TracedInputListener>("UnwantedInteractionBlocker", *mBlocker));
+ 
+-    mReader = std::make_unique<InputReader>(std::make_unique<EventHub>(), readerPolicy,
++    mReader = std::make_unique<InputReader>(createEventHub(), readerPolicy,
+                                             *mTracingStages.back(), env, tracingBackend);
+ }
+ 
