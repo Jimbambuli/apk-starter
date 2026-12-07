@@ -23,6 +23,7 @@
 // (jni/ahlprio.c): service "ahl.thread_priority" (ahl.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
 #include <android-base/logging.h>
 #include <android_runtime/AndroidRuntime.h>
+#include <android/os/BnServiceManager.h>
 #include <android/os/IServiceManager.h>
 #include <binder/IServiceManager.h>
 #include <binder/Parcel.h>
@@ -40,8 +41,10 @@
 #include <unistd.h>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace android {
 // android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the patch series (aosp/patches)
@@ -203,12 +206,214 @@ jboolean rpcServe(JNIEnv* env, jclass, jstring path, jobject root, jint threads,
     return JNI_TRUE;
 }
 
-// The broker's own native code (android.os.ServiceManager.waitForService, libbinder_ndk) reaches its service manager
-// (Broker.Sm, a Java Binder) as defaultServiceManager(), as native code on a device reaches servicemanager.
+JavaVM* gVm;
+
+// This thread's JNIEnv; a native thread (libbinder's, libgui's) is attached as a daemon thread.
+JNIEnv* attachedEnv() {
+    JNIEnv* env = nullptr;
+    if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
+    JavaVMAttachArgs args{JNI_VERSION_1_6, "ahl-sm-native", nullptr};
+    return gVm->AttachCurrentThreadAsDaemon(&env, &args) == JNI_OK ? env : nullptr;
+}
+
+#ifdef AHL_DEVICE   // the device-ART broker (BnServiceManager is not exported by the host libandroid_runtime)
+std::mutex gNotifyMutex;
+std::map<std::string, std::vector<sp<os::IServiceCallback>>> gNotify;
+
+// The broker's service manager (Broker.Sm, a Java object of this process) for the broker's own native code
+// (defaultServiceManager(): libgui, libbinder_ndk, ...). Each call goes straight to the Java object, without a Parcel:
+// through a Parcel (the AIDL proxy on the Java Binder) an in-process call is a kernel binder transaction, and a service
+// of an RPC session (another process', e.g. SurfaceFlinger's) cannot be written into it ("Sending a socket binder over
+// kernel binder is prohibited"). On a device servicemanager is a process of its own and every Parcel crosses the driver.
+class InProcessServiceManager : public os::BnServiceManager {
+public:
+    InProcessServiceManager(JNIEnv* env, jobject sm) : mSm(env->NewGlobalRef(sm)) {
+        jclass c = env->GetObjectClass(sm);
+        mGetService = env->GetMethodID(c, "getService", "(Ljava/lang/String;)Landroid/os/IBinder;");
+        mCheckService = env->GetMethodID(c, "checkService", "(Ljava/lang/String;)Landroid/os/IBinder;");
+        mAddService = env->GetMethodID(c, "addService", "(Ljava/lang/String;Landroid/os/IBinder;ZI)V");
+        mListServices = env->GetMethodID(c, "listServices", "(I)[Ljava/lang/String;");
+        mIsDeclared = env->GetMethodID(c, "isDeclared", "(Ljava/lang/String;)Z");
+        mGetDeclaredInstances = env->GetMethodID(c, "getDeclaredInstances", "(Ljava/lang/String;)[Ljava/lang/String;");
+        mUpdatableViaApex = env->GetMethodID(c, "updatableViaApex", "(Ljava/lang/String;)Ljava/lang/String;");
+        mGetUpdatableNames = env->GetMethodID(c, "getUpdatableNames", "(Ljava/lang/String;)[Ljava/lang/String;");
+    }
+    binder::Status getService(const std::string& name, sp<IBinder>* out) override { return binderCall(mGetService, name, out); }
+    binder::Status checkService(const std::string& name, sp<IBinder>* out) override { return binderCall(mCheckService, name, out); }
+    binder::Status getService2(const std::string& name, os::Service* out) override { return serviceCall(mGetService, name, out); }
+    binder::Status checkService2(const std::string& name, os::Service* out) override { return serviceCall(mCheckService, name, out); }
+    binder::Status addService(const std::string& name, const sp<IBinder>& service, bool allowIsolated, int32_t dumpPriority) override {
+        JNIEnv* env = attachedEnv();
+        jstring n = env->NewStringUTF(name.c_str());
+        jobject b = javaObjectForIBinder(env, service);
+        env->CallVoidMethod(mSm, mAddService, n, b, static_cast<jboolean>(allowIsolated), static_cast<jint>(dumpPriority));
+        env->DeleteLocalRef(b);
+        env->DeleteLocalRef(n);
+        return pendingException(env);
+    }
+    binder::Status listServices(int32_t dumpPriority, std::vector<std::string>* out) override {
+        JNIEnv* env = attachedEnv();
+        return strings(env, static_cast<jobjectArray>(env->CallObjectMethod(mSm, mListServices, static_cast<jint>(dumpPriority))), out);
+    }
+    // The callbacks of this process' native code (libbinder's waitForService): called directly, without a Parcel, when
+    // the Java service manager adds the service (rpcServiceAdded); a Parcel could not carry an RPC session's binder (above)
+    binder::Status registerForNotifications(const std::string& name, const sp<os::IServiceCallback>& cb) override {
+        std::lock_guard<std::mutex> l(gNotifyMutex);
+        gNotify[name].push_back(cb);
+        return binder::Status::ok();
+    }
+    binder::Status unregisterForNotifications(const std::string& name, const sp<os::IServiceCallback>& cb) override {
+        std::lock_guard<std::mutex> l(gNotifyMutex);
+        auto& v = gNotify[name];
+        for (auto i = v.begin(); i != v.end(); ++i) {
+            if (IInterface::asBinder(*i) == IInterface::asBinder(cb)) { v.erase(i); break; }
+        }
+        return binder::Status::ok();
+    }
+    binder::Status isDeclared(const std::string& name, bool* out) override {
+        JNIEnv* env = attachedEnv();
+        jstring n = env->NewStringUTF(name.c_str());
+        *out = env->CallBooleanMethod(mSm, mIsDeclared, n);
+        env->DeleteLocalRef(n);
+        return pendingException(env);
+    }
+    binder::Status getDeclaredInstances(const std::string& iface, std::vector<std::string>* out) override {
+        return stringsCall(mGetDeclaredInstances, iface, out);
+    }
+    binder::Status updatableViaApex(const std::string& name, std::optional<std::string>* out) override {
+        JNIEnv* env = attachedEnv();
+        jstring n = env->NewStringUTF(name.c_str());
+        jstring r = static_cast<jstring>(env->CallObjectMethod(mSm, mUpdatableViaApex, n));
+        env->DeleteLocalRef(n);
+        binder::Status s = pendingException(env);
+        if (r != nullptr) {
+            const char* c = env->GetStringUTFChars(r, nullptr);
+            *out = std::string(c);
+            env->ReleaseStringUTFChars(r, c);
+            env->DeleteLocalRef(r);
+        } else *out = std::nullopt;
+        return s;
+    }
+    binder::Status getUpdatableNames(const std::string& apex, std::vector<std::string>* out) override {
+        return stringsCall(mGetUpdatableNames, apex, out);
+    }
+    // No service is reached over a network (Broker.Sm: no accessor); lazy services and their client callbacks are not
+    // supported; access checks are the Java service manager's own (Broker.Sm.canFind)
+    binder::Status getConnectionInfo(const std::string&, std::optional<os::ConnectionInfo>* out) override {
+        *out = std::nullopt;
+        return binder::Status::ok();
+    }
+    binder::Status registerClientCallback(const std::string&, const sp<IBinder>&, const sp<os::IClientCallback>&) override {
+        return binder::Status::fromExceptionCode(binder::Status::EX_UNSUPPORTED_OPERATION);
+    }
+    binder::Status tryUnregisterService(const std::string&, const sp<IBinder>&) override {
+        return binder::Status::fromExceptionCode(binder::Status::EX_UNSUPPORTED_OPERATION);
+    }
+    binder::Status getServiceDebugInfo(std::vector<os::ServiceDebugInfo>* out) override {
+        out->clear();
+        return binder::Status::ok();
+    }
+    binder::Status checkServiceAccess(const CallerContext&, const std::string&, const std::string&, bool*) override {
+        return binder::Status::fromExceptionCode(binder::Status::EX_UNSUPPORTED_OPERATION);
+    }
+
+private:
+    // A Java exception of the call as the status a Parcel would have carried (Parcel.writeException's codes).
+    static binder::Status pendingException(JNIEnv* env) {
+        jthrowable e = env->ExceptionOccurred();
+        if (e == nullptr) return binder::Status::ok();
+        env->ExceptionClear();
+        int32_t code = binder::Status::EX_ILLEGAL_STATE;
+        if (env->IsInstanceOf(e, env->FindClass("java/lang/SecurityException"))) code = binder::Status::EX_SECURITY;
+        else if (env->IsInstanceOf(e, env->FindClass("java/lang/IllegalArgumentException"))) code = binder::Status::EX_ILLEGAL_ARGUMENT;
+        else if (env->IsInstanceOf(e, env->FindClass("java/lang/NullPointerException"))) code = binder::Status::EX_NULL_POINTER;
+        else if (env->IsInstanceOf(e, env->FindClass("java/lang/UnsupportedOperationException"))) code = binder::Status::EX_UNSUPPORTED_OPERATION;
+        jstring m = static_cast<jstring>(env->CallObjectMethod(e, env->GetMethodID(env->FindClass("java/lang/Throwable"), "toString", "()Ljava/lang/String;")));
+        std::string msg;
+        if (m != nullptr) {
+            const char* c = env->GetStringUTFChars(m, nullptr);
+            msg = c;
+            env->ReleaseStringUTFChars(m, c);
+        }
+        env->DeleteLocalRef(e);
+        return binder::Status::fromExceptionCode(code, String8(msg.c_str()));
+    }
+    binder::Status binderCall(jmethodID m, const std::string& name, sp<IBinder>* out) {
+        JNIEnv* env = attachedEnv();
+        jstring n = env->NewStringUTF(name.c_str());
+        jobject b = env->CallObjectMethod(mSm, m, n);
+        env->DeleteLocalRef(n);
+        binder::Status s = pendingException(env);
+        *out = s.isOk() && b != nullptr ? ibinderForJavaObject(env, b) : nullptr;
+        if (b != nullptr) env->DeleteLocalRef(b);
+        return s;
+    }
+    binder::Status serviceCall(jmethodID m, const std::string& name, os::Service* out) {
+        sp<IBinder> b;
+        binder::Status s = binderCall(m, name, &b);
+        os::ServiceWithMetadata w;
+        w.service = b;   // null: not found, as servicemanager answers
+        w.isLazyService = false;
+        *out = os::Service::make<os::Service::Tag::serviceWithMetadata>(w);
+        return s;
+    }
+    binder::Status stringsCall(jmethodID m, const std::string& arg, std::vector<std::string>* out) {
+        JNIEnv* env = attachedEnv();
+        jstring a = env->NewStringUTF(arg.c_str());
+        jobjectArray r = static_cast<jobjectArray>(env->CallObjectMethod(mSm, m, a));
+        env->DeleteLocalRef(a);
+        return strings(env, r, out);
+    }
+    static binder::Status strings(JNIEnv* env, jobjectArray r, std::vector<std::string>* out) {
+        binder::Status s = pendingException(env);
+        out->clear();
+        if (r == nullptr) return s;
+        for (jsize i = 0; i < env->GetArrayLength(r); i++) {
+            jstring e = static_cast<jstring>(env->GetObjectArrayElement(r, i));
+            const char* c = env->GetStringUTFChars(e, nullptr);
+            out->emplace_back(c);
+            env->ReleaseStringUTFChars(e, c);
+            env->DeleteLocalRef(e);
+        }
+        env->DeleteLocalRef(r);
+        return s;
+    }
+    const jobject mSm;
+    jmethodID mGetService, mCheckService, mAddService, mListServices, mIsDeclared, mGetDeclaredInstances, mUpdatableViaApex,
+            mGetUpdatableNames;
+};
+
+// The broker's own native code (android.os.ServiceManager.waitForService, libbinder_ndk, libgui) reaches its service
+// manager (Broker.Sm, a Java object) as defaultServiceManager(), as native code on a device reaches servicemanager.
 bool gServiceManagerInProcess = false;
 void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
     gServiceManagerInProcess = true;
+    setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(sp<InProcessServiceManager>::make(env, sm)));
+}
+#else
+// The host broker: its service manager through its Java Binder (callbacks of native code through Parcels)
+bool gServiceManagerInProcess = false;
+void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
     setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(ibinderForJavaObject(env, sm))));
+}
+#endif
+
+// The Java service manager has added a service: the native callbacks registered for its name
+void rpcServiceAdded(JNIEnv* env, jclass, jstring name, jobject service) {
+#ifdef AHL_DEVICE
+    const char* c = env->GetStringUTFChars(name, nullptr);
+    const std::string n(c);
+    env->ReleaseStringUTFChars(name, c);
+    std::vector<sp<os::IServiceCallback>> cbs;
+    {
+        std::lock_guard<std::mutex> l(gNotifyMutex);
+        auto i = gNotify.find(n);
+        if (i != gNotify.end()) cbs = i->second;
+    }
+    if (cbs.empty()) return;
+    const sp<IBinder> b = ibinderForJavaObject(env, service);
+    for (const auto& cb : cbs) (void)cb->onRegistration(n, b);
+#endif
 }
 
 // android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it (a
@@ -269,6 +474,7 @@ const JNINativeMethod gRpc[] = {
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
         {"endSessions", "(Ljava/lang/String;I)V", (void*)rpcEndSessions},
         {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
+        {"serviceAdded", "(Ljava/lang/String;Landroid/os/IBinder;)V", (void*)rpcServiceAdded},
         {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},
 };
@@ -279,6 +485,7 @@ const JNINativeMethod gServiceManager[] = {
 
 JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
+    gVm = vm;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
 #ifndef AHL_DEVICE   // the device build's app_process has started AndroidRuntime already (libahl_d_rt_device)
     gAhl = static_cast<jclass>(env->NewGlobalRef(env->FindClass("ahl/D")));

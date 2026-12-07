@@ -1,0 +1,73 @@
+# The device-ART broker's system services (AHL draft 7.1 §4, model L): AOSP's services unchanged, started one by one with
+# AOSP's SystemServiceManager in SystemServer's order (ahl.SystemServices.boot). One step per line: NAME, then where
+# SystemServer (frameworks/base/services/java/com/android/server/SystemServer.java, android16-qpr2) does the same.
+# AOSP has no catching up of boot phases for a service started later (SystemServiceManager.startService calls onStart only,
+# probe P6e f38): a service the fixed set needs belongs in this list, before the step "ready".
+step ctx                run() :968-1031 (system context, SystemServiceManager, Perfetto :846, start count :851, fonts :990)
+step zygote             ZygoteProcess' socket /dev/socket/zygote: the app's process through AHL's app zygote (ahl.SystemZygote)
+step lmkd               ProcessList's lmkd socket: AHL's counterpart, kills nothing (draft 7.1 §4 lmkd)
+step art                startBootstrapServices :1187 ArtModuleServiceInitializer
+step compat             :1211-1215 PlatformCompat, PlatformCompatNative, AppCompatCallbacks
+step installer          :1229 Installer
+step deviceidentifiers  startBootstrapServices DeviceIdentifiersPolicyService
+step urigrants          :1246 UriGrantsManagerService
+step access             :1266-1270 PermissionMigrationHelper, AppOpMigrationHelper, AccessCheckingService
+step atms               :1276 ActivityTaskManagerService
+step ams                :1278-1281 ActivityManagerService
+step power              :1301, :1305, :1311 PowerManagerService, ThermalManagerService, initPowerManagement
+step lights             :1331 LightsService
+step display            :1340 DisplayManagerService
+step phase_display      :1345 PHASE_WAIT_FOR_DEFAULT_DISPLAY
+step pms                :1357-1382 DomainVerificationService, PackageManagerService, DexUseManagerLocal
+step users              :1397 UserManagerService
+step setsys             :1403, :1408 AttributeCache, setSystemProcess
+step sensorprivacy      :1437 SensorPrivacyService
+step sensor             startBootstrapServices SensorService
+step sysconfig          startOtherServices SystemConfigService
+step battery            startCoreServices :1467 BatteryService (health HAL)
+step usage              startCoreServices :1472-1474 UsageStatsService
+step telephonyregistry  :1625-1627 TelephonyRegistry
+step accounts           :1636-1638 AccountManagerService
+step content            startOtherServices ContentService
+step providers          startOtherServices installSystemProviders (SettingsProvider)
+step dropbox            startCoreServices DropBoxManagerService (after providers: its settings)
+step role               :1671-1678 RoleServicePlatformHelper, RoleService, SupervisionService
+step alarm              :1704 AlarmManagerService
+step input              :1709 InputManagerService
+step devicestate        :1713 DeviceStateManagerService
+step wms                :1724-1764 WindowManagerService, input start, windowManagerAndInputReady
+step inputmethod        startOtherServices InputMethodManagerService
+step displayready       startOtherServices MakeDisplayReady
+step storage            :1912 StorageManagerService
+step storagestats       :1922 StorageStatsService
+step uimode             :1933 UiModeManagerService
+step hibernation        :1963 AppHibernationService
+step artmanager         :1967 DexOptHelper.initializeArtManagerLocal
+step locksettings       :1999 LockSettingsService
+step devicepolicy       startOtherServices DevicePolicyManagerService
+step deviceidle         :2032 DeviceIdleController
+step netmanagement      :2155-2158 NetworkManagementService
+step netpolicy          :2192-2196, :2269 NetworkPolicyManagerService
+step notification       :2342 NotificationManagerService
+step jobscheduler       :2548 JobSchedulerService
+step mediasession       startOtherServices MediaSessionService
+step colordisplay       startOtherServices ColorDisplayService
+step grammatical        startOtherServices GrammaticalInflectionService
+step stats              :2950 StatsCompanion (service-statsd.jar)
+step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.jar)
+step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, systemReady of the services
+step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
+#
+# Stand-ins (named gaps, draft 7.1 §4): binders that answer every call without an exception and with zero values, logged once
+# per method; NAME DESCRIPTOR, then why. Those with a class of their own answer some calls (ahl.StandIns).
+standin installd android.os.IInstalld                              no installd: app data without chown (draft 7.1 §4); StandIns.Installd
+standin vold android.os.IVold                                      no vold until CTS asks for it (draft 7.1 §4); StandIns.Vold
+standin android.system.suspend.ISystemSuspend/default android.system.suspend.ISystemSuspend   Android never suspends the computer (draft 7.1 §4 energy)
+standin suspend_control android.system.suspend.ISuspendControlService   as above
+standin connectivity android.net.IConnectivityManager                ConnectivityService aborts without BPF (gate C1, package 4 step 2)
+standin netd android.net.INetd                                     netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
+standin netstats android.net.INetworkStatsService                  NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
+standin android.service.gatekeeper.IGateKeeperService android.service.gatekeeper.IGateKeeperService   no credential of user 0 (gate Keystore)
+standin audio android.media.IAudioService                          AudioService with the app buses: package 4 step 2 (M2)
+standin SurfaceFlingerAIDL android.gui.ISurfaceComposer            SurfaceFlinger: package 4 step 2 (F1); one display, no events; StandIns.SurfaceFlinger
+standin SurfaceFlinger android.ui.ISurfaceComposer                 as above

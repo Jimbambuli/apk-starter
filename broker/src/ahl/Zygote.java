@@ -287,6 +287,9 @@ final class Zygote {
         String sdk = z.sdk = AppConfig.sdk(pkg.name);
         if (sdk != null) pb.environment().put("AHL_SDK", sdk); else pb.environment().remove("AHL_SDK");
         pb.environment().put("AHL_TARGET_SDK", String.valueOf(pkg.p.applicationInfo.targetSdkVersion));
+        // the code path AOSP's PackageManagerService installed to (/data/app/~~X/PKG-Y, device-ART path: SystemZygote)
+        String code = System.getProperty("ahl.app.code." + pkg.name);
+        if (code != null) pb.environment().put("AHL_APP_CODE", code); else pb.environment().remove("AHL_APP_CODE");
         pb.environment().remove("AHL_DEVICE_ART");   // the app process stays today's (host ART) on the device-ART path too
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;

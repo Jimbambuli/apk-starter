@@ -4,6 +4,7 @@ import android.os.IBinder;
 import com.android.server.LocalServices;
 import com.android.server.SystemService;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -197,5 +198,226 @@ final class SystemServices {
         }
         /** AMS keeps a projecting app's process from being frozen; no freezer here */
         @Override public void notifyMediaProjectionEvent(int uid, android.os.IBinder projectionToken, int event) { }
+    }
+
+    // ---- The device-ART broker's boot: AOSP's services in SystemServer's order (data/system-services.txt) ----
+
+    static android.content.Context ctx;
+    private static com.android.server.SystemServiceManager ssm;
+    private static com.android.server.utils.TimingsTraceAndSlog trace;
+    private static com.android.server.compat.PlatformCompat compat;
+    private static com.android.server.pm.Installer installer;
+    private static com.android.server.wm.ActivityTaskManagerService atm;
+    static com.android.server.am.ActivityManagerService ams;
+    private static com.android.server.display.DisplayManagerService display;
+    private static com.android.server.pm.PackageManagerService pms;
+    private static com.android.server.input.InputManagerService input;
+    private static com.android.server.wm.WindowManagerService wm;
+    private static com.android.server.net.NetworkManagementService networkManagement;
+    private static com.android.server.net.NetworkPolicyManagerService networkPolicy;
+
+    interface Step { void run() throws Throwable; }
+
+    /** The steps of list (data/system-services.txt) in its order, on this thread (SystemServer's main thread): each as
+     *  SystemServer does it at the line the list names; the stand-ins first. A failing step is logged with its stack and
+     *  the next ones go on (AOSP's SystemServer would end). */
+    static void boot(String list) throws Throwable {
+        List<String> want = new java.util.ArrayList<>();
+        for (String line : java.nio.file.Files.readAllLines(java.nio.file.Paths.get(list))) {
+            String[] w = line.trim().split("\\s+");
+            if (w[0].equals("step")) want.add(w[1]);
+            else if (w[0].equals("standin")) Broker.SERVICES.put(w[1], StandIns.of(w[1], w[2]));
+        }
+        Map<String, Step> steps = steps();
+        long t0 = System.nanoTime();
+        for (String n : want) {
+            Step s = steps.get(n);
+            if (s == null) throw new IllegalArgumentException(list + ": no step " + n);
+            long s0 = System.nanoTime();
+            try {
+                s.run();
+                D.log("system services: step " + n + " ok " + (System.nanoTime() - s0) / 1000000 + " ms");
+            } catch (Throwable e) {
+                D.log("system services: step " + n + " FAILED " + (System.nanoTime() - s0) / 1000000 + " ms: " + android.util.Log.getStackTraceString(e));
+            }
+        }
+        D.log("system services: " + want.size() + " steps after " + (System.nanoTime() - t0) / 1000000 + " ms");
+    }
+
+    private static Map<String, Step> steps() {
+        Map<String, Step> steps = new HashMap<>();
+        steps.put("ctx", SystemServices::context);
+        steps.put("zygote", SystemZygote::serveZygote);
+        steps.put("lmkd", SystemZygote::serveLmkd);
+        steps.put("art", () -> {
+            Class<?> m = Class.forName("android.os.ArtModuleServiceManager");
+            call("com.android.server.art.ArtModuleServiceInitializer", "setArtModuleServiceManager", new Class<?>[] {m}, m.getConstructor().newInstance());
+        });
+        steps.put("compat", () -> {
+            compat = new com.android.server.compat.PlatformCompat(ctx);
+            android.os.ServiceManager.addService(android.content.Context.PLATFORM_COMPAT_SERVICE, compat);
+            android.os.ServiceManager.addService(android.content.Context.PLATFORM_COMPAT_NATIVE_SERVICE, new com.android.server.compat.PlatformCompatNative(compat));
+            call("android.app.AppCompatCallbacks", "install", new Class<?>[] {long[].class, long[].class, boolean.class}, new long[0], new long[0], false);
+        });
+        steps.put("installer", () -> installer = ssm.startService(com.android.server.pm.Installer.class));
+        steps.put("deviceidentifiers", () -> ssm.startService(com.android.server.os.DeviceIdentifiersPolicyService.class));
+        steps.put("urigrants", () -> ssm.startService(com.android.server.uri.UriGrantsManagerService.Lifecycle.class));
+        steps.put("access", () -> {
+            LocalServices.addService(com.android.server.pm.permission.PermissionMigrationHelper.class, new com.android.server.pm.permission.PermissionMigrationHelperImpl());
+            LocalServices.addService(com.android.server.appop.AppOpMigrationHelper.class, new com.android.server.appop.AppOpMigrationHelperImpl());
+            ssm.startService(com.android.server.permission.access.AccessCheckingService.class);
+        });
+        steps.put("atms", () -> atm = ssm.startService(com.android.server.wm.ActivityTaskManagerService.Lifecycle.class).getService());
+        steps.put("ams", () -> {
+            ams = com.android.server.am.ActivityManagerService.Lifecycle.startService(ssm, atm);
+            ams.setSystemServiceManager(ssm);
+            ams.setInstaller(installer);
+        });
+        steps.put("power", () -> {
+            ssm.startService(com.android.server.power.PowerManagerService.class);
+            ssm.startService(com.android.server.power.thermal.ThermalManagerService.class);
+            ams.initPowerManagement();
+        });
+        steps.put("lights", () -> ssm.startService(com.android.server.lights.LightsService.class));
+        steps.put("display", () -> display = ssm.startService(com.android.server.display.DisplayManagerService.class));
+        steps.put("phase_display", () -> ssm.startBootPhase(trace, SystemService.PHASE_WAIT_FOR_DEFAULT_DISPLAY));
+        steps.put("pms", () -> {
+            com.android.server.pm.verify.domain.DomainVerificationService dv = new com.android.server.pm.verify.domain.DomainVerificationService(
+                    ctx, com.android.server.SystemConfig.getInstance(), compat);
+            ssm.startService(dv);
+            pms = com.android.server.pm.PackageManagerService.main(ctx, installer, dv, false);
+            Class<?> du = Class.forName("com.android.server.art.DexUseManagerLocal");   // service-art.jar: not on the compile path
+            call(com.android.server.LocalManagerRegistry.class.getName(), "addManager", new Class<?>[] {Class.class, Object.class},
+                    du, call(du.getName(), "createInstance", new Class<?>[] {android.content.Context.class}, ctx));
+        });
+        steps.put("users", () -> ssm.startService(com.android.server.pm.UserManagerService.LifeCycle.class));
+        steps.put("setsys", () -> {
+            call("com.android.internal.policy.AttributeCache", "init", new Class<?>[] {android.content.Context.class}, ctx);
+            ams.setSystemProcess();
+        });
+        steps.put("sensorprivacy", () -> ssm.startService(new com.android.server.sensorprivacy.SensorPrivacyService(ctx)));
+        steps.put("sensor", () -> ssm.startService("com.android.server.sensors.SensorService"));
+        steps.put("sysconfig", () -> ssm.startService("com.android.server.SystemConfigService"));
+        steps.put("battery", () -> ssm.startService(com.android.server.BatteryService.class));
+        steps.put("usage", () -> {
+            ssm.startService(com.android.server.usage.UsageStatsService.class);
+            ams.setUsageStatsManager(LocalServices.getService(android.app.usage.UsageStatsManagerInternal.class));
+        });
+        steps.put("telephonyregistry", () -> android.os.ServiceManager.addService("telephony.registry",
+                new com.android.server.TelephonyRegistry(ctx, new com.android.server.TelephonyRegistry.ConfigurationProvider())));
+        steps.put("accounts", () -> ssm.startService("com.android.server.accounts.AccountManagerService$Lifecycle"));
+        steps.put("content", () -> ssm.startService("com.android.server.content.ContentService$Lifecycle"));
+        steps.put("providers", () -> ams.getContentProviderHelper().installSystemProviders());
+        steps.put("dropbox", () -> ssm.startService(com.android.server.DropBoxManagerService.class));
+        steps.put("role", () -> {
+            com.android.server.LocalManagerRegistry.addManager(com.android.server.role.RoleServicePlatformHelper.class,
+                    new com.android.server.policy.role.RoleServicePlatformHelperImpl(ctx));
+            ssm.startService("com.android.role.RoleService");
+            ssm.startService("com.android.server.supervision.SupervisionService$Lifecycle");
+        });
+        steps.put("alarm", () -> ssm.startService("com.android.server.alarm.AlarmManagerService"));
+        steps.put("input", () -> input = ssm.startService(com.android.server.input.InputManagerService.Lifecycle.class).getService());
+        steps.put("devicestate", () -> ssm.startService(com.android.server.devicestate.DeviceStateManagerService.class));
+        steps.put("wms", () -> {
+            ssm.startBootPhase(trace, SystemService.PHASE_WAIT_FOR_SENSOR_SERVICE);
+            wm = com.android.server.wm.WindowManagerService.main(ctx, input, true, new com.android.server.policy.PhoneWindowManager(), atm);
+            android.os.ServiceManager.addService(android.content.Context.WINDOW_SERVICE, wm);
+            ams.setWindowManager(wm);
+            wm.onInitReady();
+            input.setWindowManagerCallbacks(wm.getInputManagerCallback());
+            input.start();
+            display.windowManagerAndInputReady();
+        });
+        steps.put("inputmethod", () -> ssm.startService("com.android.server.inputmethod.InputMethodManagerService$Lifecycle"));
+        steps.put("displayready", () -> wm.displayReady());
+        steps.put("storage", () -> ssm.startService("com.android.server.StorageManagerService$Lifecycle"));
+        steps.put("storagestats", () -> ssm.startService("com.android.server.usage.StorageStatsService$Lifecycle"));
+        steps.put("uimode", () -> ssm.startService("com.android.server.UiModeManagerService"));
+        steps.put("hibernation", () -> ssm.startService(com.android.server.apphibernation.AppHibernationService.class));
+        steps.put("artmanager", () -> call("com.android.server.pm.DexOptHelper", "initializeArtManagerLocal",
+                new Class<?>[] {android.content.Context.class, com.android.server.pm.PackageManagerService.class}, ctx, pms));
+        steps.put("locksettings", () -> ssm.startService("com.android.server.locksettings.LockSettingsService$Lifecycle"));
+        steps.put("devicepolicy", () -> ssm.startService("com.android.server.devicepolicy.DevicePolicyManagerService$Lifecycle"));
+        steps.put("deviceidle", () -> ssm.startService("com.android.server.DeviceIdleController"));
+        steps.put("netmanagement", () -> {
+            networkManagement = com.android.server.net.NetworkManagementService.create(ctx);
+            android.os.ServiceManager.addService(android.content.Context.NETWORKMANAGEMENT_SERVICE, networkManagement);
+        });
+        steps.put("netpolicy", () -> {
+            // NetworkStatsServiceInitializer.onStart initializes TrafficStats for system_server (its service: a stand-in here)
+            call("android.net.TrafficStats", "init", new Class<?>[] {android.content.Context.class}, ctx);
+            networkPolicy = new com.android.server.net.NetworkPolicyManagerService(ctx, ams, networkManagement);
+            android.os.ServiceManager.addService(android.content.Context.NETWORK_POLICY_SERVICE, networkPolicy);
+            networkPolicy.bindConnectivityManager();
+        });
+        steps.put("notification", () -> ssm.startService(com.android.server.notification.NotificationManagerService.class));
+        steps.put("jobscheduler", () -> ssm.startService("com.android.server.job.JobSchedulerService"));
+        steps.put("mediasession", () -> ssm.startService(com.android.server.media.MediaSessionService.class));
+        steps.put("colordisplay", () -> ssm.startService(com.android.server.display.color.ColorDisplayService.class));
+        steps.put("grammatical", () -> ssm.startService("com.android.server.grammaticalinflection.GrammaticalInflectionService"));
+        steps.put("stats", () -> ssm.startServiceFromJar("com.android.server.stats.StatsCompanion$Lifecycle",
+                "/apex/com.android.os.statsd/javalib/service-statsd.jar"));
+        steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
+        steps.put("ready", () -> {
+            com.android.internal.widget.ILockSettings ls = com.android.internal.widget.ILockSettings.Stub.asInterface(android.os.ServiceManager.getService("lock_settings"));
+            if (ls != null) ls.systemReady();
+            ssm.startBootPhase(trace, SystemService.PHASE_LOCK_SETTINGS_READY);
+            ssm.startBootPhase(trace, SystemService.PHASE_SYSTEM_SERVICES_READY);
+            wm.systemReady();
+            ssm.startService(com.android.server.policy.PermissionPolicyService.class);
+            pms.systemReady();
+            display.systemReady(false);
+            ssm.startBootPhase(trace, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY);
+            ams.systemReady(() -> {
+                ssm.startBootPhase(trace, SystemService.PHASE_ACTIVITY_MANAGER_READY);
+                try {
+                    java.util.concurrent.CountDownLatch np = networkPolicy.networkScoreAndNetworkManagementServiceReady();
+                    networkManagement.systemReady();
+                    networkPolicy.systemReady(np);
+                } catch (Throwable e) { D.log("system services: network services ready: " + android.util.Log.getStackTraceString(e)); }
+                ssm.startBootPhase(trace, SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
+            }, trace);
+            // the synthetic password of unsecured users (first boot: user 0), before the user can be unlocked
+            Class<?> lsc = Class.forName("com.android.server.locksettings.LockSettingsInternal");
+            Object lsi = LocalServices.getService(lsc);
+            if (lsi != null) lsc.getMethod("onThirdPartyAppsStarted").invoke(lsi);
+        });
+        // There is no home activity whose first idle ends the boot (ActivityTaskSupervisor.checkFinishBootingLocked ->
+        // AMS.postFinishBooting): AMS' entry of that path, once its boot animation counts as done. finishBooting gives phase
+        // 1000 and unlocks user 0 (no credential, vold reports its storage unlocked: StandIns.Vold)
+        steps.put("boot", () -> {
+            ams.bootAnimationComplete();
+            java.lang.reflect.Method m = com.android.server.am.ActivityManagerService.class.getDeclaredMethod("ensureBootCompleted");
+            m.setAccessible(true);
+            m.invoke(ams);
+        });
+        return steps;
+    }
+
+    /** SystemServer.run's setup (SystemServer.java:968-1031) as far as the services need it */
+    private static void context() throws Throwable {
+        android.app.ActivityThread at = android.app.ActivityThread.systemMain();
+        ctx = at.getSystemContext();
+        ctx.setTheme(com.android.internal.R.style.Theme_DeviceDefault_System);
+        android.app.ActivityThread.initializeMainlineModules();
+        ssm = new com.android.server.SystemServiceManager(ctx);
+        LocalServices.addService(com.android.server.SystemServiceManager.class, ssm);
+        call("com.android.server.SystemServerInitThreadPool", "start", new Class<?>[0]);
+        Class<?> shm = Class.forName("com.android.internal.os.ApplicationSharedMemory");
+        call(shm.getName(), "setInstance", new Class<?>[] {shm}, call(shm.getName(), "create", new Class<?>[0]));
+        trace = new com.android.server.utils.TimingsTraceAndSlog("SystemServerTiming");
+        call("android.graphics.Typeface", "loadPreinstalledSystemFontMap", new Class<?>[0]);   // :990, the system fonts
+        // :846, the Perfetto producer (else a later DataSource.register aborts: "Tracing not initialized")
+        Class<?> ia = Class.forName("android.tracing.perfetto.InitArguments");
+        call("android.tracing.perfetto.Producer", "init", new Class<?>[] {ia},
+                ia.getConstructor(int.class, int.class).newInstance(ia.getField("PERFETTO_BACKEND_SYSTEM").getInt(null), 4 * 1024));
+        android.os.SystemProperties.set("sys.system_server.start_count", "1");   // :851
+    }
+
+    /** a static method the broker's compile SDK does not have or hides */
+    static Object call(String cls, String name, Class<?>[] types, Object... args) throws Throwable {
+        java.lang.reflect.Method m = Class.forName(cls).getDeclaredMethod(name, types);
+        m.setAccessible(true);
+        try { return m.invoke(null, args); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
     }
 }

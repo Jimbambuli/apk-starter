@@ -156,9 +156,17 @@ final class Broker {
         public void addService(String n, IBinder b, boolean iso, int prio) {
             java.util.Map<String, IBinder> published = SystemServices.PUBLISHED.get();   // a system service the broker starts (in-process)
             if (published != null) { published.put(n, b); return; }
-            if (Hals.add(n, b)) return;   // a HAL process' declared instance
+            if (Hals.add(n, b)) { Rpc.serviceAdded(n, b); return; }   // a HAL process' declared instance
+            // on the device-ART path the system services of this process (SystemServices.boot) and the system's native
+            // processes (uid 1000) add theirs, as on a device (servicemanager: the SELinux context of system_server)
+            if (System.getenv("AHL_DEVICE_ART") != null && (Binder.getCallingPid() == Process.myPid() || Binder.getCallingUid() == Process.SYSTEM_UID)) {
+                SERVICES.put(n, b); Rpc.serviceAdded(n, b); return;
+            }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps
         }
+        /** a lazy service (LazyServiceRegistrar: ART's artd) registers its client callback; the broker never reports "no
+         *  clients", so the service stays as long as the broker */
+        public void registerClientCallback(String n, IBinder b, android.os.IClientCallback c) { mayFind(n); Objects.requireNonNull(c, "Null callback"); }
         public String[] listServices(int prio) { Set<String> s = new TreeSet<>(SERVICES.keySet()); s.addAll(LAZY.keySet()); s.removeIf(n -> !canFind(n)); return s.toArray(new String[0]); }
         // as servicemanager (ServiceManager.cpp): what the caller may not find is refused (there: SELinux), a null callback too
         private static void mayFind(String n) { if (!canFind(n)) throw new SecurityException("SELinux"); }
@@ -617,8 +625,33 @@ final class Broker {
         f = Class.forName("android.app.LoadedApk").getDeclaredField("mApplication"); f.setAccessible(true); f.set(apk, a);
     }
 
+    /** The device-ART broker (AHL draft 7.1 §4, model L): AOSP's system services unchanged, started in SystemServer's order
+     *  (data/system-services.txt, SystemServices.boot) with this process' service manager; then the shell's socket. The
+     *  services themselves are found by the lookups of this process too (no local stand-ins: AMS hands the binders it looks
+     *  up to every app, getCommonServicesLocked). */
+    static void runSystemServices(String sockDir, long t0) throws Throwable {
+        sm = new Sm(); Broker.sockDir = sockDir;
+        SERVICES.put("apexservice", new ApexService("/apex/apex-info-list.xml"));
+        D.setServiceManager(sm);
+        Rpc.setServiceManager(sm);   // and for its native code (InProcessServiceManager: no Parcel within the process)
+        SystemServices.boot(System.getenv("AHL_B") + "/system-services.txt");
+        serveAt(sockDir + "/shell.sock", Process.SHELL_UID, 0);
+        Files.deleteIfExists(Paths.get(SHELL));
+        Files.createLink(Paths.get(SHELL), Paths.get(sockDir + "/shell.sock"));
+        D.log("broker: serving " + sockDir + " broker pid " + Process.myPid() + " uid " + Process.myUid() + " rss_kb=" + D.rssKb()
+                + " ready " + D.ms(t0) + " ms");
+        // SystemServer's main looper. A named deviation: an exception there is logged and the looper goes on (system_server
+        // would end). AlarmManagerService's fallback without the kernel's alarm timers (timerfd *_ALARM needs CAP_WAKE_ALARM,
+        // which a desktop sandbox does not have) throws there (AlarmManagerService.java:4682, probe P6e f30)
+        for (;;) try {
+            android.os.Looper.loop();
+            throw new IllegalStateException("main looper ended");
+        } catch (RuntimeException e) { D.log("broker: main looper: " + android.util.Log.getStackTraceString(e)); }
+    }
+
     /** usage: broker REGISTRY SOCKDIR  (REGISTRY seen as /data/app; SOCKDIR gets UID.sock per app and shell.sock) */
     static void run(String reg, String sockDir, long t0) throws Throwable {
+        if (System.getenv("AHL_DEVICE_ART") != null) { runSystemServices(sockDir, t0); return; }
         // no nonces are published to the apps (app_jni.c: an empty store), so system services have nothing to invalidate
         android.app.PropertyInvalidatedCache.disableForTestMode();
         // ActivityThread.initializeMainlineModules (SystemServer.run), its telephony part: TelephonyManager of system services finds "phone"

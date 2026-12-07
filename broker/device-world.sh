@@ -25,9 +25,19 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 # no HIDL, ashmem over memfd, logd without kernel log and audit readers (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106)
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
-    hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false; } > $V/props0.txt
+    hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
+    media.c2.hal.selection=aidl pm.dexopt.install=skip \
+    ro.product.cpu.abilist=x86_64 ro.product.cpu.abilist32= ro.system.product.cpu.abilist=x86_64 ro.system.product.cpu.abilist32= \
+    ro.vendor.product.cpu.abilist=x86_64 ro.vendor.product.cpu.abilist32=; } > $V/props0.txt
 { cat $V/props0.txt; for k in cpu.abilist cpu.abilist32 cpu.abilist64 brand device manufacturer model name; do
   for part in product odm vendor system_ext system; do v=$(sed -n "s/^ro.$part.product.$k=//p" $V/props0.txt | tail -1); [ -n "$v" ] && { echo "ro.product.$k=$v"; break; }; done; done; } > $V/props1.txt
+# init's fingerprints (property_service.cpp: ro.build.fingerprint and ro.<partition>.build.fingerprint, where the build.prop
+# has none, from brand/name/device:release/id/incremental:type/tags of that partition)
+g() { sed -n "s/^$1=//p" $V/props1.txt | tail -1; }
+for part in "" system vendor product system_ext odm; do p=${part:+$part.}
+  [ -n "$(g ro.${p}build.fingerprint)" ] || [ -z "$(g ro.${p}build.id)" ] && continue
+  echo "ro.${p}build.fingerprint=$(g ro.product.${p}brand)/$(g ro.product.${p}name)/$(g ro.product.${p}device):$(g ro.${p}build.version.release_or_codename)/$(g ro.${p}build.id)/$(g ro.${p}build.version.incremental):$(g ro.${p}build.type)/$(g ro.${p}build.tags)"
+done >> $V/props1.txt
 awk -F= '/^[^#].*=/{k=$1; if(!(k in v)) o[++n]=k; v[k]=$0} END{for(i=1;i<=n;i++) print v[o[i]]}' $V/props1.txt > $V/props.txt
 cd /
 env -i PATH=/system/bin /system/bin/ahl_property_area serve < $V/props.txt 2>> $AHL_LOG/device.log &
@@ -38,6 +48,11 @@ ENV=(); while read -r k n v; do [ "$k" = export ] && ENV+=("$n=$v"); done < $DV/
 E0=(env -i PATH=/system/bin HOME=$V/home "${ENV[@]}")
 env -i PATH=/system/bin /system/bin/logd 2>> $AHL_LOG/device.log &
 "${E0[@]}" /apex/com.android.sdkext/bin/derive_classpath $V/classpath.env 2>> $AHL_LOG/device.log
+# aconfigd.rc: the flag storage the services read (/metadata/aconfig; platform-init for the system's flags, init for the
+# mainline modules')
+mkdir -p $V/metadata/aconfig/flags $V/metadata/aconfig/maps $V/metadata/aconfig/boot; ln -s $V/metadata /metadata
+"${E0[@]}" /system/bin/aconfigd-system platform-init 2>> $AHL_LOG/device.log || log "aconfigd-system platform-init: rc $?"
+"${E0[@]}" /apex/com.android.configinfrastructure/bin/aconfigd-mainline init 2>> $AHL_LOG/device.log || log "aconfigd-mainline init: rc $?"
 CP=(); while read -r k n v; do [ "$k" = export ] && CP+=("$n=$v"); done < $V/classpath.env
 SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # every process finds its own service manager socket at the same path: fd 5 (AHL draft 7.1 §5, §18); libbinder 0007 goes on
