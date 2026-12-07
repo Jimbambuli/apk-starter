@@ -37,6 +37,7 @@ final class Zygote {
     static native void nWrite(int fd);
     static native int nFork(int wait, int waitW, int isoUid, int sockFd, String codePkg, boolean debug, int[] closeFds);
     static native void nSeal();
+    static native boolean nLandlock();
     static native void nNotDumpable();
     static native void nChild(int logFd, String wayland);
 
@@ -80,7 +81,8 @@ final class Zygote {
             }
             boolean isolated = w[2].equals("isolated");
             preFork.invoke(null);
-            String bad = nCheckFds(new int[] {c, got[0], got[1], 5});   // 5: the app's broker socket (O_PATH)
+            // an isolated process is confined by Landlock (its own uid does not separate it from its app): none without it
+            String bad = isolated && !nLandlock() ? NO_LANDLOCK : nCheckFds(new int[] {c, got[0], got[1], 5});   // 5: the app's broker socket (O_PATH)
             int child = bad != null ? -1 : fork(c, w[1], isolated ? Integer.parseInt(w[3]) : 0, got[1], w[4], debug);
             if (child == 0) {
                 long tc = System.nanoTime();
@@ -102,10 +104,12 @@ final class Zygote {
             nClose(got[0]); nClose(got[1]);
             if (child < 0) {
                 D.log("zygote: fork of seq " + w[1] + " refused" + (bad != null ? ": " + bad : ""));
-                nSend(c, "exit 0 -1", -1, -1);
+                nSend(c, bad == NO_LANDLOCK ? "exit 0 -2" : "exit 0 -1", -1, -1);
             } else children.add(child);
         }
     }
+
+    static final String NO_LANDLOCK = "this kernel has no Landlock, isolated processes are not started (named deviation: a WebView has no renderer)";
 
     /** Fork, tell the broker the pid, and let the child go when the broker knows it. */
     static int fork(int c, String seq, int isoUid, int sockFd, String codePkg, boolean debug) {
@@ -332,7 +336,7 @@ final class Zygote {
         for (String m; (m = nRecv(z.fd, got)) != null; ) {
             String[] w = m.split(" ");
             if (w[0].equals("pid")) z.forked.offer(Integer.parseInt(w[2]));
-            else if (w[1].equals("0")) z.forked.offer(-1);   // refused
+            else if (w[1].equals("0")) z.forked.offer(w[2].equals("-2") ? -2 : -1);   // refused (-2: an isolated process, no Landlock)
             else ended(z, Integer.parseInt(w[1]), Integer.parseInt(w[2]));
         }
         synchronized (BY_UID) { BY_UID.remove(z.uid, z); }   // no new processes
@@ -414,6 +418,7 @@ final class Zygote {
                 try {
                     while ((pid = z.forked.poll(20, java.util.concurrent.TimeUnit.SECONDS)) != null && pid > 0 && !claim(z, s, pid, wl)) nSend(z.fd, "no", -1, -1);
                 } catch (InterruptedException e) { }
+                if (pid != null && pid == -2) throw new java.io.IOException("the zygote of " + s.pkg.name + " refused it: " + NO_LANDLOCK);
                 if (pid == null || pid < 0) throw new java.io.IOException("no fork by the zygote of " + s.pkg.name);
                 D.log("broker: process " + s.proc + " seq " + s.seq + " forked as pid " + pid + " uid " + s.uid + " " + D.ms(s.t0) + " ms after its start");
                 nSend(z.fd, "go", -1, -1);

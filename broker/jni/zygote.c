@@ -296,8 +296,11 @@ JNIEXPORT jint JNICALL Java_ahl_Zygote_nFork(JNIEnv* env, jclass c, jint wait, j
 // an isolated process once it is connected to the broker, before any foreign code: without seccomp it does not run
 JNIEXPORT void JNICALL Java_ahl_Zygote_nSeal(JNIEnv* env, jclass c) {
     if (seal_seccomp() != 0) die("seccomp");
-    if (seal_landlock_abi() < 1) fprintf(stderr, "zygote: isolated process without Landlock (not in this kernel): it can read what its app can\n");
+    if (seal_landlock_abi() < 1) { fprintf(stderr, "zygote child: isolated process without Landlock (not in this kernel): ends\n"); _exit(127); }
 }
+
+// whether this kernel has Landlock, which confines isolated processes (the zygote starts none without it)
+JNIEXPORT jboolean JNICALL Java_ahl_Zygote_nLandlock(JNIEnv* env, jclass c) { return seal_landlock_abi() >= 1; }
 
 // ---- the broker's timers and end (ahl.Clock, ahl.Life) ----
 
