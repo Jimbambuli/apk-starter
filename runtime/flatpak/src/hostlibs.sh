@@ -18,3 +18,4 @@ cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags li
 cc -O2 -shared -fPIC -Wall -Wno-unused-parameter $J $CI $(pkg-config --cflags libpipewire-0.3 $AV) -D_GNU_SOURCE -o $D/libahl_camera.so \
   $S/jni/camera_jni.c $S/jni/screencast.c $(pkg-config --libs libpipewire-0.3 $AV) -lpthread
 cc -O2 -shared -fPIC -Wall $J $(pkg-config --cflags gio-unix-2.0) -o $D/libahl_dbus.so $S/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
+cc -O2 -shared -fPIC -Wall $(pkg-config --cflags gio-unix-2.0) -o $D/libahl_dbusbridge.so $S/jni/dbus_bridge.c $(pkg-config --libs gio-unix-2.0)   # the desktop bridge's D-Bus part (ahl.DesktopBridge)
