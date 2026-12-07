@@ -66,13 +66,24 @@ final class Hals {
     /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
     static synchronized void start(String name) {
         if (!declared(name)) return;
-        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"));
+        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"), null);
         for (Rc s : services) if (s.process == null || !s.process.isAlive()) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
             catch (InterruptedException | java.util.concurrent.ExecutionException e) {
                 D.log("hals: cannot start " + s.name + ": " + (e.getCause() != null ? e.getCause() : e));
             }
         }
+    }
+
+    /** init's start of a native service of /system/etc/init (class core, e.g. surfaceflinger): its process, before the
+     *  system services that wait for it (AHL draft 7.2 §3: native services unchanged as bionic processes) */
+    static synchronized void startNative(String name) throws java.io.IOException {
+        for (Rc s : readRcFiles(new File(DEVICE + "/system/etc/init"), name)) {
+            try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
+            catch (InterruptedException | java.util.concurrent.ExecutionException e) { throw new java.io.IOException("cannot start " + name, e); }
+            return;
+        }
+        throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init");
     }
 
     /** servicemanager's addService from a HAL process: a declared instance, from a HAL process of the caller's uid */
@@ -163,25 +174,26 @@ final class Hals {
         return l.getLength() == 0 ? "" : l.item(0).getTextContent().trim();
     }
 
-    /** init services of class hal: "service NAME PATH ARGS", "class hal", "user USER" (init's service parser, those keywords) */
-    private static List<Rc> readRcFiles(File dir) {
+    /** init services of class hal, or the one named only: "service NAME PATH ARGS", "class hal", "user USER" (init's
+     *  service parser, those keywords) */
+    private static List<Rc> readRcFiles(File dir, String only) {
         List<Rc> r = new ArrayList<>();
         File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
         if (fs == null) return r;
         for (File f : fs) try {
-            String name = null, user = "root"; List<String> argv = null; boolean hal = false;
+            String name = null, user = "root"; List<String> argv = null; boolean take = false;
             for (String line : Files.readAllLines(f.toPath())) {
                 String[] w = line.trim().split("\\s+");
                 if (w[0].equals("service") && w.length >= 3) {
-                    if (name != null && hal) r.add(rc(name, argv, user));
-                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; hal = false;
+                    if (name != null && take) r.add(rc(name, argv, user));
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; take = false;
                 } else if (w[0].equals("on")) {
-                    if (name != null && hal) r.add(rc(name, argv, user));
+                    if (name != null && take) r.add(rc(name, argv, user));
                     name = null;
-                } else if (name != null && w[0].equals("class")) hal = List.of(w).contains("hal");
+                } else if (name != null && w[0].equals("class")) take = only == null ? List.of(w).contains("hal") : name.equals(only);
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
             }
-            if (name != null && hal) r.add(rc(name, argv, user));
+            if (name != null && take) r.add(rc(name, argv, user));
         } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
         r.removeIf(Objects::isNull);
         return r;

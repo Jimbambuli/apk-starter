@@ -106,7 +106,8 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   done
   echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
   # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have
-  mkdir -p $OUT/vendor/bin/hw $OUT/vendor/lib64; cp $X/$HWC3 $OUT/vendor/bin/hw/
+  mkdir -p $OUT/vendor/bin/hw $OUT/vendor/lib64 $OUT/vendor/etc/init $OUT/vendor/etc/vintf/manifest; cp $X/$HWC3 $OUT/vendor/bin/hw/
+  cp $X/device/generic/goldfish/hals/hwc3/hwc3.rc $OUT/vendor/etc/init/; cp $X/device/generic/goldfish/hals/hwc3/hwc3.xml $OUT/vendor/etc/vintf/manifest/   # its init service and instance
   local re=$(ls $X/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-readelf | tail -1) q=($OUT/vendor/bin/hw/${HWC3##*/}) seen=" " c
   while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
     for l in $($re -d $f | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do

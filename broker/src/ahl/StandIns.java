@@ -3,8 +3,8 @@ package ahl;
 /**
  * Stand-ins of the device-ART broker (AHL draft 7.1 §4: named gaps, no silent second boot) for native services and HAL
  * instances below AOSP's system services that AHL does not run yet (data/system-services.txt names each and why). A
- * stand-in answers every call without an exception and with zero values and logs each method once; Installd, Vold,
- * Netstats and SurfaceFlinger answer the calls the services depend on.
+ * stand-in answers every call without an exception and with zero values and logs each method once; Installd, Vold and
+ * Netstats answer the calls the services depend on.
  */
 final class StandIns {
     private static final java.util.Set<String> SEEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -15,7 +15,6 @@ final class StandIns {
             case "installd": return new Installd();
             case "vold": return new Vold();
             case "netstats": return new Netstats(descriptor);
-            case "SurfaceFlingerAIDL": return new SurfaceFlinger();
             default: return new StandIn(name, descriptor);
         }
     }
@@ -34,7 +33,7 @@ final class StandIns {
             if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags);
             if (SEEN.add(name + "/" + code)) D.log("stand-in: " + name + " " + method(getInterfaceDescriptor(), code) + " from uid " + getCallingUid());
             // zero values: 8 zero bytes read as 0, false, null, an empty array or 0L (Java proxies read zeros past the end
-            // anyway; native ones fail there: SurfaceFlinger's clients in the broker, LocalDisplayDevice)
+            // anyway; native ones fail there)
             if (reply != null) { reply.writeNoException(); reply.writeLong(0); }
             return true;
         }
@@ -138,139 +137,6 @@ final class StandIns {
                 if (m.equals("createAppData")) reply.writeTypedObject(res[0], 0); else reply.writeTypedArray(res, 0);
             } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
             return true;
-        }
-    }
-
-    /** SurfaceFlinger's AIDL interface (android.gui.ISurfaceComposer, "SurfaceFlingerAIDL") until AOSP's surfaceflinger runs
-     *  beside the broker (package 4 step 2, gate F1): DisplayManagerService and WindowManagerService start on it. One internal
-     *  display (1920x1080, 320 dpi, 60 Hz), the calls of their start answered with values; display events never arrive (a
-     *  real socket pair, nothing written), layers are binder handles without content. The parcel layouts follow
-     *  frameworks/native/libs/gui/aidl/android/gui (structured parcelables: a non-null mark, the size, the fields in order). */
-    static final class SurfaceFlinger extends StandIn {
-        static final long DISPLAY = 1;
-        static final int W = 1920, H = 1080, DPI = 320;
-        private final android.os.IBinder token = new android.os.Binder("display 0");
-        private static final java.util.List<java.io.FileDescriptor> KEEP = new java.util.ArrayList<>();   // the event sockets' write ends
-        private static final String[] NAMES = {"", "bootFinished", "createDisplayEventConnection", "createConnection", "createVirtualDisplay",
-            "destroyVirtualDisplay", "getPhysicalDisplayIds", "getPhysicalDisplayToken", "getSupportedFrameTimestamps", "setPowerMode",
-            "getDisplayStats", "getDisplayState", "getStaticDisplayInfo", "getDynamicDisplayInfoFromId", "getDynamicDisplayInfoFromToken",
-            "getDisplayNativePrimaries"};
-
-        SurfaceFlinger() { super("SurfaceFlingerAIDL", "android.gui.ISurfaceComposer"); }
-
-        static int begin(android.os.Parcel p) { p.writeInt(1); int s = p.dataPosition(); p.writeInt(0); return s; }
-        static void end(android.os.Parcel p, int s) { int e = p.dataPosition(); p.setDataPosition(s); p.writeInt(e - s); p.setDataPosition(e); }
-        static void range(android.os.Parcel p, float min, float max) { int s = begin(p); p.writeFloat(min); p.writeFloat(max); end(p, s); }
-        static void xyz(android.os.Parcel p, float x, float y, float z) { int s = begin(p); p.writeFloat(x); p.writeFloat(y); p.writeFloat(z); end(p, s); }
-
-        static void displayMode(android.os.Parcel p) {
-            int s = begin(p);
-            p.writeInt(0);                                                     // id
-            int r = begin(p); p.writeInt(W); p.writeInt(H); end(p, r);         // resolution
-            p.writeFloat(DPI); p.writeFloat(DPI);                              // xDpi, yDpi
-            p.writeIntArray(new int[0]);                                       // supportedHdrTypes
-            p.writeFloat(60f); p.writeFloat(60f);                              // peakRefreshRate, vsyncRate
-            p.writeLong(0); p.writeLong(0); p.writeLong(16_666_666L);          // appVsyncOffset, sfVsyncOffset, presentationDeadline
-            p.writeInt(0); p.writeInt(0);                                      // group, outputType
-            end(p, s);
-        }
-
-        @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
-            if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION || reply == null) return super.onTransact(code, data, reply, flags);
-            if (SEEN.add("SurfaceFlingerAIDL+" + code)) D.log("stand-in: SurfaceFlingerAIDL call " + code + " from pid " + getCallingPid());
-            int s;
-            switch (code) {
-                case 2:   // createDisplayEventConnection
-                    reply.writeNoException(); reply.writeStrongBinder(new EventConnection()); return true;
-                case 3:   // createConnection
-                    reply.writeNoException(); reply.writeStrongBinder(new Client()); return true;
-                case 6:   // getPhysicalDisplayIds
-                    reply.writeNoException(); reply.writeLongArray(new long[] {DISPLAY}); return true;
-                case 7:   // getPhysicalDisplayToken
-                    data.enforceInterface("android.gui.ISurfaceComposer");
-                    long id = data.readLong();
-                    if (SEEN.add("SurfaceFlingerAIDL/token")) D.log("stand-in: SurfaceFlingerAIDL getPhysicalDisplayToken " + id);
-                    reply.writeNoException(); reply.writeStrongBinder(id == DISPLAY ? token : null); return true;
-                case 12:  // getStaticDisplayInfo
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeInt(0); reply.writeInt(-1); reply.writeFloat(DPI / 160f); reply.writeBoolean(true);   // Internal, port, density, secure
-                    reply.writeInt(0); reply.writeInt(0); reply.writeInt(0);                                       // no product info, Rotation0, screenPartStatus
-                    end(reply, s); return true;
-                case 13: case 14:   // getDynamicDisplayInfoFromId / FromToken
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeInt(1); displayMode(reply);                            // supportedDisplayModes
-                    reply.writeInt(0); reply.writeFloat(60f);                         // activeDisplayModeId, renderFrameRate
-                    reply.writeIntArray(new int[] {0}); reply.writeInt(0);            // supportedColorModes (NATIVE), activeColorMode
-                    int h = begin(reply); reply.writeIntArray(new int[0]); reply.writeFloat(0); reply.writeFloat(0); reply.writeFloat(0); end(reply, h);
-                    reply.writeBoolean(false); reply.writeBoolean(false);             // autoLowLatencyMode, gameContentType
-                    reply.writeInt(-1); reply.writeBoolean(false);                    // preferredBootDisplayMode, hasArrSupport
-                    int f = begin(reply); reply.writeFloat(60f); reply.writeFloat(60f); end(reply, f);   // frameRateCategoryRate
-                    reply.writeFloatArray(new float[] {60f});                         // supportedRefreshRates
-                    end(reply, s); return true;
-                case 15:  // getDisplayNativePrimaries: sRGB
-                    reply.writeNoException(); s = begin(reply);
-                    xyz(reply, 0.4124f, 0.2126f, 0.0193f); xyz(reply, 0.3576f, 0.7152f, 0.1192f);
-                    xyz(reply, 0.1805f, 0.0722f, 0.9505f); xyz(reply, 0.9505f, 1f, 1.089f);
-                    end(reply, s); return true;
-                case 34:  // getCompositionPreference: sRGB / Display P3, RGBA_8888
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeInt(0x8810000); reply.writeInt(1); reply.writeInt(0x88A0000); reply.writeInt(1);
-                    end(reply, s); return true;
-                case 49:  // getDesiredDisplayModeSpecs
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeInt(0); reply.writeBoolean(false);
-                    int a = begin(reply); range(reply, 60f, 60f); range(reply, 60f, 60f); end(reply, a);
-                    int b = begin(reply); range(reply, 60f, 60f); range(reply, 60f, 60f); end(reply, b);
-                    reply.writeInt(0);                                                // no idle screen config
-                    end(reply, s); return true;
-                case 68:  // addWindowInfosListener
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeLong(1); reply.writeStrongBinder(new StandIn("WindowInfosPublisher", "android.gui.IWindowInfosPublisher"));
-                    end(reply, s); return true;
-                case 70:  // getOverlaySupport: no overlays
-                    reply.writeNoException(); s = begin(reply);
-                    reply.writeInt(0); reply.writeBoolean(false); reply.writeInt(-1);
-                    end(reply, s); return true;
-                default:
-                    if (code < NAMES.length && SEEN.add("SurfaceFlingerAIDL/" + code)) D.log("stand-in: SurfaceFlingerAIDL " + NAMES[code]);
-                    return super.onTransact(code, data, reply, flags);
-            }
-        }
-
-        /** IDisplayEventConnection: a real event channel (BitTube: a SOCK_SEQPACKET pair), no events */
-        static final class EventConnection extends StandIn {
-            EventConnection() { super("DisplayEventConnection", "android.gui.IDisplayEventConnection"); }
-            @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
-                if (code != FIRST_CALL_TRANSACTION || reply == null) return super.onTransact(code, data, reply, flags);   // stealReceiveChannel
-                try {
-                    java.io.FileDescriptor r = new java.io.FileDescriptor(), w = new java.io.FileDescriptor();
-                    android.system.Os.socketpair(android.system.OsConstants.AF_UNIX, android.system.OsConstants.SOCK_SEQPACKET, 0, r, w);
-                    synchronized (KEEP) { KEEP.add(w); KEEP.add(r); }   // r too: the reply may carry the descriptor itself, not a copy
-                    reply.writeNoException(); reply.writeInt(1);
-                    int at = reply.dataPosition();
-                    // gui::BitTube::writeToParcel: the receive fd, then the send fd (readFromandroid.os.Parcel dups both)
-                    reply.writeFileDescriptor(r);
-                    reply.writeFileDescriptor(w);
-                } catch (android.system.ErrnoException e) { throw new IllegalStateException(e); }
-                return true;
-            }
-        }
-
-        /** ISurfaceComposerClient: createSurface/mirrorSurface/mirrorDisplay give a handle (a binder) and a layer id */
-        static final class Client extends StandIn {
-            private static final java.util.concurrent.atomic.AtomicInteger IDS = new java.util.concurrent.atomic.AtomicInteger(1);
-            Client() { super("SurfaceComposerClient", "android.gui.ISurfaceComposerClient"); }
-            @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
-                int m = code - FIRST_CALL_TRANSACTION;
-                if ((m != 0 && m != 3 && m != 4) || reply == null) return super.onTransact(code, data, reply, flags);
-                data.enforceInterface("android.gui.ISurfaceComposerClient");
-                String name = m == 0 ? data.readString() : "mirror";
-                int id = IDS.getAndIncrement();
-                reply.writeNoException(); int s = begin(reply);
-                reply.writeStrongBinder(new android.os.Binder("layer " + id)); reply.writeInt(id); reply.writeString(name + "#" + id); reply.writeInt(0);
-                end(reply, s);
-                return true;
-            }
         }
     }
 }

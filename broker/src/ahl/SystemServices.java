@@ -220,13 +220,15 @@ final class SystemServices {
 
     /** The steps of list (data/system-services.txt) in its order, on this thread (SystemServer's main thread): each as
      *  SystemServer does it at the line the list names; the stand-ins first. A failing step is logged with its stack and
-     *  the next ones go on (AOSP's SystemServer would end). */
+     *  the next ones go on (AOSP's SystemServer would end). The native services start before the steps, as init starts
+     *  them before system_server (their binders arrive while the steps run; a step that needs one waits for it). */
     static void boot(String list) throws Throwable {
         List<String> want = new java.util.ArrayList<>();
         for (String line : java.nio.file.Files.readAllLines(java.nio.file.Paths.get(list))) {
             String[] w = line.trim().split("\\s+");
             if (w[0].equals("step")) want.add(w[1]);
             else if (w[0].equals("standin")) Broker.SERVICES.put(w[1], StandIns.of(w[1], w[2]));
+            else if (w[0].equals("native")) Hals.startNative(w[1]);
         }
         Map<String, Step> steps = steps();
         long t0 = System.nanoTime();
