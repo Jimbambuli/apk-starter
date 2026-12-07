@@ -43,6 +43,12 @@ shared_library('wlwin', 'wlwin.c', 'wlcomp.c', 'vsync.c', proto['linux-dmabuf-v1
 wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/linux-dmabuf-v1.xml', output: 'linux-dmabuf-v1-server-protocol.h', command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
 shared_library('ahl_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/ahl/composer/include'),
   dependencies: [wl, dependency('wayland-server'), dependency('threads')], install: true)
+# the audio HAL's streams on the desktop's PipeWire (aosp/vendor/ahl/hal/audio loads it); not built without PipeWire's headers
+pipewire = dependency('libpipewire-0.3', required: false)
+if pipewire.found()
+  shared_library('ahl_pipewire', 'pipewire.c', include_directories: include_directories('../aosp/vendor/ahl/hal/audio'),
+    gnu_symbol_visibility: 'hidden', dependencies: pipewire, install: true)
+endif
 shared_library('stats_jni', 'stats_stub.c', include_directories: jni, install: true)
 shared_library('mediaparser-jni', 'mediaparser_jni.c', include_directories: jni, install: true)
 # ImageReader.<clinit> loads media_jni; on the host its natives live in libandroid_runtime -> empty library
