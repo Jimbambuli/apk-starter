@@ -635,6 +635,9 @@ final class Broker {
     static void runSystemServices(String sockDir, long t0) throws Throwable {
         sm = new Sm(); Broker.sockDir = sockDir;
         SERVICES.put("apexservice", new ApexService("/apex/apex-info-list.xml"));
+        // an app thread's priority the kernel refuses (its setpriority, jni/ahlprio.c, asks here): libahl_d_prio's ahl_raise
+        // keeps it without effect (draft 7.2 §5); without the service HandlerThread.run throws in the app
+        LAZY.put("ahl.thread_priority", Priority::new);
         D.setServiceManager(sm);
         Rpc.setServiceManager(sm);   // and for its native code (InProcessServiceManager: no Parcel within the process)
         SystemServices.boot(System.getenv("AHL_B") + "/system-services.txt");
