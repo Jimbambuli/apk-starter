@@ -2,8 +2,9 @@
 // InputDispatcher stay AOSP's; this is the EventHubInterface below them (InputManager.cpp loads it by ro.input.event_hub_library,
 // patch frameworks-native-0013). The bridge is the desktop's only Wayland client: it connects to a seqpacket socket
 // (ro.input.event_hub_socket) and sends the seat's input as evdev events of two devices, a touch screen (the pointer: pointer
-// becomes tap and drag, §9) and a keyboard (wl_keyboard key codes are evdev codes). Nothing here needs /dev/input, epoll wake
-// ups or CAP_BLOCK_SUSPEND: AOSP's EventHub is never made.
+// becomes tap and drag, §9) and a keyboard (wl_keyboard key codes are evdev codes). Like AOSP's EventHub it also reports the
+// virtual keyboard (VIRTUAL_KEYBOARD_ID, Virtual.kcm) that KeyCharacterMap.load(VIRTUAL_KEYBOARD) and key injection use.
+// Nothing here needs /dev/input, epoll wake ups or CAP_BLOCK_SUSPEND: AOSP's EventHub is never made.
 #include <EventHub.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
@@ -32,7 +33,7 @@ struct WireEvent {
     int32_t type, code, value;
 };
 
-constexpr int32_t kTouch = 1, kKeyboard = 2;
+constexpr int32_t kTouch = 1, kKeyboard = 2, kVirtual = ReservedInputDeviceId::VIRTUAL_KEYBOARD_ID;
 
 class EventHubSource : public EventHubInterface {
 public:
@@ -52,6 +53,11 @@ public:
         mTouchId.name = "AHL Wayland pointer";
         mTouchId.descriptor = "ahl-wayland-pointer";
         if (mKeyMap.load(mKeyboardId, nullptr) != OK) LOG(ERROR) << "event hub source: no key map (Generic.kl/kcm)";
+        // as EventHub::createVirtualKeyboardLocked
+        mVirtualId.name = "Virtual";
+        mVirtualId.uniqueId = "<virtual>";
+        mVirtualId.descriptor = "ahl-virtual-keyboard";
+        if (mVirtualMap.load(mVirtualId, nullptr) != OK) LOG(ERROR) << "event hub source: no key map (Virtual.kcm)";
         mTouchConfig.addProperty("touch.deviceType", "touchScreen");
         LOG(INFO) << "event hub source: " << path << ", touch screen " << mWidth << "x" << mHeight << " and a keyboard";
     }
@@ -61,10 +67,13 @@ public:
     ftl::Flags<InputDeviceClass> getDeviceClasses(RawDeviceId id) const override {
         if (id == kTouch) return InputDeviceClass::TOUCH;
         if (id == kKeyboard) return ftl::Flags<InputDeviceClass>(InputDeviceClass::KEYBOARD) | InputDeviceClass::ALPHAKEY;
+        if (id == kVirtual)
+            return ftl::Flags<InputDeviceClass>(InputDeviceClass::KEYBOARD) | InputDeviceClass::ALPHAKEY | InputDeviceClass::DPAD |
+                    InputDeviceClass::VIRTUAL;
         return {};
     }
     InputDeviceIdentifier getDeviceIdentifier(RawDeviceId id) const override {
-        return id == kTouch ? mTouchId : id == kKeyboard ? mKeyboardId : InputDeviceIdentifier();
+        return id == kTouch ? mTouchId : id == kKeyboard ? mKeyboardId : id == kVirtual ? mVirtualId : InputDeviceIdentifier();
     }
     int32_t getDeviceControllerNumber(RawDeviceId) const override { return 0; }
     std::optional<PropertyMap> getConfiguration(RawDeviceId id) const override {
@@ -84,10 +93,11 @@ public:
     status_t mapKey(RawDeviceId id, int32_t scanCode, int32_t usageCode, int32_t metaState, int32_t* outKeycode,
                     int32_t* outMetaState, uint32_t* outFlags) const override {
         // as EventHub::mapKey: the key layout, then the character map's key behavior
-        if (id != kKeyboard || !mKeyMap.haveKeyLayout()) return NAME_NOT_FOUND;
-        if (mKeyMap.keyLayoutMap->mapKey(scanCode, usageCode, outKeycode, outFlags) != OK) return NAME_NOT_FOUND;
+        const KeyMap* map = keyMap(id);
+        if (map == nullptr || !map->haveKeyLayout()) return NAME_NOT_FOUND;
+        if (map->keyLayoutMap->mapKey(scanCode, usageCode, outKeycode, outFlags) != OK) return NAME_NOT_FOUND;
         *outMetaState = metaState;
-        if (mKeyMap.keyCharacterMap) std::tie(*outKeycode, *outMetaState) = mKeyMap.keyCharacterMap->applyKeyBehavior(*outKeycode, metaState);
+        if (map->keyCharacterMap) std::tie(*outKeycode, *outMetaState) = map->keyCharacterMap->applyKeyBehavior(*outKeycode, metaState);
         return OK;
     }
     status_t mapAxis(RawDeviceId, int32_t, AxisInfo*) const override { return NAME_NOT_FOUND; }
@@ -96,10 +106,11 @@ public:
     std::vector<RawEvent> getEvents(int timeoutMillis) override {
         std::vector<RawEvent> events;
         const nsecs_t now = systemTime(SYSTEM_TIME_MONOTONIC);
-        if (!mAdded) {   // both devices exist from the start; the bridge may connect later
+        if (!mAdded) {   // the devices exist from the start; the bridge may connect later
             mAdded = true;
             events.push_back({.when = now, .deviceId = kTouch, .type = DEVICE_ADDED});
             events.push_back({.when = now, .deviceId = kKeyboard, .type = DEVICE_ADDED});
+            events.push_back({.when = now, .deviceId = kVirtual, .type = DEVICE_ADDED});
             return events;
         }
         pollfd p[3] = {{mWake.get(), POLLIN, 0}, {mListen.get(), POLLIN, 0}, {mClient.get(), POLLIN, 0}};
@@ -162,9 +173,10 @@ public:
     }
     int32_t getKeyCodeForKeyLocation(RawDeviceId, int32_t locationKeyCode) const override { return locationKeyCode; }
     bool markSupportedKeyCodes(RawDeviceId id, const std::vector<int32_t>& keyCodes, uint8_t* outFlags) const override {
-        if (id != kKeyboard || !mKeyMap.haveKeyLayout()) return false;
+        const KeyMap* map = keyMap(id);
+        if (map == nullptr || !map->haveKeyLayout()) return false;
         for (size_t i = 0; i < keyCodes.size(); i++)
-            if (!mKeyMap.keyLayoutMap->findScanCodesForKey(keyCodes[i]).empty()) outFlags[i] = 1;
+            if (!map->keyLayoutMap->findScanCodesForKey(keyCodes[i]).empty()) outFlags[i] = 1;
         return true;
     }
     bool hasScanCode(RawDeviceId id, int32_t scanCode) const override {
@@ -173,13 +185,15 @@ public:
         return id == kKeyboard && scanCode > 0 && scanCode < BTN_MISC;
     }
     bool hasKeyCode(RawDeviceId id, int32_t keyCode) const override {
-        return id == kKeyboard && mKeyMap.haveKeyLayout() && !mKeyMap.keyLayoutMap->findScanCodesForKey(keyCode).empty();
+        const KeyMap* map = keyMap(id);
+        return map != nullptr && map->haveKeyLayout() && !map->keyLayoutMap->findScanCodesForKey(keyCode).empty();
     }
     bool hasLed(RawDeviceId, int32_t) const override { return false; }
     void setLedState(RawDeviceId, int32_t, bool) override {}
     void getVirtualKeyDefinitions(RawDeviceId, std::vector<VirtualKeyDefinition>&) const override {}
     const std::shared_ptr<KeyCharacterMap> getKeyCharacterMap(RawDeviceId id) const override {
-        return id == kKeyboard ? mKeyMap.keyCharacterMap : nullptr;
+        const KeyMap* map = keyMap(id);
+        return map != nullptr ? map->keyCharacterMap : nullptr;
     }
     bool setKeyboardLayoutOverlay(RawDeviceId, std::shared_ptr<KeyCharacterMap>) override { return false; }
     void vibrate(RawDeviceId, const VibrationElement&) override {}
@@ -194,7 +208,7 @@ public:
         dump += mClient.ok() ? "  bridge connected\n" : "  bridge not connected\n";
     }
     void monitor() const override {}
-    bool isDeviceEnabled(RawDeviceId id) const override { return id == kTouch || id == kKeyboard; }
+    bool isDeviceEnabled(RawDeviceId id) const override { return id == kTouch || id == kKeyboard || id == kVirtual; }
     status_t enableDevice(RawDeviceId) override { return OK; }
     status_t disableDevice(RawDeviceId) override { return OK; }
     std::filesystem::path getSysfsRootPath(RawDeviceId) const override { return {}; }
@@ -202,10 +216,14 @@ public:
     bool setKernelWakeEnabled(RawDeviceId, bool) override { return false; }
 
 private:
+    const KeyMap* keyMap(RawDeviceId id) const {
+        return id == kKeyboard ? &mKeyMap : id == kVirtual ? &mVirtualMap : nullptr;
+    }
+
     int32_t mWidth, mHeight;
     base::unique_fd mWake, mListen, mClient;
-    InputDeviceIdentifier mKeyboardId, mTouchId;
-    KeyMap mKeyMap;
+    InputDeviceIdentifier mKeyboardId, mTouchId, mVirtualId;
+    KeyMap mKeyMap, mVirtualMap;
     PropertyMap mTouchConfig;
     bool mAdded = false;
     mutable std::mutex mLock;

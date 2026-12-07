@@ -67,22 +67,37 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     p=$DV$1; shift
     exec $B/spawn $sock - env -i "${he[@]}" $p "$@"
   fi
+  # a native service's directory under /data that init.rc makes for it and that its command line names (keystore2's
+  # /data/misc/keystore): its own, kept in the world's /data
+  hd=(); [ $role = hal ] && [ -n "$DW" ] && for a in "$@"; do [ "${a#/data/}" != "$a" ] && mkdir -p $AHL_SYS${a#/data} && hd+=($a); done
+  # a service init lets reach all of /data (capabilities DAC_OVERRIDE: artd, AHL_HAL_ALL_DATA from ahl.Hals): the world's /data
+  # and the registry its /data/app points to
+  ad=(); [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_ALL_DATA" ] && ad=($(readlink -f $AHL_SYS) $(readlink -f $AHL_REG))
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
-    [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw)
+    for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
+    [ -n "${ad[*]}" ] && hb+=(--bind ${ad[0]} /data --bind ${ad[1]} ${ad[1]})
+    # /dev/hwbinder as on a device without HIDL services (hwservicemanager.disabled): libhidl only checks it is there and
+    # then answers with no HIDL instances (ServiceManagement.cpp defaultServiceManager1_2: without it a null manager,
+    # keystore2's get_hidl_instances dereferences it); nothing opens it
+    [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
-    else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --unshare-user --uid $uid --gid $uid); fi
+    else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
+    for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
+    for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
+  for a in "${hd[@]}"; do mkdir -p ${a%/*} && ln -sfn $AHL_SYS${a#/data} $a; done
+  [ -n "${ad[*]}" ] && ln -sfn ${ad[0]} /data
   [ $role = properties ] && exec 200>&- && exec env -i PATH=/system/bin:/vendor/bin "$@"
   # the HAL dies with the broker, as natively (--die-with-parent): fd 200 ends once the broker's spawn is gone; this
   # shell then ends the HAL (and, if the HAL ended first, the read). The shell's end alone does not: the sandbox's init
@@ -90,6 +105,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # bus ends first, a sub-sandbox outlives the portal, and where it acts it kills only this shell: spawn's parent-death
   # signal takes the HAL along then.
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
+  [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
   $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
@@ -204,10 +220,10 @@ if [ -n "$AHL_BIO" ]; then
 fi
 # SQLite, CursorWindow and FileObserver (inotify; DocumentsProviders) (compiled into the host libandroid_runtime; registered only for listed classes): apps, and the
 # broker for cursors of its providers (settings)
-[ "$role" = zygote ] && CORE=$CORE,android.hardware.display.DisplayManagerGlobal,android.hardware.SystemSensorManager,android.app.NativeActivity,android.view.InputQueue,android.view.MotionPredictor,android.window.InputTransferToken,android.os.PerformanceHintManager,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView,android.hardware.OverlayProperties,android.util.Size,android.view.CompositionSamplingListener,android.view.SurfaceControl,android.graphics.BLASTBufferQueue,android.view.InputApplicationHandle,android.view.InputWindowHandle,android.view.SurfaceControlActivePictureListener,android.view.SurfaceControlHdrLayerInfoListener,android.view.SurfaceSession,android.view.TunnelModeEnabledListener,android.window.ScreenCapture,android.window.WindowInfosListener,android.view.InputChannel,android.view.InputEventReceiver,android.view.InputEventSender,android.view.WindowManagerGlobal,com.android.internal.content.om.OverlayManagerImpl
+[ "$role" = zygote ] && CORE=$CORE,android.animation.PropertyValuesHolder,android.hardware.display.DisplayManagerGlobal,android.hardware.SystemSensorManager,android.app.NativeActivity,android.view.InputQueue,android.view.MotionPredictor,android.window.InputTransferToken,android.os.PerformanceHintManager,android.view.PointerIcon,android.content.res.ObbScanner,android.hardware.SerialPort,android.hardware.SyncFence,android.net.LocalSocketImpl,android.graphics.SurfaceTexture,android.view.TextureView,android.hardware.OverlayProperties,android.util.Size,android.view.CompositionSamplingListener,android.view.SurfaceControl,android.graphics.BLASTBufferQueue,android.view.InputApplicationHandle,android.view.InputWindowHandle,android.view.SurfaceControlActivePictureListener,android.view.SurfaceControlHdrLayerInfoListener,android.view.SurfaceSession,android.view.TunnelModeEnabledListener,android.window.ScreenCapture,android.window.WindowInfosListener,android.view.InputChannel,android.view.InputEventReceiver,android.view.InputEventSender,android.view.WindowManagerGlobal,com.android.internal.content.om.OverlayManagerImpl
 # HIDL as on a device without hwservicemanager (MediaCas looks for it)
 [ "$role" = zygote ] && CORE=$CORE,android.os.HwBinder,android.os.HwParcel,android.os.HwBlob,android.os.HwRemoteBinder,android.os.HidlSupport,android.os.HidlMemory
-[ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
+[ "$role" = zygote ] || [ "$role" = broker ] && CORE=$CORE,android.os.FileObserver,android.util.MemoryIntArray,android.database.CursorWindow,android.database.sqlite.SQLiteConnection,android.database.sqlite.SQLiteGlobal,android.database.sqlite.SQLiteDebug,android.database.sqlite.SQLiteRawStatement
 # the broker: its system windows' ViewRootImpls (ahl.SystemWindows: autofill's dropdown and dialogs) make SurfaceControls
 [ "$role" = broker ] && CORE=$CORE,android.hardware.HardwareBuffer,android.graphics.GraphicBuffer,android.util.Size,android.view.SurfaceControl,android.window.ScreenCapture,android.text.Hyphenator,android.view.VelocityTracker,android.animation.PropertyValuesHolder,android.window.InputTransferToken,android.view.PointerIcon,android.hardware.SyncFence,android.hardware.OverlayProperties,android.view.CompositionSamplingListener,android.graphics.BLASTBufferQueue,android.view.InputApplicationHandle,android.view.InputWindowHandle,android.view.SurfaceSession,android.view.InputChannel,android.view.InputEventReceiver,android.view.InputEventSender,android.view.WindowManagerGlobal,android.view.MotionPredictor
 # am instrument: UiAutomation's screenshots, the cursors of the shell's `content query` (ahl.Instrument)
@@ -284,7 +300,7 @@ case $role in
     if [ -n "$AHL_SYSFS" ]; then gui+=(--bind $AHL_SYSFS /sys --ro-bind /sys /run/ahl/sys --setenv AHL_REALSYS /run/ahl/sys); else gui+=(--bind /sys /sys); fi
     # what box.sh zygote binds into apps has to exist in here too (apps are started from inside this sandbox)
     [ "$AHL_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind-try /dev/dri /dev/dri)   # the WebView provider's GPU thread (zygote)
-    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    rc=$(readlink -f /etc/resolv.conf) || rc=; [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$AHL_PULSE" ] && ex+=(--bind $AHL_PULSE $AHL_PULSE)
     # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it
     # (AHL_PIPEWIRE); apps get a connection restricted to the camera node from the broker (ahl.Camera), not this socket
@@ -310,7 +326,11 @@ case $role in
         "${SV[@]}")   # the socket may come later (D.await); the shared storage, as the shell has it on Android
     args=(am "$@");;
   zygote) pkg=$1 uid=$2; d=$AHL_APPS/$pkg; mkdir -p $d/root/app/$pkg $d/root/user/0/$pkg $d/root/user_de/0/$pkg $d/ce $d/de; storage_view ${AHL_STORAGE:-own} $pkg
-    ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data --ro-bind $AHL_REG/$pkg /data/app/$pkg
+    # the code path: AHL's registry, or on the device-ART path the one AOSP's PackageManagerService installed to
+    # (/data/app/~~X/PKG-Y, AHL_APP_CODE: ahl.SystemZygote), at the same path
+    code=(--ro-bind $AHL_REG/$pkg /data/app/$pkg)
+    [ -n "$AHL_APP_CODE" ] && { mkdir -p $d/root/app/$AHL_APP_CODE; code=(--ro-bind $AHL_REG/$AHL_APP_CODE /data/app/$AHL_APP_CODE); }
+    ex+=(--unshare-user --uid $uid --gid $uid --unshare-ipc --bind $d/root /data "${code[@]}"
         --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg --symlink /proc/self/fd/5 /run/ahl/broker.sock
         "${SV[@]}" --chdir /)   # the shared storage: all of it or the own directories (above); the working directory / as on Android
     # the other packages of its shared user (android.uid.shared: ContactsProvider and BlockedNumberProvider in the process
@@ -352,8 +372,8 @@ case $role in
     # fd 5, fd 6; the app dies with the broker and has none of its capabilities
     PD=($B/spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock)
     # name resolution as for any desktop program: /etc/resolv.conf often points into /run (systemd-resolved; that
-    # directory also holds its varlink socket for nss-resolve)
-    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    # directory also holds its varlink socket for nss-resolve); a link into a directory that is not there: none
+    rc=$(readlink -f /etc/resolv.conf) || rc=; [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     # CA certificates of the AOSP tree where conscrypt and the network security config look first (updatable apex dir)
     ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
     # sound: the app's own socket to the desktop's PulseAudio-protocol server (PipeWire: pipewire-pulse), kept by the broker

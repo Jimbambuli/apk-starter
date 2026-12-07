@@ -14,9 +14,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * on the device-ART path the root is the device world itself (/system, /vendor: broker/device-world.sh, components/device.sh),
  * whose HALs include glibc programs of its host/ part (the audio HAL on PipeWire: box.sh hal).
  * <ul>
- * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared);
- * <li>started: the init services of class hal in vendor/etc/init/*.rc, all of them when an instance is first asked for
- *     (init's class_start hal at boot, here on first need), each in a sandbox of its own as the rc file's user (box.sh hal);
+ * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared),
+ *     AIDL ones and native ones (passthrough libraries: openDeclaredPassthroughHal, the gralloc mapper);
+ * <li>started: the init services of class early_hal and hal in vendor/etc/init/*.rc, all of them when an instance is first
+ *     asked for (init's class_start early_hal and hal at boot, here on first need), each in a sandbox of its own as the rc
+ *     file's user (box.sh hal);
  * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
  *     kernel binder), a socket of its own on which every call has its uid; it may add only declared instances, and only
  *     those of HAL processes with its uid (servicemanager's SELinux check on add).
@@ -27,10 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "audioserver", 1041, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
+        String aidl;       // "interface aidl NAME": a lazy service, started when NAME is asked for
+        boolean allData;   // "capabilities DAC_OVERRIDE": init lets it reach all of /data (artd)
         Process process;
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
@@ -53,6 +57,11 @@ final class Hals {
         return r;
     }
 
+    /** the uids of the native services started (startNative): they add their services as on a device, where
+     *  servicemanager lets their SELinux domain add them */
+    private static final Set<Integer> NATIVE_UIDS = ConcurrentHashMap.newKeySet();
+    static boolean nativeUid(int uid) { return NATIVE_UIDS.contains(uid); }
+
     private static final Map<String, Integer> PIDS = new ConcurrentHashMap<>();
     /** the pid of the HAL process that added the instance, else orElse (servicemanager's debugPid) */
     static int pid(String name, int orElse) { return PIDS.getOrDefault(name, orElse); }
@@ -66,12 +75,44 @@ final class Hals {
     /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
     static synchronized void start(String name) {
         if (!declared(name)) return;
-        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"));
+        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"), null);
         for (Rc s : services) if (s.process == null || !s.process.isAlive()) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
             catch (InterruptedException | java.util.concurrent.ExecutionException e) {
                 D.log("hals: cannot start " + s.name + ": " + (e.getCause() != null ? e.getCause() : e));
             }
+        }
+    }
+
+    /** init's start of a native service of /system/etc/init (class core, e.g. surfaceflinger): its process, before the
+     *  system services that wait for it (AHL draft 7.2 §3: native services unchanged as bionic processes) */
+    static synchronized void startNative(String name) throws java.io.IOException {
+        for (Rc s : readRcFiles(new File(DEVICE + "/system/etc/init"), name)) {
+            try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
+            catch (InterruptedException | java.util.concurrent.ExecutionException e) { throw new java.io.IOException("cannot start " + name, e); }
+            NATIVE_UIDS.add(s.uid);
+            return;
+        }
+        throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init");
+    }
+
+    private static Map<String, Rc> lazy;
+    /** servicemanager's tryStartService for a name no one added: init's ctl.interface_start of the service whose rc file
+     *  declares it (interface aidl NAME) in the world's /system/etc/init or an APEX's etc (ART's artd); started once while it lives */
+    static synchronized void startLazy(String name) {
+        if (System.getenv("AHL_DEVICE_ART") == null) return;
+        if (lazy == null) {
+            lazy = new HashMap<>();
+            List<File> dirs = new ArrayList<>(List.of(new File("/system/etc/init")));
+            File[] apexes = new File("/apex").listFiles(File::isDirectory);
+            if (apexes != null) for (File a : apexes) dirs.add(new File(a, "etc"));
+            for (File d : dirs) for (Rc s : readRcFiles(d, "")) if (s.aidl != null) lazy.putIfAbsent(s.aidl, s);
+        }
+        Rc s = lazy.get(name);
+        if (s == null || (s.process != null && s.process.isAlive())) return;
+        try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); NATIVE_UIDS.add(s.uid); }
+        catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+            D.log("hals: cannot start " + s.name + ": " + (e.getCause() != null ? e.getCause() : e));
         }
     }
 
@@ -112,11 +153,14 @@ final class Hals {
 
     private static void launch(Rc s) throws java.io.IOException {
         if (!propertiesMade) { makeProperties(); propertiesMade = true; }
-        String sock = Broker.sockDir + "/hal-" + s.name + ".sock";
+        // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
+        // sockaddr_un (libbinder aborts)
+        String sock = (System.getenv("AHL_DEVICE_ART") != null ? "/dev/socket" : Broker.sockDir) + "/hal-" + s.name + ".sock";
         Broker.serveAt(sock, s.uid, 0);   // a sandbox of one process: no calls forwarded within it
         List<String> cmd = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh", "hal", sock, String.valueOf(s.uid)));
         cmd.addAll(s.argv);
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));
+        if (s.allData) pb.environment().put("AHL_HAL_ALL_DATA", "1");   // box.sh hal: the world's /data
         s.process = pb.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
@@ -143,8 +187,15 @@ final class Hals {
             org.w3c.dom.NodeList hals = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f).getElementsByTagName("hal");
             for (int i = 0; i < hals.getLength(); i++) {
                 org.w3c.dom.Element h = (org.w3c.dom.Element) hals.item(i);
-                if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL and native HALs: no RPC binder
                 String pkg = text(h, "name");
+                if ("native".equals(h.getAttribute("format"))) {   // a passthrough library (mapper): NAME/INSTANCE, as servicemanager's NativeName
+                    org.w3c.dom.NodeList in = h.getElementsByTagName("instance");
+                    for (int k = 0; k < in.getLength(); k++) r.add(pkg + "/" + in.item(k).getTextContent().trim());
+                    org.w3c.dom.NodeList fq = h.getElementsByTagName("fqname");   // as assembled: @VERSION/INSTANCE
+                    for (int k = 0; k < fq.getLength(); k++) { String q = fq.item(k).getTextContent().trim(); r.add(pkg + q.substring(q.lastIndexOf('/'))); }
+                    continue;
+                }
+                if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL: no RPC binder
                 org.w3c.dom.NodeList fq = h.getElementsByTagName("fqname");
                 for (int j = 0; j < fq.getLength(); j++) r.add(pkg + "." + fq.item(j).getTextContent().trim());
                 org.w3c.dom.NodeList itf = h.getElementsByTagName("interface");
@@ -163,32 +214,36 @@ final class Hals {
         return l.getLength() == 0 ? "" : l.item(0).getTextContent().trim();
     }
 
-    /** init services of class hal: "service NAME PATH ARGS", "class hal", "user USER" (init's service parser, those keywords) */
-    private static List<Rc> readRcFiles(File dir) {
+    /** init services of class early_hal or hal, the one named only, or ("") those with an AIDL interface: "service NAME PATH ARGS", "class hal", "user USER" (init's
+     *  service parser, those keywords) */
+    private static List<Rc> readRcFiles(File dir, String only) {
         List<Rc> r = new ArrayList<>();
         File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
         if (fs == null) return r;
         for (File f : fs) try {
-            String name = null, user = "root"; List<String> argv = null; boolean hal = false;
+            String name = null, user = "root", aidl = null; List<String> argv = null; boolean take = false, all = false;
             for (String line : Files.readAllLines(f.toPath())) {
-                String[] w = line.trim().split("\\s+");
-                if (w[0].equals("service") && w.length >= 3) {
-                    if (name != null && hal) r.add(rc(name, argv, user));
-                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; hal = false;
-                } else if (w[0].equals("on")) {
-                    if (name != null && hal) r.add(rc(name, argv, user));
+                String[] w = line.replaceAll("#.*", "").trim().split("\\s+");
+                if (w[0].equals("service") && w.length >= 3 || w[0].equals("on")) {
+                    if (name != null && take) r.add(rc(name, argv, user, aidl, all));
                     name = null;
-                } else if (name != null && w[0].equals("class")) hal = List.of(w).contains("hal");
+                }
+                if (w[0].equals("service") && w.length >= 3) {
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false;
+                } else if (name != null && w[0].equals("class"))
+                    take = take || (only == null ? List.of(w).contains("hal") || List.of(w).contains("early_hal") : name.equals(only));
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
+                else if (name != null && w[0].equals("interface") && w.length > 2 && w[1].equals("aidl")) { aidl = w[2]; take = take || "".equals(only); }
+                else if (name != null && w[0].equals("capabilities")) all = List.of(w).contains("DAC_OVERRIDE");
             }
-            if (name != null && hal) r.add(rc(name, argv, user));
+            if (name != null && take) r.add(rc(name, argv, user, aidl, all));
         } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
         r.removeIf(Objects::isNull);
         return r;
     }
-    private static Rc rc(String name, List<String> argv, String user) {
+    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData) {
         Integer uid = AID.get(user);
-        if (uid != null) return new Rc(name, argv, uid);
+        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; return s; }
         D.log("hals: " + name + " not started: its user " + user + " has no uid here");
         return null;
     }

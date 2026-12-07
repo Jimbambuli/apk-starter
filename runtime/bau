@@ -272,7 +272,7 @@ open_part() { local r; r=$(awk -v p=$1 '$1 == p {$1 = ""; print substr($0, 2)}' 
 # The assignment balances the durations of 7.12. (id/full3, s2fork/full1; longest part files 408 s, sum 1780 s): 594/594/592 s.
 declare -A PG=()
 for p in files dev starter events perm net2 surf smoke web app arm64; do PG[$p]=1; done
-for p in win native pid sys texture iso hw isoapp gl a11y devhal; do PG[$p]=2; done
+for p in win native pid sys texture iso hw isoapp gl a11y devhal sysserv; do PG[$p]=2; done
 PG[input]=0   # after the groups: its uinput devices are visible to every broker's EventHub
 for p in camera modules pim ndk share bt media af sign pkg id gpu cast broker vpn; do PG[$p]=3; done
 mine() {
@@ -410,6 +410,10 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-devhal   # the device world's HALs on the device-ART path: started on lookup, the audio HAL as a glibc process
   if guard $O env bash $TREE/broker/devhal.sh $TREE $O > $O.txt 2>&1; then echo "devhal   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "devhal   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed devhal; fi
   fi
+  if mine sysserv; then
+  T0=$(date +%s); O=$LOGD/smoke-sysserv   # the device-ART broker's system services in SystemServer's order, an app installed and started through them
+  if guard $O env bash $TREE/broker/sysserv.sh $TREE $O > $O.txt 2>&1; then echo "sysserv  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "sysserv  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed sysserv; fi
+  fi
   if mine pid; then
   T0=$(date +%s); O=$LOGD/smoke-pid      # a process of an app with the broker's pid in the app's pid namespace gets no rights from it
   if guard $O env bash $TREE/broker/pid.sh $TREE $O > $O.txt 2>&1; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
@@ -480,7 +484,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   fi
   if mine sign; then
   T0=$(date +%s); O=$LOGD/smoke-sign     # whose APKs are verified when, what is refused, what an app can write
-  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/signtest.sh > $O.txt 2>&1
+  open_part sign || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/signtest.sh > $O.txt 2>&1
   then echo "sign     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "sign     FAILED ($O.txt)"; cat $O.txt; failed sign; fi
   # what apps asked the broker and their local stand-ins for that they do not have, over all tests: only what is known
   fi
