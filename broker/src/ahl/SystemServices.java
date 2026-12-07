@@ -293,27 +293,7 @@ final class SystemServices {
             ams.initPowerManagement();
         });
         steps.put("lights", () -> ssm.startService(com.android.server.lights.LightsService.class));
-        steps.put("display", () -> {
-            // DIAG EL2 (removed before merge): a binder in a reply written by Java, read back by Java
-            try {
-                android.os.Parcel p = android.os.Parcel.obtain();
-                p.writeStrongBinder(new android.os.Binder("diag"));
-                p.setDataPosition(0);
-                D.log("DIAG parcel own: " + p.readStrongBinder() + " size " + p.dataSize());
-                p.recycle();
-                android.os.IBinder sf = android.os.ServiceManager.checkService("SurfaceFlingerAIDL");
-                android.os.Parcel d = android.os.Parcel.obtain(), r = android.os.Parcel.obtain();
-                d.writeInterfaceToken("android.gui.ISurfaceComposer"); d.writeLong(1);
-                boolean ok = sf.transact(7, d, r, 0);
-                int size = r.dataSize();
-                r.readException();
-                int at = r.dataPosition();
-                android.os.IBinder t = r.readStrongBinder();
-                D.log("DIAG java transact 7: sf " + sf + " ok " + ok + " size " + size + " at " + at + " -> " + r.dataPosition() + " token " + t);
-                d.recycle(); r.recycle();
-            } catch (Throwable e) { D.log("DIAG display: " + android.util.Log.getStackTraceString(e)); }
-            display = ssm.startService(com.android.server.display.DisplayManagerService.class);
-        });
+        steps.put("display", () -> display = ssm.startService(com.android.server.display.DisplayManagerService.class));
         steps.put("phase_display", () -> ssm.startBootPhase(trace, SystemService.PHASE_WAIT_FOR_DEFAULT_DISPLAY));
         steps.put("pms", () -> {
             com.android.server.pm.verify.domain.DomainVerificationService dv = new com.android.server.pm.verify.domain.DomainVerificationService(
