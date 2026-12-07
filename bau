@@ -88,9 +88,25 @@ release_slots() { lock_free "${HELD[@]}"; HELD=(); }
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
 # a smoke part's command through the watchdog wd.sh (rule of 7.12.: no hangs): its output is appended to LOG; no log change and no CPU for
-# AHL_STALL_SECS (90) or more than AHL_PART_MAX s (3600): diagnostics in LOG.hang (process tree, kernel stacks, Java thread dumps), the group is ended, rc 124
+# AHL_STALL_SECS (90) or more than AHL_PART_MAX s (3600): diagnostics in LOG.hang (process tree, kernel stacks, Java thread dumps), the group is ended, rc 124.
+# wd.sh sees the log and the CPU of the command's process group only; the test compositor, bwrap and dbus-run-session leave that group, and a part
+# waits for an app for a while without output: so a helper adds one dot to LOG whenever the processes below this shell used CPU (> 0.2 s in 10 s)
+# or a file under the part's output dir changed.
 WD=${AHL_WD:-$BASE/bin/wd.sh}
-wdp() { local log=$1; shift; if [ -x "$WD" ] && [ ${AHL_STALL_SECS:-90} -gt 0 ]; then "$WD" ${AHL_STALL_SECS:-90} ${AHL_PART_MAX:-3600} $log -- env "$@"; else "$@" >> $log 2>&1; fi; }
+wdp() {
+  local log=$1; shift
+  if [ -x "$WD" ] && [ ${AHL_STALL_SECS:-90} -gt 0 ]; then
+    local me=$BASHPID O=${log%.txt} hb rc
+    ( c0=$(tree_cpu $me); m0=
+      while kill -0 $me 2> /dev/null; do sleep 10
+        c=$(tree_cpu $me); m=$(find $O -type f -printf '%T@\n' 2> /dev/null | sort -n | tail -1)
+        if [ $((c - c0)) -gt 20 ] || [ "$m" != "$m0" ]; then printf . >> $log; fi
+        c0=$c; m0=$m
+      done ) > /dev/null 2>&1 & hb=$!
+    "$WD" ${AHL_STALL_SECS:-90} ${AHL_PART_MAX:-3600} $log -- env "$@"; rc=$?
+    kill $hb 2> /dev/null; return $rc
+  else "$@" >> $log 2>&1; fi
+}
 # Stall guard (7.12.: a bare `wait` also waited for the lock helpers, which end only with bau: the smoke groups were done and bau stood still
 # for an hour). AHL_STALL_SECS (default 90, 0 = off) seconds without progress end the run with a report: progress is CPU time of the
 # processes below the given pids, or a changed file in the log dir.
@@ -278,6 +294,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
   if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
   smoke_parts() {   # every part of one group (AHL_SMOKE_GROUP; mine: see PG)
+  set +e   # a failed print of the diagnostics (a grep without a match, a missing file) must not skip `failed` and the parts after it (BAU5: a part ended by the watchdog has no FAIL line, the group ended unrecorded)
   if mine smoke; then
   T0=$(date +%s); O=$LOGD/smoke
   if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; failed smoke; fi
