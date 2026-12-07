@@ -1,15 +1,18 @@
 diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendUnifiedServiceManager.cpp
 --- a/libs/binder/BackendUnifiedServiceManager.cpp
 +++ b/libs/binder/BackendUnifiedServiceManager.cpp
-@@ -18,6 +18,7 @@
+@@ -18,8 +18,10 @@
  #include "BackendUnifiedServiceManager.h"
  
  #include <android-base/strings.h>
 +#include <atomic>
  #include <android/os/IAccessor.h>
  #include <android/os/IServiceManager.h>
++#include <binder/Parcel.h>
  #include <binder/RpcSession.h>
-@@ -527,11 +528,28 @@ static bool hasOutOfProcessServiceManager() {
+ #include <cutils/sockets.h>
+ #include <sys/socket.h>
+@@ -527,16 +529,49 @@ static bool hasOutOfProcessServiceManager() {
  #endif
  }
  
@@ -19,6 +22,9 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
 +// The service manager's uid (AID_SYSTEM): the identity of its own calls on that session.
 +static constexpr uid_t kUdsServiceManagerUid = 1000;
 +static std::atomic<bool> gHasUdsServiceManagerSession = false;
++// The session and its root object (the service manager), set once before gHasUdsServiceManagerSession.
++[[clang::no_destroy]] static sp<RpcSession> gUdsServiceManagerSession;
++[[clang::no_destroy]] static sp<IBinder> gUdsServiceManagerRoot;
 +
 +bool hasUdsServiceManagerSession() {
 +    return gHasUdsServiceManagerSession;
@@ -30,23 +36,45 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
 +    session->setMaxIncomingThreads(kUdsServiceManagerIncomingThreads);
      auto status = session->setupUnixDomainClient(kUdsServiceManagerName);
      if (status == OK) {
-+        gHasUdsServiceManagerSession = true;
+-        return interface_cast<AidlServiceManager>(session->getRootObject());
 +        // Calls on this session come from the service manager, which forwards other processes' calls (apps) with
 +        // their caller's identity and sends the obituaries of the binders it forwards (patch 0001).
 +        session->setCallerIdentity(0, kUdsServiceManagerUid);
 +        session->setTrustForwardedCaller(true);
-         return interface_cast<AidlServiceManager>(session->getRootObject());
++        gUdsServiceManagerSession = session;
++        gUdsServiceManagerRoot = session->getRootObject();
++        gHasUdsServiceManagerSession = true;
++        return interface_cast<AidlServiceManager>(gUdsServiceManagerRoot);
      }
      return nullptr;
+ }
+ 
++sp<IBinder> getUdsContextObject() {
++    if (!hasOutOfProcessServiceManager()) return nullptr;
++    getBackendUnifiedServiceManager();
++    if (!hasUdsServiceManagerSession()) return nullptr;
++    // Asked for by a Java process (BinderInternal.getContextObject, e.g. an app's ServiceManager): all its remote
++    // binders come over this session, so Parcels without a target (app-compiled AIDL proxies: Parcel.obtain()) are
++    // crafted for it.
++    Parcel::setDefaultRpcSession(gUdsServiceManagerSession);
++    return gUdsServiceManagerRoot;
++}
++
+ sp<BackendUnifiedServiceManager> getBackendUnifiedServiceManager() {
+     std::call_once(gUSmOnce, []() {
+ #if defined(__BIONIC__) && !defined(__ANDROID_VNDK__)
 diff --git a/libs/binder/BackendUnifiedServiceManager.h b/libs/binder/BackendUnifiedServiceManager.h
 --- a/libs/binder/BackendUnifiedServiceManager.h
 +++ b/libs/binder/BackendUnifiedServiceManager.h
-@@ -176,6 +176,8 @@ private:
+@@ -176,6 +176,11 @@ private:
  };
  
  sp<BackendUnifiedServiceManager> getBackendUnifiedServiceManager();
 +// Whether this process reached its service manager over the UDS socket (no kernel binder), and serves calls there.
 +bool hasUdsServiceManagerSession();
++// Without kernel binder: the root object of that session (connected on first use), the process's context object; null
++// where there is none. Parcels made afterwards are crafted for that session (Parcel::setDefaultRpcSession).
++sp<IBinder> getUdsContextObject();
  
  android::binder::Status getInjectedAccessor(const std::string& name, android::os::Service* service);
  void appendInjectedAccessorServices(std::vector<std::string>* list);
@@ -76,7 +104,7 @@ diff --git a/libs/binder/IPCThreadState.cpp b/libs/binder/IPCThreadState.cpp
 diff --git a/libs/binder/ProcessState.cpp b/libs/binder/ProcessState.cpp
 --- a/libs/binder/ProcessState.cpp
 +++ b/libs/binder/ProcessState.cpp
-@@ -24,6 +24,7 @@
+@@ -24,10 +24,12 @@
  #include <binder/IPCThreadState.h>
  #include <binder/IServiceManager.h>
  #include <binder/Stability.h>
@@ -84,7 +112,25 @@ diff --git a/libs/binder/ProcessState.cpp b/libs/binder/ProcessState.cpp
  #include <utils/AndroidThreads.h>
  #include <utils/String8.h>
  #include <utils/Thread.h>
-@@ -624,7 +625,8 @@ ProcessState::ProcessState(const char* driver)
+ 
++#include "BackendUnifiedServiceManager.h"
+ #include "BinderObserver.h"
+ #include "Static.h"
+ #include "Utils.h"
+@@ -182,6 +184,12 @@ sp<ProcessState> ProcessState::init(const char* driver, bool requireDefault) {
+ 
+ sp<IBinder> ProcessState::getContextObject(const sp<IBinder>& /*caller*/)
+ {
++    if (mDriverFD < 0) {
++        // No kernel binder: the context object is the service manager reached over the UDS socket (as handle 0 is
++        // with the driver); it is a binder of that RPC session, with the session's stability.
++        if (sp<IBinder> context = getUdsContextObject()) return context;
++    }
++
+     sp<IBinder> context = getStrongProxyForHandle(0);
+ 
+     if (context) {
+@@ -624,7 +632,8 @@ ProcessState::ProcessState(const char* driver)
      }
  
  #if defined(EXPECT_BINDER_OPEN_SUCCESS)

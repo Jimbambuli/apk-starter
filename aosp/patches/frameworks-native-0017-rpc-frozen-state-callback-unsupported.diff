@@ -1,0 +1,11 @@
+diff --git a/libs/binder/BpBinder.cpp b/libs/binder/BpBinder.cpp
+--- a/libs/binder/BpBinder.cpp
++++ b/libs/binder/BpBinder.cpp
+@@ -613,4 +613,5 @@
+ status_t BpBinder::addFrozenStateChangeCallback(const wp<FrozenStateChangeCallback>& callback) {
+-    LOG_ALWAYS_FATAL_IF(isRpcBinder(),
+-                        "addFrozenStateChangeCallback() is not supported for RPC Binder.");
++    // AHL: an RPC binder has no frozen state; INVALID_OPERATION reaches Java as the
++    // UnsupportedOperationException its callers expect from a binder without support
++    if (isRpcBinder()) return INVALID_OPERATION;
+     LOG_ALWAYS_FATAL_IF(!kEnableKernelIpc, "Binder kernel driver disabled at build time");

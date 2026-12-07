@@ -47,3 +47,10 @@ frameworks/native frameworks-native-0012-libgui-transaction-state-rpc.diff
 system/libhwbinder system-libhwbinder-0001-no-driver-without-hidl.diff
 system/core system-core-0005-ashmem-memfd-without-compat-ioctl.diff
 external/minigbm external-minigbm-0001-udmabuf-backend.diff
+frameworks/native frameworks-native-0013-inputflinger-event-hub-library.diff
+frameworks/native frameworks-native-0014-binder-safe-interface-rpc.diff
+frameworks/native frameworks-native-0015-rpc-oneway-numbering-new-sender-node.diff
+frameworks/native frameworks-native-0016-rpc-calling-sid.diff
+frameworks/native frameworks-native-0017-rpc-frozen-state-callback-unsupported.diff
+device/generic/goldfish device-generic-goldfish-0001-hwc3-wayland-frame-composer.diff
+external/selinux external-selinux-0001-userspace-policy.diff

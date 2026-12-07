@@ -1,0 +1,224 @@
+diff --git a/libselinux/Android.bp b/libselinux/Android.bp
+index cc63b56..a1ef5c9 100644
+--- a/libselinux/Android.bp
++++ b/libselinux/Android.bp
+@@ -115,8 +115,10 @@ cc_defaults {
+             cflags: [
+                 "-DHAVE_STRLCPY",
+                 "-DHAVE_REALLOCARRAY",
++                "-DAHL_USERSPACE_POLICY",
+             ],
+             srcs: [
++                "src/android/android_ahl_policy.c",
+                 "src/android/android_device.c",
+             ],
+             static: {
+@@ -130,7 +132,10 @@ cc_defaults {
+                     "libpackagelistparser",
+                 ],
+             },
+-            system_shared_libs: ["libc"],
++            system_shared_libs: [
++                "libc",
++                "libdl", // android_ahl_policy.c: libsepol on first use
++            ],
+         },
+     },
+ 
+diff --git a/b/es/libselinux/src/android/android_ahl_policy.c b/libselinux/src/android/android_ahl_policy.c
+new file mode 100644
+index 0000000..26a1aed
+--- /dev/null
++++ b/libselinux/src/android/android_ahl_policy.c
+@@ -0,0 +1,125 @@
++/*
++ * AHL: SELinux decisions in user space from AOSP's compiled policy.
++ *
++ * AHL runs AOSP's native services on a Linux kernel that does not carry AOSP's policy: SELinux is off (then
++ * selinux_check_access allows everything) or the host enforces its own policy (which knows no Android contexts).
++ * When the property ro.ahl.selinux_policy names AOSP's compiled policy, selinux_check_access decides with that policy
++ * through libsepol (loaded on first use, only then), and getcon of the own process answers the context its starter
++ * gave it in AHL_SELINUX_CONTEXT, as init gives a service its domain. A configured policy that cannot be loaded denies
++ * every access.
++ */
++
++#include <dlfcn.h>
++#include <errno.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/system_properties.h>
++
++#include "android_ahl_policy.h"
++#include "callbacks.h"
++
++/* libsepol's struct sepol_av_decision (sepol/policydb/flask_types.h) */
++struct ahl_av_decision {
++	uint32_t allowed;
++	uint32_t decided;
++	uint32_t auditallow;
++	uint32_t auditdeny;
++	uint32_t seqno;
++};
++
++static struct {
++	int32_t (*set_policydb_from_file)(FILE *fp);
++	int32_t (*context_to_sid)(const char *context, size_t len, uint32_t *sid);
++	int32_t (*string_to_security_class)(const char *name, uint16_t *tclass);
++	int32_t (*string_to_av_perm)(uint16_t tclass, const char *name, uint32_t *av);
++	int32_t (*compute_av)(uint32_t ssid, uint32_t tsid, uint16_t tclass, uint32_t requested,
++			      struct ahl_av_decision *avd);
++} sepol;
++
++static pthread_once_t ahl_once = PTHREAD_ONCE_INIT;
++/* libsepol keeps one policy and one SID table per process, without locking */
++static pthread_mutex_t ahl_lock = PTHREAD_MUTEX_INITIALIZER;
++/* 0: not configured (the kernel decides); 1: the policy decides; -1: configured but not loaded */
++static int32_t ahl_mode;
++
++static void ahl_policy_init(void)
++{
++	char path[PROP_VALUE_MAX];
++	void *lib;
++	FILE *fp;
++
++	if (__system_property_get("ro.ahl.selinux_policy", path) <= 0)
++		return;
++	ahl_mode = -1;
++	lib = dlopen("libsepol.so", RTLD_NOW | RTLD_LOCAL);
++	if (lib == NULL) {
++		selinux_log(SELINUX_ERROR, "ahl policy: %s\n", dlerror());
++		return;
++	}
++	sepol.set_policydb_from_file = dlsym(lib, "sepol_set_policydb_from_file");
++	sepol.context_to_sid = dlsym(lib, "sepol_context_to_sid");
++	sepol.string_to_security_class = dlsym(lib, "sepol_string_to_security_class");
++	sepol.string_to_av_perm = dlsym(lib, "sepol_string_to_av_perm");
++	sepol.compute_av = dlsym(lib, "sepol_compute_av");
++	if (sepol.set_policydb_from_file == NULL || sepol.context_to_sid == NULL ||
++	    sepol.string_to_security_class == NULL || sepol.string_to_av_perm == NULL ||
++	    sepol.compute_av == NULL) {
++		selinux_log(SELINUX_ERROR, "ahl policy: libsepol lacks a function\n");
++		return;
++	}
++	fp = fopen(path, "re");
++	if (fp == NULL || sepol.set_policydb_from_file(fp) != 0) {
++		selinux_log(SELINUX_ERROR, "ahl policy: cannot load %s\n", path);
++		if (fp != NULL)
++			fclose(fp);
++		return;
++	}
++	fclose(fp);
++	ahl_mode = 1;
++	selinux_log(SELINUX_INFO, "ahl policy: decisions from %s\n", path);
++}
++
++int ahl_policy_active(void)
++{
++	pthread_once(&ahl_once, ahl_policy_init);
++	return ahl_mode != 0;
++}
++
++int ahl_policy_check_access(const char *scon, const char *tcon, const char *tclass, const char *perm)
++{
++	uint32_t ssid, tsid, av;
++	uint16_t cls;
++	struct ahl_av_decision avd;
++	int32_t allowed = 0;
++
++	if (ahl_mode == 1) {
++		pthread_mutex_lock(&ahl_lock);
++		allowed = sepol.context_to_sid(scon, strlen(scon) + 1, &ssid) == 0 &&
++			  sepol.context_to_sid(tcon, strlen(tcon) + 1, &tsid) == 0 &&
++			  sepol.string_to_security_class(tclass, &cls) == 0 &&
++			  sepol.string_to_av_perm(cls, perm, &av) == 0 &&
++			  sepol.compute_av(ssid, tsid, cls, av, &avd) == 0 && (avd.allowed & av) == av;
++		pthread_mutex_unlock(&ahl_lock);
++	}
++	if (allowed)
++		return 0;
++	selinux_log(SELINUX_AVC, "avc: denied { %s } scontext=%s tcontext=%s tclass=%s (ahl policy)\n",
++		    perm, scon, tcon, tclass);
++	errno = EACCES;
++	return -1;
++}
++
++int ahl_policy_getcon(char **context)
++{
++	const char *con = getenv("AHL_SELINUX_CONTEXT");
++
++	if (con == NULL || con[0] == '\0') {
++		errno = ENOENT;
++		return -1;
++	}
++	*context = strdup(con);
++	return *context != NULL ? 0 : -1;
++}
+diff --git a/b/es/libselinux/src/android/android_ahl_policy.h b/libselinux/src/android/android_ahl_policy.h
+new file mode 100644
+index 0000000..a7fd17a
+--- /dev/null
++++ b/libselinux/src/android/android_ahl_policy.h
+@@ -0,0 +1,10 @@
++#pragma once
++
++/* AHL: SELinux decisions in user space from AOSP's compiled policy (android_ahl_policy.c) */
++
++/* nonzero when the property ro.ahl.selinux_policy configures them */
++int ahl_policy_active(void);
++/* selinux_check_access by the policy: 0 when allowed, else -1 with errno EACCES */
++int ahl_policy_check_access(const char *scon, const char *tcon, const char *tclass, const char *perm);
++/* getcon of the own process: the context its starter set in AHL_SELINUX_CONTEXT */
++int ahl_policy_getcon(char **context);
+diff --git a/libselinux/src/checkAccess.c b/libselinux/src/checkAccess.c
+index 022cd6b..cb0058a 100644
+--- a/libselinux/src/checkAccess.c
++++ b/libselinux/src/checkAccess.c
+@@ -6,6 +6,9 @@
+ #include "selinux_internal.h"
+ #include <selinux/avc.h>
+ #include "avc_internal.h"
++#ifdef AHL_USERSPACE_POLICY
++#include "android/android_ahl_policy.h"
++#endif
+ 
+ static pthread_once_t once = PTHREAD_ONCE_INIT;
+ static int selinux_enabled;
+@@ -26,6 +29,10 @@ int selinux_check_access(const char *scon, const char *tcon, const char *class,
+ 	security_class_t sclass;
+ 	access_vector_t av;
+ 
++#ifdef AHL_USERSPACE_POLICY
++	if (ahl_policy_active())
++		return ahl_policy_check_access(scon, tcon, class, perm);
++#endif
+ 	__selinux_once(once, avc_init_once);
+ 
+ 	if (selinux_enabled != 1)
+diff --git a/libselinux/src/procattr.c b/libselinux/src/procattr.c
+index b7a93a2..a28a416 100644
+--- a/libselinux/src/procattr.c
++++ b/libselinux/src/procattr.c
+@@ -8,6 +8,9 @@
+ #include <errno.h>
+ #include "selinux_internal.h"
+ #include "policy.h"
++#ifdef AHL_USERSPACE_POLICY
++#include "android/android_ahl_policy.h"
++#endif
+ 
+ #define UNSET (char *) -1
+ 
+@@ -123,6 +126,10 @@ static int getprocattrcon_raw(char **context, pid_t pid, const char *attr,
+ 	ssize_t ret;
+ 	int errno_hold;
+ 
++#ifdef AHL_USERSPACE_POLICY
++	if (pid == 0 && strcmp(attr, "current") == 0 && ahl_policy_active())
++		return ahl_policy_getcon(context);
++#endif
+ 	__selinux_once(once, init_procattr);
+ 	init_thread_destructor();
+ 
