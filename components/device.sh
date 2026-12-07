@@ -25,7 +25,7 @@ build() {
   local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs | sed -E 's#(^| )((system|vendor)/)#\1out/target/product/generic_x86_64/\2#g')
   take_slots ${AHL_AOSP_SLOTS:-3}
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config \
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config out/host/linux-x86/bin/ahl_audio_hal \
     && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
@@ -53,6 +53,14 @@ build() {
   while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
   cp $PO/root/init.environ.rc $OUT/init.environ.rc; mkdir -p $OUT/vendor/etc
+  # the audio HAL of AHL (aosp/vendor/ahl/hal/audio, AOSP's reference HAL on PipeWire): a host program (glibc role) of this
+  # build, with the host libraries of the build it needs, beside it as its RUNPATH ($ORIGIN/../lib64) finds them
+  mkdir -p $OUT/host/bin $OUT/host/lib64; cp $HX/bin/ahl_audio_hal $OUT/host/bin/
+  local todo=$OUT/host/bin/ahl_audio_hal more
+  while [ -n "$todo" ]; do more=
+    for f in $todo; do for l in $(readelf -d $f | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'); do
+      [ -f $HX/lib64/$l ] && [ ! -f $OUT/host/lib64/$l ] && { cp $HX/lib64/$l $OUT/host/lib64/; more="$more $OUT/host/lib64/$l"; }; done; done
+    todo=$more; done
   # system/etc/linker.config.pb as the make part of the build writes it for the system image (build/make/core/Makefile,
   # SYSTEM_LINKER_CONFIG), over this world's system: the stub libraries it provides and what it requires from the APEXes
   # (libnativeloader of the ART APEX ...); without it linkerconfig links the default namespace to no APEX
