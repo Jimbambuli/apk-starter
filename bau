@@ -256,11 +256,12 @@ failed() { FAILED_PARTS+=("$1"); echo "$1" >> $LOGD/failed-parts; [ -n "$KEEP_GO
 # OUTDIR.txt and no CPU for 90 s, or longer than its limit (default 300 s; win, files 600 s). Then the stacks of its processes go
 # to OUTDIR/wd.log.hang (ART writes its thread dumps to the app's log or the device world's logcat, copied there too), the part's
 # processes end and bau says "hang: PART ...". Its processes: its process group and those whose command line or environment names
-# OUTDIR (the broker runs in a session of its own).
+# OUTDIR (the broker runs in a session of its own). A part is no run of its own in wd.sh's register (WD_RUN set): bau's caller
+# registers the whole bau.
 guard() {
   local o=$1 part lim=300 r; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
   case $part in win|files) lim=600;; esac
-  mkdir -p $o; WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
+  mkdir -p $o; WD_RUN=${WD_RUN:-part} WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
   [ $r = 124 ] && echo "hang: $part: $(tail -1 $o/wd.log)" >&3
   return $r
 }
