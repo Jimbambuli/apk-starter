@@ -355,6 +355,8 @@ final class Zygote {
         long[] wl = z.wl.remove(pid);
         if (wl != null && wl[0] != 0) WlFocus.stop(wl[0]);
         if (s != null && s.codePkg != null) Rpc.stop(dir(z.uid) + "/iso/" + s.uid + ".sock");
+        // its session ends with it, though another process of the app may hold its descriptors (SCM_RIGHTS, fork)
+        else if (s != null && s.pid > 0) Rpc.endSessions(Broker.sockDir + "/" + z.uid + ".sock", s.pid);
         if (s != null) try { Am.processDied(s, code); } catch (RuntimeException e) { D.log("broker: " + android.util.Log.getStackTraceString(e)); }
         if (z.children.isEmpty()) IDLE.schedule(() -> endIdle(z), IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }

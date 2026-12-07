@@ -17,6 +17,8 @@ final class Rpc {
     static native boolean serve(String socketPath, android.os.IBinder root, int maxThreads, int uid, int sandbox);
     /** Ends serving: the socket is gone when it returns, its sessions end. */
     static native void stop(String socketPath);
+    /** Ends the sessions of socketPath whose peer is pid (as this process sees it), also those whose descriptors another process holds. */
+    static native void endSessions(String socketPath, int pid);
     /** The pid that process pid (as seen here, Binder.getCallingPid()) has in its own pid namespace (Process.myPid() there). */
     static native int innerPid(int pid);
     /** Thread priority (Priority): thread tid of process pid (both as seen here) to niceness prio; what happened, "error ..."
