@@ -177,6 +177,7 @@ final class StandIns {
 
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION || reply == null) return super.onTransact(code, data, reply, flags);
+            if (SEEN.add("SurfaceFlingerAIDL+" + code)) D.log("stand-in: SurfaceFlingerAIDL call " + code + " from pid " + getCallingPid());
             int s;
             switch (code) {
                 case 2:   // createDisplayEventConnection
