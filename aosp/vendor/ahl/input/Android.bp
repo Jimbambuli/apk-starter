@@ -11,3 +11,14 @@ cc_library_host_shared {
     cflags: ["-D__ANDROID_HOST__", "-DANDROID_UTILS_REF_BASE_DISABLE_IMPLICIT_CONSTRUCTION", "-Wall", "-Wno-unused-parameter"],
     compile_multilib: "64",
 }
+
+// The device build's InputReader reads from AHL's Wayland bridge instead of /dev/input (AHL draft §9): InputManager.cpp loads
+// this library by ro.input.event_hub_library (frameworks-native-0013).
+cc_library_shared {
+    name: "libahl_eventhub",
+    srcs: ["EventHubSource.cpp"],
+    header_libs: ["libbatteryservice_headers", "libinputreader_headers", "libinputflinger_headers"],
+    compile_multilib: "64",
+    shared_libs: ["libbase", "libinput", "liblog", "libutils"],
+    cflags: ["-Wall", "-Werror", "-Wno-unused-parameter"],
+}
