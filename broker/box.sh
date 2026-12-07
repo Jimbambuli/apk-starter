@@ -67,6 +67,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     p=$DV$1; shift
     exec $B/spawn $sock - env -i "${he[@]}" $p "$@"
   fi
+  # the GPU (render-server.sh): a native service of init's group graphics (AHL_HAL_GPU from ahl.Hals: SurfaceFlinger, the
+  # composer, the allocator) gets a render server of its own instead of /dev/dri; natively it ends with this process, which
+  # becomes the service's bwrap
+  VS=; if [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_GPU" ] && [ -z "$IN" ]; then
+    . $B/render-server.sh; VS=$DW/venus/$(basename $sock .sock); render_server $VS || exit 1; export AHL_VENUS_SOCK=$VS/vtest
+  fi
   # a native service's directory under /data that init.rc makes for it and that its command line names (keystore2's
   # /data/misc/keystore): its own, kept in the world's /data
   hd=(); [ $role = hal ] && [ -n "$DW" ] && for a in "$@"; do [ "${a#/data/}" != "$a" ] && mkdir -p $AHL_SYS${a#/data} && hd+=($a); done
@@ -83,11 +89,13 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw --dev-bind /dev/null /dev/hwbinder)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
+    [ -n "$VS" ] && hb+=(--bind $VS/vtest /dev/socket/venus)
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
+    [ -n "$VS" ] && fs+=(--sandbox-expose-path=$VS)
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
@@ -106,6 +114,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # signal takes the HAL along then.
   mkdir -p /dev/socket && ln -sfn /proc/self/fd/5 /dev/socket/rpc_servicemanager
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder   # as above (no HIDL services)
+  [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
   $B/spawn - - env -i PATH=/system/bin:/vendor/bin "$@" 200>&- & h=$!
   read -r -u 200 & r=$!
   wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e

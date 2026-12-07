@@ -15,6 +15,7 @@ FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.gi
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
+  meson --version; ninja --version; python3 -c 'import mako; print("mako", mako.__version__)'   # Mesa's Venus driver (mesa_venus)
   hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c
 }
 build() {
@@ -139,6 +140,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
       -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1) || return 1
   done
   printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libahl_d_wlfocus.so libandroid_servers.so libalarm_jni.so >> $OUT/system/etc/public.libraries.txt
+  mesa_venus $X/external/mesa3d || return 1
   # init's linker configuration for this world, with its real paths in the Flatpak
   mkdir -p $OUT/linkerconfig
   $HX/bin/linkerconfig --root $OUT --treblelize --target $OUT/linkerconfig > $OUT/.linkerconfig.log 2>&1 || { tail -5 $OUT/.linkerconfig.log; return 1; }
@@ -146,4 +148,40 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     sed -E -i 's#^(namespace\.[^ ]+\.permitted\.paths) *\+?= *(/(system|vendor|apex|product|system_ext|odm)(/.*)?)$#&\n\1 += '$FLATPAK_ROOT'\2#' $f; done
   rm -f $OUT/.inputs; mv $OUT/.files $OUT/files.txt
   du -sh $OUT/system $OUT/vendor $OUT/apex
+}
+# Vulkan of the world's bionic processes (AHL draft 7.2 §11): Mesa's Venus driver of the tree (external/mesa3d with
+# aosp/patches/external-mesa3d-0001), vendor/lib64/hw/vulkan.virtio.so as ro.hardware.vulkan=virtio loads it. Soong builds
+# no Venus, so Meson with the tree's clang against the NDK sysroot (as the natives above); android-stub: Mesa's stub
+# libraries of libcutils, libhardware, liblog, libnativewindow and libsync for the link, the world's at run time; libdrm the
+# world's vendor library (minigbm's). It reaches its render server over vtest (device-world.sh: vendor.mesa.vn.debug,
+# vendor.mesa.vtest.socket.name; broker/box.sh hal), Gralloc buffers through minigbm's gralloc0 module (u_gralloc CrOS API).
+mesa_venus() {   # SRC: Mesa's source
+  local src=$1 B=$BUILD/mesa-venus-$ARCH S=$X/out/soong/ndk/sysroot I=$X/out/soong/.intermediates
+  # the tree's default clang (Soong's ClangDefaultVersion) and its NDK libc++, linked statically (Mesa's few C++ files)
+  local CLV=$(sed -n 's/^[[:space:]]*ClangDefaultVersion *= *"\(clang-r[0-9a-z]*\)".*/\1/p' $X/build/soong/cc/config/global.go)
+  local CLD=$X/prebuilts/clang/host/linux-x86/$CLV/bin CXX=$X/prebuilts/clang/host/linux-x86/$CLV/android_libc++/ndk/x86_64
+  mkdir -p $B.crt $B.pc
+  # the crt objects of the device build (the NDK sysroot of the tree has none for API 35)
+  for f in crtbegin_so crtend_so crtbegin_dynamic crtend_android; do ln -sfn $I/bionic/libc/$f/android_x86_64/$f.o $B.crt/$f.o; done
+  local v=$(sed -n "s/^ *version *: *'\(2\.4\.[0-9]*\)'.*/\1/p" $X/external/libdrm/meson.build | head -1)
+  printf 'Name: libdrm\nDescription: libdrm of the device world\nVersion: %s\nCflags: -I%s -I%s/include/drm\nLibs: -L%s -ldrm\n' \
+    $v $X/external/libdrm $X/external/libdrm $OUT/vendor/lib64 > $B.pc/libdrm.pc
+  { echo "[binaries]"
+    echo "c = ['$CLD/clang', '--target=x86_64-linux-android35', '--sysroot=$S', '-B$B.crt']"
+    echo "cpp = ['$CLD/clang++', '--target=x86_64-linux-android35', '--sysroot=$S', '-B$B.crt']"
+    echo "ar = '$CLD/llvm-ar'"; echo "strip = '$CLD/llvm-strip'"; echo "pkg-config = 'pkg-config'"
+    echo "[built-in options]"
+    echo "cpp_args = ['-nostdinc++', '-isystem', '$CXX/include/c++/v1', '-isystem', '$CLD/../include/c++/v1']"
+    echo "cpp_link_args = ['-nostdlib++', '-L$CXX/lib', '-lc++_static', '-lc++abi']"
+    echo "[properties]"; echo "pkg_config_libdir = '$B.pc'"
+    echo "[host_machine]"; echo "system = 'android'"; echo "cpu_family = 'x86_64'"; echo "cpu = 'x86_64'"; echo "endian = 'little'"; } > $B.cross
+  rm -rf $B
+  PKG_CONFIG_LIBDIR=$B.pc meson setup $B $src --cross-file $B.cross --buildtype=release -Dplatforms=android -Dandroid-stub=true \
+    -Dplatform-sdk-version=35 -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=false -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
+    -Dgbm=disabled -Dglx=disabled -Dllvm=disabled -Dshader-cache=disabled -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+    -Dvalgrind=disabled -Dlibunwind=disabled -Dandroid-libbacktrace=disabled -Dperfetto=false -Dbuild-tests=false > $LOG.mesa 2>&1 \
+    || { tail -20 $LOG.mesa; return 1; }
+  nice -n 19 ionice -c3 ninja -C $B -j 4 src/virtio/vulkan/libvulkan_virtio.so >> $LOG.mesa 2>&1 || { tail -20 $LOG.mesa; return 1; }
+  mkdir -p $OUT/vendor/lib64/hw; cp $B/src/virtio/vulkan/libvulkan_virtio.so $OUT/vendor/lib64/hw/vulkan.virtio.so
+  $CLD/llvm-strip --strip-unneeded $OUT/vendor/lib64/hw/vulkan.virtio.so
 }

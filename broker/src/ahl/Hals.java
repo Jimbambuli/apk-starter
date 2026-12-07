@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *     AIDL ones and native ones (passthrough libraries: openDeclaredPassthroughHal, the gralloc mapper);
  * <li>started: the init services of class early_hal and hal in vendor/etc/init/*.rc, all of them when an instance is first
  *     asked for (init's class_start early_hal and hal at boot, here on first need), each in a sandbox of its own as the rc
- *     file's user (box.sh hal);
+ *     file's user (box.sh hal), one of the group graphics with a render server of its own instead of /dev/dri;
  * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
  *     kernel binder), a socket of its own on which every call has its uid; it may add only declared instances, and only
  *     those of HAL processes with its uid (servicemanager's SELinux check on add).
@@ -35,6 +35,7 @@ final class Hals {
         final String name; final List<String> argv; final int uid;
         String aidl;       // "interface aidl NAME": a lazy service, started when NAME is asked for
         boolean allData;   // "capabilities DAC_OVERRIDE": init lets it reach all of /data (artd)
+        boolean gpu;       // "group ... graphics": the GPU's group on a device (ueventd: /dev/dri); here a render server of its own (box.sh hal)
         Process process;
         Rc(String name, List<String> argv, int uid) { this.name = name; this.argv = argv; this.uid = uid; }
     }
@@ -161,6 +162,7 @@ final class Hals {
         cmd.addAll(s.argv);
         ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));
         if (s.allData) pb.environment().put("AHL_HAL_ALL_DATA", "1");   // box.sh hal: the world's /data
+        if (s.gpu) pb.environment().put("AHL_HAL_GPU", "1");            // box.sh hal: Vulkan over its own render server
         s.process = pb.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
@@ -221,29 +223,30 @@ final class Hals {
         File[] fs = dir.listFiles((d, n) -> n.endsWith(".rc"));
         if (fs == null) return r;
         for (File f : fs) try {
-            String name = null, user = "root", aidl = null; List<String> argv = null; boolean take = false, all = false;
+            String name = null, user = "root", aidl = null; List<String> argv = null; boolean take = false, all = false, gpu = false;
             for (String line : Files.readAllLines(f.toPath())) {
                 String[] w = line.replaceAll("#.*", "").trim().split("\\s+");
                 if (w[0].equals("service") && w.length >= 3 || w[0].equals("on")) {
-                    if (name != null && take) r.add(rc(name, argv, user, aidl, all));
+                    if (name != null && take) r.add(rc(name, argv, user, aidl, all, gpu));
                     name = null;
                 }
                 if (w[0].equals("service") && w.length >= 3) {
-                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false;
+                    name = w[1]; argv = List.of(w).subList(2, w.length); user = "root"; aidl = null; take = false; all = false; gpu = false;
                 } else if (name != null && w[0].equals("class"))
                     take = take || (only == null ? List.of(w).contains("hal") || List.of(w).contains("early_hal") : name.equals(only));
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
                 else if (name != null && w[0].equals("interface") && w.length > 2 && w[1].equals("aidl")) { aidl = w[2]; take = take || "".equals(only); }
                 else if (name != null && w[0].equals("capabilities")) all = List.of(w).contains("DAC_OVERRIDE");
+                else if (name != null && w[0].equals("group")) gpu = List.of(w).subList(1, w.length).contains("graphics");
             }
-            if (name != null && take) r.add(rc(name, argv, user, aidl, all));
+            if (name != null && take) r.add(rc(name, argv, user, aidl, all, gpu));
         } catch (java.io.IOException e) { D.log("hals: " + f + ": " + e); }
         r.removeIf(Objects::isNull);
         return r;
     }
-    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData) {
+    private static Rc rc(String name, List<String> argv, String user, String aidl, boolean allData, boolean gpu) {
         Integer uid = AID.get(user);
-        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; return s; }
+        if (uid != null) { Rc s = new Rc(name, argv, uid); s.aidl = aidl; s.allData = allData; s.gpu = gpu; return s; }
         D.log("hals: " + name + " not started: its user " + user + " has no uid here");
         return null;
     }

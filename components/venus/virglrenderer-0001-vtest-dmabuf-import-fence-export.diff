@@ -1,0 +1,398 @@
+diff --git a/server/render_context.c b/server/render_context.c
+index b44b5b58..e6fdeff5 100644
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -32,10 +32,21 @@ render_context_dispatch_submit_fence(struct render_context *ctx,
+    const struct render_context_op_submit_fence_request *req = &request->submit_fence;
+ 
+    /* always merge fences */
+-   assert(!(req->flags & ~VIRGL_RENDERER_FENCE_FLAG_MERGEABLE));
++   assert(!(req->flags & ~(VIRGL_RENDERER_FENCE_FLAG_MERGEABLE | VIRGL_RENDERER_FENCE_FLAG_EXPORT)));
+    assert(req->ring_index < (uint32_t)ctx->timeline_count);
+-   return render_state_submit_fence(ctx->ctx_id, VIRGL_RENDERER_FENCE_FLAG_MERGEABLE,
+-                                    req->ring_index, req->seqno);
++   if (!(req->flags & VIRGL_RENDERER_FENCE_FLAG_EXPORT))
++      return render_state_submit_fence(ctx->ctx_id, VIRGL_RENDERER_FENCE_FLAG_MERGEABLE,
++                                       req->ring_index, req->seqno, NULL);
++
++   int fd = -1;
++   struct render_context_op_submit_fence_reply reply = {
++      .ok = render_state_submit_fence(ctx->ctx_id, req->flags, req->ring_index, req->seqno, &fd),
++   };
++   const bool sent = fd >= 0 ? render_socket_send_reply_with_fds(&ctx->socket, &reply, sizeof(reply), &fd, 1)
++                             : render_socket_send_reply(&ctx->socket, &reply, sizeof(reply));
++   if (fd >= 0)
++      close(fd);
++   return reply.ok && sent;
+ }
+ 
+ static bool
+diff --git a/server/render_protocol.h b/server/render_protocol.h
+index 7e38ac0c..8d4cae4f 100644
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -208,6 +208,12 @@ struct render_context_op_submit_fence_request {
+    uint32_t seqno;
+ };
+ 
++/* with VIRGL_RENDERER_FENCE_FLAG_EXPORT in flags, a reply follows */
++struct render_context_op_submit_fence_reply {
++   bool ok;
++   /* followed by the fence's sync_file if there is one */
++};
++
+ union render_context_op_request {
+    struct render_context_op_header header;
+    struct render_context_op_nop_request nop;
+diff --git a/server/render_state.c b/server/render_state.c
+index 715f85e6..a6eac654 100644
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -207,10 +207,11 @@ bool
+ render_state_submit_fence(uint32_t ctx_id,
+                           uint32_t flags,
+                           uint64_t ring_idx,
+-                          uint64_t fence_id)
++                          uint64_t fence_id,
++                          int *out_fence_fd)
+ {
+    SCOPE_LOCK_RENDERER();
+-   return vkr_renderer_submit_fence(ctx_id, flags, ring_idx, fence_id);
++   return vkr_renderer_submit_fence(ctx_id, flags, ring_idx, fence_id, out_fence_fd);
+ }
+ 
+ bool
+diff --git a/server/render_state.h b/server/render_state.h
+index 98de2722..e023bf3b 100644
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -30,7 +30,8 @@ bool
+ render_state_submit_fence(uint32_t ctx_id,
+                           uint32_t flags,
+                           uint64_t ring_idx,
+-                          uint64_t fence_id);
++                          uint64_t fence_id,
++                          int *out_fence_fd);
+ 
+ bool
+ render_state_create_resource(uint32_t ctx_id,
+diff --git a/src/proxy/proxy_context.c b/src/proxy/proxy_context.c
+index dc23ef58..f438e9c6 100644
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -15,6 +15,7 @@
+ #include "util/bitscan.h"
+ 
+ #include "proxy_client.h"
++#include "virgl_fence.h"
+ 
+ struct proxy_fence {
+    uint32_t flags;
+@@ -229,8 +230,18 @@ proxy_context_submit_fence(struct virgl_context *base,
+       .ring_index = ring_idx,
+       .seqno = fence->seqno,
+    };
+-   if (proxy_socket_send_request(&ctx->socket, &req, sizeof(req)))
++   if (proxy_socket_send_request(&ctx->socket, &req, sizeof(req))) {
++      if (!(flags & VIRGL_RENDERER_FENCE_FLAG_EXPORT))
++         return 0;
++      struct render_context_op_submit_fence_reply reply;
++      int fd = -1, fd_count = 0;
++      if (proxy_socket_receive_reply_with_fds(&ctx->socket, &reply, sizeof(reply), &fd, 1, &fd_count) &&
++          fd_count == 1) {
++         virgl_fence_set_fd(fence_id, fd);
++         close(fd);
++      }
+       return 0;
++   }
+ 
+    /* recover timeline fences and busy_mask on submit_fence request failure */
+    if (proxy_renderer.flags & VIRGL_RENDERER_ASYNC_FENCE_CB)
+diff --git a/src/venus/vkr_context.c b/src/venus/vkr_context.c
+index 4bf526a9..98a7d770 100644
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -137,8 +137,12 @@ bool
+ vkr_context_submit_fence(struct vkr_context *ctx,
+                          uint32_t flags,
+                          uint32_t ring_idx,
+-                         uint64_t fence_id)
++                         uint64_t fence_id,
++                         int *out_fence_fd)
+ {
++   if (out_fence_fd)
++      *out_fence_fd = -1;
++
+    /* retire fence on cpu timeline directly */
+    if (ring_idx == 0) {
+       ctx->retire_fence(ctx->ctx_id, ring_idx, fence_id);
+@@ -151,9 +155,11 @@ vkr_context_submit_fence(struct vkr_context *ctx,
+    }
+ 
+    /* always merge fences */
+-   assert(!(flags & ~VIRGL_RENDERER_FENCE_FLAG_MERGEABLE));
++   assert(!(flags & ~(VIRGL_RENDERER_FENCE_FLAG_MERGEABLE | VIRGL_RENDERER_FENCE_FLAG_EXPORT)));
++   const bool export = flags & VIRGL_RENDERER_FENCE_FLAG_EXPORT;
+    flags = VIRGL_RENDERER_FENCE_FLAG_MERGEABLE;
+-   bool ok = vkr_queue_sync_submit(ctx->sync_queues[ring_idx], flags, ring_idx, fence_id);
++   bool ok = vkr_queue_sync_submit(ctx->sync_queues[ring_idx], flags, ring_idx, fence_id,
++                                   export ? out_fence_fd : NULL);
+ 
+    return ok;
+ }
+diff --git a/src/venus/vkr_context.h b/src/venus/vkr_context.h
+index 12541a72..6c3c5fb5 100644
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -121,7 +121,8 @@ bool
+ vkr_context_submit_fence(struct vkr_context *ctx,
+                          uint32_t flags,
+                          uint32_t ring_idx,
+-                         uint64_t fence_id);
++                         uint64_t fence_id,
++                         int *out_fence_fd);
+ 
+ bool
+ vkr_context_submit_cmd(struct vkr_context *ctx, const void *buffer, size_t size);
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index 61b94bef..5327ba57 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -79,7 +79,8 @@ bool
+ vkr_queue_sync_submit(struct vkr_queue *queue,
+                       uint32_t flags,
+                       uint32_t ring_idx,
+-                      uint64_t fence_id)
++                      uint64_t fence_id,
++                      int *out_fence_fd)
+ {
+    TRACE_FUNC();
+    struct vkr_device *dev = queue->device;
+@@ -103,6 +104,33 @@ vkr_queue_sync_submit(struct vkr_queue *queue,
+       return false;
+    }
+ 
++   /* Exporting a sync_file has copy transference: it resets the fence. A copy of the sync_file goes back in as the
++    * fence's temporary payload, so the sync thread still sees it signal.
++    */
++   if (out_fence_fd && result == VK_SUCCESS && vk->GetFenceFdKHR && vk->ImportFenceFdKHR) {
++      const VkFenceGetFdInfoKHR get_info = {
++         .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
++         .fence = sync->fence,
++         .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
++      };
++      int fd = -1;
++      if (vk->GetFenceFdKHR(dev->base.handle.device, &get_info, &fd) == VK_SUCCESS) {
++         const VkImportFenceFdInfoKHR import_info = {
++            .sType = VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,
++            .fence = sync->fence,
++            .flags = VK_FENCE_IMPORT_TEMPORARY_BIT,
++            .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
++            .fd = fd >= 0 ? os_dupfd_cloexec(fd) : -1,
++         };
++         if (vk->ImportFenceFdKHR(dev->base.handle.device, &import_info) != VK_SUCCESS) {
++            if (import_info.fd >= 0)
++               close(import_info.fd);
++            vkr_log("failed to re-import the sync_file of fence_id %" PRIu64, fence_id);
++         }
++         *out_fence_fd = fd;
++      }
++   }
++
+    mtx_lock(&queue->sync_thread.mutex);
+    list_addtail(&sync->head, &queue->sync_thread.syncs);
+    cnd_signal(&queue->sync_thread.cond);
+diff --git a/src/venus/vkr_queue.h b/src/venus/vkr_queue.h
+index 6a3a909e..4dfa3d1a 100644
+--- a/src/venus/vkr_queue.h
++++ b/src/venus/vkr_queue.h
+@@ -93,6 +93,7 @@ bool
+ vkr_queue_sync_submit(struct vkr_queue *queue,
+                       uint32_t flags,
+                       uint32_t ring_idx,
+-                      uint64_t fence_id);
++                      uint64_t fence_id,
++                      int *out_fence_fd);
+ 
+ #endif /* VKR_QUEUE_H */
+diff --git a/src/venus/vkr_renderer.c b/src/venus/vkr_renderer.c
+index c43a96e6..e7e14867 100644
+--- a/src/venus/vkr_renderer.c
++++ b/src/venus/vkr_renderer.c
+@@ -157,7 +157,8 @@ bool
+ vkr_renderer_submit_fence(uint32_t ctx_id,
+                           uint32_t flags,
+                           uint64_t ring_idx,
+-                          uint64_t fence_id)
++                          uint64_t fence_id,
++                          int *out_fence_fd)
+ {
+    TRACE_FUNC();
+ 
+@@ -166,7 +167,7 @@ vkr_renderer_submit_fence(uint32_t ctx_id,
+       return false;
+ 
+    assert(vkr_state.cbs->retire_fence);
+-   return vkr_context_submit_fence(ctx, flags, ring_idx, fence_id);
++   return vkr_context_submit_fence(ctx, flags, ring_idx, fence_id, out_fence_fd);
+ }
+ 
+ bool
+diff --git a/src/venus/vkr_renderer.h b/src/venus/vkr_renderer.h
+index be3ae046..03391bf8 100644
+--- a/src/venus/vkr_renderer.h
++++ b/src/venus/vkr_renderer.h
+@@ -51,7 +51,8 @@ bool
+ vkr_renderer_submit_fence(uint32_t ctx_id,
+                           uint32_t flags,
+                           uint64_t ring_idx,
+-                          uint64_t fence_id);
++                          uint64_t fence_id,
++                          int *out_fence_fd);
+ 
+ bool
+ vkr_renderer_create_resource(uint32_t ctx_id,
+diff --git a/src/virglrenderer.h b/src/virglrenderer.h
+index 0bcafef4..7f00be1b 100644
+--- a/src/virglrenderer.h
++++ b/src/virglrenderer.h
+@@ -452,6 +452,8 @@ VIRGL_EXPORT int
+ virgl_renderer_resource_import_blob(const struct virgl_renderer_resource_import_blob_args *args);
+ 
+ #define VIRGL_RENDERER_FENCE_FLAG_MERGEABLE      (1 << 0)
++/* the fence gets a sync_file at once (virgl_renderer_get_fence_fd); venus contexts */
++#define VIRGL_RENDERER_FENCE_FLAG_EXPORT         (1 << 1)
+ VIRGL_EXPORT int virgl_renderer_context_create_fence(uint32_t ctx_id,
+                                                      uint32_t flags,
+                                                      uint32_t ring_idx,
+diff --git a/vtest/vtest.h b/vtest/vtest.h
+index b2708a20..00d80a54 100644
+--- a/vtest/vtest.h
++++ b/vtest/vtest.h
+@@ -112,6 +112,7 @@ int vtest_drm_sync_timeline_wait(uint32_t length_dw);
+ int vtest_drm_sync_query(uint32_t length_dw);
+ int vtest_drm_sync_transfer(uint32_t length_dw);
+ int vtest_resource_export_fd(uint32_t length_dw);
++int vtest_resource_import_blob(uint32_t length_dw);
+ 
+ void vtest_set_max_length(uint32_t length);
+ 
+diff --git a/vtest/vtest_protocol.h b/vtest/vtest_protocol.h
+index 1bd515c5..247ac184 100644
+--- a/vtest/vtest_protocol.h
++++ b/vtest/vtest_protocol.h
+@@ -27,7 +27,7 @@
+ 
+ #define VTEST_DEFAULT_SOCKET_NAME "/tmp/.virgl_test"
+ 
+-#define VTEST_PROTOCOL_VERSION 4
++#define VTEST_PROTOCOL_VERSION 5
+ 
+ /* 32-bit length field */
+ /* 32-bit cmd field */
+@@ -94,6 +94,9 @@
+ #define VCMD_DRM_SYNC_TRANSFER 37
+ #define VCMD_RESOURCE_EXPORT_FD 38
+ 
++/* since protocol version 5 */
++#define VCMD_RESOURCE_IMPORT_BLOB 39
++
+ #define VCMD_RES_CREATE_SIZE 10
+ #define VCMD_RES_CREATE_RES_HANDLE 0 /* must be 0 since protocol version 3 */
+ #define VCMD_RES_CREATE_TARGET 1
+@@ -349,4 +352,10 @@ struct vcmd_submit_cmd2_batch {
+ #define VCMD_RESOURCE_EXPORT_FD_RES_HANDLE 0
+ /* rsp fd */
+ 
++/* VCMD_RESOURCE_IMPORT_BLOB: a dmabuf of the client becomes a HOST3D blob resource of its context */
++#define VCMD_RES_IMPORT_BLOB_SIZE 2
++#define VCMD_RES_IMPORT_BLOB_SIZE_LO 0
++#define VCMD_RES_IMPORT_BLOB_SIZE_HI 1
++/* followed by the dmabuf fd (SCM_RIGHTS); rsp res_id */
++
+ #endif /* VTEST_PROTOCOL */
+diff --git a/vtest/vtest_renderer.c b/vtest/vtest_renderer.c
+index ba4feb1a..3fe15fd6 100644
+--- a/vtest/vtest_renderer.c
++++ b/vtest/vtest_renderer.c
+@@ -2358,7 +2358,9 @@ static int vtest_submit_cmd2_batch(struct vtest_context *ctx,
+ 
+       submit->timeline = timeline;
+       ret = virgl_renderer_context_create_fence(ctx->ctx_id,
+-                                                VIRGL_RENDERER_FENCE_FLAG_MERGEABLE,
++                                                VIRGL_RENDERER_FENCE_FLAG_MERGEABLE |
++                                                ((batch->flags & VCMD_SUBMIT_CMD2_FLAG_OUT_FENCE_FD) ?
++                                                 VIRGL_RENDERER_FENCE_FLAG_EXPORT : 0),
+                                                 batch->ring_idx,
+                                                 fence_id);
+       if (ret) {
+@@ -3053,6 +3055,56 @@ out:
+    return ret;
+ }
+ 
++int vtest_resource_import_blob(UNUSED uint32_t length_dw)
++{
++   struct vtest_context *ctx = vtest_get_current_context();
++   uint32_t buf[VCMD_RES_IMPORT_BLOB_SIZE];
++   uint32_t resp_buf[VTEST_HDR_SIZE + 1];
++   struct virgl_renderer_resource_import_blob_args args;
++   struct vtest_resource *res;
++   int ret, fd;
++
++   ret = ctx->input->read(ctx->input, buf, sizeof(buf));
++   if (ret != sizeof(buf))
++      return -1;
++   fd = vtest_receive_fd(ctx->input->data.fd);
++   if (fd < 0)
++      return fd;
++
++   res = vtest_new_resource(0);
++   if (!res) {
++      close(fd);
++      return -ENOMEM;
++   }
++
++   memset(&args, 0, sizeof(args));
++   args.res_handle = res->res_id;
++   args.blob_mem = VIRGL_RENDERER_BLOB_MEM_HOST3D;
++   args.fd_type = VIRGL_RENDERER_BLOB_FD_TYPE_DMABUF;
++   args.fd = fd;
++   args.size = buf[VCMD_RES_IMPORT_BLOB_SIZE_LO] | (uint64_t)buf[VCMD_RES_IMPORT_BLOB_SIZE_HI] << 32;
++   /* the resource owns fd from here on */
++   ret = virgl_renderer_resource_import_blob(&args);
++   if (ret) {
++      close(fd);
++      vtest_unref_resource(res);
++      return report_failed_call("virgl_renderer_resource_import_blob", ret);
++   }
++   virgl_renderer_ctx_attach_resource(ctx->ctx_id, res->res_id);
++
++   resp_buf[VTEST_CMD_LEN] = 1;
++   resp_buf[VTEST_CMD_ID] = VCMD_RESOURCE_IMPORT_BLOB;
++   resp_buf[VTEST_CMD_DATA_START] = res->res_id;
++   ret = vtest_block_write(ctx->out_fd, resp_buf, sizeof(resp_buf));
++   if (ret < 0) {
++      vtest_unref_resource(res);
++      return ret;
++   }
++
++   util_hash_table_set(ctx->resource_table, intptr_to_pointer(res->res_id), res);
++   return 0;
++}
++
+ void vtest_set_max_length(uint32_t length)
+ {
+    renderer.max_length = length;
+diff --git a/vtest/vtest_server.c b/vtest/vtest_server.c
+index 64a29e1a..5cad0af9 100644
+--- a/vtest/vtest_server.c
++++ b/vtest/vtest_server.c
+@@ -730,6 +730,8 @@ static const struct vtest_command {
+    HANDLER(DRM_SYNC_TRANSFER,           drm_sync_transfer,         true   ),
+ #endif /* ENABLE_DRM */
+    HANDLER(RESOURCE_EXPORT_FD,          resource_export_fd,        true   ),
++   /* since protocol version 5 */
++   HANDLER(RESOURCE_IMPORT_BLOB,        resource_import_blob,      true   ),
+ };
+ 
+ static int vtest_client_dispatch_commands(struct vtest_client *client)

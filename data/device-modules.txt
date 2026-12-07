@@ -35,8 +35,8 @@ surfaceflinger audioserver keystore2 plat_keystore2_key_contexts vendor_keystore
 # the key layouts, character maps and input device configurations of a device (frameworks/base/data/keyboards/keyboards.mk):
 # the input reader's keyboards, Virtual.kcm of the virtual keyboard (KeyCharacterMap.load(VIRTUAL_KEYBOARD))
 keylayout_data keychars_data idc_data
-# GLES over ANGLE, Vulkan from SwiftShader (AHL draft 7.2 §11: the CPU until Venus is a part of the build)
-libEGL_angle libGLESv1_CM_angle libGLESv2_angle vulkan.pastel
+# GLES over ANGLE; Vulkan from Mesa's Venus (AHL draft 7.2 §11), which Soong does not build: components/device.sh mesa_venus
+libEGL_angle libGLESv1_CM_angle libGLESv2_angle
 android.hardware.audio.service-aidl.example android.hardware.audio.effect.service-aidl.example
 android.hardware.power-service.example android.hardware.health-service.example android.hardware.lights-service.example
 # the APEX packages of the boot and system server class paths (P6b, FW1: 29 of them with files in use)
