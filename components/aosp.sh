@@ -204,9 +204,15 @@ build() {
 }
 # device_world PRODUCT_DIR DIR FILE...: the device build's FILEs (paths below PRODUCT_DIR) and the libraries their programs
 # need (NEEDED, transitively) into DIR/{system,vendor}, in the layout the bionic linker's default paths expect (no
-# ld.config.txt: /system/lib64, /vendor/lib64); bionic of the runtime APEX as its bootstrap copies (there is no APEX here)
+# ld.config.txt: /system/lib64, /vendor/lib64); bionic of the runtime APEX as its bootstrap copies (there is no APEX here).
+# The product directory is shared by every build of this tree (other branches build other modules into it and nothing removes
+# them), so a library is taken from vendor/lib64 only if this build's FILEs install it there (their install dependencies in the
+# ninja graph); any other vendor/lib64 file is a leftover of another build and the library comes from system/lib64.
 device_world() {
   local po=$1 d=$2 f l s t q=() seen=" " re=$(ls $X/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-readelf | tail -1); shift 2
+  local rel=${po#$X/} vl
+  vl=$(cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t query $(for f in "$@"; do echo $rel/$f; done)) || { echo "device_world: ninja query failed"; return 1; }
+  vl=$'\n'$(echo "$vl" | sed -n "s|.* $rel/vendor/lib64/||p" | sort -u)$'\n'
   mkdir -p $d/system/bin $d/system/lib64 $d/vendor/lib64
   cp $po/system/bin/bootstrap/linker64 $d/system/bin/linker64
   mkdir -p $d/system/bin/bootstrap; ln -s ../linker64 $d/system/bin/bootstrap/linker64   # the interpreter of bootstrap programs
@@ -215,7 +221,7 @@ device_world() {
   while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
     for l in $($re -d $f | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
       [[ "$seen" = *" $l "* ]] && continue; seen="$seen$l "
-      if [ -f $po/vendor/lib64/$l ]; then t=vendor/lib64 s=$po/vendor/lib64/$l
+      if [ -f $po/vendor/lib64/$l ] && [[ "$vl" = *$'\n'$l$'\n'* ]]; then t=vendor/lib64 s=$po/vendor/lib64/$l
       elif [ -f $po/system/lib64/bootstrap/$l ]; then t=system/lib64 s=$po/system/lib64/bootstrap/$l
       elif [ -f $po/system/lib64/$l ] && [ ! -L $po/system/lib64/$l ]; then t=system/lib64 s=$po/system/lib64/$l
       else echo "device_world: $l (of $f) not built"; return 1; fi
