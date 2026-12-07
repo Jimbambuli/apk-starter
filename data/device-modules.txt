@@ -6,7 +6,7 @@
 # (java_sdk_library: the .impl module installs the jar)
 app_process libandroid_servers framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
 telephony-common voip-common ims-common framework-ondeviceintelligence-platform.impl com.android.location.provider.impl
-framework-virtualization service-virtualization service-compos SettingsProvider PackageInstaller ExtShared
+com.android.virt SettingsProvider PackageInstaller ExtShared
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
 # init's role (device-world.sh): property area, linker configuration at run time is the built one, the log daemon
 ahl_property_area logd logcat sh toybox
