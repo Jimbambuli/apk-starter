@@ -1,0 +1,123 @@
+diff --git a/libs/binder/IActivityManager.cpp b/libs/binder/IActivityManager.cpp
+--- a/libs/binder/IActivityManager.cpp
++++ b/libs/binder/IActivityManager.cpp
+@@ -40,6 +40,7 @@
+     virtual int openContentUri(const String16& stringUri)
+     {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeString16(stringUri);
+         status_t ret = remote()->transact(OPEN_CONTENT_URI_TRANSACTION, data, & reply);
+@@ -67,6 +68,7 @@
+                                      const String16& callingPackage)
+     {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeStrongBinder(IInterface::asBinder(observer));
+          data.writeInt32(event);
+@@ -85,6 +87,7 @@
+                                                 const int32_t uids[], size_t nUids,
+                                                 /*out*/ sp<IBinder>& observerToken) {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeStrongBinder(IInterface::asBinder(observer));
+          data.writeInt32(event);
+@@ -106,6 +109,7 @@
+     virtual status_t unregisterUidObserver(const sp<IUidObserver>& observer)
+     {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeStrongBinder(IInterface::asBinder(observer));
+          status_t err = remote()->transact(UNREGISTER_UID_OBSERVER_TRANSACTION, data, &reply);
+@@ -118,6 +122,7 @@
+     virtual status_t addUidToObserver(const sp<IBinder>& observerToken,
+                                       const String16& callingPackage, int32_t uid) {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeStrongBinder(observerToken);
+          data.writeString16(callingPackage);
+@@ -132,6 +137,7 @@
+     virtual status_t removeUidFromObserver(const sp<IBinder>& observerToken,
+                                            const String16& callingPackage, int32_t uid) {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeStrongBinder(observerToken);
+          data.writeString16(callingPackage);
+@@ -146,6 +152,7 @@
+     virtual bool isUidActive(const uid_t uid, const String16& callingPackage)
+     {
+          Parcel data, reply;
++         data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+          data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+          data.writeInt32(uid);
+          data.writeString16(callingPackage);
+@@ -160,6 +167,7 @@
+     virtual int32_t getUidProcessState(const uid_t uid, const String16& callingPackage)
+     {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeInt32(uid);
+         data.writeString16(callingPackage);
+@@ -176,6 +184,7 @@
+                                     const uid_t uid,
+                                     int32_t* outResult) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeString16(permission);
+         data.writeInt32(pid);
+@@ -190,6 +199,7 @@
+ 
+     virtual status_t logFgsApiBegin(int32_t apiType, int32_t appUid, int32_t appPid) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeInt32(apiType);
+         data.writeInt32(appUid);
+@@ -205,6 +215,7 @@
+ 
+     virtual status_t logFgsApiEnd(int32_t apiType, int32_t appUid, int32_t appPid) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeInt32(apiType);
+         data.writeInt32(appUid);
+@@ -221,6 +232,7 @@
+     virtual status_t logFgsApiStateChanged(int32_t apiType, int32_t state, int32_t appUid,
+                                            int32_t appPid) {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeInt32(apiType);
+         data.writeInt32(state);
+@@ -237,6 +249,7 @@
+ 
+     virtual status_t registerProcessObserver(const sp<app::IProcessObserver>& observer) {
+         Parcel data;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         Parcel reply;
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeStrongBinder(observer);
+@@ -249,6 +262,7 @@
+ 
+     virtual status_t unregisterProcessObserver(const sp<app::IProcessObserver>& observer) {
+         Parcel data;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         Parcel reply;
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         data.writeStrongBinder(observer);
+@@ -261,6 +275,7 @@
+ 
+     virtual status_t getRunningAppProcesses(::std::vector<app::RunningAppProcessInfo>* output) {
+         Parcel data;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         Parcel reply;
+         data.writeInterfaceToken(IActivityManager::getInterfaceDescriptor());
+         status_t err = remote()->transact(GET_RUNNING_APP_PROCESSES, data, &reply, 0);

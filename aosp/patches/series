@@ -53,5 +53,6 @@ frameworks/native frameworks-native-0015-rpc-oneway-numbering-new-sender-node.di
 frameworks/native frameworks-native-0016-rpc-calling-sid.diff
 frameworks/native frameworks-native-0017-rpc-frozen-state-callback-unsupported.diff
 frameworks/native frameworks-native-0018-appops-proxy-rpc.diff
+frameworks/native frameworks-native-0019-activity-manager-proxy-rpc.diff
 device/generic/goldfish device-generic-goldfish-0001-hwc3-wayland-frame-composer.diff
 external/selinux external-selinux-0001-userspace-policy.diff
