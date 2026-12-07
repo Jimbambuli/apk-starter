@@ -301,6 +301,15 @@ public final class D {
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
         if (a[0].equals("broker")) {
+            // In the device ART (app_process64) RuntimeInit's handler of uncaught exceptions asks the activity manager to
+            // kill the process: the broker is the service manager itself, libbinder waits for one forever and the handler
+            // holds ActivityManager's singleton, every later caller blocks (a hang, not an end). As system_server, the broker
+            // ends: logged, then killed; its sandbox ends with it (device-world.sh)
+            if (System.getenv("AHL_DEVICE_ART") != null) Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+                log("broker: FATAL EXCEPTION in thread " + t.getName() + ": " + android.util.Log.getStackTraceString(e));
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            });
             init(true);
             // AudioSystem's natives, as libandroid_runtime registers them in system_server too: AudioService's parcels
             // (AudioFormat, AudioMixerAttributes) and its calls into the audio policy need them
