@@ -1,0 +1,20 @@
+diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
+--- a/libcutils/ashmem-dev.cpp
++++ b/libcutils/ashmem-dev.cpp
+@@ -96,9 +96,13 @@ static bool __has_memfd_support() {
+     // Check that the kernel supports the ashmem ioctls on a memfd.
+     int ashmem_size = TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_GET_SIZE, 0));
+     if (ashmem_size != static_cast<int>(buf_size)) {
+-        ALOGE("ioctl(ASHMEM_GET_SIZE): %d != buf_size: %zd , no ashmem-memfd compat support",
+-              ashmem_size, buf_size);
+-        return false;
++        // AHL: a Linux kernel without ashmem has no ashmem-memfd compat ioctls either; every process here uses memfd
++        // (this file's memfd paths), so memfd is used without them
++        if (access("/dev/ashmem", F_OK) == 0 || !android::base::GetBoolProperty("ro.ahl.memfd_without_ashmem", false)) {
++            ALOGE("ioctl(ASHMEM_GET_SIZE): %d != buf_size: %zd , no ashmem-memfd compat support",
++                  ashmem_size, buf_size);
++            return false;
++        }
+     }
+ 
+     if (debug_log) {
