@@ -158,8 +158,10 @@ final class Broker {
             if (published != null) { published.put(n, b); return; }
             if (Hals.add(n, b)) { Rpc.serviceAdded(n, b); return; }   // a HAL process' declared instance
             // on the device-ART path the system services of this process (SystemServices.boot) and the system's native
-            // processes (uid 1000) add theirs, as on a device (servicemanager: the SELinux context of system_server)
-            if (System.getenv("AHL_DEVICE_ART") != null && (Binder.getCallingPid() == Process.myPid() || Binder.getCallingUid() == Process.SYSTEM_UID)) {
+            // processes (uid 1000, and the native services' own uids: keystore2) add theirs, as on a device (servicemanager:
+            // the SELinux contexts of system_server and the native services)
+            if (System.getenv("AHL_DEVICE_ART") != null && (Binder.getCallingPid() == Process.myPid() || Binder.getCallingUid() == Process.SYSTEM_UID
+                    || Hals.nativeUid(Binder.getCallingUid()))) {
                 SERVICES.put(n, b); Rpc.serviceAdded(n, b); return;
             }
             throw new SecurityException("addService not allowed for uid " + Binder.getCallingUid()); // servicemanager: SELinux denies apps

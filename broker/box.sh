@@ -67,8 +67,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     p=$DV$1; shift
     exec $B/spawn $sock - env -i "${he[@]}" $p "$@"
   fi
+  # a native service's directory under /data that init.rc makes for it and that its command line names (keystore2's
+  # /data/misc/keystore): its own, kept in the world's /data
+  hd=(); [ $role = hal ] && [ -n "$DW" ] && for a in "$@"; do [ "${a#/data/}" != "$a" ] && mkdir -p $AHL_SYS${a#/data} && hd+=($a); done
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
+    for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
     [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --dev-bind-try /dev/udmabuf /dev/udmabuf --unshare-user --uid $uid --gid $uid); fi
@@ -77,12 +81,14 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
+    for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
+  for a in "${hd[@]}"; do mkdir -p ${a%/*} && ln -sfn $AHL_SYS${a#/data} $a; done
   [ $role = properties ] && exec 200>&- && exec env -i PATH=/system/bin:/vendor/bin "$@"
   # the HAL dies with the broker, as natively (--die-with-parent): fd 200 ends once the broker's spawn is gone; this
   # shell then ends the HAL (and, if the HAL ended first, the read). The shell's end alone does not: the sandbox's init

@@ -16,8 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ul>
  * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared),
  *     AIDL ones and native ones (passthrough libraries: openDeclaredPassthroughHal, the gralloc mapper);
- * <li>started: the init services of class hal in vendor/etc/init/*.rc, all of them when an instance is first asked for
- *     (init's class_start hal at boot, here on first need), each in a sandbox of its own as the rc file's user (box.sh hal);
+ * <li>started: the init services of class early_hal and hal in vendor/etc/init/*.rc, all of them when an instance is first
+ *     asked for (init's class_start early_hal and hal at boot, here on first need), each in a sandbox of its own as the rc
+ *     file's user (box.sh hal);
  * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
  *     kernel binder), a socket of its own on which every call has its uid; it may add only declared instances, and only
  *     those of HAL processes with its uid (servicemanager's SELinux check on add).
@@ -28,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "audioserver", 1041, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "keystore", 1017, "audioserver", 1041, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
@@ -53,6 +54,11 @@ final class Hals {
         for (String d : declared) if (d.startsWith(iface + "/")) r.add(d.substring(iface.length() + 1));
         return r;
     }
+
+    /** the uids of the native services started (startNative): they add their services as on a device, where
+     *  servicemanager lets their SELinux domain add them */
+    private static final Set<Integer> NATIVE_UIDS = ConcurrentHashMap.newKeySet();
+    static boolean nativeUid(int uid) { return NATIVE_UIDS.contains(uid); }
 
     private static final Map<String, Integer> PIDS = new ConcurrentHashMap<>();
     /** the pid of the HAL process that added the instance, else orElse (servicemanager's debugPid) */
@@ -82,6 +88,7 @@ final class Hals {
         for (Rc s : readRcFiles(new File(DEVICE + "/system/etc/init"), name)) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
             catch (InterruptedException | java.util.concurrent.ExecutionException e) { throw new java.io.IOException("cannot start " + name, e); }
+            NATIVE_UIDS.add(s.uid);
             return;
         }
         throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init");
@@ -182,7 +189,7 @@ final class Hals {
         return l.getLength() == 0 ? "" : l.item(0).getTextContent().trim();
     }
 
-    /** init services of class hal, or the one named only: "service NAME PATH ARGS", "class hal", "user USER" (init's
+    /** init services of class early_hal or hal, or the one named only: "service NAME PATH ARGS", "class hal", "user USER" (init's
      *  service parser, those keywords) */
     private static List<Rc> readRcFiles(File dir, String only) {
         List<Rc> r = new ArrayList<>();
@@ -198,7 +205,8 @@ final class Hals {
                 } else if (w[0].equals("on")) {
                     if (name != null && take) r.add(rc(name, argv, user));
                     name = null;
-                } else if (name != null && w[0].equals("class")) take = only == null ? List.of(w).contains("hal") : name.equals(only);
+                } else if (name != null && w[0].equals("class"))
+                    take = only == null ? List.of(w).contains("hal") || List.of(w).contains("early_hal") : name.equals(only);
                 else if (name != null && w[0].equals("user") && w.length > 1) user = w[1];
             }
             if (name != null && take) r.add(rc(name, argv, user));
