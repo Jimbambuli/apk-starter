@@ -19,9 +19,9 @@ run() {   # run NAME ABI ("": the kernel's)
   fi
   # an accent color of the desktop (a fake Settings portal): the broker writes Dynamic Color's overlays and idmaps to /data/resource-cache
   printf '%s\n' "org.freedesktop.appearance accent-color (ddd) 1.0 0.5 0.0" > $O/look-$1.ctl
-  AHL_GUI_HELPER="env AHL_FAKE_LOOK=$O/look-$1.ctl python3 -I $T/broker/portalfake.py $O/none-$1" \
   local bad= l n may=$MAY abi=$2 until="waitlog:ISO done" w=wait:1; [ $1 = kernel ] && ! grep -qw landlock /sys/kernel/security/lsm 2>/dev/null && abi=0
   [ "$abi" = 0 ] && until="waitlog:ISO app pid" w=wait:8   # time for the three binds to be refused
+  AHL_GUI_HELPER="env AHL_FAKE_LOOK=$O/look-$1.ctl python3 -I $T/broker/portalfake.py $O/none-$1" \
   AHL_EXTRA="$T/broker/prov.apk io.github.jimbambuli.ahl.prov 10124" bash $T/broker/gui.sh $t $o $T/broker/isotest.apk io.github.jimbambuli.ahl.isotest 10170 "" "$until" $w > $o.txt 2>&1
   grep -a '^ISO ' $o/app.log > $o-iso.txt
   if [ "$abi" = 0 ]; then
