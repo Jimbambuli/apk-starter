@@ -1,13 +1,12 @@
 #!/bin/bash
-# device-world.sh: the broker in the device ART (AHL draft 7.1 §4, §18 variant A), as apk-starter starts it. Only in a
-# Flatpak sandbox: its root and /dev
-# are a writable tmpfs, AHL has init's role there. The device world (components/device.sh) is read only at $AHL_TREE/device
+# device-world.sh: the broker in the device ART (AHL draft 7.1 §4, §18 variant A), as apk-starter starts it, in a sandbox
+# whose root and /dev are a writable tmpfs (the Flatpak's; natively the test sandbox of tests/smoke/device.sh); AHL has init's
+# role there. The device world (components/device.sh) is read only at $AHL_TREE/device
 # (/app/ahl/device); its fixed paths become symlinks in this sandbox's root and /dev: /system, /vendor, /apex, /product,
 # /system_ext, /linkerconfig, /data, /dev/__properties__, /dev/socket. Then init's steps: the property service, the log daemon
 # (AOSP's logd), derive_classpath, working directory /, and the broker in the device build's ART (app_process64). The sandbox
 # ends with the broker: a Flatpak sandbox lives while any of its processes does (FW1).
 set -e
-[ -f /.flatpak-info ] || { echo "device-world: the device-ART path runs in the Flatpak only" >&2; exit 2; }
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
 V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket $V/home $V/dexopt $V/linkerconfig; chmod 700 $V

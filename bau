@@ -125,6 +125,8 @@ FAILED_PARTS=()
 failed() { FAILED_PARTS+=("$1"); [ -n "$KEEP_GOING" ] || exit 1; }   # a smoke part failed
 if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   take_slots 1
+  T0=$(date +%s); O=$LOGD/smoke-device   # the device-ART path: device world (§18), init's role, the broker in the device ART
+  if bash $TREE/broker/device.sh $TREE $O > $O.txt 2>&1; then echo "device   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "device   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; tail -15 $O/broker.log; failed device; fi
   T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
   export AHL_DEXOPT=$LOGD/dexopt
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
