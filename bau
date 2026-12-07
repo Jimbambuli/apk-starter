@@ -123,29 +123,17 @@ echo "tree     $TREE"
 
 FAILED_PARTS=()
 failed() { FAILED_PARTS+=("$1"); [ -n "$KEEP_GOING" ] || exit 1; }   # a smoke part failed
-# A smoke part that makes no progress hangs: no new file or output in OUTDIR or OUTDIR.txt for 90 s, or longer than its limit
-# (default 300 s; win, files 600 s). Then the stacks of its Android processes go to OUTDIR/hang (SIGQUIT: ART writes them to the
-# app's log or the device world's logcat; the kernel's wait channel of each thread), the part's processes are killed and bau
-# says "hang: PART ...". Its processes: those whose command line or environment names OUTDIR (the broker runs in a session of
-# its own).
+# A smoke part that makes no progress hangs (tools/wd.sh, the one watchdog of every run): no new file or output in OUTDIR or
+# OUTDIR.txt and no CPU for 90 s, or longer than its limit (default 300 s; win, files 600 s). Then the stacks of its processes go
+# to OUTDIR/wd.log.hang (ART writes its thread dumps to the app's log or the device world's logcat, copied there too), the part's
+# processes end and bau says "hang: PART ...". Its processes: its process group and those whose command line or environment names
+# OUTDIR (the broker runs in a session of its own).
 guard() {
-  local o=$1 part p n last=0 t0=$SECONDS lim=300 why= q h; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
+  local o=$1 part lim=300 r; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
   case $part in win|files) lim=600;; esac
-  mkdir -p $o; setsid "$@" 3>&- & p=$!
-  local tl=$SECONDS
-  while kill -0 $p 2> /dev/null; do sleep 5
-    n=$(find $o $o.txt -newermt "@$last" -printf '%T@\n' 2> /dev/null | sort -n | tail -1)
-    if [ -n "$n" ]; then last=$n; tl=$SECONDS; fi
-    if [ $((SECONDS - tl)) -ge 90 ]; then why="no progress for 90 s"; elif [ $((SECONDS - t0)) -ge $lim ]; then why="longer than $lim s"; fi
-    [ -z "$why" ] && continue
-    h=$o/hang; mkdir -p $h; q=$(grep -lsaF "$o" /proc/[0-9]*/cmdline /proc/[0-9]*/environ | cut -d/ -f3 | sort -un)
-    for n in $q; do echo "== $n $(tr '\0' ' ' < /proc/$n/cmdline | cut -c1-200)"; for t in /proc/$n/task/*; do echo "$(cat $t/comm) $(cat $t/wchan)"; done | sort | uniq -c; done > $h/threads.txt 2>&1
-    for n in $q; do case $(cat /proc/$n/comm 2> /dev/null) in app_process64|dalvikvm64|ahl.*|*.*) kill -QUIT $n 2> /dev/null;; esac; done; sleep 3
-    for n in $q; do [ "$(cat /proc/$n/comm 2> /dev/null)" = app_process64 ] && nsenter -t $n -U -m --preserve-credentials /system/bin/logcat -d -b all > $h/logcat-$n.txt 2>&1; done
-    kill -KILL -- -$p $q 2> /dev/null; wait $p 2> /dev/null
-    echo "hang: $part $why (stacks: $h)" | tee $h/reason.txt >&3; return 124
-  done
-  wait $p
+  mkdir -p $o; WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
+  [ $r = 124 ] && echo "hang: $part: $(tail -1 $o/wd.log)" >&3
+  return $r
 }
 # smoke parts of the host-ART path that do not run on the device-ART path yet (tests/smoke/new-path-open.txt: part, reason): named, not run
 open_part() { local r; r=$(awk -v p=$1 '$1 == p {$1 = ""; print substr($0, 2)}' $R/tests/smoke/new-path-open.txt); [ -n "$r" ] && printf '%-8s open on the new path: %s\n' $1 "$r"; }
