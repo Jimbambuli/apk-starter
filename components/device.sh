@@ -98,6 +98,8 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   { echo '<?xml version="1.0" encoding="utf-8"?>'; echo '<apex-info-list>'; } > $OUT/apex/apex-info-list.xml
   # The package files stay where the system image has them (PackageManagerService parses every active one, InstallPackageHelper
   # scanApexPackages); a compressed one also decompressed, as apexd keeps it in /data/apex/decompressed (its active path).
+  # Their paths as apexd writes them, real ones: the world's (FLATPAK_ROOT, natively the same); PackageManagerService scans the
+  # APKs of an APEX only if its preinstalled path lies in a partition's canonical folder (resolveApexToScanPartition).
   mkdir -p $OUT/system/apex/decompressed
   for f in $(grep -E '^system/apex/[^/]+\.c?apex$' $OUT/.inputs); do
     cp --reflink=auto $PO/$f $OUT/system/apex/
@@ -107,7 +109,7 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     $HX/bin/deapexer --debugfs_path $HX/bin/debugfs_static --fsckerofs_path $HX/bin/fsck.erofs extract $a $OUT/apex/$n > /dev/null
     rm -rf $OUT/apex/$n/lib   # no 32 bit
     m=/system/apex/${f##*/}; if [[ $f = *.capex ]]; then m=/system/apex/decompressed/$n@$v.decompressed.apex; mv $a $OUT$m; fi
-    echo "  <apex-info moduleName=\"$n\" modulePath=\"$m\" preinstalledModulePath=\"/system/apex/${f##*/}\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"SYSTEM\"/>" >> $OUT/apex/apex-info-list.xml
+    echo "  <apex-info moduleName=\"$n\" modulePath=\"$FLATPAK_ROOT$m\" preinstalledModulePath=\"$FLATPAK_ROOT/system/apex/${f##*/}\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"SYSTEM\"/>" >> $OUT/apex/apex-info-list.xml
   done
   echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
   # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have
