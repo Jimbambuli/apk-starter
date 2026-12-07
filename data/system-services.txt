@@ -72,6 +72,8 @@ standin installd android.os.IInstalld                              no installd: 
 standin vold android.os.IVold                                      no vold until CTS asks for it (draft 7.1 §4); StandIns.Vold
 standin android.system.suspend.ISystemSuspend/default android.system.suspend.ISystemSuspend   Android never suspends the computer (draft 7.1 §4 energy)
 standin suspend_control android.system.suspend.ISuspendControlService   as above
+standin suspend_control_internal android.system.suspend.internal.ISuspendControlServiceInternal   as above (PowerManagerService's
+#                       enableAutoSuspend waits for it without a time limit, holding its lock)
 standin connectivity android.net.IConnectivityManager                ConnectivityService aborts without BPF (gate C1, package 4 step 2)
 standin netd android.net.INetd                                     netd as a minimal answer from NetworkManager (draft 7.1 §4), not built yet
 standin netstats android.net.INetworkStatsService                  NetworkStatsService lives in service-connectivity (C1); StandIns.Netstats
