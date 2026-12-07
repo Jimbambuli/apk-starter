@@ -113,7 +113,7 @@ public class Main extends Activity {
             log("web " + (web.await(90, TimeUnit.SECONDS) ? "done" : "FAILED not done in 90 s"));
 
             log("done");
-            // last (it ends this process' session): a forked child calls with the session it inherited
+            // a forked child calls with the session it inherited: refused there (as AOSP after fork), this process' stays
             child = N.fork();
             if (child == 0) { inChild("inherit child", null, null); }
             log("inherit child " + child + " exit " + N.wait(child, 20000));
@@ -131,7 +131,7 @@ public class Main extends Activity {
             if (held != null) for (int k = 0; k < Math.min(held.length, own.length); k++) N.dup2(held[k], own[k]);
             log(what + " pid " + Process.myPid() + " memstate pid " + memPid());
         } catch (Throwable t) {
-            log(what + " " + t);
+            log(what + " pid " + Process.myPid() + " " + t);
         }
         N.exit(0);
     }

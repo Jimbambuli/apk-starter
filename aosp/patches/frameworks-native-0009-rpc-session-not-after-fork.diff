@@ -1,0 +1,70 @@
+diff --git a/libs/binder/RpcSession.cpp b/libs/binder/RpcSession.cpp
+--- a/libs/binder/RpcSession.cpp
++++ b/libs/binder/RpcSession.cpp
+@@ -21,8 +21,11 @@
+ #include <inttypes.h>
+ #include <netinet/tcp.h>
+ #include <poll.h>
++#include <pthread.h>
+ #include <unistd.h>
+ 
++#include <atomic>
++#include <mutex>
+ #include <string_view>
+ 
+ #include <binder/BpBinder.h>
+@@ -51,9 +54,28 @@ using namespace android::binder::impl;
+ using android::binder::borrowed_fd;
+ using android::binder::unique_fd;
+ 
++// A child forked without exec must not use its parent's sessions, as ProcessState after fork
++// (driver descriptor closed, verifyNotForked): the connections are the parent's, and a call or
++// reference count the child sent would be taken as the parent's. Counted in the child; there, a
++// session made before the fork answers EBADF and sends nothing.
++static std::atomic<uint32_t> gForkGeneration{0};
++
++static void childPostFork() {
++    gForkGeneration.fetch_add(1, std::memory_order_relaxed);
++}
++
+ RpcSession::RpcSession(std::unique_ptr<RpcTransportCtx> ctx) : mCtx(std::move(ctx)) {
+     LOG_RPC_DETAIL("RpcSession created %p", this);
+ 
++#if defined(__ANDROID__) || defined(__linux__)
++    static std::once_flag atFork;
++    std::call_once(atFork, [] {
++        int ret = pthread_atfork(nullptr, nullptr, childPostFork);
++        LOG_ALWAYS_FATAL_IF(ret != 0, "pthread_atfork error %s", strerror(ret));
++    });
++#endif
++    mForkGeneration = gForkGeneration.load(std::memory_order_relaxed);
++
+     mRpcBinderState = std::make_unique<RpcState>();
+ }
+ RpcSession::~RpcSession() {
+@@ -921,6 +943,12 @@ status_t RpcSession::ExclusiveConnection::find(const sp<RpcSession>& session, Co
+     connection->mConnection = nullptr;
+     connection->mReentrant = false;
+ 
++    // before any lock: another thread of the parent may have held it at the fork
++    if (session->mForkGeneration != gForkGeneration.load(std::memory_order_relaxed)) [[unlikely]] {
++        ALOGE("libbinder RpcSession can not be used after fork");
++        return -EBADF;
++    }
++
+     uint64_t tid = binder::os::GetThreadId();
+     RpcMutexUniqueLock _l(session->mMutex);
+ 
+diff --git a/libs/binder/include/binder/RpcSession.h b/libs/binder/include/binder/RpcSession.h
+--- a/libs/binder/include/binder/RpcSession.h
++++ b/libs/binder/include/binder/RpcSession.h
+@@ -420,6 +420,9 @@ private:
+ 
+     std::unique_ptr<RpcState> mRpcBinderState;
+ 
++    // fork generation this session was made in: a forked child cannot use it (RpcSession.cpp)
++    uint32_t mForkGeneration;
++
+     RpcMutex mMutex; // for all below
+ 
+     bool mStartedSetup = false;
