@@ -1,0 +1,15 @@
+# The audio HAL of AHL (aosp/vendor/ahl/hal/audio): AOSP's reference AIDL audio HAL with its primary module on the desktop's
+# PipeWire, a glibc program of the device world's host/ part (components/device.sh). As AOSP's rc of the reference HAL
+# (hardware/interfaces/audio/aidl/default/android.hardware.audio.service-aidl.example.rc); the broker starts it on the
+# first lookup of an instance of ahl_audio_hal.xml (ahl.Hals) and gives it the socket of its user (box.sh hal). Groups,
+# capabilities, rlimit, ioprio and task profiles have no counterpart on a desktop: thread priorities come from rtkit or the
+# Realtime portal (libahlprio.so).
+service vendor.audio-hal-ahl /host/bin/ahl_audio_hal
+    class hal
+    user audioserver
+    group audio camera drmrpc inet media mediadrm net_bt net_bt_admin net_bw_acct wakelock context_hub
+    capabilities BLOCK_SUSPEND SYS_NICE
+    rlimit rtprio 10 10
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh HighPerformance
+    onrestart restart audioserver

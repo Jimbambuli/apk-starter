@@ -15,7 +15,7 @@ FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.gi
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
-  hashfiles data/device-modules.txt broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/wlfocus.c
+  hashfiles data/device-modules.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/wlfocus.c
 }
 build() {
   # the tree: bau's AOSP queue holds its lock (queue_enter)
@@ -61,6 +61,16 @@ build() {
     for f in $todo; do for l in $(readelf -d $f | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'); do
       [ -f $HX/lib64/$l ] && [ ! -f $OUT/host/lib64/$l ] && { cp $HX/lib64/$l $OUT/host/lib64/; more="$more $OUT/host/lib64/$l"; }; done; done
     todo=$more; done
+  # its init service and VINTF fragment, where the broker reads those of the world's HALs (ahl.Hals)
+  mkdir -p $OUT/vendor/etc/init $OUT/vendor/etc/vintf/manifest
+  cp $R/data/ahl_audio_hal.rc $OUT/vendor/etc/init/; cp $R/data/ahl_audio_hal.xml $OUT/vendor/etc/vintf/manifest/
+  # the audio policy configuration of a generic device, as its prebuilt_etc modules install it (frameworks/av/services/audiopolicy/
+  # config/Android.bp; a Soong namespace of its own that the product does not import): the HAL makes its modules from it
+  # (AudioPolicyConfigXmlConverter: none without it), audioserver its policy
+  local ap=$X/frameworks/av/services/audiopolicy/config
+  cp $ap/audio_policy_configuration_generic.xml $OUT/vendor/etc/audio_policy_configuration.xml
+  for f in primary_audio_policy_configuration r_submix_audio_policy_configuration audio_policy_volumes default_volume_tables surround_sound_configuration_5_0; do
+    cp $ap/$f.xml $OUT/vendor/etc/; done
   # system/etc/linker.config.pb as the make part of the build writes it for the system image (build/make/core/Makefile,
   # SYSTEM_LINKER_CONFIG), over this world's system: the stub libraries it provides and what it requires from the APEXes
   # (libnativeloader of the ART APEX ...); without it linkerconfig links the default namespace to no APEX

@@ -43,8 +43,15 @@ shared_library('wlwin', 'wlwin.c', 'wlcomp.c', 'vsync.c', proto['linux-dmabuf-v1
 wlsrv = custom_target('linux-dmabuf-v1-s', input: wlp / 'stable/linux-dmabuf/linux-dmabuf-v1.xml', output: 'linux-dmabuf-v1-server-protocol.h', command: [scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
 shared_library('ahl_wlsrv', 'wlsrv.c', wlsrv, proto['linux-dmabuf-v1'][1], include_directories: include_directories('../aosp/vendor/ahl/composer/include'),
   dependencies: [wl, dependency('wayland-server'), dependency('threads')], install: true)
-# the audio HAL's streams on the desktop's PipeWire (aosp/vendor/ahl/hal/audio loads it); not built without PipeWire's headers
+# the audio HAL's streams on the desktop's PipeWire (aosp/vendor/ahl/hal/audio loads it); PipeWire's headers from pkg-config,
+# else those of option pw_include (the Flatpak SDK's, as components/broker.sh takes them for the camera) with the
+# machine's libpipewire-0.3.so.0; not built without either
 pipewire = dependency('libpipewire-0.3', required: false)
+if not pipewire.found() and get_option('pw_include') != '' and cc.has_header('pipewire/pipewire.h',
+    args: ['-I' + get_option('pw_include') / 'pipewire-0.3', '-I' + get_option('pw_include') / 'spa-0.2'])
+  pipewire = declare_dependency(compile_args: ['-I' + get_option('pw_include') / 'pipewire-0.3', '-I' + get_option('pw_include') / 'spa-0.2'],
+    link_args: ['-l:libpipewire-0.3.so.0'])
+endif
 if pipewire.found()
   shared_library('ahl_pipewire', 'pipewire.c', include_directories: include_directories('../aosp/vendor/ahl/hal/audio'),
     gnu_symbol_visibility: 'hidden', dependencies: pipewire, install: true)
