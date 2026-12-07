@@ -74,6 +74,9 @@ build() {
   cp $ap/audio_policy_configuration_generic.xml $OUT/vendor/etc/audio_policy_configuration.xml
   for f in primary_audio_policy_configuration r_submix_audio_policy_configuration audio_policy_volumes default_volume_tables surround_sound_configuration_5_0; do
     cp $ap/$f.xml $OUT/vendor/etc/; done
+  # the effects HAL's configuration, as its prebuilt_etc module installs it (hardware/interfaces/audio/aidl/default/Android.bp
+  # audio_effects_config.xml: enabled only by a Soong config variable the product does not set; the APEX has none)
+  cp $X/hardware/interfaces/audio/aidl/default/audio_effects_config.xml $OUT/vendor/etc/
   # system/etc/linker.config.pb as the make part of the build writes it for the system image (build/make/core/Makefile,
   # SYSTEM_LINKER_CONFIG), over this world's system: the stub libraries it provides and what it requires from the APEXes
   # (libnativeloader of the ART APEX ...); without it linkerconfig links the default namespace to no APEX
