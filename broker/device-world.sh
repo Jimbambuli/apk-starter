@@ -23,7 +23,7 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
   sed -E -i 's#^(namespace\.[^ ]+\.permitted\.paths) *\+?= */data(/.*)?$#&\n\1 += '$(readlink -f /data)'\2#' $f; done
 # init's property loading (build.prop files in init's order, later values win) and what AHL sets as init: no kernel binder,
 # no HIDL, ashmem over memfd, logd without kernel log and audit readers (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106)
-{ cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null
+{ cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false; } > $V/props0.txt
 { cat $V/props0.txt; for k in cpu.abilist cpu.abilist32 cpu.abilist64 brand device manufacturer model name; do

@@ -11,6 +11,7 @@
 DEPS="aosp"
 LUNCH=aosp_x86_64-bp4a-userdebug
 FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.github.Jimbambuli.ApkStarter.yml)
+VENDOR_PROP=out/target/product/generic_x86_64/vendor/build.prop   # made by the make part of the build, not a module
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
@@ -24,7 +25,8 @@ build() {
   local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs)
   take_slots ${AHL_AOSP_SLOTS:-3}
   (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs) > $LOG.m 2>&1 \
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $VENDOR_PROP $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs conv_linker_config \
+    && get_build_var PRODUCT_EXTRA_STUB_LIBRARIES > $OUT/.extra_stubs) > $LOG.m 2>&1 \
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
   local PO=$X/out/target/product/generic_x86_64 HX=$X/out/host/linux-x86 I=$X/out/soong/.intermediates rel=out/target/product/generic_x86_64 f l
@@ -48,8 +50,26 @@ build() {
   sort -u -o $OUT/.inputs $OUT/.inputs
   grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^system/apex/' > $OUT/.files \
     || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
-  while read -r f; do [ -f $PO/$f ] || continue; mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
-  cp $PO/root/init.environ.rc $OUT/init.environ.rc
+  while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
+    mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
+  cp $PO/root/init.environ.rc $OUT/init.environ.rc; mkdir -p $OUT/vendor/etc; cp $X/$VENDOR_PROP $OUT/vendor/build.prop
+  # system/etc/linker.config.pb as the make part of the build writes it for the system image (build/make/core/Makefile,
+  # SYSTEM_LINKER_CONFIG), over this world's system: the stub libraries it provides and what it requires from the APEXes
+  # (libnativeloader of the ART APEX ...); without it linkerconfig links the default namespace to no APEX
+  local mv=$X/out/soong/make_vars-${LUNCH%%-*}.mk clc=$HX/bin/conv_linker_config lc=$OUT/system/etc/linker.config.pb
+  $clc proto --force -s $X/system/core/rootdir/etc/linker.config.json -o $lc.step1
+  $clc systemprovide --source $lc.step1 --output $lc --value "$(sed -n 's/^SOONG_STUB_LIBRARIES := //p' $mv)" --system $OUT/system
+  $clc append --source $lc --output $lc --key requireLibs \
+    --value "$(for l in $(sed -n 's/^SOONG_LLNDK_MOVED_TO_APEX_LIBRARIES := //p' $mv); do printf ' %s.so' $l; done)"
+  $clc append --source $lc --output $lc --key provideLibs --value "$(for l in $(cat $OUT/.extra_stubs); do printf ' %s.so' $l; done)"
+  rm -f $lc.step1 $OUT/.extra_stubs
+  # the task profiles of libprocessgroup (/etc/task_profiles.json on a device; /etc of the Flatpak is the runtime's) as the vendor
+  # file it reads beside it, each profile without actions: no cgroup of the sandbox is writable (named deviation, probe P6c)
+  python3 -I -c 'import json,sys
+j = json.load(open(sys.argv[1]))
+for p in j.get("Profiles", []): p["Actions"] = []
+j["Attributes"] = []
+json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/profiles/task_profiles.json $OUT/vendor/etc/task_profiles.json
   ln -s system/product $OUT/product; ln -s system/system_ext $OUT/system_ext   # system-as-root: /product, /system_ext
   # APEX packages, unpacked as apexd activates them (flattened, apex-info-list.xml)
   mkdir -p $OUT/apex; local a info n v
