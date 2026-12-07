@@ -297,10 +297,10 @@ final class SystemServices {
             display = ssm.startService(com.android.server.display.DisplayManagerService.class);
             // DIAG EL1 (removed before merge): what SurfaceControl sees of the display
             try {
-                Class<?> sc = Class.forName("android.view.SurfaceControl"), dc = Class.forName("com.android.server.display.DisplayControl");
-                long[] ids = (long[]) call(dc.getName(), "getPhysicalDisplayIds", new Class<?>[0]);
-                Object tok = call(dc.getName(), "getPhysicalDisplayToken", new Class<?>[] {long.class}, ids.length > 0 ? ids[0] : 1L);
-                Object st = call(sc.getName(), "getStaticDisplayInfo", new Class<?>[] {long.class}, ids.length > 0 ? ids[0] : 1L);
+                Class<?> sc = Class.forName("android.view.SurfaceControl");
+                long[] ids = (long[]) sc.getMethod("getPhysicalDisplayIds").invoke(null);
+                Object tok = sc.getMethod("getPhysicalDisplayToken", long.class).invoke(null, ids.length > 0 ? ids[0] : 1L);
+                Object st = sc.getMethod("getStaticDisplayInfo", long.class).invoke(null, ids.length > 0 ? ids[0] : 1L);
                 D.log("DIAG display ids " + java.util.Arrays.toString(ids) + " token " + tok + " static " + st);
             } catch (Throwable e) { D.log("DIAG display: " + android.util.Log.getStackTraceString(e)); }
         });
