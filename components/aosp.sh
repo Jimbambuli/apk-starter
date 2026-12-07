@@ -1,8 +1,10 @@
 # AOSP outputs: host ART, boot jars incl. unchanged framework.jar/services.jar, host libandroid_runtime (hwui/Skia),
 # our Soong loaders (aosp/vendor/ahl). Tree: $X (repo checkout, android16-qpr2-release), patches aosp/patches/series.
 # Arch: host x86_64 only. libandroid_runtime by host path: the module name also builds the device variants.
+# Product: ahl_x86_64 (aosp/vendor/ahl/product), aosp_x86_64 without the device's 32-bit architecture.
 DEPS=""
-LUNCH=aosp_x86_64-bp4a-userdebug
+LUNCH=ahl_x86_64-bp4a-userdebug
+PRODUCT_OUT=out/target/product/ahl_x86_64
 # AOSP's software audio effects, loaded by the effects factory of libaudioeffect_jni from /vendor/lib64/soundfx
 SOUNDFX="libbundlewrapper libreverbwrapper libvisualizer libdownmix libldnhncr libdynproc libaudiopreprocessing"
 EXTRACTORS="libaacextractor libamrextractor libflacextractor libmidiextractor libmkvextractor libmp3extractor libmp4extractor libmpeg2extractor liboggextractor libwavextractor"
@@ -18,9 +20,18 @@ DEVICE_MODULES="android.hardware.lights-service.example ahl_property_area linker
 # intermediates path) and the InputReader's event source (frameworks-native-0013)
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 BRIDGE_MODULES="$HWC3 libahl_eventhub"
-TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host libahl_cas out/host/linux-x86/lib64/mediacas/libclearkeycasplugin.so $DEVICE_MODULES $BRIDGE_MODULES
+# the properties files: a device build has them from its image targets, this tree only builds what TARGETS names (BAU5: first cold build missed them)
+PROP_FILES="$PRODUCT_OUT/system/build.prop $PRODUCT_OUT/vendor/build.prop"
+TARGETS="framework framework-res ext $(printf '%s.impl ' $SDKLIBS $TESTLIBS) $(printf '%s.xml ' $SDKLIBS) services build-art-host out/host/linux-x86/lib64/libandroid_runtime.so libahl_a3_rt libahl_d_rt libahl_stagefright libahl_audioeffect_jni libahl_visualizer libahl_ldnhncr libahl_dynproc $(for l in $SOUNDFX; do echo out/host/linux-x86/lib64/soundfx/$l.so; done) libahl_shaper libahl_amidi libahl_pdfclient libahl_FFTEm libahl_dng libahl_idmap2 libahl_connectivity_jni libahl_connectivity_tiramisu_jni service-connectivity stable_cronet_components_cronet_android_cronet ServiceConnectivityResources libahl_rs_jni libahl_RS_internal libahl_RSDriver libahl_RSCacheDir ahl_bcc ahl_ld.mc out/host/linux-x86/lib64/libcompiler_rt.so out/host/linux-x86/lib64/libneuralnetworks.so $(for l in $EXTRACTORS; do echo out/host/linux-x86/lib64/extractors/$l.so; done) libahl_gpu libahl_gui libahl_kcm libahl_input libwebviewchromium_plat_support_host libahl_cas out/host/linux-x86/lib64/mediacas/libclearkeycasplugin.so $DEVICE_MODULES $BRIDGE_MODULES $PROP_FILES
  DocumentsUI ExternalStorageProvider PermissionController IntentResolver TelephonyProvider CarrierConfig Shell MediaProvider DownloadProvider ContactsProvider CalendarProvider Contacts Calendar CredentialManager CompanionDeviceManager Telecom BlockedNumberProvider AhlDocumentsUIOverlay AhlRingtonePlayer CameraExtensionsProxy WindowManager-Shell out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/package-res.apk out/soong/.intermediates/vendor/ahl/wmshell/AhlWMShellRes/android_common/busybox/R.jar out/host/linux-x86/bin/idmap2 out/soong/compat_config/merged_compat_config.xml
  $(cat $R/data/bootjar-modules.txt) $(cat $R/data/aosp-font-targets.txt)"
+# the environment of every m in the tree (FORCE_BUILD_LLVM_COMPONENTS: see build; CC_WRAPPER: ccache, if the machine has it)
+aosp_env() {
+  export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true
+  export CC_WRAPPER=$(command -v ccache || true) CCACHE_DIR=${AHL_AOSP_CCACHE:-$C/ccache-aosp} CCACHE_MAXSIZE=${AHL_AOSP_CCACHE_SIZE:-80G}
+  # compiler check by content (clang is 3.6 MB, the rest in libclang-cpp): the cache serves other trees of the same sources too
+  export CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=time_macros,include_file_mtime,file_macro CCACHE_BASEDIR=/
+}
 keytext() {
   echo "lunch $LUNCH"; echo "targets $TARGETS"
   (cd $X && HOME=$C/home $C/bin/repo manifest -r -o -)   # pinned revision of every project
@@ -28,12 +39,12 @@ keytext() {
   hashfiles aosp data/audio_effects.xml data/media_profiles.xml data/bootjar-modules.txt data/bootjar-paths.txt data/aosp-font-targets.txt data/boot-image-classes.txt
 }
 # Bring the tree to "HEAD + our series" per project, rewriting only files that differ (keeps mtimes -> no needless rebuild).
-# Projects another branch's series patched ($C/aosp-patched-projects, kept on the build machine) go back to HEAD.
+# Projects another branch's series patched ($X-patched-projects, kept on the build machine) go back to HEAD.
 apply_series() {
   local p
-  { awk '{print $1}' $R/aosp/patches/series; cat $C/aosp-patched-projects 2>/dev/null || true; } | sort -u > $C/.pp.$$
-  mv $C/.pp.$$ $C/aosp-patched-projects
-  for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u | comm -13 - $C/aosp-patched-projects); do
+  { awk '{print $1}' $R/aosp/patches/series; cat $X-patched-projects 2>/dev/null || true; } | sort -u > $X-patched-projects.$$
+  mv $X-patched-projects.$$ $X-patched-projects
+  for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u | comm -13 - $X-patched-projects); do
     if [ -n "$(git -C $X/$p status --porcelain --untracked-files=no)" ]; then echo "patch: reset $p"; git -C $X/$p checkout -- .; fi
   done
   for p in $(awk '{print $1}' $R/aosp/patches/series | sort -u); do
@@ -58,19 +69,20 @@ check_no_aosp_sed() {
 }
 build() {
   # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
-  local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
+  [ -n "${TREELOCK:-}" ] || tree_lock   # bau's queue has taken it
   apply_series
   check_no_aosp_sed || return 1
   # only our own vendor/ahl subdirs; others' subdirs stay
   local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
-  take_slots ${AHL_AOSP_SLOTS:-3}   # fewer when other work shares the machine (not in the key: same output)
   # FORCE_BUILD_LLVM_COMPONENTS: AOSP's switch for the host's LLVM and clang from their sources instead of the SDK's prebuilt ones, which need
   # libncurses.so.5 (not on the build machine, not in the Flatpak runtime); llvm-rs-cc of CtsRenderscriptTestCases runs on them.
   # Every m in this tree sets it (bau --cts too): another value makes Soong analyse everything again.
-  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
-  release_slots
-  local HX=$X/out/host/linux-x86 PO=$X/out/target/product/generic_x86_64 I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
+  # ccache for the C/C++ compiles (Soong's CC_WRAPPER, the settings of build/make/core/ccache.mk): a project that a series
+  # change rewrites compiles from the cache when its content was built before. Own cache dir and size (not native's).
+  # CC_WRAPPER is part of Soong's analysis: every m in this tree has to set the same value (bau --cts too, aosp_env).
+  (cd $X && aosp_env && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
+    && nice -n 19 ionice -c3 m -j$(nproc) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
+  local HX=$X/out/host/linux-x86 PO=$X/$PRODUCT_OUT I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
     $OUT/system/usr/keylayout $OUT/system/usr/keychars $OUT/system/lib64 $OUT/system/bin $OUT/system/webview   # bind targets: lib64, bin, webview
   # of the host output only what the processes use: the programs, the libraries they and we load by name, and those these need
@@ -205,7 +217,7 @@ build() {
   $cp $X/external/kotlinc/lib/kotlin-stdlib.jar $OUT/sdk/wmshell/
   unzip -q -p $(ls $AX/core/*/core-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core.jar; unzip -q -p $(ls $AX/core-ktx/*/core-ktx-*.aar | tail -1) classes.jar > $OUT/sdk/wmshell/androidx-core-ktx.jar
   device_world $PO $OUT/system/device $DEVICE
-  exec {TL}>&-
+  lock_free $TREELOCK
 }
 # device_world PRODUCT_DIR DIR FILE...: the device build's FILEs (paths below PRODUCT_DIR) and the libraries their programs
 # need (NEEDED, transitively) into DIR/{system,vendor}, in the layout the bionic linker's default paths expect (no

@@ -11,8 +11,11 @@ INST=--install; [ -n "$FB_NO_INSTALL" ] && INST=
 S=$WK/stage; mkdir -p $S/src; ST=${FB_STATE:-$WK/state}; RP=${FB_REPO:-$WK/repo}; mkdir -p $ST
 cp $F/$ID.yml $F/$ID.metainfo.xml $F/$ID.desktop $F/$ID.svg $S/; cp $F/src/mkroot.sh $F/src/hostlibs.sh $F/src/apk-starter.sh $F/src/ahl-box.sh $S/src/
 ln -sfn $T $S/tree
+# flatpak-builder from the distribution, else Flathub's org.flatpak.Builder (flatpak install --user flathub org.flatpak.Builder; no package needed)
+# the Builder app has a user installation of its own (its XDG_DATA_HOME): it is pointed to the user's, where the Sdk and the Platform are
+FPB=(flatpak-builder); command -v flatpak-builder > /dev/null || FPB=(flatpak run --env=FLATPAK_USER_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/flatpak org.flatpak.Builder)
 t=$(date +%s)
-flatpak-builder --user --force-clean $FB_OPTS --default-branch=$BR --repo=$RP $INST --state-dir=$ST $WK/build $S/$ID.yml
+"${FPB[@]}" --user --force-clean $FB_OPTS --default-branch=$BR --repo=$RP $INST --state-dir=$ST $WK/build $S/$ID.yml
 b=$(date +%s)
 [ -n "$FP_NO_BUNDLE" ] && { echo "build $((b-t)) s"; exit 0; }
 flatpak build-bundle $RP $WK/apk-starter-$(uname -m).flatpak $ID $BR
