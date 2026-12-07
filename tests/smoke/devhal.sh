@@ -31,15 +31,14 @@ for i in $(seq 600); do grep -q 'broker: serving /' $O/broker.log && break; kill
 exec 9> $H/run/cmd.lock; flock -s 9
 sleep 1; grep -c 'hals: started' $O/broker.log > $O/started-before.txt
 # the shell's lookups (host ART, box.sh am: dumpsys NAME), each until the instance is there (servicemanager's waitForService)
-export AHL_A=$T/art AHL_S=$T/system AHL_B=$B AHL_HOME=$H
+export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 NAMES="android.hardware.light.ILights/default android.hardware.power.IPower/default android.hardware.health.IHealth/default
   android.hardware.graphics.allocator.IAllocator/default android.hardware.audio.core.IModule/default android.hardware.audio.core.IModule/r_submix
   android.hardware.audio.core.IConfig/default android.media.audio.IHalAdapterVendorExtension/default"
 : > $O/lookup.txt
 for n in $NAMES; do
   for i in $(seq 20); do
-    timeout 30 bash $B/box.sh am cmd dumpsys $n > $O/dumpsys.out 2>&1
-    grep -q "Can't find service" $O/dumpsys.out || { echo "found $n after $i" >> $O/lookup.txt; break; }
+    timeout 30 bash $B/box.sh am cmd dumpsys $n > $O/dumpsys.out 2>&1 && { echo "found $n after $i" >> $O/lookup.txt; break; }
     sleep 0.5
   done
 done

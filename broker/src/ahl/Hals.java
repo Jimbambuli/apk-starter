@@ -57,12 +57,21 @@ final class Hals {
     /** the pid of the HAL process that added the instance, else orElse (servicemanager's debugPid) */
     static int pid(String name, int orElse) { return PIDS.getOrDefault(name, orElse); }
 
+    /** The thread the HAL processes are started from: they end with the thread that started them (spawn's and bwrap's
+     *  parent-death signal), and the thread of a lookup ends with its caller's session; this one with the broker. */
+    private static final java.util.concurrent.ExecutorService LAUNCHER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "hals"); t.setDaemon(true); return t;
+    });
+
     /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
     static synchronized void start(String name) {
         if (!declared(name)) return;
         if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"));
         for (Rc s : services) if (s.process == null || !s.process.isAlive()) {
-            try { launch(s); } catch (java.io.IOException e) { D.log("hals: cannot start " + s.name + ": " + e); }
+            try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
+            catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+                D.log("hals: cannot start " + s.name + ": " + (e.getCause() != null ? e.getCause() : e));
+            }
         }
     }
 
