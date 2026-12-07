@@ -230,17 +230,31 @@ final class SystemServices {
         }
         Map<String, Step> steps = steps();
         long t0 = System.nanoTime();
+        // a step that takes longer than 8 s: where every thread is, once (what it waits for)
+        java.util.concurrent.ScheduledExecutorService slow = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "system-services-watch"); t.setDaemon(true); return t;
+        });
         for (String n : want) {
             Step s = steps.get(n);
             if (s == null) throw new IllegalArgumentException(list + ": no step " + n);
             long s0 = System.nanoTime();
+            java.util.concurrent.ScheduledFuture<?> w = slow.schedule(() -> {
+                StringBuilder b = new StringBuilder("system services: step " + n + " runs 8 s, threads:");
+                Thread.getAllStackTraces().forEach((t, st) -> {
+                    b.append("\n\"").append(t.getName()).append("\" ").append(t.getState());
+                    for (StackTraceElement e : st) b.append("\n  at ").append(e);
+                });
+                D.log(b.toString());
+            }, 8, java.util.concurrent.TimeUnit.SECONDS);
             try {
                 s.run();
                 D.log("system services: step " + n + " ok " + (System.nanoTime() - s0) / 1000000 + " ms");
             } catch (Throwable e) {
                 D.log("system services: step " + n + " FAILED " + (System.nanoTime() - s0) / 1000000 + " ms: " + android.util.Log.getStackTraceString(e));
             }
+            w.cancel(false);
         }
+        slow.shutdown();
         D.log("system services: " + want.size() + " steps after " + (System.nanoTime() - t0) / 1000000 + " ms");
     }
 
