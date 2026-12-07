@@ -87,6 +87,31 @@ take_slots() { local n=$1 t=0; until try_slots $n; do sleep 20; t=$((t + 20)); n
 release_slots() { lock_free "${HELD[@]}"; HELD=(); }
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
+# Stall guard (7.12.: a bare `wait` also waited for the lock helpers, which end only with bau: the smoke groups were done and bau stood still
+# for an hour). AHL_STALL_SECS (default 90, 0 = off) seconds without progress end the run with a report: progress is CPU time of the
+# processes below the given pids, or a changed file in the log dir.
+tree_pids() { local p; for p in "$@"; do echo $p; tree_pids $(pgrep -P $p 2> /dev/null); done; }
+tree_cpu() { local p s=0 x; for p in $(tree_pids "$@"); do x=$(sed 's/^.*) //' /proc/$p/stat 2> /dev/null | awk '{print $12 + $13}'); s=$((s + ${x:-0})); done; echo $s; }
+alive_any() { local p; for p in "$@"; do kill -0 $p 2> /dev/null && return 0; done; return 1; }
+stall_report() {   # stall_report FILE TEXT PID...: what each process waits for (wchan), the lock files' holders, the newest logs
+  { echo "bau: STALLED: $2"; date
+    ps -o pid,ppid,etime,stat,wchan:22,args -p "$(tree_pids "${@:3}" | paste -sd,)" 2> /dev/null | cut -c1-200
+    echo "slots busy: $(busy_slots)"; echo "newest logs:"; find $LOGD -type f -printf '%TT %p\n' 2> /dev/null | sort | tail -5; } > $1
+  cat $1
+}
+# stall_guard LABEL PID...: (in the background) ends the processes below PIDS and writes $LOGD/stalled after STALL seconds without progress
+stall_guard() {
+  local label=$1 secs=${AHL_STALL_SECS:-90} last= cur t0; shift; [ "$secs" -gt 0 ] || return 0; t0=$(date +%s)
+  while alive_any "$@"; do
+    cur="$(tree_cpu "$@") $(find $LOGD -type f -printf '%T@\n' 2> /dev/null | sort -n | tail -1)"
+    if [ "$cur" != "$last" ]; then last=$cur; t0=$(date +%s)
+    elif [ $(( $(date +%s) - t0 )) -ge $secs ]; then
+      stall_report $LOGD/stalled "$label: no progress for $secs s" "$@" >&2
+      kill $(tree_pids "$@") 2> /dev/null; sleep 5; kill -9 $(tree_pids "$@") 2> /dev/null; return 0
+    fi
+    sleep 5
+  done
+}
 # The AOSP tree takes one build at a time (patches, vendor sync, m, output copy), and one m uses the whole machine (-j nproc), so the
 # builds that need the tree wait in a queue: first come, first served. A ticket is a file in $QDIR (name: nanoseconds since 1970 and the
 # pid of bau; content: pid, label, key, enq = when it joined, run = when it got the tree); the oldest live ticket takes the tree lock
@@ -121,7 +146,7 @@ queue_leave() {   # the ticket away; the duration of what ran is recorded
 }
 # queue_enter LABEL KEY DEST: 0 = it is my turn and I hold the tree lock (queue_leave when done); 1 = another bau built the same KEY, DEST is there
 queue_enter() {
-  local label=$1 key=$2 dest=$3 other last= st t0=$(date +%s)
+  local label=$1 key=$2 dest=$3 other last= st front cur prog= pt=$(date +%s) t0=$(date +%s)
   mkdir -p $QDIR; trap queue_leave EXIT
   while :; do
     other=; MYTICKET=$(printf '%019d-%d' $(date +%s%N) $$)
@@ -137,7 +162,18 @@ queue_enter() {
     while :; do
       st=$(queue_status $MYTICKET)
       [ "$st" = "$last" ] || { echo "bau: queue $label ${key:0:12}: $st"; last=$st; }
-      [ "$(queue_live | head -1)" = $MYTICKET ] && lock_hold $X-tree.lock && break
+      front=$(queue_live | head -1)
+      if [ "$front" = $MYTICKET ]; then
+        lock_hold $X-tree.lock && break
+        h=$(awk -v i=":$(stat -c %i $X-tree.lock):" 'index($6 ":", i) {print $5}' /proc/locks | paste -sd' ')   # holder: a helper, `tail --pid=<its bau>`
+        o=$(for p in $h; do tr '\0' ' ' < /proc/$p/cmdline 2> /dev/null | sed -n 's/.*--pid=\([0-9]*\).*/\1/p'; done | paste -sd' ')
+        cur="my turn, the tree lock is held by pid ${o:-$h}, cpu $(tree_cpu ${o:-$h})"; front=${o:-$h}; front=${front%% *}
+      else front=$(tk $front pid); cur="ahead: pid $front cpu $(tree_cpu $front)"; fi
+      if [ "$cur" != "$prog" ]; then prog=$cur; pt=$(date +%s)
+      elif [ ${AHL_STALL_SECS:-90} -gt 0 ] && [ $(( $(date +%s) - pt )) -ge ${AHL_STALL_SECS:-90} ]; then
+        { echo "bau: STALLED: queue $label: no progress for ${AHL_STALL_SECS:-90} s ($cur)"; ps -o pid,ppid,etime,stat,wchan:22,args -p "$(tree_pids ${front:-$$} | paste -sd,)" 2> /dev/null | cut -c1-200; } >&2
+        queue_leave; exit 1
+      fi
       sleep 5
     done
     TREELOCK=$LOCKPID; printf 'run=%d\n' $(date +%s) >> $QDIR/$MYTICKET
@@ -426,8 +462,15 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   }
   if [ $SGROUPS = 1 ]; then smoke_parts
   else
-    T0=$(date +%s); for g in $(seq $SGROUPS); do ( AHL_SMOKE_GROUP=$g; smoke_parts ) > $LOGD/smoke-group$g.out 2>&1 & done; wait
-    ( AHL_SMOKE_GROUP=0; smoke_parts ) > $LOGD/smoke-group0.out 2>&1
+    T0=$(date +%s); rm -f $LOGD/stalled; GP=()
+    for g in $(seq $SGROUPS); do ( AHL_SMOKE_GROUP=$g; smoke_parts ) > $LOGD/smoke-group$g.out 2>&1 & GP+=($!); done
+    stall_guard "smoke groups" "${GP[@]}" & GG=$!
+    wait "${GP[@]}" || true   # these only: a bare wait would wait for the lock helpers too
+    kill $GG 2> /dev/null; wait $GG 2> /dev/null || true
+    ( AHL_SMOKE_GROUP=0; smoke_parts ) > $LOGD/smoke-group0.out 2>&1 & G0=$!
+    stall_guard "smoke group 0" $G0 & GG=$!
+    wait $G0 || true; kill $GG 2> /dev/null; wait $GG 2> /dev/null || true
+    [ ! -e $LOGD/stalled ] || { for g in 0 $(seq $SGROUPS); do cat $LOGD/smoke-group$g.out; done; echo "smoke    STALLED ($LOGD/stalled)"; exit 1; }
     for g in 0 $(seq $SGROUPS); do cat $LOGD/smoke-group$g.out; done; echo "smoke    $SGROUPS groups in $(( $(date +%s)-T0 )) s"
     [ -s $LOGD/failed-parts ] && mapfile -t FAILED_PARTS < $LOGD/failed-parts
   fi
