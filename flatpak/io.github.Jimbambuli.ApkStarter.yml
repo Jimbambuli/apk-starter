@@ -1,6 +1,6 @@
 # APK Starter 0.9.9 (AOSP Host Layer, AHL) as a Flatpak: the assembled tree (bau) under /app/ahl. The broker runs in the app's sandbox,
 # every app in its own portal sub-sandbox (broker/box-flatpak.sh). Same app id as the earlier releases (update in place).
-# Built by flatpak/build.sh from a tree (TREE: art system broker java own webview bionic digitalis data [starter], real files).
+# Built by flatpak/build.sh from a tree (TREE: art system broker java own webview bionic digitalis data device [starter], real files).
 # Command: apk-starter (broker/apk-starter with the tree /app/ahl); ahl-box: box.sh itself (tests).
 id: io.github.Jimbambuli.ApkStarter
 runtime: org.freedesktop.Platform
@@ -53,6 +53,8 @@ modules:
     buildsystem: simple
     build-commands:
       - mkdir -p /app/ahl && cp -a art system broker java own webview bionic digitalis data /app/ahl/
+      # the device world of the device-ART path (components/device.sh, broker/device-world.sh): /app/ahl/device, read only
+      - cp -a device /app/ahl/
       - if [ -d starter ]; then cp -a starter /app/ahl/; fi
       # /system of every process: the system dir with Digitalis' fixed paths (lib64, bin, etc/ld.config.arm64.txt), as
       # box.sh binds them; /apex: AOSP's CA store where conscrypt looks

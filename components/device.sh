@@ -1,0 +1,76 @@
+# The device world (AHL draft 7.1 §18, variant A): /system, /vendor and /apex of the device build (bionic x86_64) for the
+# device-ART path (broker/device-world.sh). Only what data/device-modules.txt installs (the install closure in the ninja
+# graph: the product directory is shared by every build of the tree, leftovers of other builds stay out, see aosp.sh
+# device_world), without 32-bit files (no 32 bit); APEX packages unpacked as apexd activates them, apex/apex-info-list.xml;
+# init's role at build time: linker configuration (the host linkerconfig with this world as root) plus the real paths of the
+# world in a Flatpak (/app/ahl/device: the linker checks namespaces at the library's realpath, bionic linker.cpp:1217, but
+# compares permitted paths without resolving them, linker_config.cpp:592; FW1). The composer3 service with the Wayland
+# bridge (aosp.sh HWC3: not installable, goldfish is not an exported namespace) and its vendor libraries come from the
+# intermediates. The broker's natives for bionic: libahl_d_rt (rpc/Android.bp) and libahl_d_zygote (broker/jni/zygote.c),
+# both public libraries of the default namespace as libandroid_runtime is.
+DEPS="aosp"
+LUNCH=aosp_x86_64-bp4a-userdebug
+FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.github.Jimbambuli.ApkStarter.yml)
+HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
+keytext() {
+  echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
+  hashfiles data/device-modules.txt broker/jni/zygote.c broker/jni/zygote_device.c
+}
+build() {
+  local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
+  # the tree as the aosp component leaves it (another branch may have built in between): series and vendor/ahl
+  ( source $R/components/aosp.sh; apply_series )
+  local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
+  local mods=$(sed 's/#.*//' $R/data/device-modules.txt | xargs)
+  take_slots ${AHL_AOSP_SLOTS:-3}
+  (cd $X && export HOME=$C/home XDG_CACHE_HOME=$C/home/.cache FORCE_BUILD_LLVM_COMPONENTS=true && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
+    && nice -n 19 ionice -c3 m -j$((4 * ${AHL_AOSP_SLOTS:-3})) $mods $HWC3 out/host/linux-x86/bin/linkerconfig deapexer debugfs_static fsck.erofs) > $LOG.m 2>&1 \
+    || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
+  release_slots
+  local PO=$X/out/target/product/generic_x86_64 HX=$X/out/host/linux-x86 I=$X/out/soong/.intermediates rel=out/target/product/generic_x86_64 f l
+  # the install closure of the modules: their installed files and all they install along
+  (cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t inputs $mods) | sed -n "s|^$rel/||p" | sort -u > $OUT/.inputs
+  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^system/apex/' > $OUT/.files
+  while read -r f; do [ -f $PO/$f ] || continue; mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
+  cp $PO/root/init.environ.rc $OUT/init.environ.rc
+  ln -s system/product $OUT/product; ln -s system/system_ext $OUT/system_ext   # system-as-root: /product, /system_ext
+  # APEX packages, unpacked as apexd activates them (flattened, apex-info-list.xml)
+  mkdir -p $OUT/apex; local a info n v
+  { echo '<?xml version="1.0" encoding="utf-8"?>'; echo '<apex-info-list>'; } > $OUT/apex/apex-info-list.xml
+  for f in $(grep -E '^system/apex/[^/]+\.c?apex$' $OUT/.inputs); do
+    a=$PO/$f; if [[ $f = *.capex ]]; then a=$OUT/.tmp.apex; $HX/bin/deapexer decompress --input $PO/$f --output $a; fi
+    info=$($HX/bin/deapexer info $a); n=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+    v=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("version",0))')
+    $HX/bin/deapexer --debugfs_path $HX/bin/debugfs_static --fsckerofs_path $HX/bin/fsck.erofs extract $a $OUT/apex/$n > /dev/null
+    rm -rf $OUT/apex/$n/lib $OUT/.tmp.apex   # no 32 bit
+    echo "  <apex-info moduleName=\"$n\" modulePath=\"/system/apex/${f##*/}\" preinstalledModulePath=\"/system/apex/${f##*/}\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"SYSTEM\"/>" >> $OUT/apex/apex-info-list.xml
+  done
+  echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
+  # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have
+  mkdir -p $OUT/vendor/bin/hw $OUT/vendor/lib64; cp $X/$HWC3 $OUT/vendor/bin/hw/
+  local re=$(ls $X/prebuilts/clang/host/linux-x86/clang-*/bin/llvm-readelf | tail -1) q=($OUT/vendor/bin/hw/${HWC3##*/}) seen=" " c
+  while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
+    for l in $($re -d $f | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+      [[ "$seen" = *" $l "* ]] && continue; seen="$seen$l "
+      [ -f $OUT/vendor/lib64/$l ] || [ -f $OUT/system/lib64/$l ] || [ -f $OUT/apex/com.android.runtime/lib64/bionic/$l ] && continue
+      c=$(find $I -path "*/android_vendor_x86_64_shared*/$l" -not -path '*unstripped*' | head -1)
+      [ -n "$c" ] || { echo "device: $l (of ${f##*/}) not built"; return 1; }
+      cp $c $OUT/vendor/lib64/$l; q+=($OUT/vendor/lib64/$l)
+    done
+  done
+  # the broker's natives for bionic: libahl_d_rt (installed above), libahl_d_zygote with the tree's clang against the NDK sysroot
+  local S=$X/out/soong/ndk/sysroot CL=$(ls -d $X/prebuilts/clang/host/linux-x86/clang-r* | sort | tail -1)/bin/clang
+  $CL --target=x86_64-linux-android35 --sysroot=$S -O2 -Wall -fPIC '-Dstrndupa(s,n)=strndup(s,n)' -shared -nostdlib -fuse-ld=lld \
+    -I$X/libnativehelper/include_jni -Wl,-soname,libahl_d_zygote.so -Wl,--no-undefined -o $OUT/system/lib64/libahl_d_zygote.so \
+    $R/broker/jni/zygote.c $R/broker/jni/zygote_device.c $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl \
+    $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1)
+  printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libandroid_servers.so >> $OUT/system/etc/public.libraries.txt
+  exec {TL}>&-
+  # init's linker configuration for this world, with its real paths in the Flatpak
+  mkdir -p $OUT/linkerconfig
+  $HX/bin/linkerconfig --root $OUT --treblelize --target $OUT/linkerconfig > $OUT/.linkerconfig.log 2>&1 || { tail -5 $OUT/.linkerconfig.log; return 1; }
+  for f in $OUT/linkerconfig/ld.config.txt $OUT/linkerconfig/*/ld.config.txt; do [ -f "$f" ] || continue
+    sed -E -i 's#^(namespace\.[^ ]+\.permitted\.paths) *\+?= *(/(system|vendor|apex|product|system_ext|odm)(/.*)?)$#&\n\1 += '$FLATPAK_ROOT'\2#' $f; done
+  rm -f $OUT/.inputs; mv $OUT/.files $OUT/files.txt
+  du -sh $OUT/system $OUT/vendor $OUT/apex
+}

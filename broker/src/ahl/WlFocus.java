@@ -24,7 +24,7 @@ final class WlFocus {
     static synchronized String start(int uid, long seq, long[] handle, String dir) {
         String xdg = System.getenv("XDG_RUNTIME_DIR"), wd = System.getenv("WAYLAND_DISPLAY");
         if (xdg == null || wd == null) return null;
-        try { if (!loaded) { System.loadLibrary("ahl_wlfocus"); loaded = true; } }
+        try { if (!loaded) { D.hostLib("ahl_wlfocus", "WlFocus: Wayland focus"); loaded = true; } }
         catch (Throwable e) { D.log("broker: wlfocus: " + e); return null; }
         String name = "ahl-wl-" + seq;
         long h = nStart(dir + "/" + name, wd.startsWith("/") ? wd : xdg + "/" + wd, uid);

@@ -42,7 +42,7 @@ final class Dbus {
 
     /** A new connection; throws if there is no such bus (no socket in the sandbox, no daemon). */
     static synchronized Dbus open(boolean system) throws Error {
-        if (!loaded) { System.loadLibrary("ahl_dbus"); loaded = true; }
+        load();
         return new Dbus(nConnect(system));
     }
     void close() {
@@ -51,8 +51,17 @@ final class Dbus {
     }
     /** A connection to the bus at an address (AT-SPI's own bus). */
     static synchronized Dbus open(String address) throws Error {
-        if (!loaded) { System.loadLibrary("ahl_dbus"); loaded = true; }
+        load();
         return new Dbus(nConnectAddress(address));
+    }
+    private static void load() throws Error {
+        if (loaded) return;
+        try { D.hostLib("ahl_dbus", "Dbus: gio D-Bus"); }
+        catch (UnsatisfiedLinkError e) {   // the device-ART broker has no bus (glibc gio), as a sandbox without one
+            if (String.valueOf(e.getMessage()).startsWith("device ART:")) throw new Error("org.freedesktop.DBus.Error.NotSupported", e.getMessage());
+            throw e;
+        }
+        loaded = true;
     }
     static Dbus system() throws Error { return open(true); }
     static Dbus session() throws Error { return open(false); }

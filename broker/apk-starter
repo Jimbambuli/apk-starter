@@ -183,7 +183,9 @@ run_broker() {
   [ -e /dev/dri ] && export AHL_HWUI_RENDERER=${AHL_HWUI_RENDERER-skiagl}
   for v in AHL_PULSE AHL_INPUT AHL_MIDI AHL_PIPEWIRE AHL_DESKTOP_DATA AHL_AUTOSTART; do [ -z "${!v}" ] && unset $v; done
   version > $W/run/version
-  bash $AHL_B/box.sh broker || true   # waited for: its sandbox ends with this process
+  # AHL_BROKER=device: the device-ART path (AHL draft 7.1 §4, §18; Flatpak only), otherwise today's broker (host ART)
+  if [ "${AHL_BROKER:-host}" = device ]; then bash $AHL_B/device-world.sh || true
+  else bash $AHL_B/box.sh broker || true; fi   # waited for: its sandbox ends with this process
   # it never served: perhaps ART died of a damaged boot image (it only checks its headers); the next one makes a new one
   grep -q 'broker: serving /' $AHL_LOG/broker.log || { v=${AHL_DEXOPT:-$W/run/ro/dexopt}; [ ! -d $v ] || find $v -xdev -depth -mindepth 1 -delete; }
 }

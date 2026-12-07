@@ -3,12 +3,18 @@
 // (system/core/init/property_service.cpp): the property info trie first, then the areas, then the properties. The
 // properties come as NAME=VALUE lines on stdin (build.prop syntax: comments, blank lines and import lines skipped; a
 // later value of a name replaces an earlier one, as init's load order does).
-// Without SELinux there is one property context; property_service (setting properties at run time) is not part of it.
+// Without SELinux there is one property context.
+// With the argument "serve" it then stays and is init's property service: it sets properties at run time for the
+// processes that share the area, on /dev/socket/PROP_SERVICE_NAME (bionic's PROP_MSG_SETPROP2 protocol,
+// system/core/init/property_service.cpp): ro. properties are set once, ctl. messages are only logged (no init here).
 #include <dirent.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/system_properties.h>
+#include <sys/_system_properties.h>
 
 #include <cstdint>
 #include <iostream>
@@ -25,9 +31,66 @@ int32_t fail(const std::string& what) {
     std::cerr << "ahl_property_area: " << what << std::endl;
     return 1;
 }
+bool readFully(int32_t fd, void* buf, size_t n) {
+    char* p = static_cast<char*>(buf);
+    while (n > 0) {
+        const ssize_t r = TEMP_FAILURE_RETRY(read(fd, p, n));
+        if (r <= 0) return false;
+        p += r;
+        n -= static_cast<size_t>(r);
+    }
+    return true;
+}
+
+bool readString(int32_t fd, std::string* s) {
+    uint32_t len = 0;
+    if (!readFully(fd, &len, sizeof(len)) || len > 64 * 1024) return false;
+    s->resize(len);
+    return readFully(fd, s->data(), len);
+}
+
+// init's PropertySet: ro. properties only once, others updated or added
+uint32_t setProperty(const std::string& name, const std::string& value) {
+    if (name.empty() || (value.size() >= PROP_VALUE_MAX && !android::base::StartsWith(name, "ro."))) return PROP_ERROR_INVALID_VALUE;
+    if (android::base::StartsWith(name, "ctl.")) {
+        std::cerr << "ahl_property_area: control message " << name << "=" << value << " not handled" << std::endl;
+        return PROP_SUCCESS;
+    }
+    const prop_info* pi = __system_property_find(name.c_str());
+    if (pi != nullptr) {
+        if (android::base::StartsWith(name, "ro.")) return PROP_ERROR_READ_ONLY_PROPERTY;
+        __system_property_update(const_cast<prop_info*>(pi), value.c_str(), value.size());
+    } else if (__system_property_add(name.c_str(), name.size(), value.c_str(), value.size()) != 0) {
+        return PROP_ERROR_SET_FAILED;
+    }
+    return PROP_SUCCESS;
+}
+
+int32_t serve(const std::string& path) {
+    const int32_t s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (s < 0 || path.size() >= sizeof(addr.sun_path)) return fail("cannot make the socket " + path);
+    path.copy(addr.sun_path, path.size());
+    unlink(path.c_str());
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || chmod(path.c_str(), 0666) != 0 || listen(s, 8) != 0)
+        return fail("cannot listen on " + path);
+    std::cerr << "ahl_property_area: serving " << path << std::endl;
+    for (;;) {
+        const int32_t c = TEMP_FAILURE_RETRY(accept4(s, nullptr, nullptr, SOCK_CLOEXEC));
+        if (c < 0) continue;
+        uint32_t cmd = 0, result = PROP_ERROR_INVALID_CMD;
+        std::string name, value;
+        if (readFully(c, &cmd, sizeof(cmd)) && cmd == PROP_MSG_SETPROP2 && readString(c, &name) && readString(c, &value))
+            result = setProperty(name, value);
+        if (result != PROP_SUCCESS) std::cerr << "ahl_property_area: " << name << " not set: " << result << std::endl;
+        TEMP_FAILURE_RETRY(write(c, &result, sizeof(result)));
+        close(c);
+    }
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::string trie, error;
     if (!android::properties::BuildTrie({}, kContext, "string", &trie, &error)) return fail("property info: " + error);
     // anew each time: the area files are made exclusively (prop_area.cpp: O_EXCL)
@@ -57,5 +120,6 @@ int main() {
         added++;
     }
     std::cerr << "ahl_property_area: " << added << " properties in " << PROP_DIRNAME << std::endl;
+    if (argc > 1 && std::string(argv[1]) == "serve") return serve(std::string("/dev/socket/") + PROP_SERVICE_NAME);
     return 0;
 }

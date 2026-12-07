@@ -27,7 +27,7 @@ TREE=${AHL_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
 export PATH=$BASE/bin:$PATH                      # weg
 case $ARCH in
-  x86_64) COMPONENTS="aosp webview bionic digitalis native java broker";;
+  x86_64) COMPONENTS="aosp device webview bionic digitalis native java broker";;
   aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
     SYSROOT=${AHL_SYSROOT_AARCH64:-$C/sysroot-aarch64}; SYSROOT_ID=$(cat $SYSROOT/.id);;
   *) echo "arch?"; exit 2;;
@@ -81,7 +81,7 @@ for c in $COMPONENTS; do
     printf '%-8s %s  hit   %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
   fi
   OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
-  [ $c = aosp ] && wait_tree ${AHL_AOSP_SLOTS:-3}
+  [ $c = aosp ] || [ $c = device ] && wait_tree ${AHL_AOSP_SLOTS:-3}
   LOG=$LOGD/$c-$K.log
   set +e
   ( set -e; source $R/components/$c.sh
@@ -101,6 +101,7 @@ link $STORE/native-$ARCH/${KEY[native]} own
 if [ $ARCH = x86_64 ]; then
   A=$STORE/aosp-$ARCH/${KEY[aosp]}
   link $A/art art; link $A/system system
+  link $STORE/device-$ARCH/${KEY[device]} device   # the device world of the device-ART path (broker/device-world.sh)
   link $STORE/webview-$ARCH/${KEY[webview]} webview
   link $STORE/bionic-$ARCH/${KEY[bionic]} bionic; link $STORE/digitalis-$ARCH/${KEY[digitalis]} digitalis
   link $STORE/java-$ARCH/${KEY[java]} java
