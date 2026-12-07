@@ -70,9 +70,13 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   # a native service's directory under /data that init.rc makes for it and that its command line names (keystore2's
   # /data/misc/keystore): its own, kept in the world's /data
   hd=(); [ $role = hal ] && [ -n "$DW" ] && for a in "$@"; do [ "${a#/data/}" != "$a" ] && mkdir -p $AHL_SYS${a#/data} && hd+=($a); done
+  # a service init lets reach all of /data (capabilities DAC_OVERRIDE: artd, AHL_HAL_ALL_DATA from ahl.Hals): the world's /data
+  # and the registry its /data/app points to
+  ad=(); [ $role = hal ] && [ -n "$DW" ] && [ -n "$AHL_HAL_ALL_DATA" ] && ad=($(readlink -f $AHL_SYS) $(readlink -f $AHL_REG))
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
     for a in "${hd[@]}"; do hb+=(--bind $AHL_SYS${a#/data} $a); done
+    [ -n "${ad[*]}" ] && hb+=(--bind ${ad[0]} /data --bind ${ad[1]} ${ad[1]})
     # /dev/hwbinder as on a device without HIDL services (hwservicemanager.disabled): libhidl only checks it is there and
     # then answers with no HIDL instances (ServiceManagement.cpp defaultServiceManager1_2: without it a null manager,
     # keystore2's get_hidl_instances dereferences it); nothing opens it
@@ -85,6 +89,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
     [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
     for a in "${hd[@]}"; do fs+=(--sandbox-expose-path=$AHL_SYS${a#/data}); done
+    for a in "${ad[@]}"; do fs+=(--sandbox-expose-path=$a); done
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
@@ -92,6 +97,7 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
   [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
   for a in "${hd[@]}"; do mkdir -p ${a%/*} && ln -sfn $AHL_SYS${a#/data} $a; done
+  [ -n "${ad[*]}" ] && ln -sfn ${ad[0]} /data
   [ $role = properties ] && exec 200>&- && exec env -i PATH=/system/bin:/vendor/bin "$@"
   # the HAL dies with the broker, as natively (--die-with-parent): fd 200 ends once the broker's spawn is gone; this
   # shell then ends the HAL (and, if the HAL ended first, the read). The shell's end alone does not: the sandbox's init

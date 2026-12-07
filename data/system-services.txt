@@ -5,6 +5,8 @@
 # probe P6e f38): a service the fixed set needs belongs in this list, before the step "ready".
 # Native services (AHL draft 7.2 §3): init's services of /system/etc/init, unchanged as bionic processes of uid 1000, started
 # before the steps as init starts them before system_server; NAME = the service's name in its rc file.
+# Lazy native services (rc: interface aidl NAME, e.g. ART Service's artd) start when NAME is first asked for, as servicemanager
+# has init start them (ahl.Hals.startLazy).
 native surfaceflinger   DisplayManagerService's constructor waits for it (SurfaceFlingerAIDL); composer3 (ranchu, a display without
 #                       Wayland: ro.vendor.hwcomposer.mode=noop) and the allocator (minigbm) start as HALs when it asks for them
 native keystore2       LockSettingsService's synthetic password at "ready" (KeyStore2: AndroidKeyStore); its KeyMint HAL (the

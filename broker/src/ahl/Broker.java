@@ -141,6 +141,7 @@ final class Broker {
         static IBinder serviceOrStart(String n) {
             IBinder b = service(n);
             if (b == null && Hals.declared(n)) Hals.start(n);
+            else if (b == null) Hals.startLazy(n);   // a lazy native service (artd)
             return b;
         }
         public IBinder checkService(String n) { return getService(n); }
