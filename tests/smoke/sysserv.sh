@@ -11,6 +11,7 @@
 #  - every process ends with the broker.
 # usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
+rm -f $O/done   # of an earlier run in this OUTDIR (bau keeps its log directory): the sandbox would end at once
 H=$(mktemp -d /tmp/ahl-sysserv.XXXXXX)   # short: its sockets' paths have at most 108 bytes
 mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
 export HOME=$O/home XDG_RUNTIME_DIR=$O/xdg
@@ -53,5 +54,5 @@ touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0
 grep -o 'stand-in: [^ ]* [^ ]*' $O/broker.log | sort -u > $O/standins.txt
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
-cp -r $H/log $O/log 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
+mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
 cat $O/summary.txt; exit $ok
