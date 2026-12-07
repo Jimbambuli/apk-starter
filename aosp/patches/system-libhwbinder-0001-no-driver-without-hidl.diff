@@ -1,0 +1,24 @@
+diff --git a/ProcessState.cpp b/ProcessState.cpp
+--- a/ProcessState.cpp
++++ b/ProcessState.cpp
+@@ -324,6 +324,8 @@
+ 
+     if (!isHwbinderSupportedBlocking()) {
+         ALOGW("HwBinder is not supported on this device but this process is calling setThreadPoolConfiguration");
++        // no driver on such a device: there is no thread pool to configure
++        if (mDriverFD < 0) return NO_ERROR;
+     }
+ 
+     size_t threadsToAllocate = maxThreads;
+@@ -429,7 +431,10 @@
+     }
+ 
+ #ifdef __ANDROID__
+-    LOG_ALWAYS_FATAL_IF(mDriverFD < 0, "Binder driver could not be opened. Terminating.");
++    // Without the driver, a device without HIDL (no hwservicemanager, or hwservicemanager.disabled) goes on: its HIDL
++    // calls fail as libhidl's for a process without access to /dev/hwbinder.
++    LOG_ALWAYS_FATAL_IF(mDriverFD < 0 && isHwbinderSupportedBlocking(),
++                        "Binder driver could not be opened. Terminating.");
+ #endif
+ }
+ 

@@ -44,3 +44,4 @@ frameworks/native frameworks-native-0009-rpc-session-not-after-fork.diff
 frameworks/native frameworks-native-0010-rpc-shutdown-ends-outgoing.diff
 frameworks/native frameworks-native-0011-rpc-forwarder-stability.diff
 frameworks/native frameworks-native-0012-libgui-transaction-state-rpc.diff
+system/libhwbinder system-libhwbinder-0001-no-driver-without-hidl.diff

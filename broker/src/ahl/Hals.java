@@ -110,14 +110,14 @@ final class Hals {
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
     }
 
-    /** the property area (box.sh properties): the device build's properties, then the service manager's */
+    /** the property area (box.sh properties): the device build's properties, then the service manager's; no hwservicemanager (no HIDL, no /dev/hwbinder) */
     private static void makeProperties() throws java.io.IOException {
         Process p = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "properties")
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log("properties"))).start();
         try (java.io.OutputStream o = p.getOutputStream()) {
             for (String f : new String[] {DEVICE + "/system/build.prop", DEVICE + "/vendor/build.prop"})
                 if (new File(f).exists()) o.write(Files.readAllBytes(new File(f).toPath()));
-            o.write("\nservicemanager.ready=true\n".getBytes());
+            o.write("\nservicemanager.ready=true\nhwservicemanager.disabled=true\n".getBytes());
         }
         try { if (p.waitFor() != 0) throw new java.io.IOException("property area not made (properties.log)"); }
         catch (InterruptedException e) { throw new java.io.IOException(e); }
