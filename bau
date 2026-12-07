@@ -40,7 +40,7 @@ mkdir -p $STORE $LOGD $BUILD
 hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum); }
 
 # build machine slots: lauf.lock.1..NSLOTS, each <= 4 cores; held only while building. NSLOTS per machine: 4 as before (24 threads), with 32 or
-# more threads a quarter of them (test host: 40 cores, 10 slots); AHL_SLOTS sets it. Locks and store are files of the machine ($BASE, $C): every build machine has its own.
+# more threads a quarter of them (40 cores: 10 slots); AHL_SLOTS sets it. Locks and store are files of the machine ($BASE, $C): every build machine has its own.
 NSLOTS=${AHL_SLOTS:-$(( $(nproc) >= 32 ? $(nproc) / 4 : 4 ))}
 [ ${AHL_AOSP_SLOTS:-3} -le $NSLOTS ] || export AHL_AOSP_SLOTS=$NSLOTS
 declare -a HELD=()
