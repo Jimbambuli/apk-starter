@@ -15,7 +15,7 @@ FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.gi
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
-  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c
+  hashfiles data/device-modules.txt data/aosp-font-targets.txt data/ahl_audio_hal.rc data/ahl_audio_hal.xml data/ahl_audio_effect_hal.rc data/ahl_audio_effect_hal.xml broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c broker/jni/ahlpath.c broker/jni/wlfocus.c
 }
 build() {
   # the tree: bau's AOSP queue holds its lock (queue_enter)
@@ -48,7 +48,7 @@ build() {
     front=$next
   done
   sort -u -o $OUT/.inputs $OUT/.inputs
-  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^system/apex/' > $OUT/.files \
+  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^(system|vendor)/apex/' > $OUT/.files \
     || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
   while read -r f; do [ -f $PO/$f ] || [ -L $PO/$f ] || continue;   # symlinks too: /system/bin/linker64, /system/lib64/libc.so point into /apex
     mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
@@ -66,7 +66,7 @@ build() {
   mkdir -p $OUT/test/bin; cp $PO/system/bin/ahl_apptone $OUT/test/bin/
   # its init service and VINTF fragment, where the broker reads those of the world's HALs (ahl.Hals)
   mkdir -p $OUT/vendor/etc/init $OUT/vendor/etc/vintf/manifest
-  cp $R/data/ahl_audio_hal.rc $OUT/vendor/etc/init/; cp $R/data/ahl_audio_hal.xml $OUT/vendor/etc/vintf/manifest/
+  cp $R/data/ahl_audio_hal.rc $R/data/ahl_audio_effect_hal.rc $OUT/vendor/etc/init/; cp $R/data/ahl_audio_hal.xml $R/data/ahl_audio_effect_hal.xml $OUT/vendor/etc/vintf/manifest/
   # the audio policy configuration of a generic device, as its prebuilt_etc modules install it (frameworks/av/services/audiopolicy/
   # config/Android.bp; a Soong namespace of its own that the product does not import): the HAL makes its modules from it
   # (AudioPolicyConfigXmlConverter: none without it), audioserver its policy
@@ -103,15 +103,15 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   # Their paths as apexd writes them, real ones: the world's (FLATPAK_ROOT, natively the same); PackageManagerService scans the
   # APKs of an APEX only if its preinstalled path lies in a partition's canonical folder (resolveApexToScanPartition).
   mkdir -p $OUT/system/apex/decompressed
-  for f in $(grep -E '^system/apex/[^/]+\.c?apex$' $OUT/.inputs); do
-    cp --reflink=auto $PO/$f $OUT/system/apex/
+  for f in $(grep -E '^(system|vendor)/apex/[^/]+\.c?apex$' $OUT/.inputs); do   # vendor: com.android.hardware.audio
+    mkdir -p $OUT/${f%/*}; cp --reflink=auto $PO/$f $OUT/${f%/*}/
     a=$PO/$f; if [[ $f = *.capex ]]; then a=$OUT/.tmp.apex; $HX/bin/deapexer decompress --input $PO/$f --output $a; fi
     info=$($HX/bin/deapexer info $a); n=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])')
     v=$(echo "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("version",0))')
     $HX/bin/deapexer --debugfs_path $HX/bin/debugfs_static --fsckerofs_path $HX/bin/fsck.erofs extract $a $OUT/apex/$n > /dev/null
     rm -rf $OUT/apex/$n/lib   # no 32 bit
-    m=/system/apex/${f##*/}; if [[ $f = *.capex ]]; then m=/system/apex/decompressed/$n@$v.decompressed.apex; mv $a $OUT$m; fi
-    echo "  <apex-info moduleName=\"$n\" modulePath=\"$FLATPAK_ROOT$m\" preinstalledModulePath=\"$FLATPAK_ROOT/system/apex/${f##*/}\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"SYSTEM\"/>" >> $OUT/apex/apex-info-list.xml
+    m=/$f; if [[ $f = *.capex ]]; then m=/system/apex/decompressed/$n@$v.decompressed.apex; mv $a $OUT$m; fi
+    echo "  <apex-info moduleName=\"$n\" modulePath=\"$FLATPAK_ROOT$m\" preinstalledModulePath=\"$FLATPAK_ROOT/$f\" versionCode=\"$v\" versionName=\"\" isFactory=\"true\" isActive=\"true\" lastUpdateMillis=\"0\" provideSharedApexLibs=\"false\" partition=\"$(echo ${f%%/*} | tr a-z A-Z)\"/>" >> $OUT/apex/apex-info-list.xml
   done
   echo '</apex-info-list>' >> $OUT/apex/apex-info-list.xml
   # the composer3 service with the Wayland bridge and the vendor libraries it needs that the world does not have
