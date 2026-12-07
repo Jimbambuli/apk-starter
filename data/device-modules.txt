@@ -2,9 +2,9 @@
 # everything they install along (shared libraries, required modules), make /system, /vendor and /apex of the device-ART
 # path (AHL draft 7.1 §18). Taken from the probes that ran on it: FW1 (broker, test list, SurfaceFlinger, audioserver,
 # logd), P6h (the services of the switch-on list up to hello's onResume), F1/G2a (composer, input, Venus), KS (keystore2).
-# the broker in the device ART and system_server's code
+# the broker in the device ART and system_server's code, with the JNI libraries of the framework's classes (System.loadLibrary)
 # (java_sdk_library: the .impl module installs the jar)
-app_process libandroid_servers libalarm_jni libmedia_jni aconfigd-system framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
+app_process libandroid_servers libalarm_jni libmedia_jni libvintf_jni libwebviewchromium_loader libsoundpool libaudioeffect_jni libfdtrack aconfigd-system framework-minus-apex framework-res services ext framework-graphics.impl framework-location.impl
 telephony-common voip-common ims-common framework-ondeviceintelligence-platform.impl com.android.location.provider.impl
 com.android.virt SettingsProvider PackageInstaller ExtShared Shell ModuleMetadata
 platform.xml privapp-permissions-platform.xml framework-sysconfig.xml init.environ.rc linker libahl_d_rt_device
