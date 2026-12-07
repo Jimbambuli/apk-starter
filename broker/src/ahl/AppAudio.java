@@ -28,13 +28,17 @@ final class AppAudio {
     /** after the step audio (AudioService) of the list: the uid observer */
     static void start(android.content.Context c) throws android.os.RemoteException {
         ctx = c;
-        android.app.ActivityManager.getService().registerUidObserver(new android.app.UidObserver() {
+        android.app.ActivityManager.getService().registerUidObserver(new android.app.IUidObserver.Stub() {
             @Override public void onUidStateChanged(int uid, int procState, long seq, int capability) {
                 if (android.os.UserHandle.isApp(uid)) WORK.execute(() -> assign(uid));
             }
             @Override public void onUidGone(int uid, boolean disabled) {
                 if (android.os.UserHandle.isApp(uid)) WORK.execute(() -> release(uid));
             }
+            @Override public void onUidActive(int uid) {}
+            @Override public void onUidIdle(int uid, boolean disabled) {}
+            @Override public void onUidCachedChanged(int uid, boolean cached) {}
+            @Override public void onUidProcAdjChanged(int uid, int adj) {}
         }, android.app.ActivityManager.UID_OBSERVER_PROCSTATE | android.app.ActivityManager.UID_OBSERVER_GONE,
                 android.app.ActivityManager.PROCESS_STATE_UNKNOWN, "android");
     }
