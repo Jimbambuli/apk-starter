@@ -9,13 +9,15 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
  #include <android/os/IAccessor.h>
  #include <android/os/IServiceManager.h>
  #include <binder/RpcSession.h>
-@@ -527,11 +528,22 @@ static bool hasOutOfProcessServiceManager() {
+@@ -527,11 +528,28 @@ static bool hasOutOfProcessServiceManager() {
  #endif
  }
  
 +// Without kernel binder, the services a process adds to the UDS service manager are called back over this session:
 +// it takes as many calls at once as kernel binder's default thread pool.
 +static constexpr size_t kUdsServiceManagerIncomingThreads = 15;
++// The service manager's uid (AID_SYSTEM): the identity of its own calls on that session.
++static constexpr uid_t kUdsServiceManagerUid = 1000;
 +static std::atomic<bool> gHasUdsServiceManagerSession = false;
 +
 +bool hasUdsServiceManagerSession() {
@@ -29,6 +31,10 @@ diff --git a/libs/binder/BackendUnifiedServiceManager.cpp b/libs/binder/BackendU
      auto status = session->setupUnixDomainClient(kUdsServiceManagerName);
      if (status == OK) {
 +        gHasUdsServiceManagerSession = true;
++        // Calls on this session come from the service manager, which forwards other processes' calls (apps) with
++        // their caller's identity and sends the obituaries of the binders it forwards (patch 0001).
++        session->setCallerIdentity(0, kUdsServiceManagerUid);
++        session->setTrustForwardedCaller(true);
          return interface_cast<AidlServiceManager>(session->getRootObject());
      }
      return nullptr;
