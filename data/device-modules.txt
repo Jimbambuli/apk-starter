@@ -29,6 +29,10 @@ platform-bootclasspath platform-systemserverclasspath
 surfaceflinger audioserver keystore2 android.hardware.graphics.allocator-service.minigbm gralloc.minigbm libahl_eventhub
 android.hardware.audio.service-aidl.example android.hardware.audio.effect.service-aidl.example
 android.hardware.power-service.example android.hardware.health-service.example android.hardware.lights-service.example
+# the audio policy configuration of a generic device (frameworks/av/services/audiopolicy/config): the modules the audio HAL
+# makes (AudioPolicyConfigXmlConverter: none without it) and audioserver's policy
+audio_policy_configuration.xml primary_audio_policy_configuration.xml r_submix_audio_policy_configuration.xml
+audio_policy_volumes.xml default_volume_tables.xml surround_sound_configuration_5_0.xml
 # the APEX packages of the boot and system server class paths (P6b, FW1: 29 of them with files in use)
 com.android.adservices com.android.appsearch com.android.art com.android.bt com.android.configinfrastructure
 com.android.conscrypt com.android.crashrecovery com.android.devicelock com.android.extservices com.android.healthfitness
