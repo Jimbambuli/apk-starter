@@ -230,11 +230,14 @@ final class SystemServices {
             else if (w[0].equals("standin")) Broker.SERVICES.put(w[1], StandIns.of(w[1], w[2]));
             else if (w[0].equals("native")) Hals.startNative(w[1]);
         }
-        // as ZygoteInit.handleSystemServerProcess before SystemServer.main: the class loaders of the standalone system server
-        // jars (STANDALONE_SYSTEMSERVER_JARS); SystemServerClassLoaderFactory makes none later (startServiceFromJar: statsd)
-        java.lang.reflect.Method prefetch = Class.forName("com.android.internal.os.ZygoteInit").getDeclaredMethod("prefetchStandaloneSystemServerJars");
-        prefetch.setAccessible(true);
-        prefetch.invoke(null);
+        // as ZygoteInit.prefetchStandaloneSystemServerJars before SystemServer.main: the class loaders of the standalone system
+        // server jars (STANDALONE_SYSTEMSERVER_JARS), SystemServerClassLoaderFactory makes none later (startServiceFromJar:
+        // statsd); their parent is the loader of this process' system server classes (ZygoteInit's: SYSTEMSERVERCLASSPATH)
+        java.lang.reflect.Method loader = Class.forName("com.android.internal.os.SystemServerClassLoaderFactory")
+                .getDeclaredMethod("createClassLoader", String.class, ClassLoader.class);
+        loader.setAccessible(true);
+        String standalone = System.getenv("STANDALONE_SYSTEMSERVER_JARS");
+        if (standalone != null) for (String jar : standalone.split(":")) if (!jar.isEmpty()) loader.invoke(null, jar, SystemService.class.getClassLoader());
         Map<String, Step> steps = steps();
         long t0 = System.nanoTime();
         // a step that takes longer than 8 s: where every thread is, once (what it waits for)
