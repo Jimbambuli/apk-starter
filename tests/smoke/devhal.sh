@@ -14,7 +14,7 @@
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).
 # usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
-# the data directory: short, its sockets' paths (run/sock/hal-NAME.sock) have at most 108 bytes
+# the data directory: short, its sockets' paths (run/sock/UID.sock) have at most 108 bytes
 H=$(mktemp -d /tmp/ahl-devhal.XXXXXX)
 # a private PipeWire (its own runtime directory, no session bus, no system bus)
 mkdir -p $O/xdg $O/home; chmod 700 $O/xdg
@@ -69,9 +69,9 @@ chk "audio HAL: a glibc process of the world's host/ part (the runtime's libc, n
 chk "... thread priorities through libahlprio.so, the launcher's PipeWire, nothing of the device world's environment" \
   "grep -q '/libahlprio.so' $O/audio-hal.maps && grep -qx 'PIPEWIRE_REMOTE=$O/xdg/pipewire-0' $O/audio-hal.env && ! grep -qE '^(ANDROID_|BOOTCLASSPATH|AHL_)' $O/audio-hal.env"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
-# the HAL processes: their launchers (bwrap, spawn) name their socket, and what runs under those
+# the HAL processes: their launchers (bwrap, spawn) name their socket (the world's /dev/socket/hal-NAME.sock), and what runs under those
 tree() { local p; for p in "$@"; do echo $p; tree $(pgrep -P $p); done; }
-HP=$(tree $(pgrep -f "$H/run/sock/hal-") | sort -u | xargs); echo "HAL processes: $HP" >> $O/lookup.txt
+HP=$(tree $(pgrep -s $BW -f "/dev/socket/hal-") | sort -u | xargs); echo "HAL processes: $HP" >> $O/lookup.txt
 exec 9>&-
 kill -KILL -- -$BW 2>/dev/null; sleep 1
 alive() { local p; for p in "$@"; do kill -0 $p 2>/dev/null && return 0; done; return 1; }
