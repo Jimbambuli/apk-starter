@@ -16,7 +16,7 @@ final class Pulse {
     static synchronized String start(int uid, long[] h) {
         String server = System.getenv("AHL_PULSE");
         if (server == null) return null;
-        if (!loaded) { System.loadLibrary("ahl_pulse"); loaded = true; }
+        if (!loaded) { D.hostLib("ahl_pulse", "Pulse: PulseAudio guard"); loaded = true; }
         File d = new File(System.getenv("AHL_RUN") + "/pulse/" + uid);
         d.mkdirs();
         h[0] = nStart(d + "/native", server, uid);

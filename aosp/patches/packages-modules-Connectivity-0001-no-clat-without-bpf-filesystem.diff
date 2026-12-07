@@ -1,0 +1,14 @@
+diff --git a/service/jni/com_android_server_connectivity_ClatCoordinator.cpp b/service/jni/com_android_server_connectivity_ClatCoordinator.cpp
+--- a/service/jni/com_android_server_connectivity_ClatCoordinator.cpp
++++ b/service/jni/com_android_server_connectivity_ClatCoordinator.cpp
+@@ -101,6 +101,10 @@ static void verifyClatPerms() {
+     // We might run as part of tests instead of as part of system server
+     if (getuid() != AID_SYSTEM) return;
+ 
++    // Without the network BPF filesystem the bpfloader sets up there is no clat to verify: clatd needs its BPF programs
++    // attached, so this system never starts it.
++    if (access("/sys/fs/bpf/net_shared", F_OK) != 0) return;
++
+     // First verify the clatd directory and binary,
+     // since this is built into the apex file system image,
+     // failures here are 99% likely to be build problems.

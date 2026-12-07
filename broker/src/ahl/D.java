@@ -127,11 +127,28 @@ public final class D {
         f.setAccessible(true); f.set(null, sm);
     }
 
+    /** A glibc library of the broker. In the device build's ART (bionic, AHL_DEVICE_ART: the device-ART path, broker/device-world.sh)
+     *  it cannot load; each load site names its user (what moves to the desktop bridge, the Wayland bridge or a HAL process). */
+    static void hostLib(String lib, String user) {
+        if (System.getenv("AHL_DEVICE_ART") != null) {
+            log("device ART: glibc lib" + lib + " skipped (" + user + ")");
+            throw new UnsatisfiedLinkError("device ART: glibc lib" + lib + " not in the bionic broker");
+        }
+        System.loadLibrary(lib);
+    }
+
     static long ms(long t0) { return (System.nanoTime() - t0) / 1000000; }
 
     /** JNI registration as in libahl_a3_rt. The main looper only for broker/shell: ActivityThread.main prepares its own. */
     static boolean inZygote;   // ahl.Zygote
     static void init(boolean mainLooper) throws Throwable {
+        if (System.getenv("AHL_DEVICE_ART") != null) {   // app_process64 of the device build has all of libandroid_runtime
+            System.loadLibrary("ahl_d_rt");                 // only the RPC binder natives (libahl_d_rt_device)
+            System.loadLibrary("ahl_d_zygote");             // natives of Zygote/Clock/Life (jni/zygote.c for bionic, components/device.sh)
+            // no preForkInit: RuntimeInit.main of the device app_process ran it (DDM handlers twice: "already registered")
+            if (mainLooper) Looper.prepareMainLooper();
+            return;
+        }
         String[] jni = System.getProperty("core_native_classes").split(",");
         for (String n : jni) try { Class.forName(n, false, D.class.getClassLoader()); } catch (Throwable e) { log("LOAD " + n + ": " + e); }
         System.loadLibrary("android_runtime");
@@ -284,10 +301,19 @@ public final class D {
     public static void main(String[] a) throws Throwable {
         long t0 = System.nanoTime();
         if (a[0].equals("broker")) {
+            // In the device ART (app_process64) RuntimeInit's handler of uncaught exceptions asks the activity manager to
+            // kill the process: the broker is the service manager itself, libbinder waits for one forever and the handler
+            // holds ActivityManager's singleton, every later caller blocks (a hang, not an end). As system_server, the broker
+            // ends: logged, then killed; its sandbox ends with it (device-world.sh)
+            if (System.getenv("AHL_DEVICE_ART") != null) Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+                log("broker: FATAL EXCEPTION in thread " + t.getName() + ": " + android.util.Log.getStackTraceString(e));
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            });
             init(true);
             // AudioSystem's natives, as libandroid_runtime registers them in system_server too: AudioService's parcels
             // (AudioFormat, AudioMixerAttributes) and its calls into the audio policy need them
-            try { System.loadLibrary("ahl_audiosys"); } catch (Throwable e) { log("broker: no audio: " + e); }
+            try { hostLib("ahl_audiosys", "Broker: AudioSystem natives"); } catch (Throwable e) { log("broker: no audio: " + e); }
             Broker.run(a[1], a[2], t0);
             return;
         }

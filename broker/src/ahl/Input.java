@@ -76,7 +76,7 @@ final class Input extends android.hardware.input.IInputManager.Stub {
         }
         if (reads || !any) return;
         reads = true;
-        try { System.loadLibrary("ahl_input"); nStart(); }
+        try { D.hostLib("ahl_input", "Input: evdev reader"); nStart(); }
         catch (Throwable e) { D.log("broker: input: no reader: " + e); }
     }
     private static final String PAD = "game controller", OTHER = "switch, vibrator or sensor";

@@ -34,7 +34,7 @@ final class Hals {
     }
     private static Set<String> declared;
     private static List<Rc> services;
-    private static boolean propertiesMade;
+    private static boolean propertiesMade = System.getenv("AHL_DEVICE_ART") != null;   // device-ART path: init's role made it (device-world.sh)
     private static final Map<String, List<IServiceCallback>> CALLBACKS = new ConcurrentHashMap<>();
 
     /** servicemanager's isDeclared: an AIDL instance of a manifest fragment */

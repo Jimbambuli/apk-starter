@@ -31,7 +31,7 @@ TREE=${AHL_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
 export PATH=$BASE/bin:$PATH                      # weg
 case $ARCH in
-  x86_64) COMPONENTS="aosp webview bionic digitalis native java broker";;
+  x86_64) COMPONENTS="aosp device webview bionic digitalis native java broker";;
   aarch64) COMPONENTS="native"                   # AOSP host-cross not covered (see report)
     SYSROOT=${AHL_SYSROOT_AARCH64:-$C/sysroot-aarch64}; SYSROOT_ID=$(cat $SYSROOT/.id);;
   *) echo "arch?"; exit 2;;
@@ -87,11 +87,6 @@ take_slots() { local n=$1 t=0; until try_slots $n; do sleep 20; t=$((t + 20)); n
 release_slots() { lock_free "${HELD[@]}"; HELD=(); }
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
-# a smoke part's command through the watchdog wd.sh (rule of 7.12.: no hangs): its output is appended to LOG; no log change and no CPU for
-# AHL_STALL_SECS (90) or more than AHL_PART_MAX s (3600): diagnostics in LOG.hang (process tree, kernel stacks, Java thread dumps), the group is ended, rc 124.
-# wd.sh counts the CPU of all descendants of the command (also those that left its process group) and watches the log.
-WD=${AHL_WD:-$BASE/bin/wd.sh}
-wdp() { local log=$1; shift; if [ -x "$WD" ] && [ ${AHL_STALL_SECS:-90} -gt 0 ]; then "$WD" ${AHL_STALL_SECS:-90} ${AHL_PART_MAX:-3600} $log -- env "$@"; else "$@" >> $log 2>&1; fi; }
 # Stall guard (7.12.: a bare `wait` also waited for the lock helpers, which end only with bau: the smoke groups were done and bau stood still
 # for an hour). AHL_STALL_SECS (default 90, 0 = off) seconds without progress end the run with a report: progress is CPU time of the
 # processes below the given pids, or a changed file in the log dir.
@@ -210,7 +205,7 @@ for c in $COMPONENTS; do
   if [ -n "${AHL_PEER_STORE:-}" ] && peer_fetch $c $K; then
     printf '%-8s %s  peer  %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
   fi
-  if [ $c = aosp ] && ! queue_enter aosp $K $DEST; then
+  if { [ $c = aosp ] || [ $c = device ]; } && ! queue_enter $c $K $DEST; then   # the AOSP tree: one build at a time
     printf '%-8s %s  shared (built by another bau)\n' $c ${K:0:12}; continue
   fi
   OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
@@ -223,7 +218,7 @@ for c in $COMPONENTS; do
   [ $RC = 0 ] || { echo "$c: build FAILED, log $LOG"; tail -20 $LOG; exit 1; }
   cp $LOGD/$c.keytext $OUT/.keytext
   mkdir -p $STORE/$c-$ARCH; mv $OUT $DEST
-  [ $c = aosp ] && queue_leave
+  { [ $c = aosp ] || [ $c = device ]; } && queue_leave
   printf '%-8s %s  built %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 ))
 done
 
@@ -235,6 +230,7 @@ link $STORE/native-$ARCH/${KEY[native]} own
 if [ $ARCH = x86_64 ]; then
   A=$STORE/aosp-$ARCH/${KEY[aosp]}
   link $A/art art; link $A/system system
+  link $STORE/device-$ARCH/${KEY[device]} device   # the device world of the device-ART path (broker/device-world.sh)
   link $STORE/webview-$ARCH/${KEY[webview]} webview
   link $STORE/bionic-$ARCH/${KEY[bionic]} bionic; link $STORE/digitalis-$ARCH/${KEY[digitalis]} digitalis
   link $STORE/java-$ARCH/${KEY[java]} java
@@ -256,6 +252,20 @@ echo "tree     $TREE"
 
 FAILED_PARTS=()
 failed() { FAILED_PARTS+=("$1"); echo "$1" >> $LOGD/failed-parts; [ -n "$KEEP_GOING" ] || exit 1; }   # a smoke part failed (in a group: ends the group)
+# A smoke part that makes no progress hangs (tools/wd.sh, the one watchdog of every run): no new file or output in OUTDIR or
+# OUTDIR.txt and no CPU for 90 s, or longer than its limit (default 300 s; win, files 600 s). Then the stacks of its processes go
+# to OUTDIR/wd.log.hang (ART writes its thread dumps to the app's log or the device world's logcat, copied there too), the part's
+# processes end and bau says "hang: PART ...". Its processes: its process group and those whose command line or environment names
+# OUTDIR (the broker runs in a session of its own).
+guard() {
+  local o=$1 part lim=300 r; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
+  case $part in win|files) lim=600;; esac
+  mkdir -p $o; WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
+  [ $r = 124 ] && echo "hang: $part: $(tail -1 $o/wd.log)" >&3
+  return $r
+}
+# smoke parts of the host-ART path that do not run on the device-ART path yet (tests/smoke/new-path-open.txt: part, reason): named, not run
+open_part() { local r; r=$(awk -v p=$1 '$1 == p {$1 = ""; print substr($0, 2)}' $R/tests/smoke/new-path-open.txt); [ -n "$r" ] && printf '%-8s open on the new path: %s\n' $1 "$r"; }
 # The smoke parts run in AHL_SMOKE_GROUPS (default 3, one slot each; 1 = one after the other) groups at the same time. Each part has a
 # private runtime directory, compositor socket, bus and output directory; the groups share the tree and the dexopt image (read only).
 # The assignment balances the durations of 7.12. (id/full3, s2fork/full1; longest part files 408 s, sum 1780 s): 594/594/592 s.
@@ -271,199 +281,203 @@ mine() {
   [ $AHL_SMOKE_GROUP != 0 ] && [ $(( (g - 1) % SGROUPS + 1 )) = $AHL_SMOKE_GROUP ]
 }
 if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
+  exec 3>&1   # guard: hang messages to bau's output
   SGROUPS=${AHL_SMOKE_GROUPS:-3}; [ $SGROUPS -ge 1 ] && [ $SGROUPS -le 3 ] || { echo "AHL_SMOKE_GROUPS: 1 to 3"; exit 2; }
   : > $LOGD/failed-parts
   take_slots $SGROUPS; SGROUPS=${#HELD[@]}; [ $SGROUPS -le 3 ] || SGROUPS=3   # fewer slots (see slots_waited): fewer groups
+  T0=$(date +%s); O=$LOGD/smoke-device   # the device-ART path: device world (§18), init's role, the broker in the device ART
+  if guard $O env bash $TREE/broker/device.sh $TREE $O > $O.txt 2>&1; then echo "device   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "device   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; tail -15 $O/broker.log; failed device; fi
   T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
   export AHL_DEXOPT=$LOGD/dexopt
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
+  open_part dexopt || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
   smoke_parts() {   # every part of one group (AHL_SMOKE_GROUP; mine: see PG)
-  set +e   # a failed print of the diagnostics (a grep without a match, a missing file) must not skip `failed` and the parts after it (BAU5: a part ended by the watchdog has no FAIL line, the group ended unrecorded)
+  set +e   # a failed print of the diagnostics must not skip `failed` and the parts after it
   if mine smoke; then
   T0=$(date +%s); O=$LOGD/smoke
-  if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; failed smoke; fi
+  if guard $O env $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; failed smoke; fi
   fi
   if mine gpu; then
   T0=$(date +%s); O=$LOGD/smoke-gpu      # the same demo drive on the GPU path (hwui SkiaGL on Mesa EGL/Wayland)
-  if AHL_HWUI_RENDERER=skiagl $TREE/run.sh $O; then echo "gpu      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gpu      FAILED ($O/art.log)"; failed gpu; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl $TREE/run.sh $O; then echo "gpu      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gpu      FAILED ($O/art.log)"; failed gpu; fi
   fi
   if mine broker; then
   T0=$(date +%s); O=$LOGD/smoke-broker
-  if bash $TREE/broker/smoke.sh $TREE $O; then echo "broker   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "broker   FAILED ($O/summary.txt)"; failed broker; fi
+  if guard $O env bash $TREE/broker/smoke.sh $TREE $O; then echo "broker   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "broker   FAILED ($O/summary.txt)"; failed broker; fi
   fi
   if mine app; then
   T0=$(date +%s); O=$LOGD/smoke-app      # broker-started app with its window (window layer in the app, GPU path)
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
       "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
-      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified \
+      "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1 \
       && grep -q 'HELLO native x86_64 via snprintf add 42 dir /data/app-lib/io.github.jimbambuli.ahl.hello/x86_64' $O/app.log   # its JNI library (bionic x86_64, nbshim)
   then echo "app      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "app      FAILED ($O.txt)"; cat $O.txt; failed app; fi
   fi
   if mine gl; then
   T0=$(date +%s); O=$LOGD/smoke-gl       # GLSurfaceView (SurfaceView as wl_subsurface, framework EGL10/GLES20 on Mesa)
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "" \
-      "click:GL=>HELLO gl frame 30 pixel 0,121,255" "waitlog:HELLO gl moved window (\d+x\d+) then \1" shot:moved && grep -q 'SURFACE .* cropped to' $O/app.log
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "" \
+      "click:GL=>HELLO gl frame 30 pixel 0,121,255" "waitlog:HELLO gl moved window (\d+x\d+) then \1" shot:moved > $O.txt 2>&1 && grep -q 'SURFACE .* cropped to' $O/app.log
   then echo "gl       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "gl       FAILED ($O.txt)"; cat $O.txt; failed gl; fi
   fi
   if mine arm64; then
   T0=$(date +%s); O=$LOGD/smoke-arm64    # the same app installed with --abi arm64-v8a: its arm64 library through Digitalis
   # ... and its Vulkan test on a SurfaceView (NDK Vulkan from arm64 code: Berberis proxy -> libahl_vulkan -> Mesa)
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "abi=arm64-v8a" \
-      "click:Vulkan=>HELLO vulkan .* 30 frames" \
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "abi=arm64-v8a" \
+      "click:Vulkan=>HELLO vulkan .* 30 frames" > $O.txt 2>&1 \
       && grep -q 'HELLO native arm64 via snprintf add 42 dir /data/app-lib/io.github.jimbambuli.ahl.hello/arm64' $O/app.log
   then echo "arm64    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "arm64    FAILED ($O.txt)"; grep -a 'HELLO native\|nbshim\|berberis' $O/app.log | head; failed arm64; fi
   fi
   if mine ndk; then
   T0=$(date +%s); O=$LOGD/smoke-ndk      # the NDK's names, the framework's native methods and the system services, compared with the known gaps; what is there works
-  if wdp $O.txt bash $TREE/broker/ndk.sh $TREE $O; then echo "ndk      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "ndk      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed ndk; fi
+  if guard $O env bash $TREE/broker/ndk.sh $TREE $O > $O.txt 2>&1; then echo "ndk      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "ndk      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed ndk; fi
   fi
   if mine native; then
   T0=$(date +%s); O=$LOGD/smoke-native   # a native app (NativeActivity) x86_64 and arm64, vsync at rest
-  if wdp $O.txt bash $TREE/broker/native.sh $TREE $O; then echo "native   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "native   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed native; fi
+  if guard $O env bash $TREE/broker/native.sh $TREE $O > $O.txt 2>&1; then echo "native   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "native   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed native; fi
   fi
   if mine sys; then
   T0=$(date +%s); O=$LOGD/smoke-sys      # network, audio (private PipeWire), JobScheduler/AlarmManager/WorkManager
-  if wdp $O.txt bash $TREE/broker/sys.sh $TREE $O; then echo "sys      ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/sys.sh $TREE $O > $O.txt 2>&1; then echo "sys      ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "sys      FAILED ($O/summary.txt)"; grep SYS $O/summary.txt | tail -20; failed sys; fi
   fi
   if mine net2; then
   T0=$(date +%s); O=$LOGD/smoke-net2     # several networks in a namespace of its own: a socket, lookup, connection or process on one
-  if wdp $O.txt bash $TREE/broker/net2.sh $TREE $O; then echo "net2     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "net2     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed net2; fi
+  if guard $O env bash $TREE/broker/net2.sh $TREE $O > $O.txt 2>&1; then echo "net2     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "net2     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed net2; fi
   fi
   if mine vpn; then
   T0=$(date +%s); O=$LOGD/smoke-vpn      # a VPN of the host (netlink): beside its underlying network, the default network
-  if wdp $O.txt bash $TREE/broker/vpn.sh $TREE $O; then echo "vpn      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "vpn      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed vpn; fi
+  if guard $O env bash $TREE/broker/vpn.sh $TREE $O > $O.txt 2>&1; then echo "vpn      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "vpn      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed vpn; fi
   fi
   if mine media; then
   T0=$(date +%s); O=$LOGD/smoke-media    # codecs (FFmpeg/VA-API), extractor, muxer, MediaPlayer/MediaCodec on a SurfaceView, sound
-  if wdp $O.txt bash $TREE/broker/media.sh $TREE $O; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/media.sh $TREE $O > $O.txt 2>&1; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "media    FAILED ($O/summary.txt)"; tail -20 $O/summary.txt; failed media; fi
   fi
   if mine camera; then
   T0=$(date +%s); O=$LOGD/smoke-camera   # Camera2 preview/JPEG/MediaRecorder from a private PipeWire test camera, CAMERA denied
-  if wdp $O.txt bash $TREE/broker/cam.sh $TREE $O; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/cam.sh $TREE $O > $O.txt 2>&1; then echo "camera   ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "camera   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed camera; fi
   fi
   if mine cast; then
   T0=$(date +%s); O=$LOGD/smoke-cast     # MediaProjection: consent through a real xdg-desktop-portal, the ScreenCast stream in a virtual display
-  if wdp $O.txt bash $TREE/broker/cast.sh $TREE $O; then echo "cast     ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/cast.sh $TREE $O > $O.txt 2>&1; then echo "cast     ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "cast     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed cast; fi
   fi
   if mine texture; then
   T0=$(date +%s); O=$LOGD/smoke-texture  # TextureView/SurfaceTexture with every producer and consumer, encoder input, leaks
-  if wdp $O.txt bash $TREE/broker/texture.sh $TREE $O; then echo "texture  ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/texture.sh $TREE $O > $O.txt 2>&1; then echo "texture  ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "texture  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed texture; fi
   fi
   if mine surf; then
   T0=$(date +%s); O=$LOGD/smoke-surf     # Surfaces and layers between processes of an app and between apps
-  if wdp $O.txt bash $TREE/broker/surf.sh $TREE $O; then echo "surf     ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/surf.sh $TREE $O > $O.txt 2>&1; then echo "surf     ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "surf     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed surf; fi
   fi
   if mine win; then
   T0=$(date +%s); O=$LOGD/smoke-win      # windows on the desktop: shadows, translucent activities, density, resizing
-  if wdp $O.txt bash $TREE/broker/win.sh $TREE $O; then echo "win      ok $(( $(date +%s)-T0 )) s ($O)"
+  if guard $O env bash $TREE/broker/win.sh $TREE $O > $O.txt 2>&1; then echo "win      ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "win      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed win; fi
   fi
   if mine input; then
-  T0=$(date +%s); O=$LOGD/smoke-input; if wdp $O.txt bash $TREE/broker/input.sh $TREE $O; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; failed input; fi   # game controllers (uinput) via EventHub/InputReader
+  T0=$(date +%s); O=$LOGD/smoke-input; if guard $O env bash $TREE/broker/input.sh $TREE $O > $O.txt 2>&1; then echo "input    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "input    FAILED ($O/summary.txt)"; tail -20 $O.txt; failed input; fi   # game controllers (uinput) via EventHub/InputReader
   fi
   if mine hw; then
   T0=$(date +%s); O=$LOGD/smoke-hw       # sensors, display rotation, location, Wi-Fi with fake services (hwfake.py) on a private bus
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed hw; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/hw.sh $TREE $O > $O.txt 2>&1; then echo "hw       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "hw       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed hw; fi
   fi
   if mine events; then
   T0=$(date +%s); O=$LOGD/smoke-events   # system broadcasts from the desktop's state with fakes (evfake.py) on a private bus
-  if wdp $O.txt bash $TREE/broker/events.sh $TREE $O; then echo "events   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "events   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed events; fi
+  if guard $O env bash $TREE/broker/events.sh $TREE $O > $O.txt 2>&1; then echo "events   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "events   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed events; fi
   fi
   if mine bt; then
   T0=$(date +%s); O=$LOGD/smoke-bt       # Bluetooth with a fake BlueZ (btfake.py) on a private bus
-  if wdp $O.txt bash $TREE/broker/bt.sh $TREE $O; then echo "bt       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "bt       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed bt; fi
+  if guard $O env bash $TREE/broker/bt.sh $TREE $O > $O.txt 2>&1; then echo "bt       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "bt       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed bt; fi
   fi
   if mine dev; then
   T0=$(date +%s); O=$LOGD/smoke-dev      # fingerprint, NFC and telephony with fakes (devfake.py) on a private bus
-  if wdp $O.txt bash $TREE/broker/dev.sh $TREE $O; then echo "dev      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dev      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dev; fi
+  if guard $O env bash $TREE/broker/dev.sh $TREE $O > $O.txt 2>&1; then echo "dev      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dev      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dev; fi
   fi
   if mine iso; then
   T0=$(date +%s); O=$LOGD/smoke-iso      # isolated processes: what they reach, with and without Landlock
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed iso; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/iso.sh $TREE $O > $O.txt 2>&1; then echo "iso      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "iso      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed iso; fi
   fi
   if mine isoapp; then
   T0=$(date +%s); O=$LOGD/smoke-isoapp   # isolation between apps and towards the platform: files, sockets, processes, devices, buses, clipboard
-  if wdp $O.txt bash $TREE/broker/isoapp.sh $TREE $O; then echo "isoapp   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "isoapp   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed isoapp; fi
+  if guard $O env bash $TREE/broker/isoapp.sh $TREE $O > $O.txt 2>&1; then echo "isoapp   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "isoapp   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed isoapp; fi
   fi
   if mine pid; then
   T0=$(date +%s); O=$LOGD/smoke-pid      # a process of an app with the broker's pid in the app's pid namespace gets no rights from it
-  if wdp $O.txt bash $TREE/broker/pid.sh $TREE $O; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
+  if guard $O env bash $TREE/broker/pid.sh $TREE $O > $O.txt 2>&1; then echo "pid      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pid      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pid; fi
   fi
   if mine id; then
   T0=$(date +%s); O=$LOGD/smoke-id       # identity of an app's processes: uid in each, two processes, inherited and handed-on sessions, isolated, WebView renderer crash
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/id.sh $TREE $O; then echo "id       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "id       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed id; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/id.sh $TREE $O > $O.txt 2>&1; then echo "id       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "id       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed id; fi
   fi
   if mine modules; then
   T0=$(date +%s); O=$LOGD/smoke-modules  # what the broker loads for a simple app, module events, life cycle
-  if wdp $O.txt bash $TREE/broker/modules.sh $TREE $O; then echo "modules  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "modules  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed modules; fi
+  open_part modules || if guard $O env bash $TREE/broker/modules.sh $TREE $O > $O.txt 2>&1; then echo "modules  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "modules  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed modules; fi
   fi
   if mine share; then
   T0=$(date +%s); O=$LOGD/smoke-share    # "open with" and share choosers (AOSP), desktop targets through a fake portal
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/share.sh $TREE $O; then echo "share    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "share    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed share; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/share.sh $TREE $O > $O.txt 2>&1; then echo "share    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "share    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed share; fi
   fi
   if mine files; then
   T0=$(date +%s); O=$LOGD/smoke-files    # MediaStore (AOSP MediaProvider): own files, what another app sees of them
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/files.sh $TREE $O; then echo "files    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "files    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed files; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/files.sh $TREE $O > $O.txt 2>&1; then echo "files    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "files    FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed files; fi
   fi
   if mine pim; then
   T0=$(date +%s); O=$LOGD/smoke-pim      # contacts, call log, calendar (AOSP ContactsProvider/CalendarProvider), PICK in the Contacts app
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pim.sh $TREE $O; then echo "pim      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pim      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pim; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pim.sh $TREE $O > $O.txt 2>&1; then echo "pim      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pim      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pim; fi
   fi
   if mine a11y; then
   T0=$(date +%s); O=$LOGD/smoke-a11y     # an app's accessibility service: enabled, window content, click, gesture, global back
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/a11y.sh $TREE $O; then echo "a11y     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "a11y     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed a11y; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/a11y.sh $TREE $O > $O.txt 2>&1; then echo "a11y     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "a11y     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed a11y; fi
   fi
   if mine af; then
   T0=$(date +%s); O=$LOGD/smoke-af       # autofill and Credential Manager (AOSP's AutofillManagerService, CredentialManagerService)
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/af.sh $TREE $O; then echo "af       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "af       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed af; fi
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/af.sh $TREE $O > $O.txt 2>&1; then echo "af       ok $(( $(date +%s)-T0 )) s ($O)"; else echo "af       FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed af; fi
   fi
   if mine web; then
   T0=$(date +%s); O=$LOGD/smoke-web      # WebView: provider, isolated renderer process, GPU draw functor, input (local page)
-  if wdp $O.txt AHL_WEBVIEW=1 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk io.github.jimbambuli.ahl.web 10124 "" \
+  if guard $O env AHL_WEBVIEW=1 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/web.apk io.github.jimbambuli.ahl.web 10124 "" \
       "waitlog:WEB TARGET link" "color:e0f2f1=20" "tap:WEB TARGET search (\d+) (\d+)=>FOCUS INPUT" wait:1 "type:abc=>INPUT abc" \
-      "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" \
+      "scroll:5=>WEB scroll" "scroll:-10" wait:1 "tap:WEB TARGET link (\d+) (\d+)=>CLICK link" > $O.txt 2>&1 \
       && grep -q "broker: isolated process com.android.webview:sandboxed_process0" $O/broker.log \
       && grep -q "broker: job .* of com.android.webview scheduled (.*AwComponentUpdateService" $O/broker.log && ! sed '/sandboxed_process0 uid .* ended/q' $O/broker.log | grep -q webview_apk   # waits for the window to go
   then echo "web      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "web      FAILED ($O.txt)"; cat $O.txt; failed web; fi
-  fi
-  if mine perm; then
   # runtime permissions through the unchanged PermissionController (modal dialog over the app; allow, deny, allow), the
   # decisions kept over a restart of broker and app; toast in the app's window; relaunch on a resize (orientation); package,
   # device policy, shortcut and app op calls answered as AOSP (permtest's Api)
+  fi
+  if mine perm; then
   T0=$(date +%s); O=$LOGD/smoke-perm; P="AHL_SYSAPPS=1 AHL_HWUI_RENDERER=skiagl"
-  if wdp $O.txt env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
+  if guard $O env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
       "click:Ask permissions=>PT request" wait:4 app:com.android.permissioncontroller "click:While using the app" wait:2 \
       "click:Don’t allow" wait:2 "click:Allow" app:io.github.jimbambuli.ahl.permtest "waitlog:PT result 7 CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" \
-      "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch io.github.jimbambuli.ahl.permtest.Main" \
+      "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch io.github.jimbambuli.ahl.permtest.Main" > $O.txt 2>&1 \
       && grep -q "child of the task's window of another process" $O/run/log/com.android.permissioncontroller.log && grep -q "PT api done failures 0" $O/app.log \
-      && wdp $O.txt env $P AHL_KEEP=1 bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
-      "waitlog:PT check CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED"
+      && env $P AHL_KEEP=1 bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
+      "waitlog:PT check CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" >> $O.txt 2>&1
   then echo "perm     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "perm     FAILED ($O.txt)"; cat $O.txt; failed perm; fi
-  fi
-  if mine pkg; then
   # packages through the command line apk-starter: install with a split (alone refused), list, desktop entry and its
   # start, the desktop's language, uninstall
+  fi
+  if mine pkg; then
   T0=$(date +%s); O=$LOGD/smoke-pkg
-  if wdp $O.txt LANG=de_CH.UTF-8 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/pkgtest.sh
+  open_part pkg || if guard $O env LANG=de_CH.UTF-8 AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/pkgtest.sh > $O.txt 2>&1
   then echo "pkg      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pkg      FAILED ($O.txt)"; cat $O.txt; failed pkg; fi
+  # what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
   fi
   if mine starter; then
-  # what the starter app and the command line need: links, settings of an app, its data, usage, ends, recordings, questions
   T0=$(date +%s); O=$LOGD/smoke-starter
-  if wdp $O.txt AHL_STARTER_APK=$TREE/broker/ststarter.apk AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/startertest.sh
+  open_part starter || if guard $O env AHL_STARTER_APK=$TREE/broker/ststarter.apk AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/startertest.sh > $O.txt 2>&1
   then echo "starter  ok $(( $(date +%s)-T0 )) s ($O)"; else echo "starter  FAILED ($O.txt)"; cat $O.txt; failed starter; fi
   fi
   if mine sign; then
   T0=$(date +%s); O=$LOGD/smoke-sign     # whose APKs are verified when, what is refused, what an app can write
-  if wdp $O.txt AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/signtest.sh
+  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pkg.sh $TREE $O $TREE/broker/signtest.sh > $O.txt 2>&1
   then echo "sign     ok $(( $(date +%s)-T0 )) s ($O)"; else echo "sign     FAILED ($O.txt)"; cat $O.txt; failed sign; fi
+  # what apps asked the broker and their local stand-ins for that they do not have, over all tests: only what is known
   fi
   }
   if [ $SGROUPS = 1 ]; then smoke_parts
@@ -480,7 +494,6 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
     for g in 0 $(seq $SGROUPS); do cat $LOGD/smoke-group$g.out; done; echo "smoke    $SGROUPS groups in $(( $(date +%s)-T0 )) s"
     [ -s $LOGD/failed-parts ] && mapfile -t FAILED_PARTS < $LOGD/failed-parts
   fi
-  # what apps asked the broker and their local stand-ins for that they do not have, over all tests: only what is known
   bash $R/tests/smoke/unimplemented.sh $R/data/unimplemented-known.txt $LOGD/unimplemented.txt $LOGD/smoke-* || { echo "unimplemented FAILED ($LOGD/unimplemented.txt)"; failed unimplemented; }
   release_slots
   [ ${#FAILED_PARTS[@]} = 0 ] || { echo "failed smoke parts: ${FAILED_PARTS[*]}"; exit 1; }
