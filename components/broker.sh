@@ -52,6 +52,8 @@ build() {
     -I$X/system/libziparchive/include -I$X/system/libbase/include -I$X/system/logging/liblog/include -o $OUT/libahl_strictjar.so \
     $SJ/android_util_jar_StrictJarFile.cpp $SJ/onload.cpp -nostdlib++ -L$D_aosp/art/lib64 -l:libc++.so -l:libziparchive.so -l:libnativehelper.so -l:liblog.so
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux $(pkg-config --cflags gio-unix-2.0) -o $OUT/libahl_dbus.so $R/broker/jni/dbus_jni.c $(pkg-config --libs gio-unix-2.0)
+  # the desktop bridge's D-Bus part for the device-ART broker (ahl.DesktopBridge, aosp/vendor/ahl/desktop: ahl_desktop_bridge loads it)
+  cc -O2 -shared -fPIC -Wall $(pkg-config --cflags gio-unix-2.0) -o $OUT/libahl_dbusbridge.so $R/broker/jni/dbus_bridge.c $(pkg-config --libs gio-unix-2.0)
   # the desktop's MIDI ports in MidiService (ahl.AlsaMidi): the ALSA sequencer (libasound.so.2, as in the Flatpak runtime); a test port
   cc -O2 -shared -fPIC -Wall -I$JDK/include -I$JDK/include/linux -o $OUT/libahl_alsamidi.so $R/broker/jni/alsamidi.c -lasound
   mkdir -p $OUT/test; cc -O2 -Wall -o $OUT/test/seqecho $R/tests/native/seqecho.c -lasound
@@ -120,7 +122,7 @@ build() {
   # sources and headers of the FFmpeg/PulseAudio/PipeWire-linked libraries above, for a build against another system's
   # libraries (the Flatpak runtime: flatpak/src/hostlibs.sh); headers from the AOSP tree, read only
   local FS=$OUT/flatpak-src; mkdir -p $FS/jni $FS/inc/jni $FS/inc/cinc
-  cp $R/broker/jni/{dbus_jni.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,audio_params.h,audio_ports.h,camera.h,camera_svc.c,camera_jni.c,screencast.c} $X/external/sonic/sonic.{c,h} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
+  cp $R/broker/jni/{dbus_jni.c,dbus_bridge.c,audio_sys.c,audio_sys.h,audio_jni.c,player_jni.c,soundpool.c,media_codec.c,media_render.c,media.h,vaenc.h,vaenc.c,vaenc_main.c,hevc_params.h,seal.h,audio_stream.h,audio_params.h,audio_ports.h,camera.h,camera_svc.c,camera_jni.c,screencast.c} $X/external/sonic/sonic.{c,h} $CAMMD/src/camera_metadata.c $CAMMD/src/camera_metadata_tag_info.c $FS/jni/
   cp $R/aosp/vendor/ahl/media/include/ahl_codec.h $FS/jni/; cp -r $W/cinc/log $FS/inc/cinc/; cp $JDK/include/jni.h $JDK/include/linux/jni_md.h $FS/inc/jni/
   for d in nativewindow:$NW/nativewindow/include nativebase:$NW/nativebase/include arect:$NW/arect/include libcutils:$X/system/core/libcutils/include \
       libsystem:$X/system/core/libsystem/include camera:$CAMMD/include camera_private:$X/system/media/private/camera/include; do

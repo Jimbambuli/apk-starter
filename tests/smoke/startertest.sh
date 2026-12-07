@@ -57,8 +57,13 @@ chk "no such file: 3" '[ $(rc $CLI --uri file://$O/none.txt $P) = 3 ]'
 n=$(new $L); chk "-- ARGS: an intent as am start" '[ $(rc $CLI $P -- --es cmd nothing) = 0 ] && swait $L $n "cmd nothing" 10'
 n=$(new $L); chk "an alias of the activity there is: the same one" '[ $(rc $CLI $P -- -n io.github.jimbambuli.ahl.st/.Alias --es cmd nothing) = 0 ] && swait $L $n "ST newIntent" 10 && ! since $L $n | grep -q "ST create"'
 n=$(new $L); chk "the same file again: not installed again" '[ $(rc $CLI $B/st.apk) = 0 ] && ! since $L $n | grep -q "ST create" && [ $(grep -c "installed $P uid .* by" $BL) = 1 ]'
-VM=$(grep -oE "broker pid [0-9]+" $BL | tail -1 | cut -d" " -f3); kill -STOP $VM
-$CLI start $P > $O/gone.txt 2>&1 < /dev/null & c=$!; sleep 1.5; kill -KILL $VM; wait $c; c=$?
+# the pid in the broker's log is the one in the device world's pid namespace: signalled is only the process of this run's
+# broker (it holds the broker lock, fd 7) whose pid in its own namespace that is (NSpid), never a number of this namespace
+outer_pid() { local f p; for f in $(find /proc/[0-9]*/fd/7 -lname "$(readlink -f $AHL_HOME)/broker.lock" 2> /dev/null); do p=${f#/proc/}; p=${p%%/*}
+  [ "$(awk '/^NSpid:/{print $NF}' /proc/$p/status 2> /dev/null)" = "$1" ] && { echo $p; return; }; done; }
+VM=$(outer_pid $(grep -oE "broker pid [0-9]+" $BL | tail -1 | cut -d" " -f3)); echo "broker outer pid ${VM:-none}" >> $O/summary.txt
+[ -z "$VM" ] || kill -STOP $VM
+$CLI start $P > $O/gone.txt 2>&1 < /dev/null & c=$!; sleep 1.5; [ -z "$VM" ] || kill -KILL $VM; wait $c; c=$?
 chk "the broker dies meanwhile: said, with its log" '[ $c = 1 ] && grep -q "the Android services ended unexpectedly, see $BL" $O/gone.txt'
 # --- 3: settings of an app
 $CLI stop > /dev/null; n=$(new $L)
