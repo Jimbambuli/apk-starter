@@ -112,7 +112,8 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
   while [ ${#q[@]} -gt 0 ]; do f=${q[0]}; q=("${q[@]:1}")
     for l in $($re -d $f | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
       [[ "$seen" = *" $l "* ]] && continue; seen="$seen$l "
-      [ -f $OUT/vendor/lib64/$l ] || [ -f $OUT/system/lib64/$l ] || [ -f $OUT/apex/com.android.runtime/lib64/bionic/$l ] && continue
+      # a vendor program links vendor libraries, the LLNDK and bionic only (not the system's variant of a library)
+      [ -f $OUT/vendor/lib64/$l ] || grep -qx "$l" $OUT/system/etc/llndk.libraries.txt || [ -f $OUT/apex/com.android.runtime/lib64/bionic/$l ] && continue
       c=$(find $I -path "*/android_vendor_x86_64_shared*/$l" -not -path '*unstripped*' | head -1)
       [ -n "$c" ] || { echo "device: $l (of ${f##*/}) not built"; return 1; }
       cp $c $OUT/vendor/lib64/$l; q+=($OUT/vendor/lib64/$l)

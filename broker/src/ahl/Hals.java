@@ -14,7 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * on the device-ART path the root is the device world itself (/system, /vendor: broker/device-world.sh, components/device.sh),
  * whose HALs include glibc programs of its host/ part (the audio HAL on PipeWire: box.sh hal).
  * <ul>
- * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared);
+ * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared),
+ *     AIDL ones and native ones (passthrough libraries: openDeclaredPassthroughHal, the gralloc mapper);
  * <li>started: the init services of class hal in vendor/etc/init/*.rc, all of them when an instance is first asked for
  *     (init's class_start hal at boot, here on first need), each in a sandbox of its own as the rc file's user (box.sh hal);
  * <li>reached: a HAL process finds this broker's service manager at /dev/socket/rpc_servicemanager (libbinder without
@@ -154,8 +155,13 @@ final class Hals {
             org.w3c.dom.NodeList hals = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(f).getElementsByTagName("hal");
             for (int i = 0; i < hals.getLength(); i++) {
                 org.w3c.dom.Element h = (org.w3c.dom.Element) hals.item(i);
-                if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL and native HALs: no RPC binder
                 String pkg = text(h, "name");
+                if ("native".equals(h.getAttribute("format"))) {   // a passthrough library (mapper): NAME/INSTANCE, as servicemanager's NativeName
+                    org.w3c.dom.NodeList in = h.getElementsByTagName("instance");
+                    for (int k = 0; k < in.getLength(); k++) r.add(pkg + "/" + in.item(k).getTextContent().trim());
+                    continue;
+                }
+                if (!"aidl".equals(h.getAttribute("format"))) continue;   // HIDL: no RPC binder
                 org.w3c.dom.NodeList fq = h.getElementsByTagName("fqname");
                 for (int j = 0; j < fq.getLength(); j++) r.add(pkg + "." + fq.item(j).getTextContent().trim());
                 org.w3c.dom.NodeList itf = h.getElementsByTagName("interface");
