@@ -81,7 +81,7 @@ final class DesktopBridge {
             Broker.serveAt(sock, android.os.Process.SYSTEM_UID, 0);
             byte[] t = new byte[16];
             new java.security.SecureRandom().nextBytes(t);
-            token = java.util.HexFormat.of().formatHex(t);
+            token = new java.math.BigInteger(1, t).toString(16);
             // the device world's host programs beside its system (components/device.sh); a glibc process: no loader variables
             String bin = new File("/system").getCanonicalFile().getParent() + "/host/bin/ahl_desktop_bridge";
             ProcessBuilder pb = new ProcessBuilder(bin, sock, System.getenv("AHL_B") + "/libahl_dbusbridge.so").redirectErrorStream(true)
