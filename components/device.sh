@@ -7,14 +7,14 @@
 # compares permitted paths without resolving them, linker_config.cpp:592; FW1). The composer3 service with the Wayland
 # bridge (aosp.sh HWC3: not installable, goldfish is not an exported namespace) and its vendor libraries come from the
 # intermediates. The broker's natives for bionic: libahl_d_rt (rpc/Android.bp) and libahl_d_zygote (broker/jni/zygote.c),
-# both public libraries of the default namespace as libandroid_runtime is.
+# both public libraries of the default namespace as libandroid_runtime is; libahl_d_prio (broker/jni/prio_device.c), preloaded.
 DEPS="aosp"
 LUNCH=aosp_x86_64-bp4a-userdebug
 FLATPAK_ROOT=/app/ahl/device   # where the Flatpak has this world (flatpak/io.github.Jimbambuli.ApkStarter.yml)
 HWC3=out/soong/.intermediates/device/generic/goldfish/hals/hwc3/android.hardware.graphics.composer3-service.ranchu/android_vendor_x86_64/android.hardware.graphics.composer3-service.ranchu
 keytext() {
   echo "lunch $LUNCH"; echo "root $FLATPAK_ROOT"
-  hashfiles data/device-modules.txt broker/jni/zygote.c broker/jni/zygote_device.c
+  hashfiles data/device-modules.txt broker/jni/zygote.c broker/jni/zygote_device.c broker/jni/prio_device.c
 }
 build() {
   local TL; exec {TL}>$C/aosp-tree.lock; flock $TL
@@ -112,6 +112,9 @@ json.dump(j, open(sys.argv[2], "w"), indent=1)' $X/system/core/libprocessgroup/p
     -I$X/libnativehelper/include_jni -Wl,-soname,libahl_d_zygote.so -Wl,--no-undefined -o $OUT/system/lib64/libahl_d_zygote.so \
     $R/broker/jni/zygote.c $R/broker/jni/zygote_device.c $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl \
     $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1)
+  $CL --target=x86_64-linux-android35 --sysroot=$S -O2 -Wall -fPIC -shared -nostdlib -fuse-ld=lld -Wl,-soname,libahl_d_prio.so -Wl,--no-undefined \
+    -o $OUT/system/lib64/libahl_d_prio.so $R/broker/jni/prio_device.c $(ls $S/usr/lib/x86_64-linux-android/35/crtbegin_so.o $X/out/soong/.intermediates/bionic/libc/crtbegin_so/android_x86_64/crtbegin_so.o 2>/dev/null | head -1) \
+    -L$S/usr/lib/x86_64-linux-android/35 -lc -ldl $(ls $S/usr/lib/x86_64-linux-android/35/crtend_so.o $X/out/soong/.intermediates/bionic/libc/crtend_so/android_x86_64/crtend_so.o 2>/dev/null | head -1)
   printf '%s\n' libahl_d_rt.so libahl_d_zygote.so libandroid_servers.so >> $OUT/system/etc/public.libraries.txt
   exec {TL}>&-
   # init's linker configuration for this world, with its real paths in the Flatpak
