@@ -7,6 +7,7 @@
 #   arm64    io.github.jimbambuli.ahl.hello as arm64-v8a: its library and Vulkan through Digitalis (as bau's arm64 smoke)
 #   sound    tests/smoke/sys.sh: network, audio into a private PipeWire (frequencies), jobs/alarms, WorkManager
 #   iso      isolated processes: what they reach (tests/smoke/iso.sh; with Landlock if this kernel has it)
+#   isoapp   isolation between apps and towards the platform (tests/smoke/isoapp.sh)
 #   camera   the camera portal (a fake one): asked once, refused, denied; stream from its remote (camera.sh)
 #   life     the broker in its own instance: outlives its command, double starts, stop, idle end, update, autostart (life.sh)
 #   bt       Bluetooth with a fake BlueZ as the system bus Flatpak proxies (tests/smoke/bt.sh)
@@ -44,6 +45,7 @@ for c in "$@"; do case $c in
       && grep -q 'HELLO native arm64 via snprintf add 42' $O/arm64/app.log; res $? arm64;;
   sound) SYS_SOUND=${SYS_SOUND-$(command -v pipewire > /dev/null || echo pulseaudio)} bash $G/sys.sh $T $O/sound > $O/sound.txt 2>&1; res $? sound;;
   iso) ISO_MODES=kernel bash $G/iso.sh $T $O/iso > $O/iso.txt 2>&1; res $? iso;;
+  isoapp) bash $G/isoapp.sh $T $O/isoapp > $O/isoapp.txt 2>&1; res $? isoapp;;
   camera) bash $F/camera.sh $T $O/camera > $O/camera.txt 2>&1; res $? camera;;
   life) bash $F/life.sh $T $O/life > $O/life.txt 2>&1; res $? life;;
   menu) bash $F/menu.sh $T $O/menu > $O/menu.txt 2>&1; res $? menu;;

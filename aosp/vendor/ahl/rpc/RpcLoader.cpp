@@ -13,6 +13,8 @@
 //       gives it: the one of its own pid namespace when the receiver is in the same app sandbox (sandbox, the same
 //       non-zero number for the sockets of one sandbox), else 0. RPC threads are attached to the VM by libbinder (patch frameworks/native).
 //   void stop(String socketPath)   ends serving: the socket is removed at once, its sessions and threads end
+//   void endSessions(String socketPath, int pid)   ends the sessions of the socket whose peer is PID (as this process sees
+//       it): a process' session ends with the process, also where another process holds duplicates of its descriptors
 //   void setServiceManager(IBinder sm)   sm (the broker's) as the process's C++ service manager
 // and android.os.ServiceManager.waitForServiceNative, which the host libandroid_runtime does not have
 //   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
@@ -228,10 +230,29 @@ void rpcStop(JNIEnv* env, jclass, jstring path) {
     gServers.erase(it);
 }
 
+void rpcEndSessions(JNIEnv* env, jclass, jstring path, jint pid) {
+    const char* c = env->GetStringUTFChars(path, nullptr);
+    const std::string p(c);
+    env->ReleaseStringUTFChars(path, c);
+    sp<RpcServer> server;
+    {
+        std::lock_guard<std::mutex> l(gServersMutex);
+        auto it = gServers.find(p);
+        if (it == gServers.end()) return;
+        server = it->second;
+    }
+    for (const sp<RpcSession>& session : server->listSessions()) {
+        pid_t peer = 0;
+        uid_t uid = 0;
+        if (session->getCallerIdentity(&peer, &uid) && peer == static_cast<pid_t>(pid)) (void)session->shutdownAndWait(false);
+    }
+}
+
 const JNINativeMethod gRpc[] = {
         {"connect", "(Ljava/lang/String;II)Landroid/os/IBinder;", (void*)rpcConnect},
         {"serve", "(Ljava/lang/String;Landroid/os/IBinder;III)Z", (void*)rpcServe},
         {"stop", "(Ljava/lang/String;)V", (void*)rpcStop},
+        {"endSessions", "(Ljava/lang/String;I)V", (void*)rpcEndSessions},
         {"setServiceManager", "(Landroid/os/IBinder;)V", (void*)rpcSetServiceManager},
         {"innerPid", "(I)I", (void*)rpcInnerPid},
         {"raise", "(III)Ljava/lang/String;", (void*)rpcRaise},

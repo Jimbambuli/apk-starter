@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Identity of an app's processes (tests/smoke/id.sh): its uid as each process sees it, two processes of the app, a
+     session descriptor inherited and handed on, an isolated process, the WebView renderer's crash -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jimbambuli.ahl.idtest"
+    android:versionCode="1" android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+    <application android:label="Idtest" android:hasCode="true">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".Two" android:process=":two" android:exported="false" />
+        <service android:name=".IsoId" android:process=":iso" android:isolatedProcess="true" android:exported="false" />
+        <service android:name=".IsoId2" android:process=":iso2" android:isolatedProcess="true" android:exported="false" />
+    </application>
+</manifest>
