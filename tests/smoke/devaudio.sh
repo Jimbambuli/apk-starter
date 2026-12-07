@@ -45,8 +45,8 @@ export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
 sh activity start-activity -W -n $PKG/.Main > $O/start.txt 2>&1
-for i in $(seq 300); do grep -q 'app audio: uid [0-9]* on bus' $O/broker.log && break; sleep 0.1; done
-U=$(sed -n 's/.*app audio: uid \([0-9]*\) on bus[0-9]*.*/\1/p' $O/broker.log | head -1)
+U=$(sed -n "s/.*system zygote: $PKG uid \([0-9]*\) seq .*/\1/p" $O/broker.log | head -1)
+for i in $(seq 300); do grep -q "app audio: uid $U on bus" $O/broker.log && break; sleep 0.1; done
 # a process of the app: its uid, its sandbox's broker socket, the world's /system, /vendor, /apex, linker configuration,
 # property area and log (as box.sh gives a native process of the world), the test program at /data/local/tmp
 V=$H/run/device
