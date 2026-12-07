@@ -10,7 +10,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The Android world's native HAL processes: unchanged AOSP HALs of the x86_64 device build (bionic), run as init and
- * servicemanager run them on a device. The device build's files are in /system/device/{system,vendor} (components/aosp.sh).
+ * servicemanager run them on a device. The device build's files are in /system/device/{system,vendor} (components/aosp.sh);
+ * on the device-ART path the root is the device world itself (/system, /vendor: broker/device-world.sh, components/device.sh),
+ * whose HALs include glibc programs of its host/ part (the audio HAL on PipeWire: box.sh hal).
  * <ul>
  * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared);
  * <li>started: the init services of class hal in vendor/etc/init/*.rc, all of them when an instance is first asked for
@@ -23,9 +25,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * build's build.prop files and servicemanager.ready (this broker is their service manager).
  */
 final class Hals {
-    static final String DEVICE = "/system/device";
+    static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "audioserver", 1041, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;

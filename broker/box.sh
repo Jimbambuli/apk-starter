@@ -47,24 +47,42 @@ A=/apex/com.android.art S=$AHL_S B=$AHL_B R=$AHL_RUN
 # The Android world's native processes (ahl.Hals): unchanged programs of the x86_64 device build (bionic), each in a sandbox
 # of its own with the device's layout: /system and /vendor of S/device, the property area at /dev/__properties__, the
 # broker's service manager socket for the process at /dev/socket/rpc_servicemanager; no network, nothing of the user.
+# On the device-ART path (AHL_DEVICE_ART, broker/device-world.sh) the device world (AHL_TREE/device) with its /apex, its
+# linker configuration, its property area and its log daemon; there the property area exists already (no role properties).
 #   box.sh properties                     the property area into R/properties (ahl_property_area: its lines on stdin)
 #   box.sh hal SOCK UID PROGRAM ARG...    PROGRAM as uid UID (in a Flatpak: the user's) with the broker socket SOCK
 if [ "$role" = properties ] || [ "$role" = hal ]; then
-  DV=$S/device P=$R/properties
+  DV=$S/device P=$R/properties DW=
+  [ -n "$AHL_DEVICE_ART" ] && DV=$(readlink -f $AHL_TREE/device) P=$R/device/props DW=$R/device
   if [ $role = properties ]; then mkdir -p $P; sock=-; set -- /system/bin/ahl_property_area; else sock=$1 uid=$2; shift 2; fi
+  # A glibc program of the device world's host/ part (/host/...: the audio HAL on PipeWire, AHL draft 7.1 §7): a process of
+  # the desktop's side as the bridges are, in this (the main) sandbox (§18), with the runtime's /usr and the world's host
+  # libraries (its RUNPATH), AHL's own libraries for what it loads (libahl_pipewire), the desktop's PipeWire only where the
+  # launcher names it (AHL_PIPEWIRE, never guessed), thread priorities through rtkit or the Realtime portal (libahlprio.so,
+  # jni/prio.c); none of the device world's environment and no bionic preload. Its identity is the socket's (UID).
+  if [ $role = hal ] && [ -n "$DW" ] && [ "${1#/host/}" != "$1" ]; then
+    he=(PATH=/usr/bin LD_PRELOAD=$B/libahlprio.so LD_LIBRARY_PATH=$AHL_N/lib)
+    [ -n "$AHL_PIPEWIRE" ] && he+=(PIPEWIRE_REMOTE=$AHL_PIPEWIRE)
+    for v in DBUS_SYSTEM_BUS_ADDRESS DBUS_SESSION_BUS_ADDRESS; do [ -n "${!v}" ] && he+=("$v=${!v}"); done
+    p=$DV$1; shift
+    exec $B/spawn $sock - env -i "${he[@]}" $p "$@"
+  fi
   if [ -z "$FP" ]; then
     hb=(--ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --proc /proc --dev /dev)
+    [ -n "$DW" ] && hb+=(--ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig --bind-try $DW/socket/logdw /dev/socket/logdw)
     if [ $role = properties ]; then hb+=(--bind $P /dev/__properties__)
     else hb+=(--ro-bind $P /dev/__properties__ --bind $sock /dev/socket/rpc_servicemanager --unshare-user --uid $uid --gid $uid); fi
     exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL "${hb[@]}" --clearenv --setenv PATH /system/bin:/vendor/bin "$@"
   elif [ -z "$IN" ]; then   # a portal sub-sandbox (box-flatpak.sh), in which this role runs again
     fs=(--sandbox --watch-bus --no-network --forward-fd=200)
     if [ $role = properties ]; then fs+=(--sandbox-expose-path=$P); else fs+=(--sandbox-expose-path-ro=$P --forward-fd=5); fi
+    [ -n "$DW" ] && fs+=(--sandbox-expose-path-ro=$DW/linkerconfig)
     for v in $(compgen -e | grep '^AHL_'); do fs+=("--env=$v=${!v}"); done
     exec $B/spawn $sock - --retry flatpak-spawn "${fs[@]}" /bin/bash $B/box.sh $role-in "${ARGS[@]}"
   fi
   echo >&200   # it began (spawn --retry); the device's paths as symlinks in the sub-sandbox's own root and /dev
   ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $P /dev/__properties__
+  [ -n "$DW" ] && ln -sfn $DV/apex /apex && ln -sfn $DW/linkerconfig /linkerconfig
   [ $role = properties ] && exec 200>&- && exec env -i PATH=/system/bin:/vendor/bin "$@"
   # the HAL dies with the broker, as natively (--die-with-parent): fd 200 ends once the broker's spawn is gone; this
   # shell then ends the HAL (and, if the HAL ended first, the read). The shell's end alone does not: the sandbox's init
