@@ -300,7 +300,7 @@ case $role in
     if [ -n "$AHL_SYSFS" ]; then gui+=(--bind $AHL_SYSFS /sys --ro-bind /sys /run/ahl/sys --setenv AHL_REALSYS /run/ahl/sys); else gui+=(--bind /sys /sys); fi
     # what box.sh zygote binds into apps has to exist in here too (apps are started from inside this sandbox)
     [ "$AHL_HWUI_RENDERER" != skiagl ] && ex+=(--dev-bind-try /dev/dri /dev/dri)   # the WebView provider's GPU thread (zygote)
-    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    rc=$(readlink -f /etc/resolv.conf) || rc=; [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     [ -n "$AHL_PULSE" ] && ex+=(--bind $AHL_PULSE $AHL_PULSE)
     # camera: the desktop's PipeWire socket, only for the broker (CameraService) and only when the launcher names it
     # (AHL_PIPEWIRE); apps get a connection restricted to the camera node from the broker (ahl.Camera), not this socket
@@ -372,8 +372,8 @@ case $role in
     # fd 5, fd 6; the app dies with the broker and has none of its capabilities
     PD=($B/spawn $R/sock/$uid.sock $R/zyg/$uid/cmd.sock)
     # name resolution as for any desktop program: /etc/resolv.conf often points into /run (systemd-resolved; that
-    # directory also holds its varlink socket for nss-resolve)
-    rc=$(readlink -f /etc/resolv.conf); [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
+    # directory also holds its varlink socket for nss-resolve); a link into a directory that is not there: none
+    rc=$(readlink -f /etc/resolv.conf) || rc=; [ "${rc#/run/}" != "$rc" ] && ex+=(--ro-bind $(dirname $rc) $(dirname $rc))
     # CA certificates of the AOSP tree where conscrypt and the network security config look first (updatable apex dir)
     ex+=(--ro-bind $B/cacerts /apex/com.android.conscrypt/cacerts)
     # sound: the app's own socket to the desktop's PulseAudio-protocol server (PipeWire: pipewire-pulse), kept by the broker
