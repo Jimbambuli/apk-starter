@@ -1,0 +1,17 @@
+// The starter's settings of an app (AHL draft 7.2 §4): a content provider of the system process, as SettingsProvider is
+// one, that hands each call to AHL's service ahl.app_config in the broker. A privileged platform-signed package of the
+// system user, so that the unchanged ActivityManager installs its provider with the system's (installSystemProviders).
+android_app {
+    name: "AhlAppConfig",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.java"],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    optimize: {
+        enabled: false,
+    },
+    dex_preopt: {
+        enabled: false,
+    },
+}

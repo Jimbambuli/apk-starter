@@ -83,6 +83,27 @@ final class Shell {
     }
 
     static Context ctx;
+    /** AppConfig's call as AOSP's `content call` makes it (ContentShellCommand): the provider through
+     *  getContentProviderExternal, called as the shell's package com.android.shell (the ActivityManager checks the package
+     *  against the caller's uid). IActivityManager and IContentProvider: not on the broker's compile class path. */
+    static android.os.Bundle config(String method, String arg, android.os.Bundle x) throws Exception {
+        Object am = android.app.ActivityManager.getService();
+        android.os.IBinder token = new android.os.Binder();
+        try {
+            Object h = am.getClass().getMethod("getContentProviderExternal", String.class, int.class, android.os.IBinder.class, String.class)
+                    .invoke(am, AppConfig.AUTH, 0, token, "*cmd*");
+            if (h == null) throw new IllegalArgumentException("no provider " + AppConfig.AUTH);
+            Object p = h.getClass().getField("provider").get(h);
+            return (android.os.Bundle) p.getClass().getMethod("call", android.content.AttributionSource.class, String.class, String.class, String.class, android.os.Bundle.class)
+                    .invoke(p, new android.content.AttributionSource(android.os.Process.myUid(), "com.android.shell", null), AppConfig.AUTH, method, arg, x);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof Exception) throw (Exception) e.getCause();
+            throw e;
+        } finally {
+            am.getClass().getMethod("removeContentProviderExternalAsUser", String.class, android.os.IBinder.class, int.class).invoke(am, AppConfig.AUTH, token, 0);
+        }
+    }
+
     static int run(Context c, String[] a) throws Exception {
         ctx = c;
         PackageManager pm = c.getPackageManager();
@@ -199,7 +220,7 @@ final class Shell {
                 if (a[1].equals("menu")) x.putBoolean("on", a[3].equals("on"));
                 else for (int i = 3; i < a.length; i += 2) x.putString(a[i], i + 1 < a.length ? a[i + 1] : null);
                 android.os.Bundle r;
-                try { r = c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), a[1], a[2], x); }
+                try { r = config(a[1], a[2], x); }
                 catch (IllegalArgumentException e) { log("Error: " + e.getMessage()); return 1; }
                 if (r != null) for (String k : new java.util.TreeSet<>(r.keySet())) log(k + "=" + r.get(k));
                 return 0;
@@ -209,7 +230,7 @@ final class Shell {
             case "list":
                 if (a.length > 1 && a[1].equals("-t")) {   // apk-starter --list: package, label, version
                     for (PackageInfo i : pm.getInstalledPackages(0)) if ((i.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0)
-                        log(i.packageName + "\t" + c.getContentResolver().call(android.net.Uri.parse("content://" + AppConfig.AUTH), "get", i.packageName, null)
+                        log(i.packageName + "\t" + config("get", i.packageName, null)
                                 .getString("label").replaceAll("\\s+", " ") + "\t" + i.versionName);
                     return 0;
                 }
