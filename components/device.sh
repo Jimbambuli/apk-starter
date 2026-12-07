@@ -28,9 +28,26 @@ build() {
     || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   release_slots
   local PO=$X/out/target/product/generic_x86_64 HX=$X/out/host/linux-x86 I=$X/out/soong/.intermediates rel=out/target/product/generic_x86_64 f l
-  # the install closure of the modules: their installed files and all they install along
-  (cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t inputs $mods) | sed -n "s|^$rel/||p" | sort -u > $OUT/.inputs
-  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^system/apex/' > $OUT/.files
+  # the install closure of the modules: their installed files and all they install along. `ninja -t inputs` does not list
+  # them (it prints the inputs of non-phony edges only, and an installed file is an input of the module's phony target), so
+  # walk the graph with `ninja -t query`, level by level, through phony targets and installed files only (an install edge has
+  # the installed files of its dependencies as inputs; compile steps below it are not followed).
+  local front=$mods next n seen=" " lvl=0 q
+  for n in $front; do seen="$seen$n "; done
+  : > $OUT/.inputs
+  while [ -n "$front" ]; do lvl=$((lvl + 1)); [ $lvl -le 64 ] || { echo "device: install closure deeper than 64 levels"; return 1; }
+    q=$(cd $X && prebuilts/build-tools/linux-x86/bin/ninja -f out/combined-${LUNCH%%-*}.ninja -t query $front) || { echo "device: ninja query failed"; return 1; }
+    next=
+    for n in $(echo "$q" | awk '/^  input:/{i=1;next} /^  [a-z]+:/{i=0} i&&/^    /{sub(/^ +(\|[|@]? )?/,""); print}' | sort -u); do
+      case $n in $rel/system/*|$rel/vendor/*|$rel/root/*) ;; */*) continue;; esac
+      [[ "$seen" = *" $n "* ]] && continue; seen="$seen$n "; next="$next $n"
+      [[ $n = $rel/* ]] && echo "${n#$rel/}" >> $OUT/.inputs
+    done
+    front=$next
+  done
+  sort -u -o $OUT/.inputs $OUT/.inputs
+  grep -E '^(system|vendor)/' $OUT/.inputs | grep -vE '^(system|vendor)/lib/|/x86/|^system/apex/' > $OUT/.files \
+    || { echo "device: no installed files in the closure of data/device-modules.txt"; return 1; }
   while read -r f; do [ -f $PO/$f ] || continue; mkdir -p $OUT/${f%/*}; cp -a --reflink=auto $PO/$f $OUT/$f; done < $OUT/.files
   cp $PO/root/init.environ.rc $OUT/init.environ.rc
   ln -s system/product $OUT/product; ln -s system/system_ext $OUT/system_ext   # system-as-root: /product, /system_ext
