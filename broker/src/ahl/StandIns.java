@@ -33,7 +33,9 @@ final class StandIns {
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags);
             if (SEEN.add(name + "/" + code)) D.log("stand-in: " + name + " " + method(getInterfaceDescriptor(), code) + " from uid " + getCallingUid());
-            if (reply != null) reply.writeNoException();
+            // zero values: 8 zero bytes read as 0, false, null, an empty array or 0L (Java proxies read zeros past the end
+            // anyway; native ones fail there: SurfaceFlinger's clients in the broker, LocalDisplayDevice)
+            if (reply != null) { reply.writeNoException(); reply.writeLong(0); }
             return true;
         }
     }
