@@ -4,7 +4,8 @@
  * (ModulePipeWire). Different on the host: libbinder has
  * no service manager of its own there (BackendUnifiedServiceManager.cpp, hasOutOfProcessServiceManager), so the process
  * connects to the broker's service manager at /dev/socket/rpc_servicemanager itself, and the calls of audioserver come in
- * on that session instead of a kernel binder thread pool.
+ * on that session instead of a kernel binder thread pool. Beside the modules, AOSP's vendor parameter adapter for them
+ * (HalAdapterVendorExtension), as a vendor's HAL process would host it.
  */
 
 #define LOG_TAG "AHAL_Main"
@@ -22,6 +23,7 @@
 #include "core-impl/ChildInterface.h"
 #include "core-impl/Config.h"
 #include "core-impl/Module.h"
+#include "HalAdapterVendorExtension.h"
 #include "ModulePipeWire.h"
 
 namespace android {
@@ -91,6 +93,12 @@ int main() {
     const std::string configFqn = std::string().append(Config::descriptor).append("/default");
     if (AServiceManager_addService(config->asBinder().get(), configFqn.c_str()) != STATUS_OK) {
         LOG(ERROR) << "failed to register service for \"" << configFqn << "\"";
+    }
+    auto vendorExtension = ndk::SharedRefBase::make<aidl::android::hardware::audio::core::ahl::HalAdapterVendorExtension>();
+    const std::string vendorExtensionFqn =
+            std::string().append(aidl::android::media::audio::IHalAdapterVendorExtension::descriptor).append("/default");
+    if (AServiceManager_addService(vendorExtension->asBinder().get(), vendorExtensionFqn.c_str()) != STATUS_OK) {
+        LOG(ERROR) << "failed to register service for \"" << vendorExtensionFqn << "\"";
     }
     std::vector<ChildInterface<Module>> moduleInstances;
     auto configs(audioPolicyConverter.releaseModuleConfigs());

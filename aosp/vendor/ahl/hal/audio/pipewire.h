@@ -15,9 +15,10 @@ typedef struct ahl_pw_stream ahl_pw_stream;
 enum { AHL_PW_S16 = 1, AHL_PW_S24_PACKED = 2, AHL_PW_S32 = 3, AHL_PW_F32 = 4 };
 
 /* a stream of rate Hz, channels, format; buffer_frames: what the sound server is asked to hold (latency); name: the node's
- * media name; NULL if the sound server is not reached */
+ * media name; app: "UID:PACKAGE" of the app the stream is for (an app bus), NULL for the shared streams; NULL if the
+ * sound server is not reached */
 typedef ahl_pw_stream* (*ahl_pw_open_fn)(uint8_t is_input, uint32_t rate, uint32_t channels, uint32_t format,
-                                         uint32_t buffer_frames, const char* name);
+                                         uint32_t buffer_frames, const char* name, const char* app);
 /* playback: frames of buf into the stream, waits while its buffer is full; capture: up to frames into buf, waits for data.
  * Returns the frames moved, or < 0 (-errno). */
 typedef int32_t (*ahl_pw_transfer_fn)(ahl_pw_stream* s, void* buf, uint32_t frames);

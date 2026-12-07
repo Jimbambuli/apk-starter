@@ -3,6 +3,10 @@
 #include <cutils/ashmem.h>
 #include <Utils.h>
 
+#include <aidl/android/media/audio/common/Int.h>
+
+#include "AppBuses.h"
+#include "HalAdapterVendorExtension.h"
 #include "ModulePipeWire.h"
 #include "StreamPipeWire.h"
 #include "core-impl/StreamMmapStub.h"
@@ -13,13 +17,19 @@ using aidl::android::hardware::audio::common::areAllBitPositionFlagsSet;
 using aidl::android::hardware::audio::common::hasMmapFlag;
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
+using aidl::android::media::audio::common::AudioDeviceAddress;
+using aidl::android::media::audio::common::AudioDeviceType;
 using aidl::android::media::audio::common::AudioFormatDescription;
 using aidl::android::media::audio::common::AudioFormatType;
 using aidl::android::media::audio::common::AudioIoFlags;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::AudioOutputFlags;
+using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
+using aidl::android::media::audio::common::AudioPortDeviceExt;
 using aidl::android::media::audio::common::AudioPortExt;
+using aidl::android::media::audio::common::AudioPortMixExt;
+using aidl::android::media::audio::common::Int;
 using aidl::android::media::audio::common::MicrophoneInfo;
 
 namespace aidl::android::hardware::audio::core {
@@ -85,6 +95,63 @@ int32_t ModulePipeWire::getNominalLatencyMs(const AudioPortConfig& portConfig) {
     static constexpr int32_t kLowLatencyMs = 10;
     static constexpr int32_t kStandardLatencyMs = 85;
     return hasMmapFlag(portConfig.flags.value()) ? kLowLatencyMs : kStandardLatencyMs;
+}
+
+// The app buses as Automotive's configurations declare theirs: per bus a mix port with the primary output's PCM
+// profiles, an attached OUT_BUS device (no connection: attached, AudioPolicyConfig::loadFromAidl) with the address
+// "bus<i>" and the same profiles, and the route between them. Audio policy opens one output per bus at its start.
+std::unique_ptr<Module::Configuration> ModulePipeWire::withAppBuses(std::unique_ptr<Configuration>&& config) {
+    if (config == nullptr) return std::move(config);
+    Configuration& c = *config;
+    std::vector<::aidl::android::media::audio::common::AudioProfile> profiles;
+    for (const auto& p : c.ports) {
+        if (p.name == "primary output") profiles = p.profiles;
+    }
+    for (int32_t i = 0; i < ahl::kAppBusCount; ++i) {
+        const std::string address = ahl::appBusAddress(i);
+        AudioPort mix;
+        mix.id = c.nextPortId++;
+        mix.name = address + " output";
+        mix.profiles = profiles;
+        mix.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+        mix.ext = AudioPortExt::make<AudioPortExt::Tag::mix>(AudioPortMixExt{});
+        AudioPort bus;
+        bus.id = c.nextPortId++;
+        bus.name = address;
+        bus.profiles = profiles;
+        bus.flags = AudioIoFlags::make<AudioIoFlags::Tag::output>(0);
+        AudioPortDeviceExt deviceExt;
+        deviceExt.device.type.type = AudioDeviceType::OUT_BUS;
+        deviceExt.device.address = AudioDeviceAddress::make<AudioDeviceAddress::Tag::id>(address);
+        bus.ext = AudioPortExt::make<AudioPortExt::Tag::device>(deviceExt);
+        AudioRoute route;
+        route.sourcePortIds = {mix.id};
+        route.sinkPortId = bus.id;
+        c.ports.push_back(std::move(mix));
+        c.ports.push_back(std::move(bus));
+        c.routes.push_back(std::move(route));
+    }
+    return std::move(config);
+}
+
+// "ahl.app.<bus>" (HalAdapterVendorExtension): the app the broker routes to the bus now; the others as Module has them
+ndk::ScopedAStatus ModulePipeWire::setVendorParameters(const std::vector<VendorParameter>& in_parameters,
+                                                       bool in_async) {
+    constexpr std::string_view kPrefix = ahl::HalAdapterVendorExtension::kAppParameterPrefix;
+    std::vector<VendorParameter> others;
+    for (const auto& p : in_parameters) {
+        if (p.id.compare(0, kPrefix.size(), kPrefix) != 0) {
+            others.push_back(p);
+            continue;
+        }
+        std::optional<Int> uid;
+        if (p.ext.getParcelable(&uid) != STATUS_OK || !uid.has_value()) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        ahl::setAppOfBus(p.id.substr(kPrefix.size()), uid->value);
+        LOG(INFO) << __func__ << ": " << p.id.substr(kPrefix.size()) << " is app uid " << uid->value;
+    }
+    return others.empty() ? ndk::ScopedAStatus::ok() : Module::setVendorParameters(others, in_async);
 }
 
 }  // namespace aidl::android::hardware::audio::core

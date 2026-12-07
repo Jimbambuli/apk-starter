@@ -3,10 +3,13 @@
 #include <dlfcn.h>
 #include <cerrno>
 
+#include "AppBuses.h"
 #include "StreamPipeWire.h"
 
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
+using aidl::android::media::audio::common::AudioDeviceAddress;
+using aidl::android::media::audio::common::AudioDeviceType;
 using aidl::android::media::audio::common::AudioFormatType;
 using aidl::android::media::audio::common::MicrophoneInfo;
 using aidl::android::media::audio::common::PcmType;
@@ -96,8 +99,16 @@ StreamPipeWire::~StreamPipeWire() {
 ::android::status_t StreamPipeWire::start() {
     if (mStream != nullptr) return pw().setActive(mStream, 1) == 0 ? ::android::OK : ::android::NO_INIT;
     if (pw().open == nullptr) return ::android::NO_INIT;
+    // on an app bus: the node of the app the broker routes there, "UID:PACKAGE"
+    std::string app;
+    for (const auto& d : getConnectedDevices()) {
+        if (d.type.type != AudioDeviceType::OUT_BUS || d.address.getTag() != AudioDeviceAddress::Tag::id) continue;
+        if (const int32_t uid = ahl::appOfBus(d.address.get<AudioDeviceAddress::Tag::id>()); uid >= 0) {
+            app = std::to_string(uid) + ":" + ahl::packageOfUid(uid);
+        }
+    }
     mStream = pw().open(mIsInput, mSampleRate, mChannels, mFormat, static_cast<uint32_t>(mBufferSizeFrames),
-                        mIsInput ? "Android input" : "Android output");
+                        mIsInput ? "Android input" : "Android output", app.empty() ? nullptr : app.c_str());
     if (mStream == nullptr) {
         LOG(ERROR) << __func__ << ": no stream of the sound server";
         return ::android::NO_INIT;

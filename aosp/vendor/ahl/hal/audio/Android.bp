@@ -7,6 +7,8 @@ cc_binary_host {
     name: "ahl_audio_hal",
     srcs: [
         "main.cpp",
+        "AppBuses.cpp",
+        "HalAdapterVendorExtension.cpp",
         "ModulePipeWire.cpp",
         "StreamPipeWire.cpp",
         "BluetoothAudio.cpp",
@@ -75,6 +77,7 @@ cc_binary_host {
         "android.hardware.audio.core.sounddose-V3-ndk",
         "android.media.audio.common.types-V4-ndk",
         "android.hardware.bluetooth.audio-V5-ndk",
+        "av-audio-types-aidl-ndk",
         "libaudio_aidl_conversion_common_ndk",
         "libaudioutils",
         "libbase",
@@ -89,6 +92,7 @@ cc_binary_host {
         "libtinyalsav2",
         "libutils",
         "libxml2",
+        "packagemanager_aidl-ndk",
     ],
     cflags: [
         "-Wall",

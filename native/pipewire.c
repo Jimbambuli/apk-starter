@@ -91,7 +91,7 @@ EXPORT void ahl_pw_close(ahl_pw_stream* s) {
 }
 
 EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t channels, uint32_t format,
-                                  uint32_t buffer_frames, const char* name) {
+                                  uint32_t buffer_frames, const char* name, const char* app) {
     static uint8_t initialized;
     if (!initialized) { pw_init(NULL, NULL); initialized = 1; }
     enum spa_audio_format f = spa_format(format);
@@ -111,15 +111,20 @@ EXPORT ahl_pw_stream* ahl_pw_open(uint8_t is_input, uint32_t rate, uint32_t chan
 
     char latency[32];
     snprintf(latency, sizeof(latency), "%u/%u", buffer_frames, rate);
+    // an app's stream (app bus): its own node, named after the package (the mixer's entry), its session uid a property
+    const char* package = app != NULL ? strchr(app, ':') : NULL;
+    char node[160];
+    if (package != NULL) snprintf(node, sizeof(node), "android.app.%.*s", (int)(package - app), app);
     struct pw_properties* props = pw_properties_new(
             PW_KEY_MEDIA_TYPE, "Audio",
             PW_KEY_MEDIA_CATEGORY, is_input ? "Capture" : "Playback",
             PW_KEY_MEDIA_ROLE, "Music",
-            PW_KEY_APP_NAME, "Android",
-            PW_KEY_NODE_NAME, is_input ? "android.input" : "android.output",
+            PW_KEY_APP_NAME, package != NULL && package[1] != '\0' ? package + 1 : "Android",
+            PW_KEY_NODE_NAME, package != NULL ? node : is_input ? "android.input" : "android.output",
             PW_KEY_MEDIA_NAME, name,
             PW_KEY_NODE_LATENCY, latency,
             NULL);
+    if (package != NULL) pw_properties_setf(props, "android.uid", "%.*s", (int)(package - app), app);
     pw_thread_loop_lock(s->loop);
     if (pw_thread_loop_start(s->loop) != 0) { pw_thread_loop_unlock(s->loop); pw_properties_free(props); ahl_pw_close(s); return NULL; }
     s->stream = pw_stream_new_simple(pw_thread_loop_get_loop(s->loop), name, props, &EVENTS, s);
