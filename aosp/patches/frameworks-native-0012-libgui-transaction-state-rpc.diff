@@ -1,0 +1,11 @@
+diff --git a/libs/gui/ISurfaceComposer.cpp b/libs/gui/ISurfaceComposer.cpp
+--- a/libs/gui/ISurfaceComposer.cpp
++++ b/libs/gui/ISurfaceComposer.cpp
+@@ -59,6 +59,7 @@
+ 
+     status_t setTransactionState(TransactionState&& state, const sp<IBinder>& applyToken) override {
+         Parcel data, reply;
++        data.markForBinder(sp<IBinder>::fromExisting(remote())); // as AIDL proxies do (RPC binders too)
+         data.writeInterfaceToken(ISurfaceComposer::getInterfaceDescriptor());
+ 
+         SAFE_PARCEL(state.writeToParcel, &data);
