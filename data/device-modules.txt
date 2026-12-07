@@ -31,7 +31,7 @@ system/etc/init/netbpfload.rc com.android.adbd
 # derive_classpath's platform fragments: BOOTCLASSPATH and SYSTEMSERVERCLASSPATH of /system (framework.jar, core-icu4j ...)
 platform-bootclasspath platform-systemserverclasspath
 # native services and HALs (AHL draft 7.1 §3): SurfaceFlinger, audioserver, keystore2 with their reference HALs
-surfaceflinger audioserver keystore2 plat_keystore2_key_contexts vendor_keystore2_key_contexts android.hardware.security.keymint-service.nonsecure android.hardware.graphics.allocator-service.minigbm gralloc.minigbm mapper.minigbm libahl_eventhub
+surfaceflinger audioserver mediametrics keystore2 plat_keystore2_key_contexts vendor_keystore2_key_contexts android.hardware.security.keymint-service.nonsecure android.hardware.graphics.allocator-service.minigbm gralloc.minigbm mapper.minigbm libahl_eventhub
 # the key layouts, character maps and input device configurations of a device (frameworks/base/data/keyboards/keyboards.mk):
 # the input reader's keyboards, Virtual.kcm of the virtual keyboard (KeyCharacterMap.load(VIRTUAL_KEYBOARD))
 keylayout_data keychars_data idc_data

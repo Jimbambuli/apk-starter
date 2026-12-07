@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class Hals {
     static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
-    private static final Map<String, Integer> AID = Map.of("system", 1000, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
+    private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "audioserver", 1041, "artd", 1082, "nobody", 9999);
 
     private static final class Rc {
         final String name; final List<String> argv; final int uid;
