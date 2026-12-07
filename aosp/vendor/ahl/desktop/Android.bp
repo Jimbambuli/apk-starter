@@ -1,0 +1,20 @@
+// The desktop bridge of AHL (AHL draft 7.1 §3, §5): a host program (glibc) that gives the device-ART broker the desktop's
+// D-Bus over RPC binder. It connects to the socket the broker serves for it, hands the broker its binder, and passes each
+// operation to libahl_dbusbridge of the host (broker/jni/dbus_bridge.c, GIO), loaded at run time.
+cc_binary_host {
+    name: "ahl_desktop_bridge",
+    srcs: ["bridge.cpp"],
+    shared_libs: [
+        "libbase",
+        "libbinder",
+        "liblog",
+        "libutils",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    host_ldlibs: ["-ldl"],
+    compile_multilib: "64",
+}
