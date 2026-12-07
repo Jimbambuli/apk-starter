@@ -12,6 +12,7 @@
 #   permissions/toast/relaunch (perm), packages through the command line (pkg: install with splits, desktop entry, uninstall), what the starter app
 #   may and the command line of 0.9.5 (starter), whose APKs are verified when (sign), MediaStore and what apps see of each other's files (files), contacts and calendar (pim), an app's accessibility service (a11y),
 #   autofill and Credential Manager (af)
+#   AOSP builds queue first come, first served (QDIR: tickets, position and expected wait are printed); m uses the whole machine (-j nproc)
 #   key(component) = sha256(arch, recipe components/<c>.sh, its keytext: sources, patches, toolchain versions, dep keys)
 #   store: $AHL_STORE/<c>-<arch>/<key>/   tree: $AHL_TREE (symlinks into the store)   logs: $LOGD/
 # Each recipe components/<c>.sh defines DEPS, keytext() and build() (writes into $OUT; deps at $D_<dep>).
@@ -42,7 +43,6 @@ hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum);
 # build machine slots: lauf.lock.1..NSLOTS, each <= 4 cores; held only while building. NSLOTS per machine: 4 as before (24 threads), with 32 or
 # more threads a quarter of them (40 cores: 10 slots); AHL_SLOTS sets it. Locks and store are files of the machine ($BASE, $C): every build machine has its own.
 NSLOTS=${AHL_SLOTS:-$(( $(nproc) >= 32 ? $(nproc) / 4 : 4 ))}
-[ ${AHL_AOSP_SLOTS:-3} -le $NSLOTS ] || export AHL_AOSP_SLOTS=$NSLOTS
 declare -a HELD=()
 # Locks are held by a helper process (flock -o: its own child does not have the lock), never by an fd of bau: the programs bau
 # starts (test compositors, daemons) would inherit such an fd, and one that outlives its test keeps the lock for good (7.12.:
@@ -85,21 +85,66 @@ slots_waited() {   # slots_waited SECONDS N: prints the new N
 }
 take_slots() { local n=$1 t=0; until try_slots $n; do sleep 20; t=$((t + 20)); n=$(slots_waited $t $n); done; }
 release_slots() { lock_free "${HELD[@]}"; HELD=(); }
-# slots first, then the AOSP tree lock: wait for the slots without the lock, so the one who builds is never blocked by one who waits.
-# The lock is only probed here (the recipe takes it itself, next, with the slots held: its take_slots finds them in HELD)
-wait_tree() {
-  local g n=$1 t=0
-  while :; do
-    if try_slots $n; then
-      exec {g}>$X-tree.lock
-      if flock -n $g; then exec {g}>&-; return 0; fi
-      exec {g}>&-; release_slots
-    fi
-    sleep 20; t=$((t + 20)); n=$(slots_waited $t $n)
-  done
-}
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
+# The AOSP tree takes one build at a time (patches, vendor sync, m, output copy), and one m uses the whole machine (-j nproc), so the
+# builds that need the tree wait in a queue: first come, first served. A ticket is a file in $QDIR (name: nanoseconds since 1970 and the
+# pid of bau; content: pid, label, key, enq = when it joined, run = when it got the tree); the oldest live ticket takes the tree lock
+# (flock, tree_lock) and builds, the others wait without holding anything. A bau whose key is already being built by an older ticket
+# does not queue a second time: it waits for the result in the store (and takes over when that build ends without one). Light
+# components (java, broker, native, ...) and the smoke parts do not use the queue; the smoke parts still share the slots.
+QDIR=${AHL_QUEUE:-$BASE/queue-$(basename "$(readlink -f $X)")}; MYTICKET=
+tk() { sed -n "s/^$2=//p" $QDIR/$1 2> /dev/null | head -1 || true; }   # tk TICKET FIELD
+queue_live() {   # the live tickets, oldest first; one of a dead bau is removed
+  local t; for t in $(ls $QDIR 2> /dev/null | grep -E '^[0-9]{19}-[0-9]+$' | sort); do
+    if kill -0 "$(tk $t pid)" 2> /dev/null; then echo $t; else rm -f $QDIR/$t; fi
+  done
+}
+queue_expect() {   # queue_expect LABEL: the typical duration in s (median of the last 5 recorded), empty if none
+  tail -n 200 $QDIR/durations 2> /dev/null | awk -v l=$1 '$1 == l {print $2}' | tail -5 | sort -n | awk '{a[NR]=$1} END {if (NR) print a[int((NR + 1) / 2)]}'
+}
+queue_status() {   # queue_status TICKET: position, and the expected wait for the tickets ahead (a running one by what is left of it)
+  local t n=0 w=0 unk= e r now=$(date +%s)
+  for t in $(queue_live); do
+    [ $t = $1 ] && break
+    n=$((n + 1)); e=$(queue_expect $(tk $t label))
+    if [ -z "$e" ]; then unk=" (and more: no earlier duration known)"; continue; fi
+    r=$(tk $t run); [ -n "$r" ] && e=$(( e - (now - r) )); [ $e -gt 0 ] || e=0; w=$((w + e))
+  done
+  echo "position $((n + 1)), $n ahead, expected wait about $((w / 60)) min$unk"
+}
+queue_leave() {   # the ticket away; the duration of what ran is recorded
+  [ -n "$MYTICKET" ] || return 0
+  local r l; r=$(tk $MYTICKET run); l=$(tk $MYTICKET label)
+  [ -n "$r" ] && { mkdir -p $QDIR; echo "$l $(( $(date +%s) - r ))" >> $QDIR/durations; }
+  rm -f $QDIR/$MYTICKET; MYTICKET=; lock_free ${TREELOCK:-}; TREELOCK=
+}
+# queue_enter LABEL KEY DEST: 0 = it is my turn and I hold the tree lock (queue_leave when done); 1 = another bau built the same KEY, DEST is there
+queue_enter() {
+  local label=$1 key=$2 dest=$3 other last= st t0=$(date +%s)
+  mkdir -p $QDIR; trap queue_leave EXIT
+  while :; do
+    other=; MYTICKET=$(printf '%019d-%d' $(date +%s%N) $$)
+    printf 'pid=%d\nlabel=%s\nkey=%s\nenq=%d\n' $$ $label $key $(date +%s) > $QDIR/.new-$MYTICKET && mv $QDIR/.new-$MYTICKET $QDIR/$MYTICKET
+    for t in $(queue_live); do [ $t = $MYTICKET ] && break; [ "$(tk $t label)" = $label ] && [ "$(tk $t key)" = $key ] && other=$t; done || true
+    if [ -n "$other" ]; then   # the same key is ahead of me: not a second time, its result
+      rm -f $QDIR/$MYTICKET; MYTICKET=
+      echo "bau: queue $label ${key:0:12}: another bau (pid $(tk $other pid)) builds it, waiting for its result"
+      until [ -d $dest ] || [ ! -e $QDIR/$other ] || ! kill -0 "$(tk $other pid)" 2> /dev/null; do sleep 5; done
+      [ -d $dest ] && return 1
+      continue
+    fi
+    while :; do
+      st=$(queue_status $MYTICKET)
+      [ "$st" = "$last" ] || { echo "bau: queue $label ${key:0:12}: $st"; last=$st; }
+      [ "$(queue_live | head -1)" = $MYTICKET ] && lock_hold $X-tree.lock && break
+      sleep 5
+    done
+    TREELOCK=$LOCKPID; printf 'run=%d\n' $(date +%s) >> $QDIR/$MYTICKET
+    echo "bau: queue $label ${key:0:12}: my turn after $(( $(date +%s) - t0 )) s"
+    return 0
+  done
+}
 
 # peer_fetch C K: the store entry of the other build machine, if it is there with the same key text
 peer_fetch() {
@@ -124,17 +169,20 @@ for c in $COMPONENTS; do
   if [ -n "${AHL_PEER_STORE:-}" ] && peer_fetch $c $K; then
     printf '%-8s %s  peer  %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 )); continue
   fi
+  if [ $c = aosp ] && ! queue_enter aosp $K $DEST; then
+    printf '%-8s %s  shared (built by another bau)\n' $c ${K:0:12}; continue
+  fi
   OUT=$STORE/.tmp-$c-$K-$$; mkdir -p $OUT
-  [ $c = aosp ] && wait_tree ${AHL_AOSP_SLOTS:-3}
   LOG=$LOGD/$c-$K.log
   set +e
   ( set -e; source $R/components/$c.sh
     for d in $DEPS; do eval "D_$d=$STORE/$d-$ARCH/${KEY[$d]}"; done
     build ) > $LOG 2>&1
-  RC=$?; set -e; release_slots
+  RC=$?; set -e
   [ $RC = 0 ] || { echo "$c: build FAILED, log $LOG"; tail -20 $LOG; exit 1; }
   cp $LOGD/$c.keytext $OUT/.keytext
   mkdir -p $STORE/$c-$ARCH; mv $OUT $DEST
+  [ $c = aosp ] && queue_leave
   printf '%-8s %s  built %6d ms\n' $c ${K:0:12} $(( ($(date +%s%N)-T0)/1000000 ))
 done
 
@@ -391,9 +439,9 @@ fi
 # the APKs of data/cts.txt: test packages and the helper APKs of its push lines
 ctsapks() { awk '$1 == "push" { for (i = 3; i <= NF; i++) print $i; next } /^Cts/ { print $1 }' $R/data/cts.txt | sort -u; }
 if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
-  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; wait_tree 3; tree_lock
+  T0=$(date +%s); O=$LOGD/cts; mkdir -p $LOGD/cts-apk; queue_enter cts cts-$(date +%s) /nonexistent || exit 1
   (source $R/components/aosp.sh; cd $X && aosp_env && source build/envsetup.sh > /dev/null && lunch $LUNCH > /dev/null \
-    && nice -n 19 ionice -c3 m -j12 $(ctsapks)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
+    && nice -n 19 ionice -c3 m -j$(nproc) $(ctsapks)) > $O.m 2>&1 || { echo "cts      build FAILED ($O.m)"; exit 1; }
   PO=$X/$(source $R/components/aosp.sh; echo $PRODUCT_OUT)
   for a in $(ctsapks); do   # a helper without a test suite of its own is in the directory of the test package that has it as data
     f=$PO/testcases/$a/x86_64/$a.apk; [ -f $f ] || f=$(ls $PO/testcases/*/$a.apk | head -1)
@@ -405,7 +453,7 @@ if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
     u=$(grep -rhoE "https://[^<]*/$a-[0-9.]+\.zip" $X/cts/tests/tests/media/*/DynamicConfig.xml | head -1); n=${u##*/}; n=${n%.zip}
     [ -n "$n" ] && [ ! -d $AHL_CTS_MEDIA/$n ] && curl -sSfL -o $AHL_CTS_MEDIA/$n.zip $u && unzip -qo $AHL_CTS_MEDIA/$n.zip -d $AHL_CTS_MEDIA && weg $AHL_CTS_MEDIA/$n.zip
   done
-  release_slots; lock_free $TREELOCK; take_slots 1
+  queue_leave; take_slots 1
   export AHL_DEXOPT=$LOGD/dexopt AHL_SYSTEM_BUS=unix:path=$LOGD/nobus
   if AHL_CTS=$LOGD/cts-apk bash $R/tests/cts/cts.sh $TREE $O > $O.sum; then echo "cts      ok $(( $(date +%s)-T0 )) s ($O): $(tail -1 $O.sum)"; else echo "cts      FAILED ($O.sum)"; tail -20 $O.sum; exit 1; fi
   release_slots

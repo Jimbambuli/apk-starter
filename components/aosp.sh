@@ -69,12 +69,11 @@ check_no_aosp_sed() {
 }
 build() {
   # the AOSP tree is shared by parallel work (steps 2-4): patches, vendor sync, m and the output copy under one lock
-  tree_lock
+  [ -n "${TREELOCK:-}" ] || tree_lock   # bau's queue has taken it
   apply_series
   check_no_aosp_sed || return 1
   # only our own vendor/ahl subdirs; others' subdirs stay
   local d; for d in $R/aosp/vendor/ahl/*/; do mkdir -p $X/vendor/ahl/$(basename $d); rsync -rlc --delete $d $X/vendor/ahl/$(basename $d)/; done
-  take_slots ${AHL_AOSP_SLOTS:-3}   # fewer when other work shares the machine (not in the key: same output)
   # FORCE_BUILD_LLVM_COMPONENTS: AOSP's switch for the host's LLVM and clang from their sources instead of the SDK's prebuilt ones, which need
   # libncurses.so.5 (not on the build machine, not in the Flatpak runtime); llvm-rs-cc of CtsRenderscriptTestCases runs on them.
   # Every m in this tree sets it (bau --cts too): another value makes Soong analyse everything again.
@@ -82,8 +81,7 @@ build() {
   # change rewrites compiles from the cache when its content was built before. Own cache dir and size (not native's).
   # CC_WRAPPER is part of Soong's analysis: every m in this tree has to set the same value (bau --cts too, aosp_env).
   (cd $X && aosp_env && source build/envsetup.sh >/dev/null && lunch $LUNCH >/dev/null \
-    && nice -n 19 ionice -c3 m -j$((4 * ${#HELD[@]})) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
-  release_slots
+    && nice -n 19 ionice -c3 m -j$(nproc) $TARGETS) > $LOG.m 2>&1 || { tail -30 $LOG.m | grep -E 'FAILED|error' | head; return 1; }
   local HX=$X/out/host/linux-x86 PO=$X/$PRODUCT_OUT I=$X/out/soong/.intermediates cp="cp -a --reflink=auto"
   mkdir -p $OUT/art/bin $OUT/system/framework/bootjars $OUT/system/etc $OUT/system/icu $OUT/sdk \
     $OUT/system/usr/keylayout $OUT/system/usr/keychars $OUT/system/lib64 $OUT/system/bin $OUT/system/webview   # bind targets: lib64, bin, webview
