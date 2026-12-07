@@ -195,6 +195,77 @@ final class AppConfig extends ContentProvider {
             }
         } finally { Binder.restoreCallingIdentity(id); }
     }
+    // ---- the device-ART path (AHL draft 7.2 §4): the provider is the system package AhlAppConfig's
+    // (aosp/vendor/ahl/appconfig), which hands each call here with its caller's identity; the packages are the unchanged
+    // PackageManager's. What needs the desktop or the broker's own package manager (menu, file, session) is not here yet.
+
+    /** ahl.app_config: method, argument and extras in; the result Bundle or the exception out. */
+    static final class Service extends Binder {
+        @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
+            if (code != FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags);
+            String method = data.readString(), pkg = data.readString();
+            Bundle x = data.readBundle(Bundle.class.getClassLoader());
+            Bundle r;
+            try { r = callOnDevice(method, pkg, x); }
+            catch (IllegalArgumentException | IllegalStateException | SecurityException | UnsupportedOperationException e) { reply.writeException(e); return true; }
+            reply.writeNoException();
+            reply.writeBundle(r);
+            return true;
+        }
+    }
+
+    static Bundle callOnDevice(String method, String pkg, Bundle x) {
+        int uid = Binder.getCallingUid();
+        android.content.pm.PackageManager pm = SystemServices.ctx.getPackageManager();
+        long id = Binder.clearCallingIdentity();
+        try {
+            if (uid != android.os.Process.SHELL_UID) {
+                android.content.pm.ApplicationInfo s = info(pm, STARTER);
+                if (s == null || s.uid != uid || !s.isPrivilegedApp()) throw new SecurityException("uid " + uid + ": only for the starter");
+            }
+            if (method.equals("session") || method.equals("menu") || method.equals("file"))
+                throw new UnsupportedOperationException(method + ": not on the device-ART path yet");
+            android.content.pm.ApplicationInfo a = info(pm, pkg);
+            if (a == null) throw new IllegalArgumentException("not installed: " + pkg);
+            switch (method) {
+                case "get": {
+                    Bundle r = new Bundle();
+                    for (String n : new String[] {"sdk", "mouse", "debug", "size", "menu", "bar", "background"}) r.putString(n, get(pkg, n));
+                    Boolean e = DesktopEntries.has(pkg);
+                    if (e != null) r.putBoolean("menu_entry", e);
+                    r.putString("label", a.loadLabel(pm).toString());
+                    r.putBoolean("preparing", false);   // no compilation at install here (pm.dexopt.install=skip)
+                    return r;
+                }
+                case "put": case "once":
+                    if (x == null) x = new Bundle();
+                    for (String n : x.keySet()) check(pkg, n, x.getString(n));
+                    for (String n : x.keySet()) {
+                        if (method.equals("put")) put(pkg, n, x.getString(n)); else if (x.getString(n) != null) ONCE.put(pkg + " " + n, x.getString(n));
+                    }
+                    if (x.containsKey("background")) return null;
+                    // taken over when its processes start: for the next start it is stopped now, otherwise when none of it is seen
+                    if (method.equals("once") || !visible(pkg)) {
+                        try { android.app.ActivityManager.getService().forceStopPackage(pkg, 0); }
+                        catch (android.os.RemoteException e) { throw e.rethrowAsRuntimeException(); }
+                    }
+                    return null;
+                default: return null;
+            }
+        } finally { Binder.restoreCallingIdentity(id); }
+    }
+    private static android.content.pm.ApplicationInfo info(android.content.pm.PackageManager pm, String pkg) {
+        try { return pkg == null ? null : pm.getApplicationInfo(pkg, 0); }
+        catch (android.content.pm.PackageManager.NameNotFoundException e) { return null; }
+    }
+    /** a process of the package that the user sees */
+    private static boolean visible(String pkg) {
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> l = SystemServices.ctx.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses();
+        if (l != null) for (android.app.ActivityManager.RunningAppProcessInfo p : l)
+            if (p.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE && p.pkgList != null && java.util.Arrays.asList(p.pkgList).contains(pkg)) return true;
+        return false;
+    }
+
     @Override public boolean onCreate() { return true; }
     @Override public String getType(Uri u) { return null; }
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
