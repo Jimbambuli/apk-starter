@@ -1,0 +1,1 @@
+dexopt the host ART's boot image and the broker's dex2oat for apps (ahl.Dexopt); on the device-ART path the boot image is the device build's (checked in part device), apps' code through ART Service with a counterpart of its own: open (AHL draft 7.1 §4)

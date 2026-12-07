@@ -123,6 +123,8 @@ echo "tree     $TREE"
 
 FAILED_PARTS=()
 failed() { FAILED_PARTS+=("$1"); [ -n "$KEEP_GOING" ] || exit 1; }   # a smoke part failed
+# smoke parts of the host-ART path that do not run on the device-ART path yet (tests/smoke/new-path-open.txt: part, reason): named, not run
+open_part() { local r; r=$(awk -v p=$1 '$1 == p {$1 = ""; print substr($0, 2)}' $R/tests/smoke/new-path-open.txt); [ -n "$r" ] && printf '%-8s open on the new path: %s\n' $1 "$r"; }
 if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   take_slots 1
   T0=$(date +%s); O=$LOGD/smoke-device   # the device-ART path: device world (§18), init's role, the broker in the device ART
@@ -130,7 +132,7 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   T0=$(date +%s); O=$LOGD/smoke-dexopt   # boot image, compiled apps, dex2oat's sandbox; the image it leaves is the one of all tests below
   export AHL_DEXOPT=$LOGD/dexopt
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
-  if AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
+  open_part dexopt || if AHL_HWUI_RENDERER=skiagl bash $TREE/broker/dexopt.sh $TREE $O > $O.txt 2>&1; then echo "dexopt   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "dexopt   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed dexopt; fi
   T0=$(date +%s); O=$LOGD/smoke
   if $TREE/run.sh $O; then echo "smoke    ok $(( $(date +%s)-T0 )) s ($O)"; else echo "smoke    FAILED ($O/art.log)"; failed smoke; fi
   T0=$(date +%s); O=$LOGD/smoke-gpu      # the same demo drive on the GPU path (hwui SkiaGL on Mesa EGL/Wayland)
