@@ -7,6 +7,7 @@
 #    PackageInstaller session) and starts it through the unchanged ActivityManagerService (cmd activity start-activity):
 #    AMS asks AHL's zygote socket for the process (ahl.SystemZygote), the app's own zygote forks it (today's app process,
 #    host ART), its ActivityThread attaches to AMS and the activity reaches onResume;
+#  - the starter app (its stand-in) is a privileged app of /product the PackageManager scanned (broker/device-world.sh);
 #  - every process ends with the broker.
 # usage: sysserv.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -17,7 +18,8 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus DBUS_SESSION_BU
 unset PULSE_SERVER WAYLAND_DISPLAY DISPLAY AHL_RUN
 SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs / --dev /dev --tmpfs /dev/shm --proc /proc --ro-bind /usr /usr
   --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --symlink usr/sbin /sbin --ro-bind /etc /etc --tmpfs /tmp
-  --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H)   # udmabuf, /sys: as apk-starter (world_sandbox)
+  --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind /sys /sys --bind $O $O --bind $H $H --setenv AHL_TREE /app/ahl --setenv AHL_HOME $H
+  --setenv AHL_STARTER_APK /app/ahl/broker/ststarter.apk)   # udmabuf, /sys: as apk-starter (world_sandbox); the starter app: its stand-in
 for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
 # the world's log (logd), read in the sandbox while it runs (OUTDIR/logcat.txt)
 setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$!
@@ -30,6 +32,7 @@ export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS (Shell: cmd)
 sh package install -S $(stat -c %s $B/hello.apk) < $B/hello.apk > $O/install.txt 2>&1
 sh package list packages > $O/packages.txt 2>&1
+sh package list packages -f io.github.jimbambuli.apkstarter > $O/starter.txt 2>&1; sh package dump io.github.jimbambuli.apkstarter | grep -a -m1 'privateFlags=' >> $O/starter.txt 2>&1
 sh activity start-activity -W -n io.github.jimbambuli.ahl.hello/.Main > $O/start.txt 2>&1
 for i in $(seq 300); do grep -rqs 'HELLO onResume' $H/log && break; sleep 0.1; done
 grep -rhs 'HELLO on' $H/log > $O/hello.txt
@@ -42,6 +45,7 @@ chk "the broker serves in the device ART after the list's steps" "grep -q 'broke
 chk "every step of the list ran, in its order" "[ \"\$(cut -d' ' -f1 $O/steps.txt)\" = \"\$(cat $O/list.txt)\" ]"
 chk "no step failed" "! grep -q ' FAILED ' $O/steps.txt"
 chk "the shell installs the app through PackageManagerService" "grep -q '^Success' $O/install.txt && grep -qx 'package:io.github.jimbambuli.ahl.hello' $O/packages.txt"
+chk "the starter app is a privileged app of /product" "grep -qx 'package:/product/priv-app/ApkStarter/ApkStarter.apk=io.github.jimbambuli.apkstarter' $O/starter.txt && grep -q 'PRIVILEGED' $O/starter.txt"
 chk "ActivityManagerService starts its process through AHL's zygote socket" "grep -q 'system zygote: io.github.jimbambuli.ahl.hello uid [0-9]* seq [0-9]* forked' $O/broker.log"
 chk "the activity reaches onResume" "grep -q 'HELLO onResume' $O/hello.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"

@@ -9,11 +9,16 @@
 set -e
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
-V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket $V/home $V/dexopt $V/linkerconfig; chmod 700 $V
+V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
 log() { echo "device-world: $*" >&2; }
-for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$DV/system/product /product" "$DV/system/system_ext /system_ext" \
+for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$V/product /product" "$DV/system/system_ext /system_ext" \
          "$V/linkerconfig /linkerconfig" "$V/props /dev/__properties__" "$V/socket /dev/socket"; do
   ln -s $l || { log "cannot make ${l#* } (the root or /dev of this sandbox is not writable)"; exit 2; }; done
+# /product as the device build's, plus the starter app as a privileged app of it (a device's own installer and launcher):
+# the PackageManager scans it with the system's apps, its privileged permissions from its privapp-permissions file
+cp -rs $DV/system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
+if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp $S $V/product/priv-app/ApkStarter/ApkStarter.apk
+  cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
 mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/dalvik-cache $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
 [ -e $AHL_SYS/app ] || ln -s $AHL_REG $AHL_SYS/app; [ -f $AHL_REG/packages.conf ] || : > $AHL_REG/packages.conf
 ln -s $AHL_SYS /data
@@ -70,10 +75,10 @@ SSCP=$(sed -n 's/^ *export SYSTEMSERVERCLASSPATH //p' $V/classpath.env)
 # (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session bus, the language) and AHL_*; on top the device's init environment; no glibc
 # loader variables (the bionic linker reads LD_PRELOAD and LD_LIBRARY_PATH too). Preloaded: thread priorities without rights
 # (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again), and /data with /data/app (the
-# registry) as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under /data;
+# registry) and /product (the starter's partition above) as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under them;
 # StorageManager.getUuidForPath compares canonical paths with /data: PackageInstallerService's sessions). PATH: the broker starts glibc
 # helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin
-env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
+env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=/data=$(readlink -f /data):/data/app=$(readlink -f $AHL_REG):/product=$(readlink -f $V/product) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) \
   AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
   /system/bin/app_process64 -Djava.class.path=$SSCP:$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
