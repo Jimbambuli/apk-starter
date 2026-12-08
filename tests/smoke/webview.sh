@@ -6,8 +6,8 @@
 #  - the shell installs the test app web through the PackageManagerService and starts it through the
 #    ActivityManagerService; its WebView loads the local page of its assets: onPageFinished with the page's title, and
 #    the page drawn (View.draw into a bitmap: the page's background colour #e0f2f1);
-#  - the page's renderer is an isolated process of the app (AOSP: of the WebView zygote; here forked by the app's own zygote
-#    under Landlock, AHL draft 7.2 §3, §6), the provider's own process runs;
+#  - the page's renderer is an isolated process of the app (AOSP: of the WebView zygote; here forked by the app's zygote,
+#    AOSP's, with its own broker socket and under Landlock, AHL draft 7.2 §3, §6), the provider's own process runs;
 #  - every process ends with the broker.
 # usage: webview.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
@@ -33,8 +33,9 @@ sh package list packages -f com.android.webview > $O/provider.txt 2>&1
 sh package dump com.android.webview 2>&1 | grep -a -m3 'codePath=\|legacyNativeLibraryDir=\|primaryCpuAbi=' >> $O/provider.txt 2>&1
 sh package install -S $(stat -c %s $B/web.apk) < $B/web.apk > $O/install.txt 2>&1
 sh activity start-activity -W -n io.github.jimbambuli.ahl.web/.Main > $O/start.txt 2>&1
-for i in $(seq 600); do grep -rqs 'WEB pixels' $H/log && break; sleep 0.1; done
-grep -rhs '^WEB ' $H/log > $O/web.txt
+# the app's lines: System.err of a device-ART app goes to logd
+for i in $(seq 600); do grep -rqs 'WEB pixels' $H/log $O/logcat.txt && break; sleep 0.1; done
+grep -rhos 'WEB .*' $H/log $O/logcat.txt > $O/web.txt
 # not drawn: the broker's threads (ART's dump on SIGQUIT goes to the log); the app logs its own after 20 s (tests/apps/web)
 grep -q 'WEB pixels' $O/web.txt || { pkill -QUIT -s $BW -f 'ahl.D broker'; sleep 3; }
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
@@ -44,8 +45,8 @@ chk "the shell installs the app through PackageManagerService" "grep -q '^Succes
 chk "the app's WebView uses the provider" "grep -q 'WEB new WebView .* provider com.android.webview' $O/web.txt"
 chk "the local page loads (onPageFinished, its title)" "grep -q 'WEB page_finished file:///android_asset/test.html title=WebView test page' $O/web.txt"
 chk "the page is drawn (its background colour)" "grep -q 'WEB pixels .* background #e0f2f1' $O/web.txt"
-chk "the renderer is an isolated process of the app, forked by its zygote (Landlock) for the WebView zygote" "grep -q 'system zygote: com.android.webview:sandboxed_process0:[^ ]* isolated uid 99[0-9]* of io.github.jimbambuli.ahl.web (code com.android.webview)' $O/broker.log && grep -rqs 'zygote: process seq [0-9]* pid [0-9]* uid 99[0-9]* (isolated, code com.android.webview) forked' $H/log"
-chk "the provider's own process runs (its services)" "grep -q 'system zygote: com.android.webview:webview_service uid [0-9]* seq [0-9]* forked' $O/broker.log"
+chk "the renderer is an isolated process of the app, forked by its zygote (AOSP's) for the WebView zygote, under Landlock" "grep -q 'system zygote: com.android.webview:sandboxed_process0:[^ ]* isolated uid 99[0-9]* of io.github.jimbambuli.ahl.web (code com.android.webview) seq [0-9]* forked by AOSP.s zygote' $O/broker.log && grep -q 'ahl-appzygote: pid [0-9]*: isolated uid 99[0-9]*: its own broker socket, under Landlock' $O/logcat.txt"
+chk "the provider's own process runs (its services)" "grep -q 'system zygote: com.android.webview:webview_service uid [0-9]* seq [0-9]* forked by AOSP.s zygote' $O/broker.log"
 chk "the broker did not end on the way (no tombstone)" "! grep -q ' F DEBUG ' $O/logcat.txt"
 chk "no linker refusal" "! grep -q 'not accessible for the namespace' $O/broker.log $H/log/*.log"
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done

@@ -291,9 +291,6 @@ final class Zygote {
         String code = System.getProperty("ahl.app.code." + pkg.name);
         if (code != null) pb.environment().put("AHL_APP_CODE", code); else pb.environment().remove("AHL_APP_CODE");
         pb.environment().remove("AHL_DEVICE_ART");   // the app process stays today's (host ART) on the device-ART path too
-        // the WebView provider the unchanged WebViewUpdateService names (device-ART path), for every app: box.sh zygote
-        String wv = code != null ? SystemZygote.webViewProvider() : null;
-        if (wv != null) pb.environment().put("AHL_WV_APP", wv); else pb.environment().remove("AHL_WV_APP");
         // Digitalis only for an app with arm64 libraries
         String abi = pkg.p.applicationInfo.primaryCpuAbi;
         if (abi != null) pb.environment().put("AHL_APP_ABI", abi); else pb.environment().remove("AHL_APP_ABI");

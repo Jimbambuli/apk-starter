@@ -35,7 +35,8 @@ import java.util.Map;
  * NetworkManager's result again (NetworkStack). Every agent declines clat: AHL runs no clatd, the host does NAT64 itself.
  * A VPN of the host is not registered: a VPN network belongs to a VPN owner in ConnectivityService (named gap).
  * What netd learns from ConnectivityService (the networks, their interface and DNS servers, the default network) goes to
- * the netd client of the app processes (libahl_netd): AHL_RUN/net/networks.
+ * the host of the DnsResolver module (ahl_resolv: a lookup without a network goes to the default one): /data/misc/net/networks
+ * in the device world, netd's directory there.
  */
 final class NetworkAgents {
     private final Context ctx;
@@ -140,10 +141,10 @@ final class NetworkAgents {
         return lp;
     }
 
-    /** The networks for the netd client in the app processes (libahl_netd), as netd knows them from ConnectivityService
-     *  (networkCreate, networkAddInterface, networkSetDefault, setResolverConfiguration): AHL_RUN/net/networks, first
-     *  "default NETID" if there is a default network, then "NETID IFINDEX [DNS SERVER...]" per network, replaced as a whole.
-     *  IFINDEX 0: no interface of this namespace (nothing bound, the host's resolver). */
+    /** The networks as netd knows them from ConnectivityService (networkCreate, networkAddInterface, networkSetDefault,
+     *  setResolverConfiguration), for ahl_resolv (broker/jni/resolv_device.c): /data/misc/net/networks, first "default NETID"
+     *  if there is a default network, then "NETID IFINDEX [DNS SERVER...]" per network, replaced as a whole. IFINDEX 0: no
+     *  interface of this namespace. */
     private static void publish(ConnectivityManager cm) {
         StringBuilder b = new StringBuilder();
         Network d = cm.getActiveNetwork();
@@ -157,7 +158,7 @@ final class NetworkAgents {
             for (InetAddress a : lp.getDnsServers()) b.append(' ').append(a.getHostAddress());
             b.append('\n');
         }
-        File dir = new File(System.getenv("AHL_RUN"), "net"), t = new File(dir, "networks.new");
+        File dir = new File("/data/misc/net"), t = new File(dir, "networks.new");
         try {
             dir.mkdirs();
             Files.write(t.toPath(), b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
