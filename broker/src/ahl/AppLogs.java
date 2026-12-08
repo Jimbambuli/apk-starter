@@ -32,7 +32,7 @@ final class AppLogs {
         ProcessBuilder pb = new ProcessBuilder("/system/bin/logcat", "-b", "main,system,crash", "-v", "threadtime", "-v", "uid");
         pb.environment().clear();
         pb.environment().put("PATH", "/system/bin");
-        pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+        pb.redirectError(ProcessBuilder.Redirect.to(new java.io.File("/dev/null")));   // no Redirect.DISCARD on Android
         android.content.pm.PackageManager pm = SystemServices.ctx.getPackageManager();
         Map<Integer, String> names = new HashMap<>();
         Map<String, OutputStream> files = new HashMap<>();
