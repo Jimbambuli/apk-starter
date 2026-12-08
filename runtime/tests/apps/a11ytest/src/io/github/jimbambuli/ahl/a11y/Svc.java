@@ -27,9 +27,9 @@ public class Svc extends AccessibilityService {
         if (started || !getPackageName().equals(String.valueOf(e.getPackageName()))) return;
         Main.log("event " + AccessibilityEvent.eventTypeToString(e.getEventType()));
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return;
+        if (root == null) { Main.log("no active window, windows " + getWindows().size()); return; }
         List<AccessibilityNodeInfo> l = root.findAccessibilityNodeInfosByText("Press me");
-        if (l.isEmpty()) return;
+        if (l.isEmpty()) { Main.log("no button in " + root.getPackageName() + " children " + root.getChildCount()); return; }
         started = true;
         AccessibilityNodeInfo b = l.get(0);
         Main.log("found " + b.getText() + " clickable " + b.isClickable() + " text " + (root.findAccessibilityNodeInfosByText("Hello a11y").size()));

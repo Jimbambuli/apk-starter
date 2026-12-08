@@ -26,6 +26,7 @@ final class SystemServices {
     private static com.android.server.net.NetworkManagementService networkManagement;
     private static com.android.server.net.NetworkPolicyManagerService networkPolicy;
     private static com.android.server.webkit.WebViewUpdateService webView;
+    private static com.android.server.media.MediaRouterService mediaRouter;
 
     interface Step { void run() throws Throwable; }
 
@@ -172,6 +173,7 @@ final class SystemServices {
         });
         steps.put("pinner", () -> ssm.startService(com.android.server.pinner.PinnerService.class));
         steps.put("inputmethod", () -> ssm.startService("com.android.server.inputmethod.InputMethodManagerService$Lifecycle"));
+        steps.put("accessibility", () -> ssm.startService("com.android.server.accessibility.AccessibilityManagerService$Lifecycle"));
         steps.put("displayready", () -> wm.displayReady());
         steps.put("storage", () -> ssm.startService("com.android.server.StorageManagerService$Lifecycle"));
         steps.put("storagestats", () -> ssm.startService("com.android.server.usage.StorageStatsService$Lifecycle"));
@@ -214,12 +216,36 @@ final class SystemServices {
             AppAudio.start(ctx, ams);   // AHL: each app's sound on a bus of the audio HAL of its own (AppAudio)
         });
         steps.put("jobscheduler", () -> ssm.startService("com.android.server.job.JobSchedulerService"));
+        steps.put("trust", () -> ssm.startService("com.android.server.trust.TrustManagerService"));
         steps.put("mediasession", () -> ssm.startService(com.android.server.media.MediaSessionService.class));
+        steps.put("mediarouter", () -> {
+            mediaRouter = new com.android.server.media.MediaRouterService(ctx);
+            android.os.ServiceManager.addService(android.content.Context.MEDIA_ROUTER_SERVICE, mediaRouter);
+        });
+        steps.put("shortcut", () -> {   // LauncherAppsService uses ShortcutService
+            ssm.startService("com.android.server.pm.ShortcutService$Lifecycle");
+            ssm.startService("com.android.server.pm.LauncherAppsService");
+        });
+        steps.put("mediaprojection", () -> ssm.startService("com.android.server.media.projection.MediaProjectionManagerService"));
         steps.put("colordisplay", () -> ssm.startService(com.android.server.display.color.ColorDisplayService.class));
         steps.put("grammatical", () -> ssm.startService("com.android.server.grammaticalinflection.GrammaticalInflectionService"));
         steps.put("stats", () -> ssm.startServiceFromJar("com.android.server.stats.StatsCompanion$Lifecycle",
                 "/apex/com.android.os.statsd/javalib/service-statsd.jar"));
+        steps.put("autofill", () -> {
+            if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOFILL))
+                ssm.startService("com.android.server.autofill.AutofillManagerService");
+        });
+        steps.put("credential", () -> {
+            if (ctx.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CREDENTIALS)
+                    && (Boolean) call("android.provider.DeviceConfig", "getBoolean", new Class<?>[] {String.class, String.class, boolean.class},
+                            "credential_manager", "enable_credential_manager", true))   // NAMESPACE_CREDENTIAL, DEVICE_CONFIG_ENABLE_CREDENTIAL_MANAGER
+                ssm.startService("com.android.server.credentials.CredentialManagerService");
+        });
         steps.put("mediacommunication", () -> ssm.startService("com.android.server.media.MediaCommunicationService"));
+        // SystemServer's condition (sensitiveNotificationAppProtection || sensitiveContentAppProtection) is fixed in this build:
+        // both flags are fixed read only, their values inlined where they are read, their classes not in the boot class path
+        // (ClassNotFoundException from the broker); the view flag is on (ViewRootImpl of an app asks this service)
+        steps.put("sensitivecontent", () -> ssm.startService("com.android.server.SensitiveContentProtectionManagerService"));
         steps.put("ready", () -> {
             com.android.internal.widget.ILockSettings ls = com.android.internal.widget.ILockSettings.Stub.asInterface(android.os.ServiceManager.getService("lock_settings"));
             if (ls != null) ls.systemReady();
@@ -230,6 +256,7 @@ final class SystemServices {
             pms.systemReady();
             display.systemReady(false);
             ssm.startBootPhase(trace, SystemService.PHASE_DEVICE_SPECIFIC_SERVICES_READY);
+            ssm.startService("com.android.safetycenter.SafetyCenterService");   // :3278-3280
             ams.systemReady(() -> {
                 ssm.startBootPhase(trace, SystemService.PHASE_ACTIVITY_MANAGER_READY);
                 // :3360-3372, the WebView provider's preparation (relro files) on the init thread pool, done before :3471
@@ -242,6 +269,8 @@ final class SystemServices {
                 } catch (Throwable e) { D.log("system services: network services ready: " + android.util.Log.getStackTraceString(e)); }
                 if (webViewPrep != null) com.android.internal.util.ConcurrentUtils.waitForFutureNoInterrupt(webViewPrep, "WebViewFactoryPreparation");
                 ssm.startBootPhase(trace, SystemService.PHASE_THIRD_PARTY_APPS_CAN_START);
+                try { if (mediaRouter != null) mediaRouter.systemRunning(); }   // :3538-3542
+                catch (Throwable e) { D.log("system services: media router running: " + android.util.Log.getStackTraceString(e)); }
             }, trace);
             // the synthetic password of unsecured users (first boot: user 0), before the user can be unlocked
             Class<?> lsc = Class.forName("com.android.server.locksettings.LockSettingsInternal");

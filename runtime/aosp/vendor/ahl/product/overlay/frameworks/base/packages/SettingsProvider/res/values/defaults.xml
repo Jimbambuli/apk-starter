@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NAMED DEVIATION (product configuration): AHL's device is set up from its first start. On an AOSP device the package
+     Provision (packages/apps/Provision, a HOME activity) writes device_provisioned and user_setup_complete at the first
+     boot and disables itself; the device world does not start system packages' processes yet (ahl.SystemZygote), so the
+     defaults of SettingsProvider say it. Services ask these settings: AutofillManagerService and the other
+     AbstractPerUserSystemService subclasses are enabled only once user_setup_complete is 1. This overlay goes when
+     Provision runs in the device world. -->
+<resources>
+    <bool name="def_device_provisioned">true</bool>
+    <bool name="def_user_setup_complete">true</bool>
+</resources>

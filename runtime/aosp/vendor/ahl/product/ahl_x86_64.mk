@@ -34,6 +34,18 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
     vendor/ahl/product/ahl_x86_64/ahl_desktop.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/ahl_desktop.xml
 
+# A device set up from its first start: SettingsProvider's defaults device_provisioned and user_setup_complete (named
+# deviation, see the overlay's file; it goes when Provision runs in the device world). A static overlay compiled into
+# SettingsProvider: the device world has no OverlayManagerService and no idmap2d for a runtime resource overlay
+PRODUCT_PACKAGE_OVERLAYS += vendor/ahl/product/overlay
+PRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += vendor/ahl/product/overlay
+
+# The software features of the desktop's services, as AOSP's PC device declares them (pc_core_hardware.xml) and a handheld
+# (handheld_core_hardware.xml): SystemServer starts AutofillManagerService and CredentialManagerService only with them
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.software.autofill.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.autofill.xml \
+    frameworks/native/data/etc/android.software.credentials.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.credentials.xml
+
 # AHL's device: fixed values that init's property loading reads from build.prop (broker/device-world.sh), as a device's
 # product sets them. Vendor side: no kernel binder, no HIDL, ashmem over memfd, logd without kernel log and audit readers
 # (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106); graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf;
