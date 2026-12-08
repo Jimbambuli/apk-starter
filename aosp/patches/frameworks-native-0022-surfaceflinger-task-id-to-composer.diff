@@ -1,0 +1,88 @@
+diff --git a/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp b/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
+index 0ab9a4c..568f3b6 100644
+--- a/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
++++ b/services/surfaceflinger/DisplayHardware/AidlComposerHal.cpp
+@@ -1485,16 +1485,41 @@ V2_4::Error AidlComposer::setContentType(Display display,
+     return V2_4::Error::NONE;
+ }
+ 
+-V2_4::Error AidlComposer::setLayerGenericMetadata(Display, Layer, const std::string&, bool,
+-                                                  const std::vector<uint8_t>&) {
+-    // There are no users for this API. See b/209691612.
+-    return V2_4::Error::UNSUPPORTED;
++// AIDL composer3 has no command for generic layer metadata: the one key a composer may ask for here, the task id
++// (getGenericLayerMetadataKeyMap), goes to the composer as a per-frame metadata blob with a key outside
++// PerFrameMetadataKey's values. AHL's composer (device/generic/goldfish hwc3 with its Wayland frame composer) shows each
++// task as a window of the desktop with it; the reference composer ignores per-frame metadata blobs.
++static constexpr const char* kTaskIdMetadataKey = "org.chromium.arc.V1_0.TaskId";
++static constexpr int32_t kTaskIdBlobKey = 0x41484c01;
++
++V2_4::Error AidlComposer::setLayerGenericMetadata(Display display, Layer layer,
++                                                  const std::string& key, bool,
++                                                  const std::vector<uint8_t>& value) {
++    if (key != kTaskIdMetadataKey) {
++        return V2_4::Error::UNSUPPORTED;
++    }
++    V2_4::Error error = V2_4::Error::NONE;
++    mMutex.lock_shared();
++    if (auto writer = getWriter(display)) {
++        AidlPerFrameMetadataBlob blob;
++        blob.key = static_cast<AidlPerFrameMetadataKey>(kTaskIdBlobKey);
++        blob.blob = value;
++        writer->get().setLayerPerFrameMetadataBlobs(translate<int64_t>(display),
++                                                    translate<int64_t>(layer), {blob});
++    } else {
++        error = V2_4::Error::BAD_DISPLAY;
++    }
++    mMutex.unlock_shared();
++    return error;
+ }
+ 
+ V2_4::Error AidlComposer::getLayerGenericMetadataKeys(
+-        std::vector<IComposerClient::LayerGenericMetadataKey>*) {
+-    // There are no users for this API. See b/209691612.
+-    return V2_4::Error::UNSUPPORTED;
++        std::vector<IComposerClient::LayerGenericMetadataKey>* outKeys) {
++    IComposerClient::LayerGenericMetadataKey taskId;
++    taskId.name = kTaskIdMetadataKey;
++    taskId.mandatory = false;
++    outKeys->push_back(taskId);
++    return V2_4::Error::NONE;
+ }
+ 
+ Error AidlComposer::setBootDisplayConfig(Display display, Config config) {
+diff --git a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+index 813656a..b0114ba 100644
+--- a/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
++++ b/services/surfaceflinger/FrontEnd/LayerSnapshotBuilder.cpp
+@@ -284,7 +284,7 @@ void updateVisibility(LayerSnapshot& snapshot, bool visible) {
+ }
+ 
+ void updateMetadata(LayerSnapshot& snapshot, const RequestedLayerState& requested,
+-                    const LayerSnapshotBuilder::Args& args) {
++                    const LayerSnapshotBuilder::Args& args, const LayerSnapshot& parentSnapshot) {
+     snapshot.metadata.clear();
+     for (const auto& [key, mandatory] : args.supportedLayerGenericMetadata) {
+         auto compatIter = args.genericLayerMetadataKeyMap.find(key);
+@@ -294,6 +294,12 @@ void updateMetadata(LayerSnapshot& snapshot, const RequestedLayerState& requeste
+         const uint32_t id = compatIter->second;
+         auto it = requested.metadata.mMap.find(id);
+         if (it == std::end(requested.metadata.mMap)) {
++            // a layer without the key has its parent's: a task's windows carry the task id of its
++            // container layer, which is not composed (AHL's composer shows each task as a window)
++            auto inherited = parentSnapshot.metadata.find(key);
++            if (inherited != std::end(parentSnapshot.metadata)) {
++                snapshot.metadata.emplace(key, inherited->second);
++            }
+             continue;
+         }
+ 
+@@ -308,7 +314,7 @@ void updateMetadataAndGameMode(LayerSnapshot& snapshot, const RequestedLayerStat
+                                const LayerSnapshot& parentSnapshot) {
+     snapshot.gameMode = requested.metadata.has(gui::METADATA_GAME_MODE) ? requested.gameMode
+                                                                         : parentSnapshot.gameMode;
+-    updateMetadata(snapshot, requested, args);
++    updateMetadata(snapshot, requested, args, parentSnapshot);
+     if (args.includeMetadata) {
+         snapshot.layerMetadata = parentSnapshot.layerMetadata;
+         snapshot.layerMetadata.merge(requested.metadata);

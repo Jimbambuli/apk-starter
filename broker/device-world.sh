@@ -9,7 +9,7 @@
 set -e
 T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
-V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
+V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
 log() { echo "device-world: $*" >&2; }
 for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$V/product /product" "$DV/system/system_ext /system_ext" \
          "$V/linkerconfig /linkerconfig" "$V/props /dev/__properties__" "$V/socket /dev/socket"; do
@@ -31,8 +31,10 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 # no HIDL, ashmem over memfd, logd without kernel log and audit readers (no CAP_SYSLOG/AUDIT_CONTROL, logd main.cpp:91-106);
 # graphics (AHL draft 7.2 §11): buffers from minigbm (memfd + udmabuf; Mesa finds them through its gralloc0 module), GLES
 # over ANGLE, Vulkan from Mesa's Venus over vtest to the process's own render server at /dev/socket/venus (Mesa reads
-# VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh hal), composer3 (ranchu) with its no-op
-# display (720x1280; the Wayland bridge is ro.vendor.hwcomposer.mode=wayland, F1); Codec2's linear blocks from gralloc as BLOB
+# VN_DEBUG and VTEST_SOCKET_NAME from vendor.mesa.*, os_misc.c; broker/box.sh hal), composer3 (ranchu) with the Wayland
+# bridge as its frame composer (AHL draft 7.2 §8: every task a window of the desktop) on the no-op display finder's display
+# (720x1280, the EventHub source's touch screen the same size); the bridge's sockets to the broker in /dev/socket/desktop: the
+# seat's input to InputFlinger's reader (libahl_eventhub, §9) and the desktop's actions on a task (ahl.DesktopTasks); Codec2's linear blocks from gralloc as BLOB
 # buffers (debug.stagefright.c2-poolmask: ION, BUFFERQUEUE and BLOB, C2PlatformSupport.h), not from a DMA-BUF heap, which
 # the sandboxes do not have; the apps' zygotes (AOSP's, one in each app's sandbox, box.sh appzygote): no GL preload (each app
 # process has a render server of its own), no app data isolation by mounts (the sandbox shows the app only its own data), the
@@ -41,10 +43,10 @@ for f in $V/linkerconfig/ld.config.txt $V/linkerconfig/*/ld.config.txt; do [ -f 
 { cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true sys.use_memfd=true ro.ahl.memfd_without_ashmem=true \
     hwservicemanager.disabled=true ro.logd.kernel=false ro.logd.auditd=false \
-    media.c2.hal.selection=aidl debug.stagefright.c2-poolmask=851968 ro.audio.ihaladaptervendorextension_enabled=true pinner.pin_webview_size=0 ro.input.event_hub_library=libahl_eventhub.so \
+    media.c2.hal.selection=aidl debug.stagefright.c2-poolmask=851968 ro.audio.ihaladaptervendorextension_enabled=true pinner.pin_webview_size=0 ro.input.event_hub_library=libahl_eventhub.so ro.input.event_hub_socket=/dev/socket/desktop/input \
     ro.hardware.gralloc=minigbm ro.hardware.egl=angle ro.hardware.vulkan=virtio debug.renderengine.backend=skiaglthreaded \
     vendor.mesa.vn.debug=vtest vendor.mesa.vtest.socket.name=/dev/socket/venus \
-    ro.vendor.hwcomposer.mode=noop ro.vendor.hwcomposer.display_finder_mode=noop \
+    ro.vendor.hwcomposer.mode=wayland ro.vendor.hwcomposer.display_finder_mode=noop ro.vendor.hwcomposer.wayland.tasks=/dev/socket/desktop/tasks \
     ro.zygote=zygote64 ro.zygote.disable_gl_preload=true persist.zygote.app_data_isolation=false persist.sys.vold_app_data_isolation_enabled=false \
     dalvik.vm.heapstartsize=8m dalvik.vm.heapgrowthlimit=192m dalvik.vm.heapsize=512m dalvik.vm.heaptargetutilization=0.75 dalvik.vm.heapminfree=512k dalvik.vm.heapmaxfree=8m \
     ro.product.cpu.abilist=x86_64 ro.product.cpu.abilist32= ro.system.product.cpu.abilist=x86_64 ro.system.product.cpu.abilist32= \
