@@ -24,12 +24,14 @@ import java.nio.charset.StandardCharsets;
  * to a free place of the display (as large as the desktop's output, the bridge's display), because the bridge shows each
  * window's part of one composed display;
  * the desktop is right (§9): a task Android brought to the front whose activation the desktop refused gives the focus back
- * to the active one. For a new task's window it names the app: the desktop's app id (the package, in a Flatpak with the
- * launcher's prefix, as the desktop entries name it: DesktopEntries) and the title (the app's label).
- * The home task is no window of the desktop (draft 7.2 §8): its window is taken back ("home ID").
- * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "task ID", "close ID", "focus ID", "refused ID ACTIVE",
- * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE", "removed ID",
- * "home ID".
+ * to the active one. It tells the bridge what a task is as soon as Android knows it (ITaskStackListener, as WMShell
+ * learns of tasks; on the bridge's connection once for every task there is), and the bridge makes a task's window only then:
+ * a task of an app is a window named as the app, with the desktop's app id (the package, in a Flatpak with the launcher's
+ * prefix, as the desktop entries name it: DesktopEntries) and the title (its task description's label, else the app's);
+ * the home task is no window of the desktop (draft 7.2 §8).
+ * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "close ID", "focus ID", "refused ID ACTIVE",
+ * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE" (again when
+ * the title changes), "home ID", "removed ID".
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -38,15 +40,53 @@ final class DesktopTasks {
 
     private static LocalSocket listening;   // kept: its descriptor is the server socket's (a collected LocalSocket closes it)
 
+    // the tasks' lines are made on this thread: ATMS calls a local listener under its lock (TaskChangeNotificationController
+    // forAllLocalListeners), where getTasks and resizeTask must not run
+    private static final java.util.concurrent.ExecutorService TASKS = java.util.concurrent.Executors.newSingleThreadExecutor(
+            r -> { Thread t = new Thread(r, "desktop-tasks-told"); t.setDaemon(true); return t; });
+    private static OutputStream bridge;   // the bridge's connection (TASKS and the connection's thread write, under DesktopTasks)
+    private static final java.util.Set<Integer> untold = new java.util.HashSet<>();   // created, its kind (home or app) not yet known
+    private static final java.util.Map<Integer, String> told = new java.util.HashMap<>();   // the line told for a task
+
     static void serve(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) throws java.io.IOException {
         LocalSocket l = listening = new LocalSocket(LocalSocket.SOCKET_STREAM);
         l.bind(new LocalSocketAddress(SOCKET, LocalSocketAddress.Namespace.FILESYSTEM));
         LocalServerSocket srv = new LocalServerSocket(l.getFileDescriptor());
+        atm.registerTaskStackListener(new android.app.TaskStackListener() {
+            @Override public void onTaskCreated(int id, ComponentName c) {
+                final long at = android.os.SystemClock.uptimeMillis();
+                TASKS.execute(() -> {
+                    D.log("desktop tasks: onTaskCreated " + id + " " + (c != null ? c.flattenToShortString() : "") + " at uptime " + at + " ms");
+                    untold.add(id);
+                    tellUntold(atm, ctx);
+                });
+            }
+            // a new task's activity type is known once its activity is in it: after it is created, by the next change
+            @Override public void onTaskStackChanged() { TASKS.execute(() -> tellUntold(atm, ctx)); }
+            @Override public void onTaskMovedToFront(ActivityManager.RunningTaskInfo i) { TASKS.execute(() -> tellUntold(atm, ctx)); }
+            @Override public void onTaskDescriptionChanged(ActivityManager.RunningTaskInfo i) {
+                TASKS.execute(() -> { if (told.containsKey(i.taskId)) tell(atm, ctx, i, false); else tellUntold(atm, ctx); });
+            }
+            @Override public void onTaskRemoved(int id) {
+                TASKS.execute(() -> {
+                    untold.remove(id);
+                    if (told.remove(id) != null) send("removed " + id);
+                });
+            }
+        });
         Thread t = new Thread(() -> {
             for (;;) try {
                 LocalSocket c = srv.accept();
                 D.log("desktop tasks: the Wayland bridge connected");
+                synchronized (DesktopTasks.class) { bridge = c.getOutputStream(); }
+                TASKS.execute(() -> {   // every task there is, once: the bridge may have layers of tasks it waits for
+                    for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) {
+                        untold.remove(i.taskId);
+                        if (kind(i) != WindowConfiguration.ACTIVITY_TYPE_UNDEFINED) tell(atm, ctx, i, true); else untold.add(i.taskId);
+                    }
+                });
                 connection(c, atm, ctx);
+                synchronized (DesktopTasks.class) { bridge = null; }
             } catch (java.io.IOException e) { D.log("desktop tasks: " + e); return; }
         }, "desktop-tasks");
         t.setDaemon(true);
@@ -55,7 +95,6 @@ final class DesktopTasks {
 
     private static void connection(LocalSocket c, com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) {
         try (c; BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
-            OutputStream out = c.getOutputStream();
             for (String line; (line = in.readLine()) != null; ) {
                 String[] w = line.split(" ");
                 int id;
@@ -63,19 +102,11 @@ final class DesktopTasks {
                 D.log("desktop tasks: " + line);
                 long token = Binder.clearCallingIdentity();
                 try {
-                    if (w[0].equals("task") && home(info(atm, id))) {
-                        // the home task (the starter app's) is Android's, not the desktop's: no window (draft 7.2 §8)
-                        D.log("desktop tasks: task " + id + " is the home task: no window of the desktop");
-                        out.write(("home " + id + "\n").getBytes(StandardCharsets.UTF_8));
-                    } else if (w[0].equals("task")) {
-                        place(atm, id);
-                        String app = app(atm, ctx, id);
-                        if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
-                    } else if (w[0].equals("close")) {
+                    if (w[0].equals("close")) {
                         boolean removed = atm.removeTask(id);
                         D.log("desktop tasks: task " + id + " removed: " + removed);
                         // its window goes now: after the last task's layers SurfaceFlinger may compose no further frame
-                        if (removed) out.write(("removed " + id + "\n").getBytes(StandardCharsets.UTF_8));
+                        if (removed) send("removed " + id);
                     } else if (w[0].equals("resize") && w.length > 3) {
                         resize(atm, id, Integer.parseInt(w[2]), Integer.parseInt(w[3]));
                     } else if (w[0].equals("focus")) {
@@ -95,13 +126,47 @@ final class DesktopTasks {
         }
     }
 
+    /** tells the tasks whose kind became known (TASKS) */
+    private static void tellUntold(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx) {
+        if (untold.isEmpty()) return;
+        for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE))
+            if (untold.contains(i.taskId) && kind(i) != WindowConfiguration.ACTIVITY_TYPE_UNDEFINED) {
+                untold.remove(i.taskId);
+                tell(atm, ctx, i, true);
+            }
+    }
+
+    /** "home ID" or "app ID APPID TITLE" of a task (TASKS); a new one goes to a free place first, a told one again on a new title */
+    private static void tell(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx,
+                             ActivityManager.RunningTaskInfo i, boolean fresh) {
+        String line;
+        if (kind(i) == WindowConfiguration.ACTIVITY_TYPE_HOME) {
+            // the home task (the starter app's) is Android's, not the desktop's: no window (draft 7.2 §8)
+            if (fresh) D.log("desktop tasks: task " + i.taskId + " is the home task: no window of the desktop");
+            line = "home " + i.taskId;
+        } else {
+            String app = app(ctx, i);
+            if (app == null) return;
+            if (fresh && !told.containsKey(i.taskId)) place(atm, i.taskId);
+            line = "app " + i.taskId + " " + app;
+        }
+        if (line.equals(told.put(i.taskId, line)) && !fresh) return;
+        D.log("desktop tasks: told " + line + " at uptime " + android.os.SystemClock.uptimeMillis() + " ms");
+        send(line);
+    }
+
+    private static synchronized void send(String line) {
+        if (bridge == null) return;
+        try {
+            bridge.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) { D.log("desktop tasks: " + line + ": " + e); }
+    }
+
+    private static int kind(ActivityManager.RunningTaskInfo i) { return i.configuration.windowConfiguration.getActivityType(); }
+
     private static ActivityManager.RunningTaskInfo info(com.android.server.wm.ActivityTaskManagerService atm, int id) {
         for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) if (i.taskId == id) return i;
         return null;
-    }
-
-    private static boolean home(ActivityManager.RunningTaskInfo i) {
-        return i != null && i.configuration.windowConfiguration.getActivityType() == WindowConfiguration.ACTIVITY_TYPE_HOME;
     }
 
     private static boolean freeform(ActivityManager.RunningTaskInfo i) {
@@ -152,19 +217,18 @@ final class DesktopTasks {
         atm.resizeTask(id, to, ActivityTaskManager.RESIZE_MODE_USER);
     }
 
-    /** "APPID TITLE" of the task's app (its base activity), or null for a task that is not there (any more) */
-    private static String app(com.android.server.wm.ActivityTaskManagerService atm, android.content.Context ctx, int id) {
-        for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) {
-            if (i.taskId != id) continue;
-            ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
-            if (base == null) return null;
-            String pkg = base.getPackageName();
-            CharSequence label = pkg;
+    /** "APPID TITLE" of the task's app (its base activity): the title is its task description's label, else the app's */
+    private static String app(android.content.Context ctx, ActivityManager.RunningTaskInfo i) {
+        ComponentName base = i.baseActivity != null ? i.baseActivity : i.topActivity;
+        if (base == null) return null;
+        String pkg = base.getPackageName();
+        CharSequence label = i.taskDescription != null ? i.taskDescription.getLabel() : null;
+        if (label == null) {
+            label = pkg;
             try {
                 label = ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(pkg, 0));
             } catch (android.content.pm.PackageManager.NameNotFoundException e) { }
-            return (DesktopEntries.PORTAL ? DesktopEntries.PREFIX + pkg : pkg) + " " + label.toString().replace('\n', ' ');
         }
-        return null;
+        return (DesktopEntries.PORTAL ? DesktopEntries.PREFIX + pkg : pkg) + " " + label.toString().replace('\n', ' ');
     }
 }
