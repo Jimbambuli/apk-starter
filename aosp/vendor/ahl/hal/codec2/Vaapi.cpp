@@ -62,18 +62,19 @@ VaapiControl::VaapiControl() {
     ahl_vaapi_msg m = {};
     m.type = AHL_VAAPI_PROBE;
     if (sendMsg(AHL_VAAPI_FD, m, -1) != 0 || recvMsg(AHL_VAAPI_FD, &m, nullptr) != 0) {
-        ALOGE("no VA-API helper at fd %d: no hardware decoders", AHL_VAAPI_FD);
+        ALOGE("no VA-API helper at fd %d: no hardware codecs", AHL_VAAPI_FD);
         return;
     }
     mKinds = static_cast<uint32_t>(m.status);
-    ALOGI("VA-API helper decodes mask 0x%x", mKinds);
+    ALOGI("VA-API helper: mask 0x%x", mKinds);
 }
 
-int32_t VaapiControl::open(uint32_t kind) {
+int32_t VaapiControl::open(uint32_t kind, bool encoder) {
     std::lock_guard<std::mutex> l(mLock);
     ahl_vaapi_msg m = {};
     m.type = AHL_VAAPI_OPEN;
     m.status = static_cast<int32_t>(kind);
+    m.flags = encoder ? AHL_VAAPI_FLAG_OPEN_ENCODER : 0u;
     int32_t fd = -1;
     int32_t r = sendMsg(AHL_VAAPI_FD, m, -1);
     if (r == 0) r = recvMsg(AHL_VAAPI_FD, &m, &fd);
@@ -83,9 +84,9 @@ int32_t VaapiControl::open(uint32_t kind) {
     return r != 0 ? r : fd;
 }
 
-VaapiSession::VaapiSession(uint32_t kind) {
-    const int32_t fd = VaapiControl::get().open(kind);
-    if (fd < 0) ALOGE("no VA-API session for kind %u: %s", kind, strerror(-fd));
+VaapiSession::VaapiSession(uint32_t kind, bool encoder) {
+    const int32_t fd = VaapiControl::get().open(kind, encoder);
+    if (fd < 0) ALOGE("no VA-API %s session for kind %u: %s", encoder ? "encoder" : "decoder", kind, strerror(-fd));
     else mSock = fd;
 }
 
@@ -169,6 +170,45 @@ int32_t VaapiSession::flush() {
     if (int32_t r = sendMsg(mSock, m, -1); r != 0) return r;
     if (int32_t r = recvMsg(mSock, &m, nullptr); r != 0) return r;
     return m.type == AHL_VAAPI_DONE ? m.status : -EPROTO;
+}
+
+int32_t VaapiSession::encode(const Input* in, uint64_t tag, uint32_t flags, std::vector<Packet>* out) {
+    if (mSock < 0) return -EPIPE;
+    ahl_vaapi_msg m = {};
+    m.type = AHL_VAAPI_ENCODE;
+    m.tag = tag;
+    m.flags = flags;
+    if (in != nullptr) {
+        m.fourcc = in->fourcc;
+        m.width = in->width;
+        m.height = in->height;
+        for (uint32_t i = 0; i < 3u; i++) {
+            m.offset[i] = in->offset[i];
+            m.pitch[i] = in->pitch[i];
+        }
+        m.bitrate = in->bitrate;
+        m.rate = in->rate;
+        m.gop = in->gop;
+        m.rate_num = in->rateNum;
+        m.rate_den = in->rateDen;
+        m.profile = in->profile;
+        m.qp = in->qp;
+    }
+    if (int32_t r = sendMsg(mSock, m, in != nullptr ? in->fd : -1); r != 0) return r;
+    for (;;) {
+        int32_t fd = -1;
+        if (int32_t r = recvMsg(mSock, &m, &fd); r != 0) return r;
+        if (m.type == AHL_VAAPI_DONE) return m.status;
+        if (m.type != AHL_VAAPI_PACKET || fd < 0) {
+            if (fd >= 0) close(fd);
+            return -EPROTO;
+        }
+        Packet p{std::vector<uint8_t>(m.size), m.tag, m.flags};
+        const bool ok = m.size == 0 || pread(fd, p.data.data(), m.size, 0) == static_cast<ssize_t>(m.size);
+        close(fd);
+        if (!ok) return -EIO;
+        out->push_back(std::move(p));
+    }
 }
 
 }  // namespace ahl::codec2

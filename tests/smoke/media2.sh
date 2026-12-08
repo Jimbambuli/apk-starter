@@ -79,7 +79,7 @@ wait $DUMP; sleep 1; kill $REC; wait $REC 2>/dev/null
 # machine's VA-API driver decodes H.264, MediaCodec chooses c2.ahl.avc.decoder by type for the file above. For each type the
 # driver decodes (H.264, HEVC, VP9, AV1) a 1080p stream (2 s) by c2.ahl.TYPE.decoder (chosen by type) and by AOSP's
 # software decoder (by name), both bit-exact against ffmpeg, with the time per frame of each
-VA=$(sed -n 's/.*VA-API helper decodes mask 0x\([0-9a-f]*\).*/\1/p' $O/logcat.txt | tail -1)
+VA=$(sed -n 's/.*VA-API helper: mask 0x\([0-9a-f]*\).*/\1/p' $O/logcat.txt | tail -1)
 HW=0; [ -n "$VA" ] && [ $(( 0x$VA & 1 )) = 1 ] && HW=1
 chk() { if eval "$2"; then echo "ok   $1" >> $O/summary.txt; else echo "FAIL $1" >> $O/summary.txt; ok=1; fi; }
 hwtype() {   # hwtype BIT TYPE MIME FILE SOFTWARE_DECODER FFMPEG_ENCODER_ARGS...

@@ -3,8 +3,8 @@
 # test session of its own (kwin_wayland --virtual) with a private PipeWire (world_pipewire): io.github.jimbambuli.ahl.textest
 # (its Main lists the checks, each "TEX ok NAME ..." or "TEX FAIL NAME ...") with every producer but the camera: Canvas,
 # hardware Canvas, GL (also with MSAA), MediaPlayer and MediaCodec (the decoder by type: AHL's c2.ahl.avc.decoder where the
-# machine decodes H.264), the app's own GL consumer, GL into an ImageReader and into an encoder's input surface (AOSP's
-# software encoder), size changes, release, leaks. Test media of the host's ffmpeg (as media.sh: four quadrants
+# machine decodes H.264), the app's own GL consumer, GL into an ImageReader and into an encoder's input surface (the
+# encoder by type: AHL's c2.ahl.avc.encoder where the machine encodes H.264), size changes, release, leaks. Test media of the host's ffmpeg (as media.sh: four quadrants
 # red/green/blue/white) are in the app's own storage (getFilesDir). Checked here as well: the pattern in the screenshot of
 # the test session, and the clip that GL drew into the encoder (ffprobe, colours). The camera is a producer of its own and
 # open with the part camera: on a world without a camera the app says "TEX not checked camera2 camera1: no camera".
