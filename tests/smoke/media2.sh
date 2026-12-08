@@ -93,7 +93,7 @@ echo "open the sound: $(grep -h -E 'aac.decoder|frames played' $O/mediaplay.txt 
 echo "reference $REF decoded ${GOT:-none}" >> $O/summary.txt
 grep 'mediaplay: c2' $O/mediaplay.txt >> $O/summary.txt
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-kill -KILL -- -$BW 2>/dev/null; sleep 1
+kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done   # up to 10 s: under load a killed process takes a while to end (A1-1)
 chk "every process ended with the broker" "! pgrep -s $BW > /dev/null"
 kill $PW3 $PW2 $PW1 2>/dev/null; wait $PW3 $PW2 $PW1 2>/dev/null
 mkdir -p $O/log; cp -r $H/log/. $O/log/ 2>/dev/null; findmnt -rn -o TARGET | grep -q "^$H" || rm -rf $H
