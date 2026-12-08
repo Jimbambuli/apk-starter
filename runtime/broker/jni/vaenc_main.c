@@ -185,7 +185,7 @@ int main(void) {
     const int32_t app = (int32_t)syscall(SYS_pidfd_open, getppid(), 0);   /* readable: the app has ended (-1: an old kernel, the socket tells) */
     const char *ro[] = {"/usr", "/etc", "/sys", "/app", "/run/ld-so-cache-dir"};
     if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) return 1;
-    if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], "/dev/dri") != 0) { VLOG("Landlock: %s", strerror(errno)); return 1; }
+    if (seal_landlock_abi() >= 1 && seal_landlock(ro, sizeof ro / sizeof ro[0], "/dev/dri", NULL, 0) != 0) { VLOG("Landlock: %s", strerror(errno)); return 1; }
     const int32_t no_gpu = av_hwdevice_ctx_create(&dev, AV_HWDEVICE_TYPE_VAAPI, NULL, NULL, 0) < 0;
     if (seal_seccomp() != 0) { VLOG("seccomp: %s", strerror(errno)); return 1; }
     for (;;) {

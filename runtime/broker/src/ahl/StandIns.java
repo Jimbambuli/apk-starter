@@ -1,29 +1,42 @@
 package ahl;
 
 /**
- * Stand-ins of the device-ART broker (AHL draft 7.1 §4: named gaps, no silent second boot) for native services and HAL
+ * Stand-ins of the device-ART broker (AHL draft 7.2 §4: named gaps, no silent second boot) for native services and HAL
  * instances below AOSP's system services that AHL does not run yet (data/system-services.txt names each and why). A
- * stand-in answers every call without an exception and with zero values and logs each method once; Installd, Vold and
- * Netstats answer the calls the services depend on.
+ * stand-in answers the methods its line names (zero:M,N,... or zero:* for all) without an exception and with zero values;
+ * every other method fails with EX_UNSUPPORTED_OPERATION (draft 7.2 §4: what is not implemented fails), so that the caller
+ * sees the gap instead of a silent success. Each method is logged once. Installd, Vold and Netstats answer the calls the
+ * services depend on.
  */
 final class StandIns {
     private static final java.util.Set<String> SEEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    /** the stand-in for the service name with the AIDL interface descriptor */
-    static android.os.IBinder of(String name, String descriptor) {
+    /** the stand-in for the service name with the AIDL interface descriptor; zero: the methods it answers with zero values
+     *  (null: all of them) */
+    static android.os.IBinder of(String name, String descriptor, java.util.Set<String> zero) {
         switch (name) {
-            case "installd": return new Installd();
-            case "vold": return new Vold();
-            case "netstats": return new Netstats(descriptor);
-            default: return new StandIn(name, descriptor);
+            case "installd": return new Installd(zero);
+            case "vold": return new Vold(zero);
+            case "netstats": return new Netstats(descriptor, zero);
+            default: return new StandIn(name, descriptor, zero);
         }
     }
 
-    /** a stand-in for a native service or HAL instance: every call answered without an exception and with zero/null values */
+    /** the methods of a list line's word zero:M,N,... (zero:* all, null) */
+    static java.util.Set<String> zero(String word) {
+        if (!word.startsWith("zero:")) throw new IllegalArgumentException("stand-in without zero:METHODS: " + word);
+        String l = word.substring(5);
+        return l.equals("*") ? null : new java.util.HashSet<>(java.util.Arrays.asList(l.split(",")));
+    }
+
+    /** a stand-in for a native service or HAL instance: the methods of zero answered without an exception and with zero/null
+     *  values, every other one with EX_UNSUPPORTED_OPERATION */
     static class StandIn extends android.os.Binder {
         private final String name;
-        StandIn(String name, String descriptor) {
+        private final java.util.Set<String> zero;
+        StandIn(String name, String descriptor, java.util.Set<String> zero) {
             this.name = name;
+            this.zero = zero;
             attachInterface(null, descriptor);
             if (name.contains("/")) try {   // a HAL instance (VINTF): its clients check the stability
                 android.os.Binder.class.getMethod("markVintfStability").invoke(this);
@@ -31,10 +44,17 @@ final class StandIns {
         }
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags);
-            if (SEEN.add(name + "/" + code)) D.log("stand-in: " + name + " " + method(getInterfaceDescriptor(), code) + " from uid " + getCallingUid());
+            String m = method(getInterfaceDescriptor(), code);
+            boolean answered = zero == null || zero.contains(m);
+            if (SEEN.add(name + "/" + code)) D.log("stand-in: " + name + " " + m + " from uid " + getCallingUid() + (answered ? "" : ": unsupported"));
+            if (reply == null) return true;   // oneway
+            if (!answered) {
+                reply.writeException(new UnsupportedOperationException("AHL stand-in " + name + ": " + m + " is not implemented"));
+                return true;
+            }
             // zero values: 8 zero bytes read as 0, false, null, an empty array or 0L (Java proxies read zeros past the end
             // anyway; native ones fail there)
-            if (reply != null) { reply.writeNoException(); reply.writeLong(0); }
+            reply.writeNoException(); reply.writeLong(0);
             return true;
         }
     }
@@ -58,7 +78,7 @@ final class StandIns {
      *  internal volume as vold's fscrypt_prepare_user_storage does (FsCrypt.cpp, without key policy and chown). Every other
      *  call as a stand-in */
     static final class Vold extends StandIn {
-        Vold() { super("vold", "android.os.IVold"); }
+        Vold(java.util.Set<String> zero) { super("vold", "android.os.IVold", zero); }
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             String m = method("android.os.IVold", code);
             if (m.equals("getUnlockedUsers")) {
@@ -89,7 +109,7 @@ final class StandIns {
      *  TrafficStats.UNSUPPORTED (-1, no traffic accounting without BPF). Every other call as a stand-in */
     static final class Netstats extends StandIn {
         private final String descriptor;
-        Netstats(String descriptor) { super("netstats", descriptor); this.descriptor = descriptor; }
+        Netstats(String descriptor, java.util.Set<String> zero) { super("netstats", descriptor, zero); this.descriptor = descriptor; }
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             String m = method(descriptor, code);
             if (!m.equals("getRateLimitCacheConfig") && !(m.startsWith("get") && m.endsWith("Stats") && !m.equals("getDataLayerSnapshotForUid")))
@@ -112,31 +132,110 @@ final class StandIns {
         }
     }
 
-    /** installd as far as the services need it (AHL draft 7.1 §4: IInstalld minimal answer, app data without chown): createAppData
-     *  and createAppDataBatched make the CE/DE directories; every other call as a stand-in */
+    /** installd as far as the services need it (AHL draft 7.2 §4: IInstalld minimal answer, app data without chown). An app's
+     *  data of user 0 has one place: AHL_APPS/PKG/ce and de, which its sandbox binds as /data/user/0/PKG and
+     *  /data/user_de/0/PKG (box.sh zygote); here those two paths are links to them, so that the services see the app's own
+     *  data. createAppData and createAppDataBatched make the directories, destroyAppData removes them, rmPackageDir removes
+     *  a package's code directory under /data/app (installd's checks: validate_apk_path); other users' data stays under
+     *  /data, which no app sees. Every other call as a stand-in */
     static final class Installd extends StandIn {
-        Installd() { super("installd", "android.os.IInstalld"); }
+        Installd(java.util.Set<String> zero) { super("installd", "android.os.IInstalld", zero); }
         @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) throws android.os.RemoteException {
             String m = method("android.os.IInstalld", code);
-            if (!m.equals("createAppData") && !m.equals("createAppDataBatched")) return super.onTransact(code, data, reply, flags);
             try {
-                data.enforceInterface("android.os.IInstalld");
-                Class<?> a = Class.forName("android.os.CreateAppDataArgs"), r = Class.forName("android.os.CreateAppDataResult");
-                android.os.Parcelable.Creator<?> c = (android.os.Parcelable.Creator<?>) a.getField("CREATOR").get(null);
-                Object[] args = m.equals("createAppData") ? new Object[] {data.readTypedObject(c)} : data.createTypedArray(c);
-                android.os.Parcelable[] res = new android.os.Parcelable[args.length];
-                for (int i = 0; i < args.length; i++) {
-                    String pkg = (String) a.getField("packageName").get(args[i]);
-                    int user = a.getField("userId").getInt(args[i]), fl = a.getField("flags").getInt(args[i]);
-                    if ((fl & 1) != 0) new java.io.File("/data/user_de/" + user + "/" + pkg).mkdirs();   // FLAG_STORAGE_DE
-                    if ((fl & 2) != 0) new java.io.File("/data/user/" + user + "/" + pkg).mkdirs();      // FLAG_STORAGE_CE
-                    res[i] = (android.os.Parcelable) r.getConstructor().newInstance();
+                switch (m) {
+                    case "createAppData": case "createAppDataBatched": createAppData(m, data, reply); return true;
+                    case "destroyAppData": {
+                        data.enforceInterface("android.os.IInstalld");
+                        data.readString();   // uuid: the internal volume only
+                        String pkg = data.readString();
+                        int user = data.readInt(), fl = data.readInt();
+                        if ((fl & 1) != 0) remove(user, pkg, false);   // FLAG_STORAGE_DE
+                        if ((fl & 2) != 0) remove(user, pkg, true);    // FLAG_STORAGE_CE
+                        D.log("stand-in: installd destroyAppData " + pkg + " user " + user + " flags " + fl);
+                        reply.writeNoException();
+                        return true;
+                    }
+                    case "rmPackageDir": {
+                        data.enforceInterface("android.os.IInstalld");
+                        String pkg = data.readString();
+                        java.nio.file.Path d = java.nio.file.Paths.get(data.readString());
+                        java.nio.file.Path app = java.nio.file.Paths.get("/data/app");
+                        if (!d.isAbsolute() || !d.normalize().equals(d) || !d.startsWith(app) || d.getNameCount() < 3) {
+                            reply.writeException(new IllegalArgumentException("not a package directory: " + d));
+                            return true;
+                        }
+                        deleteTree(d);
+                        D.log("stand-in: installd rmPackageDir " + pkg + " " + d);
+                        reply.writeNoException();
+                        return true;
+                    }
+                    default: return super.onTransact(code, data, reply, flags);
                 }
-                if (SEEN.add("installd/" + m)) D.log("stand-in: installd " + m + " (" + args.length + " packages)");
-                reply.writeNoException();
-                if (m.equals("createAppData")) reply.writeTypedObject(res[0], 0); else reply.writeTypedArray(res, 0);
-            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
-            return true;
+            } catch (ReflectiveOperationException | java.io.IOException e) { throw new IllegalStateException(e); }
         }
+
+        private void createAppData(String m, android.os.Parcel data, android.os.Parcel reply) throws ReflectiveOperationException, java.io.IOException {
+            data.enforceInterface("android.os.IInstalld");
+            Class<?> a = Class.forName("android.os.CreateAppDataArgs"), r = Class.forName("android.os.CreateAppDataResult");
+            android.os.Parcelable.Creator<?> c = (android.os.Parcelable.Creator<?>) a.getField("CREATOR").get(null);
+            Object[] args = m.equals("createAppData") ? new Object[] {data.readTypedObject(c)} : data.createTypedArray(c);
+            android.os.Parcelable[] res = new android.os.Parcelable[args.length];
+            for (int i = 0; i < args.length; i++) {
+                String pkg = (String) a.getField("packageName").get(args[i]);
+                int user = a.getField("userId").getInt(args[i]), fl = a.getField("flags").getInt(args[i]);
+                if ((fl & 1) != 0) make(user, pkg, false);   // FLAG_STORAGE_DE
+                if ((fl & 2) != 0) make(user, pkg, true);    // FLAG_STORAGE_CE
+                res[i] = (android.os.Parcelable) r.getConstructor().newInstance();
+            }
+            if (SEEN.add("installd/" + m)) D.log("stand-in: installd " + m + " (" + args.length + " packages)");
+            reply.writeNoException();
+            if (m.equals("createAppData")) reply.writeTypedObject(res[0], 0); else reply.writeTypedArray(res, 0);
+        }
+
+        /** the path the services use for an app's CE or DE data */
+        private static java.nio.file.Path dir(int user, String pkg, boolean ce) {
+            return java.nio.file.Paths.get("/data/" + (ce ? "user/" : "user_de/") + user + "/" + pkg);
+        }
+
+        /** the app's data directory: for user 0 the one its sandbox sees (AHL_APPS/PKG/ce or de) with a link to it at dir */
+        private static void make(int user, String pkg, boolean ce) throws java.io.IOException {
+            java.nio.file.Path d = dir(user, pkg, ce);
+            if (user != 0) { java.nio.file.Files.createDirectories(d); return; }
+            java.nio.file.Path real = shared(pkg, ce);
+            java.nio.file.Files.createDirectories(real);
+            if (java.nio.file.Files.isSymbolicLink(d)) return;
+            if (java.nio.file.Files.isDirectory(d)) deleteTree(d);   // an empty double of an earlier stand-in: the app never saw it
+            java.nio.file.Files.createDirectories(d.getParent());
+            java.nio.file.Files.createSymbolicLink(d, real);
+        }
+
+        /** the directory of an app's data of user 0 that its sandbox sees (layout.sh: AHL_APPS) */
+        private static java.nio.file.Path shared(String pkg, boolean ce) {
+            return java.nio.file.Paths.get(System.getenv("AHL_APPS"), pkg, ce ? "ce" : "de");
+        }
+
+        /** an app's data directory and, for user 0, the link to it */
+        private static void remove(int user, String pkg, boolean ce) throws java.io.IOException {
+            java.nio.file.Path d = dir(user, pkg, ce);
+            if (java.nio.file.Files.isSymbolicLink(d)) java.nio.file.Files.delete(d); else deleteTree(d);
+            if (user == 0) deleteTree(shared(pkg, ce));
+        }
+    }
+
+    /** a directory with what is in it, without following links */
+    static void deleteTree(java.nio.file.Path d) throws java.io.IOException {
+        if (!java.nio.file.Files.exists(d, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        java.nio.file.Files.walkFileTree(d, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            @Override public java.nio.file.FileVisitResult visitFile(java.nio.file.Path f, java.nio.file.attribute.BasicFileAttributes x) throws java.io.IOException {
+                java.nio.file.Files.delete(f);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path f, java.io.IOException e) throws java.io.IOException {
+                if (e != null) throw e;
+                java.nio.file.Files.delete(f);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
     }
 }

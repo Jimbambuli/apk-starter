@@ -33,14 +33,18 @@ STATES = {
                  metered=4, n=3, dns6=False),
 }
 cur = ['ethernet']
-# host: in the machine's own network namespace (sys.sh, modules.sh) the networks are on interfaces that are not there (ifindex 0:
-# the host's resolver, nothing bound), never on one of the machine's with the test's addresses and DNS servers
+# host: in the machine's own network namespace (sys.sh, modules.sh, sysnet.sh) the networks are on interfaces that are not
+# there (ifindex 0: nothing bound), never on one of the machine's with the test's addresses; their DNS server is the
+# machine's resolver (the first IPv4 nameserver of /etc/resolv.conf), which AOSP's DnsResolver then asks (sysnet.sh)
 if sys.argv[2:] == ['host']:
     have = {n for _, n in socket.if_nameindex()}
+    ns = [l.split()[1] for l in open('/etc/resolv.conf') if l.split()[:1] == ['nameserver'] and '.' in l.split()[1]]
     for s in STATES.values():
         s['iface'] = 'fake-' + s['iface']
         if s['iface'] in have:
             sys.exit('nmfake: ' + s['iface'] + ' is an interface of the machine')
+        if ns:
+            s['dns'], s['dns6'] = ns[0], False
 ACTIVE = {'ethernet': ['ethernet'], 'wifi-metered': ['wifi-metered'], 'both': ['ethernet', 'wifi-metered'], 'wifi': ['wifi']}
 radio = [True]   # WirelessEnabled: off, no Wi-Fi connection is active; on again, NetworkManager connects the saved one (autoconnect)
 
