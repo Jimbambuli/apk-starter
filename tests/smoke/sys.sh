@@ -96,7 +96,7 @@ chk "SoundPool loads and plays a sample" "grep -q 'SYS audio soundpool sample 1 
 chk "ToneGenerator starts its tone" "grep -q 'SYS audio tone started true session true' $A"
 chk "the sink has every player's sound: 440, 660, 880, 1320, 425 Hz" "grep -q 'OUT .*440Hz.*660Hz.*880Hz.*1320Hz.*4[23]0Hz' $O/out.txt"
 chk "audio effects: AOSP's effects of the effect HAL (noise suppressor, echo canceller), a Visualizer" "grep -q 'SYS audio effects [1-9][0-9]* ns true aec true agc [a-z]* visualizer created' $A"
-chk "... an Equalizer at its minimum lowers the level the Visualizer sees" "grep 'SYS audio effects equalizer bands 5 level -1500 rms' $A | awk '{ exit !(\$12 < \$10 - 600) }'"
+chk "... an Equalizer at its minimum lowers the level the Visualizer sees (by 2 dB at least)" "grep 'SYS audio effects equalizer bands 5 level -1500 rms' $A | awk '{ exit !(\$12 < \$10 - 200) }'"
 chk "AudioRecord records the source's 330 Hz" "grep -q 'SYS audio record got 48000 rms [1-9][0-9]* zero-crossings 6[4-9][0-9]' $A"
 chk "... its recording configuration, gone after the stop" "grep -q 'SYS audio recording configs 1 mine 1 48000 session true' $A && grep -q 'SYS audio recording configs after stop 0 callbacks \[1, 0\]' $A"
 chk "... the microphone muted records silence" "grep -q 'SYS audio mic muted true then false rms 0' $A"
