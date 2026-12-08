@@ -409,10 +409,21 @@ void State::activate(Task* t) {
     activateDeadline = nowNs() + 1000000000;
 }
 
-// the broker's lines (ahl.DesktopTasks): "app ID APPID TITLE", the app of a task's window
+// the broker's lines (ahl.DesktopTasks): "app ID APPID TITLE", the app of a task's window; "removed ID", a task the desktop
+// closed is gone (its window goes without waiting for a frame without its layers)
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
+    if (sscanf(line.c_str(), "removed %d", &id) == 1) {
+        std::unique_lock l(mu);
+        auto it = tasks.find(id);
+        if (it == tasks.end()) return;
+        destroyToplevel(it->second.get());
+        tell("gone %d", id);
+        if (topTask == id) topTask = 0;
+        tasks.erase(it);
+        return;
+    }
     if (sscanf(line.c_str(), "app %d %255s %n", &id, appId, &n) == 2) {
         std::unique_lock l(mu);
         auto it = tasks.find(id);

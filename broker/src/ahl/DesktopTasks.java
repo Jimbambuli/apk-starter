@@ -27,7 +27,7 @@ import java.nio.charset.StandardCharsets;
  * to the active one. For a new task's window it names the app: the desktop's app id (the package, in a Flatpak with the
  * launcher's prefix, as the desktop entries name it: DesktopEntries) and the title (the app's label).
  * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "task ID", "close ID", "focus ID", "refused ID ACTIVE",
- * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE".
+ * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE", "removed ID".
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -66,7 +66,10 @@ final class DesktopTasks {
                         String app = app(atm, ctx, id);
                         if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
                     } else if (w[0].equals("close")) {
-                        D.log("desktop tasks: task " + id + " removed: " + atm.removeTask(id));
+                        boolean removed = atm.removeTask(id);
+                        D.log("desktop tasks: task " + id + " removed: " + removed);
+                        // its window goes now: after the last task's layers SurfaceFlinger may compose no further frame
+                        if (removed) out.write(("removed " + id + "\n").getBytes(StandardCharsets.UTF_8));
                     } else if (w[0].equals("resize") && w.length > 3) {
                         resize(atm, id, Integer.parseInt(w[2]), Integer.parseInt(w[3]));
                     } else if (w[0].equals("focus")) {
