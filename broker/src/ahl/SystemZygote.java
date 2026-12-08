@@ -12,8 +12,8 @@ import java.util.List;
  * the pid as this process sees it. A start of a process without its own APK
  * (the system's persistent processes) is refused (pid -1, AMS: "Failure starting process"); of the system's apps only the
  * WebView provider starts (its own process: the provider's services every WebView asks).</li>
- * <li>the WebView zygote (WebViewZygote: ZygoteProcess.startChildZygote, a child zygote with its own socket in the abstract
- * namespace, uids of the isolated range): AOSP forks the WebView's renderers from it (isolated services of the provider
+ * <li>the WebView zygote (WebViewZygote: ZygoteProcess.startChildZygote, a child zygote with its own socket, abstract in
+ * AOSP and a filesystem socket here (startChild), uids of the isolated range): AOSP forks the WebView's renderers from it (isolated services of the provider
  * that run for the calling app: BIND_EXTERNAL_SERVICE, --package-name). A renderer belongs into the calling app's sandbox
  * (AHL draft 7.2 §3, §6), and one child zygote serves every app; so the child zygote is served here, without a process of
  * its own (its pid is that of a placeholder the system may end: WebViewZygote kills it when the provider changes, which
@@ -183,13 +183,20 @@ final class SystemZygote {
         volatile android.content.pm.ApplicationInfo app;
     }
 
-    /** --start-child-zygote: the child zygote's socket (--zygote-socket=, abstract namespace) served here; the pid of its
-     *  placeholder process, or -1 */
+    /** --start-child-zygote: the child zygote's socket (--zygote-socket=CLASS/UUID, which ZygoteProcess reaches in the
+     *  abstract namespace) served here on a filesystem socket, /dev/socket/zygote_child/UUID: the abstract namespace is the
+     *  host's network namespace here, open to every process in it (apps with INTERNET too). The broker's connect() to the
+     *  abstract name goes to it (libahl_d_prio, jni/zygote_child_device.c: a named deviation). The pid of its placeholder
+     *  process, or -1 */
     private static int startChild(List<String> args) {
         try {
             Child child = new Child();
             for (String a : args) if (a.startsWith("--zygote-socket=")) child.name = a.substring(16);
-            android.net.LocalServerSocket srv = new android.net.LocalServerSocket(child.name);
+            java.io.File path = new java.io.File("/dev/socket/zygote_child", child.name.substring(child.name.lastIndexOf('/') + 1));
+            path.getParentFile().mkdirs(); path.delete();
+            android.net.LocalSocket l = new android.net.LocalSocket();
+            l.bind(new android.net.LocalSocketAddress(path.getPath(), android.net.LocalSocketAddress.Namespace.FILESYSTEM));
+            android.net.LocalServerSocket srv = new android.net.LocalServerSocket(l.getFileDescriptor());
             Process holder = new ProcessBuilder("/system/bin/sleep", "2147483647").redirectErrorStream(true)
                     .redirectOutput(new java.io.File("/dev/null")).start();
             daemon("zygote-child", () -> {
@@ -202,6 +209,7 @@ final class SystemZygote {
                 for (;;) try { holder.waitFor(); break; } catch (InterruptedException e) { }
                 D.log("system zygote: child zygote " + child.name + " ended");
                 try { srv.close(); } catch (java.io.IOException e) { }
+                path.delete();
             });
             int pid = pid(holder);
             D.log("system zygote: child zygote " + child.name + " served here, placeholder pid " + pid);
