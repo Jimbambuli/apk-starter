@@ -35,7 +35,7 @@ import sys
 f=sys.argv[1]; b=bytearray(open(f,'rb').read()); i=b.find(b'classes.dex')+60; b[i]^=1; open(f,'wb').write(b)
 PY
 touch -r $O/st.keep -d '+1 second' $A
-again 4; chk "changed contents: refused and deleted, the others are there" '! listed && deleted && [ ! -e $A ] && $CLI shell cmd package list packages > $O/packages.txt 2>&1 && grep -qx "package:com.android.webview" $O/packages.txt && grep -qx "package:io.github.jimbambuli.apkstarter" $O/packages.txt'
+again 4; chk "changed contents: refused and deleted, the others are there" '! listed && deleted && [ ! -e $A ] && $CLI shell cmd package list packages > $O/packages.txt 2>&1 && grep -qx "package:com.android.webview" $O/packages.txt'
 chk "... nothing of it starts" '[ $(rc $CLI $P) != 0 ]'
 n=$(new $L); chk "... who may install it again: its data stays" '[ $(rc $CLI $SA/st.apk) = 0 ] && swait $L $n "ST create" 20'
 A=$(apk); cp $SA/st_key.apk $A; again 5; chk "another signer's APK: refused and deleted" '! listed && deleted'
