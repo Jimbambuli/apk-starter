@@ -5,6 +5,6 @@ order=120
 files="media.sh mediabroken.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-media    # codecs (FFmpeg/VA-API), extractor, muxer, MediaPlayer/MediaCodec on a SurfaceView, sound
-  if guard $O env bash $TREE/broker/media.sh $TREE $O > $O.txt 2>&1; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
+  open_part media || if guard $O env bash $TREE/broker/media.sh $TREE $O > $O.txt 2>&1; then echo "media    ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "media    FAILED ($O/summary.txt)"; tail -20 $O/summary.txt; failed media; fi
 }

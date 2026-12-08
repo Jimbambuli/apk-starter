@@ -5,5 +5,5 @@ order=360
 files="appdrive.py gui.sh notifyd.py pim.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-pim      # contacts, call log, calendar (AOSP ContactsProvider/CalendarProvider), PICK in the Contacts app
-  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pim.sh $TREE $O > $O.txt 2>&1; then echo "pim      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pim      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pim; fi
+  open_part pim || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/pim.sh $TREE $O > $O.txt 2>&1; then echo "pim      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "pim      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed pim; fi
 }

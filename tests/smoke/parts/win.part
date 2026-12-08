@@ -6,6 +6,6 @@ limit=600   # s, guard's bound (default 300)
 files="a11y.sh appdrive.py atspibus.sh atspidrive.py dndportal.sh docguard.sh gui.sh notifyd.py portalfake.py win.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-win      # windows on the desktop: shadows, translucent activities, density, resizing
-  if guard $O env bash $TREE/broker/win.sh $TREE $O > $O.txt 2>&1; then echo "win      ok $(( $(date +%s)-T0 )) s ($O)"
+  open_part win || if guard $O env bash $TREE/broker/win.sh $TREE $O > $O.txt 2>&1; then echo "win      ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "win      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed win; fi
 }

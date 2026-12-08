@@ -1,5 +1,0 @@
-<resources><string name="desktop">Desktop application</string><string name="mail">E-mail (desktop)</string><string name="app">An app</string><string name="enable">%1$s wants to turn on Bluetooth</string>
-<string name="discoverable">%1$s wants to turn on Bluetooth and make this computer visible to other devices for %2$d seconds</string>
-<string name="allow">Allow</string><string name="deny">Deny</string>
-<string name="touch">Touch the fingerprint sensor</string>
-<string name="other_files">Other files</string></resources>

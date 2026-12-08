@@ -63,7 +63,7 @@ int32_t ahl_raise(pid_t pid, pid_t tid, int32_t prio, char *msg, size_t n) {
 }
 
 __attribute__((constructor)) static void init(void) {
-    /* the broker's (AHL_DEVICE_ART), not for the glibc helpers it starts; a native service keeps it for the bionic
-     * programs it starts (artd: art_exec, which lowers dex2oat's priority) */
-    if (getenv("AHL_DEVICE_ART") != NULL) unsetenv("LD_PRELOAD");
+    /* the broker's own (AHL_PRELOAD_ONCE, device-world.sh), not for the glibc helpers it starts; a native service keeps it
+     * for the bionic programs it starts (artd: art_exec, which lowers dex2oat's priority) */
+    if (getenv("AHL_PRELOAD_ONCE") != NULL) { unsetenv("LD_PRELOAD"); unsetenv("AHL_PRELOAD_ONCE"); }
 }

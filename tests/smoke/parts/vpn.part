@@ -5,5 +5,5 @@ order=110
 files="tunhold.py vpn.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-vpn      # a VPN of the host (netlink): beside its underlying network, the default network
-  if guard $O env bash $TREE/broker/vpn.sh $TREE $O > $O.txt 2>&1; then echo "vpn      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "vpn      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed vpn; fi
+  open_part vpn || if guard $O env bash $TREE/broker/vpn.sh $TREE $O > $O.txt 2>&1; then echo "vpn      ok $(( $(date +%s)-T0 )) s ($O)"; else echo "vpn      FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed vpn; fi
 }

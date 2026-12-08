@@ -1,7 +1,7 @@
 // libahl_dbusbridge (desktop bridge, AHL draft 7.1 §3, §5): the desktop's D-Bus for the device-ART broker, which cannot load
 // GIO (glibc). ahl_desktop_bridge (aosp/vendor/ahl/desktop, a host program) loads this library and passes each operation of
 // ahl.Dbus that the broker sends over RPC binder to ahl_bridge_op; signals, name changes and calls to exported objects go back
-// through the emit function. The operations and the value conversion are those of dbus_jni.c (the host-ART broker's), with
+// through the emit function. The operations and the value conversion of ahl.Dbus, with
 // the Java objects replaced by a byte stream (ahl.DesktopBridge writes and reads the same, little endian):
 //   to the bus, by D-Bus type: b u8; y n q i u x t i64; h i32 (index into the operation's descriptors); d f64; s o g string;
 //     v string (its type) + value; ay i32 n + bytes; a{..} and other arrays i32 n + entries/elements; (..) the members.

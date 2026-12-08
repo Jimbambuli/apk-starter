@@ -1,4 +1,4 @@
-/* Child zygotes' sockets in the device world (libahl_d_prio, preloaded in the device-ART broker; ahl.SystemZygote).
+/* Child zygotes' sockets in the device world (libahl_d_prio, preloaded in the broker; ahl.SystemZygote).
  * ZygoteProcess.startChildZygote (WebViewZygote) names a child zygote's socket "CLASS/UUID" and connects to it in the
  * abstract namespace. On a device that namespace is the device's alone and SELinux (connectto) decides who reaches it; here
  * the broker shares the host's network namespace (natively and in a Flatpak), so an abstract socket would be open to every

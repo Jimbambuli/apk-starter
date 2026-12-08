@@ -56,8 +56,7 @@ final class Dbus {
     }
     private static void load() throws Error {
         if (loaded) return;
-        if (DesktopBridge.ON) DesktopBridge.start();   // no GIO in the device ART: the desktop bridge's
-        else System.loadLibrary("ahl_dbus");
+        DesktopBridge.start();   // the bus connections are the desktop bridge's (no GIO in a bionic process)
         loaded = true;
     }
     static Dbus system() throws Error { return open(true); }
@@ -160,69 +159,49 @@ final class Dbus {
         });
     }
 
-    // ---- GIO in this process (libahl_dbus), or the desktop bridge for the device-ART broker (ahl.DesktopBridge)
+    // ---- the operations: the desktop bridge's (ahl.DesktopBridge)
     static long nConnect(boolean system) throws Error {
-        return B ? DesktopBridge.op(DesktopBridge.CONNECT, new DesktopBridge.Out().u8(system ? 1 : 0)).i64() : jConnect(system);
+        return DesktopBridge.op(DesktopBridge.CONNECT, new DesktopBridge.Out().u8(system ? 1 : 0)).i64();
     }
     static long nConnectAddress(String address) throws Error {
-        return B ? DesktopBridge.op(DesktopBridge.CONNECT, new DesktopBridge.Out().u8(2).str(address)).i64() : jConnectAddress(address);
+        return DesktopBridge.op(DesktopBridge.CONNECT, new DesktopBridge.Out().u8(2).str(address)).i64();
     }
     static int nExportSubtree(long c, int id, String path, String xml) throws Error {
-        return B ? DesktopBridge.op(DesktopBridge.EXPORT_SUBTREE, new DesktopBridge.Out().i64(c).i32(id).str(path).str(xml)).i32() : jExportSubtree(c, id, path, xml);
+        return DesktopBridge.op(DesktopBridge.EXPORT_SUBTREE, new DesktopBridge.Out().i64(c).i32(id).str(path).str(xml)).i32();
     }
     static void nUnexportSubtree(long c, int reg) {
-        if (B) DesktopBridge.quiet(DesktopBridge.UNEXPORT_SUBTREE, new DesktopBridge.Out().i64(c).i32(reg)); else jUnexportSubtree(c, reg);
+        DesktopBridge.quiet(DesktopBridge.UNEXPORT_SUBTREE, new DesktopBridge.Out().i64(c).i32(reg));
     }
     static String nUniqueName(long c) {
-        if (!B) return jUniqueName(c);
         DesktopBridge.In r = DesktopBridge.quiet(DesktopBridge.UNIQUE_NAME, new DesktopBridge.Out().i64(c));
         return r == null ? null : r.str();
     }
-    static void nClose(long c) { if (B) DesktopBridge.quiet(DesktopBridge.CLOSE, new DesktopBridge.Out().i64(c)); else jClose(c); }
+    static void nClose(long c) { DesktopBridge.quiet(DesktopBridge.CLOSE, new DesktopBridge.Out().i64(c)); }
     static Object nCall(long c, String dest, String path, String itf, String method, String sig, Object[] args, int timeout) throws Error {
-        if (!B) return jCall(c, dest, path, itf, method, sig, args, timeout);
         return DesktopBridge.op(DesktopBridge.CALL, new DesktopBridge.Out().i64(c).str(dest).str(path).str(itf).str(method).str(sig)
                 .params(sig, args).i32(timeout)).value();
     }
     static int nSubscribe(long c, int id, String sender, String path, String itf, String member) {
-        if (!B) return jSubscribe(c, id, sender, path, itf, member);
         DesktopBridge.In r = DesktopBridge.quiet(DesktopBridge.SUBSCRIBE, new DesktopBridge.Out().i64(c).i32(id).str(sender).str(path).str(itf).str(member));
         return r == null ? 0 : r.i32();
     }
     static void nUnsubscribe(long c, int sub) {
-        if (B) DesktopBridge.quiet(DesktopBridge.UNSUBSCRIBE, new DesktopBridge.Out().i64(c).i32(sub)); else jUnsubscribe(c, sub);
+        DesktopBridge.quiet(DesktopBridge.UNSUBSCRIBE, new DesktopBridge.Out().i64(c).i32(sub));
     }
     static void nWatch(long c, int id, String name, boolean start) {
-        if (B) DesktopBridge.quiet(DesktopBridge.WATCH, new DesktopBridge.Out().i64(c).i32(id).str(name).u8(start ? 1 : 0)); else jWatch(c, id, name, start);
+        DesktopBridge.quiet(DesktopBridge.WATCH, new DesktopBridge.Out().i64(c).i32(id).str(name).u8(start ? 1 : 0));
     }
     static int nExport(long c, int id, String path, String xml) throws Error {
-        return B ? DesktopBridge.op(DesktopBridge.EXPORT, new DesktopBridge.Out().i64(c).i32(id).str(path).str(xml)).i32() : jExport(c, id, path, xml);
+        return DesktopBridge.op(DesktopBridge.EXPORT, new DesktopBridge.Out().i64(c).i32(id).str(path).str(xml)).i32();
     }
-    static void nUnexport(long c, int reg) { if (B) DesktopBridge.quiet(DesktopBridge.UNEXPORT, new DesktopBridge.Out().i64(c).i32(reg)); else jUnexport(c, reg); }
+    static void nUnexport(long c, int reg) { DesktopBridge.quiet(DesktopBridge.UNEXPORT, new DesktopBridge.Out().i64(c).i32(reg)); }
     static void nReply(long inv, String sig, Object[] args) {
-        if (B) DesktopBridge.quiet(DesktopBridge.REPLY, new DesktopBridge.Out().i64(inv).str(sig).params(sig, args)); else jReply(inv, sig, args);
+        DesktopBridge.quiet(DesktopBridge.REPLY, new DesktopBridge.Out().i64(inv).str(sig).params(sig, args));
     }
     static void nError(long inv, String name, String msg) {
-        if (B) DesktopBridge.quiet(DesktopBridge.ERROR, new DesktopBridge.Out().i64(inv).str(name).str(msg)); else jError(inv, name, msg);
+        DesktopBridge.quiet(DesktopBridge.ERROR, new DesktopBridge.Out().i64(inv).str(name).str(msg));
     }
     static void nEmit(long c, String path, String itf, String member, String sig, Object[] args) {
-        if (B) DesktopBridge.quiet(DesktopBridge.EMIT, new DesktopBridge.Out().i64(c).str(path).str(itf).str(member).str(sig).params(sig, args));
-        else jEmit(c, path, itf, member, sig, args);
+        DesktopBridge.quiet(DesktopBridge.EMIT, new DesktopBridge.Out().i64(c).str(path).str(itf).str(member).str(sig).params(sig, args));
     }
-    private static final boolean B = DesktopBridge.ON;
-    private static native long jConnect(boolean system) throws Error;
-    private static native long jConnectAddress(String address) throws Error;
-    private static native int jExportSubtree(long c, int id, String path, String xml) throws Error;
-    private static native void jUnexportSubtree(long c, int reg);
-    private static native String jUniqueName(long c);
-    private static native void jClose(long c);
-    private static native Object jCall(long c, String dest, String path, String itf, String method, String sig, Object[] args, int timeout) throws Error;
-    private static native int jSubscribe(long c, int id, String sender, String path, String itf, String member);
-    private static native void jUnsubscribe(long c, int sub);
-    private static native void jWatch(long c, int id, String name, boolean start);
-    private static native int jExport(long c, int id, String path, String xml) throws Error;
-    private static native void jUnexport(long c, int reg);
-    private static native void jReply(long inv, String sig, Object[] args);
-    private static native void jError(long inv, String name, String msg);
-    private static native void jEmit(long c, String path, String itf, String member, String sig, Object[] args);
 }

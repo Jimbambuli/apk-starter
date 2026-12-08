@@ -54,7 +54,7 @@ index 169db28..4be17cb 100644
      if (fn == nullptr) return nullptr;
      return fn();
 +#else
-+    // host: AndroidRuntimeGetJavaVM is not exported from the host libandroid_runtime
++    // glibc build: no AndroidRuntimeGetJavaVM; the VM the process has created, if any
 +    static auto fn = reinterpret_cast<decltype(&JNI_GetCreatedJavaVMs)>(
 +            dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs"));
 +    JavaVM* vm = nullptr;
@@ -956,7 +956,7 @@ index f2af544..3e0c10e 100644
 +     * while a command of this session is processed. Without one, those calls abort in RPC
 +     * context. Server sessions on Unix domain sockets start with the peer's SO_PEERCRED; the
 +     * owner may replace it (e.g. map a user namespace uid) in its per-session root factory.
-+     * The getter is not const: the host libandroid_runtime exports only _ZN7android10RpcSession*.
++     * The getter is not const.
 +     */
 +    LIBBINDER_EXPORTED void setCallerIdentity(pid_t pid, uid_t uid);
 +    LIBBINDER_EXPORTED bool getCallerIdentity(pid_t* pid, uid_t* uid);

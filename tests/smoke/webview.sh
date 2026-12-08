@@ -9,7 +9,7 @@
 #  - the page's renderer is an isolated process of the app (AOSP: of the WebView zygote; here forked by the app's zygote,
 #    AOSP's, with its own broker socket and under Landlock, AHL draft 7.2 §3, §6), the provider's own process runs;
 #  - every process ends with the broker.
-# usage: webview.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
+# usage: webview.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
 rm -f $O/done   # of an earlier run in this OUTDIR: the sandbox would end at once
 H=$(mktemp -d /tmp/ahl-webview.XXXXXX)   # short: its sockets' paths have at most 108 bytes
@@ -27,7 +27,7 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
   for i in $(seq 1800); do [ -e '$O'/done ] && break; kill -0 $w || break; sleep 0.1; done
   kill $w; wait $w' > $O/broker.log 2>&1 & BW=$!
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 sh() { timeout 120 bash $B/box.sh am cmd cmd "$@"; }   # the shell's cmd SERVICE ARGS
 sh package list packages -f com.android.webview > $O/provider.txt 2>&1
 sh package dump com.android.webview 2>&1 | grep -a -m3 'codePath=\|legacyNativeLibraryDir=\|primaryCpuAbi=' >> $O/provider.txt 2>&1

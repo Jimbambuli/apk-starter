@@ -5,7 +5,7 @@ order=40
 files="appdrive.py gui.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-app      # broker-started app with its window (window layer in the app, GPU path)
-  if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
+  open_part app || if guard $O env AHL_HWUI_RENDERER=skiagl bash $TREE/broker/gui.sh $TREE $O $TREE/broker/hello.apk io.github.jimbambuli.ahl.hello 10123 "android.permission.POST_NOTIFICATIONS=granted" \
       "click:Type here" "type:abc=>text .abc." "click:Press me=>HELLO click 1" shot:after \
       "click:Notify=>HELLO notified" "notify-click:Hello note=>HELLO Hidden onCreate" shot:notified > $O.txt 2>&1 \
       && grep -q 'HELLO native x86_64 via snprintf add 42 dir /data/app-lib/io.github.jimbambuli.ahl.hello/x86_64' $O/app.log   # its JNI library (bionic x86_64, nbshim)

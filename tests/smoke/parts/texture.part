@@ -5,6 +5,6 @@ order=150
 files="texture.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-texture  # TextureView/SurfaceTexture with every producer and consumer, encoder input, leaks
-  if guard $O env bash $TREE/broker/texture.sh $TREE $O > $O.txt 2>&1; then echo "texture  ok $(( $(date +%s)-T0 )) s ($O)"
+  open_part texture || if guard $O env bash $TREE/broker/texture.sh $TREE $O > $O.txt 2>&1; then echo "texture  ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "texture  FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed texture; fi
 }

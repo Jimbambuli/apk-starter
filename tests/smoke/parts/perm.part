@@ -8,7 +8,7 @@ files="appdrive.py gui.sh notifyd.py"
 # device policy, shortcut and app op calls answered as AOSP (permtest's Api)
 part() {
   T0=$(date +%s); O=$LOGD/smoke-perm; P="AHL_SYSAPPS=1 AHL_HWUI_RENDERER=skiagl"
-  if guard $O env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
+  open_part perm || if guard $O env $P bash $TREE/broker/gui.sh $TREE $O $TREE/broker/permtest.apk io.github.jimbambuli.ahl.permtest 10210 "" \
       "click:Ask permissions=>PT request" wait:4 app:com.android.permissioncontroller "click:While using the app" wait:2 \
       "click:Don’t allow" wait:2 "click:Allow" app:io.github.jimbambuli.ahl.permtest "waitlog:PT result 7 CAMERA=GRANTED RECORD_AUDIO=DENIED POST_NOTIFICATIONS=GRANTED" \
       "click:Show toast=>WIN add .*type=2005" "resize:700,500=>relaunch io.github.jimbambuli.ahl.permtest.Main" > $O.txt 2>&1 \

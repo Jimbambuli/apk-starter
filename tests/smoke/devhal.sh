@@ -16,7 +16,7 @@
 #    the far side handles a oneway call (the audio HAL's calls come through the broker's connections, which carry audioserver's
 #    oneway callbacks to AudioService too), and a process takes further calls while a thread of it is in a callback that calls back.
 # The sound itself through the audio HAL into PipeWire needs a client of IModule (audioserver: AHL draft 7.1 §4, Einschaltliste).
-# usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt); env AHL_DEXOPT: the host ART's image (bau)
+# usage: devhal.sh TREE OUTDIR    exit 0 if all checks hold (OUTDIR/summary.txt)
 T=$(readlink -f $1); O=$(mkdir -p $2 && readlink -f $2); ok=0; : > $O/summary.txt; B=$T/broker
 # the data directory: short, its sockets' paths (run/sock/UID.sock) have at most 108 bytes
 H=$(mktemp -d /tmp/ahl-devhal.XXXXXX)
@@ -33,11 +33,11 @@ SB=(bwrap --unshare-pid --unshare-ipc --die-with-parent --cap-drop ALL --tmpfs /
 for e in $T/*; do SB+=(--ro-bind $(readlink -f $e) /app/ahl/${e##*/}); [ -L $e ] && SB+=(--ro-bind $(readlink -f $e) $(readlink -f $e)); done
 setsid nice -n 19 "${SB[@]}" bash /app/ahl/broker/device-world.sh > $O/broker.log 2>&1 & BW=$!
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
-# a command's lock as box.sh am holds it: the broker without apps stays meanwhile (ahl.Life)
+# a command's lock as box.sh am holds it: the broker without apps stays meanwhile (ahl.DeviceLife)
 exec 9> $H/run/cmd.lock; flock -s 9
 sleep 1; grep 'hals: started' $O/broker.log > $O/started-before.txt
-# the shell's lookups (host ART, box.sh am: dumpsys NAME), each until the instance is there (servicemanager's waitForService)
-export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
+# the shell's lookups (box.sh am cmd dumpsys NAME), each until the instance is there (servicemanager's waitForService)
+export AHL_B=$B; . $B/layout.sh; ahl_layout $H
 NAMES="android.hardware.light.ILights/default android.hardware.power.IPower/default android.hardware.health.IHealth/default
   android.hardware.graphics.allocator.IAllocator/default android.hardware.audio.core.IModule/default android.hardware.audio.core.IModule/r_submix
   android.hardware.audio.core.IConfig/default android.media.audio.IHalAdapterVendorExtension/default"

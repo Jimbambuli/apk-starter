@@ -5,5 +5,5 @@ order=80
 files="appdrive.py gui.sh native.sh notifyd.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-native   # a native app (NativeActivity) x86_64 and arm64, vsync at rest
-  if guard $O env bash $TREE/broker/native.sh $TREE $O > $O.txt 2>&1; then echo "native   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "native   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed native; fi
+  open_part native || if guard $O env bash $TREE/broker/native.sh $TREE $O > $O.txt 2>&1; then echo "native   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "native   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt | head -20; failed native; fi
 }

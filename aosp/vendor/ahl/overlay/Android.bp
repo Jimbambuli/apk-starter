@@ -1,8 +1,0 @@
-// Device configuration of the unchanged DocumentsUI, as a device maker sets it: a runtime resource overlay of its
-// overlayable "DocumentsUICustomization" (policy system). The default root of the file picker is the shared storage
-// (ExternalStorageProvider "primary"): there is no DownloadProvider here, whose Downloads root is AOSP's default.
-runtime_resource_overlay {
-    name: "AhlDocumentsUIOverlay",
-    certificate: "platform",
-    sdk_version: "current",
-}

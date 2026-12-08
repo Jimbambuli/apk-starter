@@ -1,5 +1,5 @@
 #!/bin/bash
-# device-world.sh: the broker in the device ART (AHL draft 7.1 §4, §18 variant A), as apk-starter starts it, in a sandbox
+# device-world.sh: the Android world and its broker (AHL draft 7.2 §4, §18 variant A), as apk-starter starts it, in a sandbox
 # whose root and /dev are a writable tmpfs (the Flatpak's; natively the test sandbox of tests/smoke/device.sh); AHL has init's
 # role there. The device world (components/device.sh) is read only at $AHL_TREE/device
 # (/app/ahl/device); its fixed paths become symlinks in this sandbox's root and /dev: /system, /vendor, /apex, /product,
@@ -15,7 +15,7 @@ T=${AHL_TREE:?}; DV=$(readlink -f $T/device); B=$(readlink -f $T/broker)
 # 2 x RpcSession::kConnections descriptors per process)
 ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)
 . $B/layout.sh; ahl_layout ${AHL_HOME:?}
-V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/dexopt $V/linkerconfig $V/product; chmod 700 $V
+V=$AHL_RUN/device; rm -rf $V; mkdir -p $V/props $V/socket/desktop $V/home $V/linkerconfig $V/product; chmod 700 $V
 log() { echo "device-world: $*" >&2; }
 # Each of them is a directory (a mount point) on a device: the broker's AHL_PATHS (below, jni/ahlpath.c) names them all
 PATHS=
@@ -31,7 +31,7 @@ if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permis
   cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
 # init.rc's directories of /data the services expect (post-fs-data: FontManagerService's updatable fonts)
 mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/tombstones $AHL_SYS/dalvik-cache $AHL_SYS/fonts/files $AHL_SYS/fonts/config $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
-[ -e $AHL_SYS/app ] || ln -s $AHL_REG $AHL_SYS/app; [ -f $AHL_REG/packages.conf ] || : > $AHL_REG/packages.conf
+[ -e $AHL_SYS/app ] || ln -s $AHL_REG $AHL_SYS/app
 world_link $AHL_SYS /data
 # the linker configuration of the world, plus the real path of /data (the world's own real paths are in it already)
 cp -r $DV/linkerconfig/. $V/linkerconfig/; chmod -R u+w $V/linkerconfig
@@ -45,8 +45,9 @@ d=; c=; for f in $V/linkerconfig/*/ld.config.txt; do [ -f "$f" ] || continue
   d+=$(grep '^dir\.' $f)$'\n'; c+=$(grep -v '^dir\.' $f)$'\n'; done
 [ -n "$d" ] && { printf '%s' "$d"; cat $V/linkerconfig/ld.config.txt; printf '%s' "$c"; } > $V/linkerconfig/ld.config.all && mv $V/linkerconfig/ld.config.all $V/linkerconfig/ld.config.txt
 # init's property loading (build.prop files in init's order, later values win; AHL's own fixed values are the product's:
-# aosp/vendor/ahl/product/ahl_x86_64.mk) and what init and servicemanager set at run time
-{ cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop 2>/dev/null || true
+# aosp/vendor/ahl/product/ahl_x86_64.mk; what the tree is built from, ro.ahl.build.*: bau's data/build.prop) and what init
+# and servicemanager set at run time
+{ cat $DV/system/build.prop $DV/vendor/build.prop $DV/system/product/etc/build.prop $DV/system/system_ext/etc/build.prop $T/data/build.prop 2>/dev/null || true
   printf '%s\n' ro.property_service.version=2 servicemanager.ready=true; } > $V/props0.txt
 { cat $V/props0.txt; for k in cpu.abilist cpu.abilist32 cpu.abilist64 brand device manufacturer model name; do
   for part in product odm vendor system_ext system; do v=$(sed -n "s/^ro.$part.product.$k=//p" $V/props0.txt | tail -1); [ -n "$v" ] && { echo "ro.product.$k=$v"; break; }; done; done; } > $V/props1.txt
@@ -81,24 +82,20 @@ printf '%s\n' "${ENV[@]}" "${CP[@]}" > $V/environ
 # every process finds its own service manager socket at the same path: fd 5 (AHL draft 7.1 §5, §18); libbinder 0007 goes on
 # without kernel binder where it exists. The broker is the service manager itself: its fd 5 only marks the path.
 : > $V/marker; ln -s /proc/self/fd/5 /dev/socket/rpc_servicemanager
-# the broker keeps the environment it was started with, as today's broker does (box.sh broker): the desktop session
-# (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session bus, the language) and AHL_*; on top the device's init environment; no glibc
-# loader variables (the bionic linker reads LD_PRELOAD and LD_LIBRARY_PATH too). Preloaded: thread priorities without rights
-# (libahl_d_prio, AHL draft 7.1 §5; it takes LD_PRELOAD out of the broker's environment again), and the world's symlinks above
-# with /data/app (the registry) as the mount points they are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them
-# stays under them; StorageManager.getUuidForPath compares canonical paths with /data: PackageInstallerService's sessions; the
-# PackageManager scans the APEXes' apps from canonical partition paths, and ConnectivityService takes its resources app only from
-# /apex/com.android.tethering/). PATH: the broker starts glibc
-# helpers (box.sh roles: app sandboxes, HALs, dexopt), which use the host's or runtime's /usr/bin. The apps' native code
-# (bionic, x86_64 or arm64; the WebView provider's too) through the native bridge of today's app process, as apk-starter
-# names it for the host-ART broker (AHL_BIO, AHL_DGT: box.sh NB)
-NBE=(); for c in bionic:AHL_BIO digitalis:AHL_DGT; do if [ -d $T/${c%:*} ]; then NBE+=(${c#*:}=$(readlink -f $T/${c%:*})); fi; done
+# the broker keeps the environment it was started with: the desktop session (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, the session
+# bus, the language) and AHL_*; on top the device's init environment; no glibc loader variables (the bionic linker reads
+# LD_PRELOAD and LD_LIBRARY_PATH too). Preloaded for the broker alone (AHL_PRELOAD_ONCE): thread priorities without rights
+# (libahl_d_prio, AHL draft 7.2 §5), and the world's symlinks above with /data/app (the registry) as the mount points they
+# are on a device (AHL_PATHS, jni/ahlpath.c: realpath of a path in them stays under them; StorageManager.getUuidForPath
+# compares canonical paths with /data: PackageInstallerService's sessions; the PackageManager scans the APEXes' apps from
+# canonical partition paths, and ConnectivityService takes its resources app only from /apex/com.android.tethering/).
+# PATH: the broker starts glibc helpers (box.sh: app sandboxes, native services), which use the host's or runtime's /usr/bin.
 # the GPU of system_server's own windows (hwui's RenderThread, as in group graphics on a device): a render server of its own
 # (render-server.sh), at /dev/socket/venus
 . $B/render-server.sh; render_server $V/venus || exit 1; ln -s $V/venus/vtest /dev/socket/venus
-env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=$PATHS:/data/app=$(readlink -f $AHL_REG) HOME=$V/home "${ENV[@]}" "${CP[@]}" PATH=/usr/bin:/system/bin AHL_A=$(readlink -f $T/art) AHL_S=$(readlink -f $T/system) AHL_B=$B AHL_J=$(readlink -f $T/java) AHL_N=$(readlink -f $T/own) "${NBE[@]}" \
-  AHL_DEVICE_ART=1 AHL_DEXOPT=$V/dexopt AHL_DEXKEY=device AHL_ISA=x86_64 \
-  /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
+env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PRELOAD_ONCE=1 AHL_PATHS=$PATHS:/data/app=$(readlink -f $AHL_REG) HOME=$V/home "${ENV[@]}" "${CP[@]}" \
+  PATH=/usr/bin:/system/bin AHL_B=$B AHL_N=$(readlink -f $T/own) \
+  /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
 log "the broker ended, ending the sandbox"
 # A portal sub-sandbox with its pid namespace inside this one (flatpak-spawn --expose-pids: an app's, box.sh appzygote)

@@ -10,7 +10,7 @@ a=(--user --die-with-parent --command=${FP_COMMAND:-ahl-box})
 # flatpak run passes the environment on: not the host tree's paths (inside: /app/ahl) nor what is translated below
 unset AHL_A AHL_S AHL_B AHL_J AHL_N AHL_BIO AHL_DGT AHL_TREE AHL_BOX AHL_CLI AHL_STARTER_APK
 SB=${AHL_SYSTEM_BUS:-$DBUS_SESSION_BUS_ADDRESS} PS=$AHL_PULSE; unset AHL_SYSTEM_BUS AHL_PULSE
-D="$AHL_RUN $AHL_REG"   # in one mount, as in the app's own data dir (box-flatpak.sh makes hard links between them)
+D="$AHL_RUN $AHL_REG"   # in one mount, as in the app's own data dir (the broker makes hard links between them)
 [ -n "$AHL_REG" ] && [ "$(dirname "$AHL_RUN")" = "$(dirname "$AHL_REG")" ] && D=$(dirname "$AHL_REG")
 for p in $D "$AHL_OUT" "$AHL_DESKTOP_DATA" "$AHL_HOME" "$AHL_DEXOPT" $FP_FILESYSTEMS; do [ -d "$p" ] && a+=("--filesystem=$p"); done
 export DBUS_SYSTEM_BUS_ADDRESS=$SB

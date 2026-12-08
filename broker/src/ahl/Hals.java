@@ -10,9 +10,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The Android world's native HAL processes: unchanged AOSP HALs of the x86_64 device build (bionic), run as init and
- * servicemanager run them on a device. The device build's files are in /system/device/{system,vendor} (components/aosp.sh);
- * on the device-ART path the root is the device world itself (/system, /vendor: broker/device-world.sh, components/device.sh),
- * whose HALs include glibc programs of its host/ part (the audio HAL on PipeWire: box.sh hal).
+ * servicemanager run them on a device. The device build's files are the device world itself (/system, /vendor, /apex:
+ * broker/device-world.sh, components/device.sh), whose HALs include glibc programs of its host/ part (the audio HAL on
+ * PipeWire: box.sh hal).
  * <ul>
  * <li>declared: the instances of the VINTF manifest fragments in vendor/etc/vintf/manifest (servicemanager's isDeclared),
  *     AIDL ones and native ones (passthrough libraries: openDeclaredPassthroughHal, the gralloc mapper);
@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * build's build.prop files and servicemanager.ready (this broker is their service manager).
  */
 final class Hals {
-    static final String DEVICE = System.getenv("AHL_DEVICE_ART") != null ? "" : "/system/device";
     /** uids of the rc files' users (system/core/libcutils/include/private/android_filesystem_config.h) */
     private static final Map<String, Integer> AID = Map.of("system", 1000, "media", 1013, "keystore", 1017, "mediaex", 1040, "audioserver", 1041,
             "mediacodec", 1046, "artd", 1082, "nobody", 9999);
@@ -57,12 +56,11 @@ final class Hals {
     private static Set<String> declared;
     private static Set<String> frameworkDeclared;
     private static List<Rc> services;
-    private static boolean propertiesMade = System.getenv("AHL_DEVICE_ART") != null;   // device-ART path: init's role made it (device-world.sh)
     private static final Map<String, List<IServiceCallback>> CALLBACKS = new ConcurrentHashMap<>();
 
     /** servicemanager's isDeclared: an AIDL instance of a manifest fragment */
     static synchronized boolean declared(String name) {
-        if (declared == null) declared = readManifests(new File(DEVICE + "/vendor/etc/vintf/manifest"));
+        if (declared == null) declared = readManifests(new File("/vendor/etc/vintf/manifest"));
         return declared.contains(name);
     }
 
@@ -70,7 +68,7 @@ final class Hals {
      *  in system/etc/vintf/manifest declare the services of system processes and APEXes (mediaserver's declares the software
      *  Codec2 store that media.swcodec of the APEX com.android.media.swcodec serves); they are no HALs this broker starts */
     static synchronized boolean declaredAnywhere(String name) {
-        if (frameworkDeclared == null) frameworkDeclared = readManifests(new File(DEVICE + "/system/etc/vintf/manifest"));
+        if (frameworkDeclared == null) frameworkDeclared = readManifests(new File("/system/etc/vintf/manifest"));
         return declared(name) || frameworkDeclared.contains(name);
     }
 
@@ -102,7 +100,7 @@ final class Hals {
     /** servicemanager's tryStartService: the HAL processes start (they add their instances themselves) */
     static synchronized void start(String name) {
         if (!declared(name)) return;
-        if (services == null) services = readRcFiles(new File(DEVICE + "/vendor/etc/init"), null);
+        if (services == null) services = readRcFiles(new File("/vendor/etc/init"), null);
         for (Rc s : services) if (s.process == null || !s.process.isAlive()) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
             catch (InterruptedException | java.util.concurrent.ExecutionException e) {
@@ -115,8 +113,8 @@ final class Hals {
      *  com.android.media.swcodec), e.g. surfaceflinger: its process, before the system services that wait for it (AHL draft
      *  7.2 §3: native services unchanged as bionic processes) */
     static synchronized void startNative(String name) throws java.io.IOException {
-        List<File> dirs = new ArrayList<>(List.of(new File(DEVICE + "/system/etc/init")));
-        File[] apexes = new File(DEVICE + "/apex").listFiles(File::isDirectory);
+        List<File> dirs = new ArrayList<>(List.of(new File("/system/etc/init")));
+        File[] apexes = new File("/apex").listFiles(File::isDirectory);
         if (apexes != null) for (File a : apexes) dirs.add(new File(a, "etc"));
         for (File d : dirs) for (Rc s : readRcFiles(d, name)) {
             try { LAUNCHER.submit(() -> { launch(s); return null; }).get(); }
@@ -124,14 +122,13 @@ final class Hals {
             NATIVE_UIDS.add(s.uid);
             return;
         }
-        throw new java.io.IOException("no init service " + name + " in " + DEVICE + "/system/etc/init or an APEX's etc");
+        throw new java.io.IOException("no init service " + name + " in " + "/system/etc/init or an APEX's etc");
     }
 
     private static Map<String, Rc> lazy;
     /** servicemanager's tryStartService for a name no one added: init's ctl.interface_start of the service whose rc file
      *  declares it (interface aidl NAME) in the world's /system/etc/init or an APEX's etc (ART's artd); started once while it lives */
     static synchronized void startLazy(String name) {
-        if (System.getenv("AHL_DEVICE_ART") == null) return;
         if (lazy == null) {
             lazy = new HashMap<>();
             List<File> dirs = new ArrayList<>(List.of(new File("/system/etc/init")));
@@ -233,14 +230,13 @@ final class Hals {
     }
 
     private static void launch(Rc s) throws java.io.IOException {
-        if (!propertiesMade) { makeProperties(); propertiesMade = true; }
         // in the device world in its /dev/socket, as init's sockets: a path under the data directory can pass the 108 bytes of
         // sockaddr_un (libbinder aborts)
-        String sock = (System.getenv("AHL_DEVICE_ART") != null ? "/dev/socket" : Broker.sockDir) + "/hal-" + s.name + ".sock";
+        String sock = "/dev/socket/hal-" + s.name + ".sock";
         Broker.serveAt(sock, s.uid, 0);   // a sandbox of one process: no calls forwarded within it
         List<String> cmd = new ArrayList<>(List.of("/bin/bash", System.getenv("AHL_B") + "/box.sh", "hal", sock, String.valueOf(s.uid)));
         cmd.addAll(s.argv);
-        ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log(s.name)));
+        ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(D.logFile(s.name)));
         if (s.allData) pb.environment().put("AHL_HAL_ALL_DATA", "1");   // box.sh hal: the world's /data
         if (s.chown) pb.environment().put("AHL_HAL_CHOWN", "1");         // box.sh hal: libahl_d_owner
         if (s.gpu) pb.environment().put("AHL_HAL_GPU", "1");            // box.sh hal: Vulkan over its own render server
@@ -252,19 +248,6 @@ final class Hals {
         Thread reaper = new Thread(() -> { try { p.waitFor(); reaped(s, p); } catch (InterruptedException e) { } }, "hals-reap-" + s.name);
         reaper.setDaemon(true); reaper.start();
         D.log("hals: started " + s.name + " (" + String.join(" ", s.argv) + ") as uid " + s.uid);
-    }
-
-    /** the property area (box.sh properties): the device build's properties, then the service manager's; no hwservicemanager (no HIDL, no /dev/hwbinder) */
-    private static void makeProperties() throws java.io.IOException {
-        Process p = new ProcessBuilder("/bin/bash", System.getenv("AHL_B") + "/box.sh", "properties")
-                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(Zygote.log("properties"))).start();
-        try (java.io.OutputStream o = p.getOutputStream()) {
-            for (String f : new String[] {DEVICE + "/system/build.prop", DEVICE + "/vendor/build.prop"})
-                if (new File(f).exists()) o.write(Files.readAllBytes(new File(f).toPath()));
-            o.write("\nservicemanager.ready=true\nhwservicemanager.disabled=true\n".getBytes());
-        }
-        try { if (p.waitFor() != 0) throw new java.io.IOException("property area not made (properties.log)"); }
-        catch (InterruptedException e) { throw new java.io.IOException(e); }
     }
 
     /** AIDL instances (PACKAGE.INTERFACE/INSTANCE) of VINTF manifest fragments: fqname, or interface name + instance */

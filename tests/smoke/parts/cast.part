@@ -5,6 +5,6 @@ order=140
 files="appdrive.py cast.sh docguard.sh gui.sh notifyd.py portalimpl.py portalimpl.sh"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-cast     # MediaProjection: consent through a real xdg-desktop-portal, the ScreenCast stream in a virtual display
-  if guard $O env bash $TREE/broker/cast.sh $TREE $O > $O.txt 2>&1; then echo "cast     ok $(( $(date +%s)-T0 )) s ($O)"
+  open_part cast || if guard $O env bash $TREE/broker/cast.sh $TREE $O > $O.txt 2>&1; then echo "cast     ok $(( $(date +%s)-T0 )) s ($O)"
   else echo "cast     FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed cast; fi
 }

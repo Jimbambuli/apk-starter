@@ -1,5 +1,5 @@
-// JNI_OnLoad of libahl_d_rt: AndroidRuntime start like libahl_a3_rt's loader (callback ahl.D.setSystemProperties()),
-// plus ahl.Rpc natives:
+// JNI_OnLoad of libahl_d_rt, loaded by the broker as a process of the device build (app_process64, which has started
+// AndroidRuntime): the ahl.Rpc natives
 //   IBinder connect(String socketPath, int peerUid, boolean threadPool)
 //       RpcSession::setupUnixDomainClient -> root object as BinderProxy, and as the process's C++ service manager; calls from the peer (broker) arrive
 //       with Binder.getCallingUid() == peerUid; the session's connections: RpcSession::kConnections in both directions
@@ -17,13 +17,12 @@
 //   void endSessions(String socketPath, int pid)   ends the sessions of the socket whose peer is PID (as this process sees
 //       it): a process' session ends with the process, also where another process holds duplicates of its descriptors
 //   void setServiceManager(IBinder sm)   sm (the broker's) as the process's C++ service manager
-// and android.os.ServiceManager.waitForServiceNative, which the host libandroid_runtime does not have
+// and android.os.ServiceManager.waitForServiceNative for a service manager in the process (serviceManagerWaitForService)
 //   int innerPid(int pid)   the pid that process PID (as this process sees it) has in its own pid namespace, PID if unknown
 //   String raise(int pid, int tid, int prio)   thread priority (ahl.Priority): jni/prio.c's ahl_raise, null without it
 // and, once connected (an app process), the thread priority request to the broker for setpriority() of libahluid.so
 // (jni/ahlprio.c): service "ahl.thread_priority" (ahl.Priority), transaction 1 (tid, niceness) -> 0 or an errno.
 #include <android-base/logging.h>
-#include <android_runtime/AndroidRuntime.h>
 #include <android/os/BnServiceManager.h>
 #include <android/os/IServiceManager.h>
 #include <binder/IServiceManager.h>
@@ -48,7 +47,7 @@
 #include <vector>
 
 namespace android {
-// android_util_Binder.h (frameworks/base/core/jni); exported from the host libandroid_runtime by the patch series (aosp/patches)
+// android_util_Binder.h (frameworks/base/core/jni), exported by libandroid_runtime
 extern jobject javaObjectForIBinder(JNIEnv* env, const sp<IBinder>& val);
 extern sp<IBinder> ibinderForJavaObject(JNIEnv* env, jobject obj);
 // libs/binder/IServiceManager.cpp: the C++ service manager API on an AIDL one
@@ -58,22 +57,6 @@ extern sp<IServiceManager> getServiceManagerShimFromAidlServiceManagerForTests(c
 using namespace android;
 
 namespace {
-jclass gAhl;
-
-class AhlRuntime : public AndroidRuntime {
-public:
-    AhlRuntime() : AndroidRuntime(nullptr, 0) {}
-    void onVmCreated(JNIEnv* env) override {
-        AndroidRuntime::onVmCreated(env);
-        android::base::InitLogging(nullptr, android::base::StderrLogger);
-    }
-    void onStarted() override {
-        JNIEnv* env = AndroidRuntime::getJNIEnv();
-        env->CallStaticVoidMethod(gAhl, env->GetStaticMethodID(gAhl, "setSystemProperties", "()V"));
-        AndroidRuntime::onStarted();
-    }
-};
-
 // Thread priority above what this process may set itself: asked of the broker for this thread (jni/ahlprio.c). Runs
 // where setpriority() is called (in ART with its thread list locked): native binder only, nothing of the VM.
 int32_t raiseByBroker(pid_t tid, int32_t prio) {
@@ -220,7 +203,6 @@ JNIEnv* attachedEnv() {
     return gVm->AttachCurrentThreadAsDaemon(&env, &args) == JNI_OK ? env : nullptr;
 }
 
-#ifdef AHL_DEVICE   // the device-ART broker (BnServiceManager is not exported by the host libandroid_runtime)
 std::mutex gNotifyMutex;
 std::map<std::string, std::vector<sp<os::IServiceCallback>>> gNotify;
 
@@ -394,17 +376,9 @@ void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
     gServiceManagerInProcess = true;
     setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(sp<InProcessServiceManager>::make(env, sm)));
 }
-#else
-// The host broker: its service manager through its Java Binder (callbacks of native code through Parcels)
-bool gServiceManagerInProcess = false;
-void rpcSetServiceManager(JNIEnv* env, jclass, jobject sm) {
-    setDefaultServiceManager(getServiceManagerShimFromAidlServiceManagerForTests(os::IServiceManager::asInterface(ibinderForJavaObject(env, sm))));
-}
-#endif
 
 // The Java service manager has added a service: the native callbacks registered for its name
 void rpcServiceAdded(JNIEnv* env, jclass, jstring name, jobject service) {
-#ifdef AHL_DEVICE
     const char* c = env->GetStringUTFChars(name, nullptr);
     const std::string n(c);
     env->ReleaseStringUTFChars(name, c);
@@ -417,11 +391,10 @@ void rpcServiceAdded(JNIEnv* env, jclass, jstring name, jobject service) {
     if (cbs.empty()) return;
     const sp<IBinder> b = ibinderForJavaObject(env, service);
     for (const auto& cb : cbs) (void)cb->onRegistration(n, b);
-#endif
 }
 
-// android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it (a
-// source of the device's libandroid_runtime only): the wait on defaultServiceManager()
+// android.os.ServiceManager.waitForServiceNative as frameworks/base/core/jni/android_os_ServiceManager.cpp has it: the
+// wait on defaultServiceManager().
 // In the broker the service manager is a Java object of the same process: the native wait would pass the service as a
 // binder of an RPC session through an in-process (kernel binder) Parcel, which libbinder refuses ("Sending a socket binder
 // over kernel binder is prohibited"). There the wait asks the Java service manager itself, as often as libbinder's wait
@@ -491,13 +464,6 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
     gVm = vm;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-#ifndef AHL_DEVICE   // the device build's app_process has started AndroidRuntime already (libahl_d_rt_device)
-    gAhl = static_cast<jclass>(env->NewGlobalRef(env->FindClass("ahl/D")));
-    Vector<String8> args;
-    AhlRuntime runtime;
-    runtime.onVmCreated(env);
-    runtime.start("AhlRuntime", args, false);
-#endif
     if (env->RegisterNatives(env->FindClass("ahl/Rpc"), gRpc, sizeof gRpc / sizeof gRpc[0]) != 0) return JNI_ERR;
     if (env->RegisterNatives(env->FindClass("android/os/ServiceManager"), gServiceManager, 1) != 0) return JNI_ERR;
     return JNI_VERSION_1_6;

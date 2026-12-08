@@ -5,5 +5,5 @@ order=200
 files="docguard.sh events.sh evfake.py portalfake.py"
 part() {
   T0=$(date +%s); O=$LOGD/smoke-events   # system broadcasts from the desktop's state with fakes (evfake.py) on a private bus
-  if guard $O env bash $TREE/broker/events.sh $TREE $O > $O.txt 2>&1; then echo "events   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "events   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed events; fi
+  open_part events || if guard $O env bash $TREE/broker/events.sh $TREE $O > $O.txt 2>&1; then echo "events   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "events   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; failed events; fi
 }

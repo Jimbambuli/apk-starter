@@ -1,5 +1,5 @@
-/* Mount points for processes that cannot bind (LD_PRELOAD in libahluid.so and libahlprio.so, libahl_d_prio.so on the
- * device-ART path). Android's shared storage is /storage/emulated/0 with its folders; here it is a directory of the runtime
+/* Mount points for processes that cannot bind (LD_PRELOAD in libahlprio.so, and in libahl_d_prio.so for the
+ * broker). Android's shared storage is /storage/emulated/0 with its folders; here it is a directory of the runtime
  * and, in it, the desktop's folders (Download, Pictures, ...), which the sandboxes (bwrap natively, the portal in a Flatpak)
  * can only show at their own paths. /storage/emulated/0 and those folders are therefore symlinks (box.sh), as are the device
  * world's partitions and /data in the broker's sandbox (device-world.sh: /system, /vendor, /product, /apex, ...). AOSP code
