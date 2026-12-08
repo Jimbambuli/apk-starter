@@ -9,6 +9,7 @@
 # has init start them (ahl.Hals.startLazy).
 native surfaceflinger   DisplayManagerService's constructor waits for it (SurfaceFlingerAIDL); composer3 (ranchu, a display without
 #                       Wayland: ro.vendor.hwcomposer.mode=noop) and the allocator (minigbm) start as HALs when it asks for them
+#                       its RenderEngine: ANGLE on Venus with a render server of its own (draft 7.2 §11, broker/box.sh hal)
 native keystore2       LockSettingsService's synthetic password at "ready" (KeyStore2: AndroidKeyStore); its KeyMint HAL (the
 #                       non-secure reference KeyMint, class early_hal) starts when it asks for it
 native mediametrics    audioserver asks for media.metrics at its start and waits 5 s for it (AudioFlinger's and AudioService's metrics)
@@ -17,8 +18,6 @@ native audioserver     AudioService (step audio) talks to AudioFlinger and Audio
 native mediaextractor  an app's MediaExtractor reads a file in it (media.extractor; MediaExtractorFactory: remote by default)
 native media           mediaserver: media.player (MediaCodecList.getInstance waits for it: the codec list), media.resource_manager
 native media.swcodec   AOSP's software codecs as the Codec2 store IComponentStore/software (APEX com.android.media.swcodec)
-# Transitional (named): GPU: SwiftShader instead of Venus until Venus is a part of the build (draft 7.2 §11, G2a); SurfaceFlinger's
-#                       RenderEngine runs ANGLE on the CPU (ro.hardware.vulkan=pastel, broker/device-world.sh)
 step ctx                run() :968-1031 (system context, SystemServiceManager, Perfetto :846, start count :851, fonts :990)
 step zygote             ZygoteProcess' socket /dev/socket/zygote: the app's process through AHL's app zygote (ahl.SystemZygote)
 step lmkd               ProcessList's lmkd socket: AHL's counterpart, kills nothing (draft 7.1 §4 lmkd)

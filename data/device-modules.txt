@@ -37,8 +37,8 @@ surfaceflinger audioserver mediametrics keystore2 plat_keystore2_key_contexts ve
 # the key layouts, character maps and input device configurations of a device (frameworks/base/data/keyboards/keyboards.mk):
 # the input reader's keyboards, Virtual.kcm of the virtual keyboard (KeyCharacterMap.load(VIRTUAL_KEYBOARD))
 keylayout_data keychars_data idc_data
-# GLES over ANGLE, Vulkan from SwiftShader (AHL draft 7.2 §11: the CPU until Venus is a part of the build)
-libEGL_angle libGLESv1_CM_angle libGLESv2_angle vulkan.pastel
+# GLES over ANGLE; Vulkan from Mesa's Venus (AHL draft 7.2 §11), which Soong does not build: components/device.sh mesa_venus
+libEGL_angle libGLESv1_CM_angle libGLESv2_angle
 # AOSP's reference audio effects HAL with its effect libraries and configuration: the vendor APEX com.android.hardware.audio
 # (audioserver's libaudiohal takes the AIDL core HAL only together with an AIDL effects HAL, FactoryHal.cpp); its core HAL is
 # AHL's (data/ahl_audio_hal.rc), its effects HAL started by data/ahl_audio_effect_hal.rc
