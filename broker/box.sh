@@ -132,7 +132,8 @@ fi
 # ActivityManagerService's requests, which ahl.SystemZygote hands on to /dev/socket/zygote of this sandbox. The device's
 # layout as for a native service (/system, /vendor, /apex, the linker configuration, the property area read only, logd),
 # the app's broker socket SOCK as its service manager, its data at /data (code as the PackageManagerService installed it:
-# AHL_APP_CODE), the world's app partition /product (the WebView provider, the starter app: device-world.sh), its own render server at /dev/socket/venus
+# AHL_APP_CODE), the world's app partition /product (the WebView provider, the starter app: device-world.sh) and /system_ext as the
+# link into /system it is in the world (the class loader of an app of the system's partitions asks for it), its own render server at /dev/socket/venus
 # (graphics: Venus, §11), only the app's uid mapped, no capabilities. The broker sockets of the app's isolated processes,
 # one per isolated uid, at /dev/socket/isolated/UID (ahl.SystemZygote: SOCK without .sock, .iso). libahl_d_appzygote: what
 # the sandbox refuses of the zygote's specialization, init's sockets, and an isolated process' confinement.
@@ -159,7 +160,7 @@ if [ "$role" = appzygote ]; then
   if [ -n "$IN" ]; then   # the portal sub-sandbox (below): its paths, then the zygote as natively
     echo >&200   # it began (spawn --retry)
     ulimit -Sn $(h=$(ulimit -Hn); [ "$h" = unlimited ] || [ $h -gt 32768 ] && echo 32768 || echo $h)   # init.rc's, as device-world.sh (the portal's limits, not the broker's)
-    ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DW/product /product; ln -sfn $DV/apex /apex
+    ln -sfn $DV/system /system; ln -sfn $DV/vendor /vendor; ln -sfn $DW/product /product; ln -sfn $DV/apex /apex; ln -sfn $DV/system/system_ext /system_ext
     ln -sfn $DW/linkerconfig /linkerconfig; ln -sfn $DW/props /dev/__properties__; ln -sfn /dev/null /dev/hwbinder
     ln -sfn $S /dev/socket; ln -sfn $d/root /data; cd /
     for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 200 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done   # nothing inherited reaches the zygote
@@ -192,7 +193,7 @@ if [ "$role" = appzygote ]; then
   iso=(); [ -d ${sock%.sock}.iso ] && iso=(--bind ${sock%.sock}.iso /dev/socket/isolated)
   NE=(); for v in "${ENV[@]}"; do NE+=(--setenv "${v%%=*}" "${v#*=}"); done
   exec bwrap --die-with-parent --new-session --unshare-all --cap-drop ALL --unshare-user --uid $uid --gid $uid "${net[@]}" \
-    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DW/product /product --ro-bind $DV/apex /apex --ro-bind $DW/linkerconfig /linkerconfig \
+    --ro-bind $DV/system /system --ro-bind $DV/vendor /vendor --ro-bind $DW/product /product --ro-bind $DV/apex /apex --symlink system/system_ext /system_ext --ro-bind $DW/linkerconfig /linkerconfig \
     --proc /proc --dev /dev --dev-bind /dev/null /dev/hwbinder --dev-bind-try /dev/udmabuf /dev/udmabuf --ro-bind $DW/props /dev/__properties__ \
     --bind $d/root /data --ro-bind-try $d/root/system /data/system "${code[@]}" --bind $d/ce /data/user/0/$pkg --bind $d/de /data/user_de/0/$pkg \
     --bind $sock /dev/socket/rpc_servicemanager --bind-try $DW/socket/logdw /dev/socket/logdw --bind $DW/venus/app-$uid/vtest /dev/socket/venus "${dns[@]}" "${iso[@]}" \
