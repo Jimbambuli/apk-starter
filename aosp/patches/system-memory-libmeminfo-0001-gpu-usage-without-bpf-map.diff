@@ -1,0 +1,19 @@
+diff --git a/sysmeminfo.cpp b/sysmeminfo.cpp
+--- a/sysmeminfo.cpp
++++ b/sysmeminfo.cpp
+@@ -438,6 +438,15 @@
+     // BPF Key [32-bits GPU ID | 32-bits PID]
+     uint64_t kBpfKeyGpuUsage = ((uint64_t)gpu_id << 32) | pid;
+ 
++    // AHL: without the BPF filesystem (a desktop sandbox) the pinned map does not exist, and BpfMapRO aborts the process
++    // on a map it cannot open (abortOnMismatch) before isValid() below can tell. The answer is then the one this
++    // function gives without the map: none. The ActivityManager asks it in its low memory report (AppProfiler.
++    // reportMemUsage of a debuggable build) after an app process ended.
++    if (access(kBpfGpuMemTotalMap, F_OK) != 0) {
++        LOG(ERROR) << "Can't open file: " << kBpfGpuMemTotalMap;
++        return false;
++    }
++
+     // Use the read-only wrapper BpfMapRO to properly retrieve the read-only map.
+     auto map = bpf::BpfMapRO<uint64_t, uint64_t>(kBpfGpuMemTotalMap);
+     if (!map.isValid()) {

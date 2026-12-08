@@ -197,7 +197,7 @@ final class AppConfig extends ContentProvider {
     }
     // ---- the device-ART path (AHL draft 7.2 §4): the provider is the system package AhlAppConfig's
     // (aosp/vendor/ahl/appconfig), which hands each call here with its caller's identity; the packages are the unchanged
-    // PackageManager's. What needs the desktop or the broker's own package manager (menu, file, session) is not here yet.
+    // PackageManager's. What needs the desktop's files (file: OtherFiles) is not here yet.
 
     /** ahl.app_config: method, argument and extras in; the result Bundle or the exception out. */
     static final class Service extends Binder {
@@ -223,8 +223,8 @@ final class AppConfig extends ContentProvider {
                 android.content.pm.ApplicationInfo s = info(pm, STARTER);
                 if (s == null || s.uid != uid || !s.isPrivilegedApp()) throw new SecurityException("uid " + uid + ": only for the starter");
             }
-            if (method.equals("session") || method.equals("menu") || method.equals("file"))
-                throw new UnsupportedOperationException(method + ": not on the device-ART path yet");
+            if (method.equals("session")) return asked(pm, x == null ? -1 : x.getInt("id"));
+            if (method.equals("file")) throw new UnsupportedOperationException(method + ": not on the device-ART path yet");
             android.content.pm.ApplicationInfo a = info(pm, pkg);
             if (a == null) throw new IllegalArgumentException("not installed: " + pkg);
             switch (method) {
@@ -252,9 +252,32 @@ final class AppConfig extends ContentProvider {
                         catch (ReflectiveOperationException e) { throw new IllegalStateException("forceStopPackage: " + e, e); }
                     }
                     return null;
+                case "menu": {
+                    boolean on = x != null && x.getBoolean("on");
+                    put(pkg, "menu", on ? null : "off");
+                    if (!on) DesktopEntries.removed(pkg);
+                    else PackageEvents.run(() -> DesktopEntries.installed(pkg, SystemServices.ctx));   // its thread has a Looper
+                    Bundle r = new Bundle();
+                    Boolean e = DesktopEntries.has(pkg);
+                    if (e != null) r.putBoolean("menu_entry", e);
+                    return r;
+                }
                 default: return null;
             }
         } finally { Binder.restoreCallingIdentity(id); }
+    }
+    /** session: package, label, version and installer of PackageInstaller session id while it is open (its APK: the
+     *  session's resolved base, PackageInstallerSession.generateInfo), null for none */
+    private static Bundle asked(android.content.pm.PackageManager pm, int id) {
+        android.content.pm.PackageInstaller.SessionInfo s = pm.getPackageInstaller().getSessionInfo(id);
+        if (s == null || s.resolvedBaseCodePath == null) return null;
+        android.content.pm.PackageInfo i = pm.getPackageArchiveInfo(s.resolvedBaseCodePath, 0);
+        if (i == null) return null;
+        i.applicationInfo.sourceDir = i.applicationInfo.publicSourceDir = s.resolvedBaseCodePath;
+        Bundle b = new Bundle();
+        b.putString("package", i.packageName); b.putString("version", i.versionName); b.putString("installer", s.getInstallerPackageName());
+        b.putString("label", i.applicationInfo.loadLabel(pm).toString());
+        return b;
     }
     private static android.content.pm.ApplicationInfo info(android.content.pm.PackageManager pm, String pkg) {
         try { return pkg == null ? null : pm.getApplicationInfo(pkg, 0); }
