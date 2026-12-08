@@ -38,7 +38,8 @@ final class Works {
     interface Check { Object run() throws Throwable; }
     interface Cond { boolean met(); }
     /** waits up to 5 s for c (a configuration change comes asynchronously) */
-    static void waitFor(Cond c) throws InterruptedException { for (int i = 0; i < 100 && !c.met(); i++) Thread.sleep(50); }
+    // a configuration change reaches the app after the service call; under load (L6-1, three CPUs) later than 5 s: up to 30 s
+    static void waitFor(Cond c) throws InterruptedException { for (int i = 0; i < 600 && !c.met(); i++) Thread.sleep(50); }
     static void check(String what, Check c) {
         Object r;
         try { r = c.run(); } catch (Throwable t) { r = t; }

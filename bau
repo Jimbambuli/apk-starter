@@ -1,6 +1,8 @@
 #!/bin/bash
 # bau: build every component with a content key, reuse it from the store if present, assemble a runnable tree, smoke test.
-# usage: bau [--arch x86_64|aarch64] [--no-smoke] [--keep-going] [--cts] [--keys]
+# usage: bau [--arch x86_64|aarch64] [--no-smoke] [--keep-going] [--cts] [--keys] [--parts a,b,c]
+#   --parts a,b,c: only these smoke parts (names as in bau's output, e.g. sys,broker,ndk); dexopt runs always (its image is the
+#     one of the others), device only when named
 #   --keys: only the components' keys (no build, no tree)
 #   AHL_PEER_STORE: the store of another build machine (rsync source host:dir, AHL_PEER_SSH its ssh command): a component
 #   missing here whose key is there is fetched instead of built (the key text has to be the same, it is compared)
@@ -25,8 +27,8 @@ JDK=${AHL_JDK:-$C/src/jdk21}
 STORE=${AHL_STORE:-$C/store}
 BUILD=${AHL_BUILD:-$C/build}                  # persistent build dirs (meson); own value per checkout when several build at once
 LOGD=${AHL_LOG:-$C/log/bau}
-ARCH=x86_64; SMOKE=1; CTS=0; KEEP_GOING=; KEYS=0
-while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --no-smoke) SMOKE=0;; --keep-going) KEEP_GOING=1;; --cts) CTS=1;; --keys) KEYS=1;; *) echo "unknown: $1"; exit 2;; esac; shift; done
+ARCH=x86_64; SMOKE=1; CTS=0; KEEP_GOING=; KEYS=0; PARTS=
+while [ $# -gt 0 ]; do case $1 in --arch) ARCH=$2; shift;; --parts) PARTS=,$2,; shift;; --no-smoke) SMOKE=0;; --keep-going) KEEP_GOING=1;; --cts) CTS=1;; --keys) KEYS=1;; *) echo "unknown: $1"; exit 2;; esac; shift; done
 TREE=${AHL_TREE:-$C/tree-$ARCH}
 export CCACHE_DIR=${CCACHE_DIR:-$C/ccache} CCACHE_BASEDIR=$C
 export PATH=$BASE/bin:$PATH                      # weg
@@ -44,6 +46,7 @@ hashfiles() { (cd $R && find "$@" -type f | LC_ALL=C sort | xargs -r sha256sum);
 # more threads a quarter of them (40 cores: 10 slots); AHL_SLOTS sets it. Locks and store are files of the machine ($BASE, $C): every build machine has its own.
 NSLOTS=${AHL_SLOTS:-$(( $(nproc) >= 32 ? $(nproc) / 4 : 4 ))}
 declare -a HELD=()
+SQ_BASE=$BASE SQ_SLOTS=$NSLOTS; . $R/tools/slotq.sh   # the slots' queue (first come, first served), shared with bin/slot.sh
 # Locks are held by a helper process (flock -o: its own child does not have the lock), never by an fd of bau: the programs bau
 # starts (test compositors, daemons) would inherit such an fd, and one that outlives its test keeps the lock for good (7.12.:
 # a test kwin_wayland of 6.12. held lauf.lock.1 on build host). The helper ends with bau (tail --pid).
@@ -74,17 +77,24 @@ try_slots() {
     lock_hold $BASE/lauf.lock.$n && HELD+=($LOCKPID)
     [ ${#HELD[@]} -ge $1 ] && return 0
   done
-  release_slots; return 1
+  lock_free "${HELD[@]}"; HELD=(); return 1
 }
-# after every 10 minutes of waiting: a message with the busy slots and one slot less (at least 1), so that a slot held for
+# after every 10 minutes at the front of the queue: a message with the busy slots and one slot less (at least 1), so that a slot held for
 # good (a leftover process) does not block the build
 SLOT_WAIT=${AHL_SLOT_WAIT:-600}
 slots_waited() {   # slots_waited SECONDS N: prints the new N
   if [ $(($1 % SLOT_WAIT)) = 0 ]; then echo "bau: waited $1 s for $2 slots, busy: $(busy_slots)" >&2; [ $2 -gt 1 ] && { echo $(($2 - 1)); return; }; fi
   echo $2
 }
-take_slots() { local n=$1 t=0; until try_slots $n; do sleep 20; t=$((t + 20)); n=$(slots_waited $t $n); done; }
-release_slots() { lock_free "${HELD[@]}"; HELD=(); }
+# take_slots N LABEL: a ticket in the slots' queue; at its turn (front) all N at once, tried every 2 s; the seconds waited
+# in the queue and for the slots go to the log
+take_slots() {
+  local n=$1 t=0 t0=$(date +%s); SQ_LABEL="bau-$2 (pid $$)"
+  sq_join bau-$2 $n; sq_turn 2147483647
+  until try_slots $n; do sleep 2; t=$((t + 2)); n=$(slots_waited $t $n); done
+  sq_got; echo "bau: $n slots for $2 after $(( $(date +%s) - t0 )) s ($t s of it at the front)" >&2
+}
+release_slots() { lock_free "${HELD[@]}"; HELD=(); sq_leave; }
 # tree_lock: the AOSP tree's lock (waits); TREELOCK is its helper
 tree_lock() { until lock_hold $X-tree.lock; do sleep 5; done; TREELOCK=$LOCKPID; }
 # Stall guard (7.12.: a bare `wait` also waited for the lock helpers, which end only with bau: the smoke groups were done and bau stood still
@@ -262,6 +272,9 @@ failed() { FAILED_PARTS+=("$1"); echo "$1" >> $LOGD/failed-parts; [ -n "$KEEP_GO
 guard() {
   local o=$1 part lim=300 r; shift; part=${o##*/smoke-}; [ "$part" = "$o" ] && part=${o##*/}
   case $part in win|files) lim=600;; esac
+  # a fresh OUTDIR: bau keeps its log directory, and a part that waits for a line of its app's log must not find the last run's
+  # (8.12.: smoke-broker/log/...hello.log of the run before let the broker part end before the app ran)
+  [ -e $o ] && { weg $o > /dev/null || return 1; }
   mkdir -p $o; WD_RUN=${WD_RUN:-part} WD_KEEP_OUTPUT=1 WD_WATCH="$o $o.txt" WD_MARK=$o bash $R/tools/wd.sh 90 $lim $o/wd.log -- "$@" 3>&-; r=$?
   [ $r = 124 ] && echo "hang: $part: $(tail -1 $o/wd.log)" >&3
   return $r
@@ -278,6 +291,7 @@ PG[input]=0   # after the groups: its uinput devices are visible to every broker
 for p in camera modules pim ndk share bt media af sign pkg id gpu cast broker vpn; do PG[$p]=3; done
 mine() {
   local g=${PG[$1]:?no smoke group for part $1}
+  [ -z "$PARTS" ] || [[ $PARTS == *,$1,* ]] || return 1   # --parts
   [ $SGROUPS = 1 ] && return 0
   [ $g = 0 ] && { [ $AHL_SMOKE_GROUP = 0 ]; return; }
   [ $AHL_SMOKE_GROUP != 0 ] && [ $(( (g - 1) % SGROUPS + 1 )) = $AHL_SMOKE_GROUP ]
@@ -286,9 +300,9 @@ if [ $SMOKE = 1 ] && [ $ARCH = x86_64 ]; then
   exec 3>&1   # guard: hang messages to bau's output
   SGROUPS=${AHL_SMOKE_GROUPS:-3}; [ $SGROUPS -ge 1 ] && [ $SGROUPS -le 3 ] || { echo "AHL_SMOKE_GROUPS: 1 to 3"; exit 2; }
   : > $LOGD/failed-parts
-  take_slots $SGROUPS; SGROUPS=${#HELD[@]}; [ $SGROUPS -le 3 ] || SGROUPS=3   # fewer slots (see slots_waited): fewer groups
+  take_slots $SGROUPS smoke; SGROUPS=${#HELD[@]}; [ $SGROUPS -le 3 ] || SGROUPS=3   # fewer slots (see slots_waited): fewer groups
   T0=$(date +%s); O=$LOGD/smoke-device   # the device-ART path: device world (§18), init's role, the broker in the device ART
-  if guard $O env bash $TREE/broker/device.sh $TREE $O > $O.txt 2>&1; then echo "device   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "device   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; tail -15 $O/broker.log; failed device; fi
+  if [ -n "$PARTS" ] && [[ $PARTS != *,device,* ]]; then :; elif guard $O env bash $TREE/broker/device.sh $TREE $O > $O.txt 2>&1; then echo "device   ok $(( $(date +%s)-T0 )) s ($O)"; else echo "device   FAILED ($O/summary.txt)"; grep FAIL $O/summary.txt; tail -15 $O/broker.log; failed device; fi
   T0=$(date +%s); O=$LOGD/smoke-dexopt   # the device-ART path: apps compiled at install (ART Service, artd, dex2oat), the system server's code
   export AHL_DEXOPT=$LOGD/dexopt   # the host ART's image of the parts below (ahl.Dexopt), made by the first broker that needs it
   export AHL_SYSTEM_BUS=unix:path=$LOGD/nobus   # never the machine's own system bus (its modem, readers, Bluetooth): the tests bring theirs
@@ -541,7 +555,7 @@ if [ $CTS = 1 ] && [ $ARCH = x86_64 ]; then
     u=$(grep -rhoE "https://[^<]*/$a-[0-9.]+\.zip" $X/cts/tests/tests/media/*/DynamicConfig.xml | head -1); n=${u##*/}; n=${n%.zip}
     [ -n "$n" ] && [ ! -d $AHL_CTS_MEDIA/$n ] && curl -sSfL -o $AHL_CTS_MEDIA/$n.zip $u && unzip -qo $AHL_CTS_MEDIA/$n.zip -d $AHL_CTS_MEDIA && weg $AHL_CTS_MEDIA/$n.zip
   done
-  queue_leave; take_slots 1
+  queue_leave; take_slots 1 cts
   export AHL_DEXOPT=$LOGD/dexopt AHL_SYSTEM_BUS=unix:path=$LOGD/nobus
   if AHL_CTS=$LOGD/cts-apk bash $R/tests/cts/cts.sh $TREE $O > $O.sum; then echo "cts      ok $(( $(date +%s)-T0 )) s ($O): $(tail -1 $O.sum)"; else echo "cts      FAILED ($O.sum)"; tail -20 $O.sum; exit 1; fi
   release_slots

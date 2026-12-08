@@ -45,10 +45,12 @@ python3 -I $B/portalfake.py > $D/portal.log 2>&1 & PF=\$!
 broker() { ${AHL_BOX:-bash $B/box.sh} broker 2>> \$BL & BP=\$!; for i in \$(seq 300); do grep -q 'broker: serving /' \$BL && break; sleep 0.1; done; }
 am() { AHL_AM_URL=\$2 ${AHL_BOX:-bash $B/box.sh} am io.github.jimbambuli.ahl.dev\$1 1 2>> $D/am.log; }
 c() { echo "\$*" >&7; }
-has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; return 1; }
+# a wait that times out: the broker's threads (ART's SIGQUIT dump) to the broker's log, for the cause
+dump() { local vm; vm=\$(grep -ao 'broker pid [0-9]*' \$BL | tail -1 | cut -d' ' -f3); [ -n "\$vm" ] && kill -QUIT \$vm 2>/dev/null; sleep 1; }
+has() { for i in \$(seq \$((\$1 * 10))); do grep -qE "\$2" \$3 2>/dev/null && return 0; sleep 0.1; done; echo "timeout: \$2"; dump; return 1; }
 # more SECONDS PATTERN FILE: one more line than at "mark FILE"
 mark() { M=\$(wc -l < \$1); }
-more() { for i in \$(seq \$((\$1 * 10))); do tail -n +\$((M + 1)) \$3 | grep -qE "\$2" && return 0; sleep 0.1; done; echo "timeout: more \$2"; return 1; }
+more() { for i in \$(seq \$((\$1 * 10))); do tail -n +\$((M + 1)) \$3 | grep -qE "\$2" && return 0; sleep 0.1; done; echo "timeout: more \$2"; dump; return 1; }
 st() { c state; sleep 0.5; echo "\$1 \$(grep '^state' \$F | tail -1)"; }
 broker
 IN
@@ -103,8 +105,9 @@ IN
 bioui() {
   mkdir -p $O/bioui; mkfifo $O/bioui.ctl
   python3 -I $G/devfake.py $O/bioui.bus fprint < $O/bioui.ctl > $O/bioui.log 2>&1 & local FP=$!; exec 8> $O/bioui.ctl; sleep 1
-  AHL_SYSTEM_BUS=unix:path=$O/bioui.bus AHL_SYSAPPS=1 AHL_AM_URL=bioprompt,8000,bioprompt AHL_HWUI_RENDERER=skiagl bash $G/gui.sh $T $O/bioui $B/dev.apk io.github.jimbambuli.ahl.dev 10170 "" "waitlog:done bioprompt" wait:3 \
-    app:$DESK "see:Titel" shot:prompt "click:Passwort" app:io.github.jimbambuli.ahl.dev "waitlog:bio negative" wait:6 key:1 wait:1 "waitlog:bio error 10" > $O/bioui.txt 2>&1
+  AHL_SYSTEM_BUS=unix:path=$O/bioui.bus AHL_SYSAPPS=1 AHL_AM_URL=bioprompt,bioafternegative,bioprompt AHL_HWUI_RENDERER=skiagl bash $G/gui.sh $T $O/bioui $B/dev.apk io.github.jimbambuli.ahl.dev 10170 "" "waitlog:done bioprompt" wait:3 \
+    app:$DESK "see:Titel" shot:prompt "click:Passwort" app:io.github.jimbambuli.ahl.dev "waitlog:bio negative" \
+    "waitlog:(?s)bio negative.*bio prompt = shown" app:$DESK "see:Titel" app:io.github.jimbambuli.ahl.dev wait:1 key:1 "waitlog:bio error 10" > $O/bioui.txt 2>&1
   kill $FP; exec 8>&-
   chk $O/bioui/app.log 'bio negative -2' "the dialog's negative button"
   chk $O/bioui/app.log 'bio error 10 ' "Escape: cancelled by the user"
@@ -152,7 +155,8 @@ IN
 TEL="$P.READ_PHONE_STATE=granted $P.READ_PHONE_NUMBERS=granted $P.SEND_SMS=granted $P.RECEIVE_SMS=granted $P.CALL_PHONE=granted $P.ACCESS_FINE_LOCATION=granted $P.ACCESS_COARSE_LOCATION=granted"
 tel() {
   run tel mm "$TEL" "" <<'IN'
-sleep 2; c sms +41790000009 vorher; has 10 'received io.github.jimbambuli.ahl.dev pid' $L
+has 30 'New phone account registered: .*com.android.services.telephony.TelephonyConnectionService' $BL; sleep 0.5   # the phone is up
+c sms +41790000009 vorher; has 30 'received io.github.jimbambuli.ahl.dev pid' $L
 am "" telstate; has 20 'done telstate' $L; am 2 telstate; has 20 'done telstate' $L2
 am "" telwatch; has 8 'subs changed' $L; has 8 'cb signal 3' $L; c rsrp -120; has 5 'cb signal 0' $L; c gpp RegistrationState 5; has 5 'cb service 0 .*roaming true' $L; c gpp OperatorName Anderes; has 5 'cb service 0 Anderes' $L; mark $L; am "" telstate; more 8 'tel netop' $L; sleep 1
 c gpp RegistrationState 0; has 5 'cb service 1' $L; mark $L; am "" telsend; more 8 'answer eins' $L; c modem State 3; has 5 'cb service 3' $L; mark $L; am "" telsend; more 8 'answer eins' $L
@@ -289,7 +293,9 @@ IN
 
 call() {
   run call mm "$TEL $P.READ_CALL_LOG=granted $P.ANSWER_PHONE_CALLS=granted" "" <<'IN'
-sleep 2; ${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
+# the SIM's PhoneAccount, as TelephonyConnectionService registers it once the modem is there: waited for, not timed
+has 30 'New phone account registered: .*com.android.services.telephony.TelephonyConnectionService' $BL; sleep 0.5
+${AHL_BOX:-bash $B/box.sh} am cmd cmd telecom set-default-dialer io.github.jimbambuli.ahl.dev > $D/dialer.txt 2>&1
 am "" tcpstn,telwatch; has 10 'done telwatch' $L
 am "" telcall; has 10 'Call Start' $F; has 10 'incall (added|state) 1 tel:' $L
 c far answer; has 10 'incall state 4 tel:' $L; am "" tcdtmf,tcstate; has 10 'Call SendDtmf' $F; has 10 'tc state' $L
