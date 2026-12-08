@@ -26,8 +26,10 @@ import java.nio.charset.StandardCharsets;
  * the desktop is right (§9): a task Android brought to the front whose activation the desktop refused gives the focus back
  * to the active one. For a new task's window it names the app: the desktop's app id (the package, in a Flatpak with the
  * launcher's prefix, as the desktop entries name it: DesktopEntries) and the title (the app's label).
+ * The home task is no window of the desktop (draft 7.2 §8): its window is taken back ("home ID").
  * Lines on /dev/socket/desktop/tasks (the bridge's connection): in "task ID", "close ID", "focus ID", "refused ID ACTIVE",
- * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE", "removed ID".
+ * "resize ID W H" (others are only reported: "gone", "blur", "shown", "decoration"); out "app ID APPID TITLE", "removed ID",
+ * "home ID".
  */
 final class DesktopTasks {
     private DesktopTasks() {}
@@ -61,7 +63,11 @@ final class DesktopTasks {
                 D.log("desktop tasks: " + line);
                 long token = Binder.clearCallingIdentity();
                 try {
-                    if (w[0].equals("task")) {
+                    if (w[0].equals("task") && home(info(atm, id))) {
+                        // the home task (the starter app's) is Android's, not the desktop's: no window (draft 7.2 §8)
+                        D.log("desktop tasks: task " + id + " is the home task: no window of the desktop");
+                        out.write(("home " + id + "\n").getBytes(StandardCharsets.UTF_8));
+                    } else if (w[0].equals("task")) {
                         place(atm, id);
                         String app = app(atm, ctx, id);
                         if (app != null) out.write(("app " + id + " " + app + "\n").getBytes(StandardCharsets.UTF_8));
@@ -92,6 +98,10 @@ final class DesktopTasks {
     private static ActivityManager.RunningTaskInfo info(com.android.server.wm.ActivityTaskManagerService atm, int id) {
         for (ActivityManager.RunningTaskInfo i : atm.getTasks(Integer.MAX_VALUE)) if (i.taskId == id) return i;
         return null;
+    }
+
+    private static boolean home(ActivityManager.RunningTaskInfo i) {
+        return i != null && i.configuration.windowConfiguration.getActivityType() == WindowConfiguration.ACTIVITY_TYPE_HOME;
     }
 
     private static boolean freeform(ActivityManager.RunningTaskInfo i) {
