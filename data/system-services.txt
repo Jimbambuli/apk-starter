@@ -99,8 +99,10 @@ step mediacommunication :3292-3293 MediaCommunicationService (service-media-s.ja
 step sensitivecontent   :3311-3316 SensitiveContentProtectionManagerService (a window with sensitive content during a screen capture)
 step ready              :3107-3474 lock settings ready, boot phases 480-600, PermissionPolicyService, SafetyCenterService after phase 520
 #                       (:3278-3280; AccessibilityManagerService asks it at phase 600), systemReady of the services
+step settingsupgrade    AHL: the product's upgrade steps of the settings of a world set up before (SettingsProvider's way): ahl.SettingsUpgrade
 step boot               the first idle of the home activity (ActivityTaskSupervisor.checkFinishBootingLocked): stand-in, no home app
-step desktopidle        AHL: Android's display follows the desktop session (logind IdleHint/LockedHint, org.freedesktop.ScreenSaver): ahl.DesktopIdle
+step desktopidle        AHL: Android's display follows the desktop session (logind IdleHint/LockedHint/PrepareForSleep, org.freedesktop.ScreenSaver)
+#                       and keeps it awake while Android keeps its display on (portal Inhibit, org.freedesktop.ScreenSaver.Inhibit): ahl.DesktopIdle
 #
 # Stand-ins (named gaps, draft 7.2 §4): NAME DESCRIPTOR zero:METHODS, then why. The methods of zero: (comma-separated, * for
 # all) are answered without an exception and with zero values, every other one with EX_UNSUPPORTED_OPERATION (draft 7.2 §4:
