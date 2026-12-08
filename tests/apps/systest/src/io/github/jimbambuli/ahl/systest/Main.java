@@ -27,7 +27,7 @@ import android.os.SystemClock;
  * MediaPlayer ogg/mp3, SoundPool, ToneGenerator, audio effects, AudioRecord, AudioManager volume/focus), background work (JobScheduler, AlarmManager) and the
  * AndroidKeyStore (AES-GCM, HMAC, EC and RSA keys of the broker's keystore2).
  * Public SDK only; every result is a "SYS ..." line on stderr. Steps are selected by the intent extra
- * "io.github.jimbambuli.ahl.steps" (default: all) so a single run of the smoke test covers everything.
+ * "io.github.jimbambuli.ahl.steps" (default: all, with "hold") so a single run of the smoke test covers everything.
  */
 public class Main extends Activity {
     static void log(String s) { System.err.println("SYS " + s); }
@@ -43,11 +43,12 @@ public class Main extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         String steps = getIntent().getStringExtra("io.github.jimbambuli.ahl.steps");
-        final String st = steps == null ? "net,nsd,audio,jobs,keystore" : steps;
+        final String st = steps == null ? "net,nsd,audio,jobs,keystore,hold" : steps;
         final Context app = getApplicationContext();
         log("start " + st);
         try { idle(app); } catch (Throwable e) { log("idle FAILED " + e); }
         try { links(app); } catch (Throwable e) { log("links FAILED " + e); }
+        if (st.contains("hold")) Hold.start(app);
         if (st.contains("jobs")) jobs(app);   // first: they run while the other steps work
         new Thread(() -> {
             if (("," + st + ",").contains(",net,")) try { net(app); } catch (Throwable e) { log("net FAILED " + e); }
@@ -111,10 +112,11 @@ public class Main extends Activity {
                 + " dns=" + lp.getDnsServers().size() + " routes=" + lp.getRoutes().size()));
         final java.util.concurrent.CountDownLatch avail = new java.util.concurrent.CountDownLatch(1);
         cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network net) { log("net callback onAvailable " + net); avail.countDown(); }
+            boolean lost;
+            @Override public void onAvailable(Network net) { log("net callback onAvailable " + net); avail.countDown(); if (lost) Hold.release("network back"); }
             @Override public void onCapabilitiesChanged(Network net, NetworkCapabilities nc) { log("net callback onCapabilitiesChanged " + caps(nc)); }
             @Override public void onLinkPropertiesChanged(Network net, LinkProperties l) { log("net callback onLinkPropertiesChanged iface=" + l.getInterfaceName()); }
-            @Override public void onLost(Network net) { log("net callback onLost " + net); }
+            @Override public void onLost(Network net) { log("net callback onLost " + net); lost = true; }
         });
         log("net callback registered, available " + avail.await(5, java.util.concurrent.TimeUnit.SECONDS));
         // every network with internet, as a listen gets them: one per interface of the host
