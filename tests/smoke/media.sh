@@ -51,6 +51,7 @@ AL=$WL/$P.log
 waitfor 'MEDIA surface c2[^ ]* holding the last frame' 240 && sleep 0.5
 spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1; touch $M/shot-done
 waitfor 'MEDIA done' 300
+dumpsys media.audio_flinger > $O/audioflinger.txt 2>&1   # AVSYNC measurement
 kill $REC $HS; wait $REC $HS 2>/dev/null
 cp $AL $O/app.log; mkdir -p $O/files; cp $M/*.mp4 $M/*.bin $O/files/ 2>/dev/null; rm -f $O/files/perf-*
 world_stop
@@ -94,7 +95,7 @@ try:
 except Exception as e:
     print('SHOT failed %s' % e)
 PY
-grep -E 'MEDIA (bytes|async|audio|surface|perf|player|avplayer|encode|broken|list|createDecoder)' $AL | cut -c1-240 > $O/media.txt
+grep -E 'MEDIA (bytes|async|audio|surface|perf|player|avplayer|avsync|encode|broken|list|createDecoder)' $AL | cut -c1-240 > $O/media.txt
 grep -E 'ahl-c2-decoder.*output pool' $L | cut -c1-200 >> $O/media.txt
 AVC=$(sed -n 's/.*MEDIA createDecoderByType video\/avc -> \([^ ]*\) .*/\1/p' $AL)
 VP9=$(grep -oE 'MEDIA bytes c2[^ ]*vp9.decoder' $AL | head -1 | cut -d' ' -f3)
