@@ -123,10 +123,10 @@ index 337b58e..de515ea 100644
  			    BO_USE_SW_READ_OFTEN | BO_USE_SW_WRITE_OFTEN | BO_USE_SW_READ_RARELY | \
 diff --git a/udmabuf.c b/udmabuf.c
 new file mode 100644
-index 0000000..4eeeb76
+index 0000000..16f637e
 --- /dev/null
 +++ b/udmabuf.c
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,346 @@
 +/*
 + * Copyright 2026 The Chromium OS Authors. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
@@ -231,20 +231,54 @@ index 0000000..4eeeb76
 +	planes->total_size = bo->meta.total_size;
 +}
 +
++/* The format's own layout: no GPU imports the buffer. */
++static void udmabuf_layout_by_format(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
++{
++	drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), 1, height, format);
++}
++
 +/*
-+ * The planes of a new buffer. Their arrangement is the format's (drv_bo_from_format, with Android's
-+ * rules for it); the stride comes from the Vulkan driver: the one it chooses for a linear image of
-+ * this format and size, raised to the next alignment until the driver takes the layout as an
-+ * explicit one, the way it will get it on import. Without a driver for the format no GPU imports
-+ * the buffer, and the stride is the format's own.
++ * The arrangement of the planes is the format's (drv_bo_from_format, with Android's rules for it);
++ * the stride comes from the Vulkan driver: the one it chooses for a linear image of this format and
++ * size, raised to the next alignment until the driver takes the layout as an explicit one, the way
++ * it will get it on import.
 + */
-+static void udmabuf_layout(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
++static int udmabuf_layout_by_driver(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
++				    struct udmabuf_vk_layout *planes)
 +{
 +	/* No driver aligns a row beyond a page. */
 +	const uint32_t max_align = 4096;
-+	struct udmabuf_layout *cached = NULL;
-+	struct udmabuf_vk_layout planes, driver;
++	struct udmabuf_vk_layout driver;
++	uint32_t chosen;
 +	int ret;
++
++	ret = udmabuf_vk_layout(format, width, height, NULL, &driver);
++	if (ret)
++		return ret;
++	chosen = driver.strides[0];
++	for (uint32_t align = drv_stride_from_format(format, 1, 0); align <= max_align; align *= 2) {
++		drv_bo_from_format(bo, DIV_ROUND_UP(chosen, align) * align, 1, height, format);
++		udmabuf_layout_from_bo(bo, planes);
++		if (!udmabuf_vk_layout(format, width, height, planes, &driver)) {
++			planes->total_size = MAX(planes->total_size, driver.total_size);
++			return 0;
++		}
++	}
++	return -EINVAL;
++}
++
++/* The planes of a new buffer. */
++static void udmabuf_layout(struct bo *bo, uint32_t width, uint32_t height, uint32_t format)
++{
++	struct udmabuf_layout *cached = NULL;
++	struct udmabuf_vk_layout planes;
++	int ret;
++
++	/* Android's BLOB buffers are bytes, no image. */
++	if (format == DRM_FORMAT_R8 && height == 1) {
++		udmabuf_layout_by_format(bo, width, height, format);
++		return;
++	}
 +
 +	pthread_mutex_lock(&udmabuf_cache.lock);
 +	for (uint32_t i = 0; i < ARRAY_SIZE(udmabuf_cache.layouts) && !cached; i++) {
@@ -258,30 +292,16 @@ index 0000000..4eeeb76
 +	pthread_mutex_unlock(&udmabuf_cache.lock);
 +
 +	if (!cached) {
-+		ret = udmabuf_vk_layout(format, width, height, NULL, &driver);
-+		if (!ret) {
-+			const uint32_t chosen = driver.strides[0];
-+
-+			ret = -EINVAL;
-+			for (uint32_t align = drv_stride_from_format(format, 1, 0);
-+			     ret && align <= max_align; align *= 2) {
-+				drv_bo_from_format(bo, DIV_ROUND_UP(chosen, align) * align, 1, height,
-+						   format);
-+				udmabuf_layout_from_bo(bo, &planes);
-+				ret = udmabuf_vk_layout(format, width, height, &planes, &driver);
-+			}
-+		}
++		ret = udmabuf_layout_by_driver(bo, width, height, format, &planes);
 +		if (ret) {
-+			/* -ENODEV is logged once (udmabuf_vk.c). */
++			/* Without a Vulkan device: logged once (udmabuf_vk.c). */
 +			if (ret != -ENODEV)
 +				drv_logi("%.4s %ux%u: no linear image in %s (%d), layout by format\n",
 +					 (const char *)&format, width, height,
 +					 udmabuf_vk_device_name(), ret);
-+			drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), 1, height,
-+					   format);
++			udmabuf_layout_by_format(bo, width, height, format);
 +			udmabuf_layout_from_bo(bo, &planes);
 +		} else {
-+			planes.total_size = MAX(planes.total_size, driver.total_size);
 +			drv_logi("%.4s %ux%u in %s: strides %u %u %u, offsets %u %u %u, size %llu\n",
 +				 (const char *)&format, width, height, udmabuf_vk_device_name(),
 +				 planes.strides[0], planes.strides[1], planes.strides[2],
