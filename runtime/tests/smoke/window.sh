@@ -26,6 +26,7 @@
 #  - the time from the world's start (its first log line) to the first window shown.
 # The default policies of both compositors give every new window the focus (KWin: Workspace::mayActivateOnMap at level Low;
 # Mutter: window_state_on_map for a window without a user time); the test sets the protecting ones, which decide by the token.
+# env AHL_TEST_REFRESH=HZ (Mutter only, default 60): the rate of Mutter's virtual monitor; KWin's virtual output has its own.
 # env AHL_TEST_COMPOSITOR=kwin (default) | mutter: the test session's compositor. Mutter's seat gets its keyboard from a
 #   remote desktop session with a screen cast of its monitor (mutterseat.py, over a PipeWire of the session): keys, clicks
 #   at points of the monitor, screenshots; Mutter has no scripting: the user's key bindings activate (Alt+Tab), resize
@@ -53,7 +54,7 @@ policy smart
 if [ $C = kwin ]; then
   QT_LOGGING_RULES="kwin_core.debug=true" KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen --socket ahlwin --width 1600 --height 1400 > $O/kwin.log 2>&1 & KP=$!
 else
-  MUTTER_DEBUG=focus,startup,prefs GSETTINGS_BACKEND=keyfile mutter --headless --wayland --no-x11 --wayland-display ahlwin --virtual-monitor 1600x1400 > $O/kwin.log 2>&1 & KP=$!
+  MUTTER_DEBUG=focus,startup,prefs GSETTINGS_BACKEND=keyfile mutter --headless --wayland --no-x11 --wayland-display ahlwin --virtual-monitor 1600x1400@${AHL_TEST_REFRESH:-60} > $O/kwin.log 2>&1 & KP=$!
 fi
 for i in $(seq 50); do [ -S $XDG_RUNTIME_DIR/ahlwin ] && break; sleep 0.2; done
 export WAYLAND_DISPLAY=ahlwin
@@ -180,6 +181,14 @@ nf=$(grep -c "keyboard focus on task $T1\$" $L)
 if [ $C = kwin ]; then drive $P "close:=>HELLO onDestroy task $T1" >> $O/drive.txt 2>&1
 else waitfor "keyboard focus on task $T1\$" 5 $((nf + 1)) || waitfor "keyboard focus on task $T1\$" 1; combo 56 62 > /dev/null 2>&1; fi
 waitfor "hwc3-wayland: -> broker: gone $T1" 10; sleep 1
+# the display's rate is the test monitor's: an app's Choreographer on its window (ndktest's part vsync: a view that draws
+# every frame, 300 frames each of Choreographer on the main thread, on a thread of its own and AChoreographer)
+N=io.github.jimbambuli.ahl.ndktest
+sh package install -S $(stat -c %s $B/ndktest.apk) < $B/ndktest.apk >> $O/install.txt 2>&1
+sh activity start-activity -n $N/.Main --es url vsync > $O/start-vsync.txt 2>&1
+waitfor 'NDKT (done|FAILED) vsync' 60
+timeout 60 bash $B/box.sh am cmd dumpsys SurfaceFlinger > $O/sf-vsync.txt 2>&1
+sh activity force-stop $N > /dev/null 2>&1
 touch $O/done; for i in $(seq 100); do kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 kill -KILL -- -$BW 2>/dev/null; for i in $(seq 100); do pgrep -s $BW > /dev/null || break; sleep 0.1; done
 kill $LP 2>/dev/null; wait $LP 2>/dev/null
@@ -215,6 +224,18 @@ chk "the desktop activates gamepad's window (KWin: a click on it; Mutter: Alt+Ta
 chk "the desktop resizes hello's window to ${RW}x$RH: its task (resizeTask) and its window in the app get that size" "[ -n '$RH' ] && { [ $C = mutter ] || [ ${RW}x$RH = 600x700 ]; } && grep -qE 'desktop tasks: task $T1 .* resized: ' $O/broker.log && grep -qE 'hwc3-wayland: task $T1 at [0-9]+,[0-9]+ ${RW}x$RH' $L && grep -E 'HELLO window \\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\] task $T1' $L | tail -1 | awk -F'[][,]' '{exit !(\$5-\$2==$RW && \$6-\$3==$RH)}'"
 chk "closing gamepad's window removes its task; hello's window stays and shows hello" "grep -q 'desktop tasks: task $T2 removed: true' $O/broker.log && grep -q 'hwc3-wayland: -> broker: gone $T2' $L && ! sed -n '/broker: gone $T2/,/broker: close $T1/p' $L | grep -q 'broker: gone $T1' && wide '$RW' $O/areas-four.txt"
 chk "closing hello's window removes its task: its activity ends, its window goes" "grep -q 'desktop tasks: task $T1 removed: true' $O/broker.log && grep -q 'HELLO onDestroy task $T1' $L && grep -q 'hwc3-wayland: -> broker: gone $T1' $L"
+:
+MHZ=$(grep -oE 'hwc3-wayland: connected; .* [0-9]+ mHz: display' $L | head -1 | awk '{print $(NF-2)}')
+HZ=$(awk -v m="$MHZ" 'BEGIN {printf "%.2f", m / 1000}')
+grep -aoE 'NDKT vsync .*' $L | sed 's/^NDKT //' > $O/vsync.txt
+near() { awk -v x="$1" -v y="$2" 'BEGIN {exit !(x != "" && y > 0 && x > y * 0.995 && x < y * 1.005)}'; }   # within 0.5 %
+chk "the display's rate is the test monitor's: ${MHZ:-?} mHz (Mutter: ${AHL_TEST_REFRESH:-60} Hz asked), SurfaceFlinger's mode ${HZ} Hz" "[ -n '$MHZ' ] && { [ $C = kwin ] || near $MHZ $(( ${AHL_TEST_REFRESH:-60} * 1000 )); } && grep -q 'hwc3-wayland: display 1600x1400, vsync period [0-9]* ns (the output.s mode)' $L && grep -q 'activeMode=.*vsyncRate=$HZ Hz' $O/sf-vsync.txt && grep -q 'renderRate=$HZ Hz' $O/sf-vsync.txt"
+chk "the display's vsyncs are the desktop's: on the grid of wp_presentation's times of the window's output, mapped to CLOCK_MONOTONIC" "grep -qE 'hwc3-wayland: vsync from the desktop: presentation clock [0-9]+, refresh [0-9]+ ns' $L && grep -qE 'hwc3-wayland: vsync: presented [0-9]+ .*anchored [1-9]' $L && ! grep -q 'the display.s vsyncs keep its mode' $L"
+P1=$(awk '/^vsync main:/ {print $6}' $O/vsync.txt); P2=$(awk '/^vsync thread:/ {print $6}' $O/vsync.txt); P3=$(awk '/^vsync native:/ {print $6}' $O/vsync.txt)
+PER=$(( 1000000000000 / ${MHZ:-1} ))   # the monitor's period (ns)
+R=$(awk '/^vsync display/ {print $3}' $O/vsync.txt); FPS=$(awk '/^vsync drawing/ {print $3}' $O/vsync.txt)
+echo "vsync  $(tr '\n' '|' < $O/vsync.txt)" >> $O/summary.txt
+chk "an app sees it: Display.getRefreshRate $R Hz; Choreographer's frame period (median of 300) main $P1, thread $P2, AChoreographer $P3 ns; drawing $FPS frames/s" "grep -q '^done vsync' <(grep -aoE 'NDKT .*' $L | sed 's/^NDKT //') && near '$R' $HZ && near '$P1' $PER && near '$P2' $PER && near '$P3' $PER"
 chk "every process ended with the test: the world's and KWin" "! pgrep -s $BW > /dev/null && ! kill -0 $KP 2>/dev/null"
 # the time from the world's first log line to the first window shown (orientation, no bound)
 python3 -I - $L >> $O/summary.txt 2>/dev/null <<'PY'
