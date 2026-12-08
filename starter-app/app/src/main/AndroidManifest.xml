@@ -39,9 +39,12 @@
         android:theme="@style/Theme.Starter">
         <!-- resizing between phone and desktop width only re-lays out (SlidingPaneLayout), so install results that
              arrive while the system's confirmation is open are not lost to a recreated activity -->
+        <!-- directBootAware: ActivityManagerService starts the home activity when the system is ready, before the user is
+             unlocked; PackageManager resolves only direct boot aware components then -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:directBootAware="true"
             android:launchMode="singleTask"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation">
             <intent-filter>
@@ -76,18 +79,21 @@
             android:targetActivity=".MainActivity"
             android:permission="android.permission.INSTALL_PACKAGES"
             android:exported="true" />
-        <!-- the system's package installer -->
+        <!-- the starter's questions before installs and uninstalls. Without a priority: the system's package installer and
+             uninstaller is AOSP's PackageInstaller, a system app of the device world beside this privileged one; a second
+             uninstaller of the same priority stops the PackageManagerService at boot ("There must be exactly one
+             uninstaller", getRequiredUninstallerLPr) -->
         <activity
             android:name=".ConfirmActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Starter.Confirm">
-            <intent-filter android:priority="1">
+            <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <intent-filter android:priority="1">
+            <intent-filter>
                 <action android:name="android.intent.action.DELETE" />
                 <action android:name="android.intent.action.UNINSTALL_PACKAGE" />
                 <category android:name="android.intent.category.DEFAULT" />
