@@ -57,7 +57,7 @@ timeout 120 bash $B/box.sh am cmd config get io.github.jimbambuli.ahl.hello >> $
 # the stand-ins: installd's app data, a method not implemented, apexservice's partitions
 { readlink $H/broker/user/0/io.github.jimbambuli.ahl.mod; readlink $H/broker/user_de/0/io.github.jimbambuli.ahl.mod; } > $O/data.txt
 sh package clear io.github.jimbambuli.ahl.mod > $O/clear.txt 2>&1
-sh package trim-caches 1G > $O/trim.txt 2>&1
+sh package trim-caches 9999G > $O/trim.txt 2>&1   # more than is free: PackageManager asks installd (FreeStorageHelper)
 sh package uninstall io.github.jimbambuli.ahl.mod > $O/uninstall.txt 2>&1
 ls -d $H/broker/user/0/io.github.jimbambuli.ahl.mod $H/broker/user_de/0/io.github.jimbambuli.ahl.mod $H/apps/io.github.jimbambuli.ahl.mod/ce $H/apps/io.github.jimbambuli.ahl.mod/de >> $O/uninstall.txt 2>/dev/null
 sed -n 's/.*system services: step \([a-z_]*\) \(ok\|FAILED\) \([0-9]*\) ms.*/\1 \2 \3/p' $O/broker.log > $O/steps.txt
