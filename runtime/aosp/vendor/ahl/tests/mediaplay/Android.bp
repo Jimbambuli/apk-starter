@@ -1,0 +1,10 @@
+// Test program of the smoke part media2 (tests/smoke/media2.sh), not a part of the device world: what an app does to play a
+// file with the NDK's media API. AMediaExtractor reads the file in mediaextractor (media.extractor), AMediaCodec runs
+// MediaCodec and CCodec in this process against the Codec2 stores (media.swcodec), AAudio plays the decoded sound through
+// audioserver; components/device.sh puts it into the world's test/ directory, which the Flatpak does not ship.
+cc_binary {
+    name: "ahl_mediaplay",
+    srcs: ["mediaplay.c"],
+    shared_libs: ["libmediandk", "libaaudio"],
+    cflags: ["-Wall", "-Werror"],
+}
