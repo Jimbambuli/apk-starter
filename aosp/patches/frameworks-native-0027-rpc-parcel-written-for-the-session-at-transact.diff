@@ -12,10 +12,10 @@ diff --git a/libs/binder/Parcel.cpp b/libs/binder/Parcel.cpp
                  if (proxy->isRpcBinder()) {
 -                    ALOGE("Sending a socket binder over kernel binder is prohibited");
 -                    return INVALID_OPERATION;
-+                    // A process without the kernel's driver (flushCommands: -EBADF) never sends this Parcel to
-+                    // one. It stays in the process, or RpcState::craftParcel writes it again for the session it is
-+                    // sent on. Until then the proxy is held as local binders are: an object of this process.
-+                    if (IPCThreadState::self()->flushCommands() != -EBADF) {
++                    // A process without the kernel's driver never sends this Parcel to one. It stays in the
++                    // process, or RpcState::craftParcel writes it again for the session it is sent on. Until then
++                    // the proxy is held as local binders are: an object of this process.
++                    if (ProcessState::self()->mDriverFD >= 0) {
 +                        ALOGE("Sending a socket binder over kernel binder is prohibited");
 +                        return INVALID_OPERATION;
 +                    }
@@ -106,3 +106,14 @@ diff --git a/libs/binder/RpcState.h b/libs/binder/RpcState.h
      /**
       * Called by Parcel for outgoing binders. This implies one refcount of
       * ownership to the outgoing binder.
+diff --git a/libs/binder/include/binder/ProcessState.h b/libs/binder/include/binder/ProcessState.h
+--- a/libs/binder/include/binder/ProcessState.h
++++ b/libs/binder/include/binder/ProcessState.h
+@@ -158,6 +158,7 @@ private:
+     static void childPostFork();
+ 
+     friend class IPCThreadState;
++    friend class Parcel; // mDriverFD: whether the process has the kernel's driver
+     friend class sp<ProcessState>;
+ 
+     explicit ProcessState(const char* driver);
