@@ -8,6 +8,8 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.util.Log;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.FileOutputStream;
@@ -42,6 +44,16 @@ public class Main extends Activity {
             @Override public void onServiceConnected(ComponentName n, IBinder s) { }
             @Override public void onServiceDisconnected(ComponentName n) { }
         }, BIND_AUTO_CREATE);
+    }
+
+    /** What reaches its window: a key and the start of a touch (window coordinates). */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN) Log.i("SPLIT", "SPLIT key " + KeyEvent.keyCodeToString(e.getKeyCode()));
+        return super.dispatchKeyEvent(e);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) Log.i("SPLIT", "SPLIT touch " + Math.round(e.getX()) + " " + Math.round(e.getY()));
+        return super.dispatchTouchEvent(e);
     }
 
     private String files(int flags) {
