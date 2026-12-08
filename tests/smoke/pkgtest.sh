@@ -7,7 +7,7 @@
 # AOSP's means of the device world's driver world.sh (its functions on this world: sh, dumpsys, frames, winpos, chk): the start's
 # first frame from am start -W (TotalTime, apk-starter start prints it) and the frames from dumpsys gfxinfo. Results in $O/summary.txt.
 # Not here: uses-library in an isolated process of the app (open, see the part iso in new-path-open.txt).
-B=$T/broker WL=$APPSLOG L=$AHL_HOME/log/system.log; export AHL_B=$B
+B=$T/broker WL=$APPSLOG L=$AHL_HOME/log/system.log; export AHL_B=$B; . $B/layout.sh; ahl_layout $AHL_HOME   # as world_start
 . $B/world.sh; ok=0; : > $O/summary.txt
 P=io.github.jimbambuli.ahl.split
 E=$DATA/applications/io.github.Jimbambuli.ApkStarter.io.github.jimbambuli.ahl.split.desktop
