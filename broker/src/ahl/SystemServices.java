@@ -374,6 +374,7 @@ final class SystemServices {
             networkManagement = com.android.server.net.NetworkManagementService.create(ctx);
             android.os.ServiceManager.addService(android.content.Context.NETWORKMANAGEMENT_SERVICE, networkManagement);
         });
+        steps.put("fonts", () -> ssm.startService(new com.android.server.graphics.fonts.FontManagerService.Lifecycle(ctx, false)));
         steps.put("netpolicy", () -> {
             // NetworkStatsServiceInitializer.onStart initializes TrafficStats for system_server (its service: a stand-in here)
             call("android.net.TrafficStats", "init", new Class<?>[] {android.content.Context.class}, ctx);
@@ -459,7 +460,9 @@ final class SystemServices {
         Class<?> shm = Class.forName("com.android.internal.os.ApplicationSharedMemory");
         call(shm.getName(), "setInstance", new Class<?>[] {shm}, call(shm.getName(), "create", new Class<?>[0]));
         trace = new com.android.server.utils.TimingsTraceAndSlog("SystemServerTiming");
-        call("android.graphics.Typeface", "loadPreinstalledSystemFontMap", new Class<?>[0]);   // :990, the system fonts
+        // :986-991 load the system fonts here only without the optimized loading in FontManagerService (step fonts), which
+        // loads them itself, once only. That flag (com.android.text.flags.use_optimized_boottime_font_loading) is fixed read
+        // only and on in this build, inlined in services.jar: FontManagerService logs "Using optimized boot-time font loading"
         // :846, the Perfetto producer (else a later DataSource.register aborts: "Tracing not initialized")
         Class<?> ia = Class.forName("android.tracing.perfetto.InitArguments");
         call("android.tracing.perfetto.Producer", "init", new Class<?>[] {ia},

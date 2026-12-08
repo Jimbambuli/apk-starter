@@ -19,7 +19,8 @@ for l in "$DV/system /system" "$DV/vendor /vendor" "$DV/apex /apex" "$V/product 
 cp -rs $DV/system/product/. $V/product/; S=${AHL_STARTER_APK:-$T/starter/apk-starter.apk}
 if [ -f $S ]; then mkdir -p $V/product/priv-app/ApkStarter $V/product/etc/permissions; cp $S $V/product/priv-app/ApkStarter/ApkStarter.apk
   cp $B/etc/permissions/privapp-permissions-apkstarter.xml $V/product/etc/permissions/; fi
-mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/tombstones $AHL_SYS/dalvik-cache $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
+# init.rc's directories of /data the services expect (post-fs-data: FontManagerService's updatable fonts)
+mkdir -p $AHL_REG $AHL_APPS $AHL_SYS/system $AHL_SYS/tombstones $AHL_SYS/dalvik-cache $AHL_SYS/fonts/files $AHL_SYS/fonts/config $AHL_STORE $AHL_LOG $AHL_RUN/sock $AHL_RUN/shell
 [ -e $AHL_SYS/app ] || ln -s $AHL_REG $AHL_SYS/app; [ -f $AHL_REG/packages.conf ] || : > $AHL_REG/packages.conf
 ln -s $AHL_SYS /data
 # the linker configuration of the world, plus the real path of /data (the world's own real paths are in it already)
