@@ -44,6 +44,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         DIR = getFilesDir() + "/";
+        // as a video app keeps the display on while it plays (else PowerManager's screen-off timeout of 60 s ends the Surface)
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         view = new SurfaceView(this);
         view.getHolder().setFixedSize(640, 480);
         view.getHolder().addCallback(this);
@@ -64,7 +66,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     case "bytes": bytes(); break;
                     case "async": async(firstDecoder("video/avc"), DIR + "quad.mp4"); break;
                     case "remux": remux(DIR + "quad.mp4", DIR + "remux.mp4"); break;
-                    case "encode": encode(DIR + "enc.mp4"); break;
+                    case "encode":   // AOSP's software encoder, and the one by type if that is another (VA-API where the machine encodes)
+                        encode(DIR + "enc.mp4", "c2.android.avc.encoder");
+                        if (!"c2.android.avc.encoder".equals(firstEncoder("video/avc"))) encode(DIR + "enc-hw.mp4", firstEncoder("video/avc"));
+                        break;
                     case "insurface":
                         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
                             for (String t : new String[] {"video/avc", "video/hevc"}) if (i.isEncoder() && !i.isAlias() && i.getSupportedTypes()[0].equals(t))
@@ -77,10 +82,12 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                                     for (int k = 0; k < 4; k++) noEos(i.getName(), t, interval, DIR + "noeos-" + i.getName() + "-" + interval + k + ".bin");
                         break;
                     case "broken": broken(); break;
-                    case "surface":   // the decoders by type (VA-API where the machine has it; the first held for a screenshot)
+                    case "surface":   // the first decoder by type (VA-API where the machine has it; held for a screenshot), the software ones
                         if (!waitSurface()) break;
                         surfaceDecode(firstDecoder("video/avc"), DIR + "quad.mp4", true);
+                        surfaceDecode("c2.android.avc.decoder", DIR + "quad.mp4", false);
                         surfaceDecode(firstDecoder("video/x-vnd.on2.vp9"), DIR + "quad.webm", false);
+                        surfaceDecode("c2.android.vp9.decoder", DIR + "quad.webm", false);
                         break;
                     case "player": waitSurface(); player(DIR + "quad.mp4"); break;   // without a Surface: sound only
                     case "http": http(); break;
@@ -103,6 +110,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static String firstDecoder(String mime) {
         for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
             if (!i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return i.getName();
+        return null;
+    }
+    static String firstEncoder(String mime) {
+        for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos())
+            if (i.isEncoder()) for (String t : i.getSupportedTypes()) if (t.equalsIgnoreCase(mime)) return i.getName();
         return null;
     }
     static boolean listed(String name) {
@@ -429,13 +441,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         log("noeos " + codec + " interval " + interval + " packets " + out);
     }
 
-    // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames, AAC from PCM ----
-    void encode(String dst) throws Exception {
+    // ---- encoders + muxer (what a camera recording does): H.264 from I420 frames (by the video encoder name), AAC from PCM ----
+    void encode(String dst, String name) throws Exception {
         int w = 320, h = 240, fps = 30, nf = 30;
         MediaFormat vf = MediaFormat.createVideoFormat("video/avc", w, h);
         vf.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         vf.setInteger(MediaFormat.KEY_BIT_RATE, 1000000); vf.setInteger(MediaFormat.KEY_FRAME_RATE, fps); vf.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-        MediaCodec ve = MediaCodec.createEncoderByType("video/avc");
+        MediaCodec ve = MediaCodec.createByCodecName(name);
         ve.configure(vf, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); ve.start();
         MediaFormat af = MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, 1);
         af.setInteger(MediaFormat.KEY_BIT_RATE, 96000); af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
@@ -608,7 +620,12 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         android.graphics.Paint paint = new android.graphics.Paint();
         int[] col = {0xffff0000, 0xff00ff00, 0xff0000ff};
         for (long end = SystemClock.elapsedRealtime() + 5000; max.getCount() > 0 && SystemClock.elapsedRealtime() < end; frames++) {
-            android.graphics.Canvas c = in.lockCanvas(null);
+            android.graphics.Canvas c;
+            try { c = in.lockCanvas(null); }
+            catch (IllegalArgumentException e) {   // the recorder stopped at its maximal duration: its Surface is abandoned
+                if (max.await(1, TimeUnit.SECONDS)) break;
+                throw e;
+            }
             c.drawColor(col[frames / 10 % 3]);
             in.unlockCanvasAndPost(c);
             SystemClock.sleep(33);
@@ -666,7 +683,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void perf() throws Exception {
         for (String[] f : new String[][] {{"perf-avc.mp4", "avc"}, {"perf-vp9.webm", "vp9"}}) {
             if (!new File(DIR + f[0]).exists()) continue;
-            for (String n : new String[] {"c2.ahl." + f[1] + ".decoder"}) {
+            for (String n : new String[] {"c2.ahl." + f[1] + ".decoder", "c2.android." + f[1] + ".decoder"}) {
                 if (!listed(n)) { log("perf " + n + " not listed"); continue; }
                 perfRun(n, DIR + f[0], false);
             }

@@ -109,7 +109,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/udmabuf.c
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,235 @@
 +/*
 + * Copyright 2026 The Chromium OS Authors. All rights reserved.
 + * Use of this source code is governed by a BSD-style license that can be
@@ -138,7 +138,7 @@ index 0000000..0000000
 +#include "util.h"
 +
 +#define UDMABUF_PATH "/dev/udmabuf"
-+/* Pitch alignment of linear images shared with GPU drivers. */
++/* Pitch alignment of linear images shared with GPU drivers (AMD's: every plane's pitch a multiple of 256 bytes). */
 +#define UDMABUF_STRIDE_ALIGN 256
 +
 +static const uint32_t render_formats[] = { DRM_FORMAT_ARGB8888,	   DRM_FORMAT_XRGB8888,
@@ -193,14 +193,20 @@ index 0000000..0000000
 +			     uint64_t use_flags)
 +{
 +	struct udmabuf_create create = { 0 };
-+	/* YV12 keeps Android's chroma stride rule (16 bytes, see drv_bo_from_format). */
-+	uint32_t align = format == DRM_FORMAT_YVU420_ANDROID ? 1 : UDMABUF_STRIDE_ALIGN;
++	uint32_t stride = drv_stride_from_format(format, width, 0);
++	uint32_t align = UDMABUF_STRIDE_ALIGN;
 +	int32_t memfd, fd, ret;
 +
 +	if (bo->drv->fd < 0)
 +		return -ENODEV;
 +
-+	drv_bo_from_format(bo, drv_stride_from_format(format, width, 0), align, height, format);
++	/* YV12 keeps Android's chroma stride rule (ALIGN(stride / 2, 16), see drv_bo_from_format); its chroma pitch is a
++	 * multiple of the alignment as well when the luma pitch is one of twice the alignment. */
++	if (format == DRM_FORMAT_YVU420_ANDROID) {
++		stride = ALIGN(stride, 2 * UDMABUF_STRIDE_ALIGN);
++		align = 16;
++	}
++	drv_bo_from_format(bo, stride, align, height, format);
 +	bo->meta.format_modifier = DRM_FORMAT_MOD_LINEAR;
 +	bo->meta.total_size = ALIGN(bo->meta.total_size, (uint64_t)getpagesize());
 +
