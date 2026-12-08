@@ -45,12 +45,23 @@ setsid nice -n 19 "${SB[@]}" bash -c 'bash /app/ahl/broker/device-world.sh & w=$
 for i in $(seq 1200); do grep -q 'broker: serving /' $O/broker.log && break; kill -0 $BW 2>/dev/null || break; sleep 0.1; done
 # when audioserver's TimeCheck fires (a HAL call that does not return) or the app's tone fails: the threads of the audio HAL
 # and of audioserver as they stand (OUTDIR/stacks-*.txt), before the processes end
+ours() { local p=$1; while [ -n "$p" ] && [ "$p" -gt 1 ]; do [ $p = $BW ] && return 0; p=$(cut -d' ' -f4 /proc/$p/stat 2>/dev/null); done; return 1; }   # below the broker's bwrap (HALs: sessions of their own)
 stacks() {
   [ -e $O/stacks-taken ] && return; echo "$1" > $O/stacks-taken
-  for p in $(pgrep -s $BW -x ahl_audio_hal) $(pgrep -s $BW -x audioserver); do
-    { echo "== $(cat /proc/$p/comm) pid $p: $1"; for t in /proc/$p/task/*; do echo "${t##*/} $(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; done
-      timeout 60 gdb -p $p -batch -nx -ex 'set pagination off' -ex 'thread apply all bt' 2>&1 | grep -v '^\[New LWP\|^warning:'; } > $O/stacks-$p.txt
+  # eu-stack (gdb cannot read the device build's libraries); its addresses resolved with the process' maps by eu-addr2line,
+  # the files at their place in the tree (the sandbox's /app/ahl is TREE, /system, /apex, /vendor the device's)
+  local p a f off
+  for p in $(pgrep -x ahl_audio_hal) $(pgrep -x audioserver); do ours $p || continue
+    cp /proc/$p/maps $O/maps-$p.txt
+    { echo "== $(cat /proc/$p/comm) pid $p: $1"; for f in /proc/$p/task/*; do echo "${f##*/} $(cat $f/comm) $(cut -d' ' -f3 $f/stat) $(cat $f/wchan)"; done
+      timeout 60 eu-stack -p $p 2>&1 | while read -r n a rest; do
+        [[ $n == \#* ]] || { echo "$n $a $rest"; continue; }
+        read -r f off < <(awk -v a=$a 'BEGIN {x = strtonum(a) - 1} {split($1, r, "-"); if (x >= strtonum("0x" r[1]) && x < strtonum("0x" r[2])) {printf "%s 0x%x\n", $6, x - strtonum("0x" r[1]) + strtonum("0x" $3); exit}}' $O/maps-$p.txt)
+        local h=${f/#\/app\/ahl/$T}; h=${h/#\/system/$DV/system}; h=${h/#\/apex/$DV/apex}; h=${h/#\/vendor/$DV/vendor}; h=${h/#\/lib64//usr/lib64}
+        echo "$n $a $rest  $( [ -f "$h" ] && eu-addr2line -f -C -i -e $h $off 2>/dev/null | paste -sd' ' | cut -c1-300) ($f)"
+      done; } > $O/stacks-$p.txt
   done
+  for p in $(pgrep -f 'ahl.D broker'); do ours $p && kill -QUIT $p; done   # the broker's service manager: ART writes its threads to the logcat
 }
 ( for i in $(seq 1800); do [ -e $O/done ] && break; grep -aq 'TimeCheck timeout' $O/logcat.txt 2>/dev/null && { stacks "TimeCheck"; break; }; sleep 0.1; done ) & TC=$!
 export AHL_A=$T/art AHL_S=$T/system AHL_B=$B; . $B/layout.sh; ahl_layout $H
