@@ -63,6 +63,9 @@ modules:
       - sh mkroot.sh /app/ahl
       # the broker's FFmpeg/PulseAudio/PipeWire libraries against the runtime's libraries
       - sh hostlibs.sh broker/flatpak-src /app/ahl/broker && rm -r /app/ahl/broker/flatpak-src /app/ahl/broker/test
+      # the test apps of the tree (components/broker.sh from tests/apps, for the smoke parts and flatpak/devcase.sh) are not
+      # part of the product: of the broker's APKs only the desktop bridge's
+      - find /app/ahl/broker -maxdepth 1 -name '*.apk' ! -name desktop.apk -delete
       - install -Dm644 -t /app/share/metainfo io.github.Jimbambuli.ApkStarter.metainfo.xml
       - install -Dm644 -t /app/share/applications io.github.Jimbambuli.ApkStarter.desktop
       - install -Dm644 -t /app/share/icons/hicolor/scalable/apps io.github.Jimbambuli.ApkStarter.svg

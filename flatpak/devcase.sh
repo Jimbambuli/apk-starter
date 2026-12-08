@@ -9,8 +9,10 @@
 #   dex    hello's install dexopt by artd (dex2oat), its odex/vdex
 #   audio  audioserver, AudioService and the audio HAL on a private PipeWire (AHL_PIPEWIRE), an app's bus
 #   Results OUTDIR/summary.txt; exit 0 if all checks hold. Every process of the Flatpak must have ended afterwards.
+#   env FP_APKS: the test apps (the broker directory of the bau tree the Flatpak was built from; the product has none of them)
 O=$(mkdir -p $1 && readlink -f $1); C=$2; F=$(cd $(dirname $0) && pwd -P); S=$F/../tests/smoke
 REF=${FP_REF:-io.github.Jimbambuli.ApkStarter//test099}; ID=${REF%//*} BR=${REF#*//}
+mkdir -p $O/apk; for a in hello systest web ststarter; do cp ${FP_APKS:?the test apps}/$a.apk $O/apk/ || exit 2; done
 cp $F/devcase-in.sh $O/in.sh; HT=$(mktemp -d /tmp/ahl-dev.XXXXXX)
 t0=$(date +%s)
 timeout -k 5 ${FMAX:-400} dbus-run-session -- bash -c '
