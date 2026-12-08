@@ -84,10 +84,10 @@ final class Api {
         sm.removeAllDynamicShortcuts();
     }
 
+    private static final String VIBRATE = "android:vibrate";   // AppOpsManager.OPSTR_VIBRATE, not in the SDK
     /** an op noted on itself reaches the app's OnOpNotedCallback when it is allowed (AppOpsManager.noteOpNoThrow collects
      *  MODE_ALLOWED only): VIBRATE is; READ_CONTACTS, a permission the app does not hold, is not (PermissionPolicyService
      *  keeps the op of a runtime permission that is not granted at MODE_IGNORED) */
-    private static final String VIBRATE = "android:vibrate";   // AppOpsManager.OPSTR_VIBRATE, not in the SDK
     private void appOps() throws InterruptedException {
         AppOpsManager ops = c.getSystemService(AppOpsManager.class);
         CountDownLatch noted = new CountDownLatch(1);

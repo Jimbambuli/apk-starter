@@ -115,7 +115,9 @@ chk "an app clears its own data" 'swait $L $n "ST create .*marker false" 15'
 $CLI shell grant $P android.permission.CAMERA; n=$(new $BL); $CLI --remove $P > $O/remove.txt
 chk "--remove: data kept" 'grep -qx Success $O/remove.txt && ! $CLI --list | grep -q "^$P" && [ -e $APPS/$P/ce/files/marker ] && [ ! -e $E ]'
 chk "... the removed app's zygote ends with it" 'swait $BL $n "system zygote: AOSP.s zygote of uid ${U1##* } ended: its package was removed" 10'
-$CLI stop > /dev/null   # the kept data is known to the next broker, too
+# (AOSP writes permission and app op state 1 to 2 s after a change and not at shutdown: AccessPersistence WRITE_DELAY_TIME_MILLIS,
+# MAX_WRITE_DELAY_MILLIS; a stop right after the change loses it, on a device as well)
+sleep 2.5; $CLI stop > /dev/null   # the kept data is known to the next broker, too
 chk "kept data is not another signer's" '[ $(rc $CLI --install $B/st_key.apk) = 1 ] && grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE $O/last.txt'
 n=$(new $L); chk "a reinstall finds it: uid, data, permissions" '[ $(rc $CLI $B/st2.apk) = 0 ] && swait $L $n "ST create .*marker true uid ${U1##* } camera true" 20'
 # --- 6: an installer without INSTALL_PACKAGES
@@ -124,7 +126,7 @@ n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "install unknown apps: not before the user allows it" 'swait $L $n "ST unknown false" 10'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES allow > $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... allowed: true" 'swait $L $n "ST unknown true" 10'
-$CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
+sleep 2.5; $CLI stop > /dev/null; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... still after the broker started again" 'swait $L $n "ST unknown true" 20'
 $CLI shell cmd appops set $P REQUEST_INSTALL_PACKAGES deny >> $O/appops.txt 2>&1; n=$(new $L); $CLI $P -- --es cmd unknown > /dev/null
 chk "... switched off: false" 'swait $L $n "ST unknown false" 10'
