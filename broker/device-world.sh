@@ -94,4 +94,9 @@ env -u LD_LIBRARY_PATH LD_PRELOAD=/system/lib64/libahl_d_prio.so AHL_PATHS=$PATH
   /system/bin/app_process64 -Djava.class.path=$B/broker.dex /system/bin ahl.D broker /data/app $AHL_RUN/sock 5< $V/marker &
 bp=$!; wait $bp || true
 log "the broker ended, ending the sandbox"
+# A portal sub-sandbox with its pid namespace inside this one (flatpak-spawn --expose-pids: an app's, box.sh appzygote)
+# ends by itself now (its spawn is gone: fd 200), and its bwrap reports that to the bwrap outside that waits for it. Killed
+# from here, its bwrap cannot: the one outside waited for ever, an orphan of the user's session (FLAT2 f1, f2). At most 5 s
+ns=$(readlink /proc/self/ns/pid)
+for i in $(seq 50); do o=; for p in /proc/[0-9]*/ns/pid; do q=$(readlink $p 2> /dev/null) && [ "$q" != "$ns" ] && o=1 && break; done; [ -z "$o" ] && break; sleep 0.1; done
 kill -KILL -1 2> /dev/null || true   # every process of this sandbox's pid namespace, not this shell

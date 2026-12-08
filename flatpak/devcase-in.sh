@@ -42,4 +42,5 @@ case $C in
 esac
 grep -h 'HELLO on' $O/logcat.txt > $O/hello.txt
 cp -r $AHL_HOME/log $O/ 2>/dev/null; ps -eo pid,args > $O/ps.txt 2>&1
-kill $w; sleep 1; kill -KILL -1
+kill $(cat /proc/$w/task/$w/children)   # the world's processes: the broker ends, device-world.sh ends the sandbox as with apk-starter
+for i in $(seq 100); do kill -0 $w 2> /dev/null || break; sleep 0.1; done; kill -KILL -1

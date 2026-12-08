@@ -138,9 +138,12 @@ if [ "$role" = properties ] || [ "$role" = hal ]; then
   [ -n "$DW" ] && ln -sfn /dev/null /dev/hwbinder && { [ -S $DW/logdw/logdw ] && ln -sfn $DW/logdw/logdw /dev/socket/logdw; }   # as above (no HIDL services); logd
   [ -e /proc/self/fd/7 ] && ln -sfn /proc/self/fd/7 /dev/udmabuf   # its descriptor (above)
   [ -n "$AHL_VENUS_SOCK" ] && ln -sfn $AHL_VENUS_SOCK /dev/socket/venus   # its render server (above)
-  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- & h=$!
-  read -r -u 200 & r=$!
-  wait -n; e=$?; kill -KILL $h $r 2> /dev/null; exit $e
+  # Every process of the sub-sandbox ends with this shell (kill -1 in its own pid namespace), also when the portal's
+  # --watch-bus signals the shell alone (FLAT2)
+  trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+  $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ie[@]}" "$@" 200>&- &
+  read -r -u 200 &
+  wait -n; exit
 fi
 # box.sh appzygote PACKAGE UID SOCK   on the device-ART path (ahl.SystemZygote): the app's sandbox with AOSP's zygote in
 # the device ART (app_process64 -Xzygote, AHL draft 7.2 §3, §4), unchanged; every process of the app is forked from it on
@@ -172,11 +175,12 @@ if [ "$role" = appzygote ]; then
     ln -sfn $S /dev/socket; ln -sfn $d/root /data; cd /
     for f in /proc/$$/fd/*; do n=${f##*/}; [ $n -gt 2 ] && [ $n != 200 ] && [ $n != 255 ] && [ -e $f ] && exec {n}>&-; done   # nothing inherited reaches the zygote
     $B/spawn - - env -i PATH=/system/bin:/vendor/bin "${ENV[@]}" LD_PRELOAD=/system/lib64/libahl_d_appzygote.so AHL_ZYGOTE_SOCKETS=1 \
-      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- & h=$!
-    read -r -u 200 & r=$!   # it ends with the broker (box.sh hal)
+      AHL_UID=$uid AHL_WORLD=$DV /system/bin/app_process64 -Xzygote /system/bin --zygote --socket-name=zygote < /dev/null > /dev/null 2>&1 200>&- &
+    read -r -u 200 &   # it ends with the broker (box.sh hal)
     # then the app's processes as well: forked by the zygote, they would keep the sub-sandbox (its bwrap) alive; this
-    # sandbox's pid namespace is the app's alone
-    wait -n; e=$?; kill -KILL $h $r 2> /dev/null; kill -KILL -1 2> /dev/null; exit $e
+    # sandbox's pid namespace is the app's alone. Also when the portal's --watch-bus signals this shell alone (FLAT2)
+    trap 'kill -KILL -1 2> /dev/null' EXIT INT TERM HUP
+    wait -n; exit
   fi
   mkdir -p $d/root/app $d/root/user/0 $d/root/user_de/0 $d/root/dalvik-cache $d/root/misc $d/ce $d/de
   . $B/render-server.sh; render_server $DW/venus/app-$uid || exit 1
