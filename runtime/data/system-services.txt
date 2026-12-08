@@ -41,6 +41,7 @@ step sensor             startBootstrapServices SensorService
 step sysconfig          startOtherServices SystemConfigService
 step battery            startCoreServices :1467 BatteryService (health HAL)
 step usage              startCoreServices :1472-1474 UsageStatsService
+step webview            startCoreServices :1478-1481 WebViewUpdateService (FEATURE_WEBVIEW); its preparation at "ready" (:3360-3372, :3471)
 step telephonyregistry  :1625-1627 TelephonyRegistry
 step accounts           :1636-1638 AccountManagerService
 step content            startOtherServices ContentService
@@ -51,6 +52,7 @@ step alarm              :1704 AlarmManagerService
 step input              :1709 InputManagerService
 step devicestate        :1713 DeviceStateManagerService
 step wms                :1724-1764 WindowManagerService, input start, windowManagerAndInputReady
+step pinner             :1787-1789 PinnerService (WebViewUpdateService pins the provider through it: SystemImpl.pinWebviewIfRequired)
 step inputmethod        startOtherServices InputMethodManagerService
 step displayready       startOtherServices MakeDisplayReady
 step storage            :1912 StorageManagerService
