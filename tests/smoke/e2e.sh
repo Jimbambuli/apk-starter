@@ -59,8 +59,9 @@ parecord -d out.monitor --file-format=wav $O/out.wav & REC=$!
 ( while [ ! -e $O/done ] && [ ! -e $O/sound-done ]; do pw-cli ls Node >> $O/nodes.txt 2>&1; pw-link -l >> $O/links.txt 2>&1; sleep 0.3; done ) & DUMP=$!
 # the app: its window, then its steps net (https) and audio (AudioTrack 440 Hz, players) in its own thread
 sh activity start-activity -W -n $P/.Main --es io.github.jimbambuli.ahl.steps net,audio > $O/start.txt 2>&1
-waitfor 'hwc3-wayland: -> broker: shown' 30
-TK=$(grep -oE 'hwc3-wayland: task [0-9]+ at' $L | head -1 | awk '{print $3}')
+waitfor "hwc3-wayland: task [0-9]+: app $P " 30
+TK=$(grep -oE "hwc3-wayland: task [0-9]+: app $P " $L | head -1 | awk '{print $3}' | tr -d :)   # the app's (not the home task's)
+waitfor "hwc3-wayland: -> broker: shown $TK( |\$)" 30
 sleep 1; spectacle -b -n -f -o $O/shot.png > /dev/null 2>&1
 drive "tapxy:80,80=>SYS touch ACTION_UP task $TK" > $O/drive.txt 2>&1
 $T/own/bin/fakein key 30 1 sleep 40 key 30 0 sleep 300 > $O/input.txt 2>&1

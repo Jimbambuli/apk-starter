@@ -126,7 +126,7 @@ struct WaylandFrameComposer::State {
     std::map<ino_t, std::unique_ptr<Buffer>> buffers;
     Buffer* last = nullptr;
     std::map<int32_t, std::unique_ptr<Task>> tasks;
-    std::set<int32_t> removed;   // tasks the broker removed: their last layers make no new window
+    std::set<int32_t> removed;   // tasks the broker removed or named home: their layers make no (new) window
 
     std::string tasksPath, inputPath, lines;
     int32_t tasksFd = -1, inputFd = -1;
@@ -412,11 +412,12 @@ void State::activate(Task* t) {
 }
 
 // the broker's lines (ahl.DesktopTasks): "app ID APPID TITLE", the app of a task's window; "removed ID", a task the desktop
-// closed is gone (its window goes without waiting for a frame without its layers)
+// closed is gone (its window goes without waiting for a frame without its layers); "home ID", the home task is no window
+// of the desktop (draft 7.2 §8): its window goes, its layers make none again
 void State::taskLine(const std::string& line) {
     int32_t id = 0, n = 0;
     char appId[256];
-    if (sscanf(line.c_str(), "removed %d", &id) == 1) {
+    if (sscanf(line.c_str(), "removed %d", &id) == 1 || sscanf(line.c_str(), "home %d", &id) == 1) {
         std::unique_lock l(mu);
         auto it = tasks.find(id);
         if (it == tasks.end()) return;
