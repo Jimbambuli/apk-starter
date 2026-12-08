@@ -104,7 +104,7 @@ chk "the screenshot shows the quadrants red, green, blue in their places" "grep 
 chk "MediaPlayer plays the file on the SurfaceView to its end" "grep -q 'MEDIA player completed true' $AL"
 chk "the MediaCodec + AudioTrack player shows the video by the audio clock" "grep -q 'MEDIA avplayer shown [5-9][0-9] ' $AL"
 chk "both are heard in the private PipeWire's sink: 520 Hz, then 780 Hz" "grep -q 'OUT .*520Hz.*780Hz' $O/check.txt"
-grep -E 'MEDIA perf' $AL | awk '{ for (i = 1; i <= NF; i++) if ($i == "frames") f = $(i + 1); else if ($i == "wall") w = $(i + 1)
-  printf "time   1080p60 %s on the Surface at full speed: %.2f ms per frame (%s)\n", $3, w / (f ? f : 1), $0 }' | sed 's/(.*MEDIA /(/' >> $O/times.txt
+grep -oE 'MEDIA perf c2.*' $AL | awk '{ for (i = 1; i <= NF; i++) if ($i == "frames") f = $(i + 1); else if ($i == "wall") w = $(i + 1)
+  printf "time   1080p60 %s on the Surface at full speed: %.2f ms per frame (%s)\n", $3, w / (f ? f : 1), $0 }' >> $O/times.txt
 cat $O/media.txt $O/files.txt $O/check.txt >> $O/summary.txt
 world_end
